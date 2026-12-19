@@ -869,3 +869,31 @@ test("the Worker charges report reads only on its public path, never its own rea
     from = at + internalRead.length;
   }
 });
+
+test("invalid v3 report requests stop at the edge and bundled JSON uses the JSON quota", async () => {
+  const origin = "https://sitebehavior.org";
+  const id = `20261218-${"a".repeat(32)}`;
+  const charges: PublicReportReadQuota[] = [];
+  const read = (path: string, method = "GET") => enforcePublicReportRouteEdge(
+    new Request("https://scanner.example" + path, { method, headers: { origin } }),
+    origin, async input => { charges.push(input.quota); return { allowed: true }; }
+  );
+  for (const path of ["/api/v3/reports/bad", "/v3/reports/bad", "/%61pi/v3/reports/bad/pdf",
+    "/api/v3/reports/", "/v3/reports/bad.json", `/api/v3/reports/${id}/unknown`]) {
+    for (const method of ["GET", "HEAD"]) {
+      const result = await read(path, method);
+      assert.equal(result?.status, 400, path);
+      assert.equal(result.headers.get("cache-control"), "no-store");
+      assert.equal(result.headers.get("retry-after"), null);
+      if (method === "HEAD") assert.equal(result.body, null);
+      if (path.startsWith("/api/")) assert.equal(result.headers.get("access-control-allow-origin"), origin);
+    }
+  }
+  assert.equal((await read("/api/v3/reports/bad", "OPTIONS"))?.status, 204);
+  assert.equal((await read("/v3/reports/bad", "POST"))?.status, 405);
+  assert.deepEqual(charges, []);
+  for (const path of [`/v3/reports/${id}.json`, `/api/v3/reports/${id}/`, `/v3/reports/${id}`, `/api/v3/reports/${id}/pdf`]) {
+    assert.equal(await read(path), null);
+  }
+  assert.deepEqual(charges, ["report-json-read", "report-json-read", "report-read", "report-pdf"]);
+});

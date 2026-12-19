@@ -11,12 +11,15 @@
  *  3. Local filesystem directory (`createFsBlobStoreV3`) for standalone/CLI/tests
  */
 
+import { V3_REPORT_ID_RE } from "../report-id";
 import { parseStrictJson } from "../../strict-json";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AwsClient } from "aws4fetch";
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
+import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
+import { REPORT_PDF_MAX_BYTES } from "../../report-pdf-limits";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES } from "../../report-resource-limits";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, reportV3Digest } from "../redaction";
 import { PDF_RENDERER_VERSIONS_EVER_USED_V3, PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
@@ -26,7 +29,7 @@ import { validateReportEvidenceV3 } from "../summary-evidence";
 const R2_FETCH_TIMEOUT_MS = 10_000;
 const R2_CONTROL_RESPONSE_MAX_BYTES = 64 * 1024;
 export const R2_BLOB_JSON_MAX_BYTES = SERVER_STORED_REPORT_JSON_MAX_BYTES;
-const R2_BLOB_BINARY_MAX_BYTES = 24 * 1024 * 1024;
+const R2_BLOB_BINARY_MAX_BYTES = REPORT_PDF_MAX_BYTES;
 const R2_RETRY_DELAYS_MS = [250, 750, 1_500];
 const R2_RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
@@ -41,7 +44,7 @@ export type BlobStoreV3 = {
   putBinary(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
   getBinary(key: string): Promise<Uint8Array | null>;
   delete(key: string): Promise<void>;
-  listKeys?(prefix: string, options?: { limit?: number; cursor?: string }): Promise<BlobListResultV3>;
+  listKeys?(prefix: string, options?: { limit?: number; cursor?: string; signal?: AbortSignal }): Promise<BlobListResultV3>;
 };
 
 /**
@@ -50,8 +53,7 @@ export type BlobStoreV3 = {
  */
 export { V3_REPORT_RETENTION_MS } from "../share-retention";
 
-export const V3_REPORT_ID_RE = /^\d{8}-[a-f0-9]{16,64}$/;
-export { PDF_RENDERER_VERSION_V3 };
+export { PDF_RENDERER_VERSION_V3, V3_REPORT_ID_RE };
 
 export const SHARE_REPORT_PREFIX_V3 = "v3/reports/";
 export const CORPUS_REPORT_PREFIX_V3 = "v3/corpus/reports/";
@@ -344,10 +346,12 @@ function parseS3ListObjectsV2Xml(xml: string): BlobListResultV3 {
   while ((match = keyRe.exec(body)) !== null) {
     keys.push(decodeS3XmlText(match[1]));
   }
-  const truncatedMatch = /<IsTruncated>([\s\S]*?)<\/IsTruncated>/.exec(body);
-  const isTruncated = truncatedMatch ? truncatedMatch[1].trim().toLowerCase() === "true" : false;
+  const truncatedMatch = /<IsTruncated>\s*(true|false)\s*<\/IsTruncated>/i.exec(body);
+  if (!truncatedMatch) throw new Error("Missing S3 pagination status");
+  const isTruncated = truncatedMatch[1].toLowerCase() === "true";
   const tokenMatch = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(body);
   const cursor = isTruncated && tokenMatch ? decodeS3XmlText(tokenMatch[1].trim()) : undefined;
+  if (isTruncated && !cursor) throw new Error("Missing S3 continuation token");
   return {
     keys,
     ...(cursor ? { cursor } : {})
@@ -378,7 +382,8 @@ export function createS3R2BlobStoreV3(config: {
   async function signedFetchBytes(
     url: string,
     init: { method: string; headers?: Record<string, string>; body?: string | Uint8Array },
-    successMaxBytes: number
+    successMaxBytes: number,
+    caller?: AbortSignal
   ): Promise<{ status: number; ok: boolean; bytes: Uint8Array }> {
     // Next rebuilds signed Requests from body streams, losing the inferred
     // length. R2 can reject those chunked PUTs with HTTP 411.
@@ -387,24 +392,29 @@ export function createS3R2BlobStoreV3(config: {
       : { ...init.headers, "content-length": String(Buffer.byteLength(init.body)) };
     let lastError: unknown = null;
     for (let attempt = 0; attempt <= R2_RETRY_DELAYS_MS.length; attempt += 1) {
+      caller?.throwIfAborted();
       const controller = new AbortController();
+      const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal;
       const timer = setTimeout(() => controller.abort(new Error(`R2 ${init.method} timed out after ${timeoutMs}ms`)), timeoutMs);
       try {
         const reqInit: RequestInit = {
           method: init.method,
           headers,
           ...(init.body !== undefined ? { body: typeof init.body === "string" ? init.body : Buffer.from(init.body) } : {}),
-          signal: controller.signal
+          signal
         };
-        const signed = await aws.sign(url, reqInit);
-        const resp = await doFetch(signed, { signal: controller.signal });
+        const signed = await waitForScanOperationV3(aws.sign(url, reqInit), signal);
+        signal.throwIfAborted();
+        const resp = await waitForScanOperationV3(
+          doFetch(signed, { signal, redirect: "error" }), signal, late => late.body?.cancel()
+        );
         // Always drain small control/error/404 bodies through the bounded reader
         // instead of awaiting `resp.body.cancel()`, which can stall until timeout
         // on Node/undici 8 HTTP responses.
         const maxBytes = resp.ok
           ? successMaxBytes
           : Math.min(successMaxBytes, R2_CONTROL_RESPONSE_MAX_BYTES);
-        const bytes = await readDurableScanJobInternalResponseBytes(resp, controller.signal, maxBytes);
+        const bytes = await readDurableScanJobInternalResponseBytes(resp, signal, maxBytes);
         if (R2_RETRYABLE_STATUSES.has(resp.status) && attempt < R2_RETRY_DELAYS_MS.length) {
           clearTimeout(timer);
           await new Promise((resolve) => setTimeout(resolve, R2_RETRY_DELAYS_MS[attempt]));
@@ -412,6 +422,7 @@ export function createS3R2BlobStoreV3(config: {
         }
         return { status: resp.status, ok: resp.ok, bytes };
       } catch (err) {
+        caller?.throwIfAborted();
         lastError = err;
         if (attempt < R2_RETRY_DELAYS_MS.length) {
           clearTimeout(timer);
@@ -474,7 +485,10 @@ export function createS3R2BlobStoreV3(config: {
       const params = new URLSearchParams({ "list-type": "2", "max-keys": String(limit) });
       if (prefix) params.set("prefix", prefix);
       if (options?.cursor) params.set("continuation-token", options.cursor);
-      const res = await signedFetchBytes(`${baseUrl}?${params.toString()}`, { method: "GET" }, R2_BLOB_JSON_MAX_BYTES);
+      const res = await signedFetchBytes(
+        `${baseUrl}?${params.toString()}`, { method: "GET" },
+        limit === 1 ? R2_CONTROL_RESPONSE_MAX_BYTES : R2_BLOB_JSON_MAX_BYTES, options?.signal
+      );
       if (!res.ok) {
         throw new Error(`R2 LIST ${prefix} failed with HTTP ${res.status}`);
       }

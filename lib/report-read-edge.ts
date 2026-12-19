@@ -1,5 +1,6 @@
 import { edgeClientIdentity } from "./client-identity";
 import { scanCorsHeaders } from "./cors";
+import { V3_REPORT_ID_RE } from "./v3/report-id";
 import { REPORT_ID_PATTERN } from "./report-validation";
 import { sha256Hex } from "./sha256";
 import { decodePathSegment } from "./edge-path-segment";
@@ -157,7 +158,12 @@ export function parsePublicReportReadPath(method: string, pathname: string): Pub
   // Legacy v1/v2 routes use exact 32-hex IDs (`REPORT_ID_PATTERN`), while v3
   // routes accept 16-64 hex IDs (`V3_REPORT_ID_RE`); align the edge matcher
   // so valid non-32-hex v3 report IDs can never bypass Durable Object quotas.
-  const idPattern = route.v3 === "reports" ? /^[0-9]{8}-[0-9a-f]{16,64}$/ : REPORT_ID_PATTERN;
+  // The bundled sample is also downloadable as /v3/reports/<id>.json.
+  if (route.v3 === "reports" && route.family === "page" && routeResource === undefined &&
+      reportId.endsWith(".json") && V3_REPORT_ID_RE.test(reportId.slice(0, -5))) {
+    return { reportId: reportId.slice(0, -5), resource: "json", quota: "report-json-read" };
+  }
+  const idPattern = route.v3 === "reports" ? V3_REPORT_ID_RE : REPORT_ID_PATTERN;
   if (!idPattern.test(reportId)) return null;
   if (route.family === "api") {
     if (routeResource === undefined) return { reportId, resource: "json", quota: "report-json-read" };
@@ -221,7 +227,8 @@ export async function enforcePublicReportRouteEdge(
   charge: (input: { clientHash: string; quota: PublicReportReadQuota }) => Promise<PublicReportReadDecision>
 ): Promise<Response | null> {
   const { pathname } = new URL(request.url);
-  const family = splitReportRoute(pathname)?.family;
+  const route = splitReportRoute(pathname);
+  const family = route?.family;
   const corsHeaders =
     family === "api" ? scanCorsHeaders(request.headers.get("origin"), allowedOrigin) : {};
 
@@ -238,7 +245,10 @@ export async function enforcePublicReportRouteEdge(
   }
 
   const read = parsePublicReportReadPath(request.method, pathname);
-  if (!read) return null;
+  if (!read) {
+    if (route?.v3 !== "reports") return null;
+    return reportReadGateResponse(400, "Invalid report address.", null, corsHeaders, request.method === "HEAD");
+  }
 
   let decision: PublicReportReadDecision;
   try {
@@ -269,18 +279,19 @@ export async function enforcePublicReportRouteEdge(
 }
 
 function reportReadGateResponse(
-  status: 429 | 503,
+  status: 400 | 429 | 503,
   message: string,
-  retryAfterSeconds: number,
-  corsHeaders: Record<string, string>
+  retryAfterSeconds: number | null,
+  corsHeaders: Record<string, string>,
+  head = false
 ): Response {
-  return new Response(JSON.stringify({ ok: false, error: message }), {
+  return new Response(head ? null : JSON.stringify({ ok: false, error: message }), {
     status,
     headers: {
       ...corsHeaders,
       "cache-control": "no-store",
       "content-type": "application/json; charset=utf-8",
-      "retry-after": String(Math.max(1, Math.ceil(retryAfterSeconds))),
+      ...(retryAfterSeconds === null ? {} : { "retry-after": String(Math.max(1, Math.ceil(retryAfterSeconds))) }),
       "x-content-type-options": "nosniff",
       "x-robots-tag": "noindex, noarchive"
     }

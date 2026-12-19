@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -51,6 +52,8 @@ import {
   resolveD1HttpConfigFromEnv,
   resolveV3DataDir
 } from "./v3/runtime/store-context";
+import { EXPIRING_RETENTION_BLOB_PREFIX_V3 } from "./v3/storage/blob-store";
+import { waitForScanOperationV3 } from "./v3/scanner/wait-for-operation";
 import { resolveV3SharePolicy } from "./v3/share-retention";
 import {
   createCloudflareD1HttpExecutorV3,
@@ -127,6 +130,7 @@ export type RuntimeStatus = {
       blobBackend: "filesystem" | "r2" | "unavailable";
       indexBackend: "sqlite" | "d1-http" | "unavailable";
       schemaReady: boolean;
+      r2ListProbe?: "passed" | "failed";
       reason?: string;
     };
     scannerEgress: "configured" | "default" | "aliased" | "canonicalized";
@@ -191,6 +195,12 @@ export async function runtimeStatus(
     v3Store.healthy = false;
     v3Store.reason = "share-policy-invalid";
     v3Store.warning = "Invalid v3 share policy. Set an age of 1–7 days and an optional positive count. An R2 cap requires D1.";
+  }
+  const r2ListProbe = v3Store.healthy && v3Store.blobBackend === "r2" ? await probeV3R2List() : undefined;
+  if (r2ListProbe === "failed") {
+    v3Store.healthy = false;
+    v3Store.reason = "blob-list-unavailable";
+    v3Store.warning = "The scanner could not verify access to the v3 retention list. New scans are unavailable.";
   }
   if (!v3Store.healthy && v3Store.warning) {
     warnings.push(v3Store.warning);
@@ -275,6 +285,7 @@ export async function runtimeStatus(
         blobBackend: v3Store.blobBackend,
         indexBackend: v3Store.indexBackend,
         schemaReady: v3Store.schemaReady,
+        ...(r2ListProbe ? { r2ListProbe } : {}),
         ...(v3Store.reason ? { reason: v3Store.reason } : {})
       },
       scannerEgress: egressLabel.status,
@@ -333,6 +344,39 @@ function checkWritableDirectoryChain(pathsToVerify: readonly string[]): string |
     accessSync(parent, fsConstants.R_OK | fsConstants.W_OK);
   }
   return null;
+}
+
+// Only one bounded list request per active store per interval. No report
+// content, object keys, provider diagnostics or credentials enter health.
+type R2ListStatus = "passed" | "failed";
+let listProbe: { key: string; expires: number; result: Promise<R2ListStatus> } | undefined;
+
+function probeV3R2List(): Promise<R2ListStatus> {
+  const key = createHash("sha256").update(JSON.stringify([
+    process.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT, process.env.SITE_BEHAVIOR_LAB_R2_BUCKET,
+    process.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID, process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY
+  ])).digest("hex");
+  const now = performance.now();
+  if (listProbe?.key === key && now < listProbe.expires) return listProbe.result;
+  const result = (async (): Promise<R2ListStatus> => {
+    try {
+      const store = resolveBlobStoreFromEnv();
+      if (!store.listKeys) return "failed";
+      const signal = AbortSignal.timeout(2_500);
+      const page = await waitForScanOperationV3(
+        store.listKeys(EXPIRING_RETENTION_BLOB_PREFIX_V3, { limit: 1, signal }), signal
+      );
+      if (page.keys.length > 1 || page.keys.some(k => !k.startsWith(EXPIRING_RETENTION_BLOB_PREFIX_V3))) return "failed";
+      return "passed";
+    } catch {
+      return "failed";
+    }
+  })();
+  const entry = listProbe = { key, expires: now + 30_000, result };
+  void result.then(status => {
+    if (status === "failed") entry.expires = performance.now() + 5_000;
+  });
+  return result;
 }
 
 const D1_COLUMN_PROBE_CONCURRENCY = 3;

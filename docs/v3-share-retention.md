@@ -32,6 +32,13 @@ v1/v2 links. Invalid settings, including a cap with R2 and no D1, disable
 new shares and report `share-policy-invalid` on an otherwise healthy
 store. Existing indexed shares can still be read and cleaned up.
 
+For an otherwise ready R2 store, `r2ListProbe` reports `passed` or
+`failed`. It checks a signed listing of at most one retention key, with
+a 2.5 second deadline. Concurrent requests share the result for up to 30
+seconds on success or five seconds on failure. A failure disables the
+offer to run a scan. A successful list cannot prove that writes, readback
+or deletion work. Verify those separately using the deployment checks.
+
 ## What readers see
 
 `POST /api/v3/scan` returns the saved deadline in `expiresAt`. The report

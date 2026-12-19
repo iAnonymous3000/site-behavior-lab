@@ -1,14 +1,7 @@
-/**
- * Clean HTTP scan-worker dispatch seam & regional egress profile selector for
- * Site Behavior Lab v3.
- *
- * Default deployment is 100% pure Cloudflare (Containers + Workers + D1 + R2).
- * When operators optionally add regional scan workers (e.g. Fly.io / Cloud Run
- * in EU/US/APAC with kernel-level L3/L4 `nftables` SSRF firewalls), they simply
- * register regional HTTPS endpoints + shared HMAC secret via environment config —
- * zero code changes required!
- */
-
+/** Optional authenticated regional dispatch. A locale alone never establishes egress. */
+import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../../report-resource-limits";
+import { regionalDispatchDeadlineMsV3 } from "../scan-deadlines";
+import { readUpstreamV3 } from "./upstream-response";
 import { parseStrictJson } from "../../strict-json";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { applyRegionalProfileV3, type ScanRequestV3 } from "../visit-plan";
@@ -101,15 +94,12 @@ export async function dispatchScanV3(
   const nonce = randomBytes(12).toString("hex");
   const fetchFn = options.fetchImpl ?? fetch;
 
+  const timeoutMs = regionalDispatchDeadlineMsV3(enriched.comparisons?.length ?? 0, upstream.timeoutMs);
   const controller = new AbortController();
-  const onCallerAbort = () => controller.abort(options.signal?.reason);
-  if (options.signal) {
-    if (options.signal.aborted) controller.abort(options.signal.reason);
-    else options.signal.addEventListener("abort", onCallerAbort, { once: true });
-  }
-  const timer = setTimeout(() => controller.abort(), upstream.timeoutMs ?? 60_000);
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+  const timer = setTimeout(() => controller.abort(new DOMException("Regional worker timed out.", "TimeoutError")), timeoutMs);
   try {
-    const resp = await fetchFn(`${upstream.endpointUrl.replace(/\/+$/, "")}/internal/v3/scan`, {
+    const bytes = await readUpstreamV3(fetchFn, `${upstream.endpointUrl.replace(/\/+$/, "")}/internal/v3/scan`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -119,13 +109,10 @@ export async function dispatchScanV3(
         "x-sbl-region": upstream.region
       },
       body,
-      signal: controller.signal
-    });
-    if (!resp.ok) {
-      void resp.body?.cancel().catch(() => {});
-      throw new Error(`Regional worker (${upstream.region}) failed with HTTP ${resp.status}`);
-    }
-    const rawReport = parseStrictJson(await resp.text()) as ScanReportV3;
+      signal
+    }, `Regional worker (${upstream.region})`, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const rawReport = parseStrictJson(text, bytes.byteLength) as ScanReportV3;
     const initiallyRedacted = redactScanReportV3(rawReport);
     const initialIssues = validateReportEvidenceV3(initiallyRedacted);
     if (initialIssues.length > 0) {
@@ -146,6 +133,5 @@ export async function dispatchScanV3(
     return { report: redacted, backend: "regional-http-worker" };
   } finally {
     clearTimeout(timer);
-    options.signal?.removeEventListener("abort", onCallerAbort);
   }
 }

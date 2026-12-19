@@ -364,6 +364,11 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
     const untilNextMinute = 60_000 - (Date.now() % 60_000);
     if (untilNextMinute < 20_000) await new Promise((resolve) => setTimeout(resolve, untilNextMinute + 100));
 
+    for (const resource of ["/api/v3/reports/bad", "/v3/reports/bad", "/%61pi/v3/reports/x/pdf"]) {
+      const response = await mf!.dispatchFetch("https://scanner.invalid" + resource);
+      assert.equal(response.status, 400);
+      assert.equal((await response.json() as { error: string }).error, "Invalid report address.");
+    }
     // A scan with no solved challenge is refused before Siteverify, the quota
     // and the container.
     const subscriber = (host: number) => `2001:db8:aaaa:bbbb::${host.toString(16)}`;
@@ -411,6 +416,8 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
     const seventh = await scan({ "cf-connecting-ip": subscriber(7) });
     assert.equal(seventh.status, 429);
     assert.equal(((await seventh.json()) as { cause?: string }).cause, "request-limit");
+    assert.equal(siteverifyAddresses.length, 6, "an already exhausted quota preserves the one-use challenge");
+    assert.ok(Number(seventh.headers.get("retry-after")) > 0);
     // The neighbouring /64 is another client with its own allowance.
     const neighbour = await scan({ "cf-connecting-ip": "2001:db8:aaaa:bbbc::1" });
     assert.equal(neighbour.status, 200);

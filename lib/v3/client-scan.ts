@@ -15,6 +15,7 @@ import {
 import { isRecord } from "../guards";
 import { BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES } from "../report-resource-limits";
 import { ScanRequestError } from "../scan-client-orchestration";
+import { scanResponseDeadlineMsV3 } from "./scan-deadlines";
 import { buildV3ScanBody, buildV3ScanHeaders } from "./client-urls";
 import { LIVE_SCAN_CONTRACT_V3, LIVE_UPDATE_MESSAGE, supportsLiveReceiptV3 } from "./live-contract";
 import type { RunMode } from "../run-mode-copy";
@@ -46,8 +47,6 @@ export type V3RuntimeScanFetcher = (input: string, init: RequestInit) => Promise
 export const STOPPED_WAITING_V3 =
   "Stopped waiting. The visit may have run and a report may have been saved. Starting again makes a new visit.";
 
-const SINGLE_V3_SCAN_DEADLINE_MS = 180_000;
-const COMPARISON_V3_SCAN_DEADLINE_MS = 300_000;
 const REQUEST_MAY_HAVE_ARRIVED =
   "No usable answer came back from the scanner, which may mean it could not be reached. The request may or may not have been received.";
 
@@ -136,9 +135,7 @@ export async function submitV3Visit(options: SubmissionOptions & {
   const expectedScannerVersion = options.advertisedScannerVersion ?? LIVE_SCAN_CONTRACT_V3.scannerVersion;
   if (!supportsLiveReceiptV3(expectedScannerVersion)) throw new Error(LIVE_UPDATE_MESSAGE);
   const body = { ...options.body, requestId, expectedScannerVersion, receiptVersion: LIVE_SCAN_CONTRACT_V3.receiptVersion };
-  const connectTimeoutMs =
-    options.responseConnectTimeoutMs ??
-    (body.comparisons.length > 0 ? COMPARISON_V3_SCAN_DEADLINE_MS : SINGLE_V3_SCAN_DEADLINE_MS);
+  const connectTimeoutMs = options.responseConnectTimeoutMs ?? scanResponseDeadlineMsV3(body.comparisons.length);
   const operationTimeoutMs =
     options.responseOperationTimeoutMs ?? connectTimeoutMs + CLIENT_FETCH_OPERATION_TIMEOUT_MS;
   const headers = buildV3ScanHeaders({ turnstileToken: body.turnstileToken, accessToken: options.accessToken });

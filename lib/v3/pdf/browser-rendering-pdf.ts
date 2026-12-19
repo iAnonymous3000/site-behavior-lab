@@ -6,6 +6,9 @@
  * are cached by renderer version, report ID and digest.
  */
 
+import { REPORT_PDF_MAX_BYTES } from "../../report-pdf-limits";
+import { readUpstreamV3 } from "../runtime/upstream-response";
+import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
 import { readerNoticesV3 } from "../reader-notices";
@@ -280,7 +283,7 @@ const PDF_RENDER_TIMEOUT_MS = 30_000;
 
 function isValidPdfBytes(bytes: Uint8Array): boolean {
   return (
-    bytes.byteLength >= 5 &&
+    bytes.byteLength >= 5 && bytes.byteLength <= REPORT_PDF_MAX_BYTES &&
     bytes[0] === 0x25 && // %
     bytes[1] === 0x50 && // P
     bytes[2] === 0x44 && // D
@@ -368,7 +371,7 @@ async function renderPdf(
     const url = `${base}/accounts/${encodeURIComponent(cfg.accountId)}/browser-rendering/pdf`;
     const fetchFn = options.fetchImpl ?? fetch;
 
-    const resp = await fetchFn(url, {
+    const pdf = await readUpstreamV3(fetchFn, url, {
       method: "POST",
       headers: {
         authorization: `Bearer ${cfg.apiToken}`,
@@ -382,16 +385,9 @@ async function renderPdf(
           preferCSSPageSize: true
         }
       }),
-      signal: AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS)
-    });
-
-    if (!resp.ok) {
-      void resp.body?.cancel().catch(() => {});
-      throw new Error(`Cloudflare Browser Rendering PDF failed with HTTP ${resp.status}`);
-    }
-    const contentType = (resp.headers.get("content-type") ?? "").toLowerCase();
-    const pdf = new Uint8Array(await resp.arrayBuffer());
-    if ((contentType && !contentType.includes("application/pdf")) || !isValidPdfBytes(pdf)) {
+      signal: options.renderDeadline?.() ?? AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS)
+    }, "Cloudflare Browser Rendering PDF", REPORT_PDF_MAX_BYTES, "application/pdf");
+    if (!isValidPdfBytes(pdf)) {
       throw new Error("Cloudflare Browser Rendering returned an invalid non-PDF payload");
     }
     if (options.cacheStore) {
@@ -404,7 +400,7 @@ async function renderPdf(
     // The render runs to completion under its own deadline, so a caller
     // that leaves neither fails the others nor loses the cache fill.
     const deadline = options.renderDeadline?.() ?? AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS);
-    const pdf = await options.localHtmlToPdf(html, { signal: deadline });
+    const pdf = await waitForScanOperationV3(options.localHtmlToPdf(html, { signal: deadline }), deadline);
     if (!isValidPdfBytes(pdf)) {
       throw new Error("Local PDF renderer returned an invalid non-PDF payload");
     }
@@ -455,7 +451,6 @@ function esc(value: string): string {
 // ---------------------------------------------------------------------------
 
 const LOCAL_PDF_IDLE_SHUTDOWN_MS = 60_000;
-const LOCAL_PDF_MAX_BYTES = 24 * 1024 * 1024;
 let localPdfActive = 0;
 let localPdfBrowserPromise: Promise<import("playwright").Browser> | null = null;
 let localPdfIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -480,101 +475,75 @@ function localPdfRenderAbortError(signal: AbortSignal): Error {
     : new Error("PDF render aborted by caller.");
 }
 
-/** Launch, context, page and route run before the render race, so check the signal after each. */
-function throwIfLocalPdfRenderAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) throw localPdfRenderAbortError(signal);
-}
-
+/** Bound setup and rendering together. Dispose resources that arrive after
+ * cancellation and never put a timed-out launch back in the shared slot. */
 export async function renderHtmlToPdfLocallyV3(
   html: string,
   options: { signal?: AbortSignal } = {}
 ): Promise<Uint8Array> {
-  throwIfLocalPdfRenderAborted(options.signal);
+  if (options.signal?.aborted) throw localPdfRenderAbortError(options.signal);
   if (localPdfActive >= 1) {
     throw new Error("Local PDF renderer busy; retry shortly or append ?format=html.");
   }
+  const deadline = AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
   localPdfActive += 1;
   if (localPdfIdleTimer) {
     clearTimeout(localPdfIdleTimer);
     localPdfIdleTimer = null;
   }
 
+  let launch: Promise<import("playwright").Browser> | null = null;
   let context: import("playwright").BrowserContext | null = null;
   try {
-    const [{ chromium }, { chromiumSandboxEnabled }, { browserProcessEnvironment }] = await Promise.all([
+    const [{ chromium }, { chromiumSandboxEnabled }, { browserProcessEnvironment }] = await waitForScanOperationV3(Promise.all([
       import("playwright"),
       import("../../chromium-sandbox"),
       import("../../browser-process-env")
-    ]);
-    throwIfLocalPdfRenderAborted(options.signal);
+    ]), signal);
+    signal.throwIfAborted();
+    launch = localPdfBrowserPromise ??= chromium.launch({
+      headless: true,
+      timeout: PDF_RENDER_TIMEOUT_MS,
+      chromiumSandbox: chromiumSandboxEnabled(),
+      env: browserProcessEnvironment(),
+      args: ["--disable-background-networking", "--disable-sync", "--metrics-recording-only"]
+    });
+    const browser = await waitForScanOperationV3(launch, signal);
+    signal.throwIfAborted();
+    if (!browser.isConnected()) throw new Error("Local PDF browser disconnected.");
 
-    if (!localPdfBrowserPromise) {
-      localPdfBrowserPromise = chromium.launch({
-        headless: true,
-        chromiumSandbox: chromiumSandboxEnabled(),
-        env: browserProcessEnvironment(),
-        args: ["--disable-background-networking", "--disable-sync", "--metrics-recording-only"]
-      });
-      localPdfBrowserPromise.catch(() => {
-        localPdfBrowserPromise = null;
-      });
+    context = await waitForScanOperationV3(
+      browser.newContext({ javaScriptEnabled: false, offline: true }), signal, late => late.close()
+    );
+    signal.throwIfAborted();
+    const page = await waitForScanOperationV3(context.newPage(), signal, late => late.close());
+    signal.throwIfAborted();
+    await waitForScanOperationV3(page.route("**/*", route => route.abort("blockedbyclient")), signal);
+    signal.throwIfAborted();
+    await waitForScanOperationV3(page.setContent(html, { waitUntil: "load", timeout: 15_000 }), signal);
+    signal.throwIfAborted();
+    const pdf = await waitForScanOperationV3(page.pdf({
+      format: "A4",
+      printBackground: true,
+      preferCSSPageSize: true,
+      outline: true,
+      tagged: true
+    }), signal);
+    if (pdf.byteLength === 0 || pdf.byteLength > REPORT_PDF_MAX_BYTES) {
+      throw new Error(`Local PDF renderer produced an invalid payload size (${pdf.byteLength} bytes).`);
     }
-    const browser = await localPdfBrowserPromise;
-    throwIfLocalPdfRenderAborted(options.signal);
-    if (!browser.isConnected()) {
+    return new Uint8Array(pdf);
+  } catch (error) {
+    if (launch && localPdfBrowserPromise === launch) {
       localPdfBrowserPromise = null;
-      throw new Error("Local PDF browser disconnected.");
+      void launch.then(browser => browser.close()).catch(() => {});
     }
-
-    // Assigned before the check, so the finally below closes a context that
-    // arrives after the deadline.
-    context = await browser.newContext({ javaScriptEnabled: false, offline: true });
-    throwIfLocalPdfRenderAborted(options.signal);
-    const page = await context.newPage();
-    throwIfLocalPdfRenderAborted(options.signal);
-    await page.route("**/*", (route) => route.abort("blockedbyclient"));
-    throwIfLocalPdfRenderAborted(options.signal);
-
-    const renderPromise = (async () => {
-      await page.setContent(html, { waitUntil: "load", timeout: 15_000 });
-      const pdf = await page.pdf({
-        format: "A4",
-        printBackground: true,
-        preferCSSPageSize: true,
-        outline: true,
-        tagged: true
-      });
-      if (pdf.byteLength === 0 || pdf.byteLength > LOCAL_PDF_MAX_BYTES) {
-        throw new Error(`Local PDF renderer produced an invalid payload size (${pdf.byteLength} bytes).`);
-      }
-      return new Uint8Array(pdf);
-    })();
-
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    let onAbort: (() => void) | undefined;
-    try {
-      return await Promise.race([
-        renderPromise,
-        new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(() => reject(new Error("Local PDF render timed out.")), PDF_RENDER_TIMEOUT_MS);
-        }),
-        ...(options.signal
-          ? [
-              new Promise<never>((_, reject) => {
-                onAbort = () => reject(localPdfRenderAbortError(options.signal!));
-                if (options.signal!.aborted) onAbort();
-                else options.signal!.addEventListener("abort", onAbort, { once: true });
-              })
-            ]
-          : [])
-      ]);
-    } finally {
-      if (timeoutId) clearTimeout(timeoutId);
-      if (onAbort && options.signal) options.signal.removeEventListener("abort", onAbort);
-    }
+    if (signal.aborted) throw localPdfRenderAbortError(signal);
+    throw error;
   } finally {
     localPdfActive -= 1;
-    if (localPdfActive === 0) scheduleLocalPdfBrowserShutdown();
+    if (localPdfBrowserPromise) scheduleLocalPdfBrowserShutdown();
     void context?.close().catch(() => {});
   }
 }

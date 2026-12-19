@@ -4934,7 +4934,7 @@ async function gateScanRequest(
       perMinute: AUTHENTICATED_SCAN_RATE_LIMIT_PER_MINUTE,
       perDay: null
     };
-    await assertDeferredScanRateLimitAvailable(rateLimit, env);
+    await assertScanRateLimitAvailable(rateLimit, env);
     return rateLimit;
   }
   const expectedToken = env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim();
@@ -4954,7 +4954,7 @@ async function gateScanRequest(
       perMinute: AUTHENTICATED_SCAN_RATE_LIMIT_PER_MINUTE,
       perDay: null
     };
-    await assertDeferredScanRateLimitAvailable(rateLimit, env);
+    await assertScanRateLimitAvailable(rateLimit, env);
     return rateLimit;
   }
 
@@ -4966,10 +4966,20 @@ async function gateScanRequest(
   }
   assertV3ComparisonsWithinLimit(false);
 
+  const rateLimit: PublicScanRateLimitCharge = {
+    scope: "public",
+    clientHash,
+    cost,
+    perMinute: publicScanRateLimit(env.SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE, DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE),
+    perDay: publicScanRateLimit(env.SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_DAY, DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_DAY)
+  };
   const secret = env.TURNSTILE_SECRET_KEY?.trim();
   if (secret) {
     const token =
       typeof payload.turnstileToken === "string" ? payload.turnstileToken : request.headers.get("cf-turnstile-response") || "";
+    // Leave a one-use challenge intact when quota is already exhausted.
+    // A concurrent request can still win, so the final charge remains atomic.
+    if (token) await assertScanRateLimitAvailable(rateLimit, env);
     await assertTurnstileToken({
       secret,
       token,
@@ -4990,15 +5000,8 @@ async function gateScanRequest(
     );
   }
 
-  const rateLimit: PublicScanRateLimitCharge = {
-    scope: "public",
-    clientHash,
-    cost,
-    perMinute: publicScanRateLimit(env.SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE, DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE),
-    perDay: publicScanRateLimit(env.SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_DAY, DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_DAY)
-  };
   if (chargeMode === "defer") {
-    await assertDeferredScanRateLimitAvailable(rateLimit, env);
+    if (!secret) await assertScanRateLimitAvailable(rateLimit, env);
     return rateLimit;
   }
 
@@ -5016,7 +5019,7 @@ async function gateScanRequest(
 
 // Watch creation checks quota before preparation, then charges it atomically
 // with the watch in admitEncryptedWatchPreparation. Public v3 scans charge up front.
-async function assertDeferredScanRateLimitAvailable(
+async function assertScanRateLimitAvailable(
   rateLimit: PublicScanRateLimitCharge,
   env: Env
 ): Promise<void> {
@@ -5024,8 +5027,8 @@ async function assertDeferredScanRateLimitAvailable(
   try {
     decision = await getContainer(env.SCANNER).peekPublicScanRateLimit(rateLimit);
   } catch (error) {
-    console.error("Could not preflight durable scan-job quota.", error);
-    throw new EdgeScanGateError("Durable scan jobs are temporarily unavailable.", 503);
+    console.error("Could not check scan quota.", error);
+    throw new EdgeScanGateError("Scan quota is temporarily unavailable.", 503);
   }
   if (!decision.allowed) {
     throw new DurableScanJobRateLimitError(rateLimit.scope, decision.retryAfterSeconds);

@@ -37,6 +37,7 @@ import type { CnameResolverFnV3 } from "../probes/cname-probe";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
 import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
+import { resolveWholeScanDeadlineMsV3 } from "../scan-deadlines";
 import { SCANNER_V3_VERSION } from "./version";
 import { waitForScanOperationV3 } from "./wait-for-operation";
 
@@ -71,12 +72,7 @@ export type ScanSiteV3Deps = {
   signal?: AbortSignal;
 };
 
-/**
- * Whole-scan server deadlines: 10 seconds less than the client's deadlines
- * (`lib/v3/client-scan.ts`: 180s without comparisons, 300s with comparisons).
- */
-export const V3_SINGLE_SCAN_DEADLINE_MS = 170_000;
-export const V3_COMPARISON_SCAN_DEADLINE_MS = 290_000;
+export { resolveWholeScanDeadlineMsV3, V3_SINGLE_SCAN_DEADLINE_MS, V3_COMPARISON_SCAN_DEADLINE_MS } from "../scan-deadlines";
 
 /**
  * What a client is told when the whole-scan deadline ends a scan. It names
@@ -85,9 +81,6 @@ export const V3_COMPARISON_SCAN_DEADLINE_MS = 290_000;
  */
 export const V3_SCAN_TIMEOUT_MESSAGE = "Scan timed out before completing.";
 
-export function resolveWholeScanDeadlineMsV3(comparisonsCount: number): number {
-  return comparisonsCount > 0 ? V3_COMPARISON_SCAN_DEADLINE_MS : V3_SINGLE_SCAN_DEADLINE_MS;
-}
 
 const MAX_CONCURRENT_ARMS_PER_SCAN = 3;
 const SHARED_BROWSER_IDLE_SHUTDOWN_MS = 90_000;

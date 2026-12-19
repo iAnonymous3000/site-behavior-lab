@@ -1431,7 +1431,11 @@ test("the /v3 and /v3/explorer form posts only the prepared address", async () =
   // Both pages render CorpusExplorerV3, and its submit handler is the one
   // place the address enters the request body.
   for (const page of ["app/v3/page.tsx", "app/v3/explorer/page.tsx"]) {
-    assert.match(await readFile(page, "utf8"), /<CorpusExplorerV3 \/>/, page);
+    const markup = await readFile(page, "utf8");
+    assert.match(markup, /<CorpusExplorerV3(?: published=\{\{[^{}]*\}\})? \/>/, page);
+    if (page === "app/v3/page.tsx") {
+      assert.match(markup, /version: sample.scannerVersion, baselines: sample.baselines, partial: network.reported.partial/);
+    }
   }
   const form = await readFile("app/_components/v3/CorpusExplorerV3.tsx", "utf8");
   const handler = form.slice(form.indexOf("function prepareVisit"), form.indexOf("return (", form.indexOf("async function handleRunScan")));

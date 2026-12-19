@@ -4,6 +4,7 @@
  * signal summaries and links to interactive reports.
  */
 
+import { V3_REPORT_ID_RE } from "./report-id";
 import { existsSync, readFileSync } from "node:fs";
 import { parseStrictJson } from "../strict-json";
 import path from "node:path";
@@ -35,7 +36,7 @@ export function isNewerSeededV3Report(
 // generalized paths, but do not serialize an unredacted URL into the page.
 function publishedSiteKey(row: IndexedReportRowV3): string | null {
   if (row?.visibility !== "corpus" || !scanDate(row.scannedAt) ||
-      typeof row.reportId !== "string" || !/^\d{8}-[a-f0-9]{16,64}$/.test(row.reportId) ||
+      typeof row.reportId !== "string" || !V3_REPORT_ID_RE.test(row.reportId) ||
       typeof row.canonicalDomain !== "string" || typeof row.finalUrl !== "string" ||
       !/^https?:\/\//.test(row.finalUrl) || /[?#\s\\]/.test(row.finalUrl)) return null;
   const url = safeParseUrl(row.finalUrl);

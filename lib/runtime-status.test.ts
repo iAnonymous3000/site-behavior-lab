@@ -692,6 +692,8 @@ test("runtimeStatus rejects explicit egress regions outside the r2 text envelope
 });
 
 test("runtimeStatus exposes a configured private R2 shadow posture", async () => {
+  // Keep these credentials exclusive to the private shadow sink.
+  process.env[REPORT_STORE_BACKEND_ENV] = "filesystem";
   process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
   process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
   process.env[BUILD_COMMIT_ENV] = "a".repeat(40);
@@ -1245,3 +1247,49 @@ async function loadedAdblock() {
     manifestDigest: "a".repeat(64)
   } as const;
 }
+
+test("v3 readiness requires a signed, bounded R2 listing and never exposes lease identifiers", async () => {
+  process.env[REPORT_STORE_BACKEND_ENV] = "r2";
+  process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
+  process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
+  process.env.SITE_BEHAVIOR_LAB_R2_BUCKET = "health-fixture";
+  process.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT = "https://r2.example.invalid";
+  process.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID = "health-test-key";
+  const requests: Request[] = [];
+  let response = "<ListBucketResult><Contents><Key>v3/retention/expiring/private-record.json</Key></Contents><IsTruncated>false</IsTruncated></ListBucketResult>";
+  globalThis.fetch = async (input, init) => {
+    const req = new Request(input, init);
+    if (new URL(req.url).searchParams.get("prefix") === "v3/retention/expiring/") {
+      requests.push(req);
+      return new Response(response, { status: response === "denied" ? 403 : 200 });
+    }
+    return new Response("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>");
+  };
+  process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY = "fixture-good";
+  const [a, b] = await Promise.all([runtimeStatus(loadedAdblock), runtimeStatus(loadedAdblock)]);
+  for (const status of [a, b, await runtimeStatus(loadedAdblock)]) {
+    assert.equal(status.checks.v3ReportStore.r2ListProbe, "passed");
+    assert.equal(status.scansAvailable, true);
+    assert.equal(isScanRuntimeHealth(status), true);
+    assert.doesNotMatch(JSON.stringify(status), /r2\.example|health-fixture|private-record|health-test-key|fixture-good/);
+  }
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, "GET");
+  assert.equal(new URL(requests[0].url).searchParams.get("max-keys"), "1");
+  assert.match(requests[0].headers.get("authorization") ?? "", /^AWS4-HMAC-SHA256 /);
+  for (const [i, body] of ["denied", "<ListBucketResult></ListBucketResult>",
+    "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>",
+    "<ListBucketResult><Contents><Key>elsewhere</Key></Contents><IsTruncated>false</IsTruncated></ListBucketResult>"].entries()) {
+    process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY = "fixture-bad-" + i;
+    response = body;
+    const status = await runtimeStatus(loadedAdblock);
+    assert.equal(status.checks.v3ReportStore.schemaReady, true);
+    assert.equal(status.checks.v3ReportStore.r2ListProbe, "failed");
+    assert.equal(status.checks.v3ReportStore.reason, "blob-list-unavailable");
+    assert.equal(status.scansAvailable, false);
+    assert.equal(status.capabilities.savedReports, false);
+    assert.equal(isScanRuntimeHealth(status), true);
+    assert.doesNotMatch(JSON.stringify(status), /denied|ListBucketResult|fixture-bad/);
+  }
+  assert.equal(requests.length, 5);
+});

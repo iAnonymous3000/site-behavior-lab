@@ -194,6 +194,13 @@ unless `SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1`. Without that setting, the
 20 scan tokens, 120 reads, and 10 renders a minute are totals for all callers
 together.
 
+The public quota counts admitted visits. The edge checks remaining
+capacity before redeeming a challenge, then charges atomically after
+verification. Simultaneous submissions can still compete for the last
+token. Admission pays for target validation and queueing as well as the
+visit, so DNS failures and a busy scanner can consume quota. The
+separate attempt limit also applies to rejected submissions.
+
 **No longer run.** Durable (restart-safe) scan jobs were admitted through
 the retired `POST /api/scan` route, and encrypted scheduled rescans were
 created at `/api/watches`. Both ran through private Node routes removed with

@@ -120,6 +120,7 @@ export type ScanRuntimeHealth = {
       blobBackend: "filesystem" | "r2" | "unavailable";
       indexBackend: "sqlite" | "d1-http" | "unavailable";
       schemaReady: boolean;
+      r2ListProbe?: "passed" | "failed";
       reason?: string;
     };
   };
@@ -357,6 +358,11 @@ function isChecks(value: unknown): value is NonNullable<ScanRuntimeHealth["check
       value.v3ReportStore.indexBackend !== "d1-http" &&
       value.v3ReportStore.indexBackend !== "unavailable"
     ) {
+      return false;
+    }
+    const probe = value.v3ReportStore.r2ListProbe;
+    if (probe !== undefined && (value.v3ReportStore.blobBackend !== "r2" ||
+        (probe !== "passed" && probe !== "failed") || (probe === "failed" && value.v3ReportStore.healthy))) {
       return false;
     }
     if (value.v3ReportStore.reason !== undefined && typeof value.v3ReportStore.reason !== "string") {
