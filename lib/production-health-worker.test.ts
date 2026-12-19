@@ -15,6 +15,19 @@ const channels = ["HC_SERVICE", "HC_PUBLICATION", "HC_SCHEDULE", "HC_HOURLY", "H
 const bindings = Object.fromEntries(channels.map(name => [name, randomUUID()]));
 const url = (name: string, suffix = "") => `https://hc-ping.com/${bindings[name]}${suffix}`;
 const marker = "unsanitized remote message";
+const gitUrl = "https://github.com/iAnonymous3000/site-behavior-lab.git/info/refs?service=git-upload-pack";
+const gitType = "application/x-git-upload-pack-advertisement";
+const gitHeaders = () => ({ "content-type": gitType, date: new Date().toUTCString() });
+const packet = (line: string) => (Buffer.byteLength(line) + 4).toString(16).padStart(4, "0") + line;
+function advertisement(...commits: string[]) {
+  const head = "a".repeat(40);
+  return packet("# service=git-upload-pack\n") + "0000" +
+    packet(head + " HEAD\0multi_ack symref=HEAD:refs/heads/main object-format=sha1\n") +
+    packet(head + " refs/heads/main\n") + packet(head + " refs/heads/vérification\n") +
+    packet(head + " refs/heads/production-old\n") + packet(head + " refs/tags/production\n") +
+    commits.map(commit => packet(commit + " refs/heads/production\n")).join("") +
+    packet(head + " refs/tags/v1.0.0^{}\n") + "0000";
+}
 
 test("the observer has only a public-network cron trigger and scoped ping secrets", () => {
   assert.deepEqual(Object.keys(worker), ["scheduled"]);
@@ -194,6 +207,7 @@ test("only refused GitHub reads can wait for grace, and a log never reports reco
   let dropLog = false;
   const fetcher = (destination: string, init: RequestInit) => {
     if (init.method === "GET") {
+      if (destination === gitUrl) return new Response(null, { status: 503 });
       const key = destination.replace(/\?monitor=independent-\d+$/, "");
       const status = statuses.get(key);
       return status ? new Response(marker, { status }) : Response.json(endpoints[key]);
@@ -262,6 +276,120 @@ test("only refused GitHub reads can wait for grace, and a log never reports reco
   await tick({});
 });
 
+test("a refused REST ref requires fresh, complete Git evidence and cannot hide a real failure", async () => {
+  const { endpoints, health, runs, delivery, sample } = fixture();
+  runs.workflow_runs[0] = delivery(3, 1, true);
+  const valid = advertisement(health.deployment);
+  let denied = 403;
+  let readGit = () => new Response(valid, { headers: gitHeaders() });
+  let gitReads = 0;
+  let gitRequest: RequestInit | undefined;
+  const messages = new Map<string, string>();
+  const fetcher = (destination: string, init: RequestInit) => {
+    if (init.method === "GET") {
+      if (destination === gitUrl) {
+        gitReads++;
+        gitRequest = init;
+        return readGit();
+      }
+      if (destination.endsWith("/git/ref/heads/production") && denied) {
+        return new Response(marker, { status: denied, headers: { "x-ratelimit-remaining": "0", "x-private": marker } });
+      }
+      return Response.json(endpoints[destination.split("?monitor=")[0]]);
+    }
+    messages.set(destination, String(init.body));
+    return new Response("OK");
+  };
+  async function tick(publication: string, service = "") {
+    gitReads = 0;
+    messages.clear();
+    await observe(Date.now(), bindings, { fetcher });
+    assert.equal(gitReads, Number(denied === 403 || denied === 429));
+    assert.deepEqual([...messages.keys()].sort(), [
+      url("HC_PUBLICATION", publication), url("HC_SERVICE", service), url("HC_SCHEDULE"), url("HC_HOURLY"), url("HC_OBSERVER")
+    ].sort());
+    for (const body of messages.values()) assert.doesNotMatch(body, /unsanitized|https?:|refs\/|vérification/);
+    return JSON.parse(messages.get(url("HC_OBSERVER"))!).productionRef;
+  }
+  for (denied of [403, 429]) {
+    assert.deepEqual(await tick(""), { source: "git", restStatus: denied, quotaExhausted: true });
+    assert.equal(gitRequest?.method, "GET");
+    assert.equal(gitRequest?.redirect, "manual");
+    assert.equal(gitRequest?.credentials, "omit");
+    assert.equal(gitRequest?.cache, "no-store");
+    assert.ok(gitRequest?.signal instanceof AbortSignal);
+    assert.deepEqual(gitRequest.headers, { accept: gitType, "user-agent": "Site-Behavior-Lab-Observer" });
+  }
+  health.scansAvailable = false;
+  await tick("", "/fail");
+  health.scansAvailable = true;
+  sample.privateText = marker.toUpperCase();
+  await tick("/fail");
+  sample.privateText = marker;
+  for (const body of [advertisement(), advertisement("a".repeat(40))]) {
+    readGit = () => new Response(body, { headers: gitHeaders() });
+    await tick("/fail");
+    const issues = JSON.parse(messages.get(url("HC_PUBLICATION", "/fail"))!).issues;
+    if (body === advertisement()) assert.equal(issues.production.reason, "missing-production-ref");
+    else assert.equal(issues.deployment.reason, "revision-mismatch");
+  }
+  for (const body of [
+    valid.slice(0, -1), valid + "0000", valid.replace("001e", "0003"), valid.replace("001e", "001z"),
+    valid.replace("object-format=sha1", "object-format=sha2"), valid.replace("upload", "upload".toUpperCase()),
+    valid.replace("vérification", "verification"), valid.replace("refs/tags", "refs/\0ags"),
+    advertisement(health.deployment, health.deployment), advertisement(health.deployment, "b".repeat(40)),
+    advertisement("0".repeat(40)), advertisement("g".repeat(40)), marker,
+    valid.slice(0, -4) + packet("a".repeat(40) + " refs/heads/" + "x".repeat(65500)) + "0000"
+  ]) {
+    readGit = () => new Response(body, { headers: gitHeaders() });
+    assert.equal((await tick("/log")).source, null);
+  }
+  for (const options of [
+    { status: 302, headers: { ...gitHeaders(), location: "https://elsewhere.invalid" } },
+    { headers: { ...gitHeaders(), age: "5" } }, { headers: { ...gitHeaders(), "content-type": "text/html" } },
+    { headers: { ...gitHeaders(), "content-length": String(256 * 1024 + 1) } },
+    { headers: { ...gitHeaders(), date: "invalid" } },
+    ...[-1, 1].map(sign => ({ headers: { ...gitHeaders(), date: new Date(Date.now() + sign * 120_000).toUTCString() } }))
+  ]) {
+    readGit = () => new Response(valid, options);
+    await tick("/log");
+  }
+  for (denied of [404, 500]) await tick("/fail");
+  denied = 0;
+  assert.deepEqual(await tick(""), { source: "rest" });
+});
+
+test("a stalled Git read has one deadline and cannot report publication success", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { endpoints, runs, delivery } = fixture();
+  runs.workflow_runs[0] = delivery(3, 1, true);
+  for (const phase of ["headers", "body"]) {
+    const started = Promise.withResolvers<void>();
+    const messages = new Map<string, string>();
+    const fetcher = (destination: string, init: RequestInit) => {
+      if (init.method !== "GET") {
+        messages.set(destination, String(init.body));
+        return new Response("OK");
+      }
+      if (destination.endsWith("/git/ref/heads/production")) return new Response(null, { status: 403 });
+      if (destination !== gitUrl) return Response.json(endpoints[destination.split("?monitor=")[0]]);
+      started.resolve();
+      return phase === "headers" ? new Promise<never>(() => {})
+        : new Response(new ReadableStream(), { headers: gitHeaders() });
+    };
+    const tick = observe(Date.now(), bindings, { fetcher });
+    await started.promise;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    t.mock.timers.tick(10_000);
+    await tick;
+    assert.equal(messages.size, 5);
+    assert.ok(messages.has(url("HC_SERVICE")));
+    assert.ok(messages.has(url("HC_PUBLICATION", "/log")));
+    assert.deepEqual(JSON.parse(messages.get(url("HC_OBSERVER"))!).productionRef,
+      { source: null, restStatus: 403, gitReason: "timeout" });
+  }
+});
+
 test("workerd reports missing checks, pending work, independent service failure and recovery", { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-observer-"));
   let mf: Miniflare | undefined;
@@ -271,6 +399,7 @@ test("workerd reports missing checks, pending work, independent service failure 
     ], { env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", WRANGLER_LOG_PATH: dir }, stdio: "pipe" });
     const { endpoints, health, runs, delivery } = fixture();
     let githubDenied = false;
+    let gitAvailable = false;
     const reads: string[] = [];
     const pings = new Map<string, string>();
     const headers: Headers[] = [];
@@ -283,6 +412,11 @@ test("workerd reports missing checks, pending work, independent service failure 
           const name = request.url.replace(/\?monitor=independent-\d+$/, "");
           reads.push(name);
           headers.push(new Headers(Object.fromEntries(request.headers)));
+          if (name === gitUrl) {
+            return gitAvailable
+              ? new WorkerResponse(advertisement(health.deployment), { headers: gitHeaders() })
+              : new WorkerResponse(null, { status: 503 });
+          }
           if (githubDenied && name.startsWith("https://api.github.com/")) {
             return new WorkerResponse(marker, { status: 403 });
           }
@@ -298,7 +432,7 @@ test("workerd reports missing checks, pending work, independent service failure 
       reads.length = headers.length = 0;
       const outcome = await cron.scheduled({ scheduledTime: new Date(), cron: config.triggers.crons[0] });
       assert.deepEqual(outcome, { outcome: "ok", noRetry: true });
-      assert.deepEqual(reads.sort(), Object.keys(endpoints).sort());
+      assert.deepEqual(reads.sort(), [...Object.keys(endpoints), ...(githubDenied ? [gitUrl] : [])].sort());
       for (const values of headers) {
         assert.equal(values.get("user-agent"), "Site-Behavior-Lab-Observer");
         assert.equal(values.get("authorization"), null);
@@ -329,6 +463,10 @@ test("workerd reports missing checks, pending work, independent service failure 
     await tick({ HC_PUBLICATION: "/log", HC_SCHEDULE: "/log", HC_HOURLY: "/log" });
     health.scansAvailable = false;
     await tick({ HC_SERVICE: "/fail", HC_PUBLICATION: "/log", HC_SCHEDULE: "/log", HC_HOURLY: "/log" });
+    gitAvailable = true;
+    await tick({ HC_SERVICE: "/fail", HC_SCHEDULE: "/log", HC_HOURLY: "/log" });
+    assert.deepEqual(JSON.parse(pings.get("POST " + url("HC_OBSERVER"))!).productionRef,
+      { source: "git", restStatus: 403 });
     githubDenied = false;
     health.scansAvailable = true;
     await tick({});

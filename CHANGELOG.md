@@ -54,6 +54,12 @@ API, and a release tag never declares one.
 
 ### Changed
 
+- Scanner `sbl-v3.26.0` preserves evidence of a script checking ten
+  distinct font families and requests for high-entropy client hints when
+  other calls fill the log. [Capture limits](docs/limitations.md) still
+  apply. Lost log entries keep coverage partial.
+- If GitHub refuses a production ref read, the [observer](docs/production-health-monitor.md)
+  can verify the branch through Git. This cannot clear a schedule alert.
 - Scanner `sbl-v3.25.0` continues checking open shadow roots after an
   unresolved label. A busy canvas or font API can no longer fill the
   auxiliary log to the exclusion of other APIs. Both incomplete field

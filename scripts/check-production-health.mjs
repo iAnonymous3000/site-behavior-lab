@@ -8,6 +8,7 @@ import { statusMatchesManifestV3, summarizeStatusManifestV3 } from "../lib/statu
 import { parseStrictJson } from "../lib/strict-json.ts";
 import { readResponseBytesWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
 import { productionV3StoreReady } from "./production-v3-posture.mjs";
+import { readProductionGitRef } from "./production-git-ref.mjs";
 
 // Keep the public observer usable in Web Workers without pulling in the
 // deployer's subprocess and filesystem imports. Assert parity with CI and
@@ -30,7 +31,7 @@ const workflow = `${github}/actions/workflows/production-health.yml`;
 const scanner = "https://scan.sitebehavior.org";
 const snapshotUrl = "https://sitebehavior.org/status/snapshot.json";
 const manifestUrl = "https://sitebehavior.org/v3/manifest.json";
-const sha = value => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+const sha = value => typeof value === "string" && /^[0-9a-f]{40}$/.test(value) && value !== "0".repeat(40);
 const id = value => Number.isSafeInteger(value) && value > 0;
 function instant(value) {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) return NaN;
@@ -59,6 +60,8 @@ async function read(fetcher, url, timeoutMs, report = null) {
         const reason = response.status >= 300 && response.status < 400 ? "redirect" : "http-error";
         return {
           ...(metadata ? unverified : failure)(reason),
+          ...(url.startsWith(github) && response.headers.get("x-ratelimit-remaining") === "0"
+            ? { quotaExhausted: true } : {}),
           httpStatus: response.status, elapsedMs: Math.round(performance.now() - start)
         };
       }
@@ -87,6 +90,29 @@ async function read(fetcher, url, timeoutMs, report = null) {
       phase, elapsedMs: Math.round(performance.now() - start)
     };
   }
+}
+
+export function githubDenied(check) {
+  return check?.status === "unverified" && check.reason === "http-error" &&
+    (check.httpStatus === 403 || check.httpStatus === 429);
+}
+
+async function productionRef(ref, options) {
+  if (githubDenied(ref)) {
+    // A one-time branch read can establish the exact revision. It cannot
+    // establish workflow activity or turn an unknown schedule into success.
+    const git = await readProductionGitRef(options);
+    if (git.status === "unverified") return { ...ref, gitReason: git.reason };
+    return {
+      ...git, source: "git", restStatus: ref.httpStatus,
+      ...(ref.quotaExhausted ? { quotaExhausted: true } : {})
+    };
+  }
+  if (ref.status) return ref;
+  const { data, elapsedMs } = ref;
+  return data?.ref === "refs/heads/production" && data.object?.type === "commit" && sha(data.object.sha)
+    ? { ...ok, commit: data.object.sha, source: "rest", elapsedMs }
+    : { ...unverified("invalid-ref"), elapsedMs };
 }
 
 function scannerCheck(data, now) {
@@ -261,8 +287,9 @@ export async function checkProductionHealth({
       results[index] = await read(fetcher, urls[index], timeoutMs);
     }
   }));
-  const now = clock();
   const [pages, health, ingress, corpus, ref, monitor, runs, snapshot, manifest] = results;
+  const production = await productionRef(ref, { repository: REPOSITORY, fetcher, clock, timeoutMs });
+  const now = clock();
   function evaluate(source, assess) {
     return source.status ? source : { ...assess(source.data), elapsedMs: source.elapsedMs };
   }
@@ -275,9 +302,7 @@ export async function checkProductionHealth({
     ingress: evaluate(ingress, ingressCheck),
     corpus: evaluate(corpus, data => data?.ok === true && id(data.stats?.distinctSites)
       ? { ...ok, sites: data.stats.distinctSites } : failure("invalid-stats")),
-    production: evaluate(ref, data => data?.ref === "refs/heads/production" &&
-      data.object?.type === "commit" && sha(data.object.sha)
-      ? { ...ok, commit: data.object.sha } : unverified("invalid-ref")),
+    production,
     workflow: evaluate(monitor, data => {
       if (data?.path !== WORKFLOW) return unverified("invalid-workflow");
       if (data.state === "active") return ok;

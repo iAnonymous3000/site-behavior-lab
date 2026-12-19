@@ -31,7 +31,8 @@ and test both failure and recovery notifications to the operator.
 | `HC_OBSERVER` | Cron arrived on time and the receiver acknowledged all four signals | Inspect Cloudflare cron event status, CPU limits, missing channels and receiver availability before drawing a conclusion about the site. |
 
 Each invocation runs the [same public checks as the CLI](../scripts/check-production-health.mjs).
-The nine base GET requests and one optional report read are anonymous.
+The nine base GET requests, the conditional branch read below and the
+optional report read are anonymous.
 Each has a ten-second deadline covering headers and bounded response bodies. The Worker uses a [public fetch path](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
 even in the site's own zone. It never submits a scan, triggers a workflow
 or consumes a scan token. It cannot replace the deployment-linked scan,
@@ -90,15 +91,16 @@ establishing whether the site was available between observations.
 
 The [receiver](https://healthchecks.io/docs/http_api/) gets up to five HTTPS
 POST requests per invocation. Each group sends a failure signal for failed
-or unverified checks, with two exceptions. A pending run or a GitHub API
-403 or 429 sends a log event if there is no other problem in the group.
-When GitHub refuses the production ref, the missing revision can wait only
-if Pages and the scanner both report the same valid commit. A mismatch,
+or unverified checks, with two exceptions. A pending run or a check left
+unverified by a GitHub API 403 or 429 sends a log event if there is no
+other problem in the group. If both sources for the production ref are
+unavailable after that refusal, the missing revision can wait only if
+Pages and the scanner both report the same valid commit. A mismatch,
 stale data, a site endpoint error or an overdue workflow still fails its
 group immediately.
 
 A log event cannot clear an incident or reset the missing-success timer.
-With the schedule above, two consecutive refused reads leave the check
+With the schedule above, two consecutive unverified reads leave the check
 overdue 20 minutes after the first missed success. Only a fully verified
 sample recovers that group. The CLI still reports unverified evidence.
 Keep failure emails visible even for the deployment check, which covers
@@ -108,6 +110,41 @@ Unknown UUIDs and rate limits can return HTTP 200. The Worker also requires
 the exact acknowledgement body `OK`. Each acknowledgement has a five-second
 deadline. Events more than five minutes late are rejected, and retries are
 disabled.
+
+## Check a publication alert
+
+First compare the Pages and scanner revisions. Check the manifest and
+sample result even if GitHub could not answer. A revision mismatch,
+changed sample or stale publication still fails immediately.
+
+The CLI and observer normally read `refs/heads/production` through the
+GitHub REST API. Only a 403 or 429 on that ref permits one additional
+anonymous [Git ref read](../scripts/production-git-ref.mjs) from the same
+public repository. This is a separate transport on the same provider.
+It uses [Git smart HTTP](https://git-scm.com/docs/gitprotocol-http#_smart_clients)
+and requests no objects. It accepts a complete SHA-1 advertisement up to
+256 KiB, with a response date within one minute of the observer's clock
+and no positive cache age. The exact production branch must occur once.
+Neither `HEAD`, `main` nor a tag can stand in for it.
+
+Inspect `productionRef` in the observer heartbeat or `checks.production`
+in the CLI. The recorded source is `rest` or `git` when the read succeeds.
+The heartbeat keeps the refused REST status even after a successful Git read.
+A 403 alone does not establish rate limiting. The optional
+`quotaExhausted` flag records a [remaining REST quota](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+of zero. No raw headers or other branch names go to the receiver.
+
+| Observation | What happens |
+| --- | --- |
+| Git confirms the branch matches both deployments | The revision check passes. The sample, source dates and other publication checks must still pass. |
+| A complete advertisement omits production, or the branch differs from a deployment | Publication fails immediately. Check the promotion and deployments. |
+| Git times out, redirects, returns stale data or gives an unreadable or ambiguous response | The revision remains unverified. Inspect `gitReason`. Only matching, valid site revisions with no other failure can wait for grace. |
+| GitHub refuses a workflow or schedule read | The Git branch cannot supply that evidence. Check the Actions history and backup probe times separately. |
+
+To compare the branch directly from a trusted checkout, run
+`git ls-remote --refs origin refs/heads/production`. Check the full hash
+against the public receipts. A later match cannot resolve what happened
+during a gap. Keep the missing-success alert enabled.
 
 ## Rehearse locally
 
@@ -158,7 +195,13 @@ failure and 2 means pending or incomplete evidence.
    and compare the five received timestamps and outcomes with the CLI. Inspect
    [Workers CPU usage and limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
    on real payloads. A Free plan allows 10 ms of CPU per cron invocation.
-   Do not assume a local test proves this budget.
+   The December 19, 2026 dashboard window from 16:30 to 16:44 UTC for
+   version `d700b0be` contained one invocation. It showed 24 ms CPU
+   and 1,630 ms wall time at p99, with no errors. This predates the Git
+   read and already exceeds the Free CPU budget. One observation cannot
+   estimate a typical or tail cost. Size for the measured workload and
+   verify several rotations, including the extra read, before relying on
+   a deployment. Inspect CPU limit errors and missing heartbeats together.
 4. On isolated test checks, exercise explicit failure, a missed heartbeat and
    recovery. Verify the operator actually receives each notification. Record
    the version, timestamps and outcome without ping URLs or UUIDs. Keep the

@@ -1,6 +1,6 @@
 // Cron only. No request handler, storage bindings, GitHub token or scanner
 // credentials. Healthchecks owns the incident transitions and absence timers.
-import { checkProductionHealth } from "../scripts/check-production-health.mjs";
+import { checkProductionHealth, githubDenied } from "../scripts/check-production-health.mjs";
 import { checkTime, ping, uuid } from "../scripts/production-health-signal.mjs";
 
 const groups = {
@@ -17,14 +17,8 @@ function checkConfiguration(env) {
   }
 }
 
-// A refused GitHub read says nothing about site availability. Let the next
-// quarter-hour observation resolve it within the receiver's 20-minute grace.
-// Never extend grace by sending a success for an unverified observation.
-function githubDenied(check) {
-  return check?.status === "unverified" && check.reason === "http-error" &&
-    (check.httpStatus === 403 || check.httpStatus === 429);
-}
-
+// A refused GitHub read says nothing about site availability. Never
+// extend grace by sending a success for an unverified observation.
 function waitForNextObservation(name, checks) {
   const check = checks[name];
   if (check?.status === "pending") return true;
@@ -49,6 +43,7 @@ function summarize(names, checks) {
     // Send only classifications produced by the checker and bounded timings.
     issues[name] = check
       ? { status: check.status, reason: check.reason, phase: check.phase, elapsedMs: check.elapsedMs,
+          gitReason: check.gitReason, quotaExhausted: check.quotaExhausted,
           httpStatus: check.httpStatus, createdAt: check.createdAt, maxAgeMinutes: check.maxAgeMinutes }
       : { status: "unverified", reason: "missing-evidence" };
   }
@@ -77,6 +72,12 @@ export async function observe(scheduledTime, env, { fetcher = fetch, clock = Dat
   checkTime(scheduledTime, clock());
   const acknowledged = await ping(fetcher, env.HC_OBSERVER, missing.length ? "/fail" : "", {
     observedAt, scheduledAt: new Date(scheduledTime).toISOString(), missing, receipts,
+    productionRef: {
+      source: checks.production.source ?? null,
+      restStatus: checks.production.restStatus ?? checks.production.httpStatus,
+      quotaExhausted: checks.production.quotaExhausted,
+      gitReason: checks.production.gitReason
+    },
     // Delivery, public readback and receiver acknowledgement answer different
     // questions. Neither a heartbeat nor a deep delivery proves a scan ran.
     nativeDelivery: {
