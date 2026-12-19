@@ -262,6 +262,12 @@ test("the production Worker refuses concurrent malformed requests before contain
         ["GET", jobPath],
         ["DELETE", jobPath],
         ["HEAD", jobPath],
+        ["GET", jobPath + "/restart-evidence"],
+        ["POST", jobPath + "/restart-runtime"],
+        ["GET", jobPath.replace("/scans/", "/%73cans/") + "/restart-%65vidence/"],
+        ["POST", jobPath.replace("/api/", "/%61pi/") + "/restart-%72untime/?retry=1"],
+        ["PATCH", "/api/scans/"],
+        ["OPTIONS", jobPath],
         ["OPTIONS", "/api/scan"]
       ] as const) {
         const retired = await mf.dispatchFetch(`https://scanner.invalid${retiredPath}`, {

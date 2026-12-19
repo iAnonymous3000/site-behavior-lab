@@ -30,9 +30,7 @@ import {
 import {
   SCAN_ADMISSION_CAPABILITY_HEADER,
   SCAN_ADMISSION_COMMITMENT_HEADER,
-  SCAN_ADMISSION_RECOVERY_PATH,
-  hashScanAdmissionCapabilityToken,
-  scanAdmissionCredentialFromHeaders
+  SCAN_ADMISSION_RECOVERY_PATH
 } from "../lib/scan-admission-capability";
 import {
   ScanAdmissionCapacityError,
@@ -161,15 +159,8 @@ import { parseHostedScanPlan } from "../lib/v3/hosted-scan-plan";
 import {
   findDurableScanJob,
   registerDurableScanJob,
-  parseScanJobPath,
   type DurableScanJobRegistration
 } from "../lib/durable-scan-job-registry";
-import {
-  durableScanJobCancellationResponse,
-  recoverDurableScanJobCancellationResponse,
-  recoverDurableScanJobResponse,
-  recoverDurableScanJobSnapshotResponse
-} from "../lib/durable-scan-job-recovery";
 import {
   DURABLE_SCAN_JOB_MAX_ATTEMPTS,
   DurableScanJobCapacityError,
@@ -206,7 +197,6 @@ import {
 import {
   isDurableRestartGithubRunId
 } from "../lib/durable-restart-control-auth";
-import { executeDurableRestartRoute } from "../lib/durable-restart-route-authorization";
 import { settleSynchronizeAndPurgeDurableScanJobs } from "../lib/durable-scan-job-retention";
 import {
   readDurableScanJobInternalResponseBytes,
@@ -2965,73 +2955,6 @@ export default {
       if (refusal) return refusal;
     }
 
-    // Every reading of a scan job path below goes through the decoding parser,
-    // because Next decodes route segments: an encoded spelling of the id is
-    // the same job, and a literal-only match let it reach Node past the
-    // charge, the access check and the HEAD refusal. An id segment that will
-    // not decode is refused here rather than handed to Node.
-    const scanJobPath = parseScanJobPath(url.pathname);
-    if (scanJobPath?.kind === "malformed") {
-      return malformedScanJobPathResponse(request, env);
-    }
-    // A job is polled with GET and cancelled with DELETE, and both settle
-    // below under the job's edge controls. A HEAD would be forwarded past
-    // them, and Next answers a HEAD by running the route's GET handler, so it
-    // is answered here instead.
-    if (request.method === "HEAD" && scanJobPath?.kind === "job") {
-      return new Response(null, {
-        status: 405,
-        headers: {
-          ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
-          allow: "GET, DELETE, OPTIONS",
-          "cache-control": "no-store"
-        }
-      });
-    }
-    const scanJobId =
-      (request.method === "GET" || request.method === "DELETE") && scanJobPath?.kind === "job" ? scanJobPath.jobId : null;
-
-    const durableRestartEvidenceJobId = parseDurableRestartEvidencePath(
-      url.pathname
-    );
-    if (durableRestartEvidenceJobId) {
-      if (request.method !== "GET" || url.search) return privateRouteNotFound();
-      return handleDurableRestartEvidenceRequest(
-        request,
-        env,
-        durableRestartEvidenceJobId
-      );
-    }
-
-    const durableRestartRuntimeJobId = parseDurableRestartRuntimePath(
-      url.pathname
-    );
-    if (durableRestartRuntimeJobId) {
-      if (
-        request.method !== "POST" ||
-        url.search ||
-        request.body !== null
-      ) {
-        return privateRouteNotFound();
-      }
-      return handleDurableRestartRuntimeRequest(
-        request,
-        env,
-        durableRestartRuntimeJobId
-      );
-    }
-
-    if (scanJobId) {
-      // Existing Phase-2 rows remain authoritative through a flag rollback or
-      // temporary misconfiguration. The flag gates new admission, not retained
-      // status/cancellation truth; a genuine Phase-1 job still falls through.
-      const durableResponse = await handleDurableScanJobRequest(request, env, scanJobId);
-      if (durableResponse) return durableResponse;
-      const response = await forwardToContainer(request, env);
-      if (response.status !== 404) return response;
-      return recoverRegisteredScanJob(request, env, scanJobId, response);
-    }
-
     // Every public report route settles here before it can reach the
     // container: the pages under /reports/:id, the report JSON and the PDF.
     // A method that is not a read is answered at the edge (Next renders a page
@@ -3681,267 +3604,6 @@ function encryptedWatchUnavailableResponse(request: Request, env: Env): Response
   );
 }
 
-async function handleDurableScanJobRequest(
-  request: Request,
-  env: Env,
-  jobId: string
-): Promise<Response | null> {
-  // Sample before authentication/rate-limit RPCs can wake the singleton. The
-  // staging canary uses only a derived boolean to prove terminalization
-  // preceded the very first status request; no internal timestamp is exposed.
-  const statusRequestStartedAt = Date.now();
-  // Authenticate and bound capability probes before even a read-only DO RPC;
-  // otherwise guessed IDs become an existence oracle and unbounded work source.
-  const tokenFailure = await refuseUnauthorizedDurableScanJobControl(request, env);
-  if (tokenFailure) return tokenFailure;
-  const scanner = getContainer(env.SCANNER);
-  let snapshot: DurableScanJobSnapshot | null;
-  try {
-    // One RPC for the charge and the read. A poll runs every few seconds for
-    // the life of a job, so the pair was the single hottest DO cost here.
-    const polled = await scanner.chargeAndFindDurableJob({
-      clientHash: await publicClientHash(request.headers),
-      jobId
-    });
-    if (!polled.charge.allowed) {
-      return gateErrorResponse(
-        new EdgeScanGateError(
-          `Too many report requests. Try again in about ${formatPublicScanRetryAfter(polled.charge.retryAfterSeconds)}.`,
-          429,
-          undefined,
-          polled.charge.retryAfterSeconds
-        ),
-        request,
-        env
-      );
-    }
-    snapshot = polled.snapshot;
-  } catch (error) {
-    console.error("Could not read authoritative durable scan-job status.", error);
-    return durableUnavailableResponse(request, env);
-  }
-  // Compatibility for jobs admitted immediately before the Phase-2 flag was
-  // enabled: fall through to the unchanged process/Phase-1 recovery path.
-  if (!snapshot) return null;
-  const source = new Response(null, {
-    headers: {
-      ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
-      "cache-control": "no-store"
-    }
-  });
-
-  if (request.method === "DELETE") {
-    try {
-      const cancelled = await scanner.cancelDurableJob(jobId);
-      if (cancelled.status === "conflict") return publicJobConflictResponse(request, env, cancelled.publishing);
-      return durableScanJobCancellationResponse(cancelled.snapshot, source);
-    } catch (error) {
-      console.error("Could not cancel an authoritative durable scan job.", error);
-      return durableUnavailableResponse(request, env);
-    }
-  }
-
-  let stagingFault: DurableReplayFault | null = null;
-  if (durableReplayFaultConfig(env).status === "ready") {
-    try {
-      stagingFault = await scanner.findStagingDurableReplayFault(jobId);
-    } catch (error) {
-      console.error("Could not read staging durable replay evidence.", error);
-      return durableUnavailableResponse(request, env);
-    }
-  }
-
-  return recoverDurableScanJobSnapshotResponse(snapshot, source, {
-    fetchReport: (reportId, signal) => {
-      const reportUrl = new URL(request.url);
-      reportUrl.pathname = `/api/reports/${reportId}`;
-      reportUrl.search = "";
-      const headers = new Headers(request.headers);
-      headers.delete("content-length");
-      headers.delete("content-type");
-      return forwardToContainer(
-        new Request(reportUrl, { method: "GET", headers, signal }),
-        env
-      );
-    },
-    signal: request.signal,
-    onReportError: (error) => console.error("Could not read a durable scan-job report.", error),
-    ...(stagingFault
-      ? {
-          stagingFaultEvidence: {
-            faultMode: stagingFault.mode,
-            attempts: snapshot.attemptCount,
-            triggered: stagingFault.triggeredAt !== null,
-            triggeredGeneration: stagingFault.triggeredGeneration,
-            finishedBeforeStatusRequest:
-              snapshot.finishedAt !== null && snapshot.finishedAt < statusRequestStartedAt
-          }
-        }
-      : {})
-  });
-}
-
-function parseDurableRestartEvidencePath(pathname: string): string | null {
-  const prefix = "/api/scans/";
-  const suffix = "/restart-evidence";
-  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return null;
-  const jobId = pathname.slice(prefix.length, -suffix.length);
-  return isScanJobId(jobId) ? jobId : null;
-}
-
-function parseDurableRestartRuntimePath(pathname: string): string | null {
-  const prefix = "/api/scans/";
-  const suffix = "/restart-runtime";
-  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return null;
-  const jobId = pathname.slice(prefix.length, -suffix.length);
-  return isScanJobId(jobId) ? jobId : null;
-}
-
-async function handleDurableRestartEvidenceRequest(
-  request: Request,
-  env: Env,
-  jobId: string
-): Promise<Response> {
-  const expectedMonitorToken =
-    env.SITE_BEHAVIOR_LAB_SYNTHETIC_MONITOR_TOKEN?.trim();
-  const suppliedMonitorToken = request.headers
-    .get(SYNTHETIC_MONITOR_TOKEN_HEADER)
-    ?.trim();
-  if (
-    !isProductionSyntheticMonitorToken(expectedMonitorToken) ||
-    !suppliedMonitorToken ||
-    !(await constantTimeEqual(suppliedMonitorToken, expectedMonitorToken))
-  ) {
-    return privateRouteNotFound();
-  }
-
-  const key = await scanAdmissionStoreKeyFromRecoveryHeaders(request.headers);
-  const reportId = request.headers
-    .get(DURABLE_RESTART_REPORT_ID_HEADER)
-    ?.trim();
-  if (!key || !isScanJobId(reportId) || reportId === jobId) {
-    return privateRouteNotFound();
-  }
-
-  try {
-    const snapshot = await getContainer(env.SCANNER).readDurableRestartEvidence({
-      key,
-      jobId,
-      reportId
-    });
-    if (!snapshot) return privateRouteNotFound();
-    return new Response(JSON.stringify(snapshot), {
-      status: 200,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store"
-      }
-    });
-  } catch (error) {
-    console.error("Could not read bounded durable restart evidence.", error);
-    return privateControlResponse(503);
-  }
-}
-
-async function handleDurableRestartRuntimeRequest(
-  request: Request,
-  env: Env,
-  jobId: string
-): Promise<Response> {
-  const key = await scanAdmissionStoreKeyFromRecoveryHeaders(
-    request.headers
-  );
-  // The pure gate owns verifyDurableRestartControlAuthorization together with
-  // the monitor, collision, identifier, and admission-presence decisions.
-  try {
-    const result = await executeDurableRestartRoute(
-      {
-        expectedMonitorToken:
-          env.SITE_BEHAVIOR_LAB_SYNTHETIC_MONITOR_TOKEN,
-        suppliedMonitorToken: request.headers.get(
-          SYNTHETIC_MONITOR_TOKEN_HEADER
-        ),
-        expectedRestartToken:
-          env.SITE_BEHAVIOR_LAB_DURABLE_RESTART_TOKEN,
-        secretCollisionCandidates: [
-          env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN,
-          env.SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY,
-          env.SITE_BEHAVIOR_LAB_DURABLE_JOBS_INTERNAL_TOKEN,
-          env.SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN,
-          env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID,
-          env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY,
-          env.SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_KEY,
-          env.SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_PREVIOUS_KEY,
-          env.SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_ACCESS_TOKEN,
-          env.TURNSTILE_SECRET_KEY
-        ],
-        githubRunId: request.headers.get(
-          DURABLE_RESTART_RUN_ID_HEADER
-        ),
-        jobId,
-        reportId: request.headers.get(
-          DURABLE_RESTART_REPORT_ID_HEADER
-        ),
-        restartAuthorization: request.headers.get(
-          DURABLE_RESTART_AUTHORIZATION_HEADER
-        ),
-        admissionKey: key
-      },
-      {
-        admissionMatches: async (authorization) =>
-          (await getContainer(
-            env.SCANNER
-          ).readDurableRestartEvidence({
-            key: authorization.admissionKey,
-            jobId: authorization.jobId,
-            reportId: authorization.reportId
-          })) !== null,
-        destroyRuntime: (authorization) =>
-          getContainer(
-            env.SCANNER
-          ).destroyDurableRuntimeForEvidence({
-            key: authorization.admissionKey,
-            githubRunId: authorization.githubRunId,
-            jobId: authorization.jobId,
-            reportId: authorization.reportId
-          })
-      }
-    );
-    if (result.status === "not-found") {
-      return privateRouteNotFound();
-    }
-    if (result.status === "pending") {
-      return privateControlResponse(503);
-    }
-    return new Response(JSON.stringify(result.snapshot), {
-      status: 200,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store"
-      }
-    });
-  } catch (error) {
-    console.error(
-      "Could not cross the bounded durable runtime destroy boundary.",
-      error
-    );
-    return privateControlResponse(503);
-  }
-}
-
-/**
- * Refuse an unauthenticated control request before ANY Durable Object RPC, so
- * a guessed job id cannot wake the singleton or become an existence oracle.
- * The read budget is charged by the same RPC that answers the poll.
- */
-async function refuseUnauthorizedDurableScanJobControl(request: Request, env: Env): Promise<Response | null> {
-  const expectedToken = env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim();
-  if (expectedToken && !(await scanAccessTokenMatches(request.headers, expectedToken))) {
-    return gateErrorResponse(new EdgeScanGateError("Unauthorized scan request.", 401, "access-key-required"), request, env);
-  }
-  return null;
-}
-
 // A sanity ceiling for the renewal wire only. The authoritative bound is the
 // row's own total_runs, which the store clamps against on write.
 const DURABLE_SCAN_JOB_MAX_TOTAL_RUNS = 2;
@@ -4109,17 +3771,6 @@ function durableReconciliationOutcome(
   return "retryable";
 }
 
-/** An empty 400: the path names no job either side could agree on, and no body adds a sentence. */
-function malformedScanJobPathResponse(request: Request, env: Env): Response {
-  return new Response(null, {
-    status: 400,
-    headers: {
-      ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
-      "cache-control": "no-store"
-    }
-  });
-}
-
 function retiredLegacyScanApiResponse(request: Request, env: Env): Response {
   const body =
     request.method === "HEAD"
@@ -4149,17 +3800,6 @@ function privateControlResponse(status: number): Response {
   return new Response(null, { status, headers: { "cache-control": "no-store" } });
 }
 
-async function scanAdmissionStoreKeyFromRecoveryHeaders(
-  headers: Headers
-): Promise<ScanAdmissionStoreKey | null> {
-  const credential = await scanAdmissionCredentialFromHeaders(headers);
-  if (!credential) return null;
-  return Object.freeze({
-    capabilityHash: await hashScanAdmissionCapabilityToken(credential.capabilityToken),
-    requestCommitment: credential.requestCommitment
-  });
-}
-
 function durableUnavailableResponse(request: Request, env: Env): Response {
   return new Response(JSON.stringify({ ok: false, error: "Durable scan jobs are temporarily unavailable." }), {
     status: 503,
@@ -4168,73 +3808,6 @@ function durableUnavailableResponse(request: Request, env: Env): Response {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store"
     }
-  });
-}
-
-function publicJobConflictResponse(request: Request, env: Env, publishing: boolean): Response {
-  return new Response(
-    JSON.stringify({
-      ok: false,
-      // A publishing job is still running to the status poll and can still
-      // terminalize as succeeded, failed, or expired, so it must not be
-      // reported as finished. The wording matches the Phase-1 path in
-      // lib/scan-jobs.ts so both halves of this endpoint say the same thing.
-      error: publishing
-        ? "This scan report is already being saved and can no longer be cancelled."
-        : "This scan job has already finished and cannot be cancelled."
-    }),
-    {
-      status: 409,
-      headers: {
-        ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store"
-      }
-    }
-  );
-}
-
-async function recoverRegisteredScanJob(
-  request: Request,
-  env: Env,
-  jobId: string,
-  missingJobResponse: Response
-): Promise<Response> {
-  const scanner = getContainer(env.SCANNER);
-  const findRegistration = (id: string, signal?: AbortSignal) => {
-    // Durable Object RPC has no transport-level AbortSignal parameter. The
-    // recovery helper races this promise against its whole-operation signal;
-    // this entry fence also prevents starting a lookup after that budget ends.
-    signal?.throwIfAborted();
-    return scanner.findRegisteredScanJob(id);
-  };
-  const onRegistryError = (error: unknown) => console.error("Could not read the durable scan-job registry.", error);
-
-  if (request.method === "DELETE") {
-    return recoverDurableScanJobCancellationResponse(jobId, missingJobResponse, {
-      findRegistration,
-      signal: request.signal,
-      onRegistryError
-    });
-  }
-
-  return recoverDurableScanJobResponse(jobId, missingJobResponse, {
-    findRegistration,
-    fetchReport: (reportId, signal) => {
-      const reportUrl = new URL(request.url);
-      reportUrl.pathname = `/api/reports/${reportId}`;
-      reportUrl.search = "";
-      const headers = new Headers(request.headers);
-      headers.delete("content-length");
-      headers.delete("content-type");
-      return forwardToContainer(
-        new Request(reportUrl, { method: "GET", headers, signal }),
-        env
-      );
-    },
-    signal: request.signal,
-    onRegistryError,
-    onReportError: (error) => console.error("Could not probe a saved report during scan-job recovery.", error)
   });
 }
 

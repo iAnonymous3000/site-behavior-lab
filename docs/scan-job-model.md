@@ -9,6 +9,30 @@ to route. A live scan now runs in one synchronous `POST /api/v3/scan`
 request. This note is kept as the design record, and its present tense
 describes the design as it stood before those routes were removed.
 
+## Retirement checklist
+
+- [x] Retire the public job, cancellation, admission-recovery and restart
+  routes under the canonical path guard. The Worker answers 410, or 204
+  for CORS preflight, before admission, forwarding or any job lookup.
+  Malformed encodings return 400. Exercise literal and encoded paths with
+  the old flag on, off and invalid in `lib/admission-attempt-limit.test.ts`.
+- [x] Remove the unreachable status, cancellation, restart and fallback
+  handlers. Retain the Durable Object class and bindings, private coordinator,
+  alarms, cleanup, and watch capability reads and deletion. The same object
+  continues to enforce public scan and report quotas.
+- [ ] Before dropping RPCs or scheduling state, inventory all deployed
+  environments and supported rollback revisions. Verify that no clients,
+  pending jobs, leases, prepared results, restart controls, retry alarms or
+  retained admissions require them. Record counts and expiry windows without
+  capabilities or targets. A disabled feature flag cannot establish this.
+- [ ] Rehearse migration and rollback with disposable state. Verify existing
+  report reads, watch read and deletion, quota accounting and cleanup after
+  a restart. Keep any required keys and storage until the last supported
+  reader and the last retained record have expired or migrated.
+- [ ] Remove unused tables, secrets and bindings only in a separate reviewed
+  migration with staging evidence, the normal release checks and live
+  verification. Keep the retirement response for old links.
+
 ## Context
 
 The scanner supports both the original synchronous response and an asynchronous

@@ -423,14 +423,9 @@ test("Worker keeps the durable coordinator and pump separate from public scan su
     "the invoking row must remain covered by a successor before key import yields"
   );
   assert.doesNotMatch(source, /\n\s*(?:async\s+)?alarm\s*\(/);
-  // A poll runs every few seconds for the life of a job, so the charge and the
-  // read share ONE RPC. The ordering they were split for is unchanged: nothing
-  // reaches the Durable Object unauthenticated, the budget is committed before
-  // the lookup, and a refused caller is never told whether the id exists.
-  assert.ok(
-    requireIndex(source, "refuseUnauthorizedDurableScanJobControl(request, env)", "source") < requireIndex(source, "chargeAndFindDurableJob({", "source"),
-    "authorization must precede any Durable Object RPC"
-  );
+  // The old poll RPC still has a charge-before-read contract. No public
+  // route can invoke it after retirement.
+  assert.doesNotMatch(source, /\.chargeAndFindDurableJob\(/);
   const polledJob = sliceBetween(source, "chargeAndFindDurableJob(input: {", "findStagingDurableReplayFault(jobId: string)", "source");
   assert.ok(polledJob.length > 0, "the combined poll RPC could not be located");
   assert.ok(
@@ -438,9 +433,6 @@ test("Worker keeps the durable coordinator and pump separate from public scan su
     "the read budget must be charged before the lookup"
   );
   assert.match(polledJob, /if \(!charge\.allowed\) return \{ charge, snapshot: null \}/);
-  const jobRouting = sliceBetween(source, "if (scanJobId)", "const reportRouteAnswer = await enforcePublicReportRouteEdge(", "source");
-  assert.match(jobRouting, /handleDurableScanJobRequest\(request, env, scanJobId\)/);
-  assert.doesNotMatch(jobRouting, /if \(durableScanJobsEnabled\(env\)\)/);
   assert.match(source, /before\?\.state === "queued" && before\.leaseGeneration > 0/);
   assert.match(
     source,
@@ -449,7 +441,8 @@ test("Worker keeps the durable coordinator and pump separate from public scan su
   assert.match(source, /dropStagingLostResolveFault\(owner\)/);
   assert.match(source, /dropLostResolveDurableReplayFault\(this\.ctx\.storage\.sql/);
   assert.match(source, /armDurableReplayFault\(this\.ctx\.storage\.sql/);
-  assert.match(source, /findStagingDurableReplayFault\(jobId\)/);
+  assert.match(source, /findStagingDurableReplayFault\(jobId: string\)[\s\S]*readDurableReplayFault\(this\.ctx\.storage\.sql, jobId, now\)/);
+  assert.doesNotMatch(source, /\.findStagingDurableReplayFault\(/);
 });
 
 test("public v3 scans charge up front and only watch creation defers the charge", async () => {
@@ -476,19 +469,22 @@ test("public v3 scans charge up front and only watch creation defers the charge"
   );
   assert.match(
     gate,
-    /scope: "public"[\s\S]*if \(chargeMode === "defer"\) \{[\s\S]*await assertDeferredScanRateLimitAvailable\(rateLimit, env\);[\s\S]*return rateLimit/
+    /scope: "public"[\s\S]*if \(chargeMode === "defer"\) \{[\s\S]*await assertScanRateLimitAvailable\(rateLimit, env\);[\s\S]*return rateLimit/
   );
   assert.ok(
-    requireIndex(gate, "await assertDeferredScanRateLimitAvailable(rateLimit, env)", "gate") < requireIndex(gate, "chargePublicScanRateLimit(rateLimit)", "gate"),
-    "deferred quota checks must return before the immediate charge"
+    requireIndex(gate, "if (token) await assertScanRateLimitAvailable(rateLimit, env)", "gate") <
+      requireIndex(gate, "await assertTurnstileToken(", "gate") &&
+    requireIndex(gate, "await assertTurnstileToken(", "gate") < requireIndex(gate, 'if (chargeMode === "defer")', "gate") &&
+    requireIndex(gate, 'if (chargeMode === "defer")', "gate") < requireIndex(gate, "chargePublicScanRateLimit(rateLimit)", "gate"),
+    "check available quota before redemption, then charge atomically unless watch creation owns the charge"
   );
   assert.match(
     gate,
-    /scope: "authenticated"[\s\S]*await assertDeferredScanRateLimitAvailable\(rateLimit, env\);[\s\S]*return rateLimit/
+    /scope: "authenticated"[\s\S]*await assertScanRateLimitAvailable\(rateLimit, env\);[\s\S]*return rateLimit/
   );
   assert.match(
     gate,
-    /async function assertDeferredScanRateLimitAvailable[\s\S]*try \{[\s\S]*peekPublicScanRateLimit\(rateLimit\)[\s\S]*catch \(error\)[\s\S]*Could not preflight durable scan-job quota[\s\S]*Durable scan jobs are temporarily unavailable\.[\s\S]*503/
+    /async function assertScanRateLimitAvailable[\s\S]*try \{[\s\S]*peekPublicScanRateLimit\(rateLimit\)[\s\S]*catch \(error\)[\s\S]*Could not check scan quota\.[\s\S]*Scan quota is temporarily unavailable\.[\s\S]*503/
   );
   assert.doesNotMatch(
     gate,
@@ -520,24 +516,10 @@ test("active scan, watch, and private coordinator body reads are finite and call
   assert.match(coordinator, /status === 408 \|\| status === 499/);
 });
 
-test("authoritative and Phase-1 report recovery thread the bounded fetch signal to the container", async () => {
-  const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
-  const authoritative = sliceBetween(source, "return recoverDurableScanJobSnapshotResponse(", "async function refuseUnauthorizedDurableScanJobControl(", "source");
-  const phaseOne = sliceBetween(source, "async function recoverRegisteredScanJob(", "function scanForwardHeaders(", "source");
-  for (const section of [authoritative, phaseOne]) {
-    assert.match(section, /fetchReport: \(reportId, signal\)/);
-    assert.match(section, /new Request\(reportUrl, \{ method: "GET", headers, signal \}\)/);
-    assert.match(section, /signal: request\.signal/);
-  }
-  assert.match(phaseOne, /findRegistration = \(id: string, signal\?: AbortSignal\)/);
-  assert.match(phaseOne, /signal\?\.throwIfAborted\(\)/);
-});
-
 test("Durable Object RPC mutations own time and return plain conflict envelopes", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
   const container = sliceBetween(source, "export class ScannerContainer", "export default", "source");
   const coordinator = sliceBetween(source, "async function handleDurableScanJobCoordinatorRequest", "function durableCoordinatorOwner", "source");
-  const publicControl = sliceBetween(source, "async function handleDurableScanJobRequest", "async function refuseUnauthorizedDurableScanJobControl(", "source");
 
   assert.match(source, /type DurableScanJobMutationResult\s*=\s*\| \{ status: "success" \}\s*\| \{ status: "conflict" \}/);
   assert.match(
@@ -630,11 +612,9 @@ test("Durable Object RPC mutations own time and return plain conflict envelopes"
   );
   assert.match(coordinator, /result\.status === "conflict"\) return privateControlResponse\(409\)/);
   assert.doesNotMatch(coordinator, /instanceof DurableScanJobStateError/);
-  assert.match(publicControl, /cancelled\.status === "conflict"\) return publicJobConflictResponse/);
-  assert.doesNotMatch(publicControl, /instanceof DurableScanJobStateError/);
 });
 
-test("a publishing durable job is refused as still saving, not as finished", async () => {
+test("the retained cancellation RPC distinguishes publishing from terminal states", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
   const container = sliceBetween(source, "export class ScannerContainer", "export default", "source");
 
@@ -645,18 +625,6 @@ test("a publishing durable job is refused as still saving, not as finished", asy
   assert.match(
     cancellation,
     /return \{ status: "conflict", publishing: error\.currentState === "publishing" \}/
-  );
-
-  // The publishing flag must come from the transition that just failed, never
-  // from the status snapshot read before it.
-  const publicControl = sliceBetween(source, "async function handleDurableScanJobRequest", "async function refuseUnauthorizedDurableScanJobControl(", "source");
-  assert.match(publicControl, /publicJobConflictResponse\(request, env, cancelled\.publishing\)/);
-
-  const conflict = sliceBetween(source, "function publicJobConflictResponse(", "async function recoverRegisteredScanJob(", "source");
-  assert.match(conflict, /publicJobConflictResponse\(request: Request, env: Env, publishing: boolean\)/);
-  assert.match(
-    conflict,
-    /publishing\s*\n?\s*\?\s*"This scan report is already being saved and can no longer be cancelled\."\s*\n?\s*:\s*"This scan job has already finished and cannot be cancelled\."/
   );
 });
 
@@ -743,11 +711,7 @@ test("every consumer resolves the durable encryption key the same way", async ()
     "the key must be resolved by one named helper"
   );
 
-  // The real invariant: nothing may be IMPORTED as a key except the resolved
-  // value. A raw env read still appears in the restart route's
-  // secretCollisionCandidates list, and belongs there -- that check compares
-  // stored secrets for reuse, so it wants the bytes as configured, not a
-  // normalized copy.
+  // Only resolved keys may reach the cryptographic import.
   const imports = [...source.matchAll(/importDurableScanJobEncryptionKey\(\s*([A-Za-z0-9_.]+(?:\([^)]*\))?)\s*\)/g)];
   assert.ok(imports.length >= 2, "expected the key import to have consumers to check");
   for (const [, argument] of imports) {
@@ -767,37 +731,25 @@ test("every consumer resolves the durable encryption key the same way", async ()
   }
 });
 
-test("the status and admission-recovery quota refusals carry their wait, and every gate refusal sends it as Retry-After", async () => {
-  // The poller honors only the Retry-After header. Before these refusals
-  // carried their wait as data, it waited 1, 2 and 4 seconds and gave up
-  // inside a fixed-minute window.
+test("both a quota preflight and a concurrent charge refusal carry Retry-After", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
-  const statusRead = sliceBetween(source, "async function handleDurableScanJobRequest(", "snapshot = polled.snapshot;", "source");
-  assert.match(
-    statusRead,
-    /new EdgeScanGateError\(\s*`Too many report requests\.[^`]*`,\s*429,\s*undefined,\s*polled\.charge\.retryAfterSeconds\s*\)/,
-    "the status read's refusal must pass its wait"
-  );
+  const rateError = sliceBetween(source, "class DurableScanJobRateLimitError", "class DurableScanJobAdmissionDeadlineExpiredError", "source");
+  assert.match(rateError, /429,\s*"request-limit",\s*retryAfterSeconds/);
+  const quota = sliceBetween(source, "async function gateScanRequest", "function parseScanGatePayload", "source");
+  assert.match(quota, /if \(!decision\.allowed\)[\s\S]*new DurableScanJobRateLimitError\(rateLimit.scope, decision.retryAfterSeconds\)/);
+  assert.match(quota, /if \(!charge\.allowed\)[\s\S]*429,\s*"request-limit",\s*charge.retryAfterSeconds/);
   const gate = sliceBetween(source, "function gateErrorResponse(", "function refuseDurableAdmittedAtSkew(", "source");
-  assert.match(gate, /\.\.\.publicErrorHeaders\(publicError\)/, "gateErrorResponse must send the wait as Retry-After");
+  assert.match(gate, /\.\.\.publicErrorHeaders\(publicError\)/);
 });
 
-test("the edge reads scan job paths through the decoding parser and refuses a malformed one before forwarding", async () => {
-  // The HEAD refusal, the job controls and the forward all key on the parsed
-  // path, so an encoded spelling cannot route around them, and a path whose id
-  // will not decode is answered here rather than handed to Node.
+test("the canonical retirement response owns all legacy job and recovery routes", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
-  const routing = sliceBetween(source, "return retiredLegacyScanApiResponse(request, env);", "const durableRestartEvidenceJobId", "source");
-  assert.match(routing, /const scanJobPath = parseScanJobPath\(url\.pathname\);/);
-  assert.match(
-    routing,
-    /if \(scanJobPath\?\.kind === "malformed"\) \{\s*return malformedScanJobPathResponse\(request, env\);\s*\}/,
-    "a malformed scan job path must be refused at the edge"
-  );
-  assert.match(routing, /request\.method === "HEAD" && scanJobPath\?\.kind === "job"/);
-  assert.match(
-    routing,
-    /\(request\.method === "GET" \|\| request\.method === "DELETE"\) && scanJobPath\?\.kind === "job" \? scanJobPath\.jobId : null/
-  );
-  assert.doesNotMatch(routing, /scanJobIdFromPath\(/, "the edge must not keep a second, literal-only reading");
+  const routing = sliceBetween(source, "export default", "type DurableScanJobConfig", "source");
+  const retired = sliceBetween(routing, "const decodedPathname = decodeCanonicalPath(url.pathname);", "return retiredLegacyScanApiResponse(request, env);", "routing");
+  assert.match(retired, /decodedPathname === null[\s\S]*"Malformed request path\.", 400/);
+  assert.match(retired, /decodedPathname === SCAN_ADMISSION_RECOVERY_PATH/);
+  assert.match(retired, /decodedPathname === "\/api\/scans" \|\|\s*decodedPathname.startsWith\("\/api\/scans\/"\)/);
+  assert.ok(requireIndex(routing, "return retiredLegacyScanApiResponse(request, env);") <
+    requireIndex(routing, "await enforceAdmissionAttemptLimit("));
+  assert.doesNotMatch(source, /parseScanJobPath\(|scanJobIdFromPath\(|recoverDurableScanJob|executeDurableRestartRoute|\/restart-(?:evidence|runtime)/);
 });
