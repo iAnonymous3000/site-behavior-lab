@@ -820,7 +820,7 @@ test("a Worker one release older still charges a page read, and only Cloudflare'
   }
 });
 
-test("the Worker charges report reads only on its public path, never its own reads of a saved report", async () => {
+test("the Worker charges public report reads once before forwarding and has no job recovery reads", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
   const count = (needle: string) => source.split(needle).length - 1;
 
@@ -852,22 +852,9 @@ test("the Worker charges report reads only on its public path, never its own rea
   );
   assert.doesNotMatch(forward, /enforcePublicReportRouteEdge|chargeReportReadRateLimit|parsePublicReportReadPath/);
 
-  // The Worker builds a saved report's URL itself in two places (a finished
-  // durable job, and a job recovered from the registry). Both must hand the
-  // request straight to forwardToContainer. A fetch of the public URL instead
-  // would come back in through the public path and be charged.
-  const internalRead = "reportUrl.pathname = `/api/reports/${reportId}`;";
-  assert.equal(count(internalRead), 2, "the Worker's own reads of a saved report are the two this test knows");
-  let from = 0;
-  for (let site = 0; site < 2; site += 1) {
-    const at = requireIndex(source, internalRead, "source", from);
-    assert.match(
-      source.slice(at, at + 420),
-      /^reportUrl\.pathname = `\/api\/reports\/\$\{reportId\}`;\s*reportUrl\.search = "";\s*const headers = new Headers\(request\.headers\);\s*headers\.delete\("content-length"\);\s*headers\.delete\("content-type"\);\s*return forwardToContainer\(\s*new Request\(reportUrl, \{ method: "GET", headers, signal \}\),\s*env\s*\);/,
-      `internal saved-report read ${site + 1} must go straight to forwardToContainer`
-    );
-    from = at + internalRead.length;
-  }
+  // Retired polling and registry fallback used to read saved reports
+  // internally. They must stay behind the retirement response.
+  assert.doesNotMatch(source, /reportUrl\.pathname\s*=|recoverDurableScanJob/);
 });
 
 test("invalid v3 report requests stop at the edge and bundled JSON uses the JSON quota", async () => {

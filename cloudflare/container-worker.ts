@@ -2960,8 +2960,7 @@ export default {
     // A method that is not a read is answered at the edge (Next renders a page
     // for a POST too, so a forwarded one would buy a full read and render the
     // quota never sees), and a read is charged in its own per-client and world
-    // quota. This is the public path only. The Worker's own reads of a saved
-    // report call forwardToContainer directly and are not charged.
+    // quota. Retired job recovery paths no longer initiate report reads.
     const reportRouteAnswer = await enforcePublicReportRouteEdge(
       request,
       env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN,
