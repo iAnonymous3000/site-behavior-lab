@@ -9,6 +9,15 @@ API, and a release tag never declares one.
 
 ### Added
 
+- Investigate now answers questions about same-site analytics and
+  third-party requests separately. The public domain lookup works offline.
+  Published v3 scans include machine-readable findings with source digests
+  and evidence paths. The original scans and archived PDF versions are unchanged.
+- Local `sbl journey` runs bounded multi-page trials with fresh profiles,
+  simulated browser signals and optional reviewed settings changes. Open the
+  reduced case privately or run `sbl findings` offline. The
+  [Mozilla study](https://sitebehavior.org/investigate/mozilla/) publishes
+  three plans, 90 observed visits and a standalone verification script.
 - [Investigate](https://sitebehavior.org/investigate/) reviews a saved v3
   visit in the browser. Filter the original request rows, follow a script or
   redirect, check the SHA-256 digest, compare eligible visits and export

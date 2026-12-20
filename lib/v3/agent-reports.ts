@@ -12,6 +12,7 @@ import { describeVisitComparisonsV3 } from "./comparison-presentation";
 import { armCountDisplayV3, formatDeltaV3 } from "./count-format";
 import { typingEvidenceV3, typingScopeV3 } from "./typing-evidence";
 import { checkBaseline, families, gaps, parse, sha256 } from "./measurement-coverage";
+import { findingsMarkdown, findingsV3 } from "./findings";
 import { readerNoticesV3 } from "./reader-notices";
 import { toPublicScanReportV3 } from "./public-report";
 import { formatProbeNameV3, formatProbeReasonV3, type ScanReportV3 } from "./schema";
@@ -79,7 +80,7 @@ function renderMarkdown(report: ScanReportV3, source: PublishedEntry, sourceUrl:
       `HTTP request total · ${network.format(summary.totalRequests)}. Third-party domains · ${network.format(summary.thirdPartyDomains)}.`,
     ...(comparison.baseline.deliveryUnconfirmed ? ["Delivery to some destinations is unconfirmed."] : []),
     "", [typingText(report), typingScopeV3(report.leadArm)].filter(Boolean).join(" "),
-    "", "## Evidence coverage", "",
+    "", ...findingsMarkdown(report), "## Evidence coverage", "",
     "Eligibility uses the validation chart’s prerequisites for each check. A complete probe alone may be insufficient.", "",
     "| Check | Probe status | Eligible for validation |", "| --- | --- | --- |"
   ];
@@ -119,12 +120,14 @@ function publish(source: PublishedEntry, read: typeof readPublishedFile) {
   const { reportId, canonicalDomain, scannedAt } = source;
   const sourceUrl = siteUrl("/v3/" + source.file);
   const markdown = renderMarkdown(report, source, sourceUrl);
+  const findings = JSON.stringify({ sourceUrl, sourceSha256: source.sha256, ...findingsV3(report) }) + "\n";
   const arm = report.leadArm;
   const network = armCountDisplayV3(arm, "network");
   const entry = {
     reportId, canonicalDomain, scannedAt, scannerVersion: report.provenance.scannerVersion,
     sourceUrl, sourceSha256: source.sha256, reportDigest: source.reportDigest,
     markdownUrl: siteUrl(`/v3/summaries/${reportId}/report.md`), markdownSha256: sha256(Buffer.from(markdown)),
+    findingsUrl: siteUrl(`/v3/summaries/${reportId}/findings.json`), findingsSha256: sha256(Buffer.from(findings)),
     coverage: Object.fromEntries(families.map(key => [key, coverageFor(report, key)])),
     typing: agentTypingObservation(report),
     network: network.label ? null : {
@@ -136,7 +139,7 @@ function publish(source: PublishedEntry, read: typeof readPublishedFile) {
       typing: "/leadArm/keystrokes", comparisons: "/comparisons"
     }
   };
-  return { entry, markdown };
+  return { entry, markdown, findings };
 }
 
 export function readAgentReport(reportId: string, read = readPublishedFile) {

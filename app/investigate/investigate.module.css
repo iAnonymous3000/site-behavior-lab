@@ -220,3 +220,90 @@
 @media print {
   .desk, .panel { display: none; }
 }
+
+.findings {
+  margin: 16px 0;
+  padding: clamp(12px, 2vw, 22px);
+  border-inline-start: 3px solid var(--a-prussian);
+  background: var(--a-bench);
+}
+.panel .findings h4, .desk .studyTitle {
+  margin: 6px 0;
+  font: 600 clamp(1.25rem, 2.7vw, 1.65rem)/1.24 var(--a-serif);
+  letter-spacing: -.012em;
+}
+.findings p { margin: 6px 0; max-width: 92ch; }
+.findings blockquote { margin: .45rem 1rem; }
+.collectors { max-height: 19rem; overflow: auto; margin: 12px 0; border-bottom: 1px solid var(--a-rule); }
+.collector {
+  padding: 10px 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--a-rule);
+}
+.collector > div { flex: 1 1 24rem; min-width: 0; }
+.findings details { padding-top: 5px; }
+.findings summary { font-weight: 600; color: var(--a-link); }
+
+.links { display: flex; gap: 10px 18px; flex-wrap: wrap; padding-top: 10px; }
+.links a, .study a { color: var(--a-link); text-underline-offset: 3px; }
+.guide textarea {
+  display: block;
+  box-sizing: border-box;
+  margin: 6px 0;
+  width: 100%;
+  padding: 10px;
+  color: var(--a-carbon);
+  background: var(--a-paper);
+  border: 1px solid var(--a-edge);
+  border-radius: 4px;
+  font: 400 1rem/1.35 var(--a-mono);
+}
+.guide textarea::placeholder { color: var(--a-slate); opacity: 1; }
+.panel .studyTitle { font: 600 clamp(1.35rem, 2.5vw, 1.7rem)/1.26 var(--a-serif); max-width: 68ch; }
+.panel h3[tabindex] { scroll-margin-top: 16px; }
+.question { padding: 12px 0; border-top: 1px solid var(--a-rule); }
+.question summary { font-weight: 550; }
+.question summary strong { font: 650 .95rem var(--a-mono); color: var(--a-prussian); padding-inline-start: 6px; }
+.controlGrid { position: relative; min-width: 0; max-width: 100%; overflow: auto; margin: 12px 0 18px; }
+.controlGrid table { border-collapse: collapse; width: 100%; min-width: 38rem; }
+.controlGrid th, .controlGrid td { text-align: left; padding: 8px; border-bottom: 1px solid var(--a-rule); }
+.controlGrid thead { background: var(--a-bench); }
+.controlGrid td { font: 500 .95rem/1.35 var(--a-mono); }
+.samples { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.traceRow { border-top: 1px solid var(--a-rule); padding: 12px 0; }
+.traceRow h5 { font-size: 1.05rem; margin: .35rem 0; }
+.traceRow p { margin: .25rem 0; }
+.traceRow[data-match=true] { border-left: 3px solid var(--a-prussian); padding-left: 12px; background: var(--a-bench); }
+.moments { display: flex; gap: 10px 25px; flex-wrap: wrap; }
+.moments dt { font-weight: 600; color: var(--a-slate); }
+.moments dd { font: 500 1.05rem/1.5 var(--a-mono); margin: 0; }
+
+.related { border-top: 1px solid var(--a-rule); margin-top: 12px; padding-top: 5px; }
+.related p { font-size: .95rem; }
+
+.siteSearch { padding: 16px 0 6px; }
+.siteSearch form label { font-weight: 600; }
+.siteSearch .actions { margin: 5px 0; }
+.siteSearch input { flex: 1 1 12rem; width: 10rem; min-width: 0; }
+.siteSearch .actions button[type=submit] { background: var(--a-prussian); color: var(--a-paper); }
+.siteSearch h2 { font: 600 1.5rem/1.2 var(--a-serif); margin: 12px 0; }
+.siteSearch p { font-size: 1rem; margin: 8px 0; }
+.siteSearch a { color: var(--a-link); text-decoration: underline; }
+.siteSearch button { margin-bottom: 4px; }
+
+.controlGrid td button { font: inherit; min-width: 3.4rem; border: 0; text-decoration: underline; text-underline-offset: 3px; }
+.controlGrid td button[aria-pressed=true] { border: 2px solid var(--a-prussian); text-decoration: none; }
+
+.explorer { margin: 2.25rem 0; border-top: 2px solid var(--a-carbon); padding-block: 1.4rem; }
+.explorer .panel { margin-top: 1rem; }
+.explorer > h2 { margin-top: .45rem; }
+
+.questions { border-top: 1px solid var(--a-rule); padding-top: 8px; margin-block: 10px; }
+.questions summary { min-height: 34px; }
+.questions details[open] { padding: 8px 12px 14px; background: var(--a-paper); border: 1px solid var(--a-rule); margin-block: 6px; }
+.questions button { overflow-wrap: anywhere; }
+.questions .actions { margin: 12px 0; }

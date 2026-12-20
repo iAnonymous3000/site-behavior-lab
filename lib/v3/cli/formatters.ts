@@ -7,6 +7,7 @@ import { parseStrictJson } from "../../strict-json";
 import { typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { sha256Hex } from "../../sha256";
 import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, formatEntityCountsV3, resolveBeaconCoverageV3 } from "../count-format";
+import { findingsMarkdown } from "../findings";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
 import { qualifyPageSubjectV3 } from "../page-subject";
@@ -431,6 +432,7 @@ export function formatReportMarkdownV3(
   if (arm.consent.mode !== "observe") lines.push("", describeConsentEvidenceV3(arm.consent));
   const storageNote = describeUnknownStorageSizesV3(arm, report.provenance.scannerVersion);
   if (storageNote) lines.push("", storageNote);
+  lines.push("", ...findingsMarkdown(report));
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && countProbeStatusV3(entry[1]) !== "complete")

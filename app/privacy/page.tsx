@@ -67,6 +67,12 @@ export default function PrivacyPage() {
           Checking a digest happens locally too. A file or digest can identify a case.
         </p>
         <p>
+          Domain lookup searches the public snapshot in your tab. Reviewing a new scan passes the domain
+          to the home form in a URL fragment, which browser history or extensions may record.
+          You decide whether to submit it. A downloaded test plan contains the page paths you entered.
+          The public Mozilla study contains a separate set of reduced test observations.
+        </p>
+        <p>
           Clear all removes the open reports from the view. It cannot erase files, downloads, screenshots,
           extension records or copies the operating system may keep. Exported notes include request positions,
           phases and outcomes. Someone with the original report may be able to match them.
@@ -77,6 +83,14 @@ export default function PrivacyPage() {
           It includes a reduced report and references to requests associated with script activity.
           Ordinary v3 reports can include function names in call stacks. Local recordings omit those names.
           Avoid sensitive addresses, logged-in pages and shared folders.
+        </p>
+        <p>
+          The optional <code>journey</code> command makes repeated visits from your network. A settings plan
+          can change choices in those disposable profiles only when you pass <code>--allow-choices</code>.
+          Page scripts may send requests. The local tool examines selected request headers, payloads, cookies
+          and attribution fields in memory. It saves the site name, reduced destinations, event labels,
+          timings, flags and profile-local aliases. Keep the plan, file and exports private.
+          The Lab does not receive the results. The <code>findings</code> command works offline.
         </p>
       </section>
 

@@ -50,6 +50,22 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     loaded = true;
     await context.setOffline(true);
 
+    const search = page.getByLabel("Find evidence for a website");
+    await search.fill("Mozilla.org");
+    await button("Find evidence").click();
+    await page.getByText(/Public scan of mozilla\.org/).waitFor();
+    assert.match(await page.getByRole("link",{name:"Inspect the Mozilla study"}).getAttribute("href"),/\/investigate\/mozilla\/$/);
+    assert.equal(await page.getByText("Published example",{exact:true}).count(),0);
+    await search.fill("https://private-value:secret@example.org/");
+    await button("Find evidence").click();
+    await page.getByText(/Enter a public domain only/).waitFor();
+    await search.fill("outside-the-index.example.org");
+    await button("Find evidence").click();
+    await page.getByText(/No matching public scan/).waitFor();
+    assert.ok(!await page.locator("a[href*='outside-the-index']").count());
+    await button("Clear search").click();
+    assert.equal(await search.inputValue(),"");
+    await page.getByText("Published example",{exact:true}).waitFor();
     const input = structuredClone(report);
     const request = input.leadArm.network.find(r => r.initiator?.type === "script") ?? input.leadArm.network.at(-1);
     assert.ok(request, "Investigation smoke test requires a request");
@@ -69,6 +85,19 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await page.getByText(/Digest mismatch/).waitFor();
     await expected.fill(digest);
     await page.getByText("Digest matches.", { exact: true }).waitFor();
+    const brief=page.getByRole("region",{name:"Privacy findings"});
+    await brief.getByText("Was Global Privacy Control visible?",{exact:true}).click();
+    await brief.getByRole("button",{name:"Inspect signals →"}).click();
+    await page.getByRole("heading",{name:"Consent and privacy signals"}).waitFor();
+    await button("Requests").click();
+    await brief.locator("summary").filter({hasText:"Evidence and limits"}).click();
+    const answersDownload=page.waitForEvent("download");
+    await button("Export findings for all visits").click();
+    const answers=await readFile(await (await answersDownload).path(),"utf8");
+    assert.equal(JSON.parse(answers).sourceSha256,digest);
+    assert.equal(JSON.parse(answers).root,"");
+    assert.ok(JSON.parse(answers).visits[0].questions.length>=7);
+    assert.doesNotMatch(answers,/case-marker|private-value|\.invalid|https?:/i);
 
     await page.getByLabel("Find a request").fill("case-marker.js");
     await page.getByText(/^1 of \d+ request rows$/).waitFor();
@@ -116,6 +145,48 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await page.getByText("Local report", { exact: true }).waitFor();
     await button("Clear all").click();
     assert.equal(await page.getByRole("region", { name: "Visit investigation" }).count(), 0);
+    // Exercise the same private reader the user gets, not a rendered fixture.
+    const journey = await readFile("test-fixtures/consent-journey.json");
+    await open("Open report", journey);
+    const study = page.getByRole("region", { name:"Journey findings" });
+    await study.waitFor();
+    await study.locator("summary").filter({hasText:"Did an old identifier"}).click();
+    await study.getByRole("button", {name:/Profile 1 · Observed/}).click();
+    await study.locator('[data-match="true"]').filter({hasText:"service-worker"}).waitFor();
+    await checkWidth();
+    await checkAccessibility(page, "local consent journey at 320px");
+    await study.locator("summary").filter({hasText:"Coverage and exports"}).click();
+    const reportDownload = page.waitForEvent("download");
+    await button("Export Markdown").click();
+    const reportText = await readFile(await (await reportDownload).path(), "utf8");
+    assert.ok(reportText.startsWith("# Local privacy investigation"));
+    assert.match(reportText, /profiles\/0\/visits\/0\/requests\/4/);
+    assert.doesNotMatch(reportText, /127\.|secretCookie|neverPublish|https?:|[.]js/i);
+    const jsonDownload = page.waitForEvent("download");
+    await button("Export findings JSON").click();
+    const exported = JSON.parse(await readFile(await (await jsonDownload).path(), "utf8"));
+    assert.equal(exported.sourceSha256,createHash("sha256").update(journey).digest("hex"));
+    assert.equal(exported.checks.find(r => r.key === "prior-id").yes,1);
+    assert.equal(exported.checks.find(r => r.key === "reopen").yes,0);
+    await button("Clear all").click();
+    assert.equal(await study.count(),0);
+    const damaged = JSON.parse(journey);
+    damaged.profiles[0].visits.pop();
+    await open("Open report",Buffer.from(JSON.stringify(damaged)));
+    await page.getByText(/Could not open/).waitFor();
+    assert.equal(await study.count(),0);
+    await button("Clear all").click();
+    await page.getByText("Plan a private, multi-page test").click();
+    await page.getByLabel("HTTPS pages, one per line").fill("https://example.org/\nhttps://example.org/about/");
+    const planDownload = page.waitForEvent("download");
+    await button("Save test plan").click();
+    const planned = JSON.parse(await readFile(await (await planDownload).path(), "utf8"));
+    assert.deepEqual(planned.pages,["/","/about/"]);
+    assert.equal(planned.settings,null);
+    assert.deepEqual(planned.variants,["default","gpc","dnt"]);
+    await button("Use example").click();
+    assert.equal(await page.getByLabel("HTTPS pages, one per line").inputValue(),"");
+
     // A delayed browser read cannot restore a cleared file over the next case.
     await page.evaluate(() => {
       const read = File.prototype.arrayBuffer;
@@ -144,6 +215,86 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     assert.deepEqual(await storage(), before);
     assert.deepEqual(failures, []);
     assert.deepEqual(requests, [], "Unexpected network activity in the investigation page");
+  } finally {
+    await context.close();
+  }
+}
+
+export async function checkPublishedStudy(browser,baseUrl,checkAccessibility) {
+  const context=await browser.newContext({viewport:{width:1280,height:960}});
+  const requests=[], failures=[];
+  const root=baseUrl+"/investigate/mozilla/";
+  try {
+    let loaded=false;
+    const page=await context.newPage();
+    page.setDefaultTimeout(10000);
+    page.on("pageerror",err=>failures.push(err.name));
+    context.on("request",r=>{
+      if(loaded || new URL(r.url()).origin!==new URL(baseUrl).origin) requests.push(r.resourceType());
+    });
+    const res=await page.goto(root,{waitUntil:"networkidle"});
+    assert.equal(res.status(),200);
+    await page.getByRole("heading",{level:1,name:/after declining Analytics/}).waitFor();
+    await checkAccessibility(page,"Mozilla case study");
+    const checkWidth=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth<=1),
+      "The study must reflow on a narrow screen");
+    await checkWidth();
+    const downloads=await page.locator('article a[download]').evaluateAll(links=>links.map(a=>[a.download,a.href]));
+    assert.equal(downloads.length,9);
+    const indexResponse=await context.request.get(root+"index.json",{maxRedirects:0,timeout:10000});
+    assert.equal(indexResponse.status(),200);
+    const index=await indexResponse.json();
+    assert.equal(index.schema,"sbl-study-index/1");
+    assert.equal(new URL(index.url).pathname,new URL(root).pathname);
+    assert.equal(index.experiments.reduce((n,r)=>n+r.visits,0),90);
+    assert.equal(index.experiments.reduce((n,r)=>n+r.profiles,0),32);
+    const indexed=index.experiments.flatMap(r=>r.files);
+    assert.equal(indexed.length,downloads.length);
+    for(const [id,name] of [["controls","mozilla"],["notices","mozilla-notices"],["withdrawal","mozilla-withdrawal"]]){
+      const source=await readFile("docs/experiments/reference/"+name+".json");
+      const plan=await readFile("docs/experiments/"+name+".json");
+      for(const suffix of [".json","-plan.json","-findings.json"]){
+        const link=id+suffix;
+        const url=root+link;
+        assert.equal(downloads.filter(([label,href])=>label===link && href===url).length,1);
+        const response=await context.request.get(url,{maxRedirects:0,timeout:10000});
+        assert.equal(response.status(),200);
+        const data=await response.body();
+        const matching=indexed.filter(f=>f.url===index.url+link);
+        assert.equal(matching.length,1);
+        assert.equal(matching[0].bytes,data.length);
+        assert.equal(matching[0].sha256,createHash("sha256").update(data).digest("hex"));
+        if(suffix==="-findings.json"){
+          const result=JSON.parse(data);
+          assert.equal(result.sourceSha256,createHash("sha256").update(source).digest("hex"));
+          assert.equal(result.withGaps,0);
+          assert.equal(result.plannedVisits,JSON.parse(source).profiles.flatMap(p=>p.visits).length);
+        } else assert.ok(data.equals(suffix===".json"?source:plan),link);
+      }
+    }
+    loaded=true;
+    await context.setOffline(true);
+    await page.getByRole("link",{name:"6.42 seconds"}).click();
+    const picker=page.getByRole("combobox",{name:"Profile and page"});
+    const chosen=async()=>picker.locator("option:checked").textContent();
+    await page.getByText("/profiles/3/visits/0",{exact:true}).waitFor();
+    assert.match(await chosen(),/Profile 4 · Analytics off · Settings/);
+    await page.getByText(/Event client · ID 2 · storage code G100/).first().waitFor();
+    await page.getByRole("link",{name:"later homepage requests"}).click();
+    await page.getByText("/profiles/0/visits/3",{exact:true}).waitFor();
+    assert.match(await chosen(),/prior visit · Homepage/);
+    await page.getByRole("button",{name:"Other pages",exact:true}).click();
+    await page.getByRole("button",{name:"Website notice",exact:true}).click();
+    const count=page.getByRole("button",{name:/0\/2 · Default · GA4 page view/});
+    await count.click();
+    await page.getByRole("group",{name:"Inspect contributing visits"}).getByRole("button").last().click();
+    assert.match(await chosen(),/Profile 4 · Default · Website notice/);
+    await page.setViewportSize({width:320,height:760});
+    await page.emulateMedia({colorScheme:"dark"});
+    await checkWidth();
+    await checkAccessibility(page,"Mozilla study and evidence at 320px");
+    assert.deepEqual(failures,[]);
+    assert.deepEqual(requests,[],"The study must work offline without third-party requests");
   } finally {
     await context.close();
   }

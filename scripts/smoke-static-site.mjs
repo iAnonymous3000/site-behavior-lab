@@ -2,7 +2,7 @@
 
 import { createServer } from "node:http";
 import { openV3Exports } from "./v3-report-acceptance.mjs";
-import { checkInvestigation } from "./smoke-investigate.mjs";
+import { checkInvestigation, checkPublishedStudy } from "./smoke-investigate.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -345,6 +345,8 @@ async function main() {
     const inspectionFile = path.join(outDir, "v3", "reports", inspectionSeed.reportId + ".json");
     await checkInvestigation(browser, baseUrl, JSON.parse(await readFile(inspectionFile, "utf8")), assertNoSeriousAxeViolations);
     pass("investigation opens, filters, compares, exports and clears files offline without sending or persisting evidence");
+    await checkPublishedStudy(browser,baseUrl,assertNoSeriousAxeViolations);
+    pass("the published study links to its pinned plans and observations and supports offline evidence review");
     const sample = publishedRows.find((row) =>
       row.visibility === "corpus" && row.loadOutcome === "ok" && row.networkProbeStatus === "complete"
     );
@@ -1921,6 +1923,7 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
     }
     expected.add(reportId);
     expected.add(path.join(reportId, "report.md"));
+    expected.add(path.join(reportId, "findings.json"));
   }
   // An unlinked draft left in the export is still publicly downloadable.
   for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
@@ -1942,6 +1945,26 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
   const sourceUrl = `${publicBase}/v3/${entry.file}`;
   const markdown = await readFile(path.join(outDir, "v3", "summaries", reportId, "report.md"));
   const text = new TextDecoder("utf-8", { fatal: true }).decode(markdown);
+  const bytes = await readFile(path.join(outDir, "v3", "summaries", reportId, "findings.json"));
+  const file = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const visits = [report.leadArm, ...report.comparisonArms];
+  if (row.findingsUrl !== publicBase + "/v3/summaries/" + reportId + "/findings.json" ||
+      row.findingsSha256 !== createHash("sha256").update(bytes).digest("hex") ||
+      file.schema !== "sbl-visit-findings/1" || file.sourceSha256 !== sha256 || file.sourceUrl !== sourceUrl ||
+      file.visits.length !== visits.length || file.comparisons.length !== visits.length - 1) {
+    fail("Findings do not match the source and index for " + reportId);
+  }
+  for (const [i, a] of visits.entries()) {
+    const row = file.visits[i];
+    const pointer = i === 0 ? "/leadArm" : "/comparisonArms/" + (i - 1);
+    const sameSite = a.beacons.filter(b => b.firstPartyEndpoint).reduce((sum,b) => sum + b.requests, 0);
+    if (row.path !== pointer || row.visit !== i + 1 || !text.includes(pointer + "/beacons") ||
+        (row.analytics.complete && (row.analytics.sameSiteRequests !== sameSite ||
+          a.probes.network.status !== "complete" || a.probes.beacons.status !== "complete")) ||
+        row.analytics.groups.some(g => g.path !== pointer + "/beacons/" + g.index || a.beacons[g.index]?.requests !== g.requests)) {
+      fail("Invalid findings pointers or counts for " + reportId);
+    }
+  }
   if (row.canonicalDomain !== canonicalDomain || row.scannedAt !== scannedAt || row.scannerVersion !== scannerVersion ||
       row.sourceUrl !== sourceUrl || row.sourceSha256 !== sha256 || row.reportDigest !== reportDigest ||
       row.markdownUrl !== `${publicBase}/v3/summaries/${reportId}/report.md` ||

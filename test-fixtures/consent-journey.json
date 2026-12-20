@@ -1,0 +1,487 @@
+{
+  "schema": "sbl-journey/1",
+  "site": "127.0.0.1",
+  "planSha256": "53635a39c9d7937b4453d6fbb27e30ce1fe9e7bf9419e14e86dfdd4a1c60597a",
+  "startedAt": "2026-12-20T04:14:11.632Z",
+  "chromium": "159.0.8154.6",
+  "pageCount": 1,
+  "variants": [
+    "analytics-off"
+  ],
+  "rounds": 1,
+  "profiles": [
+    {
+      "round": 1,
+      "variant": "analytics-off",
+      "visits": [
+        {
+          "role": "settings",
+          "page": 0,
+          "status": 200,
+          "region": "US",
+          "needsConsent": false,
+          "bannerVisible": null,
+          "gpc": false,
+          "dnt": false,
+          "before": {
+            "ga": 1,
+            "gaPresent": true,
+            "session": false,
+            "stripeMid": false,
+            "stripeSid": false,
+            "stripeDomainCookie": false,
+            "analytics": null,
+            "preference": null,
+            "optOut": null,
+            "gcl": false,
+            "ttl": {
+              "ga": null,
+              "consent": null,
+              "stripeMid": null,
+              "stripeSid": null,
+              "optOut": null
+            },
+            "mode": {
+              "analytics": true,
+              "ads": null,
+              "adData": null,
+              "personalization": null
+            },
+            "analyticsSelected": true,
+            "preferenceSelected": true
+          },
+          "after": {
+            "ga": 1,
+            "gaPresent": true,
+            "session": false,
+            "stripeMid": false,
+            "stripeSid": false,
+            "stripeDomainCookie": false,
+            "analytics": false,
+            "preference": true,
+            "optOut": null,
+            "gcl": false,
+            "ttl": {
+              "ga": null,
+              "consent": null,
+              "stripeMid": null,
+              "stripeSid": null,
+              "optOut": null
+            },
+            "mode": {
+              "analytics": false,
+              "ads": null,
+              "adData": null,
+              "personalization": null
+            },
+            "analyticsSelected": false,
+            "preferenceSelected": true
+          },
+          "choice": 6050,
+          "save": 7882,
+          "confirmed": 7906,
+          "scroll": 13939,
+          "bottom": true,
+          "duration": 21004,
+          "matchedLinks": null,
+          "paymentLinks": 0,
+          "taggedLinks": 0,
+          "paymentOpened": false,
+          "promises": [],
+          "requestsSeen": 7,
+          "requests": [
+            {
+              "owner": "page",
+              "position": 1,
+              "started": 1,
+              "responded": 7,
+              "kind": "document",
+              "destination": "127.0.0.1",
+              "sameSite": true,
+              "method": "GET",
+              "status": 200,
+              "delivery": "response",
+              "wire": {
+                "ga": null,
+                "gaPresent": false,
+                "refused": null,
+                "stripeMid": false,
+                "stripeSid": false,
+                "gpc": false,
+                "dnt": false
+              },
+              "client": null,
+              "gcs": null,
+              "npa": null,
+              "events": [],
+              "depths": [],
+              "fields": [],
+              "firstField": null,
+              "queryMarker": false,
+              "fragmentMarker": false,
+              "complete": true
+            },
+            {
+              "owner": "page",
+              "position": 2,
+              "started": 11,
+              "responded": 16,
+              "kind": "ga4",
+              "destination": "127.0.0.1",
+              "sameSite": true,
+              "method": "GET",
+              "status": 200,
+              "delivery": "response",
+              "wire": {
+                "ga": 1,
+                "gaPresent": true,
+                "refused": null,
+                "stripeMid": false,
+                "stripeSid": false,
+                "gpc": false,
+                "dnt": false
+              },
+              "client": 1,
+              "gcs": "G101",
+              "npa": null,
+              "events": [
+                "page_view"
+              ],
+              "depths": [],
+              "fields": [
+                "page-title"
+              ],
+              "firstField": null,
+              "queryMarker": false,
+              "fragmentMarker": false,
+              "complete": true
+            },
+            {
+              "owner": "frame",
+              "position": 5,
+              "started": 22,
+              "responded": 22,
+              "kind": "ga4",
+              "destination": "127.0.0.1",
+              "sameSite": true,
+              "method": "GET",
+              "status": 200,
+              "delivery": "response",
+              "wire": {
+                "ga": 1,
+                "gaPresent": true,
+                "refused": null,
+                "stripeMid": false,
+                "stripeSid": false,
+                "gpc": false,
+                "dnt": false
+              },
+              "client": null,
+              "gcs": null,
+              "npa": null,
+              "events": [
+                "other"
+              ],
+              "depths": [],
+              "fields": [],
+              "firstField": null,
+              "queryMarker": false,
+              "fragmentMarker": false,
+              "complete": true
+            },
+            {
+              "owner": "page",
+              "position": 6,
+              "started": 6066,
+              "responded": 6079,
+              "kind": "ga4",
+              "destination": "127.0.0.1",
+              "sameSite": true,
+              "method": "GET",
+              "status": 200,
+              "delivery": "response",
+              "wire": {
+                "ga": 1,
+                "gaPresent": true,
+                "refused": null,
+                "stripeMid": false,
+                "stripeSid": false,
+                "gpc": false,
+                "dnt": false
+              },
+              "client": 1,
+              "gcs": "G101",
+              "npa": null,
+              "events": [
+                "form_start"
+              ],
+              "depths": [],
+              "fields": [],
+              "firstField": "analytics-no",
+              "queryMarker": false,
+              "fragmentMarker": false,
+              "complete": true
+            },
+            {
+              "owner": "service-worker",
+              "position": 7,
+              "started": 13947,
+              "responded": 13949,
+              "kind": "ga4",
+              "destination": "127.0.0.1",
+              "sameSite": true,
+              "method": "POST",
+              "status": 200,
+              "delivery": "response",
+              "wire": {
+                "ga": 1,
+                "gaPresent": true,
+                "refused": true,
+                "stripeMid": false,
+                "stripeSid": false,
+                "gpc": false,
+                "dnt": false
+              },
+              "client": 2,
+              "gcs": "G100",
+              "npa": null,
+              "events": [
+                "scroll"
+              ],
+              "depths": [
+                25,
+                90
+              ],
+              "fields": [],
+              "firstField": null,
+              "queryMarker": false,
+              "fragmentMarker": false,
+              "complete": true
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "role": "reopened",
+          "page": 0,
+          "status": 200,
+          "region": "US",
+          "needsConsent": false,
+          "bannerVisible": null,
+          "gpc": false,
+          "dnt": false,
+          "before": {
+            "ga": 1,
+            "gaPresent": true,
+            "session": false,
+            "stripeMid": false,
+            "stripeSid": false,
+            "stripeDomainCookie": false,
+            "analytics": false,
+            "preference": true,
+            "optOut": null,
+            "gcl": false,
+            "ttl": {
+              "ga": null,
+              "consent": null,
+              "stripeMid": null,
+              "stripeSid": null,
+              "optOut": null
+            },
+            "mode": {
+              "analytics": null,
+              "ads": null,
+              "adData": null,
+              "personalization": null
+            },
+            "analyticsSelected": false,
+            "preferenceSelected": true
+          },
+          "after": {
+            "ga": 1,
+            "gaPresent": true,
+            "session": false,
+            "stripeMid": false,
+            "stripeSid": false,
+            "stripeDomainCookie": false,
+            "analytics": false,
+            "preference": true,
+            "optOut": null,
+            "gcl": false,
+            "ttl": {
+              "ga": null,
+              "consent": null,
+              "stripeMid": null,
+              "stripeSid": null,
+              "optOut": null
+            },
+            "mode": {
+              "analytics": null,
+              "ads": null,
+              "adData": null,
+              "personalization": null
+            },
+            "analyticsSelected": false,
+            "preferenceSelected": true
+          },
+          "choice": null,
+          "save": null,
+          "confirmed": null,
+          "scroll": 6020,
+          "bottom": true,
+          "duration": 13093,
+          "matchedLinks": null,
+          "paymentLinks": 0,
+          "taggedLinks": 0,
+          "paymentOpened": false,
+          "promises": [],
+          "requestsSeen": 1,
+          "requests": [
+            {
+              "owner": "page",
+              "position": 1,
+              "started": 1,
+              "responded": 3,
+              "kind": "document",
+              "destination": "127.0.0.1",
+              "sameSite": true,
+              "method": "GET",
+              "status": 200,
+              "delivery": "response",
+              "wire": {
+                "ga": 1,
+                "gaPresent": true,
+                "refused": true,
+                "stripeMid": false,
+                "stripeSid": false,
+                "gpc": false,
+                "dnt": false
+              },
+              "client": null,
+              "gcs": null,
+              "npa": null,
+              "events": [],
+              "depths": [],
+              "fields": [],
+              "firstField": null,
+              "queryMarker": false,
+              "fragmentMarker": false,
+              "complete": true
+            }
+          ],
+          "gaps": []
+        },
+        {
+          "role": "page",
+          "page": 1,
+          "status": 200,
+          "region": "US",
+          "needsConsent": false,
+          "bannerVisible": null,
+          "gpc": false,
+          "dnt": false,
+          "before": {
+            "ga": 1,
+            "gaPresent": true,
+            "session": false,
+            "stripeMid": false,
+            "stripeSid": false,
+            "stripeDomainCookie": false,
+            "analytics": false,
+            "preference": true,
+            "optOut": null,
+            "gcl": false,
+            "ttl": {
+              "ga": null,
+              "consent": null,
+              "stripeMid": null,
+              "stripeSid": null,
+              "optOut": null
+            },
+            "mode": {
+              "analytics": null,
+              "ads": null,
+              "adData": null,
+              "personalization": null
+            },
+            "analyticsSelected": false,
+            "preferenceSelected": true
+          },
+          "after": {
+            "ga": 1,
+            "gaPresent": true,
+            "session": false,
+            "stripeMid": false,
+            "stripeSid": false,
+            "stripeDomainCookie": false,
+            "analytics": false,
+            "preference": true,
+            "optOut": null,
+            "gcl": false,
+            "ttl": {
+              "ga": null,
+              "consent": null,
+              "stripeMid": null,
+              "stripeSid": null,
+              "optOut": null
+            },
+            "mode": {
+              "analytics": null,
+              "ads": null,
+              "adData": null,
+              "personalization": null
+            },
+            "analyticsSelected": false,
+            "preferenceSelected": true
+          },
+          "choice": null,
+          "save": null,
+          "confirmed": null,
+          "scroll": 6023,
+          "bottom": true,
+          "duration": 13085,
+          "matchedLinks": null,
+          "paymentLinks": 0,
+          "taggedLinks": 0,
+          "paymentOpened": false,
+          "promises": [],
+          "requestsSeen": 1,
+          "requests": [
+            {
+              "owner": "page",
+              "position": 1,
+              "started": 1,
+              "responded": 8,
+              "kind": "document",
+              "destination": "127.0.0.1",
+              "sameSite": true,
+              "method": "GET",
+              "status": 200,
+              "delivery": "response",
+              "wire": {
+                "ga": 1,
+                "gaPresent": true,
+                "refused": true,
+                "stripeMid": false,
+                "stripeSid": false,
+                "gpc": false,
+                "dnt": false
+              },
+              "client": null,
+              "gcs": null,
+              "npa": null,
+              "events": [],
+              "depths": [],
+              "fields": [],
+              "firstField": null,
+              "queryMarker": false,
+              "fragmentMarker": false,
+              "complete": true
+            }
+          ],
+          "gaps": []
+        }
+      ]
+    }
+  ]
+}

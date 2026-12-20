@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
-import { label, openInspectionFile, type InspectionFile } from "@/lib/v3/inspect";
+import { label, openInspectionFile, openInvestigation, type InspectionFile, type JourneyFile } from "@/lib/v3/inspect";
+import { SiteSearch, type PublicAnswer } from "./site-search";
+import { JourneyReview, PlanBuilder } from "./journey";
 import { VisitInspector, VisitReviewBoundary, VisitSwitch, SavedComparison } from "./inspector";
 import s from "./investigate.module.css";
 
@@ -23,16 +25,16 @@ function FileButton({ title, busy, onOpen }: { title: string; busy: boolean; onO
   </>;
 }
 
-function FileDetails({ file, kind }: { file: InspectionFile; kind: string }) {
+function FileDetails({ file, kind }: { file: InspectionFile | JourneyFile; kind: string }) {
   const [expected, setExpected] = useState("");
-  const date = new Date(file.report.scannedAt);
+  const date = new Date("journey" in file ? file.journey.startedAt : file.report.scannedAt);
   const recorded = Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 19).replace("T", " ") + " UTC" : "Time unknown";
   const check = expected.trim().toLowerCase();
   return <div className={s.file}>
     <div>
       <div className={s.kicker}>{kind}</div>
-      <h2 dir="ltr">{label(file.report.canonicalDomain)}</h2>
-      <div className={s.muted}>{recorded} · {label(file.report.provenance.scannerVersion)}</div>
+      <h2 dir="ltr">{label("journey" in file ? file.journey.site : file.report.canonicalDomain)}</h2>
+      <div className={s.muted}>{recorded} · {"journey" in file ? "Chromium " + file.journey.chromium : label(file.report.provenance.scannerVersion)}</div>
     </div>
     <details>
       <summary>Check SHA-256</summary>
@@ -48,10 +50,12 @@ function FileDetails({ file, kind }: { file: InspectionFile; kind: string }) {
   </div>;
 }
 
-export function InspectionDesk({ example }: { example: InspectionFile | null }) {
+export function InspectionDesk({ example, base = "", index = [] }: { example: InspectionFile | null; base?: string; index?: PublicAnswer[] }) {
   const [operation] = useState(() => new LatestClientOperation());
   const [first, setFirst] = useState(example);
+  const [study, setStudy] = useState<JourneyFile | null>(null);
   const [second, setSecond] = useState<InspectionFile | null>(null);
+  const [searching, setSearching] = useState(false);
   const [revision, setRevision] = useState(0);
   const [visit, setVisit] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -59,6 +63,8 @@ export function InspectionDesk({ example }: { example: InspectionFile | null }) 
 
   const reset = useCallback((file: InspectionFile | null = null) => {
     operation.cancel();
+    setSearching(false);
+    setStudy(null);
     setFirst(file);
     setSecond(null);
     setVisit(0);
@@ -80,14 +86,16 @@ export function InspectionDesk({ example }: { example: InspectionFile | null }) 
   function open(file: File, compare = false) {
     if (!compare) reset();
     else setSecond(null);
-    void operation.run(signal => openInspectionFile(file, signal), {
+    void operation.run(signal => compare ? openInspectionFile(file, signal) : openInvestigation(file, signal), {
       onStart: () => { setBusy(true); setError(""); },
       onSuccess: opened => {
-        if (compare) setSecond(opened);
+        if ("journey" in opened) setStudy(opened);
+        else if (compare) setSecond(opened);
         else setFirst(opened);
       },
       onError: () => setError("Could not open " + (compare ? "the comparison" : "this file") +
-        ". Choose a valid v3 report or local recording up to " + maxMiB + " MiB."),
+        ". Choose a valid v3 report or local recording up to " + maxMiB + " MiB." +
+        (compare ? " Compare journeys within their own file." : " A local journey may be up to 8 MiB.")),
       onSettled: () => setBusy(false)
     });
   }
@@ -97,16 +105,22 @@ export function InspectionDesk({ example }: { example: InspectionFile | null }) 
       <header className={s.intro}>
         <div className={s.kicker}>Local analysis</div>
         <h1>Investigate a visit</h1>
-        <p>Follow requests, check cookie sources and compare visits using the example or a saved report.</p>
+        <p>See what a site measured, which requests continued and what the evidence leaves unanswered.</p>
+        {!study && (!first || first === example) && !busy && !second &&
+          <SiteSearch key={revision} base={base} index={index} onSearch={setSearching} />}
+        {!study && (!first || first === example) && !busy && !second && !searching && <div className={s.links}>
+          <a href={base + "/investigate/mozilla/"}>Read the Mozilla investigation</a>
+          <a href={base + "/"}>Scan a public page</a>
+        </div>}
       </header>
       <section aria-label="Open reports" className={s.imports}>
         <div className={s.actions}>
           <FileButton title="Open report" busy={busy} onOpen={file => open(file)} />
-          {first && <FileButton title="Compare another file" busy={busy} onOpen={file => open(file, true)} />}
+          {first && !searching && <FileButton title="Compare another file" busy={busy} onOpen={file => open(file, true)} />}
           {example && first !== example && <button disabled={busy} type="button" onClick={() => reset(example)}>Use example</button>}
-          {(first || busy || error) && <button type="button" onClick={() => reset()}>Clear all</button>}
+          {(study || first || busy || error) && <button type="button" onClick={() => reset()}>Clear all</button>}
         </div>
-        <div className={s.muted}>v3 reports or local recordings up to {maxMiB} MiB. Files stay in this tab.
+        <div className={s.muted}>v3 reports and recordings up to {maxMiB} MiB. Journeys up to 8 MiB. Files stay in this tab.
           You can disconnect after the page loads.</div>
         <details className={s.guide}>
           <summary>How to get a file</summary>
@@ -118,12 +132,17 @@ export function InspectionDesk({ example }: { example: InspectionFile | null }) 
           <p>The command visits the page from your network and scrolls in a fresh browser context.
             Keep the recording private. Check the printed digest after opening it.</p>
         </details>
+        <PlanBuilder key={revision} />
         <div role="status">{busy ? "Reading locally…" : ""}</div>
         {error && <p role="alert">{error}</p>}
         <noscript>Enable JavaScript to inspect a report in this browser.</noscript>
       </section>
     </div>
-    {first && <VisitReviewBoundary key={revision}>
+    {study && <VisitReviewBoundary key={revision}>
+      <FileDetails file={study} kind="Local journey" />
+      <JourneyReview file={study.journey} digest={study.sha256} />
+    </VisitReviewBoundary>}
+    {first && !searching && <VisitReviewBoundary key={revision}>
       <FileDetails file={first} kind={first === example ? "Published example" : first.activity ? "Local recording" : "Local report"} />
       {second && <>
         <FileDetails file={second} kind="Comparison file" />
@@ -133,7 +152,7 @@ export function InspectionDesk({ example }: { example: InspectionFile | null }) 
           : <SavedComparison first={first.report} second={second.report} />}
       </>}
       <VisitSwitch report={first.report} selected={visit} choose={setVisit} />
-      <VisitInspector key={visit} report={first.report} visit={visit} activity={first.activity} />
+      <VisitInspector key={visit} report={first.report} visit={visit} activity={first.activity} digest={first.sha256} />
     </VisitReviewBoundary>}
   </div>;
 }

@@ -5,6 +5,8 @@ import { parseJsonTextWithPolicy } from "../client-fetch-policy";
 import { sha256BytesHex } from "../sha256";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
 import { countProbeStatusV3 } from "./count-format";
+import { JOURNEY, readJourney, type Journey } from "./journey/evidence";
+import { REPORT_LIMIT } from "./journey/plan";
 import { LOCAL_RECORDING, recordedVisit, type ScriptActivity } from "./local-recording";
 import { reportSiteDomainV3, toPublicScanReportV3 } from "./public-report";
 import { redactScanReportV3, redactUrlV3 } from "./redaction";
@@ -15,6 +17,7 @@ import { diffScanReportsV3 } from "./runtime/watch-diff";
 import { extractThirdPartyRedirectHopsV3 } from "./entity-evidence";
 
 export type InspectionFile = { report: ScanReportV3; sha256: string; activity?: ScriptActivity };
+export type JourneyFile = { journey: Journey; sha256: string };
 export type InspectionRow = ReturnType<typeof inspectRequests>[number];
 export type InspectionFilter = typeof FILTERS[number];
 export const FILTERS = [
@@ -92,6 +95,12 @@ export function prepareInspection(input: unknown): ScanReportV3 {
 }
 
 export async function openInspectionFile(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal): Promise<InspectionFile> {
+  const opened = await openInvestigation(file, signal);
+  if ("journey" in opened) throw new Error("A journey is a separate experiment.");
+  return opened;
+}
+
+export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal): Promise<InspectionFile | JourneyFile> {
   const bytes = await readClientFileArrayBuffer(file, {
     label: "Report JSON", maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, signal
   });
@@ -100,6 +109,11 @@ export async function openInspectionFile(file: Pick<File, "size" | "arrayBuffer"
   const sha256 = sha256BytesHex(new Uint8Array(bytes));
   signal.throwIfAborted();
   const input = parseJsonTextWithPolicy(text, "Report JSON") as { schema?: string; report?: unknown };
+  if (input?.schema === JOURNEY) {
+    if (bytes.byteLength > REPORT_LIMIT) throw new Error("Journey file is too large.");
+    return {journey:readJourney(input), sha256};
+  }
+  if (input?.schema !== undefined && input.schema !== LOCAL_RECORDING) throw new Error("Unrecognized evidence type.");
   if (input?.schema === LOCAL_RECORDING) {
     const report = prepareInspection(input.report);
     return { report, sha256, activity: recordedVisit(input, report) };

@@ -12,6 +12,7 @@ import {
   describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3,
   FINGERPRINT_COUNT_SCOPE_V3, policyExcerptsV3
 } from "@/lib/v3/report-evidence";
+import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence } from "@/lib/v3/findings";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
 import { redactUrlV3, storedReportV3Digest } from "@/lib/v3/redaction";
 import {
@@ -199,6 +200,8 @@ export function ReportViewV3({
 
   const activeArmIndex = selectedArmIndex < allArms.length ? selectedArmIndex : 0;
   const activeArm = allArms[activeArmIndex];
+  const privacy = useMemo(() => findingsV3(report), [report]);
+  const observation = privacy.visits[activeArmIndex];
   const s = activeArm.summary;
   const activeVisit = activeArmIndex === 0 ? comparison.baseline : comparison.rows[activeArmIndex - 1].visit;
   const network = armCountDisplayV3(activeArm, "network");
@@ -447,6 +450,8 @@ export function ReportViewV3({
                   ? "These domains are outside the site the scanner visited. They can provide content, measure visits or serve ads."
                   : findings.detail}
               </p>
+              {Boolean(observation.analytics.sameSiteRequests) &&
+                <p className={styles.highlightDetail}><strong>{visitSentence(observation)}</strong> {BEACON_LIMIT}</p>}
               <p className={styles.subtitle}>{activeVisit.description.replace("GPC ", "Global Privacy Control ")}</p>
               {activeVisit.deliveryUnconfirmed && <p className={styles.subtitle}>{UNCONFIRMED_DELIVERY_NOTE_V3}</p>}
             </div>
@@ -673,7 +678,7 @@ export function ReportViewV3({
           </div>
           <div className={styles.kpiLabel}>Requests classified as tracking</div>
           <div className={styles.kpiSub}>
-            {unknownTracking ? `${requestTotalNote} ` : null}
+            {TRACKING_SCOPE}{" "}{unknownTracking ? `${requestTotalNote} ` : null}
             {network.label
               ? network.label === "Unavailable" ? "Shields matching unavailable" : network.label
               : lists.label
@@ -1958,6 +1963,10 @@ export function renderLocalSummaryHtmlV3(
     <div class="card"><span>Cookies</span><strong>${escapeLocalHtml(cookiesText)}</strong></div>
     <div class="card"><span>Entities</span><strong>${escapeLocalHtml(entitiesText)}</strong></div>
   </div>${deliveryUnconfirmed ? `<p>${escapeLocalHtml(UNCONFIRMED_DELIVERY_NOTE_V3)}</p>` : ""}
+  <h2>Analytics across visits</h2>
+  <p>${escapeLocalHtml(TRACKING_SCOPE)}</p>
+  ${findingsV3(display).visits.map(v => `<p>Visit ${v.visit} · ${escapeLocalHtml(visitSentence(v))}</p>`).join("")}
+  <p>${escapeLocalHtml(BEACON_LIMIT)}</p>
   <h2>Key Observed Behaviors</h2>
   <ul>${highlightItems}</ul>
   ${renderVisitComparisonsHtmlV3(comparison, escapeLocalHtml)}

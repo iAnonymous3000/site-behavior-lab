@@ -92,8 +92,6 @@ export class LocalScriptRecorder {
   }
 }
 
-/** Create a new owner-readable file only after the visit succeeds. A hard
- * link publishes the complete bytes without ever replacing another file. */
 export async function recordCommand(
   args: string[], deps: SblCliDeps, out: (text: string) => void, err: (text: string) => void
 ) {
@@ -112,6 +110,46 @@ export async function recordCommand(
     return 1;
   }
 
+  return saveLocalCase(target, out, err, async () => {
+    const { scanSiteV3, closeSharedBrowserV3 } = await import("../scanner");
+    const capture = new LocalScriptRecorder();
+    const scan = deps.scanImpl ?? scanSiteV3;
+    const report = await scan({
+      url, device: "desktop", acquisition: "cli", comparisons: [], consentMode: "observe",
+      activeInputProbe: false, policyCheck: false, scrollCheck: true, gpcEnabled: false, shieldsMode: "off"
+    }, { disableBrowserRetry: true, localScriptProbe: capture })
+      .finally(deps.closeBrowserImpl ?? closeSharedBrowserV3);
+    const arm = report.leadArm;
+    // The ordinary network stack can independently contain names even
+    // when the profile omitted them. Keep frame locations only here.
+    const networkRows = arm.network.map(row => {
+      if (!row.initiator?.callStack) return row;
+      const callStack = row.initiator.callStack.map(({ url, domain, line, column }) => ({ url, domain, line, column }));
+      return { ...row, initiator: { ...row.initiator, callStack } };
+    });
+    const reduced = { ...report, leadArm: { ...arm, network: networkRows } };
+    const recording = { schema: LOCAL_RECORDING, report: reduced, activity: capture.activity };
+    recordedVisit(recording, reduced);
+    const network = countProbeStatusV3(arm.probes.network);
+    const scroll = arm.phases.find(p => p.name === "scroll-interaction")?.status ?? "unavailable";
+    const first = capture.activity.beforeScroll.state;
+    const second = capture.activity.scroll.state;
+    const incomplete = arm.loadOutcome !== "ok" || network !== "complete" || scroll !== "completed" ||
+      first !== "sampled" || second !== "sampled";
+    const summary = "Page " + arm.loadOutcome + ", network " + network + ", scroll step " + scroll +
+      ". Script samples before scroll " + first + ", scroll window " + second + ".\n";
+    const bytes = Buffer.from(JSON.stringify(recording) + "\n");
+    if (bytes.length > BROWSER_V3_SCAN_RESPONSE_MAX_BYTES) throw new Error("Recording too large");
+    return { bytes, incomplete, summary };
+  });
+}
+
+/** Create a new owner-readable file only after the visit succeeds. A hard
+ * link publishes the complete bytes without ever replacing another file. */
+export async function saveLocalCase(
+  target: string, out: (text: string) => void, err: (text: string) => void,
+  capture: () => Promise<{ bytes: Buffer; incomplete: boolean; summary: string }>
+) {
   const destination = path.resolve(target);
   const staging = path.join(path.dirname(destination), ".sbl-" + randomUUID() + ".tmp");
   let created = false;
@@ -127,35 +165,7 @@ export async function recordCommand(
     let incomplete: boolean;
     let summary: string;
     try {
-      const { scanSiteV3, closeSharedBrowserV3 } = await import("../scanner");
-      const capture = new LocalScriptRecorder();
-      const scan = deps.scanImpl ?? scanSiteV3;
-      const report = await scan({
-        url, device: "desktop", acquisition: "cli", comparisons: [], consentMode: "observe",
-        activeInputProbe: false, policyCheck: false, scrollCheck: true, gpcEnabled: false, shieldsMode: "off"
-      }, { disableBrowserRetry: true, localScriptProbe: capture })
-        .finally(deps.closeBrowserImpl ?? closeSharedBrowserV3);
-      const arm = report.leadArm;
-      // The ordinary network stack can independently contain names even
-      // when the profile omitted them. Keep frame locations only here.
-      const networkRows = arm.network.map(row => {
-        if (!row.initiator?.callStack) return row;
-        const callStack = row.initiator.callStack.map(({ url, domain, line, column }) => ({ url, domain, line, column }));
-        return { ...row, initiator: { ...row.initiator, callStack } };
-      });
-      const reduced = { ...report, leadArm: { ...arm, network: networkRows } };
-      const recording = { schema: LOCAL_RECORDING, report: reduced, activity: capture.activity };
-      recordedVisit(recording, reduced);
-      const network = countProbeStatusV3(arm.probes.network);
-      const scroll = arm.phases.find(p => p.name === "scroll-interaction")?.status ?? "unavailable";
-      const first = capture.activity.beforeScroll.state;
-      const second = capture.activity.scroll.state;
-      incomplete = arm.loadOutcome !== "ok" || network !== "complete" || scroll !== "completed" ||
-        first !== "sampled" || second !== "sampled";
-      summary = "Page " + arm.loadOutcome + ", network " + network + ", scroll step " + scroll +
-        ". Script samples before scroll " + first + ", scroll window " + second + ".\n";
-      bytes = Buffer.from(JSON.stringify(recording) + "\n");
-      if (bytes.length > BROWSER_V3_SCAN_RESPONSE_MAX_BYTES) throw new Error("Recording too large");
+      ({ bytes, incomplete, summary } = await capture());
       await file.writeFile(bytes);
       await file.sync();
     } finally {

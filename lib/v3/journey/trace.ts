@@ -1,0 +1,241 @@
+import type { CDPSession, Page, Request, Response } from "playwright";
+import { raceTimeout } from "../scanner/cdp-read";
+import { parseStrictJson } from "../../strict-json";
+import { MAX_REQUESTS, MAX_ROWS, type Gap, type JourneyRequest, type Observation, type Wire } from "./evidence";
+import { ProfileAliases, reduceHeaders, reduceRequest, type Markers } from "./reduce";
+import type { Settings } from "./plan";
+
+/** ExtraInfo may arrive before the request. It may also never arrive.
+ * One CDP id can be reused across several redirects. Join only an unambiguous
+ * request with a network response and its actual outgoing extra headers. */
+export class HeaderMatches {
+  private readonly redirected = new Set<string>();
+  private readonly extra = new Map<string, Wire | null>();
+  private readonly counts = new Map<string, number>();
+
+  request(id: string, redirected: boolean) {
+    if (redirected) this.redirected.add(id);
+    this.counts.set(id, (this.counts.get(id) ?? 0) + 1);
+  }
+  headers(id: string, data: Wire | null) {
+    this.extra.set(id, this.extra.has(id) ? null : data);
+  }
+  ambiguous(id: string) {
+    return this.redirected.has(id) || this.counts.get(id) !== 1;
+  }
+  read(id: string, delivered: boolean) {
+    return delivered && !this.ambiguous(id) ? this.extra.get(id) ?? null : null;
+  }
+}
+
+async function clock(cdp: CDPSession) {
+  const data = await cdp.send("Performance.getMetrics");
+  const seconds = data.metrics.find((m: { name: string }) => m.name === "Timestamp")?.value;
+  if (!Number.isFinite(seconds)) throw new Error("No browser clock");
+  return seconds as number;
+}
+
+function linkFields(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const { deviceId, flowId, flowBeginTime } = value as Record<string, unknown>;
+  if (typeof deviceId !== "string" || typeof flowId !== "string" || !Number.isSafeInteger(flowBeginTime) ||
+      !deviceId.length || !flowId.length || deviceId.length > 256 || flowId.length > 256) return null;
+  return [deviceId, flowId, String(flowBeginTime)];
+}
+
+/** Only compare known fields for the specific public attribution response.
+ * Never copy link URLs, response content, or the matched IDs into evidence. */
+async function checkPaymentLinks(page: Page, cdp: CDPSession, flow: string | null, o: Observation) {
+  const links = await page.evaluate(() => {
+    const found: (string | null)[][] = [];
+    if (document.links.length > 2000) return null;
+    for (const a of Array.from(document.links)) {
+      if (a.hostname !== "payments.firefox.com" || a.protocol !== "https:") continue;
+      if (found.length >= 100) return null;
+      const params = new URL(a.href).searchParams;
+      const tokens: (string | null)[] = [];
+      for (const k of ["device_id","flow_id","flow_begin_time"]) {
+        const values = params.getAll(k);
+        if (values.length > 1 || values[0]?.length > 256) return null;
+        tokens.push(values[0] ?? null);
+      }
+      found.push(tokens);
+    }
+    return found;
+  });
+  if (!links) return;
+  o.paymentLinks = links.length;
+  o.taggedLinks = links.filter(set => set.some(v => v !== null)).length;
+  if (links.length === 0 || !flow) return;
+  const result = await cdp.send("Network.getResponseBody", { requestId: flow });
+  if (result.body.length > 32768) return;
+  const data = result.base64Encoded ? Buffer.from(result.body, "base64").toString("utf8") : result.body;
+  const fields = linkFields(parseStrictJson(data, 32768));
+  if (fields) o.matchedLinks = links.filter(params => fields.every((v,i) => params[i] === v)).length;
+}
+
+export async function startTrace(page: Page, o: Observation, first: string, aliases: ProfileAliases,
+  settings: Settings, markers: Markers | null, gap: (g: Gap) => void) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Performance.enable");
+  await cdp.send("Network.enable", {
+    maxPostDataSize: 64000, maxResourceBufferSize: 65536, maxTotalBufferSize: 2 * 1024 * 1024
+  });
+  await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+  const frame = (await cdp.send("Page.getFrameTree")).frameTree.frame.id;
+  const header = new HeaderMatches();
+  const rows: {id: string; row: JourneyRequest}[] = [];
+  const responses = new Map<string, { status: number; at: number; local: boolean; extra: boolean }>();
+  const cache = new Set<string>();
+  const finished = new Set<string>();
+  const base = await clock(cdp);
+  let active = true;
+  let inspected = 0;
+  let extraCount = 0;
+  function time(seconds: number) {
+    const ms = Math.floor((seconds - base) * 1000);
+    if (!Number.isFinite(ms) || ms < 0 || ms > 180000) { gap("timing"); return 0; }
+    return ms;
+  }
+
+  // CDP on the main page cannot see requests made by a service worker
+  // after that worker takes over, or reliably follow cross-process frames.
+  // Use disjoint ownership. Never join by URL or assume two equal URLs
+  // identify the same request. A locally fulfilled page row is separate.
+  const epoch = Date.now();
+  const monotonic = performance.now();
+  const elapsed = () => Math.max(0,Math.floor(performance.now() - monotonic));
+  const pending = new Map<Request, { row: JourneyRequest; headers: Promise<Wire | null> }>();
+  const context = page.context();
+  function secondary(req: Request) {
+    if (!active) return;
+    try {
+      const worker = req.serviceWorker();
+      if (!worker) {
+        const owner = req.frame();
+        if (owner === page.mainFrame()) return;
+        if (owner.page() !== page) { gap("wrong-page"); return; }
+      }
+      if (!/^https?:\/\//.test(req.url())) return;
+      if (o.requestsSeen >= MAX_REQUESTS || pending.size + rows.length >= MAX_ROWS) { gap("limit"); return; }
+      const n = ++o.requestsSeen;
+      const postData = req.postDataBuffer();
+      inspected += req.url().length + (postData?.length ?? 0);
+      if (inspected > 8 * 1024 * 1024) { gap("limit"); return; }
+      const payload = postData && postData.length <= 64000 ? postData.toString("utf8") : undefined;
+      const row = reduceRequest({url:req.url(), method:req.method(), postData:payload, hasPostData:!!postData},
+        n,elapsed(),false,first,aliases,settings,markers);
+      if (!row) return;
+      row.owner = worker ? "service-worker" : "frame";
+      const headers = req.allHeaders().then(h => reduceHeaders(h,settings,aliases)).catch(() => null);
+      pending.set(req,{row,headers});
+    } catch { gap("requests"); }
+  }
+  function secondaryReply(response: Response) {
+    if (!active) return;
+    const req = response.request();
+    const item = pending.get(req);
+    if (!item) return;
+    const { row } = item;
+    const start = Math.floor(req.timing().startTime - epoch);
+    if (Math.abs(row.started-start) > 500 || start < 0 || start > elapsed()) {
+      gap("timing");
+    } else {
+      row.started = start;
+    }
+    row.responded = elapsed(); // conservative upper bound, before any awaited header read
+    row.status = response.status();
+    row.delivery = response.fromServiceWorker() ? "local" : "response";
+  }
+  function detach() {
+    active = false;
+    context.off("request", secondary);
+    context.off("response", secondaryReply);
+    page.off("close", detach);
+  }
+  context.on("request", secondary);
+  context.on("response", secondaryReply);
+  page.on("close", detach);
+
+  cdp.on("Network.requestWillBeSent", e => {
+    if (e.frameId && e.frameId !== frame) return;
+    if (!active || !/^https?:\/\//.test(e.request.url)) return;
+    if (o.requestsSeen >= MAX_REQUESTS) { gap("limit"); return; }
+    const position = ++o.requestsSeen;
+    const { requestId: id, request } = e;
+    header.request(id, Boolean(e.redirectResponse));
+    if (rows.length + pending.size >= MAX_ROWS) { gap("limit"); return; }
+    try {
+      if (new URL(request.url).hostname === "payments.firefox.com" && e.type === "Document") o.paymentOpened = true;
+      inspected += request.url.length + (request.postData?.length ?? 0);
+      if (inspected > 8 * 1024 * 1024) { gap("limit"); return; }
+      const top = frame === e.frameId && e.type === "Document";
+      const row = reduceRequest(request,position,time(e.timestamp),top,first,aliases,settings,markers);
+      if (row) rows.push({ id, row });
+    } catch { gap("decoding"); }
+  });
+  cdp.on("Network.requestWillBeSentExtraInfo", e => {
+    if (!active) return;
+    if (++extraCount > MAX_REQUESTS) { gap("limit"); return; }
+    try { header.headers(e.requestId, reduceHeaders(e.headers,settings,aliases)); }
+    catch { header.headers(e.requestId,null); gap("missing-headers"); }
+  });
+  cdp.on("Network.requestServedFromCache", e => {
+    if (active && cache.size < MAX_REQUESTS) cache.add(e.requestId);
+  });
+  cdp.on("Network.responseReceived", e => {
+    if (!active || responses.size >= MAX_REQUESTS) return;
+    const { status, fromServiceWorker, fromDiskCache, fromPrefetchCache } = e.response;
+    responses.set(e.requestId, { status, at: time(e.timestamp), extra: e.hasExtraInfo === true,
+      local: Boolean(fromServiceWorker || fromDiskCache || fromPrefetchCache) });
+  });
+  cdp.on("Network.loadingFinished", e => {
+    if (active && e.encodedDataLength <= 32768 && finished.size < MAX_REQUESTS) finished.add(e.requestId);
+  });
+  const now = async () => time(await clock(cdp));
+
+  async function finish() {
+    try { o.duration = await now(); } finally { detach(); }
+    o.duration = Math.max(o.duration,elapsed());
+    if (Math.abs((Date.now()-epoch) - o.duration) > 500) gap("timing");
+    const extra = await raceTimeout(Promise.all([...pending].map(async ([request, {row,headers}]) => ({
+      row, redirected: Boolean(request.redirectedFrom() || request.redirectedTo()), headers: await headers
+    }))),1500,null);
+    if (!extra) gap("missing-headers");
+    for (const {row, redirected, headers} of extra ?? []) {
+      if (redirected) { row.delivery = "redirected"; gap("redirect"); }
+      if (row.delivery === "response") row.wire = headers;
+      o.requests.push(row);
+    }
+    const flows: string[] = [];
+    for (const {id,row} of rows) {
+      const reply = responses.get(id);
+      if (header.ambiguous(id)) {
+        row.delivery = "redirected";
+        gap("redirect");
+      } else if (reply && reply.status >= 100 && reply.status <= 599 &&
+                 reply.at >= row.started && reply.at <= o.duration) {
+        row.delivery = reply.local || cache.has(id) ? "local" : "response";
+        row.status = reply.status;
+        row.responded = reply.at;
+        row.wire = header.read(id, reply.extra && row.delivery === "response");
+        if (row.kind === "account-flow" && row.delivery === "response" && reply.status === 200 && finished.has(id)) {
+          flows.push(id);
+        }
+      }
+
+      if (row.started > o.duration) { gap("timing"); continue; }
+      o.requests.push(row);
+    }
+    o.requests.sort((a,b) => a.position - b.position);
+    for (const row of o.requests) {
+      if (row.delivery === "unknown") gap("requests");
+      if (!row.complete) gap("decoding");
+      if (!row.wire && row.delivery !== "local" && (row.kind === "ga4" || row.kind === "document")) gap("missing-headers");
+    }
+    if (o.requests.filter(r => r.kind === "document").length !== 1) gap("navigation");
+    await checkPaymentLinks(page, cdp, flows.length === 1 ? flows[0] : null, o)
+      .catch(() => { o.matchedLinks = null; });
+  }
+  return { now, finish };
+}

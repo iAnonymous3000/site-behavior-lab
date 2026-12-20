@@ -1,0 +1,127 @@
+import { useMemo } from "react";
+import { BEACON_LIMIT, findingsV3, visitSentence, type VisitFinding } from "@/lib/v3/findings";
+import { label } from "@/lib/v3/inspect";
+import type { ScanReportV3 } from "@/lib/v3/schema";
+import s from "./investigate.module.css";
+
+export function downloadJson(data: unknown, filename: string) {
+  downloadText(JSON.stringify(data, null, 2) + "\n", filename, "application/json");
+}
+
+export function downloadText(content: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function amount(n: number | null, complete: boolean) {
+  return n === null ? "Unknown" : (complete ? "" : "≥ ") + n;
+}
+
+export function AnalyticsComparison({ visits, index, answer }: {
+  visits: VisitFinding[]; index: number; answer: string | null
+}) {
+  if (!answer) return <p>Analytics comparison withheld. Check the visit, network and beacon evidence.</p>;
+  const [a,b] = [visits[0], visits[index]];
+  return <p><strong>{answer}</strong> Same-site matches {a.analytics.sameSiteRequests} → {b.analytics.sameSiteRequests}.
+    {" "}All analytics and ad matches {a.analytics.allRequests} → {b.analytics.allRequests}.</p>;
+}
+
+export function Findings({ report, visit, openHost, openRequest, show, digest, root }: {
+  digest?: string; root: string;
+  report: ScanReportV3; visit: number; openHost: (host: string) => void;
+  openRequest: (index: number) => void; show: (tab: "Signals" | "Cookies & storage" | "Hosts") => void
+}) {
+  const file = useMemo(() => findingsV3(report), [report]);
+  const v = file.visits[visit];
+  const arm = visit ? report.comparisonArms[visit - 1] : report.leadArm;
+  const other = file.comparisons[visit - 1];
+  const groups = v.analytics.groups;
+  const hosts = useMemo(() => new Set(arm.network.map(r => r.domain)), [arm]);
+  return <section className={s.findings} aria-label="Privacy findings">
+    <div className={s.kicker}>What did this visit reveal?</div>
+    <h4>{v.answer}</h4>
+    <p>{visitSentence(v)}{v.blocked ? " The browser also recorded " + amount(v.blocked, v.networkComplete) +
+      (v.blocked === 1 ? " blocked request." : " blocked requests.") : ""}</p>
+    {other && <AnalyticsComparison visits={file.visits} index={visit} answer={other.answer} />}
+    {!visit && file.comparisons.some(c => c.answer) && <div className={s.related}>
+      {file.comparisons.filter(c => c.answer).map(c => {
+        const row = file.visits[c.visit-1];
+        const setting = row.gpcRequested ? "GPC requested" : row.shields !== "off" ? "Simulated Shields " + row.shields : "Comparison";
+        return <p key={c.visit}><strong>Visit {c.visit} · {setting}</strong> · {c.answer}
+          {" "}({row.analytics.sameSiteRequests} same-site matches)</p>;
+      })}
+      <p className={s.muted}>One visit per condition. Differences in timing or content can also change results.</p>
+    </div>}
+    {!!groups.length && <div className={s.collectors}>
+      {groups.map(group => {
+        const b = arm.beacons[group.index];
+        return <div key={group.index} className={s.collector}>
+          <div>
+            <div><strong><bdi>{label(b.endpointHost)}</bdi></strong> · {group.sameSite ? "Same site" : "Third party"} · {group.ga4 ? "GA4 pattern" : label(b.product || b.format)}</div>
+            <div>{group.requests} {group.requests === 1 ? "request" : "requests"}
+              {group.events.length > 0 && " · " + group.events.join(", ")}
+              {group.scrollDepths.length > 0 && " · " + group.scrollDepths.join("%, ") + "%"}
+              {!group.complete && " · partially decoded"}</div>
+            {(group.onLoad || group.duringScroll) && <div>Observed during {[group.onLoad && "page load", group.duringScroll && "the scroll window"].filter(Boolean).join(" and ")}</div>}
+            {group.contactFields.length > 0 && <div>Populated field categories · {group.contactFields.join(", ")}. The actual values are unknown.</div>}
+            {group.analyticsStorage.length > 0 &&
+              <div>Analytics storage signal · {group.analyticsStorage.join(" and ")}</div>}
+          </div>
+          {hosts.has(b.endpointHost) && <button type="button" onClick={() => openHost(b.endpointHost)}>
+            Inspect host<span className={s.srOnly}> {label(b.endpointHost)}</span> →</button>}
+        </div>;
+      })}
+    </div>}
+    <p className={s.muted}>{v.clicked ? "The scanner recorded a click. A saved refusal and reload were not tested together."
+      : v.clicked === false ? "No consent click was recorded. This visit cannot tell us what happens after a refusal."
+      : "Consent evidence is incomplete. A saved refusal and reload were not tested."}</p>
+    <div className={s.questions}>
+      {v.questions.map(q=>{
+        const tab = q.topic === "storage" ? "Cookies & storage" :
+          q.topic === "destinations" || q.topic === "alias" || q.topic === "before-choice" ? "Hosts" : "Signals";
+        return <details key={q.topic}>
+          <summary>{q.question}</summary>
+          <p>{q.answer}</p>
+          {q.exampleRequests.length>0 && <div className={s.actions}>
+            {q.exampleRequests.map(n=><button type="button" key={n} onClick={()=>openRequest(n)}>
+              <bdi>{label(arm.network[n].domain)}</bdi> · #{n+1} →
+            </button>)}
+          </div>}
+          <p className={s.muted}>{q.limit}</p>
+          <p><code>{q.evidence[0]}</code></p>
+          <button type="button" onClick={()=>show(tab)}>Inspect {tab.toLowerCase()} →</button>
+        </details>;
+      })}
+    </div>
+    <details>
+      <summary>Evidence and limits</summary>
+      <p>{BEACON_LIMIT} Host results include other traffic. A decoded event may belong to a redirect.
+        Check request status, blocking and service worker handling separately.</p>
+      <p>Consent signals describe tag settings. They cannot prove what a person chose or whether a cookie was sent.
+        Only selected event names appear here.</p>
+      <p>Evidence in the report · <code>{v.path}/beacons</code> · <code>{v.path}/network</code> · <code>{v.path}/consent</code></p>
+      {v.policy && <div>
+        <strong>Policy cross-check</strong>
+        <p>{v.policy.complete ? "One page was checked." : "Policy evidence was incomplete."}
+          {" "}Compare each excerpt with the recorded activity. An exception, a different page or a regional default can change its meaning.</p>
+        {v.policy.claims.map((c, i) => <div key={c.path}>
+          <blockquote>{label(arm.policy?.claims[i]?.quote, 480)}</blockquote>
+          <p>{c.topic === "no-cookies" || c.topic === "no-third-party-cookies"
+            ? "Check cookie scope, names and timing in Cookies & storage."
+            : c.topic === "honors-gpc" ? "Check the header and page signal, then compare visits. The signal does not prohibit every request."
+            : "The browser cannot establish sale or onward sharing."} <code>{c.path}</code></p>
+        </div>)}
+        {v.policy.complete && !v.policy.claims.length && <p>No supported claim was extracted. Read the original policy before drawing conclusions.</p>}
+      </div>}
+      <p>A single visit per condition cannot establish cause. Repeat with a fresh profile, then test a saved refusal in the same profile.</p>
+      <button type="button" onClick={() => downloadJson({sourceSha256:digest ?? null,root,...file}, "visit-findings.json")}>Export findings for all visits</button>
+      <p className={s.muted}>Includes evidence positions and selected observations without addresses.
+        {digest ? " The file digest can identify the source." : " Open an original file to include its digest."}
+        {root && " Pointers in a recording start at /report."} Keep the original privately.</p>
+    </details>
+  </section>;
+}

@@ -122,6 +122,11 @@ Usage:
   sbl record <public-url> --output <new-file.json>
                                     Local only. Load and scroll once with script observation. No typing or consent action.
                                     Use only on pages you may test. Open the private file in /investigate/.
+  sbl journey <https-url> [other same-origin URLs] --output <new-file.json>
+  sbl journey --plan <plan.json> [--allow-choices] --output <new-file.json>
+                                    Local visits from your network. Review the plan before allowing a settings change.
+  sbl findings <file.json> [--plan <plan.json>] [--expected-sha256 <hex>] [--format json|markdown]
+                                    Offline. Recompute results and evidence pointers from the saved observations.
   sbl diff <before.json> <after.json> [options]
   sbl repeat <baseline.json> <first.json> <repeat.json> [--map-pages <baseline-url> <current-url>]
                                     Offline JSON. A mismatched series exits 3. In a valid series any alert exits 2, gaps alone exit 3.
@@ -177,6 +182,8 @@ export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}):
 
   const [command, ...rest] = argv;
   if (command === "scan") return handleScanCommand(rest, deps, out, err);
+  if (command === "journey") return (await import("./journey")).journeyCommand(rest, out, err);
+  if (command === "findings") return (await import("./journey")).findingsCommand(rest, out, err);
   if (command === "record") return (await import("./record")).recordCommand(rest, deps, out, err);
   if (command === "diff") return handleDiffCommand(rest, out, err);
   if (command === "repeat") return handleRepeatCommand(rest, out, err);

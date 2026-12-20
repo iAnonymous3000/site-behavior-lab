@@ -3,18 +3,13 @@ import {
   FILTERS, address, filterRequests, inspectionNotes, label, phaseLabel, type InspectionFilter, type InspectionRow
 } from "@/lib/v3/inspect";
 import { formatProbeReasonV3, type ScanArmV3 } from "@/lib/v3/schema";
+import { downloadJson } from "./findings";
 import s from "./investigate.module.css";
 
 const PAGE_SIZE = 10;
 
 function downloadNotes(arm: ScanArmV3, visit: number, rows: InspectionRow[]) {
-  const json = JSON.stringify(inspectionNotes(arm, visit, rows), null, 2);
-  const url = URL.createObjectURL(new Blob([json + "\n"], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "visit-request-notes.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadJson(inspectionNotes(arm, visit, rows), "visit-request-notes.json");
 }
 
 function Details({ row, search }: { row: InspectionRow; search: (text: string) => void }) {
@@ -108,6 +103,12 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
   const list = matches.slice(start, start + PAGE_SIZE);
   const active = list.find(r => r.index === selected) ?? list[0];
   useEffect(() => { details.current?.scrollTo({ top: 0 }); }, [active]);
+  useEffect(() => {
+    if (initialIndex === undefined && initialHost === undefined) return;
+    const target = initialHost !== undefined ? search.current : details.current;
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:"start"});
+  }, [initialIndex, initialHost]);
   const firstPage = () => { setPage(0); setSelected(undefined); };
   const clear = () => { setQuery(""); setHost(undefined); setFilter("All"); setPhase(""); firstPage(); };
   return <div className={s.stack}>

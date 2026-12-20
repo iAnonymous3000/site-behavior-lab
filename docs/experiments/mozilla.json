@@ -1,0 +1,36 @@
+{
+  "schema": "sbl-journey-plan/1",
+  "origin": "https://www.mozilla.org",
+  "pages": ["/en-US/", "/en-US/products/vpn/"],
+  "variants": [
+    "default", "gpc", "dnt", "analytics-off", "preference-off", "telemetry-off",
+    "gpc-analytics-off", "untouched", "preview", "both-off", "gpc-header", "dnt-header", "markers"
+  ],
+  "rounds": 2,
+  "settings": {
+    "path": "/en-US/privacy/websites/cookie-settings/",
+    "analyticsNo": "cookie-radio-analytics-no",
+    "preferenceNo": "cookie-radio-preference-no",
+    "savedClass": "cookie-consent-form-submit-success",
+    "cookie": "moz-consent-pref",
+    "analyticsKey": "analytics",
+    "preferenceKey": "preference"
+  },
+  "optOut": {
+    "path": "/en-US/privacy/websites/data-preferences/",
+    "buttonClass": "js-opt-out-button",
+    "cookie": "moz-1st-party-data-opt-out"
+  },
+  "promises": [
+    {
+      "path": "/en-US/privacy/websites/cookie-settings/",
+      "kind": "analytics-consent",
+      "phrase": "We will only collect analytics information and set Analytics Cookies with your consent."
+    },
+    {
+      "path": "/en-US/privacy/websites/data-preferences/",
+      "kind": "telemetry-opt-out",
+      "phrase": "If you still want to opt-out of first-party analytics you can do so below."
+    }
+  ]
+}

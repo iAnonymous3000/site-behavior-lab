@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { readFile, mkdtemp, rm, writeFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createHash } from "node:crypto";
+import { runSblCli } from "./v3/cli";
+import { openInvestigation, openInspectionFile } from "./v3/inspect";
+import { design, parsePlan, passivePlan, planSha256 } from "./v3/journey/plan";
+import { readJourney, type Journey } from "./v3/journey/evidence";
+import { journeyFindings, journeyMarkdown } from "./v3/journey/findings";
+import { ProfileAliases, preference, reduceHeaders, reduceRequest } from "./v3/journey/reduce";
+import { HeaderMatches } from "./v3/journey/trace";
+
+const filename = "test-fixtures/consent-journey.json";
+const source = readFileSync(filename,"utf8");
+const study = () => readJourney(JSON.parse(source));
+const settings = () => parsePlan(JSON.parse(readFileSync("docs/experiments/mozilla.json","utf8")));
+const signal = new AbortController().signal;
+const hex = (s:string) => createHash("sha256").update(s).digest("hex");
+
+test("a recipe has fixed denominators and reversed page and condition order, with no implicit interaction", () => {
+  const p = settings();
+  const runs = design(p.variants,p.rounds,p.pages.length);
+  assert.equal(runs.length,26);
+  assert.equal(runs.flatMap(r=>r.steps).length,68);
+  assert.equal(planSha256(p),planSha256(parsePlan(JSON.parse(JSON.stringify(p)))));
+  const q = passivePlan(["https://example.org","https://example.org/info/"]);
+  assert.deepEqual(q.variants,["default","gpc","dnt"]);
+  assert.equal(q.settings,null);
+  const tests = design(q.variants,q.rounds,q.pages.length);
+  assert.deepEqual(tests.map(t=>t.variant),["default","gpc","dnt","dnt","gpc","default"]);
+  assert.deepEqual(tests[5].steps.map(s=>s.page),[2,1]);
+  assert.deepEqual(runs.find(p=>p.variant==="analytics-off")?.steps.map(s=>s.role),["settings","reopened","page","page"]);
+});
+
+test("recipes reject unbounded runs, unknown actions, hidden fields and ambiguous destinations",()=>{
+  for(const pages of [[],["http://example.org/"],["https://me@example.org/"],["https://example.org/?a=secret"],
+    ["https://example.org/private#case"], ["https://site.test/","https://elsewhere.test/"],
+    ["https://site.test/","https://site.test/"], ["https://site.test/../other"]]) {
+    assert.throws(()=>passivePlan(pages));
+  }
+  const p=settings();
+  for(const extra of [{pages:["//hidden.test"]},{pages:["/a/../b"]},{variants:["default","default"]},
+    {variants:["run-script"]},{script:"disallowed"},{rounds:4},{settings:null},{rounds:3},
+    {settings:{...p.settings,analyticsNo:"#click"}},{promises:[{kind:"gpc",phrase:"a phrase that appears",path:"/unvisited"}]}]){
+    assert.throws(()=>parsePlan({...p,...extra}));
+  }
+});
+
+test("the independent receiver case separates a rotating event ID, the old cookie and a new document", async()=>{
+  const file=study();
+  const findings=journeyFindings(file);
+  const count=(k:string)=>findings.checks.find(h=>h.key===k)?.yes;
+  assert.equal(count("prior-id"),1);
+  assert.equal(count("open-scroll"),1);
+  assert.equal(count("reopen"),0);
+  assert.equal(count("refusal-cookie"),1);
+  assert.equal(count("first-field"),1);
+  assert.ok(findings.checks[0].records[0].rows.some(s=>s.endsWith("/requests/4")));
+  assert.deepEqual(findings.controls[0].cells.map(c=>c.yes),[0,0,0,0,0]);
+  assert.ok(journeyMarkdown(findings).includes("/profiles/0/visits/0"));
+  assert.doesNotMatch(JSON.stringify(findings),/127\.0\.0|859381|case-worker|cookie-radio|moz-consent/);
+  const opened=await openInvestigation(new Blob([source]),signal);
+  assert.ok("journey" in opened);
+  assert.equal(opened.sha256,hex(source));
+  await assert.rejects(openInspectionFile(new Blob([source]),signal));
+  await assert.rejects(openInvestigation(new Blob([source.replace('"site":','"site":"shadow","site":')]),signal));
+  await assert.rejects(openInvestigation(new Blob([source]),AbortSignal.abort()));
+  assert.throws(()=>readJourney(file,settings()));
+});
+
+test("withhold a match when the earlier cookie did not travel, the worker response was local, or the header is missing",()=>{
+  for(const change of ["old","local","missing","wrong-flag","same-client","not-yet-scrolled"]){
+    const f=study();
+    const o=f.profiles[0].visits[0],r=o.requests[4];
+    assert.ok(r.wire);
+    if(change==="old")r.wire.ga=9;
+    if(change==="local"){r.delivery="local";r.wire=null;}
+    if(change==="missing"){r.wire=null;o.gaps=["missing-headers"];}
+    if(change==="wrong-flag")r.gcs="G101";
+    if(change==="same-client")r.client=r.wire!.ga;
+    if(change==="not-yet-scrolled")r.started=o.confirmed!+1;
+    const facts=journeyFindings(readJourney(f));
+    assert.equal(facts.checks[0].yes,0,change);
+    if(change==="missing"){
+      assert.equal(facts.checks[0].tested,0);
+      assert.equal(facts.controls[0].cells[0].unknown,1);
+      assert.equal(facts.controls[0].cells[0].tested,0);
+    }
+  }
+});
+
+test("malformed files cannot silently drop a profile, switch a condition, invent confirmation or smuggle headers",()=>{
+  const edits: ((f:Journey)=>unknown)[] = [
+    f=>f.profiles.pop(),f=>f.profiles[0].visits.splice(1,1),f=>f.profiles[0].variant="default",
+    f=>f.profiles[0].visits[0].confirmed=0,f=>f.profiles[0].visits[1].before!.analytics=true,
+    f=>f.profiles[0].visits[0].save=f.profiles[0].visits[0].choice,
+    f=>f.profiles[0].visits[0].after!.preference=false,
+    f=>f.profiles[0].visits[0].before!.ttl.stripeMid=123,
+    f=>f.profiles[0].visits[0].requests.reverse(),
+    f=>f.profiles[0].visits[0].requests[0].wire=null,f=>f.profiles[0].visits[0].requests[0].sameSite=false,
+    f=>f.profiles[0].visits[0].requests[1].position=1,
+    f=>f.profiles[0].visits[0].requests[4].responded=0,
+    f=>f.profiles[0].visits[0].requests[4].wire!.ga=Number.MAX_SAFE_INTEGER,
+    f=>f.profiles[0].visits[0].requests[3].events=[],
+    f=>f.profiles[0].visits[0].scroll=f.profiles[0].visits[0].confirmed!+5900,
+    f=>f.profiles[0].visits[0].requests[3].destination="https://bad.test/path?secret",
+    f=>Object.assign(f.profiles[0].visits[0].before!,{headers:{"cookie":"redaction-test"}}),
+    f=>Object.assign(f,{findings:"unearned"})
+  ];
+  for(const edit of edits){const f=study();edit(f);assert.throws(()=>readJourney(f),String(edit));}
+});
+
+test("join extra headers in either order and discard duplicates, redirects and non-network responses",()=>{
+  const wire=study().profiles[0].visits[0].requests[1].wire!;
+  const h=new HeaderMatches();
+  h.headers("a",wire);h.request("a",false);
+  h.request("b",false);h.headers("b",wire);
+  assert.deepEqual(h.read("a",true),wire);
+  assert.deepEqual(h.read("b",true),wire);
+  assert.equal(h.read("b",false),null);
+  h.headers("a",wire);
+  assert.equal(h.read("a",true),null);
+  h.request("b",true);
+  assert.equal(h.read("b",true),null);
+  assert.equal(h.read("other",true),null);
+});
+
+test("reduce fields in memory, reject duplicate identity and preflight matches and keep aliases local",()=>{
+  const p=settings(), a=new ProfileAliases(), b=new ProfileAliases();
+  const wire=reduceHeaders({Cookie:"_ga=GA1.1.997766.555555; secret=privateMarker"},p.settings,a)!;
+  assert.equal(wire.ga,1);
+  assert.equal(a.client("997766.555555"),1);
+  assert.equal(b.client("888888.444444"),1);
+  assert.equal(b.client("997766.555555"),2);
+  assert.equal(a.client("privateMarker"),null);
+  assert.equal(reduceHeaders({Cookie:"_ga=GA1.1.1.2; _ga=GA1.1.1.2"},null,a)!.ga,null);
+  assert.equal(reduceHeaders({"Sec-GPC":"1","sec-gpc":"0"},null,a),null);
+  assert.equal(reduceHeaders({DNT:"0, 1"},null,a),null);
+  assert.equal(preference(encodeURIComponent('{"analytics":true,"analytics":false}'),"analytics"),null);
+  assert.equal(preference(encodeURIComponent('{"analytics":false}'),"analytics"),false);
+  const url = "https://gtm.example.org/g/collect?v=2&tid=G-TEST&en=page_view&cid=997766.555555&dl=queryMarker&dt=privateMarker";
+  const read=(method:string,postData?:string)=>reduceRequest({method,url,postData},1,0,false,"example.org",a,p.settings,
+    {query:"queryMarker",fragment:"fragmentMarker"});
+  assert.equal(read("OPTIONS"),null);
+  const row=read("GET")!;
+  assert.equal(row.client,wire.ga);
+  assert.equal(row.queryMarker,true);
+  assert.equal(row.fragmentMarker,false);
+  assert.deepEqual(row.fields,["page-location","page-title"]);
+  assert.doesNotMatch(JSON.stringify([row,wire,a]),/997766|privateMarker|queryMarker":"/);
+  const ambiguous=read("POST","cid=333.888&en=scroll")!;
+  assert.equal(ambiguous.complete,false);
+  assert.equal(ambiguous.client,null);
+  a.dispose();b.dispose();
+});
+
+test("the offline CLI binds exact bytes, refuses modified file or recipe and never runs a case as a plan",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"sbl-journey-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  let out="",err="";
+  const run=(...argv:string[])=>runSblCli(argv,{stdout:x=>out+=x,stderr:x=>err+=x});
+  assert.equal(await run("findings",filename,"--expected-sha256",hex(source)),0);
+  assert.equal(JSON.parse(out).sourceSha256,hex(source));
+  out="";
+  assert.equal(await run("findings",filename,"--expected-sha256","1".repeat(64)),1);
+  assert.equal(await run("findings",filename,"--plan","docs/experiments/mozilla.json"),1);
+  const target=join(dir,"case.json");
+  assert.equal(await run("journey","--plan","docs/experiments/mozilla.json","--output",target),1);
+  assert.match(err,/--allow-choices/);
+  assert.equal(await run("journey","--plan",filename,"--output",target),1);
+  assert.deepEqual(await readdir(dir),[]);
+  await writeFile(target,"sentinel");
+  assert.equal(await run("journey","https://example.org/","--output",target),1);
+  assert.equal(await readFile(target,"utf8"),"sentinel");
+  assert.equal(out,"");
+});

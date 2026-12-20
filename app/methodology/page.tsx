@@ -566,6 +566,27 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
       </section>
 
+      <section className="legal-section" id="local-investigations">
+        <h2>Investigating a choice across pages</h2>
+        <p>
+          A zero third-party tracking count can coexist with analytics on a site’s own domain.
+          <Link href="/investigate/" prefetch={false}> Investigate</Link> shows the separate counts and
+          points to the underlying request groups. A host match alone cannot identify the specific
+          payload or prove delivery. A browser snapshot cannot tell us whether the server retained it.
+        </p>
+        <p>
+          A local journey can test a saved decision in a disposable profile. Each condition starts fresh.
+          Settings trials check the confirmation and saved state, then compare the still-open page with
+          a new document. Page order reverses on the second round. A match requires a recognized pattern
+          and a 2xx response. Failed windows and dependent comparisons stay inconclusive.
+        </p>
+        <p>
+          The <Link href="/investigate/mozilla/" prefetch={false}>Mozilla study</Link> shows how to inspect
+          the timing, compare a cookie identifier with an event client ID and test signal headers separately
+          from browser properties. A journey uses a different instrument from the hosted scanner.
+        </p>
+      </section>
+
       <section className="legal-section" id="v3-comparisons">
         <h2>Comparison visits in a v3 report</h2>
         <p>

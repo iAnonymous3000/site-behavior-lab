@@ -31,6 +31,16 @@ the entire scan within its deadline. The site can see both attempts,
 while the report contains evidence from the final attempt only.
 Resubmitting after an interrupted response starts a new scan.
 
+### Local multi-page tests
+
+The [journey recorder](experiments/README.md) is a separate local instrument.
+It limits each recipe to one HTTPS origin, six ordinary page paths and 96
+planned visits, including controls. It cannot test every form or identify
+arbitrary payloads. It uses Chromium with simulated signals. Site scripts
+can react to any visit, control change or scroll. Use public pages you
+have permission to test. An observed request with a response cannot
+establish retention, purpose, onward disclosure or legal compliance.
+
 ### What this is ready for
 
 Use the report to investigate a specific observation and decide what to

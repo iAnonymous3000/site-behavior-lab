@@ -45,6 +45,21 @@ export default function AgentsPage() {
           </nav>
         </header>
 
+        <section className="legal-section" aria-labelledby="study">
+          <h2 id="study">What changed after a saved refusal?</h2>
+          <p>
+            Read the <a href={base+"/investigate/mozilla/"}>Mozilla study</a> alongside its{" "}
+            <a href={base+"/investigate/mozilla/index.json"}>experiment index</a>. Each test has a plan,
+            reduced observations and computed findings. Verify the byte digests. Follow each finding’s
+            profile, visit and request pointers in the matching observations. The same alias number
+            in two different profiles has no relationship.
+          </p>
+          <p>
+            Include the page, starting condition, browser, date, denominator and unknowns in any citation.
+            Distinguish the open document from the reloaded one. Recheck the current site before making
+            a present-tense claim. The baseline scan index below covers separate, shorter visits.
+          </p>
+        </section>
         <section className="legal-section" aria-labelledby="typing">
           <p className="eyebrow">Worked example</p>
           <h2 id="typing">Did the page send typed input before submission?</h2>
@@ -61,9 +76,13 @@ export default function AgentsPage() {
             </dl>
             <nav className="status-actions" aria-label="Example evidence">
               <a href={markdownUrl}>Read the Markdown summary</a>
+              <a href={example.entry.findingsUrl}>Check visit findings (JSON)</a>
               <a href={sourceUrl}>Inspect the source JSON</a>
             </nav>
           </div>
+          <p>For analytics, open <code>findingsUrl</code> and verify <code>findingsSha256</code> from the index.
+            Check the linked source digest and follow each visit’s JSON pointers. A zero third-party tracking count
+            can coexist with analytics on the site’s own domain. A missing comparison is inconclusive.</p>
           <ol>
             <li>
               Find <strong>{canonicalDomain}</strong> in the index. Its <code>typing.observedTransmissions</code>{" "}

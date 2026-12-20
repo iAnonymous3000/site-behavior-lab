@@ -1,0 +1,16 @@
+{
+  "schema": "sbl-journey-plan/1",
+  "origin": "https://www.mozilla.org",
+  "pages": ["/en-US/about/", "/en-US/privacy/", "/en-US/privacy/websites/"],
+  "variants": ["default", "dnt"],
+  "rounds": 2,
+  "settings": null,
+  "optOut": null,
+  "promises": [
+    {
+      "path": "/en-US/privacy/websites/",
+      "kind": "dnt-metrics",
+      "phrase": "Mozilla will not utilize any of the tools described in the Metrics section."
+    }
+  ]
+}

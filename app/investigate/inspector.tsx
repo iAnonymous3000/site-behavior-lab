@@ -13,6 +13,8 @@ import {
   type InspectionRow
 } from "@/lib/v3/inspect";
 import { RequestBrowser } from "./requests";
+import { findingsV3 } from "@/lib/v3/findings";
+import { AnalyticsComparison, Findings } from "./findings";
 import s from "./investigate.module.css";
 
 export class VisitReviewBoundary extends Component<{ children: ReactNode }> {
@@ -27,8 +29,8 @@ export class VisitReviewBoundary extends Component<{ children: ReactNode }> {
 function condition(arm: ScanArmV3) {
   const settings = arm.conditions;
   const parts = [label(settings.device, 24)];
-  if (settings.shieldsMode !== "off") parts.push("Shields " + label(settings.shieldsMode));
-  if (settings.gpcEnabled) parts.push("GPC on");
+  if (settings.shieldsMode !== "off") parts.push("Simulated Shields " + label(settings.shieldsMode));
+  if (settings.gpcEnabled) parts.push("GPC requested");
   if (settings.consentMode !== "observe") parts.push(label(settings.consentMode) + " requested");
   return parts.join(" · ");
 }
@@ -74,6 +76,7 @@ export function SavedComparison({ first, second }: { first: ScanReportV3; second
 
 function Comparisons({ report }: { report: ScanReportV3 }) {
   const { rows, summary, limits } = describeVisitComparisonsV3(report);
+  const f = findingsV3(report);
   return <div className={s.stack}>
     <h3>Compared with visit 1</h3>
     <p>{summary} {limits}</p>
@@ -83,6 +86,7 @@ function Comparisons({ report }: { report: ScanReportV3 }) {
       {delta && <Differences requests={delta.requestsDelta} thirdParty={delta.thirdPartyRequestsDelta}
         cookies={delta.cookiesDelta} added={delta.entitiesWithheld ? null : delta.entitiesAdded}
         removed={delta.entitiesWithheld ? null : delta.entitiesRemoved} />}
+      <AnalyticsComparison visits={f.visits} index={i + 1} answer={f.comparisons[i].answer} />
       {note && <p>{label(note, 700)}</p>}
     </article>)}
   </div>;
@@ -215,32 +219,45 @@ function Scripts({ activity, arm, locate }: { activity: ScriptActivity; arm: Sca
 type Jump = { kind: "row"; index: number } | { kind: "host"; host: string };
 const VIEWS = ["Requests", "Hosts", "Cookies & storage", "Signals", "Script activity", "Compare visits"] as const;
 
-export function VisitInspector({ report, visit, activity }: { report: ScanReportV3; visit: number; activity?: ScriptActivity }) {
+export function VisitInspector({ report, visit, activity, digest }: {
+  report: ScanReportV3; visit: number; activity?: ScriptActivity; digest?: string
+}) {
   const arm = visit === 0 ? report.leadArm : report.comparisonArms[visit - 1];
   const [view, setView] = useState<typeof VIEWS[number]>("Requests");
   const [jump, setJump] = useState<Jump>();
+  const [selection, select] = useState(0);
   const rows = useMemo(() => inspectRequests(report, arm), [report, arm]);
   const notices = useMemo(() => readerNoticesV3(report), [report]);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const nav = useRef<HTMLDivElement>(null);
+  function show(tab: typeof VIEWS[number]) {
+    setJump(undefined);
+    setView(tab);
+    const button = nav.current?.querySelector<HTMLButtonElement>('[data-view="'+tab+'"]');
+    button?.focus({preventScroll:true});
+    nav.current?.scrollIntoView({block:"start"});
+  }
   function reveal(target: Jump) {
+    select(n => n + 1);
     setJump(target);
     setView("Requests");
-    heading.current?.focus();
   }
 
   return <section className={s.panel} aria-label="Visit investigation">
-    <h3 ref={heading} tabIndex={-1}>Visit {visit + 1} <span>· {formatLoadOutcomeV3(arm.loadOutcome)} · {arm.durationMs} ms</span></h3>
+    <h3>Visit {visit + 1} <span>· {formatLoadOutcomeV3(arm.loadOutcome)} · {arm.durationMs} ms</span></h3>
     <div className={s.address} dir="ltr">{address(arm.finalUrl)}</div>
     <div className={s.muted}><Coverage probe={arm.probes.network} name="Network capture" />
       {" · "}{condition(arm)} · {label(report.provenance.egressRegion)}</div>
     {activity && <p className={s.notice}>Script profiling was enabled. This can change timing and page behavior.</p>}
     {notices.map(note => <div className={s.notice} key={note}>{note}</div>)}
-    <div className={s.tabs} role="group" aria-label="Investigation views">
+    <Findings report={report} visit={visit} digest={digest} root={activity ? "/report" : ""}
+      openHost={host => reveal({ kind: "host", host })}
+      openRequest={index=>reveal({kind:"row",index})} show={show} />
+    <div ref={nav} className={s.tabs} role="group" aria-label="Investigation views">
       {VIEWS.filter(v => (v !== "Compare visits" || report.comparisonArms.length > 0) &&
         (v !== "Script activity" || activity)).map(v =>
-        <button type="button" key={v} aria-pressed={view === v} onClick={() => { setView(v); setJump(undefined); }}>{v}</button>)}
+        <button type="button" key={v} data-view={v} aria-pressed={view === v} onClick={() => { setView(v); setJump(undefined); }}>{v}</button>)}
     </div>
-    {view === "Requests" && <RequestBrowser rows={rows} arm={arm} visit={visit}
+    {view === "Requests" && <RequestBrowser key={selection} rows={rows} arm={arm} visit={visit}
       initialHost={jump?.kind === "host" ? jump.host : undefined}
       initialIndex={jump?.kind === "row" ? jump.index : undefined} />}
     {view === "Hosts" && <Hosts rows={rows} arm={arm} open={host => reveal({ kind: "host", host })} />}

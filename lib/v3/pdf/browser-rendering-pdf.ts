@@ -11,6 +11,7 @@ import { readUpstreamV3 } from "../runtime/upstream-response";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingSummaryV3 } from "../typing-evidence";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
+import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence } from "../findings";
 import { readerNoticesV3 } from "../reader-notices";
 import { toPublicScanReportV3 } from "../public-report";
 import { snapshotRedactedReportV3, storedReportV3Digest } from "../redaction";
@@ -211,6 +212,10 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
     <div class="card"><div class="val">${esc(consentCardValue)}</div><div class="lbl">Consent Controls</div></div>
   </section>${comparison.baseline.deliveryUnconfirmed ? `<p>${esc(UNCONFIRMED_DELIVERY_NOTE_V3)}</p>` : ""}
 
+  <h2>Analytics across visits</h2>
+  <p>${esc(TRACKING_SCOPE)}</p>
+  ${findingsV3(report).visits.map(v => `<p>Visit ${v.visit} · ${esc(visitSentence(v))}</p>`).join("")}
+  <p>${esc(BEACON_LIMIT)}</p>
   <h2>Key Observed Behaviors</h2>
   <ul class="hl-list">${highlightRows || "<li>No elevated behavioral signals observed.</li>"}</ul>
 

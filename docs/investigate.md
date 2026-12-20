@@ -5,6 +5,38 @@ example. Opening a file never starts a scan. If you already have a report
 open in the Lab, **Investigate this visit** opens the same evidence view
 for its selected visit. Use the dedicated viewer for private files.
 
+## Start with a question
+
+Enter a public domain under **Find evidence for a website**. This searches
+the published snapshot in the tab. A matching result describes a dated
+scan and can concern a different path. A new scan opens a review form with
+the domain in the URL fragment. It starts only on submission. Avoid private
+addresses. The separate **Plan a private, multi-page test** option saves
+the paths locally without visiting them.
+
+Compare the classified third-party tracking count with same-site analytics.
+A request to a site’s own subdomain can use an analytics protocol. Check
+which event names, phases and fields the decoder recognized. A redirect can
+contribute to a group and redaction can merge addresses. A response from the
+same host cannot by itself identify a particular event.
+
+Each question links to supporting evidence. Inspect outside hosts, consent
+timing, stored cookies, typing coverage, GPC, browser API calls and DNS
+aliases separately. A missing comparison is inconclusive. A positive count
+with partial coverage is a lower bound. For a machine-readable answer,
+run `node bin/sbl.mjs findings <file.json>` in a trusted checkout or open
+the published scan’s `findingsUrl` from the [index](https://sitebehavior.org/v3/summaries/index.json).
+Use the original source JSON to resolve the evidence paths. For a local
+recording prefix them with `/report`.
+
+For a question about a saved refusal, use a
+[multi-page journey](experiments/README.md). It can revisit the same
+settings page in one profile and compare a saved cookie with outgoing
+request evidence. The [Mozilla example](https://sitebehavior.org/investigate/mozilla/)
+has a separate standalone verifier. Journey files up to 8 MiB open in
+the viewer. They contain their own control comparisons. The viewer never
+runs a plan, accepts raw network archives or contacts a site named in a file.
+
 ## Check the file before interpreting it
 
 1. Save the v3 JSON from a report and keep the original bytes. The viewer

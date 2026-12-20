@@ -36,10 +36,18 @@ report without a visit. Review the exact page and settings before starting
 a new scan. The site receives a real visit. Avoid sensitive URLs. Anyone
 with a live report link can read it for seven days. [How scans are handled](https://sitebehavior.org/privacy/)
 
-**To investigate a saved visit**, open [Investigate](https://sitebehavior.org/investigate/).
-Try the bundled example or open a v3 report in your tab. You can disconnect
-after the page loads. Trace initiators and redirects, inspect cookie clues,
-check a file digest and compare visits. [What the evidence supports](docs/investigate.md)
+**To investigate a site**, open [Investigate](https://sitebehavior.org/investigate/).
+Look up a public domain in the bundled index, review a new scan or open
+a saved file. You can disconnect after the page loads. Trace same-site
+analytics, outside hosts, recorded signals, cookies and incomplete checks
+back to the [underlying observations](docs/investigate.md).
+
+**What changed after a visitor declined Analytics?** Explore the
+[Mozilla case study](https://sitebehavior.org/investigate/mozilla/) or run
+`node scripts/verify-mozilla-study.mjs` from this checkout. The verifier
+checks the reduced observations from 90 visits offline with Node alone.
+The [replication guide](docs/experiments/README.md) covers testing other
+sites and the limits of local multi-page experiments.
 
 **From a clone**, use Node.js 26.15.0 and npm 11.21.3. Start with a published
 example. These commands install dependencies, verify a report against the
@@ -437,6 +445,8 @@ in one checkout.
 | `node bin/sbl.mjs scan <url>` | One visit, printed as Markdown. `--format json` or `--format sarif` changes the output, `--save-report <path>` keeps the ScanReport v3 JSON, and `--compare shields-standard,gpc` adds comparison arms. |
 | `node bin/sbl.mjs diff <before.json> <after.json>` | Compares two saved reports. |
 | `node bin/sbl.mjs record <url> --output <new-file.json>` | Runs one local load and scroll with script profiling, without typing or consent actions. Open this separate recording format in [Investigate](docs/investigate.md). |
+| `node bin/sbl.mjs journey <https-url> [other-pages] --output <new-file.json>` | Compares defaults, GPC and DNT on public pages of one origin, locally, twice per condition. A reviewed plan can specify separate settings tests. |
+| `node bin/sbl.mjs findings <file.json> --format markdown` | Recomputes answers from a v3 visit, recording or journey offline. Omit the format for JSON. Supply an independent `--expected-sha256` to check the exact source file. |
 | `node bin/sbl.mjs repeat <baseline.json> <first.json> <repeat.json>` | Checks two later observations against the same baseline and reports which alert rules fired twice. Offline JSON only. |
 | `node bin/sbl.mjs summary <report.json>` | Prints the Markdown summary of a saved report. |
 | `node bin/sbl.mjs verify <report.json>` | Validates a saved report and prints its SHA-256, optionally against `--expected-sha256` or `--manifest`. |

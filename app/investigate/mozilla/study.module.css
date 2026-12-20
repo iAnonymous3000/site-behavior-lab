@@ -1,0 +1,50 @@
+.study {
+  max-width: 66rem;
+  margin-inline: auto;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+.study a { color: var(--a-link); text-underline-offset: .18em; }
+.study a:hover { text-decoration-thickness: 2px; }
+.study section { scroll-margin-top: 1.5rem; }
+.study > section:not(:last-child) { max-width: 52rem; margin-inline: auto; }
+.study > section > h2, .intro h1 {
+  font-family: var(--a-serif);
+  font-weight: 600;
+  line-height: 1.13;
+  letter-spacing: -.023em;
+}
+.intro { padding: .85rem 0 1.45rem; border-bottom: 2px solid var(--a-carbon); }
+.intro h1 { max-width: 27ch; margin: 1rem 0; font-size: clamp(2.2rem,5.3vw,3.85rem); }
+.intro p { font: 400 clamp(1.22rem,2.4vw,1.5rem)/1.42 var(--a-serif); max-width: 66ch; }
+.scope { margin-block: 1rem .4rem; color: var(--a-slate); font-size: .96rem; }
+.study nav { font-weight: 600; }
+.study > section > h2 { margin: 2.25rem 0 1rem; font-size: clamp(1.6rem,3.7vw,2.15rem); }
+.study h3 { margin: 1.4rem 0 .55rem; font-size: 1.19rem; line-height: 1.3; font-weight: 650; }
+.study p { margin: 0 0 1rem; }
+.study code { font: .92em/1.4 var(--a-mono); }
+.study table { font-size: 1rem; }
+.study table caption { text-align: start; font-size: .95rem; font-weight: 600; padding-bottom: .45rem; }
+.study table th { font-weight: 600; line-height: 1.35; }
+.observed, .absent { width: 15%; }
+.observed { color: var(--a-prussian); background: var(--a-bench); }
+.study table .observed { font-weight: 650; }
+.absent { color: var(--a-slate); }
+.timeline { list-style: decimal; padding-left: 2.15rem; }
+.timeline li { padding-left: .7rem; }
+.timeline li::marker { font: 600 1.4rem var(--a-serif); color: var(--a-prussian); }
+.caution { border-left: 3px solid var(--a-prussian); padding: .9rem 1.1rem; background: var(--a-bench); }
+.command { margin: 1rem 0; padding: .9rem 1rem; background: var(--a-bench); display: block; }
+.files { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; margin: 1rem 0; }
+.files > div { padding: 1rem; border: 1px solid var(--a-rule); }
+.files h3 { margin-top: 0; font-size: 1.05rem; }
+.files > div > div { padding-top: .36rem; }
+.files span, .files summary { font-size: .9rem; color: var(--a-slate); }
+.files code { font-size: .86rem; }
+@media print {
+  .study { display: block; }
+  .study > section:last-child, .study nav { display: none; }
+  .study h2, .study h3 { break-after: avoid; }
+  .study p, .timeline li, .study table tr { break-inside: avoid; }
+  .study table { min-width: 0; }
+}

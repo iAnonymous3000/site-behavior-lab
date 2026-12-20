@@ -1,0 +1,29 @@
+{
+  "schema": "sbl-journey-plan/1",
+  "origin": "https://www.mozilla.org",
+  "pages": [
+    "/en-US/",
+    "/en-US/products/vpn/"
+  ],
+  "variants": [
+    "withdraw"
+  ],
+  "rounds": 2,
+  "settings": {
+    "path": "/en-US/privacy/websites/cookie-settings/",
+    "analyticsNo": "cookie-radio-analytics-no",
+    "preferenceNo": "cookie-radio-preference-no",
+    "savedClass": "cookie-consent-form-submit-success",
+    "cookie": "moz-consent-pref",
+    "analyticsKey": "analytics",
+    "preferenceKey": "preference"
+  },
+  "optOut": null,
+  "promises": [
+    {
+      "path": "/en-US/privacy/websites/cookie-settings/",
+      "kind": "analytics-consent",
+      "phrase": "We will only collect analytics information and set Analytics Cookies with your consent."
+    }
+  ]
+}
