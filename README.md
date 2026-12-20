@@ -16,6 +16,7 @@ eligible fields, for example, tells us nothing about whether the site
 transmits text before submission.
 
 [**Scan a website**](https://sitebehavior.org/) ·
+[**Investigate online**](https://sitebehavior.org/investigate/live/) ·
 [Explore v3 reports](https://sitebehavior.org/v3/) ·
 [Methodology](https://sitebehavior.org/methodology/) ·
 [Documentation](docs/README.md) ·
@@ -36,11 +37,18 @@ report without a visit. Review the exact page and settings before starting
 a new scan. The site receives a real visit. Avoid sensitive URLs. Anyone
 with a live report link can read it for seven days. [How scans are handled](https://sitebehavior.org/privacy/)
 
-**To investigate a site**, open [Investigate](https://sitebehavior.org/investigate/).
-Look up a public domain in the bundled index, review a new scan or open
-a saved file. You can disconnect after the page loads. Trace same-site
-analytics, outside hosts, recorded signals, cookies and incomplete checks
-back to the [underlying observations](docs/investigate.md).
+**To investigate a site**, enter a public domain in
+[Investigate online](https://sitebehavior.org/investigate/live/). Review
+the checks and confirm permission. The scanner explores public pages,
+tests privacy signals and can save a supported refusal in a disposable
+browser profile. Keep the tab open, then save the report and evidence.
+No installation or public report link is required.
+[What the online study measures](docs/online-investigation.md)
+
+**To inspect evidence**, open the [investigation desk](https://sitebehavior.org/investigate/).
+Search the published snapshot or open a saved file. You can disconnect
+after this page loads. Trace findings back to the
+[underlying observations](docs/investigate.md).
 
 **What changed after a visitor declined Analytics?** Explore the
 [Mozilla case study](https://sitebehavior.org/investigate/mozilla/) or run
@@ -95,7 +103,7 @@ for up to three visits per attempt.
 
 **How comparisons work.** The scanner checks the recorded final page,
 device and interaction plan. It checks GPC in the navigation request and
-the page. Hosted visits observe consent controls without clicking.
+the page. Homepage scans observe consent controls without clicking.
 In earlier reports or controlled studies, consent comparisons require
 matching signals after the click. Totals include activity before the
 choice. Shields uses a snapshot of Brave's

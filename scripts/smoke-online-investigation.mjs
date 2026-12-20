@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { canonicalJsonV3 } from "../lib/v3/canonical-json.ts";
+
+// The permanent smoke case is an interrupted run. It must still yield a
+// useful artifact without inventing a single negative finding. The separate
+// receiver rehearsal can supply a real, complete, synthetic browser trace.
+function stopped(intent) {
+  const visit = {
+    document: "entry", control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false,
+    before: null, after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
+    incompleteLinks: false, attributionLinks: null, externalAttributionLinks: null,
+    observed: {
+      role: "page", page: 1, status: 403, region: null, needsConsent: null, bannerVisible: null, gpc: null, dnt: null,
+      before: null, after: null, choice: null, save: null, confirmed: null, scroll: null, bottom: false, duration: 50,
+      paymentLinks: null, taggedLinks: null, matchedLinks: null, paymentOpened: false, promises: [], requestsSeen: 0,
+      requests: [], gaps: ["navigation"]
+    }
+  };
+  return {
+    intent, origin: intent.origin, startedAt: "2026-12-01T00:00:00.000Z", chromium: "150.0.0.0", elapsed: 65,
+    discovery: [{ path: "/", visit }], related: null, profiles: [], stop: "entry-unavailable"
+  };
+}
+
+export function responseFixture(intent, evidence) {
+  const file = evidence ? { ...evidence, intent } : stopped(intent);
+  const rows = [
+    ...file.discovery.map(({ visit, path }) => ({ visit, path, phase: "discovery", variant: "default", round: 1 })),
+    ...file.profiles.flatMap(p => p.visits.map(visit => ({ visit, phase: "experiment", variant: p.variant, round: p.round })))
+  ];
+  const hash = value => createHash("sha256").update(canonicalJsonV3(value)).digest("hex");
+  const { origin, startedAt, chromium, elapsed, related, stop } = file;
+  let previous = hash(intent);
+  const frames = [{ begin: intent.requestId }];
+  for (const [i, { visit, path, phase, variant, round }] of rows.entries()) {
+    const step = { phase, variant, round, role: visit.observed.role, document: visit.document, number: i + 1 };
+    const capture = { origin, startedAt, chromium, elapsed, related: phase === "discovery" ? null : related, path: path ?? null, visit };
+    const chain = hash({ previous, step, capture });
+    frames.push({ progress: step }, { capture, chain });
+    previous = chain;
+  }
+  frames.push({ end: { elapsed, related, stop, sha256: hash(file) } });
+  return frames.map(item => JSON.stringify(item)).join("\n") + "\n";
+}
+
+export async function checkOnline(browser, baseUrl, api, accessibility, evidence, capture) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  const page = await context.newPage();
+  const failures = [];
+  page.on("pageerror", e => failures.push(e.message));
+  page.setDefaultTimeout(12_000);
+  let starts = 0, checks = 0;
+  let mode = "ready";
+  const external = [];
+  const button = name => page.getByRole("button", { name, exact: true });
+  const width = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "investigation overflow");
+  const save = async (name) => {
+    const pending = page.waitForEvent("download");
+    await button(name).click();
+    return readFile(await (await pending).path());
+  };
+  const open = async buffer => {
+    const pick = page.waitForEvent("filechooser");
+    await button("Open report").click();
+    await (await pick).setFiles({ name: "synthetic.json", mimeType: "application/json", buffer });
+  };
+  let continueRequest;
+  const slow = new Promise(resolve => { continueRequest = resolve; });
+  try {
+    await context.route("**/*", async route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin === new URL(baseUrl).origin) return route.continue();
+      if (url.hostname === "challenges.cloudflare.com" && url.pathname.endsWith("/api.js")) {
+        checks++;
+        return route.fulfill({
+          contentType: "application/javascript",
+          body: 'window.turnstile={render:(el,opts)=>{setTimeout(()=>opts.callback("local-only"),5);return "widget"},reset(){},remove(){}}'
+        });
+      }
+      if (url.href === api + "/api/v3/investigate" && request.method() === "POST") {
+        starts++;
+        const { turnstileToken, ...intent } = request.postDataJSON();
+        assert.equal(intent.origin, "https://example.org");
+        assert.ok(intent.authorized && intent.choices && intent.markers);
+        if (checks) assert.equal(turnstileToken, "local-only");
+        assert.equal(request.headers().cookie, undefined);
+        assert.equal(request.headers().referer, undefined);
+        if (mode === "hold") await slow;
+        const content = responseFixture(intent, evidence);
+        return route.fulfill({
+          headers: { "Access-Control-Allow-Origin": new URL(baseUrl).origin },
+          contentType: "application/x-ndjson; charset=utf-8",
+          body: mode === "invalid" ? content.replace('"chromium":"', '"chromium":"1') : content
+        }).catch(() => { });
+      }
+      external.push(url.hostname);
+      return route.abort();
+    });
+    await page.goto(baseUrl + "/investigate/", { waitUntil: "networkidle" });
+    const search = page.getByLabel("Find evidence for a website");
+    await search.fill("https://secret@example.org/account");
+    await button("Investigate online").click();
+    await page.getByText(/Enter a public domain only/).waitFor();
+    await search.fill("example.org");
+    await button("Investigate online").click();
+    await page.waitForURL("**/investigate/live/");
+    const input = page.getByLabel("Public website", { exact: true });
+    assert.equal(await input.inputValue(), "https://example.org");
+    assert.equal(starts, 0);
+    assert.equal(checks, 0);
+    assert.ok(await button("Start investigation").isDisabled());
+    await width();
+    await accessibility(page, "online permissions");
+    await capture?.(page, "review");
+    const permission = page.getByRole("checkbox", { name: /permission to test/ });
+    const markers = page.getByRole("checkbox", { name: /random URL markers/ });
+    await permission.check();
+    await markers.uncheck();
+    assert.ok(!await permission.isChecked());
+    assert.ok(await button("Start investigation").isDisabled());
+    await markers.check();
+    await permission.check();
+    await input.fill("example.net");
+    assert.ok(!await permission.isChecked());
+    assert.ok(await button("Start investigation").isDisabled());
+    assert.equal(starts, 0);
+    await input.fill("example.org");
+    await permission.check();
+    await button("Start investigation").click();
+    const report = page.getByRole("article", { name: "Investigation report", exact: true });
+    await report.waitFor();
+    assert.equal(starts, 1);
+    if (!evidence) {
+      await page.getByText(/No comparative finding is available/).waitFor();
+      assert.equal(await page.getByRole("table").count(), 0);
+    }
+    await width();
+    await accessibility(page, "online investigation result");
+    await capture?.(page, "report");
+    const data = await save("Save evidence JSON");
+    const note = await save("Save report");
+    const digest = JSON.parse(data.toString()).sha256;
+    assert.ok(note.includes(digest));
+    await page.getByText("Check evidence integrity", { exact: true }).click();
+    const expected = page.getByLabel("Expected evidence SHA-256");
+    await expected.fill("0".repeat(64));
+    await page.getByText(/Digest mismatch/).waitFor();
+    await expected.fill(digest);
+    await page.getByText("Digest matches.", { exact: true }).waitFor();
+    await page.getByText("Check evidence integrity", { exact: true }).click();
+    if (evidence) {
+      const filter = page.getByLabel("Inspect one request format and destination");
+      await filter.selectOption({ index: 1 });
+      const table = page.getByRole("region", { name: "Visits by condition" });
+      assert.equal(await table.getByRole("columnheader").count(), 2);
+      if (evidence.related) {
+        await page.getByRole("button", { name: /^Second page ·/ }).click();
+        await table.getByText(/Second page · Visits with a match/).waitFor();
+      }
+      await filter.selectOption({ index: 0 });
+      assert.ok(await table.getByRole("columnheader").count() > 2);
+      await page.getByText("Inspected documents and coverage", { exact: true }).click();
+      await page.getByText(/Normalized text SHA-256/).first().waitFor();
+    }
+    await page.setViewportSize({ width: 360, height: 800 });
+    await width();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await accessibility(page, "online result on a dark phone");
+    await capture?.(page, "mobile");
+    await page.getByRole("button", { name: /^Inspect (?:P|D)/ }).first().click();
+    await page.getByRole("heading", { name: /Visit evidence ·/ }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches("h3") && /Visit evidence/.test(document.activeElement.textContent));
+    await width();
+    await button("Back to finding").click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("Inspect "));
+    await button("Clear and start over").click();
+    assert.equal(await input.inputValue(), "");
+    assert.ok(await button("Start investigation").isDisabled());
+    await width();
+    mode = "invalid";
+    await input.fill("example.org");
+    await page.getByRole("checkbox", { name: /permission to test/ }).check();
+    await button("Start investigation").click();
+    await page.getByText(/evidence could not be verified/).waitFor();
+    assert.equal(await report.count(), 0);
+    mode = "hold";
+    await page.getByRole("checkbox", { name: /permission to test/ }).check();
+    await button("Start investigation").click();
+    await button("Stop investigation").click();
+    continueRequest();
+    await page.getByText(/requested cancellation/).waitFor();
+    assert.equal(await report.count(), 0);
+    const before = starts;
+    await page.goto(baseUrl + "/investigate/", { waitUntil: "networkidle" });
+    const requests = [];
+    context.on("request", r => requests.push(r.resourceType()));
+    await context.setOffline(true);
+    await open(data);
+    await report.waitFor();
+    await page.getByText(/Imported evidence/).first().waitFor();
+    await width();
+    await button("Clear all").click();
+    const invalid = JSON.parse(data.toString());
+    invalid.sha256 = "0".repeat(64);
+    await open(Buffer.from(JSON.stringify(invalid)));
+    await page.getByText(/Could not open this file/).waitFor();
+    assert.equal(await report.count(), 0);
+    assert.equal(starts, before);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(external, []);
+    assert.deepEqual(failures, []);
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+  } finally {
+    continueRequest();
+    await context.close();
+  }
+}

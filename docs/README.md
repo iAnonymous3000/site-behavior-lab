@@ -12,6 +12,7 @@ The project release and the report format have separate versions. Release
 
 | Collection | What to check | How to verify it |
 |---|---|---|
+| [Online investigation](online-investigation.md) | Conditions, document coverage, refusal readback and the individual requests behind each finding. | Save the JSON and reopen it in [Investigate](https://sitebehavior.org/investigate/) to verify the digest and recompute results in the tab. |
 | Live v3 share | Visit conditions, outcome, coverage and the [expiry time](v3-share-retention.md) shown on the report. Anyone with the link can read it until then. | Save the JSON before expiry. [Verify it locally](../README.md#verify-a-report) and compare with a trusted digest if available. |
 | Published v3 example | Report ID and snapshot revision. Examples can rotate. | Use the [manifest](../public/v3/manifest.json) from the same revision as the report. |
 | Historical v1/v2 directory | The measurement identity recorded at the time, including missing fields. | Check the [index, provenance and transparency log](verify-a-report.md) and the [corrections ledger](corrections-ledger.md). |

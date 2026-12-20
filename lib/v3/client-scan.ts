@@ -99,6 +99,23 @@ export function buildV3ScanRequestPayload(input: ScanModeOptions & {
   });
 }
 
+/** All live browser submissions share one key writer and never follow
+ * redirects, send browser cookies, cache responses or attach a referrer. */
+export function scannerSubmission<T extends { turnstileToken?: string }>(
+  body: T, accessToken?: string, signal?: AbortSignal
+): RequestInit {
+  return {
+    method: "POST",
+    headers: buildV3ScanHeaders({ turnstileToken: body.turnstileToken, accessToken }),
+    signal,
+    body: JSON.stringify(body),
+    cache: "no-store",
+    credentials: "omit",
+    redirect: "error",
+    referrerPolicy: "no-referrer"
+  };
+}
+
 type SubmissionOptions = {
   /** An advertised shorter lifetime also bounds the returned share. */
   advertisedMaxAgeDays?: number | null;
@@ -138,23 +155,14 @@ export async function submitV3Visit(options: SubmissionOptions & {
   const connectTimeoutMs = options.responseConnectTimeoutMs ?? scanResponseDeadlineMsV3(body.comparisons.length);
   const operationTimeoutMs =
     options.responseOperationTimeoutMs ?? connectTimeoutMs + CLIENT_FETCH_OPERATION_TIMEOUT_MS;
-  const headers = buildV3ScanHeaders({ turnstileToken: body.turnstileToken, accessToken: options.accessToken });
+  const submission = scannerSubmission(body, options.accessToken, options.signal);
   const started = Date.now();
   let status = 0;
   let payload: unknown = null;
   try {
     const result = await fetchJsonResponseWithPolicy(
       options.resolveApiUrl("/api/v3/scan"),
-      {
-        method: "POST",
-        headers,
-        signal: options.signal,
-        body: JSON.stringify(body),
-        cache: "no-store",
-        credentials: "omit",
-        redirect: "error",
-        referrerPolicy: "no-referrer"
-      },
+      submission,
       {
         label: "Scan response",
         maxBytes: BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES,

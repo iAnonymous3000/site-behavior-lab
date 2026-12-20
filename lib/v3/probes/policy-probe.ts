@@ -107,8 +107,10 @@ const CLAIM_RULES: readonly { kind: PolicyClaimKindV3; topic: RegExp; statements
 const FOLLOWING_QUALIFICATION =
   /^(?:however|but|except|unless|only|this applies|this does not|this is limited|we cannot|we no longer|allerdings|aber|jedoch|außer|cependant|mais|sauf|sin embargo|pero|excepto)\b/i;
 
-function policyPassages(normalized: string): PolicySummaryV3["claims"] {
-  const sentences = normalized.split(/(?<=[。！？])\s*|(?<=[.!?])\s+/);
+export function policyPassages(normalized: string, separateParagraphs = false): PolicySummaryV3["claims"] {
+  const sentences = normalized.split(separateParagraphs
+    ? /(?<=[。！？])\s*|(?<=[.!?])\s+|\n+/
+    : /(?<=[。！？])\s*|(?<=[.!?])\s+/);
   const matches = new Map<PolicyClaimKindV3, string>();
   const ambiguous = new Set<PolicyClaimKindV3>();
   for (const [index, sentence] of sentences.entries()) {

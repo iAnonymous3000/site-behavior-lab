@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import worker from "../cloudflare/container-worker";
+import worker, { ScannerContainer } from "../cloudflare/container-worker";
+import { ADMISSION_HEADER, INVESTIGATION_PATH } from "../lib/v3/online/protocol";
 import { chargeAdmissionAttempt } from "../lib/admission-attempt-limit";
 import {
   chargePublicIngressPreflightRateLimit,
@@ -42,14 +43,27 @@ export class ScanAdmissionPathHarness extends DurableObject {
     );
   }
 
+  investigationQuota(input: PublicScanRateLimitCharge, consume: boolean) {
+    return ScannerContainer.prototype.investigationQuota.call(this as unknown as ScannerContainer, input, consume);
+  }
+
   registerScanJob() {}
 
-  override fetch(request: Request): Response {
+  override async fetch(request: Request): Promise<Response> {
     this.forwarded.push({
       path: new URL(request.url).pathname,
       forwardedFor: request.headers.get("x-forwarded-for"),
       realIp: request.headers.get("x-real-ip")
     });
+    const route = new URL(request.url).pathname;
+    if (route === INVESTIGATION_PATH || route === "/__harness/fallback") {
+      return Response.json({
+        path: route,
+        marker: request.headers.get(ADMISSION_HEADER),
+        noSecrets: !request.headers.has("cf-turnstile-response") && !request.headers.has("cookie") &&
+          !(await request.text()).includes("turnstileToken")
+      });
+    }
     const sequence = this.forwarded.length.toString(16).padStart(31, "0");
     const reportId = `20260101-b${sequence}`;
     return Response.json(

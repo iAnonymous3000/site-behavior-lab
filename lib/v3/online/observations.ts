@@ -1,0 +1,147 @@
+/** Every comparison is rebuilt from expected trial positions. An interrupted
+ * profile leaves unknown cells, even when the only successful row looks clean. */
+import { isThirdParty } from "../../domain-utils";
+import { PAUSE_MS, type JourneyRequest as Row } from "../journey/evidence";
+import { CONDITION, response } from "../journey/findings";
+import type { Variant } from "../journey/plan";
+import type { Purpose } from "./discovery";
+import type { Case, Visit } from "./record";
+import { chooseControls, schedule, type VisitStep } from "./schedule";
+
+export const DOCUMENT: Record<Purpose, string> = {
+  entry: "Home", notice: "Privacy notice", "web-notice": "Website notice", settings: "Cookie settings",
+  "opt-out": "Other privacy controls", related: "Second page"
+};
+
+export const STOP: Record<Case["stop"], string> = {
+  complete: "Scheduled visits finished", interrupted: "Connection ended before the final receipt", "entry-unavailable": "The starting page could not be verified",
+  challenge: "The site denied access, presented a challenge or limited requests", time: "The observation time limit was reached",
+  traffic: "The traffic limit was reached", browser: "The browser could not finish the run",
+  "evidence-limit": "The evidence limit was reached"
+};
+
+export function condition(file: Case, mode: Variant) {
+  if (chooseControls(file.discovery).settings?.visit.control === "reject-all") {
+    if (mode === "analytics-off") return "Reject all";
+    if (mode === "gpc-analytics-off") return "GPC then reject all";
+    if (mode === "withdraw") return "Reject all after a prior visit";
+  }
+  return CONDITION[mode];
+}
+
+export type Sample = {
+  id: string; path: string; profile: number; firstInProfile: boolean; mode: Variant; round: number; step: VisitStep;
+  visit: Visit | null; usable: boolean; reasons: string[]
+};
+export type Reference = { sample: Sample; matches: Row[] };
+export type Metric = { yes: number; tested: number; planned: number; refs: Reference[] };
+
+export function samples(file: Case) {
+  const found: Sample[] = file.discovery.map(({ path, visit }, i) => ({
+    id: "D" + (i + 1), path: "/evidence/discovery/" + i + "/visit", profile: -i - 1, firstInProfile: true, mode: "default", round: 1,
+    step: { path, document: visit.document, page: 1, role: "page" }, visit,
+    usable: !visit.observed.gaps.length, reasons: visit.observed.gaps
+  }));
+  for (const [i, trial] of schedule(file).entries()) {
+    let previousGap = false;
+    for (const [j, step] of trial.visits.entries()) {
+      const visit = file.profiles[i]?.visits[j] ?? null;
+      const reasons: string[] = visit ? [...visit.observed.gaps] : ["not reached"];
+      if (previousGap && visit) reasons.push("earlier gap in this profile");
+      if (reasons.length) previousGap = true;
+      found.push({
+        id: "P" + (i + 1) + "." + (j + 1), path: "/evidence/profiles/" + i + "/visits/" + j, profile: i, firstInProfile: j === 0,
+        mode: trial.variant, round: trial.round, step, visit, usable: !reasons.length, reasons
+      });
+    }
+  }
+  return found;
+}
+
+export function count(rows: Sample[], evaluate: (v: Visit, s: Sample) => boolean | null, select?: (v: Visit) => Row[]): Metric {
+  let yes = 0, tested = 0;
+  const refs = rows.map(sample => {
+    const v = sample.visit;
+    const value = sample.usable && v ? evaluate(v, sample) : null;
+    if (value !== null) tested++;
+    if (value) yes++;
+    return { sample, matches: v && select ? select(v) : [] };
+  });
+  return { yes, tested, planned: rows.length, refs };
+}
+export const beacon = (r: Row) => r.kind === "ga4" || r.kind === "other-beacon";
+export const viewed = (r: Row) => r.kind === "ga4" && r.events.includes("page_view");
+export const field = (v: Visit, r: Row) => {
+  const o = v.observed;
+  return r.events.includes("form_start") && o.choice !== null && r.started >= o.choice && r.responded !== null &&
+    r.responded < (o.save ?? o.scroll ?? 0);
+};
+export function afterScroll(v: Visit, r: Row) {
+  const o = v.observed;
+  return o.confirmed !== null && o.scroll !== null && r.started - o.confirmed >= PAUSE_MS &&
+    r.started >= o.scroll && beacon(r);
+}
+export function oldIdentifier(v: Visit) {
+  const o = v.observed;
+  const alias = o.before?.ga;
+  if (!alias || o.confirmed === null || o.choice === null || o.after?.analytics !== false) return [];
+  const original = o.requests.filter(r => viewed(r) && response(r) && r.responded !== null &&
+    r.responded < (o.choice ?? 0) && r.wire?.ga === alias && r.client === alias);
+  const later = o.requests.filter(r => afterScroll(v, r) && response(r) && r.events.includes("scroll") &&
+    r.sameSite && r.wire?.ga === alias && r.wire.refused === true && r.client !== null && r.client !== alias &&
+    r.gcs?.[3] === "0" && original.some(prev => prev.destination === r.destination));
+  return later.length ? [...original, ...later] : [];
+}
+
+export function qualifying(rows: Sample[], test: (v: Visit, r: Row) => boolean) {
+  const select = (v: Visit) => v.observed.requests.filter(r => test(v, r));
+  return count(rows, v => {
+    const candidates = select(v);
+    if (candidates.some(response)) return true;
+    return v.incompleteNetwork || candidates.length ? null : false;
+  }, select);
+}
+
+export function ratio(c: Metric) {
+  if (!c.planned) return "Not scheduled";
+  const unknown = c.planned - c.tested;
+  return (c.tested ? c.yes + "/" + c.tested : "Unknown") + (unknown ? " · " + unknown + " inconclusive" : "");
+}
+export const complete = (r: Metric) => r.planned > 0 && r.planned === r.tested;
+export const repeated = (r: Metric) => complete(r) && r.tested >= 2;
+export const every = (r: Metric) => complete(r) && r.yes === r.planned;
+
+export function comparison(file: Case, all: Sample[]) {
+  const site = new URL(file.origin).hostname;
+  const rows = all.filter(s => s.profile >= 0 && s.mode !== "markers" &&
+    (s.step.role === "page" || (s.step.document === "entry" && s.step.role === "reopened")));
+  const groups = new Map<string, Sample[]>();
+  for (const s of rows) {
+    const key = s.mode + "-" + s.step.document;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(s);
+  }
+  return [...groups.values()].map(group => {
+    const first = group[0];
+    const metrics = {
+      collection: qualifying(group, (_, r) => beacon(r)),
+      pageView: qualifying(group, (_, r) => viewed(r)),
+      cookies: count(group, v => v.after ? v.after.persistent > 0 : null),
+      outsiders: count(group, v => v.recipients.some(r => r.responses > 0 && isThirdParty(site, r.site)) ||
+        (v.incompleteNetwork ? null : false)),
+      account: qualifying(group, (_, r) => r.kind === "account-flow"),
+      stripe: qualifying(group, (_, r) => r.kind === "stripe-signal"),
+      tags: qualifying(group, (_, r) => r.kind === "tag-script")
+    };
+    return { mode: first.mode, document: first.step.document, group, metrics };
+  });
+}
+export type Comparison = ReturnType<typeof comparison>[number];
+export const METRICS: Record<keyof Comparison["metrics"], string> = {
+  collection: "Analytics or ad request", pageView: "GA4 page view", cookies: "Persistent cookie in jar",
+  outsiders: "Third-party response", account: "Mozilla account flow", stripe: "Stripe POST", tags: "Google tag script"
+};
+
+export function at(samples: Sample[], mode: Variant, doc: Purpose) {
+  return samples.filter(s => s.profile >= 0 && s.mode === mode && s.step.document === doc && s.step.role === "page");
+}

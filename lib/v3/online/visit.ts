@@ -1,0 +1,185 @@
+import { randomBytes } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+import type { BrowserContext, Page, Route } from "playwright";
+import { runScannerCleanupWithinDeadline } from "../../scanner-resource-lifecycle";
+import { IDENTIFIER_CATEGORIES_V3 } from "../schema";
+import { PAUSE_MS, signalObserved, type Gap } from "../journey/evidence";
+import { changesChoice, savesSettings, type Variant } from "../journey/plan";
+import { type ProfileAliases } from "../journey/reduce";
+import { startTrace } from "../journey/trace";
+import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
+import { decline, fieldMap, inspectControls, type Controls } from "./controls";
+import { carriedRefusal, readbackMatches } from "./consent";
+import { mark, network, readFingerprint, readPage, snapshot, storage } from "./capture";
+import { allowedLanding, publicPath, type Link } from "./discovery";
+import { checkedVisit } from "./evidence";
+import { blankVisit, format, type Visit } from "./record";
+import type { VisitStep } from "./schedule";
+
+export const close = (resource: { close(): Promise<void> }) =>
+  runScannerCleanupWithinDeadline([{ label: "Investigation cleanup", run: () => resource.close() }]);
+
+type Input = {
+  origin: string; step: VisitStep; controls: Controls | null; variant: Variant; discovery: boolean;
+  aliases: ProfileAliases; signal: AbortSignal
+};
+type Result = { visit: Visit; links: Link[]; controls: Controls | null; origin: string; path: string };
+
+async function scroll(page: Page, signal: AbortSignal, afterAction: boolean) {
+  for (const fraction of [0.3, 0.55, 0.8, 1]) {
+    signal.throwIfAborted();
+    await page.evaluate(f => window.scrollTo(0, Math.ceil(f * document.documentElement.scrollHeight)), fraction);
+    await wait(260, undefined, { signal });
+  }
+  await wait(afterAction ? PAUSE_MS : 2200, undefined, { signal });
+  return (await page.evaluate(() => innerHeight + window.scrollY >= document.documentElement.scrollHeight - 3)) === true;
+}
+
+async function measure(page: Page, input: Input, result: Result) {
+  const { origin, step, variant, aliases, discovery, signal } = input;
+  const { visit } = result;
+  const o = visit.observed;
+  const landing = discovery && step.document === "entry";
+  const url = new URL(step.path, origin);
+  const markers = variant === "markers" ? {
+    query: "sblq" + randomBytes(12).toString("hex"), fragment: "sblf" + randomBytes(12).toString("hex")
+  } : null;
+  if (markers) { url.searchParams.set("sbl_check", markers.query); url.hash = markers.fragment; }
+  const action = (step.role === "settings" || step.role === "opt-out") && changesChoice(variant);
+  const telemetry = variant === "telemetry-off";
+  const requireSaved = (savesSettings(variant) || telemetry) && step.role !== "prior";
+  const trace = await startTrace(page, o, url.hostname, aliases, input.controls ? fieldMap(input.controls) : null,
+    markers, g => mark(visit, g), {
+    refusal: carriedRefusal,
+    beacon(position, name, fields, complete) {
+      let kind: ReturnType<typeof format> = "unclassified";
+      try { kind = format(name); } catch { mark(visit, "decoding"); }
+      const categories = IDENTIFIER_CATEGORIES_V3.filter(c => fields.includes(c));
+      visit.beacons.push({ position, format: kind, categories, complete });
+    }
+  });
+  const finishNetwork = network(page, visit, markers);
+  let stage: Gap = "navigation";
+  let navigating = true;
+  let documentRequests = 0;
+  const restrict = async (route: Route) => {
+    const request = route.request();
+    let allow = false;
+    try {
+      if (!request.isNavigationRequest()) allow = true;
+      else if (request.frame().page() === page) {
+        if (request.frame() !== page.mainFrame()) allow = true;
+        else {
+          const address = new URL(request.url());
+          allow = navigating && ++documentRequests <= 6 && request.method() === "GET" &&
+            (address.href === url.href.split("#", 1)[0] ||
+              (landing && allowedLanding(origin, address.origin) && publicPath(address.pathname) &&
+                address.href === address.origin + address.pathname));
+        }
+      }
+    } catch { /* Unresolved navigation owner or URL. */ }
+    if (!allow) mark(visit, "wrong-page");
+    await (allow ? route.continue() : route.abort("blockedbyclient")).catch(() => mark(visit, "requests"));
+  };
+  page.on("popup", p => { mark(visit, "wrong-page"); void close(p); });
+  page.on("crash", () => mark(visit, "closed"));
+  page.on("download", d => { mark(visit, "wrong-page"); void d.cancel().catch(() => { }); });
+  try {
+    signal.throwIfAborted();
+    await page.context().route("**/*", restrict);
+    const nav = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
+    navigating = false;
+    o.status = nav?.status() ?? null;
+    if (o.status !== 200) { mark(visit, "navigation"); return; }
+    await wait(PAUSE_MS + 20, undefined, { signal });
+    const current = page.url();
+    const final = new URL(current);
+    if (landing && allowedLanding(origin, final.origin) && current === final.origin + final.pathname && publicPath(final.pathname)) {
+      result.origin = final.origin;
+      result.path = final.pathname;
+    } else if (current !== url.href) {
+      mark(visit, "wrong-page"); return;
+    }
+    if (visit.observed.gaps.includes("wrong-page")) return;
+    stage = "state";
+    const links = await readPage(page, visit, discovery);
+    if (!links) return;
+    if (discovery) result.links = links;
+    const controls = await inspectControls(page, current);
+    result.controls = controls;
+    visit.control = controls.kind;
+    visit.preferenceControl = controls.preference !== null;
+    const read = () => snapshot(page, controls, aliases, telemetry);
+    const before = await read();
+    o.before = before.state;
+    visit.beforeChoice = before.source;
+    visit.before = await storage(page);
+    if (requireSaved && !action && !readbackMatches(variant, o.before, before.source)) mark(visit, "persistence");
+    if (action) {
+      stage = "control";
+      const expected = input.controls;
+      if (!expected || expected.analytics !== controls.analytics || expected.preference !== controls.preference ||
+        !current.startsWith("https://") || page.url() !== current || visit.observed.gaps.includes("wrong-page")) {
+        mark(visit, "control"); return;
+      }
+      await decline(page, current, visit, expected.kind, controls, variant, trace.now, read, signal);
+      if (variant !== "preview" && o.confirmed === null) mark(visit, "confirmation");
+      await wait(variant === "preview" ? 2000 : PAUSE_MS + 30, undefined, { signal });
+    }
+    if (page.url() !== current) { mark(visit, "wrong-page"); return; }
+    stage = "scroll";
+    o.scroll = await trace.now();
+    if (o.confirmed !== null && o.scroll - o.confirmed < PAUSE_MS) mark(visit, "timing");
+    o.bottom = await scroll(page, signal, step.role !== "page" && step.role !== "prior");
+    if (!o.bottom) mark(visit, "scroll");
+    stage = "state";
+    const after = await read();
+    o.after = after.state;
+    visit.afterChoice = after.source;
+    visit.after = await storage(page);
+    if (requireSaved) {
+      if (!action) visit.readback = before.source;
+      if (!readbackMatches(variant, after.state, after.source) || !visit.readback || visit.readback !== after.source) mark(visit, "persistence");
+    }
+    if (page.url() !== current) mark(visit, "wrong-page");
+    visit.fingerprint = await readFingerprint(page).catch(() => null);
+  } catch {
+    mark(visit, signal.aborted ? "deadline" : stage);
+  } finally {
+    navigating = false;
+    finishNetwork();
+    await trace.finish().catch(() => mark(visit, "requests"));
+    await page.context().unroute("**/*", restrict);
+    if (!signalObserved(variant, o)) mark(visit, "signal");
+    if (o.requests.find(r => r.kind === "document")?.status !== o.status) mark(visit, "navigation");
+    if (o.choice !== null && o.choice < PAUSE_MS - 100 || o.scroll !== null &&
+      (o.scroll < PAUSE_MS - 100 || o.duration - o.scroll < 2000)) mark(visit, "timing");
+  }
+}
+
+export async function runVisit(context: BrowserContext, options: Input): Promise<Result> {
+  const { step, variant } = options;
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(48_000)]);
+  const empty = (): Result => ({
+    visit: blankVisit(step.document, { role: step.role, page: step.page }),
+    origin: options.origin, path: step.path, controls: null, links: []
+  });
+  let page: Page | undefined;
+  try {
+    signal.throwIfAborted();
+    page = await waitForScanOperationV3(context.newPage(), signal, close);
+    page.setDefaultTimeout(3500);
+    const result = empty();
+    await waitForScanOperationV3(measure(page, { ...options, signal }, result), signal);
+    // Never hand a live observation to a consumer. A late event or a
+    // non-cooperative page must not mutate earlier evidence in this case.
+    const visit = checkedVisit(result.visit, new URL(result.origin).hostname, variant, step);
+    return { ...result, visit };
+  } catch {
+    const result = empty();
+    mark(result.visit, signal.aborted ? "deadline" : "closed");
+    return result;
+  } finally {
+    if (page) await close(page);
+  }
+}

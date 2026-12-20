@@ -585,7 +585,7 @@ const loadTurnstileScript = createTurnstileScriptLoader(TURNSTILE_SCRIPT_SRC, ()
 
 // Renders a Cloudflare Turnstile widget and reports its single-use token. The
 // parent bumps `resetNonce` after each scan so the widget issues a fresh token.
-function TurnstileWidget({
+export function TurnstileWidget({
   siteKey,
   resetNonce,
   onToken,

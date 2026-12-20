@@ -39,7 +39,7 @@ export default function MethodologyPage() {
           </p>
           <p>
             We open the page in Chromium with fresh cookies and storage. We record requests, cookie names,
-            storage keys and selected script activity. The public scanner observes consent banners
+            storage keys and selected script activity. The homepage scanner observes consent banners
             without clicking. It can scroll and, if you choose the typing test, enter a made-up value.
             A page can send that value before anyone submits a form.
           </p>
@@ -116,7 +116,7 @@ export default function MethodologyPage() {
               <li>
                 <strong>Consent</strong> comparisons appear in older reports and controlled studies.
                 Their totals include requests before the choice. A click alone cannot establish which
-                preference the site saved. Hosted scans only observe the banner.
+                preference the site saved. Homepage scans only observe the banner.
               </li>
               <li>
                 <strong>Filtering</strong> uses a snapshot of Brave’s network rules in Chromium. A rule match,
@@ -252,7 +252,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <strong>Consent banner.</strong> The scanner looks for a cookie banner in the page, in up to eight of
             its frames, and in the open shadow roots consent platforms use. It tries the controls of known consent
             platforms first, then a conservative match on whole button labels inside a container that mentions
-            cookies, consent, or privacy. A hosted visit records the platform and whether the
+            cookies, consent, or privacy. A homepage scan records the platform and whether the
             first layer offers accept, reject, and a settings entry. It clicks nothing.
             The following details explain prior reports and controlled studies. An accept-all visit looks
             for an accept control on the first layer. A reject-all visit looks for a reject control there and may
@@ -568,6 +568,31 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
 
       <section className="legal-section" id="local-investigations">
         <h2>Investigating a choice across pages</h2>
+        <p>
+          <Link href="/investigate/live/" prefetch={false}>Investigate online</Link> makes a separate series
+          of signed-out desktop visits. It checks the landing page for public links and can follow a notice,
+          a website-specific notice, settings, an opt-out page and one related content page on the same origin.
+          It neither signs in nor follows every link. It uses a limited vocabulary of page names and controls.
+        </p>
+        <p>
+          Two rounds compare a baseline, Global Privacy Control and Do Not Track. The browser sends each
+          simulated signal through a request header and a JavaScript property. A separate trial sends just
+          the header. The Lab checks both surfaces and reverses page and condition order in round two.
+          Optional synthetic markers test whether URL information recurs in another request.
+        </p>
+        <p>
+          With permission, a supported HTTPS page can receive a simulated negative choice. The browser can
+          also activate a save control on a narrowly recognized cookie form. Other settings can remain at
+          their defaults. The Lab requires a matching cookie change and a change in the interface, waits at
+          least six seconds and scrolls. It checks the saved state again in a new document within the same
+          profile. Unsupported controls and missing evidence leave that question open.
+        </p>
+        <p>
+          The report separates the selected field, the save, confirmation, a later scroll and a return visit.
+          The timeline distinguishes stored identifiers from those present in request headers. Coverage is
+          limited to supported channels and selected frames. A matched sentence may have exceptions elsewhere.
+          You can reopen the evidence file in the investigation desk to check the digest and recalculate the results.
+        </p>
         <p>
           A zero third-party tracking count can coexist with analytics on a site’s own domain.
           <Link href="/investigate/" prefetch={false}> Investigate</Link> shows the separate counts and

@@ -1,3 +1,4 @@
+import { INVESTIGATION_PATH } from "./v3/online/protocol";
 import { edgeClientIdentity } from "./client-identity";
 import { scanCorsHeaders } from "./cors";
 import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
@@ -143,7 +144,7 @@ export function isAdmissionAttempt(method: string, pathname: string): boolean {
   const canonical = decodeCanonicalPath(pathname);
   if (canonical === null) return method === "POST" || method === "GET";
   return (
-    (method === "POST" && (canonical === "/api/scan" || canonical === "/api/v3/scan")) ||
+    (method === "POST" && (canonical === "/api/scan" || canonical === "/api/v3/scan" || canonical === INVESTIGATION_PATH)) ||
     (method === "GET" && canonical === "/api/scan/admission")
   );
 }

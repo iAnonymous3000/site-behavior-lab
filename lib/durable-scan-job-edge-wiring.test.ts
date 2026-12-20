@@ -453,8 +453,8 @@ test("public v3 scans charge up front and only watch creation defers the charge"
 
   assert.equal(source.match(/\bawait gateScanRequest\(/g)?.length, 2, "recheck every submission path");
   assert.ok(
-    requireIndex(fetchHandler, 'await gateScanRequest(request, body, env, "charge", request.signal)') <
-      requireIndex(fetchHandler, "return forwardToContainer(forwarded, env)"),
+    requireIndex(fetchHandler, 'await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal)') <
+      requireIndex(fetchHandler, "return forwardToContainer(forwarded, env, undefined, investigation)"),
     "v3 must apply the scan gate before forwarding"
   );
   assert.ok(
@@ -472,7 +472,11 @@ test("public v3 scans charge up front and only watch creation defers the charge"
     /scope: "public"[\s\S]*if \(chargeMode === "defer"\) \{[\s\S]*await assertScanRateLimitAvailable\(rateLimit, env\);[\s\S]*return rateLimit/
   );
   assert.ok(
-    requireIndex(gate, "if (token) await assertScanRateLimitAvailable(rateLimit, env)", "gate") <
+    requireIndex(gate, "if (token) {", "gate") <
+      requireIndex(gate, "if (investigating) await checkInvestigationQuota(env, rateLimit, false)", "gate") &&
+    requireIndex(gate, "if (investigating) await checkInvestigationQuota(env, rateLimit, false)", "gate") <
+      requireIndex(gate, "else await assertScanRateLimitAvailable(rateLimit, env)", "gate") &&
+    requireIndex(gate, "else await assertScanRateLimitAvailable(rateLimit, env)", "gate") <
       requireIndex(gate, "await assertTurnstileToken(", "gate") &&
     requireIndex(gate, "await assertTurnstileToken(", "gate") < requireIndex(gate, 'if (chargeMode === "defer")', "gate") &&
     requireIndex(gate, 'if (chargeMode === "defer")', "gate") < requireIndex(gate, "chargePublicScanRateLimit(rateLimit)", "gate"),

@@ -286,6 +286,7 @@ test("no public module names the investigation seam, its mark or anything its mo
   for (const caller of [
     "app/api/scan/route.ts",
     "app/api/v3/scan/route.ts",
+    "app/api/v3/investigate/route.ts",
     "lib/calibration-scan-runtime.ts",
     "lib/redact-scan-report-v1.ts",
     "lib/report-store.ts",

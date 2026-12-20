@@ -1,0 +1,195 @@
+import { chromium, type BrowserContext } from "playwright";
+import { browserProcessEnvironment } from "../../browser-process-env";
+import { partyKey } from "../../domain-utils";
+import { fingerprintObserverInitScript } from "../../fingerprint-observer";
+import { MAX_PUBLIC_SCAN_PROXY_RESPONSE_BYTE_LIMIT, startPublicScanProxy, type PublicScanProxy } from "../../public-scan-proxy";
+import { assertPublicHttpUrl } from "../../url-safety";
+import { sendsDnt, sendsGpc, type Variant } from "../journey/plan";
+import { ProfileAliases } from "../journey/reduce";
+import { check } from "../journey/shape";
+import { partitionedStorageProfileV3 } from "../scanner/chromium-profile";
+import { buildArmContextOptionsV3 } from "../scanner/run-arm";
+import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
+import { mark } from "./capture";
+import type { Controls } from "./controls";
+import { chooseDocument, type Link, type Purpose } from "./discovery";
+import { makeCapture, type Capture } from "./receipt";
+import { seal } from "./evidence";
+import { FILE_BYTES, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
+import { blankVisit, type Case, type Profile, type Progress, type Visit } from "./record";
+import { schedule, usable, type Trial } from "./schedule";
+import { close, runVisit } from "./visit";
+
+type Update = (progress: Progress) => void;
+type Result = (step: Progress, capture: Capture) => void;
+type Driver = {
+  chromium: string;
+  fresh: (mode: Variant) => Promise<BrowserContext>;
+  limits: () => "loss" | "exhausted" | null;
+};
+
+/** Separate browser orchestration from launch so tests can attach the same
+ * observer to a controlled receiver without opening any public sockets. */
+export async function conduct(input: Intent, driver: Driver, signal: AbortSignal, progress: Update, recordVisit?: Result) {
+  const intent = readIntent(input);
+  const start = performance.now();
+  const record: Case = {
+    intent, origin: intent.origin, startedAt: new Date().toISOString(), chromium: driver.chromium,
+    elapsed: 0, discovery: [], related: null, profiles: [], stop: "complete"
+  };
+  const controls = new Map<string, Controls>();
+  const links = new Map<Purpose, Link[]>();
+  let count = 0;
+  let bytes = 0;
+
+  function admit(visit: Visit) {
+    const limit = driver.limits();
+    if (limit) mark(visit, "proxy");
+    const next = new TextEncoder().encode(JSON.stringify(visit)).length;
+    if (bytes + next > FILE_BYTES - 65536) {
+      record.stop = "evidence-limit";
+      const omitted = blankVisit(visit.document, { role: visit.observed.role, page: visit.observed.page });
+      mark(omitted, "limit");
+      return omitted;
+    }
+    bytes += next;
+    if (signal.aborted) record.stop = "time";
+    else if (limit === "exhausted") record.stop = "traffic";
+    else if (visit.observed.gaps.includes("challenge") || [401, 403, 429, 451].includes(visit.observed.status ?? 0)) record.stop = "challenge";
+    else if (visit.observed.gaps.includes("closed") || visit.observed.gaps.includes("deadline")) {
+      record.stop = visit.observed.gaps.includes("deadline") ? "time" : "browser";
+    }
+    return visit;
+  }
+
+  async function perform(trial: Trial, discovery = false) {
+    const { variant, round } = trial;
+    const profile: Profile = { variant, round, visits: [] };
+    const aliases = new ProfileAliases();
+    const setup = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+    let context: BrowserContext | undefined;
+    try {
+      setup.throwIfAborted();
+      context = await waitForScanOperationV3(driver.fresh(variant), setup, close);
+      await waitForScanOperationV3(context.addInitScript(fingerprintObserverInitScript,
+        partyKey(new URL(record.origin).hostname)), setup);
+      if (variant === "gpc" || variant === "gpc-analytics-off" || variant === "dnt") {
+        await waitForScanOperationV3(context.addInitScript(mode => {
+          if (mode === "dnt") Object.defineProperty(Navigator.prototype, "doNotTrack", { get: () => "1", configurable: true });
+          else Object.defineProperty(Navigator.prototype, "globalPrivacyControl", { get: () => true, configurable: true });
+        }, variant), setup);
+      }
+      for (const step of trial.visits) {
+        signal.throwIfAborted();
+        check(++count <= VISIT_LIMIT);
+        const update: Progress = {
+          phase: discovery ? "discovery" : "experiment", document: step.document,
+          role: step.role, variant, round, number: count
+        };
+        progress(update);
+        const result = await runVisit(context, {
+          origin: record.origin, step, variant, discovery, aliases, signal, controls: controls.get(step.path) ?? null
+        });
+        const visit = admit(result.visit);
+        if (discovery) {
+          record.origin = result.origin;
+          record.discovery.push({ path: result.path, visit });
+          if (usable(visit)) {
+            links.set(step.document, result.links);
+            if (result.controls) controls.set(result.path, result.controls);
+          }
+        } else {
+          const decision = profile.visits.find(item => item.observed.confirmed !== null);
+          if (decision && visit.readback !== decision.readback) mark(visit, "persistence");
+          profile.visits.push(visit);
+          if (profile.visits.length === 1) record.profiles.push(profile);
+        }
+        record.elapsed = Math.round(performance.now() - start);
+        recordVisit?.(update, makeCapture(record, update));
+        if (record.stop !== "complete") break;
+      }
+    } finally {
+      aliases.dispose();
+      if (context) await close(context);
+    }
+  }
+
+  const discover = (document: Purpose, path: string) => perform({
+    variant: "default", round: 1, visits: [{ document, path, role: "page", page: 1 }]
+  }, true);
+  try {
+    await discover("entry", "/");
+    if (!usable(record.discovery[0].visit) && record.stop === "complete") record.stop = "entry-unavailable";
+    const visited = new Set([record.discovery[0].path]);
+    for (const role of ["notice", "web-notice", "settings", "opt-out"] as const) {
+      if (record.stop !== "complete") break;
+      const candidates = role === "web-notice" ? links.get("notice") ?? [] : [...links.values()].flat();
+      const target = chooseDocument(record.origin, candidates, role, visited);
+      if (!target) continue;
+      visited.add(target.path);
+      await discover(role, target.path);
+    }
+    const related = chooseDocument(record.origin, links.get("entry") ?? [], "related", visited);
+    record.related = related?.path ?? null;
+    for (const trial of schedule(record)) {
+      if (record.stop !== "complete") break;
+      await perform(trial);
+    }
+  } catch (error) {
+    if (!record.discovery.length) throw error;
+    record.stop = signal.aborted ? "time" : "browser";
+  }
+  record.elapsed = Math.round(performance.now() - start);
+  return seal(record);
+}
+
+function loss(proxy: PublicScanProxy) {
+  const { trafficBudget, uploadByteBudget, responseByteBudget, invalidUpstreamResponseCount } = proxy.getDiagnostics();
+  if (trafficBudget.captureLoss || uploadByteBudget.captureLoss || responseByteBudget.captureLoss) return "exhausted";
+  if (invalidUpstreamResponseCount || proxy.blockedTargets.some(t =>
+    t.reason === "non-public-address" || t.reason === "local-upstream-failure")) return "loss";
+  return null;
+}
+
+export async function investigate(input: Intent, parent: AbortSignal, progress: Update, recordVisit: Result) {
+  const intent = readIntent(input);
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(RUN_MS)]);
+  signal.throwIfAborted();
+  await assertPublicHttpUrl(new URL(intent.origin), { signal });
+  const storage = partitionedStorageProfileV3();
+  const browser = await waitForScanOperationV3(chromium.launch({
+    headless: true, chromiumSandbox: true, env: browserProcessEnvironment(), timeout: 15_000,
+    ignoreDefaultArgs: storage.ignoreDefaultArgs,
+    args: [...storage.args, "--disable-background-networking", "--disable-sync", "--metrics-recording-only",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+  }), signal, close);
+  let proxy: PublicScanProxy | undefined;
+  let rotated = false;
+  // At most two bounded traffic windows across all profiles. Rotate only at
+  // a profile boundary, never to retry a failed or budget-limited measurement.
+  async function fresh(variant: Variant) {
+    signal.throwIfAborted();
+    if (proxy && !rotated) {
+      const d = proxy.getDiagnostics();
+      if (d.responseByteBudget.remainingBytes < 32 * 1024 * 1024 || d.uploadByteBudget.remainingBytes < 2 * 1024 * 1024 ||
+        d.trafficBudget.transactionsSeen > 1500) {
+        rotated = true;
+        await close(proxy);
+        proxy = undefined;
+      }
+    }
+    if (!proxy) proxy = await waitForScanOperationV3(startPublicScanProxy({
+      responseByteLimitBytes: MAX_PUBLIC_SCAN_PROXY_RESPONSE_BYTE_LIMIT, uploadByteLimitBytes: 8 * 1024 * 1024
+    }), signal, close);
+    signal.throwIfAborted();
+    return browser.newContext({
+      ...buildArmContextOptionsV3({ device: "desktop", gpcEnabled: sendsGpc(variant), proxyServer: proxy.server }),
+      acceptDownloads: false, ...(sendsDnt(variant) ? { extraHTTPHeaders: { DNT: "1" } } : {})
+    });
+  }
+  try {
+    return await conduct(intent, { chromium: browser.version(), fresh, limits: () => proxy ? loss(proxy) : "exhausted" }, signal, progress, recordVisit);
+  } finally {
+    await Promise.all([close(browser), proxy ? close(proxy) : undefined]);
+  }
+}

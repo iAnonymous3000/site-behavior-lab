@@ -2,6 +2,7 @@
 
 import { createServer } from "node:http";
 import { openV3Exports } from "./v3-report-acceptance.mjs";
+import { checkOnline } from "./smoke-online-investigation.mjs";
 import { checkInvestigation, checkPublishedStudy } from "./smoke-investigate.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -345,6 +346,10 @@ async function main() {
     const inspectionFile = path.join(outDir, "v3", "reports", inspectionSeed.reportId + ".json");
     await checkInvestigation(browser, baseUrl, JSON.parse(await readFile(inspectionFile, "utf8")), assertNoSeriousAxeViolations);
     pass("investigation opens, filters, compares, exports and clears files offline without sending or persisting evidence");
+    if (liveScanApiBase) {
+      await checkOnline(browser,baseUrl,liveScanApiBase,assertNoSeriousAxeViolations);
+      pass("online investigations require permission, support cancellation and recheck downloaded evidence offline");
+    }
     await checkPublishedStudy(browser,baseUrl,assertNoSeriousAxeViolations);
     pass("the published study links to its pinned plans and observations and supports offline evidence review");
     const sample = publishedRows.find((row) =>

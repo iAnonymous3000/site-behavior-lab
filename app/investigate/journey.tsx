@@ -96,7 +96,7 @@ function Request({ row, o, highlight }: { row:JourneyRequest; o:Observation; hig
   </article>;
 }
 
-function WindowDetails({ visit:o, matches, path }: { visit:Observation; matches:string[]; path:string }) {
+export function WindowDetails({ visit:o, matches, path }: { visit:Observation; matches:string[]; path:string }) {
   return <>
     <p><code>{path}</code> · HTTP {o.status ?? "unknown"} · region reported by page {o.region ?? "unknown"}
       {" · "}{o.requestsSeen} requests seen · {o.requests.length} retained rows</p>

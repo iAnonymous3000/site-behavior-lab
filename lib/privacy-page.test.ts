@@ -90,13 +90,15 @@ test("privacy page describes the retired durable-queue data boundary in the past
 
 // No live code writes the tab recovery record (lib/retired-scan-api.test.ts
 // fails if a caller of either persist function comes back). The access key
-// travels only with the v3 scan request.
+// travels only with an explicitly submitted scan or investigation.
 test("privacy page says a live scan writes no tab recovery record and keeps the access key in memory", () => {
   const privacyPage = readNormalized("app/privacy/page.tsx");
 
   says(privacyPage, "app/privacy/page.tsx", /keeps it in memory while open/);
   says(privacyPage, "app/privacy/page.tsx", /not placed in local or session storage/);
-  says(privacyPage, "app/privacy/page.tsx", /it is sent only to that scanner, and only with the scan request\./);
+  says(privacyPage, "app/privacy/page.tsx", /it is sent to that scanner only when you submit a scan or online investigation\./);
+  says(privacyPage, "app/privacy/page.tsx", /without creating a report-store copy or share link/);
+  says(privacyPage, "app/privacy/page.tsx", /A separate quota ledger records a client hash and admission time/);
   says(privacyPage, "app/privacy/page.tsx", /A live scan writes no recovery record in this tab\./);
   says(privacyPage, "app/privacy/page.tsx", /saves no job ID, status path, or report ID in browser <code>sessionStorage<\/code>/);
   says(privacyPage, "app/privacy/page.tsx", /never contained the scanned address, options, access key, Turnstile token, report, screenshot, or page evidence/);

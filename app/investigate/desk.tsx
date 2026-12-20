@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { LIVE_SCAN_ENABLED } from "@/app/client-runtime";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
 import { label, openInspectionFile, openInvestigation, type InspectionFile, type JourneyFile } from "@/lib/v3/inspect";
+import type { Bundle } from "@/lib/v3/online/evidence";
+import { OnlineReport } from "./online-report";
 import { SiteSearch, type PublicAnswer } from "./site-search";
 import { JourneyReview, PlanBuilder } from "./journey";
 import { VisitInspector, VisitReviewBoundary, VisitSwitch, SavedComparison } from "./inspector";
@@ -53,6 +56,7 @@ function FileDetails({ file, kind }: { file: InspectionFile | JourneyFile; kind:
 export function InspectionDesk({ example, base = "", index = [] }: { example: InspectionFile | null; base?: string; index?: PublicAnswer[] }) {
   const [operation] = useState(() => new LatestClientOperation());
   const [first, setFirst] = useState(example);
+  const [online, setOnline] = useState<Bundle | null>(null);
   const [study, setStudy] = useState<JourneyFile | null>(null);
   const [second, setSecond] = useState<InspectionFile | null>(null);
   const [searching, setSearching] = useState(false);
@@ -65,6 +69,7 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
     operation.cancel();
     setSearching(false);
     setStudy(null);
+    setOnline(null);
     setFirst(file);
     setSecond(null);
     setVisit(0);
@@ -89,13 +94,14 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
     void operation.run(signal => compare ? openInspectionFile(file, signal) : openInvestigation(file, signal), {
       onStart: () => { setBusy(true); setError(""); },
       onSuccess: opened => {
-        if ("journey" in opened) setStudy(opened);
+        if ("online" in opened) setOnline(opened.online);
+        else if ("journey" in opened) setStudy(opened);
         else if (compare) setSecond(opened);
         else setFirst(opened);
       },
       onError: () => setError("Could not open " + (compare ? "the comparison" : "this file") +
         ". Choose a valid v3 report or local recording up to " + maxMiB + " MiB." +
-        (compare ? " Compare journeys within their own file." : " A local journey may be up to 8 MiB.")),
+        (compare ? " Compare journeys within their own file." : " Journeys and online evidence must be intact and at most 8 MiB.")),
       onSettled: () => setBusy(false)
     });
   }
@@ -103,12 +109,14 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
   return <div className={s.desk}>
     <div className={s.start}>
       <header className={s.intro}>
-        <div className={s.kicker}>Local analysis</div>
-        <h1>Investigate a visit</h1>
-        <p>See what a site measured, which requests continued and what the evidence leaves unanswered.</p>
-        {!study && (!first || first === example) && !busy && !second &&
+        <div className={s.kicker}>Site Behavior Lab · Investigations</div>
+        <h1>Investigate a website</h1>
+        <p>{LIVE_SCAN_ENABLED
+          ? "Enter a domain to check what the browser sends, compare privacy signals and test supported refusals. You can also look up a published scan or open a saved report."
+          : "Look up a published scan or inspect a saved report in this tab."}</p>
+        {!study && !online && (!first || first === example) && !busy && !second &&
           <SiteSearch key={revision} base={base} index={index} onSearch={setSearching} />}
-        {!study && (!first || first === example) && !busy && !second && !searching && <div className={s.links}>
+        {!study && !online && (!first || first === example) && !busy && !second && !searching && <div className={s.links}>
           <a href={base + "/investigate/mozilla/"}>Read the Mozilla investigation</a>
           <a href={base + "/"}>Scan a public page</a>
         </div>}
@@ -118,13 +126,13 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
           <FileButton title="Open report" busy={busy} onOpen={file => open(file)} />
           {first && !searching && <FileButton title="Compare another file" busy={busy} onOpen={file => open(file, true)} />}
           {example && first !== example && <button disabled={busy} type="button" onClick={() => reset(example)}>Use example</button>}
-          {(study || first || busy || error) && <button type="button" onClick={() => reset()}>Clear all</button>}
+          {(study || online || first || busy || error) && <button type="button" onClick={() => reset()}>Clear all</button>}
         </div>
-        <div className={s.muted}>v3 reports and recordings up to {maxMiB} MiB. Journeys up to 8 MiB. Files stay in this tab.
+        <div className={s.muted}>v3 reports and recordings up to {maxMiB} MiB. Journeys and online evidence up to 8 MiB. Files stay in this tab.
           You can disconnect after the page loads.</div>
         <details className={s.guide}>
           <summary>How to get a file</summary>
-          <p>Download the JSON from a Site Behavior Lab v3 report. Opening a file here makes no visit or upload.
+          <p>Save the evidence JSON after an online investigation or download a v3 report. Opening a file here makes no visit or upload.
             Treat it as sensitive even after redaction.</p>
           <p>For script activity, use a trusted local checkout with Chromium installed. Run this command with a public
             page you have permission to test.</p>
@@ -138,6 +146,9 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
         <noscript>Enable JavaScript to inspect a report in this browser.</noscript>
       </section>
     </div>
+    {online && <VisitReviewBoundary key={revision}>
+      <OnlineReport bundle={online} imported />
+    </VisitReviewBoundary>}
     {study && <VisitReviewBoundary key={revision}>
       <FileDetails file={study} kind="Local journey" />
       <JourneyReview file={study.journey} digest={study.sha256} />

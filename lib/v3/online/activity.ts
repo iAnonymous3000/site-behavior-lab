@@ -1,0 +1,107 @@
+import { isThirdParty } from "../../domain-utils";
+import { response } from "../journey/findings";
+import type { JourneyRequest } from "../journey/evidence";
+import { afterScroll, field, type Sample, type Reference, type Comparison } from "./observations";
+import type { Case } from "./record";
+
+/** Keep clocks, event IDs and outgoing headers attached to a single request.
+ * Dwell time is measured on the same document, never across navigations. */
+export function timeline(all: Sample[]) {
+  const examples = all.filter(s => s.mode === "analytics-off" && s.step.role === "settings" && s.visit);
+  return examples.map(s => {
+    const v = s.visit!;
+    const o = v.observed;
+    const reopened = all.find(r => r.profile === s.profile && r.step.role === "reopened");
+    const rows = o.requests.filter(response);
+    const preceding = rows.filter(r => (r.kind === "ga4" || r.kind === "other-beacon") && r.responded !== null && r.responded < (o.choice ?? 0));
+    const first = preceding.find(r => r.events.includes("page_view")) ?? preceding[0];
+    const pause = rows.find(r => (r.kind === "ga4" || r.kind === "other-beacon") &&
+      o.confirmed !== null && o.scroll !== null && r.started >= o.confirmed && r.started < o.scroll);
+    const selection = rows.find(r => field(v, r));
+    const after = rows.filter(r => afterScroll(v, r));
+    const later = after.find(r => r.events.includes("scroll") && r.wire?.refused) ?? after[0];
+    function stage(label: string, ms: number | null, detail: string, request?: JourneyRequest, source = s) {
+      return { label, ms, detail, ref: { sample: source, matches: request ? [request] : [] } };
+    }
+    const stages = [
+      ...(first ? [stage("On arrival", first.started, first.events.includes("page_view") ? "Page view" : "Collection request", first)] : []),
+      ...(o.choice !== null ? [stage("Choice", o.choice, v.control === "radio" ? "Selected Analytics off" : "Activated the refusal control")] : []),
+      ...(selection ? [stage("Before Save", selection.started, selection.firstField === "analytics-no" ?
+        "Form start named the Analytics refusal field" : "Form start", selection)] : []),
+      ...(o.save !== null ? [stage("Save", o.save, "Save action started")] : []),
+      ...(o.confirmed !== null ? [stage("Confirmation", o.confirmed, "Interface changed and a refusal cookie was read back")] : []),
+      ...(pause ? [stage("Before scrolling", pause.started, "Collection request after confirmation", pause)] : []),
+      ...(o.scroll !== null ? [stage("Scroll", o.scroll, o.bottom ? "Scrolled to the bottom" : "Scroll attempted")] : []),
+      ...(later ? [stage("After confirmation", later.started,
+        (later.events.includes("scroll") ? "Scroll event" : "Collection request") + " · " +
+        ((later.started - o.confirmed!) / 1000).toFixed(3) + " s after confirmation", later)] : [])
+    ];
+    if (reopened?.visit) {
+      const next = reopened.visit.observed;
+      const match = next.requests.find(r => ["ga4", "other-beacon"].includes(r.kind) && response(r));
+      const known = reopened.usable && !reopened.visit.incompleteNetwork &&
+        !next.requests.some(r => ["ga4", "other-beacon"].includes(r.kind) && !response(r));
+      stages.push(stage("New document", null, !reopened.usable ? "Persistence or measurement inconclusive" :
+        match ? "Saved refusal and a matching response" : known ? "Saved refusal, no matching response" :
+          "Saved refusal, network incomplete", match, reopened));
+    }
+    return { sample: s, stages };
+  }).filter(group => group.stages.length && group.sample.usable);
+}
+
+export function requestSummary(row: JourneyRequest) {
+  const client = row.client ? "event ID " + row.client : "no comparable event ID";
+  const cookie = !row.wire ? "headers unknown" : row.wire.ga ? "cookie ID " + row.wire.ga :
+    row.wire.gaPresent ? "cookie ID unknown" : "no _ga in header";
+  return row.destination + " · HTTP " + row.status + (row.kind === "ga4" ?
+    " · " + client + " · " + cookie + (row.wire?.refused ? " · refusal in header" : "") +
+    (row.gcs ? " · " + row.gcs : "") : "");
+}
+
+type Pattern = {
+  key: string; service: string; destination: string; thirdParty: boolean; fields: Set<string>;
+  references: Map<string, Reference>; unresolved: Set<string>; profiles: Set<number>; after: Set<number>
+};
+
+/** One format and recipient can be visible in both baseline and refusal
+ * trials. Do not pool disjoint vendors to explain a difference. */
+export function channels(file: Case, rows: Sample[]) {
+  const groups = new Map<string, Pattern>();
+  const first = new URL(file.origin).hostname;
+  for (const sample of rows) {
+    const v = sample.visit;
+    if (!v || !sample.usable || sample.profile < 0) continue;
+    const requests = new Map(v.observed.requests.map(row => [row.position, row]));
+    for (const detail of v.beacons) {
+      const r = requests.get(detail.position);
+      if (!r) continue;
+      const key = detail.format + " " + r.destination;
+      const item: Pattern = groups.get(key) ?? {
+        key, service: detail.format, destination: r.destination, thirdParty: isThirdParty(first, r.destination),
+        fields: new Set<string>(), references: new Map<string, Reference>(), unresolved: new Set<string>(), profiles: new Set<number>(), after: new Set<number>()
+      };
+      groups.set(key, item);
+      if (!response(r)) {
+        item.unresolved.add(sample.id);
+        continue;
+      }
+      for (const field of [...detail.categories, ...r.fields]) item.fields.add(field);
+      const reference = item.references.get(sample.id) ?? { sample, matches: [] };
+      reference.matches.push(r);
+      item.references.set(sample.id, reference);
+      item.profiles.add(sample.profile);
+      if (afterScroll(v, r)) item.after.add(sample.profile);
+    }
+  }
+  return [...groups.values()].filter(item => item.references.size).sort((a, b) => b.after.size - a.after.size || b.profiles.size - a.profiles.size || a.key.localeCompare(b.key));
+}
+
+export function channelCounts(channel: Pattern, trial: Comparison) {
+  const eligible = trial.group.filter(s => s.usable && s.visit &&
+    (channel.references.has(s.id) || !s.visit.incompleteNetwork && !channel.unresolved.has(s.id)));
+  const seen = eligible.filter(s => channel.references.has(s.id));
+  return {
+    yes: seen.length, tested: eligible.length, planned: trial.group.length,
+    refs: trial.group.map(s => channel.references.get(s.id) ?? { sample: s, matches: [] })
+  };
+}

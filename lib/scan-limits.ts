@@ -53,11 +53,16 @@ type Waiter = {
   onAbort?: () => void;
 };
 
-const scanTimestampsByClient = new Map<string, number[]>();
+// Next may bundle the two route handlers independently in one scanner
+// process. Share their browser pool limit and client charges in that process.
+const poolKey = Symbol.for("site-behavior-lab.scan-slots.v1");
+type Pool = { active: number; investigation: boolean; queue: Waiter[]; timestamps: Map<string,number[]> };
+const host = globalThis as typeof globalThis & { [poolKey]?: Pool };
+const pool: Pool = host[poolKey] ??= { active:0, investigation:false, queue:[], timestamps:new Map() };
+const scanTimestampsByClient = pool.timestamps;
 const reportReadTimestampsByClient = new Map<string, number[]>();
 const reportPdfTimestampsByClient = new Map<string, number[]>();
-const queue: Waiter[] = [];
-let activeScans = 0;
+const queue = pool.queue;
 let lastRateLimitSweepMs = 0;
 let lastReportReadLimitSweepMs = 0;
 let lastReportPdfLimitSweepMs = 0;
@@ -178,8 +183,8 @@ function clientKeyFromHeaders(headers: Pick<Headers, "get">): string {
 
 export async function acquireScanSlot(queueTimeoutMs = QUEUE_TIMEOUT_MS, signal?: AbortSignal): Promise<() => void> {
   throwIfAborted(signal);
-  if (activeScans < MAX_CONCURRENT_SCANS) {
-    activeScans += 1;
+  if (pool.active < MAX_CONCURRENT_SCANS) {
+    pool.active += 1;
     return makeRelease();
   }
 
@@ -220,6 +225,26 @@ export async function acquireScanSlot(queueTimeoutMs = QUEUE_TIMEOUT_MS, signal?
   });
 }
 
+/** Long investigations never consume the last regular scan slot by
+ * running alongside another long investigation. Release is idempotent. */
+export async function acquireInvestigationSlot(signal: AbortSignal) {
+  if (pool.investigation) throw new PublicScanError(SCANNER_BUSY_MESSAGE,503,"scanner-busy");
+  pool.investigation = true;
+  try {
+    const release = await acquireScanSlot(QUEUE_TIMEOUT_MS,signal);
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      pool.investigation = false;
+      release();
+    };
+  } catch (error) {
+    pool.investigation = false;
+    throw error;
+  }
+}
+
 function releaseScanSlot(): void {
   const next = queue.shift();
   if (next) {
@@ -229,7 +254,7 @@ function releaseScanSlot(): void {
     return;
   }
 
-  activeScans = Math.max(activeScans - 1, 0);
+  pool.active = Math.max(pool.active - 1, 0);
 }
 
 function makeRelease(): () => void {
@@ -336,7 +361,8 @@ export function resetScanLimitStateForTests(): void {
     // waiter instead of failing, which is the worst way for this to surface.
     waiter.reject(new PublicScanError(SCANNER_BUSY_MESSAGE, 503, "scanner-busy"));
   }
-  activeScans = 0;
+  pool.active = 0;
+  pool.investigation = false;
   lastRateLimitSweepMs = 0;
   lastReportReadLimitSweepMs = 0;
   // The PDF bucket's cursor was left behind when its map was added here. Every
@@ -362,7 +388,7 @@ export function scanLimitStateForTests(): {
   trackedReportPdfClients: number;
 } {
   return {
-    activeScans,
+    activeScans:pool.active,
     queuedScans: queue.length,
     trackedClients: scanTimestampsByClient.size,
     trackedReportReadClients: reportReadTimestampsByClient.size,

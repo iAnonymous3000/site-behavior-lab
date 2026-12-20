@@ -348,6 +348,42 @@ test("the production Worker refuses a scan with too many comparison arms before 
       assert.ok(["1", "1,3"].includes(charges.join(",")), `charges across a minute boundary: ${charges.join(",")}`);
     }
     assert.equal(siteverifyCalls.length, 2);
+
+    // The separate investigation route runs the real SQLite transaction.
+    // Only the edge may add its admission marker. Both route aliases and
+    // reuse of a challenge must take the same gate as the canonical path.
+    const intent = { origin:"https://example.org", version:"sbl-online/1", requestId:"1".repeat(32),
+      authorized:true, choices:true, markers:true, turnstileToken:"intended-for-the-edge" };
+    const investigate = (input: unknown, route = "/api/v3/investigate", extra = {}) =>
+      mf!.dispatchFetch("https://scanner.invalid"+route,{
+        method:"POST", body:JSON.stringify(input),
+        headers:{"content-type":"application/json","cf-connecting-ip":"203.0.113.92",
+          "x-sbl-investigation-admitted":"spoofed","cf-turnstile-response":"unused","cookie":"private=1",...extra}
+      });
+    const preflight = await mf.dispatchFetch("https://scanner.invalid/%61pi/v3/investigate/",{
+      method:"OPTIONS",headers:{origin:"https://sitebehavior.org"}
+    });
+    assert.equal(preflight.status,204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"),"https://sitebehavior.org");
+    assert.equal((await investigate({...intent,authorized:false})).status,400);
+    assert.equal((await investigate({...intent,selector:"button"})).status,400);
+    assert.equal((await investigate({...intent,origin:"https://example.org/account"})).status,400);
+    assert.equal((await investigate(intent,"/api/v3/investigate?query=value")).status,400);
+    assert.equal((await investigate(intent,"/api/v3/scan")).status,400);
+    assert.equal((await investigate(intent,undefined,{"x-harness-operator-key":"1"})).status,401);
+    assert.equal(siteverifyCalls.length,2);
+    assert.deepEqual((await state()).forwarded,finalState.forwarded);
+    const visit = await investigate(intent,"/%61pi/v3/investigate/");
+    assert.equal(visit.status,200);
+    assert.deepEqual(await visit.json(),{path:"/api/v3/investigate",marker:"sbl-online/1",noSecrets:true});
+    assert.equal(siteverifyCalls.length,3);
+    const limited = await investigate(intent);
+    assert.equal(limited.status,429);
+    assert.ok(Number(limited.headers.get("retry-after"))>0);
+    assert.equal(siteverifyCalls.length,3,"quota refusal must precede Siteverify");
+    assert.deepEqual((await state()).forwarded,[...finalState.forwarded,"/api/v3/investigate"]);
+    const fallback = await investigate({},"/__harness/fallback");
+    assert.equal((await fallback.json() as {marker:string|null}).marker,null);
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });

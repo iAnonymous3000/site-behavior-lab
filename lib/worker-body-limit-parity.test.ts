@@ -41,8 +41,11 @@ test("every public scan and watch body read in the Worker uses that limit", () =
     ["MAX_BODY_BYTES", "MAX_BODY_BYTES", "MAX_COORDINATOR_BODY_BYTES"],
     `${WORKER} body reads changed; each public read must use MAX_BODY_BYTES`
   );
+  assert.match(worker, /const investigation = decodedPathname === INVESTIGATION_PATH;/);
+  assert.match(worker, /const submissionRoute = decodedPathname === "\/api\/v3\/scan" \|\| investigation;/);
+  assert.match(worker, /const isV3ScanSubmission = request\.method === "POST" && submissionRoute;/);
   const anchors: Array<[string, string]> = [
-    ["v3 scan", 'if (request.method === "POST" && decodedPathname === "/api/v3/scan") {'],
+    ["v3 scan and investigation", 'if (isV3ScanSubmission) {\n      let body: string | null;'],
     ["watch creation", 'if (encryptedWatchesFlagState(env[ENCRYPTED_WATCHES_ENV]) !== "enabled") {\n    return encryptedWatchNotFoundResponse(request, env);\n  }\n\n  const body = await readRequestBodyWithinLimit(']
   ];
   for (const [label, anchor] of anchors) {

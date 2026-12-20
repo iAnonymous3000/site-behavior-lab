@@ -1,0 +1,179 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
+import { TurnstileWidget } from "@/app/_components/scan-controls";
+import { LIVE_SCAN_ENABLED, LIVE_SCAN_TURNSTILE_SITE_KEY, scannerApiUrl } from "@/app/client-runtime";
+import { LatestClientOperation } from "@/lib/client-fetch-policy";
+import { CONDITION } from "@/lib/v3/journey/findings";
+import { InvestigationProblem, requestInvestigation } from "@/lib/v3/online/client";
+import type { Bundle } from "@/lib/v3/online/evidence";
+import { DOCUMENT } from "@/lib/v3/online/observations";
+import {
+  INVESTIGATION_LIMITS, ONLINE_VERSION, RUN_MS, VISIT_LIMIT, siteMessage, websiteOrigin
+} from "@/lib/v3/online/protocol";
+import type { Progress } from "@/lib/v3/online/record";
+import { VisitReviewBoundary } from "../inspector";
+import { OnlineReport } from "../online-report";
+import s from "../investigate.module.css";
+import c from "../online.module.css";
+
+function current(p: Progress) {
+  if (p.phase === "discovery") return "Looking for privacy notices and controls";
+  if (p.role === "reopened" || p.role === "opt-out-reopened") return "Reopening in the same profile";
+  if (p.role === "prior") return "Measuring before a later refusal";
+  if (p.variant === "analytics-off") return "Testing a supported refusal";
+  if (p.variant === "gpc-analytics-off") return "Testing a refusal with GPC";
+  return CONDITION[p.variant];
+}
+
+function Running({ domain, update, stop }: { domain: string; update: Progress | null; stop: () => void }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    const timer = setInterval(() => setElapsed(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <div className={c.running}>
+    <div className={s.kicker}>Investigation in progress · {Math.floor(elapsed / 60)}m {elapsed % 60}s</div>
+    <h2><bdi>{domain}</bdi></h2>
+    <div role="status" aria-live="polite" aria-atomic="true">
+      {update ? <>
+        <p>{current(update)}</p>
+        <p>Visit {update.number} · {DOCUMENT[update.document]}{update.phase === "experiment" && " · Round " + update.round}</p>
+      </> : <p>Checking access and preparing the browser…</p>}
+    </div>
+    <p className={s.muted}>Keep this tab open. The number of visits depends on what the site offers.
+      Stopping can preserve completed visits here. Leaving the page clears them.</p>
+    <button type="button" onClick={stop}>Stop investigation</button>
+  </div>;
+}
+
+export function LiveInvestigation({ base }: { base: string }) {
+  const [operation] = useState(() => new LatestClientOperation());
+  const [target, setTarget] = useState("");
+  const [authorized, setAuthorized] = useState(false);
+  const [choices, setChoices] = useState(true);
+  const [markers, setMarkers] = useState(true);
+  const [token, setToken] = useState("");
+  const [key, setKey] = useState("");
+  const [error, setError] = useState("");
+  const [running, setRunning] = useState(false);
+  const [update, setUpdate] = useState<Progress | null>(null);
+  const [bundle, setBundle] = useState<Bundle | null>(null);
+  const pending = useRef(false);
+  const stop = useRef<AbortController | null>(null);
+  const focus = useRef<HTMLHeadingElement>(null);
+  const origin = websiteOrigin(target);
+  const widget = LIVE_SCAN_TURNSTILE_SITE_KEY;
+  const ready = !!(origin && authorized && (!widget || token));
+  const eligible = !!origin?.startsWith("https://");
+  function requirePermission() {
+    setAuthorized(false);
+    setToken("");
+    setError("");
+  }
+  function cancel() {
+    operation.cancel();
+    pending.current = false;
+    requirePermission();
+    setRunning(false); setUpdate(null); setKey("");
+    setBundle(null); setTarget(""); setMarkers(true); setChoices(true);
+  }
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith("#site=")) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+      if (hash.length <= 1024) {
+        const parsed = new URLSearchParams(hash.slice(1));
+        const value = parsed.get("site");
+        if (value && parsed.size === 1 && websiteOrigin(value) === value) setTarget(value);
+      }
+    }
+    const clear = () => flushSync(cancel);
+    window.addEventListener("pagehide", clear);
+    return () => { operation.cancel(); window.removeEventListener("pagehide", clear); };
+  }, [operation]);
+  useEffect(() => {
+    if (running || bundle) focus.current?.focus();
+  }, [running, bundle]);
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!ready || !origin || pending.current || !LIVE_SCAN_ENABLED) return;
+    const id = crypto.getRandomValues(new Uint8Array(16));
+    const requestId = Array.from(id, b => b.toString(16).padStart(2, "0")).join("");
+    pending.current = true;
+    const requestedStop = new AbortController();
+    stop.current = requestedStop;
+    void operation.run(signal => requestInvestigation(scannerApiUrl, {
+      origin, authorized: true, version: ONLINE_VERSION, requestId, choices: eligible && choices, markers
+    }, token, key.trim(), AbortSignal.any([signal, requestedStop.signal]), p => { if (!signal.aborted) setUpdate(p); }), {
+      onStart: () => { setRunning(true); setError(""); setToken(""); setKey(""); setUpdate(null); },
+      onSuccess: setBundle,
+      onError: issue => setError(issue instanceof InvestigationProblem ? issue.message :
+        "The connection ended or the evidence could not be verified. Some visits may have run. Starting again makes a new investigation."),
+      onSettled: () => { pending.current = false; stop.current = null; setRunning(false); setAuthorized(false); setToken(""); }
+    });
+  }
+
+  return <div className={s.desk}>
+    <div className={c.bar}>
+      <a href={base + "/investigate/"}>Investigation desk</a>
+      {bundle && <button type="button" onClick={cancel}>Clear and start over</button>}
+    </div>
+    <header className={s.intro}>
+      <h1 ref={focus} tabIndex={-1} className={bundle ? s.srOnly : undefined}>{bundle ? "Privacy investigation" : running ? "Measuring site behavior" : "Investigate a website online"}</h1>
+      {!running && !bundle && <p>Find out what a signed-out visitor sends, which requests continue after a refusal and what changes on a return visit.</p>}
+    </header>
+    {!LIVE_SCAN_ENABLED ? <p className={s.notice}>Live checks are unavailable on this copy. Open saved evidence at the investigation desk.</p> :
+      bundle ? <VisitReviewBoundary><OnlineReport bundle={bundle} /></VisitReviewBoundary> :
+        running ? <Running domain={origin ?? ""} update={update} stop={() => stop.current?.abort()} /> :
+          <div className={c.setup}>
+            <form autoComplete="off" onSubmit={submit}>
+              <label className={c.field} htmlFor="live-domain">Public website
+                <input id="live-domain" type="text" maxLength={512} autoCorrect="off" autoCapitalize="off" inputMode="url"
+                  placeholder="example.org" autoComplete="off" aria-invalid={!!target && !origin} value={target} spellCheck={false}
+                  onChange={e => { setTarget(e.currentTarget.value); requirePermission(); }} />
+              </label>
+              {target && !origin && <p role="alert">{siteMessage}</p>}
+              <fieldset className={c.permissions}>
+                <legend>Checks for this investigation</legend>
+                <p>Compare default behavior, Global Privacy Control (GPC) and Do Not Track (DNT) in fresh browser profiles.</p>
+                <label><input type="checkbox" checked={choices && (!origin || eligible)} disabled={!!origin && !eligible}
+                  onChange={e => { setChoices(e.currentTarget.checked); requirePermission(); }} />
+                  <span>Test supported refusals and reopen the page. This can save privacy choices in the test browser and leave other settings at their defaults.</span>
+                </label>
+                {!!origin && !eligible && <p>Choice tests require HTTPS.</p>}
+                <label><input type="checkbox" checked={markers} onChange={e => { setMarkers(e.currentTarget.checked); requirePermission(); }} />
+                  <span>Use random URL markers to see whether query or fragment values travel onward.</span>
+                </label>
+              </fieldset>
+              <div className={c.access}>
+                <label><input type="checkbox" checked={authorized} disabled={!origin}
+                  onChange={e => { setAuthorized(e.currentTarget.checked); setToken(""); setError(""); }} />
+                  <span>I have permission to test <strong><bdi>{origin || "this website"}</bdi></strong> and authorize these checks.</span>
+                </label>
+                {!!widget && <p className={s.muted}>Confirming permission loads Cloudflare Turnstile for abuse prevention.</p>}
+                {authorized && widget && <TurnstileWidget siteKey={widget} resetNonce={0}
+                  onToken={value => { setToken(value); if (value) setError(""); }} onError={setError} />}
+                {!widget && <details><summary>Scanner access key, if required</summary>
+                  <label className={c.field}>Access key<input type="password" autoComplete="off" value={key}
+                    onChange={e => setKey(e.currentTarget.value)} /></label>
+                </details>}
+                {error && <p className={s.notice} role="alert">{error}</p>}
+                <button type="submit" disabled={!ready} className={c.primary}>Start investigation</button>
+              </div>
+            </form>
+            <aside aria-label="Scope and privacy" className={c.scope}>
+              <h2>Before you start</h2>
+              <p><strong>Keep this tab open.</strong> Allow several minutes. The scanner adapts to the site, with up to {VISIT_LIMIT} planned visits and {RUN_MS / 60000} minutes of browser work.</p>
+              <p><strong>Use a public domain.</strong> The scanner receives the website and visits from its own network. The site and its providers may record the visits.</p>
+              <p><strong>No account or installation.</strong> The browser looks for public privacy notices, settings and one other content page. It won’t type into forms or sign in.</p>
+              <p><strong>Save your evidence.</strong> The report streams to this tab. We don’t create a public link or save the report in our report store.
+                Operational logs and rate-limit records may remain.</p>
+              <p className={s.muted}>Up to {INVESTIGATION_LIMITS.clientDay} starts per client in 24 hours, at least {INVESTIGATION_LIMITS.clientMinutes} minutes apart. Shared capacity is limited.</p>
+              <a href={base + "/investigate/mozilla/"}>Read the Mozilla case study</a>
+            </aside>
+          </div>}
+  </div>;
+}

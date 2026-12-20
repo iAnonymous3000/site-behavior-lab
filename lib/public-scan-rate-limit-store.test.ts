@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { investigateQuota } from "./v3/online/budget";
+import { INVESTIGATION_LIMITS } from "./v3/online/protocol";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
@@ -632,3 +634,52 @@ function normalizeSqliteRow(row: Record<string, unknown>): Record<string, ArrayB
     ])
   );
 }
+
+test("investigation quota is a rolling per-client and worldwide ceiling on top of the shared scan ledger", () => {
+  withDatabase((db,sql)=>{
+    const {clientDay,worldDay,clientMinutes}=INVESTIGATION_LIMITS;
+    const initial = 1_800_000_000_000;
+    const interval = clientMinutes*60_000;
+    const input: PublicScanRateLimitCharge = {scope:"public",clientHash:CLIENT_HASH,cost:3,perMinute:6,perDay:120};
+    assert.ok(investigateQuota(sql,input,initial,false).allowed);
+    const count = () => db.prepare("SELECT count(*) AS n FROM investigation_runs").get()?.n;
+    assert.equal(count(),0);
+    db.exec("BEGIN");
+    assert.ok(investigateQuota(sql,input,initial,true).allowed);
+    assert.equal(count(),1);
+    db.exec("ROLLBACK");
+    assert.equal(count(),0);
+    for (let i=0;i<clientDay;i++) {
+      const t = initial+i*interval;
+      assert.ok(investigateQuota(sql,input,t,true).allowed);
+      assert.deepEqual(investigateQuota(sql,input,t+1,false),{allowed:false,retryAfterSeconds:i===clientDay-1 ?
+        86400-(clientDay-1)*clientMinutes*60 : clientMinutes*60});
+      assert.equal(investigateQuota(sql,input,t+10,true).allowed,false);
+    }
+    assert.equal(count(),clientDay);
+    const now=initial+clientDay*interval;
+    for(let i=clientDay;i<worldDay;i++){
+      const clientHash=i.toString(16).padStart(64,"0");
+      assert.ok(investigateQuota(sql,{...input,clientHash},now,true).allowed);
+    }
+    const out = {...input,clientHash:"f".repeat(64)};
+    assert.equal(count(),worldDay);
+    assert.deepEqual(investigateQuota(sql,out,initial+86_399_999,true),{allowed:false,retryAfterSeconds:1});
+    assert.ok(investigateQuota(sql,out,initial+86_400_000,true).allowed);
+    assert.equal(count(),worldDay);
+    assert.deepEqual(db.prepare("PRAGMA table_info(investigation_runs)").all().map(c=>c.name),["client_hash","charged_at"]);
+    assert.throws(()=>investigateQuota(sql,{...input,cost:1},now,true));
+  });
+});
+
+test("an ordinary scan and an investigation cannot overspend their shared client quota", () => {
+  withDatabase((db,sql)=>{
+    const input: PublicScanRateLimitCharge = {scope:"public",clientHash:CLIENT_HASH,cost:3,perMinute:5,perDay:120};
+    const now=1_800_000_000_000;
+    assert.ok(chargePublicScanRateLimit(sql,input,now).allowed);
+    assert.equal(investigateQuota(sql,input,now,true).allowed,false);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM investigation_runs").get()?.n,0);
+    assert.ok(investigateQuota(sql,input,now+60_000,true).allowed);
+    assert.equal(peekPublicScanRateLimit(sql,input,now+60_000).allowed,false);
+  });
+});

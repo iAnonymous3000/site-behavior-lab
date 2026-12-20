@@ -75,6 +75,7 @@
   "lib/v3-landing-runtime-fixes.test.ts": "boots a wrangler bundle in Miniflare and races loopback connect attempts and a millisecond whole-scan deadline",
   "lib/v3-landing-scanner-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 consent and typing fixtures",
   "lib/v3-local-recording.test.ts": "records script coverage with a disposable Chromium context and a loopback receiver",
+  "lib/v3-online-controls.test.ts": "launches Chromium to verify privacy controls on isolated browser fixtures",
   "lib/v3-payload-coverage.test.ts": "launches Chromium through the v3 scanner against a loopback HTTP fixture with bounded dwell times",
   "lib/v3-render-corrections.test.ts": "dates fixture reports days before Date.now(), which the wall-clock pattern matches; it asserts no duration",
   "lib/v3-report-expiry.test.ts": "uses a fixed clock and a literal expiry deadline to check the millisecond boundary in SQLite",

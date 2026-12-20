@@ -155,6 +155,10 @@ import {
   tooManyV3ComparisonsMessage,
   v3MaxComparisons
 } from "../lib/v3/comparison-limits";
+import { investigateQuota } from "../lib/v3/online/budget";
+import {
+  ADMISSION_HEADER, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, ONLINE_VERSION, parseInvestigation
+} from "../lib/v3/online/protocol";
 import { parseHostedScanPlan } from "../lib/v3/hosted-scan-plan";
 import {
   findDurableScanJob,
@@ -592,6 +596,11 @@ export class ScannerContainer extends Container<Env> {
     return this.ctx.storage.transactionSync(() =>
       chargePublicScanRateLimitInStore(this.ctx.storage.sql, input, now)
     );
+  }
+
+  investigationQuota(input: PublicScanRateLimitCharge, consume: boolean): PublicScanRateLimitResult {
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => investigateQuota(this.ctx.storage.sql, input, now, consume));
   }
 
   chargeAdmissionAttempt(input: { clientHash: string }): PublicScanRateLimitResult {
@@ -2933,9 +2942,10 @@ export default {
       return retiredLegacyScanApiResponse(request, env);
     }
 
-    // Refuse non-JSON POST /api/v3/scan before spending admission attempts or
-    // reading the body.
-    const isV3ScanSubmission = request.method === "POST" && decodedPathname === "/api/v3/scan";
+    // Both live products share the same access and admission boundary.
+    const investigation = decodedPathname === INVESTIGATION_PATH;
+    const submissionRoute = decodedPathname === "/api/v3/scan" || investigation;
+    const isV3ScanSubmission = request.method === "POST" && submissionRoute;
     if (isV3ScanSubmission) {
       try {
         assertJsonContentType(request.headers);
@@ -2968,15 +2978,16 @@ export default {
     );
     if (reportRouteAnswer) return reportRouteAnswer;
 
-    // Answer CORS preflights for /api/v3/scan at the edge so OPTIONS never wakes a cold container.
-    if (request.method === "OPTIONS" && decodedPathname === "/api/v3/scan") {
+    // Answer CORS preflights at the edge so OPTIONS never wakes a cold container.
+    if (request.method === "OPTIONS" && submissionRoute) {
       return new Response(null, {
         status: 204,
         headers: scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN)
       });
     }
 
-    if (request.method === "POST" && decodedPathname === "/api/v3/scan") {
+    if (investigation && !isV3ScanSubmission) return new Response(null, { status: 405, headers: { allow: "POST, OPTIONS" } });
+    if (isV3ScanSubmission) {
       let body: string | null;
       try {
         body = await readRequestBodyWithinLimit(request, MAX_BODY_BYTES, {
@@ -2990,20 +3001,30 @@ export default {
             env
           );
         }
-        await gateScanRequest(request, body, env, "charge", request.signal);
+        if (investigation && url.search) throw new EdgeScanGateError("Do not include query parameters.", 400);
+        await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal);
       } catch (error) {
         return gateErrorResponse(error, request, env);
       }
       const forwardedHeaders = scanForwardHeaders(request.headers);
       const forwardedUrl = new URL(request.url);
-      forwardedUrl.pathname = "/api/v3/scan";
+      forwardedUrl.pathname = investigation ? INVESTIGATION_PATH : "/api/v3/scan";
+      if (investigation) {
+        // Only the bounded intent goes to Node. A challenge belongs at the edge.
+        const plan = parseInvestigation(body);
+        if (!plan.ok) return gateErrorResponse(new EdgeScanGateError(plan.message, plan.status), request, env);
+        body = JSON.stringify(plan.intent);
+        forwardedHeaders.delete("cf-turnstile-response");
+        forwardedHeaders.delete("content-length");
+        forwardedHeaders.delete("cookie");
+      }
       const forwarded = new Request(forwardedUrl.toString(), {
         method: "POST",
         headers: forwardedHeaders,
         body,
         signal: request.signal
       });
-      return forwardToContainer(forwarded, env);
+      return forwardToContainer(forwarded, env, undefined, investigation);
     }
 
     return forwardToContainer(request, env);
@@ -3832,7 +3853,8 @@ const CONTAINER_TARGET_PORT_HEADER = "cf-container-target-port";
 async function forwardToContainer(
   request: Request,
   env: Env,
-  trustedInternalToken?: string
+  trustedInternalToken?: string,
+  investigationAdmitted = false
 ): Promise<Response> {
   // The container keys its per-client rate limits on the rightmost
   // X-Forwarded-For entry (SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1). This Worker
@@ -3841,6 +3863,9 @@ async function forwardToContainer(
   // Without this, report/status reads and the container's own scan limiter
   // collapse to one shared bucket for all clients.
   const headers = stripDurableScanJobInternalHeaders(request.headers);
+  // Never trust a visitor's admission marker, even on fallback paths.
+  headers.delete(ADMISSION_HEADER);
+  if (investigationAdmitted) headers.set(ADMISSION_HEADER, ONLINE_VERSION);
   // Staging fault controls are edge-only credentials. Strip them centrally on
   // every route so they can never reach Node health, report, asset, or fallback
   // handlers even if a caller supplies them outside POST /api/scan.
@@ -3887,7 +3912,7 @@ async function forwardToContainer(
         getContainer(env.SCANNER).fetch(
           new Request(request, { headers, signal })
         ),
-      { signal: request.signal }
+      { signal: request.signal, ...(investigationAdmitted ? { timeoutMs: FORWARD_MS } : {}) }
     );
   } catch (error) {
     console.error("Scanner container forwarding failed before a response could be streamed.", error);
@@ -4451,13 +4476,15 @@ async function gateScanRequest(
   request: Request,
   body: string,
   env: Env,
-  chargeMode: "charge" | "defer",
+  chargeMode: "charge" | "defer" | "investigate",
   signal: AbortSignal
 ): Promise<PublicScanRateLimitCharge | null> {
   // The attempt ceiling applies even to rejected bodies. Validate the hosted
   // plan before redeeming a challenge, spending visit quota or forwarding.
   // Deferred jobs use the separate historical admission format.
-  const plan = chargeMode === "charge" ? parseHostedScanPlan(body, Boolean(env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim())) : null;
+  const investigating = chargeMode === "investigate";
+  const plan = investigating ? parseInvestigation(body)
+    : chargeMode === "charge" ? parseHostedScanPlan(body, Boolean(env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim())) : null;
   if (plan && !plan.ok) {
     const key = env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim();
     if (key && !(await scanAccessTokenMatches(request.headers, key))) {
@@ -4485,7 +4512,7 @@ async function gateScanRequest(
     }
   };
   const clientHash = await publicClientHash(request.headers);
-  const cost = scanTokenCost(plan ? plan.request : payload);
+  const cost = investigating ? INVESTIGATION_COST : scanTokenCost(plan && "request" in plan ? plan.request : payload);
   const expectedMonitorToken = env.SITE_BEHAVIOR_LAB_SYNTHETIC_MONITOR_TOKEN?.trim();
   const suppliedMonitorToken = request.headers.get(SYNTHETIC_MONITOR_TOKEN_HEADER)?.trim();
   if (
@@ -4493,7 +4520,7 @@ async function gateScanRequest(
     suppliedMonitorToken &&
     (await constantTimeEqual(suppliedMonitorToken, expectedMonitorToken))
   ) {
-    if (!isProductionSyntheticScanPayload(payload)) {
+    if (investigating || !isProductionSyntheticScanPayload(payload)) {
       throw new EdgeScanGateError("The synthetic monitor credential is limited to its fixed scan contract.", 400);
     }
     if (chargeMode === "charge") return null;
@@ -4526,6 +4553,10 @@ async function gateScanRequest(
       perMinute: AUTHENTICATED_SCAN_RATE_LIMIT_PER_MINUTE,
       perDay: null
     };
+    if (investigating) {
+      await checkInvestigationQuota(env, rateLimit, true);
+      return null;
+    }
     await assertScanRateLimitAvailable(rateLimit, env);
     return rateLimit;
   }
@@ -4551,7 +4582,10 @@ async function gateScanRequest(
       typeof payload.turnstileToken === "string" ? payload.turnstileToken : request.headers.get("cf-turnstile-response") || "";
     // Leave a one-use challenge intact when quota is already exhausted.
     // A concurrent request can still win, so the final charge remains atomic.
-    if (token) await assertScanRateLimitAvailable(rateLimit, env);
+    if (token) {
+      if (investigating) await checkInvestigationQuota(env, rateLimit, false);
+      else await assertScanRateLimitAvailable(rateLimit, env);
+    }
     await assertTurnstileToken({
       secret,
       token,
@@ -4577,6 +4611,10 @@ async function gateScanRequest(
     return rateLimit;
   }
 
+  if (investigating) {
+    await checkInvestigationQuota(env, rateLimit, true);
+    return null;
+  }
   const charge = await getContainer(env.SCANNER).chargePublicScanRateLimit(rateLimit);
   if (!charge.allowed) {
     throw new EdgeScanGateError(
@@ -4587,6 +4625,16 @@ async function gateScanRequest(
     );
   }
   return null;
+}
+
+async function checkInvestigationQuota(env: Env, input: PublicScanRateLimitCharge, consume: boolean) {
+  const result = await getContainer(env.SCANNER).investigationQuota(input, consume);
+  if (!result.allowed) {
+    throw new EdgeScanGateError(
+      `The investigation limit was reached. Try again in about ${formatPublicScanRetryAfter(result.retryAfterSeconds)}.`,
+      429, "request-limit", result.retryAfterSeconds
+    );
+  }
 }
 
 // Watch creation checks quota before preparation, then charges it atomically

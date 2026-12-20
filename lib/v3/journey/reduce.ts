@@ -45,7 +45,8 @@ export function preference(raw: string | null, field?: string | null) {
 }
 
 /** Only extra-info request headers, never document.cookie or the cookie jar. */
-export function reduceHeaders(headers: Record<string,string>, settings: Settings, aliases: ProfileAliases): Wire | null {
+export function reduceHeaders(headers: Record<string,string>, settings: Settings, aliases: ProfileAliases,
+  refusal?: (pairs: string[]) => boolean | null): Wire | null {
   const entries = Object.entries(headers);
   const field = (name: string) => entries.filter(([k]) => k.toLowerCase() === name).map(([,v]) => v);
   const cookies = field("cookie");
@@ -59,13 +60,14 @@ export function reduceHeaders(headers: Record<string,string>, settings: Settings
   const analytics = preference(choice.length === 1 ? choice[0] : null, settings?.analyticsKey);
   return {
     ga: aliases.ga(ga.length === 1 ? ga[0] : null), gaPresent: ga.length > 0,
-    refused: analytics === null ? null : !analytics,
+    refused: refusal ? refusal(pairs) : analytics === null ? null : !analytics,
     stripeMid: get("__stripe_mid").length > 0, stripeSid: get("__stripe_sid").length > 0,
     gpc: gpc[0] === "1", dnt: dnt[0] === "1"
   };
 }
 
 export type Markers = { query: string; fragment: string };
+export type BeaconDetails = (position: number, format: string, categories: readonly string[], complete: boolean) => void;
 export type RawRequest = { url: string; method: string; postData?: string; hasPostData?: boolean };
 
 function address(host: string, first: string) {
@@ -81,7 +83,7 @@ function address(host: string, first: string) {
 /** Run the Lab's existing beacon decoders. Extra GA fields are reduced
  * immediately, before the ordinary URL redaction would destroy them. */
 export function reduceRequest(input: RawRequest, position: number, started: number, document: boolean,
-  first: string, aliases: ProfileAliases, settings: Settings, markers: Markers | null): JourneyRequest | null {
+  first: string, aliases: ProfileAliases, settings: Settings, markers: Markers | null, details?: BeaconDetails): JourneyRequest | null {
   const { url, method, postData } = input;
   if (method === "OPTIONS" || !/^https?:\/\//.test(url)) return null;
   if (url.length > 32768) throw new Error("Request limit");
@@ -113,6 +115,9 @@ export function reduceRequest(input: RawRequest, position: number, started: numb
     events: [], depths: [], fields, firstField: null, queryMarker: false, fragmentMarker: false,
     complete: beacon?.complete ?? true
   };
+  if (beacon && (kind === "ga4" || kind === "other-beacon")) {
+    details?.(position, beacon.format, beacon.identifierCategories, beacon.complete);
+  }
   if (kind !== "ga4") return row;
 
   const lines = body?.split(/\r?\n/, 65) ?? [];

@@ -1,0 +1,168 @@
+# Investigate a public website online
+
+[Enter a domain](https://sitebehavior.org/investigate/live/), choose the
+checks, confirm permission and start. Keep the tab open for several minutes.
+The Lab runs Chromium on the scanner. You need no local software, account,
+API key or test plan on the public site.
+
+A useful first question is whether a request starts after a refusal, while
+an old identifier is still in its Cookie header. Check the original event,
+the saved choice, the later event and a second document in the same profile.
+Seeing the cookie in storage alone cannot answer that question.
+
+## What to expect
+
+- **A finding you can inspect.** Each question links to numbered visits.
+  D marks a discovery document. P5.2 means visit two of the fifth trial
+  profile. Aliases such as ID 1 have meaning only within one profile.
+- **A comparison by page.** Select a destination and request format to see
+  whether the same pattern continued. A cell counts visits with a match out
+  of conclusive visits. A single visit can contain many events.
+- **Limits beside the evidence.** A blocked page, incomplete capture,
+  ambiguous choice or unreadable signal can prevent a comparison. The
+  timeline retains available evidence even when a visit cannot contribute.
+- **A portable result.** Save the Markdown report and the evidence JSON
+  before leaving. The service creates no report link. Treat both files as
+  sensitive.
+
+## How to check a report
+
+1. Save the evidence digest separately if you want to check the file later.
+2. Load the [investigation desk](https://sitebehavior.org/investigate/).
+   You can disconnect once the viewer has loaded.
+3. Choose **Open report**. The desk checks the closed evidence format, the
+   SHA-256 digest, trial order, coverage, request and timing relationships.
+   It reconstructs the schedule and computes the report again. Opening a
+   file cannot submit a site, run a plan or load its links.
+4. Open **Check evidence integrity** and enter your saved digest. The
+   digest covers the canonical JSON of the `evidence` member with sorted
+   object keys, array order preserved and UTF-8 encoding. Formatting of
+   the outer file can change without changing this digest.
+5. Inspect the request rows behind a finding. Compare their timings,
+   delivery, status, marker flags and identifiers with the claimed result.
+   To reproduce the behavior, run another authorized investigation.
+   Websites change with region, time, traffic source and experiments.
+
+A self-contained digest detects accidental changes. Someone who can
+rewrite the file can recompute it. These checks cannot authenticate the
+author, prove the original visit happened, or establish what a server
+later did with data.
+
+## How the study adapts
+
+| Step | What the browser checks |
+|---|---|
+| Discovery | Start at the domain root. Allow a canonical www or HTTPS landing. Select ordinary same-origin public links for a privacy notice, a website-specific notice, settings, a possible opt-out and one other content page. A ranking rule chooses among candidates. |
+| Baseline | Start signed out with empty storage. Read the page after six seconds, scroll in four steps, check the bottom and allow another observation window. The second page shares the profile. |
+| Signals | Repeat with simulated [Global Privacy Control](https://www.w3.org/TR/gpc/) and [Do Not Track](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/DNT). Check both the outgoing document header and JavaScript property. Reverse trial and page order on the second round. Separately send just the header. DNT is a historical diagnostic. |
+| Refusal | If authorized and a supported choice is available over HTTPS, try the negative control in two fresh profiles. Test an untouched form separately. On a supported radio form, separate selection from Save by at least 1.7 seconds. |
+| Confirmation | Require an independently read negative cookie state and a change in the interface. Wait at least six seconds before scrolling. Compare with a newly opened document and check saved state again. |
+| Other controls | When supported, try selecting without saving, changing field order, leaving Analytics on while turning Preference off, turning off both, withdrawing after a previous visit, a separate telemetry opt-out and GPC with a refusal. These additional trials are diagnostics. |
+| Markers | If authorized, add independent random markers in the URL query and fragment. Check supported requests for echoes. The query reaches the original web server. Scripts can read both markers. |
+
+Several steps can be absent. A refusal test needs a clear negative choice.
+The current adapters handle selected top-level reject buttons, simple
+paired cookie radios and explicit telemetry buttons. They check control
+text, context and form shape again before acting. They use simulated DOM
+activation. A site can ignore it. Other settings may remain at their
+existing defaults. These checks never deliberately choose acceptance,
+type personal data, sign in, click checkout or try to defeat a challenge.
+Embedded, nested, localized or unusual controls may need a separate study.
+
+The [Mozilla study](https://sitebehavior.org/investigate/mozilla/) is a
+dated investigation with its own plans, 90 visits and manually reviewed
+sources. The online system uses the same distinctions between events,
+headers, confirmations and later documents. It has a smaller adaptive
+budget. It does not consult a prewritten verdict, infer hidden settings,
+review a site's source repository or guarantee identical findings.
+
+## Coverage and interpretation
+
+- A decoded match needs a recognized format and a qualifying 2xx response.
+  A preflight, redirect, failed request, cache or worker-local answer is
+  insufficient for the strict event checks. The separate domain inventory
+  can include cache hits. Attempts and responses are shown separately.
+- The browser reduces GA4 fields, supported analytics and advertising
+  formats, selected attribution and payment activity, storage counts,
+  tag commands and frame-level behavior. A catalog label is an attribution
+  hint. A third-party contact does not prove tracking. A same-site address
+  does not rule out collection. Unknown payloads, worker realms, background
+  activity between documents, server forwarding and later storage can escape
+  observation.
+- A missing response, incomplete decoding or unverified signal can remove
+  a trial from the denominator. A gap can also withhold later comparisons
+  in the same profile. A missing request cannot prove the site never sends
+  that data. Repeated profiles are browser contexts, not independent people.
+- A small grammar recognizes complete statements. The document list shows
+  text coverage and a digest of the normalized rendered text. Service names
+  use the Lab's catalog aliases. A missing name can reflect a vendor list,
+  a different name, localization or uninspected content. Check definitions,
+  exceptions, scope and regional defaults in the original source. There is
+  no automatic legal verdict.
+
+## Data handling and limits
+
+The review screen can receive the domain in a URL fragment and removes
+it on load. Browser history and extensions can see it. Turnstile runs on
+the separate live page after permission. The scanner receives the origin,
+selected checks and a random request ID. The edge verifies the challenge.
+The target and its providers can log visits from the scanner, button
+activations and synthetic markers.
+
+The scanner uses disposable profiles and a public-address proxy. It
+reduces traffic in memory and streams progress and a final file to the
+caller with private, no-store caching instructions. It creates no R2
+share or polling job and sends no report to a model. Downloads include
+the site, selected public paths, recognized statements, timestamps and
+reduced events. They omit raw cookies, headers, bodies, individual
+identifiers and marker values. Review downloads before sharing.
+[Privacy and data handling](https://sitebehavior.org/privacy/#online-investigation)
+
+| Hosted limit | Bound |
+|---|---|
+| Work per start | Up to 52 planned top-level visits and 12 minutes of browser work. Redirects, frames and subresources can create more requests. |
+| Traffic | At most two proxy windows, each up to 128 MiB downstream and 8 MiB upstream, with DNS, target and transaction limits. |
+| Evidence | 8 MiB final file, up to 1,500 requests examined and 192 selected timeline rows per document. |
+| Admission | Three shared scan tokens on the public path plus a separate allowance of four starts per client per rolling day, at least ten minutes apart, and 32 starts per rolling day overall. Other limits can also apply. |
+| Concurrency | One long investigation per scanner process, sharing its two browser slots with ordinary scans. |
+| Retention | The additional allowance stores only a client hash and admission time. Expired rows are pruned on the next check. Normal service logs and other quotas still apply. |
+
+The limit applies to starts, including interrupted investigations. Canceling
+signals cleanup. While the tab stays open it can preserve visits whose
+receipts already arrived and verified. An interrupted report is marked
+partial and has a new digest calculated in the tab. Missing or damaged
+evidence cannot yield a verified final report. Leaving the page clears
+the stream. If the connection drops, some visits may have run.
+A per-run resource limit cannot guarantee an account-wide billing ceiling.
+
+## Implementation and verification
+
+- [Browser, edge and Node contract](../lib/v3/online/protocol.ts) and
+  [quota transaction](../lib/v3/online/budget.ts)
+- [Discovery](../lib/v3/online/discovery.ts), [schedule](../lib/v3/online/schedule.ts)
+  and [browser execution](../lib/v3/online/run.ts)
+- [Evidence checks](../lib/v3/online/evidence.ts) and
+  [report calculations](../lib/v3/online/analysis.ts)
+- [Tests, including the pinned Mozilla regression](../lib/v3-online.test.ts)
+
+The dedicated route `POST /api/v3/investigate` takes a versioned intent.
+It accepts no plan, arbitrary URL path, selectors, injected code, region
+or publishing options. It streams newline-delimited progress and visit
+receipts followed by a final digest or a terminal error. Each receipt
+binds the submitted intent, previous receipt, visit and announced step.
+The tab checks the chain and the digest of the entire reconstructed file. Public scans on
+`POST /api/v3/scan` retain their separate observe-only contract.
+A standalone Node deployment needs a configured scanner access key.
+The managed deployment requires admission at the existing Worker.
+
+Maintainers can check the independent receiver after compiling the unit
+build and installing the pinned Chromium. The rehearsal requires OpenSSL.
+It runs the full timed experiment against a loopback HTTPS fixture. The
+synthetic server independently checks the actual requests. No website,
+Cloudflare credential or remote challenge is needed for the rehearsal.
+
+```sh
+node node_modules/typescript/bin/tsc -p tsconfig.test.json
+node --test .unit-test-dist/lib/v3-online.test.js
+node scripts/rehearse-online-investigation.mjs
+```

@@ -131,22 +131,30 @@ test("the text that calls the old job features retired holds only while the code
     assert.deepEqual(namedOutside(sources, sender, []), [], `${sender} reintroduced a retired browser operation`);
   }
 
-  // Both forms send the access key through one bounded client.
+  // Both products use the same bounded submission settings. The only
+  // browser destinations allowed to receive the key are the live scan
+  // and the separate, explicit live investigation.
+  assert.deepEqual(namedOutside(sources, "scannerSubmission", []).sort(),
+    ["lib/v3/client-scan.ts", "lib/v3/online/client.ts"]);
+  const online = readFileSync(path.join(root, "lib/v3/online/client.ts"), "utf8");
+  assert.equal(online.match(/\bscannerSubmission\s*\(/g)?.length, 1);
+  assert.equal(online.match(/\bfetchBytesResponseWithPolicy\s*\(/g)?.length, 1);
+  assert.match(online, /fetchBytesResponseWithPolicy\(resolveApiUrl\(INVESTIGATION_PATH\),\s*submission,/);
   const keyHeaderFiles = (helper: string) => namedOutside(sources, helper, []).sort();
   assert.deepEqual(
     keyHeaderFiles("buildV3ScanHeaders"),
     ["lib/v3/client-scan.ts", "lib/v3/client-urls.ts"],
-    "a new file builds access key headers: app/privacy/page.tsx says the key is sent only with the scan request"
+    "a new file builds access key headers: app/privacy/page.tsx limits the key to explicit scanner submissions"
   );
   for (const [file, text] of sources) {
     if (file === "lib/v3/client-urls.ts") continue;
     const calls = text.split("buildV3ScanHeaders(").length - 1;
-    assert.ok(calls <= 1, `${file} builds access key headers ${calls} times: app/privacy/page.tsx says the key is sent only with the scan request`);
+    assert.ok(calls <= 1, `${file} builds access key headers ${calls} times: app/privacy/page.tsx limits the key to explicit scanner submissions`);
   }
   assert.deepEqual(
     keyHeaderFiles("bearerAuthorization"),
     [],
-    "a new file sends the access key as a bearer header: app/privacy/page.tsx says the key is sent only with the scan request"
+    "a new file sends the access key as a bearer header: app/privacy/page.tsx limits the key to explicit scanner submissions"
   );
   // A header built by hand. The known writers are the v3 scan helper
   // and two server-side fetchers that send a Cloudflare API
@@ -175,7 +183,7 @@ test("the text that calls the old job features retired holds only while the code
     .map(([file, text]): [string, string] => [file, text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")])
     .filter(([file, code]) => !knownHeaderWriters.includes(file) && headerWrites.some((write) => write.test(code)))
     .map(([file]) => file);
-  assert.deepEqual(handBuilt, [], "a live file builds an access key header by hand: app/privacy/page.tsx says the key is sent only with the scan request");
+  assert.deepEqual(handBuilt, [], "a live file builds an access key header by hand: app/privacy/page.tsx limits the key to explicit scanner submissions");
 
   // Keep the retired private Node routes unserved, including preparation for
   // scheduled rescans.

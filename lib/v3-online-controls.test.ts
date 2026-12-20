@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chromium, type BrowserContext } from "playwright";
+import { browserProcessEnvironment } from "./browser-process-env";
+import { decline, inspectControls } from "./v3/online/controls";
+import { blankVisit } from "./v3/online/record";
+import { snapshot } from "./v3/online/capture";
+import { ProfileAliases } from "./v3/journey/reduce";
+
+const url = "https://example.org/";
+const banner = '<section role=dialog aria-label="Cookies"><p>Optional analytics cookies</p>' +
+  '<button type=button id=no>Reject all</button><button id=yes>Accept all</button></section>';
+const form = '<form><fieldset><legend>Analytics</legend><input type=radio name=analytics id=yes value=yes checked>' +
+  '<input type=radio name=analytics id=no value=no><label for=no>Off</label></fieldset>' +
+  '<button type=submit>Save changes</button></form>';
+
+const wrapped = form.replace('<input type=radio name=analytics id=no value=no><label for=no>Off',
+  '<label for=no><input type=radio name=analytics id=no value=no>I do not agree');
+async function fixture(context: BrowserContext, body: string) {
+  const page = await context.newPage();
+  // Each request can be answered only by this local fixture.
+  await page.route("**/*", route => route.fulfill({
+    contentType: "text/html", body:
+      '<!doctype html><title>Cookie settings</title><body>' + body +
+      '<script>window.activated=[];window.addEventListener("click",event=>window.activated.push(event.target.id),true)</script></body>'
+  }));
+  await page.goto(url);
+  return page;
+}
+
+test("online activation is limited to one clear negative control and cannot credit a disappearing banner alone", { timeout: 30000 }, async t => {
+  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment() });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const aliases = new ProfileAliases();
+  t.after(() => aliases.dispose());
+  const signal = new AbortController().signal;
+  const now = async () => Math.floor(performance.now());
+  for (const [html, label] of [
+    [banner, "reject-all"], [banner.replace("Reject all", "Tout refuser"), "reject-all"],
+    [banner.replace("Reject all", "Allow all"), "unsupported"], [banner + banner, "ambiguous"],
+    [banner.replace("id=no", 'id=no aria-label="Accept all"'), "none"],
+    [banner.replace("id=no", "id=no hidden"), "none"],
+    ["<form action=/buy>" + banner + "</form>", "none"],
+    [banner.replace("Optional analytics cookies", "Subscription"), "none"],
+    ["<form><button type=submit>Save settings</button><input type=password></form>", "none"],
+    [wrapped, "radio"], [wrapped.replace("I do not agree", '<input type=hidden>I do not agree'), "none"],
+    [wrapped.replace("id=no", "id=no aria-label=Accept"), "none"],
+    [wrapped.replace("I do not agree", '<a href="/checkout">I do not agree</a>'), "none"],
+    [form, "radio"], [form.replace("<form>", "<form action=/purchase>"), "unsupported"],
+    [form.replace("<form>", "<form><input type=email>"), "unsupported"],
+    [form.replace("Save changes", "Continue"), "unsupported"],
+    [form.replace(">Off<", ">On<"), "none"],
+    ["<section><p>Disable first-party analytics</p><button type=button>Opt out</button></section>", "telemetry"]
+  ]) {
+    const page = await fixture(context, html);
+    const read = await inspectControls(page, url);
+    if (["none", "unsupported"].includes(label)) assert.ok(["none", "unsupported"].includes(read.kind), html);
+    else assert.equal(read.kind, label, html);
+    assert.deepEqual(await page.evaluate("window.activated"), []);
+    await page.close();
+  }
+  const nested = await fixture(context, wrapped);
+  const control = await inspectControls(nested, url);
+  await inspectControls(nested, url, "analytics", control);
+  assert.ok(await nested.locator("#no").isChecked());
+  assert.ok(!await nested.locator("#yes").isChecked());
+  await nested.close();
+  for (const suppliesCookie of [false, true]) {
+    const page = await fixture(context, banner);
+    const c = await inspectControls(page, url);
+    const read = () => snapshot(page, c, aliases, false);
+    const v = blankVisit("entry", { role: "settings", page: 0 });
+    v.control = c.kind;
+    v.observed.before = (await read()).state;
+    await page.evaluate(withCookie => {
+      document.getElementById("no")!.onclick = () => {
+        document.querySelector("section")!.remove();
+        if (withCookie) document.cookie = "analytics_consent=denied; Secure; path=/";
+      };
+    }, suppliesCookie);
+    await decline(page, url, v, c.kind, c, "analytics-off", now, read, signal);
+    assert.deepEqual(await page.evaluate("window.activated"), ["no"]);
+    assert.equal(v.observed.confirmed !== null, suppliesCookie);
+    assert.equal(v.readback, suppliesCookie ? "explicit" : null);
+    await page.close();
+    const reopened = await fixture(context, "<p>New document</p>");
+    assert.equal((await snapshot(reopened, c, aliases, false)).state.analytics, suppliesCookie ? false : null);
+    await reopened.close();
+  }
+  const changed = await fixture(context, banner);
+  const original = await inspectControls(changed, url);
+  await changed.locator("#no").evaluate(el => el.textContent = "Accept all");
+  await assert.rejects(inspectControls(changed, url, "refuse", original));
+  assert.deepEqual(await changed.evaluate("window.activated"), []);
+});

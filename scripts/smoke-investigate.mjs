@@ -42,7 +42,7 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     });
     const location = baseUrl + "/investigate/";
     await page.goto(location, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Investigate a visit" }).waitFor();
+    await page.getByRole("heading", { name: "Investigate a website", level: 1, exact: true }).waitFor();
     await page.evaluate(() => document.fonts.ready);
     await checkWidth();
     await checkAccessibility(page, "the investigation example");

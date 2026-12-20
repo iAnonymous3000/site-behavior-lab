@@ -2,7 +2,7 @@ import type { CDPSession, Page, Request, Response } from "playwright";
 import { raceTimeout } from "../scanner/cdp-read";
 import { parseStrictJson } from "../../strict-json";
 import { MAX_REQUESTS, MAX_ROWS, type Gap, type JourneyRequest, type Observation, type Wire } from "./evidence";
-import { ProfileAliases, reduceHeaders, reduceRequest, type Markers } from "./reduce";
+import { ProfileAliases, reduceHeaders, reduceRequest, type BeaconDetails, type Markers } from "./reduce";
 import type { Settings } from "./plan";
 
 /** ExtraInfo may arrive before the request. It may also never arrive.
@@ -75,7 +75,8 @@ async function checkPaymentLinks(page: Page, cdp: CDPSession, flow: string | nul
 }
 
 export async function startTrace(page: Page, o: Observation, first: string, aliases: ProfileAliases,
-  settings: Settings, markers: Markers | null, gap: (g: Gap) => void) {
+  settings: Settings, markers: Markers | null, gap: (g: Gap) => void,
+  additional?: { refusal: (pairs: string[]) => boolean | null; beacon: BeaconDetails }) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Performance.enable");
   await cdp.send("Network.enable", {
@@ -124,10 +125,10 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       if (inspected > 8 * 1024 * 1024) { gap("limit"); return; }
       const payload = postData && postData.length <= 64000 ? postData.toString("utf8") : undefined;
       const row = reduceRequest({url:req.url(), method:req.method(), postData:payload, hasPostData:!!postData},
-        n,elapsed(),false,first,aliases,settings,markers);
+        n,elapsed(),false,first,aliases,settings,markers,additional?.beacon);
       if (!row) return;
       row.owner = worker ? "service-worker" : "frame";
-      const headers = req.allHeaders().then(h => reduceHeaders(h,settings,aliases)).catch(() => null);
+      const headers = req.allHeaders().then(h => reduceHeaders(h,settings,aliases,additional?.refusal)).catch(() => null);
       pending.set(req,{row,headers});
     } catch { gap("requests"); }
   }
@@ -170,14 +171,14 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       inspected += request.url.length + (request.postData?.length ?? 0);
       if (inspected > 8 * 1024 * 1024) { gap("limit"); return; }
       const top = frame === e.frameId && e.type === "Document";
-      const row = reduceRequest(request,position,time(e.timestamp),top,first,aliases,settings,markers);
+      const row = reduceRequest(request,position,time(e.timestamp),top,first,aliases,settings,markers,additional?.beacon);
       if (row) rows.push({ id, row });
     } catch { gap("decoding"); }
   });
   cdp.on("Network.requestWillBeSentExtraInfo", e => {
     if (!active) return;
     if (++extraCount > MAX_REQUESTS) { gap("limit"); return; }
-    try { header.headers(e.requestId, reduceHeaders(e.headers,settings,aliases)); }
+    try { header.headers(e.requestId, reduceHeaders(e.headers,settings,aliases,additional?.refusal)); }
     catch { header.headers(e.requestId,null); gap("missing-headers"); }
   });
   cdp.on("Network.requestServedFromCache", e => {

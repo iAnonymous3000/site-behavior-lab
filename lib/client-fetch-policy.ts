@@ -59,6 +59,8 @@ export type ClientJsonFetchPolicy = {
   /** Defaults to response.ok. Accepted non-2xx responses are still size- and deadline-bounded. */
   acceptResponse?: (response: Response) => boolean;
   httpError?: (response: Response) => Error;
+  /** Observe bounded chunks for streaming progress, without changing the returned bytes. */
+  onChunk?: (chunk: Uint8Array) => void;
 };
 
 export type ClientJsonFetchResponse = {
@@ -180,7 +182,7 @@ async function fetchResponseWithPolicy<T>(
       throw error;
     }
 
-    const bytes = await readBoundedResponseBody(response, maxBytes, policy.label, controller.signal, abortGate.promise);
+    const bytes = await readBoundedResponseBody(response, maxBytes, policy.label, controller.signal, abortGate.promise, policy.onChunk);
     const value = await transform(bytes);
     return { response, value };
   } catch (error) {
@@ -277,7 +279,8 @@ async function readBoundedResponseBody(
   maxBytes: number,
   label: string,
   signal: AbortSignal,
-  abortGate: Promise<never>
+  abortGate: Promise<never>,
+  onChunk?: (chunk: Uint8Array) => void
 ): Promise<Uint8Array> {
   const declaredLength = response.headers.get("content-length");
   let parsedDeclaredLength: number | null = null;
@@ -317,6 +320,13 @@ async function readBoundedResponseBody(
         bytes = grown;
       }
       bytes.set(chunk.value, previousTotal);
+      if (onChunk) {
+        try { onChunk(chunk.value.slice()); }
+        catch (error) {
+          void reader.cancel().catch(() => undefined);
+          throw error;
+        }
+      }
     }
   } finally {
     if (signal.aborted) void reader.cancel(abortReason(signal)).catch(() => undefined);

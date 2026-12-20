@@ -1,4 +1,4 @@
-# Investigate a saved visit
+# Investigate a website or a saved visit
 
 [Open the viewer](https://sitebehavior.org/investigate/) to try the public
 example. Opening a file never starts a scan. If you already have a report
@@ -7,8 +7,15 @@ for its selected visit. Use the dedicated viewer for private files.
 
 ## Start with a question
 
-Enter a public domain under **Find evidence for a website**. This searches
-the published snapshot in the tab. A matching result describes a dated
+Enter a public domain under **Find evidence for a website**. Choose
+**Investigate online** to [review a new study](online-investigation.md).
+The review step can open with the domain in a URL fragment. Nothing is
+submitted until you choose the checks, confirm permission and start.
+Afterward, save the evidence JSON. Use **Open report** here to verify its
+digest and recompute conclusions without another visit.
+
+**Find evidence** searches the published snapshot in the tab.
+A matching result describes a dated
 scan and can concern a different path. A new scan opens a review form with
 the domain in the URL fragment. It starts only on submission. Avoid private
 addresses. The separate **Plan a private, multi-page test** option saves
@@ -58,7 +65,7 @@ runs a plan, accepts raw network archives or contacts a site named in a file.
 The [reader](../lib/v3/inspect.ts) rejects duplicate JSON keys and checks
 structure and evidence consistency. It reapplies current redaction and
 historical display rules without modifying the source file. It never
-follows URLs in a report. The static page comes with its example and needs
+follows URLs in a report. The static viewer comes with its example. Opening files needs
 no scanner, account, external catalog, hosted recorder or API key. Loading
 the page itself makes ordinary web requests to the site. For a sensitive
 case, use an audited build on a trusted, isolated computer. Going offline

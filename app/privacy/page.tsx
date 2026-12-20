@@ -52,10 +52,40 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>A scanner access key, only on a gated deployment.</strong> If an operator requires this key, it is
-            sent only to that scanner, and only with the scan request. The page keeps it in memory while open;
-            it is not placed in local or session storage, and a reload requires it again.
+            sent to that scanner only when you submit a scan or online investigation. The page keeps it in memory while open.
+            It is not placed in local or session storage, and a reload requires it again.
           </li>
         </ul>
+      </section>
+
+      <section className="legal-section" id="online-investigation">
+        <h2>Investigating a website online</h2>
+        <p>
+          <Link href="/investigate/live/" prefetch={false}>Investigate online</Link> runs a separate study.
+          Enter a public domain without account details, paths, queries or fragments. The review page clears
+          its prefilled address from the URL. Confirming permission loads Cloudflare Turnstile. On submission,
+          the Lab receives the website origin, permissions, a random request ID and the verification token.
+          Turnstile runs on the live page. Use the separate investigation desk to open private files.
+        </p>
+        <p>
+          The scanner visits from its own network. It uses fresh, signed-out browser profiles, reads public
+          notices and checks signals and storage. With your authorization it may select and save a supported
+          refusal, leave other defaults unchanged and revisit pages. An optional test adds random query and
+          fragment markers. Sites, scripts and their providers can receive and record activity, including
+          the refusal or markers. A canceled request cannot undo earlier visits.
+        </p>
+        <p>
+          The scanner processes addresses, response data, headers and cookies in memory. It streams a
+          reduced result back to this tab without creating a report-store copy or share link.
+          Downloads include domain names, selected public paths, the request ID, timestamps, recognized
+          statements, text digests, field categories and profile-specific identifier aliases. They omit
+          raw headers, cookie values, request bodies and marker values. Keep these files private.
+        </p>
+        <p>
+          A separate quota ledger records a client hash and admission time. It checks a rolling 24-hour
+          window and prunes older rows on subsequent quota checks. Other service limits and infrastructure
+          logs still apply. Closing the tab ends access to the streamed result unless you saved it.
+        </p>
       </section>
 
       <section className="legal-section">
@@ -67,8 +97,8 @@ export default function PrivacyPage() {
           Checking a digest happens locally too. A file or digest can identify a case.
         </p>
         <p>
-          Domain lookup searches the public snapshot in your tab. Reviewing a new scan passes the domain
-          to the home form in a URL fragment, which browser history or extensions may record.
+          Find evidence searches the public snapshot in your tab. Reviewing a new scan or investigation
+          passes the domain to a separate form in a URL fragment, which browser history or extensions may record.
           You decide whether to submit it. A downloaded test plan contains the page paths you entered.
           The public Mozilla study contains a separate set of reduced test observations.
         </p>
@@ -130,7 +160,7 @@ export default function PrivacyPage() {
         </p>
         <ul>
           <li>
-            <strong>Consent.</strong> The public scanner observes consent controls without clicking them.
+            <strong>Consent.</strong> The homepage scanner observes consent controls without clicking them.
             Older reports can still describe attempts to accept or reject a banner.
           </li>
           <li>
@@ -153,7 +183,7 @@ export default function PrivacyPage() {
         <h2>What is stored, and for how long</h2>
         <ul>
           <li>
-            The public scanner saves live reports as unlisted shares. It removes usernames, passwords, queries
+            The homepage scanner saves live v3 reports as unlisted shares. It removes usernames, passwords, queries
             and fragments from report URLs. The scanner replaces path segments it recognizes as email addresses, tokens or typing test
             values. The full host name, including subdomains, and ordinary path segments can remain visible.
             Long paths may be shortened. Reports can include cookie and storage names, with recognized tokens

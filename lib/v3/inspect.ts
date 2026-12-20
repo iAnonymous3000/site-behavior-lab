@@ -6,6 +6,7 @@ import { sha256BytesHex } from "../sha256";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
 import { countProbeStatusV3 } from "./count-format";
 import { JOURNEY, readJourney, type Journey } from "./journey/evidence";
+import { openBundle, type Bundle } from "./online/evidence";
 import { REPORT_LIMIT } from "./journey/plan";
 import { LOCAL_RECORDING, recordedVisit, type ScriptActivity } from "./local-recording";
 import { reportSiteDomainV3, toPublicScanReportV3 } from "./public-report";
@@ -96,11 +97,11 @@ export function prepareInspection(input: unknown): ScanReportV3 {
 
 export async function openInspectionFile(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal): Promise<InspectionFile> {
   const opened = await openInvestigation(file, signal);
-  if ("journey" in opened) throw new Error("A journey is a separate experiment.");
+  if ("journey" in opened || "online" in opened) throw new Error("A journey is a separate experiment.");
   return opened;
 }
 
-export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal): Promise<InspectionFile | JourneyFile> {
+export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal): Promise<InspectionFile | JourneyFile | {online:Bundle}> {
   const bytes = await readClientFileArrayBuffer(file, {
     label: "Report JSON", maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, signal
   });
@@ -109,6 +110,9 @@ export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">
   const sha256 = sha256BytesHex(new Uint8Array(bytes));
   signal.throwIfAborted();
   const input = parseJsonTextWithPolicy(text, "Report JSON") as { schema?: string; report?: unknown };
+  if (input && typeof input === "object" && "evidence" in input && "sha256" in input) {
+    return {online:openBundle(text)};
+  }
   if (input?.schema === JOURNEY) {
     if (bytes.byteLength > REPORT_LIMIT) throw new Error("Journey file is too large.");
     return {journey:readJourney(input), sha256};

@@ -6,6 +6,11 @@ asking a question that a browser can answer. For example, after a saved
 refusal, does a scroll request still carry the earlier analytics cookie?
 Compare the original document with a new document in the same profile.
 
+For a public domain you may test, [Investigate online](https://sitebehavior.org/investigate/live/)
+automatically selects a bounded set of visits. It works in a browser
+without local installation. [Online scope and verification](../online-investigation.md)
+explains the differences from the locally planned studies below.
+
 ## Verify the example without visiting Mozilla
 
 With Node 26.15.0 in this checkout, run the standalone check. It requires

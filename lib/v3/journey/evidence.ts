@@ -47,7 +47,7 @@ const gap = oneOf("navigation", "wrong-page", "challenge", "signal", "control", 
   "scroll", "requests", "decoding", "missing-headers", "timing", "proxy", "closed", "deadline", "limit", "state", "redirect");
 export type Gap = ReturnType<typeof gap>;
 
-const observation = object({
+export const observation = object({
   role, page: number(0,6), status: optional(number(100,599)),
   region: optional(text(/^[A-Z]{2}$/)), needsConsent: flag, bannerVisible: flag,
   gpc: flag, dnt: flag, before: optional(snapshot), after: optional(snapshot),
@@ -104,6 +104,33 @@ function validateVisit(p: Profile, o: Observation, site: string) {
   check(o.scroll === null || o.confirmed === null || o.scroll - o.confirmed >= PAUSE_MS || o.gaps.includes("timing"));
   check(o.taggedLinks === null || (o.paymentLinks !== null && o.taggedLinks <= o.paymentLinks));
   check(o.matchedLinks === null || (o.taggedLinks !== null && o.matchedLinks <= o.taggedLinks));
+  validateRequestEvidence(o, site, p.variant);
+  if (!o.gaps.length) {
+    check(o.status === 200 && o.before && o.after && o.scroll !== null && o.bottom);
+    check(o.scroll >= PAUSE_MS - 100 && o.duration - o.scroll >= PAUSE_MS - 100);
+    check(o.choice === null || o.choice >= PAUSE_MS - 100);
+    check(o.save === null || (o.choice !== null && o.save-o.choice >= 1700));
+    if (o.role === "settings" && !changesChoice(p.variant)) check(o.choice === null);
+    if (o.role === "settings" && p.variant === "preference-off") check(o.before.analyticsSelected === true);
+    check(o.matchedLinks === null || o.requests.some(r =>
+      r.kind === "account-flow" && r.status === 200 && r.delivery === "response"));
+    const docs = o.requests.filter(r => r.kind === "document");
+    check(docs.length === 1 && docs[0].status === o.status && signalObserved(p.variant, o));
+    if (o.role === "settings" && savesSettings(p.variant) || o.role === "opt-out") {
+      check(o.confirmed !== null && choiceSaved(p.variant, o.after));
+      if (["analytics-off","withdraw","gpc-analytics-off"].includes(p.variant) && o.before.preferenceSelected !== null)
+        check(o.after.preference===o.before.preferenceSelected);
+    }
+    if (o.role === "settings" && p.variant === "preview") check(o.choice !== null && o.save === null);
+    if (o.role === "reopened" || o.role === "opt-out-reopened" ||
+        (o.role === "page" && (savesSettings(p.variant) || p.variant === "telemetry-off"))) {
+      check(choiceSaved(p.variant, o.before) && choiceSaved(p.variant, o.after));
+    }
+  }
+}
+
+// Validate shared wire evidence independently of the local recipe's schedule.
+export function validateRequestEvidence(o: Observation, site: string, mode: Variant) {
   distinct(o.requests.map(r => r.position));
   check(o.requests.every((r,i) => !i || r.position > o.requests[i-1].position));
   for (const r of o.requests) {
@@ -128,34 +155,12 @@ function validateVisit(p: Profile, o: Observation, site: string) {
     check(!r.firstField || (r.kind === "ga4" && r.events.includes("form_start")));
     check(!r.depths.length || r.events.includes("scroll"));
     check(!r.client || r.kind === "ga4");
-    check((!r.queryMarker && !r.fragmentMarker) || (r.kind === "ga4" && p.variant === "markers"));
+    check((!r.queryMarker && !r.fragmentMarker) || (r.kind === "ga4" && mode === "markers"));
   }
   for (const s of [o.before,o.after]) if(s) {
     check(s.gaPresent || (s.ga===null && s.ttl.ga===null));
     check(s.stripeMid || s.ttl.stripeMid===null);
     check(s.stripeSid || s.ttl.stripeSid===null);
-  }
-  if (!o.gaps.length) {
-    check(o.status === 200 && o.before && o.after && o.scroll !== null && o.bottom);
-    check(o.scroll >= PAUSE_MS - 100 && o.duration - o.scroll >= PAUSE_MS - 100);
-    check(o.choice === null || o.choice >= PAUSE_MS - 100);
-    check(o.save === null || (o.choice !== null && o.save-o.choice >= 1700));
-    if (o.role === "settings" && !changesChoice(p.variant)) check(o.choice === null);
-    if (o.role === "settings" && p.variant === "preference-off") check(o.before.analyticsSelected === true);
-    check(o.matchedLinks === null || o.requests.some(r =>
-      r.kind === "account-flow" && r.status === 200 && r.delivery === "response"));
-    const docs = o.requests.filter(r => r.kind === "document");
-    check(docs.length === 1 && docs[0].status === o.status && signalObserved(p.variant, o));
-    if (o.role === "settings" && savesSettings(p.variant) || o.role === "opt-out") {
-      check(o.confirmed !== null && choiceSaved(p.variant, o.after));
-      if (["analytics-off","withdraw","gpc-analytics-off"].includes(p.variant) && o.before.preferenceSelected !== null)
-        check(o.after.preference===o.before.preferenceSelected);
-    }
-    if (o.role === "settings" && p.variant === "preview") check(o.choice !== null && o.save === null);
-    if (o.role === "reopened" || o.role === "opt-out-reopened" ||
-        (o.role === "page" && (savesSettings(p.variant) || p.variant === "telemetry-off"))) {
-      check(choiceSaved(p.variant, o.before) && choiceSaved(p.variant, o.after));
-    }
   }
 }
 

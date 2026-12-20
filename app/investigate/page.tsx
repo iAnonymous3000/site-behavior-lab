@@ -15,7 +15,7 @@ import { InspectionDesk } from "./desk";
 export const metadata = publicPageMetadata({
   path: "/investigate/",
   title: "Investigate a website visit",
-  description: "Follow requests, inspect script initiators and cookie evidence, and compare saved v3 visits in your browser."
+  description: "Investigate a public website online, compare privacy signals and supported refusals, or inspect saved requests and cookie evidence privately."
 });
 
 // Include one small public example in the build. Opening or clearing a file

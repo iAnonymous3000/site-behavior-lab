@@ -1,0 +1,92 @@
+import { changesChoice, type Step, type Variant } from "../journey/plan";
+import { check } from "../journey/shape";
+import { VISIT_LIMIT } from "./protocol";
+import type { Case, Discovery, Visit } from "./record";
+import type { Purpose } from "./discovery";
+
+export type VisitStep = Step & { document: Purpose; path: string };
+export type Trial = { variant: Variant; round: number; visits: VisitStep[] };
+type Inputs = Pick<Case, "discovery" | "intent" | "origin" | "related">;
+
+export function usable(visit: Visit) {
+  const v = visit.observed;
+  // The submitted bare domain may redirect to its canonical www/locale
+  // address. Its discovery can't be a clean control, but it can supply anchors.
+  const landed = visit.document === "entry" && v.gaps.includes("redirect");
+  return v.status === 200 && !!v.before && !!v.after &&
+    !v.gaps.some(k => ["wrong-page", "challenge", "closed", "deadline", "proxy", "state"].includes(k) ||
+      (k === "navigation" && !landed));
+}
+
+export function chooseControls(discovery: Discovery[]) {
+  const eligible = discovery.filter(({ visit }) => usable(visit));
+  const radio = eligible.find(r => r.visit.control === "radio");
+  const reject = eligible.find(r => r.visit.control === "reject-all");
+  const optOut = eligible.find(r => r.visit.control === "telemetry");
+  return { settings: radio ?? reject, optOut };
+}
+
+/** Reconstruct the schedule from public choices and the discovery record.
+ * A browser failure cannot shrink a denominator or buy a replacement visit. */
+export function schedule({ discovery, intent, origin, related }: Inputs): Trial[] {
+  const entry = discovery[0];
+  if (!entry || !usable(entry.visit)) return [];
+  const pages: VisitStep[] = [{ role: "page", page: 1, document: "entry", path: entry.path }];
+  if (related) pages.push({ role: "page", page: 2, document: "related", path: related });
+  const { settings, optOut } = chooseControls(discovery);
+  const permitted = intent.choices && origin.startsWith("https://");
+  const trials: Trial[] = [];
+  const add = (variant: Variant, round: number, visits: VisitStep[]) => {
+    check(!changesChoice(variant) || permitted);
+    trials.push({ variant, round, visits });
+  };
+  function action(variant: Variant, doc: Discovery, round: number, follow: VisitStep[]) {
+    const telemetry = variant === "telemetry-off";
+    const common = { path: doc.path, document: doc.visit.document, page: 0 };
+    const steps: VisitStep[] = [{ ...common, role: telemetry ? "opt-out" : "settings" }];
+    if (variant === "withdraw") steps.unshift({ ...pages[pages.length - 1], role: "prior" });
+    if (variant !== "preview" && variant !== "both-off") {
+      steps.push({ ...common, role: telemetry ? "opt-out-reopened" : "reopened" });
+      // A banner on the homepage already has a same-profile reopening.
+      steps.push(...follow.filter(p => p.path !== doc.path));
+    }
+    add(variant, round, steps);
+  }
+
+  for (const round of [1, 2]) {
+    const ordered = round === 1 ? pages : [...pages].reverse();
+    const primary: Variant[] = ["default", "gpc", "dnt"];
+    if (permitted && settings) {
+      if (settings.path !== entry.path) primary.push("untouched");
+      primary.push("analytics-off");
+    }
+    for (const variant of round === 1 ? primary : primary.reverse()) {
+      if (variant === "untouched" && settings) {
+        add(variant, round, [{ path: settings.path, document: settings.visit.document, role: "settings", page: 0 }]);
+      } else if (variant === "analytics-off" && settings) {
+        action(variant, settings, round, ordered);
+      } else {
+        add(variant, round, ordered);
+      }
+    }
+  }
+  if (intent.markers) add("markers", 1, pages);
+  if (permitted && settings) {
+    if (settings.visit.control === "radio") {
+      add("preview", 1, [{ path: settings.path, document: settings.visit.document, role: "settings", page: 0 }]);
+      if (settings.visit.preferenceControl) {
+        action("preference-off", settings, 1, pages);
+        action("both-off", settings, 1, []);
+      }
+    }
+    action("withdraw", settings, 1, pages);
+  }
+  if (permitted && optOut) action("telemetry-off", optOut, 1, pages);
+  add("gpc-header", 1, pages);
+  add("dnt-header", 1, pages);
+  if (permitted && settings) action("gpc-analytics-off", settings, 1, pages);
+
+  const total = discovery.length + trials.reduce((n, t) => n + t.visits.length, 0);
+  check(total <= VISIT_LIMIT);
+  return trials;
+}

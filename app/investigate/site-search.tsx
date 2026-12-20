@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { websiteOrigin } from "@/lib/v3/online/protocol";
 import { scanPrefillHref } from "@/lib/scan-prefill";
 import { publishedReportLink } from "@/lib/v3/client-urls";
 import { LIVE_SCAN_API_BASE, STATIC_EXPORT, LIVE_SCAN_ENABLED } from "../client-runtime";
@@ -21,26 +22,29 @@ export function SiteSearch({ base, index, onSearch }: {
     setInvalid(false);
     onSearch(Boolean(value.trim()));
   }
-  function lookup(e:FormEvent) {
-    e.preventDefault();
-    const input = name.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/,"");
-    const safe = input.length <= 253 && input.includes(".") && /\.[a-z][a-z0-9-]+$/.test(input) &&
-      input.split(".").every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part));
-    setInvalid(!safe);
-    setDomain(safe ? input : "");
+  function lookup() {
+    const origin = websiteOrigin(name);
+    setInvalid(!origin);
+    setDomain(origin ? new URL(origin).hostname : "");
+  }
+  function investigate() {
+    const origin = websiteOrigin(name);
+    if (name.trim() && !origin) { setInvalid(true); return; }
+    window.location.assign(base + "/investigate/live/" + (origin ? "#site=" + encodeURIComponent(origin) : ""));
   }
   const item = index.find(r => r.domain === domain || "www." + r.domain === domain);
   const published = item && publishedReportLink(item.id,{staticExport:STATIC_EXPORT,basePath:base,scanApiBase:LIVE_SCAN_API_BASE});
-  const href = domain && scanPrefillHref("https://" + domain);
+  const href = domain && scanPrefillHref(websiteOrigin(name) ?? "https://" + domain);
   const mozilla = domain === "mozilla.org" || domain === "www.mozilla.org";
   return <div className={s.siteSearch}>
-    <form onSubmit={lookup} autoComplete="off">
+    <form onSubmit={(e:FormEvent)=>{e.preventDefault(); if (LIVE_SCAN_ENABLED) investigate(); else lookup();}} autoComplete="off">
       <label htmlFor="investigation-name">Find evidence for a website</label>
       <div className={s.actions}>
         <input id="investigation-name" type="text" inputMode="url" autoCapitalize="off" autoComplete="off"
           spellCheck={false} maxLength={269} placeholder="mozilla.org" value={name}
           onChange={e => change(e.currentTarget.value)} />
-        <button type="submit">Find evidence</button>
+        {LIVE_SCAN_ENABLED && <button type="submit">Investigate online</button>}
+        <button type={LIVE_SCAN_ENABLED ? "button" : "submit"} onClick={LIVE_SCAN_ENABLED ? lookup : undefined}>Find evidence</button>
         {name && <button type="button" onClick={()=>change("")}>Clear search</button>}
       </div>
     </form>
@@ -53,10 +57,10 @@ export function SiteSearch({ base, index, onSearch }: {
           {" "}<a href={base + "/investigate/mozilla/"}>Inspect the Mozilla study</a></p>}
         {item && published ? <p>Public scan of {item.domain} · {item.date} UTC. {item.summary}
           {" "}<a href={published.href}>{published.jsonOnly ? "Open source JSON" : "View this scan"}</a></p>
-          : <p>No matching public scan in this snapshot. You can plan a local test below.</p>}
+          : <p>No matching public scan in this snapshot. {LIVE_SCAN_ENABLED ? "Choose Investigate online to run fresh checks." : "You can plan a local test below."}</p>}
         {href && LIVE_SCAN_ENABLED && <button type="button" onClick={()=>window.location.assign(base + href)}>Review a new scan</button>}
       </div>}
     </div>
-    <div className={s.muted}>This lookup runs in your tab. Reviewing a new scan opens the scan form. Only submitting it starts a visit.</div>
+    <div className={s.muted}>Find evidence searches this tab. {LIVE_SCAN_ENABLED && "Investigate online opens a review step. Only submitting it starts visits."}</div>
   </div>;
 }

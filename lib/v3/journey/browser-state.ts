@@ -5,7 +5,7 @@ import { choiceSaved, type Observation, type Snapshot } from "./evidence";
 import { pathFor, type JourneyPlan, type Variant } from "./plan";
 import { preference, type ProfileAliases } from "./reduce";
 
-export async function browserState(page: Page, plan: JourneyPlan, aliases: ProfileAliases): Promise<Snapshot> {
+export async function browserState(page: Page, plan: Pick<JourneyPlan, "settings" | "optOut">, aliases: ProfileAliases): Promise<Snapshot> {
   const control = plan.settings;
   const state = await page.evaluate(config => {
     // Read only allowlisted commands. Page-side state is self-reported and
