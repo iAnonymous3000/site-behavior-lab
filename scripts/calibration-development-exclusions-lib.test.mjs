@@ -31,6 +31,11 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(moduleDir, "..");
 const BUILD_CLI = path.join(moduleDir, "calibration-candidate-universe-build.mjs");
 const REPEATED_EXAMPLES = "research/v3-fieldwork/examples-2026-12-17.json";
+const JOURNEYS = [
+  "docs/experiments/reference/mozilla.json",
+  "docs/experiments/reference/mozilla-notices.json",
+  "docs/experiments/reference/mozilla-withdrawal.json"
+];
 
 // ---------------------------------------------------------------------------
 // END-TO-END against the real tree. The defect these pin: the builder read a
@@ -79,6 +84,7 @@ function derivedProbes() {
     // A seed refresh replaces the set, so the probe follows it.
     v3Seed: v3SeedDomains(),
     repeatedExamples: catalogDomains(REPEATED_EXAMPLES),
+    journeys: ["mozilla.org"],
     // The hosts the hourly production synthetic scans, read from the real
     // constant rather than by the library's own literal parser.
     // The GPC worker watch page's host joins them, read from the module where
@@ -216,6 +222,18 @@ test("the build prints every surface it read", () => {
   }
 });
 
+test("published journey subjects are excluded and the rehearsal stays on loopback", () => {
+  assertExcluded(PROBES.journeys, PINNED_RECORD);
+  for (const file of JOURNEYS) {
+    const record = JSON.parse(readFileSync(path.join(repoRoot, file), "utf8"));
+    assert.equal(record.site, "www.mozilla.org");
+  }
+  const fixture = JSON.parse(readFileSync(path.join(repoRoot, "test-fixtures/consent-journey.json"), "utf8"));
+  assert.equal(fixture.site, "127.0.0.1");
+  const requests = fixture.profiles.flatMap(p => p.visits.flatMap(v => v.requests));
+  assert.ok(requests.length > 0 && requests.every(r => r.destination === fixture.site));
+});
+
 // ---------------------------------------------------------------------------
 // The real tree: every declared surface exists, and every entry under the
 // scoped roots is either read or classified with a reason.
@@ -315,6 +333,9 @@ const SURFACE_PROBES = {
   "public/reports/index.json": "index-row.example",
   "public/v3/reports": "v3-seed-subject.example",
   [REPEATED_EXAMPLES]: "former-v3-subject.example",
+  [JOURNEYS[0]]: "journey-controls.example",
+  [JOURNEYS[1]]: "journey-notices.example",
+  [JOURNEYS[2]]: "journey-withdrawal.example",
   "test-fixtures/reports": "fixture-report.example",
   "public/featured-sites.json": "featured-deferred.example",
   "public/corpus-seed-sites.json": "seed-entry.example",
@@ -402,6 +423,13 @@ function syntheticTree() {
   w(REPEATED_EXAMPLES, {
     sites: [{ domain: p[REPEATED_EXAMPLES] }, { domain: "failed-v3-subject.example", eligible: false }]
   });
+  for (const file of JOURNEYS) {
+    w(file, {
+      schema: "sbl-journey/1",
+      site: "www." + p[file],
+      profiles: [{ visits: [{ requests: [{ destination: "journey-embedded.example" }] }] }]
+    });
+  }
   w("public/reports/index.json", { reports: [{ domain: p["public/reports/index.json"], requestedUrl: `https://${p["public/reports/index.json"]}/` }] });
   w("test-fixtures/reports/20260625-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json", {
     schemaVersion: 1,
@@ -488,8 +516,8 @@ test("every declared surface contributes its own domain, by the shape that surfa
       assert.ok(domains.includes(subject), `report subject ${subject} was not read`);
     }
     // The 2026-10-03 ruling: only the page under test is development-visited.
-    for (const loaded of ["v3-third-party.example", "v3-policy-host.example"]) {
-      assert.ok(!domains.includes(loaded), `${loaded} was only loaded by a v3 subject, never opened as the page under test`);
+    for (const loaded of ["v3-third-party.example", "v3-policy-host.example", "journey-embedded.example"]) {
+      assert.ok(!domains.includes(loaded), `${loaded} was only loaded inside a visit, never opened as the page under test`);
     }
     assert.deepEqual(
       surfaces.find((surface) => surface.path === "public/reports"),
@@ -520,6 +548,18 @@ test("this study's own pilot artifacts never feed the exclusion set", () => {
 
 test("the derivation fails closed: a missing, unparseable, or reshaped surface refuses", () => {
   const cases = [
+    {
+      name: "journey without its subject",
+      mutate: (rootDir) => writeTreeFile(rootDir, JOURNEYS[0], { schema: "sbl-journey/1", profiles: [{}] }),
+      refusal: /mozilla\.json has no valid journey subject/
+    },
+    {
+      name: "journey without visits",
+      mutate: (rootDir) => writeTreeFile(rootDir, JOURNEYS[2], {
+        schema: "sbl-journey/1", site: "subject.example", profiles: [{ visits: [] }]
+      }),
+      refusal: /mozilla-withdrawal\.json has no "visits" entries/
+    },
     {
       name: "example visit missing its subject",
       mutate: (rootDir) => writeTreeFile(rootDir, REPEATED_EXAMPLES, { sites: [{ url: "https://other.example/" }] }),

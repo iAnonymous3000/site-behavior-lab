@@ -167,6 +167,23 @@ function reportDirectory(relativePath, { indexFile = null } = {}) {
   };
 }
 
+// A published journey has one top-level subject shared across all visits.
+// Destinations in its reduced rows can be embedded services, not study sites.
+function journeyStudy(relativePath) {
+  return {
+    path: relativePath,
+    kind: "json-entries",
+    items(rootDir) {
+      const record = readJson(rootDir, relativePath);
+      if (record?.schema !== "sbl-journey/1" || typeof record.site !== "string" || !HOST_GRAMMAR.test(record.site)) {
+        fail(`${relativePath} has no valid journey subject`);
+      }
+      for (const profile of arrayAt(record, "profiles", relativePath)) arrayAt(profile, "visits", relativePath);
+      return [{ where: relativePath, values: [record.site] }];
+    }
+  };
+}
+
 function jsonEntries(relativePath, key, fields) {
   return {
     path: relativePath,
@@ -197,6 +214,9 @@ export const DEVELOPMENT_EXCLUSION_SURFACES = Object.freeze([
   reportDirectory("public/v3/reports"),
   // These development visits remain excluded after the public examples rotate.
   jsonEntries("research/v3-fieldwork/examples-2026-12-17.json", "sites", ["domain"]),
+  journeyStudy("docs/experiments/reference/mozilla.json"),
+  journeyStudy("docs/experiments/reference/mozilla-notices.json"),
+  journeyStudy("docs/experiments/reference/mozilla-withdrawal.json"),
   // Real scanner reports kept as test fixtures (two are no longer published).
   reportDirectory("test-fixtures/reports"),
   // The featured gallery catalog, including entries deferred by
@@ -308,6 +328,7 @@ export const DEVELOPMENT_EXCLUSION_SCOPE = Object.freeze([
   "public",
   "research",
   "calibration",
+  "docs/experiments/reference",
   "test-fixtures",
   "scripts/fixtures",
   "lib/__fixtures__"
@@ -363,6 +384,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "calibration/pixel-events-pilot-2026-07-28/run-scans.mjs": "the code that scanned frame.json",
   "calibration/pixel-events-pilot-2026-07-28/study.json": "study keyed by frame.json case ids",
   "test-fixtures/admission-attempt-runtime.test.ts": "runtime test; synthetic hosts",
+  "test-fixtures/consent-journey.json": "synthetic consent rehearsal on the loopback receiver only",
   "test-fixtures/durable-scan-job-runtime.test.ts": "runtime test; synthetic hosts",
   "test-fixtures/encrypted-watch-flag-runtime.test.ts": "runtime test; synthetic hosts",
   "test-fixtures/report-read-edge-runtime.test.ts": "runtime test; synthetic hosts",
