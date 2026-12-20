@@ -2,8 +2,9 @@ import { IDENTIFIER_CATEGORIES_V3 } from "../schema";
 import { observation, MAX_REQUESTS, MAX_ROWS, reducedHost, type Observation } from "../journey/evidence";
 import { role, variant } from "../journey/plan";
 import { bool, list, number, object, oneOf, optional, text } from "../journey/shape";
+import { newReview, reviewShape, type Review } from "./review";
 import { purpose, checkedPath } from "./discovery";
-import { claimKind, readNotice } from "./notice";
+import { CLAIM_LIMIT, claimKind, readNotice } from "./notice";
 import { readIntent, readOrigin, VISIT_LIMIT } from "./protocol";
 
 export const control = oneOf("none", "unsupported", "ambiguous", "radio", "reject-all", "telemetry");
@@ -51,13 +52,18 @@ const clause = object({
   kind: claimKind, section, location: oneOf("rendered", "disclosure"),
   sha256: text(/^[a-f0-9]{64}$/)
 });
-const detail = object({
-  routedFrom: optional(checkedPath), disclosures: number(0, 64), clauses: list(clause, 7),
+const detailFields = {
+  routedFrom: optional(checkedPath), disclosures: number(0, 64), clauses: list(clause, CLAIM_LIMIT),
   confirmedMode: optional(object({ analytics: optional(bool), ads: optional(bool), adData: optional(bool), personalization: optional(bool) })),
   choiceSecure: optional(bool), optOutSecure: optional(bool),
   frames: list(frame, 32), initiators: list(initiator, MAX_ROWS), limitedInitiators: bool
-});
-export type Detail = ReturnType<typeof detail>;
+};
+const second = object(detailFields);
+const third = object({ ...detailFields, review: reviewShape });
+export type Detail = ReturnType<typeof second> & { review?: Review };
+function detail(x: unknown): Detail {
+  return x && typeof x === "object" && Object.hasOwn(x, "review") ? third(x) : second(x);
+}
 const fields = {
   document: purpose, observed: observation, control, preferenceControl: bool,
   beforeChoice: optional(source), afterChoice: optional(source), readback: optional(source), successMessage: bool, before: optional(readStorage), after: optional(readStorage),
@@ -73,24 +79,24 @@ export function readVisit(input: unknown): Visit {
 }
 const discovery = object({ path: checkedPath, visit: readVisit });
 export type Discovery = ReturnType<typeof discovery>;
-const profile = object({ variant, round: number(1, 2), visits: list(readVisit, 5, 1) });
+const profile = object({ variant, round: number(1, 3), visits: list(readVisit, 5, 1) });
 export type Profile = ReturnType<typeof profile>;
 export const stopReason = oneOf("complete", "entry-unavailable", "challenge", "time", "traffic", "evidence-limit", "browser", "interrupted");
 export const readRaw = object({
   intent: readIntent, origin: readOrigin, startedAt: text(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
   chromium: text(/^\d{1,4}(\.\d{1,6}){3}$/), elapsed: number(0, 900_000),
-  discovery: list(discovery, 5, 1), related: optional(checkedPath),
+  discovery: list(discovery, 7, 1), related: optional(checkedPath),
   profiles: list(profile, VISIT_LIMIT), stop: stopReason
 });
 export type Case = ReturnType<typeof readRaw>;
 
 export const progress = object({
   phase: oneOf("discovery", "experiment"), document: purpose, role, variant,
-  round: number(1, 2), number: number(1, VISIT_LIMIT)
+  round: number(1, 3), number: number(1, VISIT_LIMIT)
 });
 export type Progress = ReturnType<typeof progress>;
 
-export function blankVisit(document: Visit["document"], step: Pick<Observation, "role" | "page">, detailed = false): Visit {
+export function blankVisit(document: Visit["document"], step: Pick<Observation, "role" | "page">, detailed = false, reviewed = detailed): Visit {
   return {
     document, control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false, before: null,
     after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
@@ -103,7 +109,7 @@ export function blankVisit(document: Visit["document"], step: Pick<Observation, 
     },
     ...(detailed ? { detail: {
       routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null, choiceSecure: null, optOutSecure: null,
-      frames: [], initiators: [], limitedInitiators: false
+      frames: [], initiators: [], limitedInitiators: false, ...(reviewed ? { review: newReview() } : {})
     } } : {})
   };
 }

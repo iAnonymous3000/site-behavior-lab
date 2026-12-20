@@ -572,19 +572,24 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <Link href="/investigate/live/" prefetch={false}>Investigate online</Link> makes a separate series
           of signed-out desktop visits. It checks the landing page for public links and can follow a notice,
           a website-specific notice, settings, an opt-out page and one related content page on the same origin.
-          It neither signs in nor follows every link. It uses a limited vocabulary of page names and controls.
+          A recognized notice can lead to a same-origin HTTPS vendor list or cookie notice. External documents,
+          unrecognized links and incomplete text leave gaps. A name can appear in an exclusion. An ordinary
+          word can also be a product name. Check the matching term and the complete document before drawing a conclusion.
         </p>
         <p>
           Two rounds compare a baseline, Global Privacy Control and Do Not Track. The browser sends each
           simulated signal through a request header and a JavaScript property. Separate diagnostics can send
           just the header. The Lab checks both surfaces and reverses page and condition order in round two.
-          Optional synthetic markers test whether URL information recurs in another request.
+          Optional synthetic markers test whether URL information recurs in another request. A statement or
+          request seen during discovery can direct one extra pair of fresh visits to a relevant signal.
+          The study selects that pair before running the comparisons, if both visits fit.
         </p>
         <p>
           Repetition gives priority to a second fresh trial of a supported Preference change, separate
           telemetry opt-out and Global Privacy Control followed by refusal. Both modes allow up to 52
           scheduled visits and 12 minutes of browser work. Review coverage to see which diagnostics fit,
-          which controls the browser recognized and which visits were incomplete.
+          which controls the browser recognized and which visits were incomplete. Without refusals the
+          ceiling is 25 visits, or 27 with markers. The plan shows the limit before you authorize the test.
         </p>
         <p>
           With permission, a supported HTTPS page can receive a simulated negative choice. The browser can
@@ -600,6 +605,19 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           request. Signals in the same frame alone cannot identify the script that caused them.
         </p>
         <p>
+          For a statement about loading an ad tool, the report checks for a recognized script response
+          in both orders. An event sent to an ad endpoint is separate evidence. Even a matching response
+          cannot establish execution, a destination account or the purpose. A field name such as
+          “diagnosis” can describe page content. The Lab discards its value. The page-address check
+          compares selected fields with the exact public test address.
+        </p>
+        <p>
+          A top-page observer watches the first assignment to <code>_ga</code> through the page cookie
+          setter. It can identify a script running synchronously and check whether the cookie became
+          visible. It can miss other frames, asynchronous callers or other write mechanisms. A
+          <code> Set-Cookie</code> header can change or delete an existing cookie and can be rejected.
+        </p>
+        <p>
           The browser can read text already present inside supported collapsed disclosures without opening
           them. A matched sentence may have exceptions elsewhere. For an eligible language redirect, it
           records the original and final paths and requires a fresh direct visit before testing a choice.
@@ -609,7 +627,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           Reopen the JSON at the investigation desk to check its digest and recalculate the findings.
           For a signed receipt, compare the signing key with an independent copy of the scanner’s public
           key. This checks who signed the evidence under that key. A signature cannot prove complete
-          coverage, detector accuracy or what the site did with a request.
+          coverage, detector accuracy or what the site did with a request. A private case keeps local
+          notes and a checkpoint separately from the signed evidence. Save the checkpoint independently
+          to check the edition you received. You can <Link href="/investigate/verify/" prefetch={false}>try
+          the evidence questions</Link> on dated public cases without starting a study.
         </p>
         <p>
           A zero third-party tracking count can coexist with analytics on a site’s own domain.

@@ -9,6 +9,7 @@ export function GET() {
     "## Published evidence", "",
     `- [Mozilla case study](${siteUrl("/investigate/mozilla/")}) compares saved settings, reopening, page order and signals.`,
     `- [Study index](${siteUrl("/investigate/mozilla/index.json")}) lists plans, observations and findings with digests. Verify evidence paths within each test. Never join identifier aliases across profiles.`,
+    `- [Reviewed questions](${siteUrl("/agents/investigations.json")}) includes dated answers, scope, untrusted quotations and row pointers. The guide explains the read-only MCP tools. Send only public domain names or topic words.`,
     `- [Agent guide](${siteUrl("/agents/")}): Read and cite published reports.`,
     `- [Report index](${siteUrl("/v3/summaries/index.json")}): Scan dates, versions, coverage, Markdown summaries, per-visit findings (findingsUrl), JSON evidence and hashes.`,
     `- [Measurement rules](${siteUrl("/agents/methodology.json")}): Interpret coverage, missing values and comparisons.`,

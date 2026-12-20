@@ -156,10 +156,11 @@ import {
   v3MaxComparisons
 } from "../lib/v3/comparison-limits";
 import { investigateQuota } from "../lib/v3/online/budget";
+import { publicMcp } from "../lib/v3/cases/mcp";
 import { KEY_PATH, scopeDigest, type Claim } from "../lib/v3/online/signature";
 import { issueAtEnd, publicSigningKey, signStudy } from "./investigation-issuer";
 import {
-  ADMISSION_HEADER, ADMISSION_VERSION, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, ONLINE_VERSION, parseInvestigation
+  ADMISSION_HEADER, ADMISSION_VERSION, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, LEGACY_VERSION, parseInvestigation
 } from "../lib/v3/online/protocol";
 import { parseHostedScanPlan } from "../lib/v3/hosted-scan-plan";
 import {
@@ -2864,6 +2865,10 @@ export default {
       }
     }
 
+    // The public evidence catalogue never needs a scanner or a Durable
+    // Object. Also terminate unsupported methods and subpaths at the edge.
+    if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) return publicMcp(request);
+
     // One constant public key per deployment environment. There is no
     // lookup by report, URL, request id, digest or visitor identity.
     if (url.pathname === KEY_PATH) {
@@ -3051,7 +3056,7 @@ export default {
         // Only the bounded intent goes to Node. A challenge belongs at the edge.
         const plan = parseInvestigation(body);
         if (!plan.ok) return gateErrorResponse(new EdgeScanGateError(plan.message, plan.status), request, env);
-        admitted = { scope: plan.intent.version === ONLINE_VERSION ? scopeDigest(plan.intent) : null };
+        admitted = { scope: plan.intent.version !== LEGACY_VERSION ? scopeDigest(plan.intent) : null };
         body = JSON.stringify(plan.intent);
         forwardedHeaders.delete("cf-turnstile-response");
         forwardedHeaders.delete("content-length");

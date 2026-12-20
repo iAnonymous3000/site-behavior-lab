@@ -26,17 +26,46 @@ const { sendsDnt, sendsGpc } = load("v3/journey/plan");
 const { browserProcessEnvironment } = load("browser-process-env");
 const directory = await mkdtemp(join(tmpdir(), "sbl-investigation-"));
 const banner = process.argv[3] === "--banner";
+const continued = process.argv[3] === "--continued";
+const eventsOnly = process.argv[3] === "--events-only";
+const notice = process.argv[3] === "--notice" || continued || eventsOnly;
+assert.ok(!process.argv[3] || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
 const repeat = process.argv[3] === "--repeat";
 const paths = ["/", "/legal/privacy-policy", "/legal/cookie-settings", "/pricing", "/privacy/websites", "/privacy/data-preferences"];
 const log = [];
 let phase;
 const intent = {
   origin: "https://example.org", version: ONLINE_VERSION, requestId: "1".repeat(32),
-  authorized: true, choices: true, markers: true, repeat
+  authorized: true, choices: !notice, markers: !notice, repeat
 };
 const before = "238572.1436613790", after = "124163.1197218190";
 
 function html(path) {
+  if (notice) {
+    const content = path === paths[1] ? `<h1>Privacy policy</h1>
+      <p>Last updated December 19, 2026</p>
+      <p>Some tools help us understand “retargeting.” If “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the website.</p>
+      <a href="/vendors">Third-party services</a><a href="/cookies">Cookie policy</a>
+      <a href="https://example.net/vendors">Vendor list</a>` :
+      path === "/vendors" ? `<h1>Third-party tools and sites</h1><p>Google Analytics</p>
+        <button onclick="fetch('/forbidden')">Reject all</button>` :
+      path === "/cookies" ? "<h1>Cookie policy</h1><p>We retain analytics data for 30 days.</p>" :
+      `<h1>Example services</h1><a href="/legal/privacy-policy">Privacy policy</a>
+        <script src="https://example.net/measure.js"></script>
+        <script>
+          if (${!eventsOnly} && (${continued} || navigator.doNotTrack !== "1")) {
+            const script = document.createElement("script");
+            script.src = "https://www.googletagmanager.com/gtag/js?id=AW-1903376424";
+            document.head.append(script);
+          }
+          const pixel = new Image();
+          pixel.src = "https://example.net/static.gif?diagnosis=fixture-secret&dl=" + encodeURIComponent(location.href);
+          document.body.append(pixel);
+        </script><img src="/static.gif">
+        ${eventsOnly ? '<img src="https://googleads.g.doubleclick.net/pagead/viewthroughconversion/555444333/">' : ""}`;
+    return '<!doctype html><html lang="en"><title>Example</title><body style="height:2500px">' + content +
+      '<p>Public information page for a controlled service. We explain our practices and describe the choices available to visitors.</p></body></html>';
+  }
   if (banner) return `<!doctype html><html lang="fr"><title>Portail</title>
     <body style="min-height:2500px"><h1>Portail de démonstration</h1>
     <section role="dialog"><p>Cookies facultatifs</p><button id="decline">Tout refuser</button>
@@ -127,17 +156,27 @@ try {
     (req, res) => {
       const url = new URL(req.url, "https://" + req.headers.host);
       log.push({
-        phase, path: url.pathname, at: performance.now(), cookie: req.headers.cookie ?? "",
+        phase, host: url.hostname, path: url.pathname, at: performance.now(), cookie: req.headers.cookie ?? "",
         event: url.searchParams.get("en"), gpc: req.headers["sec-gpc"], dnt: req.headers.dnt
       });
+      if (eventsOnly && url.pathname === "/pagead/viewthroughconversion/555444333/") {
+        res.writeHead(204).end();
+        return;
+      }
+      if (notice && url.pathname === "/gtag/js") { res.writeHead(200, { "Content-Type": "text/javascript" }).end("void 0"); return; }
+      if (notice && url.pathname === "/static.gif" && url.hostname === "example.org") {
+        res.writeHead(204, { "Set-Cookie": "_ga=fixture-secret; Domain=example.net; Secure" }).end();
+        return;
+      }
       if (url.pathname === "/g/collect" || url.pathname === "/static.gif" || url.pathname === "/tr/") { res.writeHead(204).end(); return; }
       if (url.pathname === "/measure.js") {
-        res.writeHead(200, { "Content-Type": "text/javascript" }).end("window.sendEvent = url => fetch(url);");
+        res.writeHead(200, { "Content-Type": "text/javascript" }).end(notice ?
+          'document.cookie="_ga=GA1.2.238572.1436613790; Path=/; Secure";' : "window.sendEvent = url => fetch(url);");
         return;
       }
       if (url.pathname === paths[5]) { res.writeHead(302, { location: "/en-US" + paths[5] }).end(); return; }
       if (url.pathname === "/en-US" + paths[5]) url.pathname = paths[5];
-      if (!paths.includes(url.pathname)) { res.writeHead(404).end(); return; }
+      if (!paths.includes(url.pathname) && !(notice && ["/vendors", "/cookies"].includes(url.pathname))) { res.writeHead(404).end(); return; }
       res.writeHead(200, { "Content-Type": "text/html;charset=UTF-8", "Cache-Control": "no-store" }).end(html(url.pathname));
     });
   server.listen(0, "127.0.0.1");
@@ -145,7 +184,7 @@ try {
   proxy = await startPublicScanProxy({
     // These hostnames are protocol labels only. The injected dial always
     // connects to the fixture's 127.0.0.1 TLS socket, including third parties.
-    resolveHost: async hostname => ["example.org", "example.net", "www.facebook.com"].includes(hostname) ? [{ address: "93.184.216.34", family: 4 }] : [],
+    resolveHost: async hostname => ["example.org", "example.net", "www.facebook.com", "www.googletagmanager.com", "googleads.g.doubleclick.net"].includes(hostname) ? [{ address: "93.184.216.34", family: 4 }] : [],
     connectUpstreamForTests: () => connect(server.address().port, "127.0.0.1")
   });
   browser = await chromium.launch({ headless: true, env: browserProcessEnvironment() });
@@ -175,7 +214,52 @@ try {
   const { evidence } = openBundle(raw, intent);
   assert.equal(evidence.stop, "complete");
   assert.ok(!raw.includes("fixture-secret") && !raw.includes(before) && !raw.includes(after) && !raw.includes("sblq"));
-  if (banner) {
+  if (notice) {
+    const report = analyze(result);
+    assert.deepEqual(evidence.discovery.map(d => d.visit.document), ["entry", "notice", "vendors", "cookie-notice"]);
+    assert.equal(report.observed, 14);
+    assert.ok(!raw.includes("1903376424") && !raw.includes("diagnosis") && !raw.includes("measure.js"));
+    assert.deepEqual(evidence.discovery.slice(2).map(d => d.visit.detail.review.linkedFrom), [2, 2]);
+    const statement = report.source.statements.find(s => s.kind === "dnt-ads");
+    if (continued) {
+      assert.match(statement.answer, /default 3\/3, with Do Not Track 3\/3/);
+      assert.match(statement.answer, /same script pattern had a response/);
+      assert.equal(statement.review, true);
+    } else if (eventsOnly) {
+      assert.match(statement.answer, /default 0\/3, with Do Not Track 0\/3/);
+      assert.match(statement.answer, /request paths with Do Not Track 3\/3/);
+      assert.match(statement.answer, /No positive default control/);
+      assert.equal(statement.review, false);
+      assert.ok(!raw.includes("555444333"));
+    } else {
+      assert.match(statement.answer, /default 3\/3, with Do Not Track 0\/3/);
+      assert.match(statement.answer, /consistent with suppression/);
+      assert.equal(statement.review, false);
+    }
+    assert.doesNotMatch(statement.answer, /violat|complian|executed|broke the promise/i);
+    assert.equal(statement.date.day, "2026-12-19");
+    assert.equal(report.source.statements.find(s => s.kind === "retention").task, "Request records");
+    assert.deepEqual(report.source.mentioned, ["Google Analytics"]);
+    assert.ok(report.study.untested.some(c => /External vendor/.test(c.title)));
+    for (const variant of ["default", "dnt"]) {
+      const rows = log.filter(e => e.phase.variant === variant && e.phase.phase === "experiment");
+      assert.equal(rows.filter(e => e.path === "/").length, 3);
+      assert.ok(rows.filter(e => e.path === "/").every(e => (e.dnt === "1") === (variant === "dnt")));
+      assert.equal(rows.filter(e => e.path === "/gtag/js").length, !eventsOnly && (variant === "default" || continued) ? 3 : 0);
+      assert.equal(rows.filter(e => e.path === "/pagead/viewthroughconversion/555444333/").length, eventsOnly ? 3 : 0);
+    }
+    assert.equal(report.source.services[0].name, "Google Ads / DoubleClick");
+    assert.match(report.source.services[0].answer, /Coverage is incomplete/);
+    assert.equal(report.source.unmatched.length, 0);
+    assert.equal(log.filter(e => e.path === "/vendors" && e.host !== "example.org" || e.path === "/forbidden").length, 0);
+    assert.ok(report.notes.some(n => n.key === "page-match-entry"));
+    for (const profile of evidence.profiles) {
+      const { writer, flows } = profile.visits[0].detail.review;
+      assert.deepEqual(writer, { source: "external", site: "example.net", appeared: true });
+      assert.ok(flows.some(f => f.setsAnalytics && f.site === "example.org"));
+      assert.ok(flows.some(f => f.pageMatch && f.site === "example.net" && f.fields.includes("health")));
+    }
+  } else if (banner) {
     assert.equal(evidence.related, null);
     assert.equal(evidence.discovery[0].visit.control, "reject-all");
     const report = analyze(result);

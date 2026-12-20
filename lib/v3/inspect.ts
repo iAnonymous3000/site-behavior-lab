@@ -101,7 +101,7 @@ export async function openInspectionFile(file: Pick<File, "size" | "arrayBuffer"
   return opened;
 }
 
-export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal): Promise<InspectionFile | JourneyFile | {online:Bundle}> {
+export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal): Promise<InspectionFile | JourneyFile | {online:Bundle; original:string}> {
   const bytes = await readClientFileArrayBuffer(file, {
     label: "Report JSON", maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, signal
   });
@@ -113,7 +113,7 @@ export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">
   if (input && typeof input === "object" && "evidence" in input && "sha256" in input) {
     const online = await openDownload(text);
     signal.throwIfAborted();
-    return { online };
+    return { online, original: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
   }
   if (input?.schema === JOURNEY) {
     if (bytes.byteLength > REPORT_LIMIT) throw new Error("Journey file is too large.");

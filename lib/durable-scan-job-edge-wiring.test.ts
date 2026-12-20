@@ -453,7 +453,7 @@ test("public v3 scans charge up front and only watch creation defers the charge"
 
   assert.equal(source.match(/\bawait gateScanRequest\(/g)?.length, 2, "recheck every submission path");
   const charged = requireIndex(fetchHandler, 'await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal)');
-  const admitted = requireIndex(fetchHandler, "admitted = { scope: plan.intent.version === ONLINE_VERSION ? scopeDigest(plan.intent) : null }");
+  const admitted = requireIndex(fetchHandler, "admitted = { scope: plan.intent.version !== LEGACY_VERSION ? scopeDigest(plan.intent) : null }");
   const forward = requireIndex(fetchHandler, "return forwardToContainer(forwarded, env, undefined, admitted)");
   assert.ok(charged < admitted && admitted < forward,
     "v3 must gate the submission before binding the admitted investigation scope and forwarding");

@@ -1,0 +1,276 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LatestClientOperation } from "@/lib/client-fetch-policy";
+import {
+  addStudy, annotate, encodeCase, makeBrief, pinnedEntries, readPrivateFile, CASE_LIMIT, INTERPRETATION, MAX_STUDIES,
+  type Activity, type Actor, type Casebook, type Original
+} from "@/lib/v3/cases/casebook";
+import { compareStudies, measureScope, reviewerBrief } from "@/lib/v3/cases/retest";
+import { FILE_BYTES } from "@/lib/v3/online/protocol";
+import { STOP } from "@/lib/v3/online/observations";
+import { keyFingerprint } from "@/lib/v3/online/signature";
+import { downloadText } from "./findings";
+import c from "./case.module.css";
+import s from "./investigate.module.css";
+
+const labels = {
+  original: "Original evidence added", note: "Reviewer note", passage: "Dated policy excerpt",
+  reply: "Operator reply", correction: "Correction", transfer: "Transfer record",
+  timestamp: "External timestamp reference", key: "Key fingerprint checked", reminder: "Next check", brief: "Counts-only copy created"
+} as const;
+
+function Difference({ first, second }: { first: Original; second: Original }) {
+  const { blocked, paired, notices } = compareStudies(first.bundle, second.bundle);
+  return <section>
+    <h4>Earlier and later visits</h4>
+    <p>{measureScope} Visit IDs belong to each original separately.</p>
+    {blocked && <p className={s.notice}>Comparison withheld. {blocked} Read each study on its own.</p>}
+    <dl>{paired.map(p => <div className={c.pair} key={p.question}>
+      <dt>{p.question}</dt>
+      <dd>Earlier · {p.first}</dd><dd>Later · {p.second}</dd>
+      {!blocked && <dd>{p.result}{p.reason && ". " + p.reason}</dd>}
+    </div>)}</dl>
+    {notices.map(n => <p key={n.path}>Notice <bdi>{n.path}</bdi> · {n.result}</p>)}
+    <p className={s.muted}>A difference can reflect timing, geography or a site experiment. Page-reported region is a hint.
+      No result here establishes the cause of a change.</p>
+  </section>;
+}
+
+function custodyHint(action: Activity) {
+  switch (action) {
+    case "transfer": return "Record the date, responsible roles, what was transferred and how the recipient verified the digest.";
+    case "passage": return "Record the public document, section, retrieval date, effective date and relevant wording including exceptions.";
+    case "timestamp": return "Record the independent service, time and subject digest. Keep the external receipt separately. This does not validate a timestamp.";
+    case "key": return "Enter the public key fingerprint you obtained separately. The log records a match only.";
+    case "correction": return "Identify the earlier entry, the error, the supporting row and the replacement interpretation.";
+    case "reply": return "Summarize the response, date and supporting records. Exclude personal and confidential details.";
+    case "reminder": return "Save a date in the case. Reopen it manually. No scheduled visits or notifications.";
+    default: return "Record your question, relevant visit IDs, an alternative explanation and evidence needed to resolve it.";
+  }
+}
+
+type Draft = { note: string; hash: string };
+const emptyDraft: Draft = { note: "", hash: "" };
+function Annotation({ book, index, change, draft, onDraft }: {
+  book: Casebook; index: number; change: (b: Casebook) => void; draft: Draft; onDraft: (draft: Draft) => void;
+}) {
+  const [actor, setActor] = useState<Actor>("investigator");
+  const [action, setAction] = useState<Activity>("note");
+  const { note, hash } = draft;
+  const [message, setMessage] = useState("");
+  const key = action === "key";
+  const drafting = !!note || !!hash;
+  function record() {
+    try {
+      const value = annotate(book, index, actor, action, key ? "" : note,
+        key || action === "timestamp" ? hash.trim().toLowerCase() : null);
+      change(value);
+      onDraft(emptyDraft); setMessage("Added to the local history. Save the case to keep this entry.");
+    } catch {
+      setMessage(key ? "No key match recorded. Check the independent fingerprint and the study signature." :
+        "Check the entry, date or digest. Use plain text without hidden controls. A case can hold 100 entries.");
+    }
+  }
+  return <details className={c.action}>
+    <summary>Add a note, source or custody record</summary>
+    <label>Recorded by
+      <select value={actor} onChange={e => setActor(e.currentTarget.value as Actor)}>
+        <option value="investigator">Investigator</option><option value="reviewer">Reviewer</option>
+        <option value="custodian">Evidence custodian</option>
+      </select>
+    </label>
+    <label>Entry type
+      <select value={action} disabled={drafting} onChange={e => {
+        setAction(e.currentTarget.value as Activity); setMessage(""); onDraft(emptyDraft);
+      }}>
+        {Object.entries(labels).filter(([k]) => k !== "original" && k !== "brief" &&
+          (k !== "key" || book.studies[index].bundle.receipt)).map(([k, label]) => <option value={k} key={k}>{label}</option>)}
+      </select>
+    </label>
+    <p className={s.muted}>{custodyHint(action)} Avoid personal details, credentials and identifiers.</p>
+    {action === "reminder" ? <label>Review date <input type="date" value={note} autoComplete="off" onChange={e => { onDraft({ ...draft, note: e.currentTarget.value }); setMessage(""); }} /></label> :
+      !key && <label>Private entry<textarea rows={4} autoComplete="off" spellCheck={false} maxLength={1200}
+        value={note} onChange={e => { onDraft({ ...draft, note: e.currentTarget.value }); setMessage(""); }} /></label>}
+    {(key || action === "timestamp") && <label>{key ? "Independent public key SHA-256" : "External receipt SHA-256"}
+      <input value={hash} autoComplete="off" spellCheck={false} maxLength={96} onChange={e => { onDraft({ ...draft, hash: e.currentTarget.value }); setMessage(""); }} /></label>}
+    <button type="button" disabled={(!key && !note.trim()) || ((key || action === "timestamp") && !hash.trim())}
+      onClick={record}>Append entry</button>
+    {drafting && <button type="button" onClick={() => {
+      onDraft(emptyDraft); setMessage("Draft discarded.");
+    }}>Discard draft</button>}
+    <div role="status">{message || (drafting && "Append this entry or discard your draft before changing studies or saving the case.")}</div>
+  </details>;
+}
+
+function Brief({ book, index, change }: { book: Casebook; index: number; change: (b: Casebook) => void }) {
+  const [message, setMessage] = useState("");
+  const preview = reviewerBrief(book.studies[index].bundle);
+  return <details className={c.action}>
+    <summary>Preview a redacted copy</summary>
+    <p>Only the following counts and fixed labels leave this case. Keep the original private.</p>
+    <pre tabIndex={0} role="region" aria-label="Counts-only preview">{preview}</pre>
+    <button type="button" onClick={() => {
+      try {
+        const { updated, body } = makeBrief(book, index);
+        downloadText(body, "review-counts.txt", "text/plain");
+        change(updated); setMessage("Copy created. Its SHA-256 is recorded in the private history.");
+      } catch { setMessage("Could not record the copy. Check the 100-entry limit."); }
+    }}>Save counts only</button>
+    <div role="status">{message}</div>
+  </details>;
+}
+
+function History({ book }: { book: Casebook }) {
+  const [pin, setPin] = useState("");
+  const expected = pin.toLowerCase().trim();
+  const covered = pinnedEntries(book, expected);
+  return <details className={c.action}>
+    <summary>Check history · {book.log.length} entries</summary>
+    <p>The history links file bytes and local entries. Save the checkpoint separately to detect a rewritten history.
+      The scanner signature covers its own receipt. Roles, notes and local clock times are self-reported.</p>
+    <p>Case checkpoint · SHA-256 <code>{book.checkpoint}</code></p>
+    <button type="button" onClick={() => downloadText(book.checkpoint + "\n", "case-checkpoint.txt", "text/plain")}>Save checkpoint</button>
+    <label>Independent case checkpoint
+      <input value={pin} onChange={e => setPin(e.currentTarget.value)} autoComplete="off" spellCheck={false} maxLength={96} />
+    </label>
+    <div role="status">{expected && (covered === book.log.length ? "Checkpoint matches this edition." :
+      covered ? "Earlier checkpoint matches through entry " + covered + ". Later entries are outside that checkpoint." :
+      "Checkpoint mismatch. Check the edition.")}</div>
+    <ol>{book.log.map(e => <li key={e.sha256}>
+      <strong>{labels[e.action]}</strong> · Study {1 + book.studies.findIndex(s => s.sha256 === e.study)} · {e.actor} · {e.at}
+      {e.note && <p className={c.note}>{e.note}</p>}
+      {e.reference && <p>{e.action === "brief" ? "Copy" : e.action === "key" ? "Key" : e.action === "timestamp" ? "External receipt" : "Canonical evidence"} SHA-256 · <code>{e.reference}</code></p>}
+      <p>Entry SHA-256 · <code>{e.sha256}</code></p>
+    </li>)}</ol>
+  </details>;
+}
+
+type Inputs = { initial: Casebook; fresh: boolean; show: (study: Original | null) => void; onDirty: (dirty: boolean) => void };
+export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
+  const [book, setBook] = useState(initial);
+  const [selected, select] = useState(initial.studies.length - 1);
+  const [operation] = useState(() => new LatestClientOperation());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(fresh ? "" : initial.checkpoint);
+  const [requested, setRequested] = useState("");
+  const [checked, setChecked] = useState("");
+  const verify = useRef<HTMLInputElement>(null);
+  const [entry, setEntry] = useState(emptyDraft);
+  const draft = !!entry.note || !!entry.hash;
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  useLayoutEffect(() => onDirty(draft || saved !== book.checkpoint), [draft, saved, book.checkpoint, onDirty]);
+  const input = useRef<HTMLInputElement>(null);
+  const study = book.studies[selected];
+  const { evidence: run, receipt } = study.bundle;
+  const due = book.log.findLast(e => e.action === "reminder")?.note;
+  useEffect(() => () => operation.cancel(), [operation]);
+  function checkSaved(file: File) {
+    void operation.run(async signal => {
+      const raw = await readPrivateFile(file, signal, CASE_LIMIT);
+      signal.throwIfAborted();
+      if (raw !== encodeCase(book)) throw new Error("Wrong edition");
+      return book.checkpoint;
+    }, {
+      onStart: () => { setBusy(true); setError(""); },
+      onSuccess: value => { setSaved(value); setChecked(value); },
+      onError: () => setError("The copy does not match the current case. Check the file or save this edition again."),
+      onSettled: () => setBusy(false)
+    });
+  }
+  function add(file: File) {
+    void operation.run(async signal => {
+      const raw = await readPrivateFile(file, signal, FILE_BYTES);
+      const next = await addStudy(book, raw);
+      signal.throwIfAborted();
+      return next;
+    }, {
+      onStart: () => { setBusy(true); setError(""); },
+      onSuccess: value => { setBook(value); select(value.studies.length - 1); show(null); },
+      onError: () => setError("Choose a later, distinct online evidence file for the same final origin, up to 8 MiB. The existing case was kept."),
+      onSettled: () => setBusy(false)
+    });
+  }
+  return <section className={c.casebook} aria-label="Private case">
+    <h2 tabIndex={-1} ref={title}>Private case · <bdi>{new URL(run.origin).hostname}</bdi></h2>
+    <p>Only in this tab. Save a private file before leaving. It contains originals and all notes in plain text.
+      Keep it somewhere protected. Interpretation · {INTERPRETATION}.</p>
+    <div className={s.actions}>
+      <button type="button" disabled={busy || draft} onClick={() => {
+        try {
+          downloadText(encodeCase(book), "investigation-case.json", "application/json");
+          setRequested(book.checkpoint); setChecked(""); setError("");
+        } catch { setError("The case could not be saved. Save each original separately."); }
+      }}>Save private case</button>
+      {requested === book.checkpoint && <>
+        <input type="file" ref={verify} hidden autoComplete="off" accept="application/json,.json" onChange={e => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (file) checkSaved(file);
+        }} />
+        <button type="button" disabled={busy || draft} onClick={() => verify.current?.click()}>Verify downloaded case</button>
+      </>}
+      {book.studies.length < MAX_STUDIES && <>
+        <input type="file" ref={input} hidden autoComplete="off" accept="application/json,.json" onChange={e => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (file) add(file);
+        }} />
+        <button type="button" disabled={busy || draft} onClick={() => input.current?.click()}>Add a later study</button>
+      </>}
+    </div>
+    <p className={s.muted} role="status">{busy ? "Verifying the new file in this tab…" :
+      draft ? "A draft entry has not been appended." :
+      requested === book.checkpoint ? (checked === requested && !error
+        ? "Saved file matches the current case."
+        : "Download requested. Verify the file here before clearing this tab. Nothing is uploaded.") :
+      saved === book.checkpoint ? "No changes since opening this case." : "Unsaved changes. Save a new copy to preserve them."}
+      {due && " Next check · " + due + "."}</p>
+    {error && <p className={s.notice} role="alert">{error}</p>}
+    <fieldset disabled={busy} className={c.studies}>
+      <legend>Evidence and notes</legend>
+      <label>Study to review
+        <select value={selected} disabled={draft} onChange={e => { select(Number(e.currentTarget.value)); show(null); }}>
+          {book.studies.map((item, i) => <option key={item.sha256} value={i}>{i + 1} · {item.bundle.evidence.startedAt}</option>)}
+        </select>
+      </label>
+      <p>{STOP[run.stop]} · {run.intent.version} · Chromium {run.chromium}</p>
+      <p>Original file SHA-256 · <code>{study.sha256}</code></p>
+      {receipt ? <p>Signature verified under the included key. Check the issuer separately.
+        Scanner revision · <code>{receipt.claim.deployment}</code><br />
+        Public key SHA-256 · <code>{keyFingerprint(receipt.proof.publicKey)}</code></p> :
+        <p className={s.notice}>Unsigned original. The issuer cannot be identified from the digest.</p>}
+      <div className={s.actions}>
+        <button type="button" onClick={() => downloadText(study.raw, "study-" + (selected + 1) + ".json", "application/json")}>Save exact original</button>
+        <button type="button" onClick={() => show(study)}>Read selected report</button>
+      </div>
+      {selected > 0 && <Difference first={book.studies[selected - 1]} second={study} />}
+      <Annotation key={"note-" + selected} book={book} change={setBook} index={selected} draft={entry} onDraft={setEntry} />
+      <Brief key={"brief-" + selected} book={book} change={setBook} index={selected} />
+      <History book={book} />
+    </fieldset>
+    <p className={s.muted}>Up to three chronological studies of the same site and 100 log entries. Retest only with current permission.
+      Reopen a saved case from Investigate a website.</p>
+  </section>;
+}
+
+export function StartCase({ raw, onStart }: { raw: string; onStart: (casebook: Casebook) => void }) {
+  const [operation] = useState(() => new LatestClientOperation());
+  useEffect(() => () => operation.cancel(), [operation]);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return <div className={s.actions}>
+    <button type="button" disabled={pending} onClick={() => {
+      void operation.run(() => addStudy(null, raw), {
+        onStart: () => { setPending(true); setFailed(false); },
+        onSuccess: onStart,
+        onError: () => setFailed(true),
+        onSettled: () => setPending(false)
+      });
+    }}>Start a private case</button>
+    <span className={s.muted}>Add notes, compare a later study or share a counts-only copy.</span>
+    {failed && <span role="alert">Could not recheck the original. Keep the evidence file.</span>}
+  </div>;
+}

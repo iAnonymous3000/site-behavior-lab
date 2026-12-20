@@ -10,7 +10,7 @@ import { InvestigationProblem, requestInvestigation } from "@/lib/v3/online/clie
 import type { Bundle } from "@/lib/v3/online/evidence";
 import { DOCUMENT } from "@/lib/v3/online/observations";
 import {
-  INVESTIGATION_LIMITS, ONLINE_VERSION, RUN_MS, VISIT_LIMIT, siteMessage, websiteOrigin
+  INVESTIGATION_COST, INVESTIGATION_LIMITS, ONLINE_VERSION, RUN_MS, visitCeiling, siteMessage, websiteOrigin
 } from "@/lib/v3/online/protocol";
 import type { Progress } from "@/lib/v3/online/record";
 import { VisitReviewBoundary } from "../inspector";
@@ -19,7 +19,11 @@ import s from "../investigate.module.css";
 import c from "../online.module.css";
 
 function current(p: Progress) {
-  if (p.phase === "discovery") return "Looking for privacy notices and controls";
+  if (p.phase === "discovery") {
+    if (p.document === "vendors" || p.document === "cookie-notice") return "Checking a document linked from a privacy notice";
+    return "Looking for privacy notices and controls";
+  }
+  if (p.round === 3) return "Checking the homepage in a fresh profile · " + CONDITION[p.variant];
   if (p.role === "reopened" || p.role === "opt-out-reopened") return "Reopening in the same profile";
   if (p.role === "prior") return "Measuring before a later refusal";
   if (p.variant === "analytics-off") return "Testing a supported refusal";
@@ -129,7 +133,11 @@ export function LiveInvestigation({ base }: { base: string }) {
       {!running && !bundle && <p>Find out what a signed-out visitor sends, which requests continue after a refusal and what changes on a return visit.</p>}
     </header>
     {!LIVE_SCAN_ENABLED ? <p className={s.notice}>Live checks are unavailable on this copy. Open saved evidence at the investigation desk.</p> :
-      bundle ? <VisitReviewBoundary><OnlineReport bundle={bundle} /></VisitReviewBoundary> :
+      bundle ? <VisitReviewBoundary><OnlineReport bundle={bundle}>
+        <p className={s.notice}>To add notes or compare a retest, save the evidence JSON. Use <strong>Open report</strong> on the{" "}
+          <a href={base + "/investigate/"} target="_blank" rel="noreferrer">investigation desk (new tab)</a>.
+          It can open your files without loading the live page’s bot check.</p>
+      </OnlineReport></VisitReviewBoundary> :
         running ? <Running domain={origin ?? ""} update={update} stop={() => stop.current?.abort()} /> :
           <div className={c.setup}>
             <form autoComplete="off" onSubmit={submit}>
@@ -155,8 +163,14 @@ export function LiveInvestigation({ base }: { base: string }) {
                 <label><input type="checkbox" checked={markers} onChange={e => { setMarkers(e.currentTarget.checked); requirePermission(); }} />
                   <span>Use random URL markers to see whether query or fragment values travel onward.</span>
                 </label>
+                <button type="button" onClick={() => {
+                  setChoices(false); setRepeat(false); setMarkers(false); requirePermission();
+                }}>Observe only, without refusals or markers</button>
               </fieldset>
               <div className={c.access}>
+                <p aria-live="polite"><strong>Study plan</strong> · Up to {visitCeiling(choices && (!origin || eligible), markers)} visits.
+                  {" "}{choices && (!origin || eligible) ? (repeat ? "Repeat supported refusals." : "Test supported refusals.") : "Leave choices untouched."}
+                  {" "}{markers ? "Include random URL markers." : "No URL markers."}</p>
                 <label><input type="checkbox" checked={authorized} disabled={!origin}
                   onChange={e => { setAuthorized(e.currentTarget.checked); setToken(""); setError(""); }} />
                   <span>I have permission to test <strong><bdi>{origin || "this website"}</bdi></strong> and authorize these checks.</span>
@@ -174,9 +188,10 @@ export function LiveInvestigation({ base }: { base: string }) {
             </form>
             <aside aria-label="Scope and privacy" className={c.scope}>
               <h2>Before you start</h2>
-              <p><strong>Keep this tab open.</strong> Allow several minutes. The scanner adapts to the site, with up to {VISIT_LIMIT} planned visits and {RUN_MS / 60000} minutes of browser work.</p>
+              <p><strong>Keep this tab open.</strong> Allow up to {RUN_MS / 60000} minutes of browser work. A study uses {INVESTIGATION_COST} units of shared scan capacity.</p>
               <p><strong>Use a public domain.</strong> The scanner receives the website and visits from its own network. The site and its providers may record the visits.</p>
-              <p><strong>No account or installation.</strong> The browser looks for public privacy notices, settings and one other content page. It won’t type into forms or sign in.</p>
+              <p><strong>No account or installation.</strong> The browser looks for privacy notices, linked vendor and cookie documents, settings and one other public page. It won’t enter personal details or sign in.</p>
+              <p><strong>How checks are chosen.</strong> Each main condition runs twice. A stated promise, ad route or field name can prompt an extra comparison within the visit limit. The report shows which checks ran.</p>
               <p><strong>Save your evidence.</strong> The report streams to this tab. We don’t create a public link or save the report in our report store.
                 Operational logs and rate-limit records may remain.</p>
               <p className={s.muted}>Up to {INVESTIGATION_LIMITS.clientDay} starts per client in 24 hours, at least {INVESTIGATION_LIMITS.clientMinutes} minutes apart. Shared capacity is limited.</p>

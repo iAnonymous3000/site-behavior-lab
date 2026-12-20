@@ -37,7 +37,14 @@ report without a visit. Review the exact page and settings before starting
 a new scan. The site receives a real visit. Avoid sensitive URLs. Anyone
 with a live report link can read it for seven days. [How scans are handled](https://sitebehavior.org/privacy/)
 
-**To investigate a site**, enter a public domain in
+**To investigate a site**, first [find existing evidence](https://sitebehavior.org/investigate/).
+Searching a public domain stays in the tab. Try
+[CDC’s separate list of analytics providers](https://sitebehavior.org/investigate/cases/cdc/),
+[Medicare’s Do Not Track statement](https://sitebehavior.org/investigate/cases/medicare/)
+or [what Mozilla’s receiver could see](https://sitebehavior.org/investigate/cases/mozilla/).
+Check the dates, source rows and limits before drawing conclusions.
+
+For a new measurement, enter a public domain in
 [Investigate online](https://sitebehavior.org/investigate/live/). Review
 the checks and confirm permission. The scanner explores public pages,
 tests privacy signals and can save a supported refusal in a disposable
@@ -50,7 +57,9 @@ without sending the report anywhere. No installation is required.
 **To inspect evidence**, open the [investigation desk](https://sitebehavior.org/investigate/).
 Search the published snapshot or open a saved file. You can disconnect
 after this page loads. Trace findings back to the
-[underlying observations](docs/investigate.md).
+[underlying observations](docs/investigate.md). Save original studies
+and notes in a private case. [Practice checking a finding](https://sitebehavior.org/investigate/verify/)
+or [connect an assistant](docs/public-evidence.md) to the public evidence only.
 
 **What changed after a visitor declined Analytics?** Explore the
 [Mozilla case study](https://sitebehavior.org/investigate/mozilla/) or run

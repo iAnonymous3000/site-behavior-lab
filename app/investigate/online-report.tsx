@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { channelCounts, requestSummary } from "@/lib/v3/online/activity";
 import { analyze, type Analysis } from "@/lib/v3/online/analysis";
 import type { Bundle } from "@/lib/v3/online/evidence";
 import { DOCUMENT, METRICS, ratio, STOP, type Reference, type Sample } from "@/lib/v3/online/observations";
+import { describeFlow, writerLabel } from "@/lib/v3/online/flow-findings";
 import { markdown } from "@/lib/v3/online/markdown";
 import { destinationLabel, sourceLabel } from "@/lib/v3/online/attribution";
+import { NextStep } from "./next-step";
 import { ReceiptCheck } from "./receipt-check";
 import { downloadText } from "./findings";
 import { WindowDetails } from "./journey";
@@ -22,19 +24,23 @@ function Pointers({ items, show }: { items: Reference[]; show: Show }) {
     if (!r.sample.visit) continue;
     const previous = choices.get(r.sample.id);
     choices.set(r.sample.id, previous ? { sample: r.sample, matches: [...new Set([...previous.matches, ...r.matches])],
+      flows: [...new Set([...(previous.flows ?? []), ...(r.flows ?? [])])],
       initiators: [...(previous.initiators ?? []), ...(r.initiators ?? [])] } : r);
   }
   if (!choices.size) return null;
-  return <div className={c.refs}><span>Inspect</span>
-    {[...choices.values()].map(r => <button key={r.sample.id} type="button" onClick={event => show(r, event.currentTarget)}
-      aria-label={"Inspect " + r.sample.id + " · " + r.sample.step.role}>{r.sample.id}</button>)}
+  const buttons = [...choices.values()].map(r => <button key={r.sample.id} type="button"
+    onClick={event => show(r, event.currentTarget)}
+    aria-label={"Inspect " + r.sample.id + " · " + r.sample.step.role}>{r.sample.id}</button>);
+  if (buttons.length <= 4) return <div className={c.refs}><span>Inspect</span>{buttons}</div>;
+  return <div className={c.refs}>
+    <span>Inspect</span>{buttons[0]}
+    <details><summary>{buttons.length - 1} more visits</summary><div className={c.refs}>{buttons.slice(1)}</div></details>
   </div>;
 }
 
 function Coverage({ report, show }: { report: Analysis; show: Show }) {
   const { study } = report;
   return <div className={c.coverage}>
-    <p><strong>{study.repeat ? "Repeat mode" : "Standard mode"}</strong> · {study.line}</p>
     {study.omissions && <p><strong>Untested</strong> · {study.omissions}</p>}
     <details>
       <summary>Review each check and any omissions</summary>
@@ -82,7 +88,7 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
   const columns = (Object.keys(METRICS) as (keyof typeof METRICS)[]).filter(k =>
     ["collection", "cookies", "outsiders"].includes(k) || report.matrix.some(m => m.metrics[k].yes));
   return <section>
-    <h3>What changed across visits?</h3>
+    <h3 id="visit-comparison" tabIndex={-1}>What changed across visits?</h3>
     <p>Each cell counts visits with a match out of conclusive visits. Open a condition to see the underlying requests.
       A persistent cookie can come from an earlier page in that profile.</p>
     {second && <div className={s.choices}>
@@ -118,21 +124,44 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
 function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle; show: Show }) {
   const { source } = report;
   return <section>
-    <h3>What the site said</h3>
+    <h3 id="site-statements" tabIndex={-1}>What the site said</h3>
     {!source.noticeFound && <p className={s.notice}>A separate privacy notice could not be checked. It may be elsewhere or use an unsupported format.</p>}
-    {source.statements.map(d => <article className={c.quote} key={d.sample.id + d.kind}>
-      <blockquote>“{d.quote}”</blockquote>
+    {source.statements.map(d => <article id={"passage-" + d.id} tabIndex={-1} className={c.quote} key={d.id}>
+      <strong>{d.id} · {d.task}</strong>
+      <blockquote>{d.quote}</blockquote>
       <p>{d.review && <strong>Review in context. </strong>}{d.answer}</p>
+      <p className={s.muted}>{d.limit}</p>
+      <p><strong>Follow up</strong> · {d.next}</p>
       <p className={s.muted}><bdi>{bundle.evidence.origin}{d.sample.step.path}</bdi>
-        {d.context && <> · {d.context.section} · {d.context.location === "disclosure" ? "collapsed disclosure" : "rendered text"}</>}</p>
-      {d.context && <details className={c.evidence}><summary>Passage SHA-256</summary><code>{d.context.sha256}</code></details>}
+        {!d.identified && " · page text outside an identified notice"}
+        {d.date && " · marked " + d.date.label + " " + d.date.day}
+        {" · retrieved during the study starting " + bundle.evidence.startedAt}
+        {d.context && <> · Inferred topic · {d.context.section} · {d.context.location === "disclosure" ? "collapsed disclosure" : "rendered text"}</>}</p>
+      {d.context && <details className={c.evidence}><summary>Passage SHA-256 and source</summary><code>{d.context.sha256}</code><p><code>{d.pointer}</code></p></details>}
       <Pointers items={[ref(d.sample), ...d.observations]} show={show} />
+      <NextStep lead={{ domain: new URL(bundle.evidence.origin).hostname, date: bundle.evidence.startedAt.slice(0, 10),
+        observation: "The public page at " + d.sample.step.path + " stated “" + d.quote + "” " + d.answer,
+        question: "Which tools and pages does this statement cover? " + d.next, limit: d.limit }} />
     </article>)}
     {!source.statements.length && <p>No complete statement matched the narrow rules for direct comparison.
       Topic mentions alone cannot establish what a site promises.</p>}
-    {!!source.named.length && <p>Services with a homepage response and a matching name in the notice · {source.named.join(", ")}.</p>}
-    {!!source.unmatched.length && <p>Check the full notice and vendor list for {source.unmatched.join(", ")}.
-      The service catalog matched a homepage response, but the inspected notice had no matching name. A service can appear under another name.</p>}
+    {!!source.services.length && <>
+      <h4>Which services did the documents name?</h4>
+      <p>These names come from successful responses on default homepage visits. A match can be an alias,
+        an example or an exclusion. Check the purpose and exceptions before drawing a conclusion.</p>
+      {source.services.map(item => <div key={item.name} className={c.evidence}>
+        <strong>{item.name}</strong>
+        <p>{item.answer}</p>
+        <details>
+          <summary>Check the match · {item.visits.join(", ")}</summary>
+          <p>{item.evidence.ref.sample.id} · {item.evidence.basis}</p>
+          {item.terms.map(term => <p key={term.id}>{term.id} · Normalized term “{term.alias}”
+            {term.weak && " (ambiguous)"} · Text block {term.block} · Block SHA-256 <code>{term.sha256}</code></p>)}
+          {item.pointers.map(p => <div key={p}><code>{p}</code></div>)}
+          <Pointers items={item.references} show={show} />
+        </details>
+      </div>)}
+    </>}
     <p className={s.muted}>These checks use a limited set of sentence patterns. Read the full notice for definitions, scope and exceptions.</p>
     <details><summary>Inspected documents and coverage</summary>
       {bundle.evidence.discovery.map(({ path, visit }, i) => <div className={c.evidence} key={visit.document}>
@@ -141,6 +170,8 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
         <p>Control · {visit.control} · {visit.incompleteLinks ? "Some links were omitted" : "Top-level links only"}</p>
         {visit.notice ? <>
           {visit.detail && <p>Collapsed disclosures read without clicking · {visit.detail.disclosures}</p>}
+          {visit.detail?.review?.linkedFrom && <p>Linked from D{visit.detail.review.linkedFrom} on the same origin.</p>}
+          {visit.detail?.review?.date && <p>Document marked {visit.detail.review.date.label} {visit.detail.review.date.day}.</p>}
           <p>Topics · {visit.notice.topics.join(", ") || "None recognized"}{visit.notice.truncated && " · Text cut short"}</p>
           {visit.notice.identified && <p>{visit.notice.mentioned === null ? "Name comparison unavailable" :
             "Service names recognized · " + (visit.notice.mentioned.join(", ") || "None")}</p>}
@@ -155,7 +186,7 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
 function Recipients({ report, show }: { report: Analysis; show: Show }) {
   const [limit, setLimit] = useState(8);
   return <section>
-    <h3>Who did the browser contact?</h3>
+    <h3 id="report-recipients" tabIndex={-1}>Who did the browser contact?</h3>
     <p>Grouped by registrable domain, including discovery and partial visits.
       The sender may use its own domain for an outside service. Ownership labels are catalog matches.</p>
     <div className={s.controlGrid} role="region" tabIndex={0} aria-label="Destinations and responses">
@@ -205,6 +236,18 @@ function Detail({ record }: { record: Reference }) {
         <p>{sourceLabel(item)}<br />{destinationLabel(sample, item)}</p>
       </div>)}
     </details>}
+    {v.detail?.review && <details key={sample.id + "-flows-" + (record.flows?.[0]?.position ?? 0)}
+      open={record.flows?.length ? true : undefined}>
+      <summary>Request paths and field categories · {v.detail.review.flows.length} matches</summary>
+      <p>{writerLabel(v)}</p>
+      <p>Selected successful main-frame requests. Caller labels come from the browser. A name match alone cannot identify the value or purpose. HTTP headers can set, overwrite or delete cookies.</p>
+      {(v.detail.review.limited || v.detail.review.incompleteFields) &&
+        <p className={s.notice}>Some {v.detail.review.limited ? "routes" : "request bodies"} could not be assessed.</p>}
+      {v.detail.review.flows.map((item, index) => <div key={item.position} className={c.finding}>
+        {record.flows?.includes(item) && <strong>Referenced by this finding</strong>}
+        <p>{describeFlow(sample, item)}</p><code>{sample.path}/detail/review/flows/{index}</code>
+      </div>)}
+    </details>}
     <details><summary>Domains, decoded formats and link parameters</summary>
       <p>Links with attribution fields · {v.attributionLinks ?? "unknown"} · Third-party links among them · {v.externalAttributionLinks ?? "unknown"}</p>
       {v.incompleteNetwork && <p>Some network activity could not be assessed.</p>}
@@ -219,7 +262,10 @@ function Detail({ record }: { record: Reference }) {
   </>;
 }
 
-export function OnlineReport({ bundle, imported = false }: { bundle: Bundle; imported?: boolean }) {
+export function OnlineReport({ bundle, original, imported = false, children }: {
+  bundle: Bundle; original?: string; imported?: boolean; children?: ReactNode;
+}) {
+  const raw = useMemo(() => original ?? JSON.stringify(bundle), [bundle, original]);
   const report = useMemo(() => analyze(bundle), [bundle]);
   const file = bundle.evidence;
   const [selected, setSelected] = useState<Reference>(() => report.headline.refs.find(r => r.sample.visit) ?? ref(report.all[0]));
@@ -235,28 +281,45 @@ export function OnlineReport({ bundle, imported = false }: { bundle: Bundle; imp
   const list = report.all.filter(s => s.visit);
   const limited = list.filter(s => s.reasons.length || s.visit!.incompleteNetwork);
   const name = "investigation-" + file.startedAt.slice(0, 10);
-  const headline = report.headline;
+  const { headline, flagged } = report;
+  const jump = (target: string) => {
+    const element = document.getElementById(target);
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView({ block: "start" });
+  };
   return <article className={c.report} aria-label="Investigation report">
     <header className={c.result}>
       <div className={s.kicker}>{imported ? "Imported evidence · No new visits" : "Online investigation"} · {file.startedAt.slice(0, 10)} UTC</div>
       <h2><bdi>{new URL(file.intent.origin).hostname}</bdi></h2>
       <p>{STOP[file.stop]} · {report.region}</p>
       <p className={s.muted}>{report.coverage}</p>
-      <Coverage report={report} show={show} />
+      <p><strong>{report.study.repeat ? "Repeat mode" : "Standard mode"}</strong> · {report.study.line}</p>
     </header>
     {file.stop === "interrupted" && <p className={s.notice} role="status">Partial report. The connection ended before the final check.
       Only finished visits with valid receipts are included. The partial digest was calculated in this tab.</p>}
     <section className={c.lead}>
       <h3>{headline.question}</h3>
       <p>{headline.answer}</p><p className={s.muted}>{headline.limit}</p>
+      {flagged?.signalLead && <div className={c.passage}>
+        {headline.key !== "dnt-ads" && <><p>{flagged.signalLead.answer}</p><p className={s.muted}>{flagged.limit}</p></>}
+        <button type="button" onClick={() => jump("passage-" + flagged.id)}>Check the exact statement · {flagged.id}</button>
+      </div>}
       <Pointers items={headline.refs} show={show} />
       {!!report.highlights.length && <ul className={c.highlights}>{report.highlights.map(item =>
         <li key={item.key}>{item.summary} <button type="button" aria-label={"See evidence · " + item.question}
-          onClick={() => document.getElementById("finding-" + item.key)?.focus()}>See evidence</button></li>)}</ul>}
+          onClick={() => jump("finding-" + item.key)}>See evidence</button></li>)}</ul>}
     </section>
+    <Coverage report={report} show={show} />
+    <nav className={c.outline} aria-label="Report sections">
+      <button type="button" onClick={() => jump("site-statements")}>Site statements</button>
+      {report.matrix.length > 0 && <button type="button" onClick={() => jump("visit-comparison")}>Compare visits</button>}
+      <button type="button" onClick={() => jump("report-findings")}>All findings</button>
+      {!!report.recipients.length && <button type="button" onClick={() => jump("report-recipients")}>Destinations</button>}
+      <button type="button" onClick={() => jump("report-next")}>Next steps</button>
+    </nav>
     <div className={c.result}>
       <div className={s.actions}>
-        <button className={c.primary} type="button" onClick={() => downloadText(JSON.stringify(bundle), name + ".json", "application/json")}>Save evidence JSON</button>
+        <button className={c.primary} type="button" onClick={() => downloadText(raw, name + ".json", "application/json")}>Save evidence JSON</button>
         <button type="button" onClick={() => downloadText(markdown(bundle, report), name + ".md", "text/markdown")}>Save report</button>
       </div>
       <p className={s.muted}>Save before leaving. No share link was created. The files contain the site and document paths.</p>
@@ -274,6 +337,7 @@ export function OnlineReport({ bundle, imported = false }: { bundle: Bundle; imp
         {bundle.receipt && <ReceiptCheck key={bundle.sha256} receipt={bundle.receipt} />}
       </details>
     </div>
+    {children}
     {(limited.length > 0 || file.stop !== "complete") && <details className={s.notice}>
       <summary>{file.stop !== "complete" && "Run stopped early. "}{limited.length} visits with incomplete evidence</summary>
       <p>A missing or interrupted observation is never a clean result. The inventory may include partial visits.</p>
@@ -284,21 +348,24 @@ export function OnlineReport({ bundle, imported = false }: { bundle: Bundle; imp
       <p>{report.visitor.answer}</p><p className={s.muted}>{report.visitor.limit}</p>
       <Pointers items={report.visitor.refs} show={show} />
     </section>}
+    <Documents report={report} bundle={bundle} show={show} />
     <Sequence report={report} show={show} />
     {report.matrix.length > 0 && <Conditions report={report} show={show} />}
     <section>
-      <h3>Findings and controls</h3>
+      <h3 id="report-findings" tabIndex={-1}>Findings and controls</h3>
       {report.notes.filter(n => n.key !== headline.key || n.answer !== headline.answer).map(n =>
         <div id={n.summary ? "finding-" + n.key : undefined} key={n.key} className={c.finding} tabIndex={n.summary ? -1 : undefined}>
         <h4>{n.question}</h4><p>{n.answer}</p>
         <p className={s.muted}>{n.limit}</p><Pointers items={n.refs} show={show} />
       </div>)}
     </section>
-    <Documents report={report} bundle={bundle} show={show} />
     {!!report.recipients.length && <Recipients report={report} show={show} />}
     <section>
-      <h3>What to check next</h3>
+      <h3 id="report-next" tabIndex={-1}>What to check next</h3>
       <ul>{report.actions.map(q => <li key={q}>{q}</li>)}</ul>
+      <NextStep lead={{ domain: new URL(file.origin).hostname, date: file.startedAt.slice(0, 10),
+        question: "Can you clarify this question and identify the applicable settings? " + headline.question,
+        observation: headline.answer, limit: headline.limit }} />
       <h3>How to read this result</h3>
       {report.method.map(q => <p key={q}>{q}</p>)}
       <p>Aliases relate identifiers only within a single profile. D marks discovery. P marks a profile followed by the visit number.</p>

@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { cases } from "@/lib/v3/cases/questions";
 import { reportPagePath } from "@/lib/report-locator";
 import { siteBaseUrl } from "@/lib/site-url";
 import { siteProfilePath } from "@/lib/site-profile";
@@ -41,8 +42,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
     { url: `${base}/about/`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/investigate/`, changeFrequency: "weekly", priority: 0.8 },
+    { url: `${base}/investigate/verify/`, changeFrequency: "monthly", priority: 0.7 },
     { url: `${base}/investigate/live/`, changeFrequency: "monthly", priority: 0.8 },
     { url: `${base}/investigate/mozilla/`, changeFrequency: "monthly", priority: 0.8 },
+    ...cases.map(item => ({ url: `${base}/investigate/cases/${item.slug}/`, changeFrequency: "monthly" as const, priority: 0.7 })),
     { url: `${base}/glossary/`, changeFrequency: "monthly", priority: 0.4 },
     { url: `${base}/methodology/`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/agents/`, changeFrequency: "weekly", priority: 0.5 },

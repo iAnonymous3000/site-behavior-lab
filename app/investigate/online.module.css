@@ -73,7 +73,22 @@ div.result { border-top: 0; padding-top: 0; }
 .result h2 { margin-top: .6rem; font-size: clamp(2rem,4.2vw,3rem); }
 .result code, .evidence code { overflow-wrap: anywhere; font: .9rem/1.5 var(--a-mono); }
 .report section { margin: 1.9rem 0; }
-.report h3 { scroll-margin-top: 1.6rem; }
+.report h3, .quote, .finding { scroll-margin-top: 1.6rem; }
+.report .lead { margin-block: 1.25rem; }
+.report .outline { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: .4rem 0 1.15rem; }
+.report .outline button, .report .passage button {
+  color: var(--a-prussian);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  background: transparent;
+  border: 0;
+  padding: .35rem 0;
+  min-height: 2.75rem;
+}
+.outline button:hover, .passage button:hover { text-decoration-thickness: .15em; }
+.report .refs details { margin: 0; }
+.report .refs summary { padding: .65rem .2rem; }
+.report .refs details[open] { flex-basis: 100%; }
 .report h4 { font-size: 1.1rem; font-weight: 650; margin: .3rem 0; }
 .report li { margin-block: .55rem; }
 .report caption { text-align: start; font-weight: 600; margin-block: .6rem; }

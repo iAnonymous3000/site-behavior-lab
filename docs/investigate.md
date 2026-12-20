@@ -21,6 +21,70 @@ the domain in the URL fragment. It starts only on submission. Avoid private
 addresses. The separate **Plan a private, multi-page test** option saves
 the paths locally without visiting them.
 
+The desk separates an automatically generated baseline, a historical
+archive, a dated U.S. agency directory and a reviewed question. See the
+[publication and source rules](public-evidence.md). If the site is absent
+there is no privacy conclusion. Try the [ten public exercises](https://sitebehavior.org/investigate/verify/).
+They include a vendor named on a different page and a test of the wrong
+signal for a policy question.
+
+**Draft a question or records request** prepares text in the tab.
+Check the recipient and date. Read the [federal public records guide](https://www.foia.gov/faq.html)
+before seeking existing federal records. Check local procedures separately
+for state and municipal sites. No draft, notice or file is sent automatically.
+
+## Keep a private case
+
+Save the original online evidence JSON. Open the investigation desk in a
+fresh tab and disconnect after it loads. Choose **Open report** and then
+**Start a private case**. Case work stays off the live page that loads
+Turnstile. Choose **Save private case** and **Verify downloaded case**.
+Select the downloaded file to confirm its bytes match before clearing the
+tab. The browser cannot assume that a requested download succeeded.
+The file is unencrypted. Protect it like any other sensitive record.
+
+- Preserve the original evidence bytes. Keep each issuer key and its
+  independently obtained fingerprint, any timestamp-service receipt, the
+  case checkpoint and your copy of the applicable policy separately.
+  The [receipt checks](online-investigation.md#verify-the-scanner-receipt)
+  cover the original measurement. The Lab does not certify the local log.
+- Append a note, dated policy excerpt, source, operator response, transfer,
+  key check, independent timestamp reference, correction or next review date.
+  Tie the note to the selected study and relevant visit IDs. Time and role
+  are self-reported. A reminder is a saved date, without scheduled activity.
+- **Add a later study** accepts up to three distinct originals in time order
+  at the same final origin. Each new measurement requires permission. Pair
+  only matched profiles with comparable settings, signed builds, browser,
+  pages, choice evidence and reported regions. Review a withheld result
+  independently. A changed document digest alone cannot explain why it changed.
+- A counts-only brief removes names, paths, dates, notes, IDs and the
+  underlying records. Preview it before sharing. A rare pattern could
+  still identify a case. Its digest is recorded in the private history.
+  Keep the unredacted case private.
+- Up to 100 log entries and three 8 MiB originals fit a case. Reopen it
+  with **Open private case**. The viewer rechecks the history, original
+  signatures where present and calculated copies. Compare the checkpoint
+  with one saved independently. **Save checkpoint** downloads a text
+  file containing only this edition's digest. Keep it private and separate
+  from the case. An older checkpoint can confirm the history through a
+  particular entry. Later entries need their own verification.
+  A rewritten local history can be rehashed.
+
+A second person can verify the exact bytes and checkpoint offline with
+the project's pinned Node runtime. Supply the independent checkpoint and
+a trusted public key file for every signing key in the case.
+
+```sh
+node scripts/verify-investigation-case.mjs investigation-case.json "$CHECKPOINT" scanner-key.json
+```
+
+This command requires the current checkpoint and checks the byte and receipt links. Use the viewer to verify
+the observation schema and reproduce what a redacted copy contains.
+A successful check does not authenticate what a reviewer wrote or
+establish admissibility.
+
+## Inspect a single visit
+
 Compare the classified third-party tracking count with same-site analytics.
 A request to a site’s own subdomain can use an analytics protocol. Check
 which event names, phases and fields the decoder recognized. A redirect can

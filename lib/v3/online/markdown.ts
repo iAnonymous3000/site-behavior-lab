@@ -2,6 +2,7 @@ import { channelCounts, requestSummary } from "./activity";
 import type { Analysis } from "./analysis";
 import type { Bundle } from "./evidence";
 import { DOCUMENT, METRICS, ratio, STOP } from "./observations";
+import { describeFlow, writerLabel } from "./flow-findings";
 import { keyFingerprint } from "./signature";
 
 export function markdown(bundle: Bundle, result: Analysis) {
@@ -12,13 +13,14 @@ export function markdown(bundle: Bundle, result: Analysis) {
     ...(result.study.omissions ? ["**Untested** · " + result.study.omissions, ""] : []),
     "## " + result.headline.question, "", result.headline.answer, "", result.headline.limit, ""
   ];
-  function evidenceFor(q: Analysis["headline"]) {
-    const pointers = q.refs.flatMap(({ sample, matches, initiators }) => {
+  function evidenceFor(q: Pick<Analysis["headline"], "refs">) {
+    const pointers = q.refs.flatMap(({ sample, matches, initiators, flows }) => {
       const v = sample.visit;
       if (!v) return [];
       const requests = matches.map(r => sample.id + " `" + sample.path + "/observed/requests/" + v.observed.requests.indexOf(r) + "`");
       const scripts = (initiators ?? []).map(item => sample.id + " `" + sample.path + "/detail/initiators/" + v.detail!.initiators.indexOf(item) + "`");
-      return requests.length || scripts.length ? [...requests, ...scripts] : [sample.id + " `" + sample.path + "`"];
+      const paths = (flows ?? []).map(item => sample.id + " `" + sample.path + "/detail/review/flows/" + v.detail!.review!.flows.indexOf(item) + "`");
+      return requests.length || scripts.length || paths.length ? [...requests, ...scripts, ...paths] : [sample.id + " `" + sample.path + "`"];
     });
     if (!pointers.length) return;
     const visits = [...new Set(q.refs.flatMap(r => r.sample.visit ? [r.sample.id] : []))];
@@ -28,6 +30,11 @@ export function markdown(bundle: Bundle, result: Analysis) {
       ...paths.map(p => "- " + p), "", "</details>", "");
   }
   evidenceFor(result.headline);
+  if (result.flagged?.signalLead) {
+    const d = result.flagged;
+    if (result.headline.key !== "dnt-ads") lines.push("Do Not Track · " + result.flagged.signalLead.answer, "", d.limit, "");
+    lines.push("Check the scope of " + d.id + " in the statement review below. Source · " + d.pointer, "");
+  }
   lines.push("## Findings", "");
   if (result.highlights.length) lines.push(...result.highlights.map(q => "- " + q.summary), "");
   if (result.visitor) {
@@ -75,19 +82,43 @@ export function markdown(bundle: Bundle, result: Analysis) {
       (visit.notice ? "topics · " + (visit.notice.topics.join(", ") || "none recognized") : "unavailable") +
       " · control · " + visit.control +
       (visit.detail?.routedFrom ? " · localized from `" + visit.detail.routedFrom + "`" : ""));
+    const review = visit.detail?.review;
+    if (review?.linkedFrom) lines.push("  - Linked from D" + review.linkedFrom);
+    if (review?.date) lines.push("  - Document marked " + review.date.label + " " + review.date.day);
     if (visit.notice) lines.push("  - Normalized text SHA-256 · `" + visit.notice.sha256 + "`" +
       (visit.notice.truncated ? " · truncated" : "") + (visit.detail ? " · " + visit.detail.disclosures + " collapsed disclosures read" : ""));
   }
   if (result.source.mentioned.length) lines.push("", "Catalog names in inspected notices · " + result.source.mentioned.join(", "));
-  if (result.source.named.length) lines.push("", "Service names matched in a notice · " + result.source.named.join(", "));
-  if (result.source.unmatched.length) lines.push("", "Names to check manually · " + result.source.unmatched.join(", ") +
-    ". Missing a name in the inspected text cannot establish that a disclosure was omitted.");
+  if (result.source.services.length) {
+    lines.push("", "### Names in the documents and default homepage responses", "",
+      "A catalog match can be an alias, an example or an exclusion. A missing match cannot establish that a disclosure was omitted.", "");
+    for (const item of result.source.services) lines.push("- " + item.name + " · " + item.answer,
+      "  - " + item.evidence.ref.sample.id + " · " + item.evidence.basis,
+      ...item.terms.map(t => "  - " + t.id + " · Normalized term “" + t.alias + "”" + (t.weak ? " (ambiguous)" : "") +
+        " · Text block " + t.block + " · Block SHA-256 " + t.sha256),
+      "  - " + item.pointers.map(p => "`" + p + "`").join(", "));
+  }
   for (const d of result.source.statements) {
-    lines.push("", "> " + d.quote, "", d.sample.id + " · `" + f.origin + d.sample.step.path + "`" +
-      (d.context ? " · " + d.context.section + " · " + d.context.location + " · passage SHA-256 `" + d.context.sha256 + "`" : ""),
-      "", (d.review ? "Review in context. " : "") + d.answer);
+    lines.push("", "### " + d.id + " · " + d.task, "", "> " + d.quote, "", d.sample.id + " · `" + f.origin + d.sample.step.path + "`" +
+      (d.context ? " · inferred topic · " + d.context.section + " · " + d.context.location + " · passage SHA-256 `" + d.context.sha256 + "`" : ""),
+      "", "Statement · `" + d.pointer + "`" + (d.identified ? "" : " · outside an identified notice"),
+      "", (d.review ? "Review in context. " : "") + d.answer, "", d.limit, "", "Follow up · " + d.next, "");
+    evidenceFor({ refs: d.observations });
     const ids = d.observations.flatMap(r => r.sample.visit ? [r.sample.id] : []);
     if (ids.length) lines.push("", "Compared visits · " + ids.join(", "));
+  }
+  const reviewed = result.all.filter(s => s.visit?.detail?.review);
+  if (reviewed.length) {
+    lines.push("", "## Request paths and field categories", "",
+      "Selected successful main-frame responses. Fields are classified by name. Only a page match compares a value with the exact public test address. " +
+      "A script response cannot prove execution. A Set-Cookie header can overwrite or delete a cookie and can be rejected.", "");
+    for (const s of reviewed) {
+      const r = s.visit!.detail!.review!;
+      lines.push("- " + s.id + " · " + writerLabel(s.visit!));
+      for (const [i, field] of r.flows.entries()) lines.push("- " + s.id + " · " + describeFlow(s, field) +
+        " · `" + s.path + "/detail/review/flows/" + i + "`");
+      if (r.limited || r.incompleteFields) lines.push("- " + s.id + " · partial route or field coverage");
+    }
   }
   lines.push("", "## Destinations", "",
     "Counts include discovery and incomplete attempts. Response counts are 2xx and can include cache hits. " +

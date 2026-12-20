@@ -58,6 +58,22 @@ export default function PrivacyPage() {
         </ul>
       </section>
 
+      <section className="legal-section" id="public-connector">
+        <h2>Using an AI assistant</h2>
+        <p>
+          The optional <Link href="/agents/#connector" prefetch={false}>public evidence connector</Link> runs
+          on Cloudflare. Your AI provider can see the prompt, tool calls and results. The Worker receives
+          each call, including search words or a domain, and the calling client’s network information.
+          The connector matches published entries in memory. It has no search log, does not store the
+          arguments and never opens a live website or private case. Providers and infrastructure may keep
+          their own records. Do not send sensitive queries, private links, evidence files or credentials.
+        </p>
+        <p>
+          You can use the investigation desk without an AI provider. Opening a public review or source link
+          can reveal which resource you selected to its host.
+        </p>
+      </section>
+
       <section className="legal-section" id="online-investigation">
         <h2>Investigating a website online</h2>
         <p>
@@ -69,7 +85,8 @@ export default function PrivacyPage() {
         </p>
         <p>
           The scanner visits from its own network. It uses fresh, signed-out browser profiles, reads public
-          notices and checks signals and storage. With your authorization it may select and save a supported
+          notices, follows selected same-origin HTTPS links to cookie and vendor documents, and checks
+          signals and storage. With your authorization it may select and save a supported
           refusal, leave other defaults unchanged and revisit pages. An optional test adds random query and
           fragment markers. Sites, scripts and their providers can receive and record activity, including
           the refusal or markers. A canceled request cannot undo earlier visits.
@@ -78,7 +95,9 @@ export default function PrivacyPage() {
           The scanner processes addresses, response data, headers and cookies in memory. It streams a
           reduced result back to this tab without creating a report-store copy or share link.
           Downloads include domain names, selected public paths, the request ID, timestamps, recognized
-          statements, text digests, field categories and profile-specific identifier aliases. The browser can
+          statements, catalog terms, text digests, field categories and profile-specific identifier aliases.
+          The study checks selected analytics cookie writes and whether events contain the exact page address.
+          It records flags and reduced source domains. It discards the compared values. The browser can
           read collapsed disclosures without clicking them. It reduces script call sites to domain labels,
           per-visit numbers and line and column positions. Downloads omit raw script URLs, stack traces,
           headers, cookie values, request bodies and marker values. Keep these files private.
@@ -111,6 +130,12 @@ export default function PrivacyPage() {
           passes the domain to a separate form in a URL fragment, which browser history or extensions may record.
           You decide whether to submit it. A downloaded test plan contains the page paths you entered.
           The public Mozilla study contains a separate set of reduced test observations.
+        </p>
+        <p>
+          Private cases contain the original evidence you import, your local notes, roles, dates, fingerprints
+          and any transfer details you record. Case downloads are unencrypted. Keep them in a secure location.
+          A counts-only brief can still be recognizable. Drafts may name the site and specific observations.
+          Inspect files before sharing. The Lab sends no draft and contacts no recipient on your behalf.
         </p>
         <p>
           Clear all removes the open reports from the view. It cannot erase files, downloads, screenshots,

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { publicPageMetadata } from "@/lib/seo-metadata";
+import { connector } from "@/lib/v3/cases/catalog";
 import { sitePagesBasePath } from "@/lib/site-url";
 import { readAgentReport, readPublishedManifest } from "@/lib/v3/agent-reports";
 import { SiteChrome } from "../_components/site-chrome";
@@ -44,6 +45,39 @@ export default function AgentsPage() {
             <a href={`${base}/llms.txt`}>llms.txt</a>
           </nav>
         </header>
+
+        <section className="legal-section" aria-labelledby="connector">
+          <h2 id="connector">Ask an assistant about public evidence</h2>
+          <p>
+            Add <strong>Site Behavior Lab</strong> as a custom remote MCP server in a compatible client.
+            Choose Streamable HTTP and no authentication. Paste this address into the server URL field.
+          </p>
+          <p><code>{connector}</code></p>
+          <p>Check your client’s instructions for{" "}
+            <a href="https://developers.openai.com/api/docs/guides/custom-mcp-server" rel="noreferrer">OpenAI</a> or{" "}
+            <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp" rel="noreferrer">Claude</a>.
+            Availability depends on your client and organization. You can also read the{" "}
+            <a href={base + "/agents/investigations.json"}>questions and source index (JSON)</a> directly.</p>
+          <h3>Try a question</h3>
+          <blockquote>
+            Does CDC disclose Google Analytics? Use Site Behavior Lab. Quote the document, cite the browser
+            rows and explain what each can establish. Check the dates and tell me what remains unknown.
+          </blockquote>
+          <ol>
+            <li>Use <code>lookup</code> for coverage and <code>search</code> with a public domain and topic.</li>
+            <li>Use <code>fetch</code> with an exact result ID. Check the answer against its dated document and original rows.</li>
+            <li>Use <code>compare</code> with <code>gpc</code>, <code>blocking</code> or <code>history</code>.
+              Respect missing evidence and withheld comparisons. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>
+          </ol>
+          <p>Check your answer against the <a href={base + "/investigate/cases/cdc/#cdc-disclosure"}>CDC review</a>.
+            Each query uses a published snapshot. The connector cannot start visits, open private cases or retrieve arbitrary URLs.</p>
+          <p>
+            <strong>Use public information only.</strong> Your AI provider can see your prompt and results.
+            The Lab’s Cloudflare Worker receives tool arguments and connection metadata from the calling client.
+            Never include a private file, personal detail, secret link or key. To keep a search in this tab, use{" "}
+            <a href={base + "/investigate/"}>Find evidence</a>. You can disconnect once that page loads.
+          </p>
+        </section>
 
         <section className="legal-section" aria-labelledby="study">
           <h2 id="study">What changed after a saved refusal?</h2>

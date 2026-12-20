@@ -240,11 +240,12 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/v3
+          node scripts/build-evidence-index.mjs --propose
+          git add public/v3 lib/v3/cases/publications.json
           git commit -m "Refresh v3 public seed corpus"
           git push origin "HEAD:refs/heads/$PROPOSAL_BRANCH"
           gh pr create \
             --base "$BASE_BRANCH" \
             --head "$PROPOSAL_BRANCH" \
             --title "Refresh v3 public seed corpus" \
-            --body "Automated refresh of redacted v3 seed reports and corpus snapshot under public/v3/."
+            --body "Automated refresh of redacted v3 seed reports, corpus snapshot and public evidence index."

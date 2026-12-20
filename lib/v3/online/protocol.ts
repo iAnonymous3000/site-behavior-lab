@@ -6,11 +6,18 @@ import { bool, check, object, oneOf, text } from "../journey/shape";
 
 export const INVESTIGATION_PATH = "/api/v3/investigate";
 export const LEGACY_VERSION = "sbl-online/1";
-export const ONLINE_VERSION = "sbl-online/2";
+export const SECOND_VERSION = "sbl-online/2";
+export const ONLINE_VERSION = "sbl-online/3";
 // The ingress marker versions edge admission, independently of the study.
 export const ADMISSION_VERSION = "sbl-online/1";
 export const ADMISSION_HEADER = "x-sbl-investigation-admitted";
 export const VISIT_LIMIT = 52;
+// Without choices, at most seven discovery pages, two rounds of three
+// conditions on two pages, two header-only conditions on each page and
+// one follow-up pair. Markers can add one visit per chosen page.
+export function visitCeiling(choices: boolean, markers: boolean) {
+  return choices ? VISIT_LIMIT : 7 + 2 * 3 * 2 + 2 * 2 + 2 + (markers ? 2 : 0);
+}
 export const RUN_MS = 12 * 60_000;
 export const FORWARD_MS = RUN_MS + 60_000;
 export const CLIENT_MS = FORWARD_MS + 30_000;
@@ -48,7 +55,7 @@ const fields = {
   choices: bool, markers: bool
 };
 const legacy = object({ version: oneOf(LEGACY_VERSION), ...fields });
-const current = object({ version: oneOf(ONLINE_VERSION), ...fields, repeat: bool });
+const current = object({ version: oneOf(SECOND_VERSION, ONLINE_VERSION), ...fields, repeat: bool });
 export function readIntent(input: unknown) {
   if (input && typeof input === "object" && "version" in input && input.version === LEGACY_VERSION) return legacy(input);
   const intent = current(input);
@@ -57,7 +64,7 @@ export function readIntent(input: unknown) {
   return intent;
 }
 export type Intent = ReturnType<typeof readIntent>;
-export const repeats = (intent: Intent) => intent.version === ONLINE_VERSION && intent.repeat;
+export const repeats = (intent: Intent) => intent.version !== LEGACY_VERSION && intent.repeat;
 
 export function parseInvestigation(body: string) {
   try {

@@ -1,8 +1,8 @@
 import type { Variant } from "../journey/plan";
 import { condition, DOCUMENT, type Sample } from "./observations";
-import { repeats } from "./protocol";
+import { ONLINE_VERSION, repeats } from "./protocol";
 import type { Case } from "./record";
-import { chooseControls } from "./schedule";
+import { chooseControls, followUp } from "./schedule";
 
 export type CheckStatus = "repeated" | "single" | "incomplete" | "untested" | "unsupported" | "not selected" | "not reached" | "budget";
 export type CoverageCheck = { title: string; status: CheckStatus; reason: string; samples: Sample[] };
@@ -51,6 +51,27 @@ export function coverage(file: Case, all: Sample[]) {
     add("Privacy notice", issues ? "incomplete" : "single",
       notices.length + " identified. " + (issues ? "Check document gaps or truncation." : "Only supported statements can be compared."), notices);
   }
+  if (file.intent.version === ONLINE_VERSION) {
+    for (const kind of ["vendors", "cookie-notice"] as const) {
+      const pages = discovery.filter(s => s.step.document === kind);
+      const links = discovery.filter(s => s.visit?.detail?.review?.links.includes(kind));
+      if (pages.length) {
+        const valid = pages.every(s => s.usable && s.visit?.notice?.identified && !s.visit.notice.truncated);
+        add("Linked " + DOCUMENT[kind].toLowerCase(), valid ? "single" : "incomplete",
+          valid ? "Read separately from the main notice." : "This supplement could not be fully verified.", pages);
+      } else if (links.length) add("Linked " + DOCUMENT[kind].toLowerCase(), "untested",
+        "A candidate link was already visited or outside the remaining scope.", links);
+    }
+    const outside = discovery.filter(s => s.visit?.detail?.review?.links.includes("outside"));
+    if (outside.length) add("External vendor or cookie documents", "untested", "Outside the approved origin.", outside);
+    const extra = followUp(file);
+    if (extra) {
+      const pair = experiments.filter(s => s.round === 3);
+      add("Fresh default and " + condition(file, extra.signal), pair.length === 2 ?
+        pair.some(incomplete) ? "incomplete" : "single" : stopped ? "not reached" : "budget",
+        extra.reason + (pair.length ? " The extra pair starts on the homepage." : " No additional pair was recorded."), pair);
+    }
+  }
   if (!file.related) unavailable("Second content page");
   const mode = (variant: Variant, skip?: string) => {
     const title = condition(file, variant);
@@ -64,7 +85,7 @@ export function coverage(file: Case, all: Sample[]) {
           (profiles === 1 ? " planned profile." : " planned profiles."), rows);
     } else if (skip) add(title, "not selected", skip, []);
     else if (noDesign) unavailable(title);
-    else if (repeats(file.intent)) add(title, "budget", "Repetition took priority within the visit limit.", []);
+    else if (repeats(file.intent) || variant.endsWith("-header")) add(title, "budget", "Earlier checks took priority within the visit limit.", []);
     else unavailable(title);
   };
   mode("default"); mode("gpc"); mode("dnt");

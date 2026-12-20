@@ -20,7 +20,7 @@ function sorted(x) {
 const canonical = value => Buffer.from(JSON.stringify(sorted(value)));
 const keys = (o, ...names) => assert.deepEqual(Object.keys(o).sort(), names.sort());
 
-function verifyStudy(file, trusted) {
+export function verifyStudy(file, trusted) {
   keys(file, "receipt", "sha256", "evidence");
   const { evidence, receipt, sha256 } = file;
   keys(receipt, "claim", "proof");
@@ -34,12 +34,12 @@ function verifyStudy(file, trusted) {
   assert.equal(proof.publicKey, trusted.publicKey);
   assert.match(proof.signature, /^[a-f0-9]{128}$/);
   assert.equal(sha(canonical(evidence)), sha256);
-  assert.equal(evidence.intent.version, "sbl-online/2");
+  assert.ok(["sbl-online/2", "sbl-online/3"].includes(evidence.intent.version));
   assert.notEqual(evidence.stop, "interrupted");
   assert.equal(evidence.intent.authorized, true);
   assert.match(claim.deployment, /^[a-f0-9]{40}$/);
   assert.deepEqual(claim, {
-    version: "sbl-investigation-receipt/1", study: "sbl-online/2", deployment: claim.deployment,
+    version: "sbl-investigation-receipt/1", study: evidence.intent.version, deployment: claim.deployment,
     startedAt: new Date(evidence.startedAt).toISOString(), scopeSha256: sha(canonical(evidence.intent)), evidenceSha256: sha256
   });
   const key = createPublicKey({ format: "jwk", key: {
@@ -49,7 +49,7 @@ function verifyStudy(file, trusted) {
   return { signature: "verified against supplied key", keySha256: trusted.sha256, ...claim,
     limit: "Authenticates the bytes under this key. Check study coverage, findings and issuer independently." };
 }
-try {
+if (import.meta.main) try {
   if (process.argv.length !== 4) {
     console.error("Usage · node scripts/verify-investigation-receipt.mjs study.json trusted-key.json");
     process.exitCode = 2;

@@ -33,6 +33,7 @@
 .muted, .panel h3 span { color: var(--a-slate); font: 400 .925rem/1.45 var(--a-sans); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .imports { padding-top: 4px; }
+.imports h2 { margin: 0 0 12px; }
 .imports .actions { margin-bottom: 8px; }
 .actions, .choices, .tabs, .legend, .pager {
   display: flex;
@@ -58,7 +59,7 @@
 .desk button, .panel button, .desk summary, .panel summary { cursor: pointer; }
 .desk button:hover:enabled, .panel button:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
 .desk button:disabled, .panel button:disabled { cursor: default; opacity: .55; }
-.imports .actions button:first-of-type, .choices button[aria-pressed=true] {
+.choices button[aria-pressed=true] {
   background: var(--a-prussian);
   border-color: var(--a-prussian);
   color: var(--a-on-prussian);
@@ -288,7 +289,7 @@
 .siteSearch { padding: 16px 0 6px; }
 .siteSearch form label { font-weight: 600; }
 .siteSearch .actions { margin: 5px 0; }
-.siteSearch input { flex: 1 1 12rem; width: 10rem; min-width: 0; }
+.siteSearch input { flex: 1 1 12rem; width: 10rem; min-width: 0; scroll-margin-top: 84px; }
 .siteSearch .actions button[type=submit] { background: var(--a-prussian); color: var(--a-paper); }
 .siteSearch h2 { font: 600 1.5rem/1.2 var(--a-serif); margin: 12px 0; }
 .siteSearch p { font-size: 1rem; margin: 8px 0; }

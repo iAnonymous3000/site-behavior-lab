@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import worker, { ScannerContainer } from "../cloudflare/container-worker";
-import { ADMISSION_HEADER, INVESTIGATION_PATH, ONLINE_VERSION, readIntent } from "../lib/v3/online/protocol";
+import { ADMISSION_HEADER, INVESTIGATION_PATH, LEGACY_VERSION, ONLINE_VERSION, readIntent } from "../lib/v3/online/protocol";
 import { type Claim } from "../lib/v3/online/signature";
 import { blankVisit } from "../lib/v3/online/record";
 import { seal } from "../lib/v3/online/evidence";
@@ -71,13 +71,13 @@ export class ScanAdmissionPathHarness extends DurableObject {
     const route = new URL(request.url).pathname;
     if (route === INVESTIGATION_PATH && request.method === "POST") {
       const intent = readIntent(await request.clone().json());
-      if (intent.version === ONLINE_VERSION) {
+      if (intent.version !== LEGACY_VERSION) {
         // Simulate a container returning an internally consistent study
         // with the wrong scope. Only the edge has the original admission.
         const returned = intent.origin === "https://mismatch.example.org" ? { ...intent, markers: !intent.markers } : intent;
         return investigationStream(returned, request.signal, async (input, _, announce, record) => {
           const step = { phase: "discovery", document: "entry", variant: "default", role: "page", round: 1, number: 1 } as const;
-          const visit = blankVisit("entry", { page: 1, role: "page" }, true);
+          const visit = blankVisit("entry", { page: 1, role: "page" }, true, intent.version === ONLINE_VERSION);
           visit.observed.gaps.push("navigation");
           const file = seal({ intent: input, startedAt: new Date().toISOString(), chromium: "150.0.0.0",
             elapsed: 90, origin: input.origin, discovery: [{ path: "/", visit }], profiles: [], related: null, stop: "entry-unavailable" });

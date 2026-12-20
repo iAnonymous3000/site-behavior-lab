@@ -4,7 +4,7 @@ import { parseStrictJson } from "../../strict-json";
 import { scannerSubmission } from "../client-scan";
 import { check, object } from "../journey/shape";
 import { verifyReceipt, type Bundle } from "./evidence";
-import { CLIENT_MS, INVESTIGATION_PATH, ONLINE_VERSION, STREAM_BYTES, readIntent, requestId, type Intent } from "./protocol";
+import { CLIENT_MS, INVESTIGATION_PATH, LEGACY_VERSION, STREAM_BYTES, readIntent, requestId, type Intent } from "./protocol";
 import { ReceiptReader } from "./receipt";
 import { progress, type Progress } from "./record";
 import { checkClaim, readClaim, readProof, type Claim } from "./signature";
@@ -147,7 +147,7 @@ export async function requestInvestigation(resolveApiUrl: (path: string) => stri
     const file = await verifyReceipt(reader.finish(bytes));
     // A hosted v2 run must never silently downgrade to a standalone
     // checksum. An interrupted prefix remains explicitly unsigned.
-    if (requireSignature && intent.version === ONLINE_VERSION && file.evidence.stop !== "interrupted") check(file.receipt);
+    if (requireSignature && intent.version !== LEGACY_VERSION && file.evidence.stop !== "interrupted") check(file.receipt);
     signal.throwIfAborted();
     return file;
   } catch (error) {

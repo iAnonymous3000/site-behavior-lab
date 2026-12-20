@@ -10,7 +10,7 @@ import { chooseControls, schedule, type VisitStep } from "./schedule";
 
 export const DOCUMENT: Record<Purpose, string> = {
   entry: "Home", notice: "Privacy notice", "web-notice": "Website notice", settings: "Cookie settings",
-  "opt-out": "Other privacy controls", related: "Second page"
+  "opt-out": "Other privacy controls", vendors: "Vendor list", "cookie-notice": "Cookie notice", related: "Second page"
 };
 
 export const STOP: Record<Case["stop"], string> = {
@@ -33,7 +33,7 @@ export type Sample = {
   id: string; path: string; profile: number; firstInProfile: boolean; mode: Variant; round: number; step: VisitStep;
   visit: Visit | null; usable: boolean; reasons: string[]
 };
-export type Reference = { sample: Sample; matches: Row[]; initiators?: Initiator[] };
+export type Reference = { sample: Sample; matches: Row[]; initiators?: Initiator[]; flows?: import("./review").Flow[] };
 export type Metric = { yes: number; tested: number; planned: number; refs: Reference[] };
 
 export function samples(file: Case) {

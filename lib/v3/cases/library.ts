@@ -1,0 +1,42 @@
+import directory from "./federal.json";
+import index from "./publications.json";
+import { reviewedCase, sourceAt, type PublicCase } from "./questions";
+import type { Example } from "./examples";
+
+export type Earlier = {
+  id: string; measured: string; scanner: string; sha256: string; revision: string;
+  current: string; comparable: boolean; reason: string;
+};
+type Edition = typeof index.items[number];
+type Question = Omit<Edition["questions"][number], "examples"> & { examples: Example[] };
+export type Published = Omit<Edition, "revision" | "earlier" | "questions"> & {
+  revision: string | null; earlier: Earlier | null; questions: Question[];
+};
+export type CaseRows = Record<string, Record<string, string>>;
+export type Lookup = ReturnType<typeof lookup>;
+
+export const publications: Published[] = index.items;
+export const manifestDigest = index.manifest;
+export const reviewEvents: Record<string, string[]> = index.reviewEvents;
+export const history = index.history;
+export const federalCount = Object.keys(directory.roots).length;
+export const sourceUrl = (entry: Pick<Published, "id" | "revision">) =>
+  entry.revision ? sourceAt(entry.revision, "public/v3/reports/" + entry.id + ".json")
+    : "https://sitebehavior.org/v3/reports/" + entry.id + ".json";
+export const reviewPath = (item: PublicCase) => "/investigate/cases/" + item.slug + "/";
+
+export const matchesDomain = (domain: string, canonical: string) =>
+  domain === canonical || (!canonical.startsWith("www.") && domain === "www." + canonical);
+
+export function lookup(domain: string) {
+  const report = publications.find(row => matchesDomain(domain, row.domain));
+  const root = domain.replace(/^www\./, "");
+  const agency = Object.hasOwn(directory.roots, root) ?
+    directory.agencies[directory.roots[root as keyof typeof directory.roots]] : undefined;
+  const federal = agency ? {
+    root, agency, scanned: directory.scanned, retrieved: directory.retrieved,
+    source: directory.source, sha256: directory.sha256
+  } : undefined;
+  const archive = history.find(site => matchesDomain(domain, site.domain));
+  return { domain, report, review: reviewedCase(domain), federal, archive };
+}

@@ -9,12 +9,22 @@ API, and a release tag never declares one.
 
 ### Added
 
+- The [investigation desk](docs/investigate.md) traces service names to
+  linked notices, offers dated reviews of CDC, Medicare and Mozilla, and
+  prepares questions for operators, records offices or independent review.
+  Private cases preserve original studies, notes, checkpoints and retests.
+- Hosted `sbl-online/3` studies check selected script routes, cookie write
+  attempts, field categories and a discovery-selected privacy signal under
+  the same limits. Earlier studies retain their original bytes and scope.
+- A read-only [public evidence connector](docs/public-evidence.md) and an
+  [offline evaluation kit](research/investigation-evaluation.md) share
+  source pointers with the website.
 - [Online investigations](docs/online-investigation.md) compare tested pages,
   distinguish saved preferences from advertising commands and check which
   cookies still travel on ordinary requests. Optional repeated trials share
   the original visit limit. Each report identifies missing checks, links
   findings to observations and explains the limits of visitor advice.
-  Hosted v2 results include verifiable receipts. Earlier files still open
+  Hosted v2 and v3 results include verifiable receipts. Earlier files still open
   offline and retain their original evidence and digest.
 - Investigate now answers questions about same-site analytics and
   third-party requests separately. The public domain lookup works offline.

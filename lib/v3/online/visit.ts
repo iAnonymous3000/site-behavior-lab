@@ -10,6 +10,8 @@ import { startTrace } from "../journey/trace";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { decline, fieldMap, inspectControls, type Controls } from "./controls";
 import { carriedRefusal, readbackMatches } from "./consent";
+import { observeAnalyticsWriter, firstWriter } from "./cookie-writer";
+import { captureFlows } from "./flows";
 import { captureInitiators } from "./initiators";
 import { mark, network, readFingerprint, readPage, snapshot, storage } from "./capture";
 import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
@@ -22,7 +24,7 @@ export const close = (resource: { close(): Promise<void> }) =>
 
 type Input = {
   origin: string; step: VisitStep; controls: Controls | null; variant: Variant; discovery: boolean;
-  aliases: ProfileAliases; signal: AbortSignal; detailed?: boolean; occupied?: string[]
+  aliases: ProfileAliases; signal: AbortSignal; detailed?: boolean; reviewed?: boolean; occupied?: string[]
 };
 type Result = { visit: Visit; links: Link[]; controls: Controls | null; origin: string; path: string };
 
@@ -56,6 +58,7 @@ async function measure(page: Page, input: Input, result: Result) {
     markers, g => mark(visit, g), {
     refusal: carriedRefusal,
     initiators: visit.detail && captureInitiators(visit.detail),
+    flows: visit.detail?.review && captureFlows(visit.detail.review, discovery || markers ? undefined : url.href),
     beacon(position, name, fields, complete) {
       let kind: ReturnType<typeof format> = "unclassified";
       try { kind = format(name); } catch { mark(visit, "decoding"); }
@@ -172,6 +175,7 @@ async function measure(page: Page, input: Input, result: Result) {
       if (!readbackMatches(variant, after.state, after.source) || !visit.readback || visit.readback !== after.source) mark(visit, "persistence");
     }
     if (page.url() !== current) mark(visit, "wrong-page");
+    if (visit.detail?.review) visit.detail.review.writer = await firstWriter(page).catch(() => null);
     visit.fingerprint = await readFingerprint(page, visit.detail).catch(() => null);
   } catch {
     mark(visit, signal.aborted ? "deadline" : stage);
@@ -191,7 +195,7 @@ export async function runVisit(context: BrowserContext, options: Input): Promise
   const { step, variant } = options;
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(48_000)]);
   const empty = (): Result => ({
-    visit: blankVisit(step.document, { role: step.role, page: step.page }, options.detailed),
+    visit: blankVisit(step.document, { role: step.role, page: step.page }, options.detailed, options.reviewed),
     origin: options.origin, path: step.path, controls: null, links: []
   });
   let page: Page | undefined;
@@ -199,6 +203,7 @@ export async function runVisit(context: BrowserContext, options: Input): Promise
     signal.throwIfAborted();
     page = await waitForScanOperationV3(context.newPage(), signal, close);
     page.setDefaultTimeout(3500);
+    if (options.reviewed) await waitForScanOperationV3(page.addInitScript(observeAnalyticsWriter), signal);
     const result = empty();
     await waitForScanOperationV3(measure(page, { ...options, signal }, result), signal);
     // Never hand a live observation to a consumer. A late event or a

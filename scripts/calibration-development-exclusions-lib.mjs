@@ -365,6 +365,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "research/shields-first-party-2026-10/PREREGISTRATION.md":
     "prose, not collected; every roster site is the subject of committed reports, which are read",
   // Do not classify the directory. A future plan, ledger or report needs its own review.
+  "research/investigation-evaluation.md": "blinded evaluation protocol without recorded visits, labels or an acquisition list",
   "research/v3-fieldwork/PILOT.md": "proposed protocol without a target list, recorded visits or labels",
   "research/v3-fieldwork/README.md": "prose over public reports and the dated fieldwork JSON, both read",
   "research/v3-fieldwork/acquire.ts": "single-visit CLI driver without a target list or recorded visits",

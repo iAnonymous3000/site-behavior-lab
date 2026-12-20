@@ -7,8 +7,11 @@ import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
 import { label, openInspectionFile, openInvestigation, type InspectionFile, type JourneyFile } from "@/lib/v3/inspect";
 import type { Bundle } from "@/lib/v3/online/evidence";
+import { CASE_LIMIT, openCase, readPrivateFile, type Casebook, type Original } from "@/lib/v3/cases/casebook";
+import { CasePanel, StartCase } from "./private-case";
 import { OnlineReport } from "./online-report";
-import { SiteSearch, type PublicAnswer } from "./site-search";
+import type { CaseRows } from "@/lib/v3/cases/library";
+import { PublicLookup, SiteSearch } from "./site-search";
 import { JourneyReview, PlanBuilder } from "./journey";
 import { VisitInspector, VisitReviewBoundary, VisitSwitch, SavedComparison } from "./inspector";
 import s from "./investigate.module.css";
@@ -53,13 +56,18 @@ function FileDetails({ file, kind }: { file: InspectionFile | JourneyFile; kind:
   </div>;
 }
 
-export function InspectionDesk({ example, base = "", index = [] }: { example: InspectionFile | null; base?: string; index?: PublicAnswer[] }) {
+export function InspectionDesk({ example, base = "", rows }: { example: InspectionFile | null; base?: string; rows: CaseRows }) {
   const [operation] = useState(() => new LatestClientOperation());
   const [first, setFirst] = useState(example);
-  const [online, setOnline] = useState<Bundle | null>(null);
+  const [online, setOnline] = useState<{ bundle: Bundle; raw: string } | null>(null);
+  const [book, setBook] = useState<{ value: Casebook; fresh: boolean } | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [selected, setSelected] = useState<Original | null>(null);
+  const reading = useRef<HTMLDivElement>(null);
   const [study, setStudy] = useState<JourneyFile | null>(null);
   const [second, setSecond] = useState<InspectionFile | null>(null);
   const [searching, setSearching] = useState(false);
+  const [lookupOrigin, setLookupOrigin] = useState("");
   const [revision, setRevision] = useState(0);
   const [visit, setVisit] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -68,8 +76,12 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
   const reset = useCallback((file: InspectionFile | null = null) => {
     operation.cancel();
     setSearching(false);
+    setLookupOrigin("");
     setStudy(null);
     setOnline(null);
+    setBook(null);
+    setDirty(false);
+    setSelected(null);
     setFirst(file);
     setSecond(null);
     setVisit(0);
@@ -88,13 +100,36 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
     };
   }, [operation, reset]);
 
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  function clearAll() {
+    if (!dirty || window.confirm("Discard the unsaved case changes and clear this tab?")) reset();
+  }
+  function restore(file: File) {
+    reset();
+    void operation.run(async signal => openCase(await readPrivateFile(file, signal, CASE_LIMIT), signal), {
+      onStart: () => { setBusy(true); setError(""); },
+      onSuccess: value => setBook({ value, fresh: false }),
+      onError: () => setError("Could not verify the case. Check the original studies, history and case format. No content was displayed."),
+      onSettled: () => setBusy(false)
+    });
+  }
+
   function open(file: File, compare = false) {
     if (!compare) reset();
     else setSecond(null);
     void operation.run(signal => compare ? openInspectionFile(file, signal) : openInvestigation(file, signal), {
       onStart: () => { setBusy(true); setError(""); },
       onSuccess: opened => {
-        if ("online" in opened) setOnline(opened.online);
+        if ("online" in opened) setOnline({ bundle: opened.online, raw: opened.original });
         else if ("journey" in opened) setStudy(opened);
         else if (compare) setSecond(opened);
         else setFirst(opened);
@@ -106,30 +141,37 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
     });
   }
 
+  const saved = study || online || book || second || (first && first !== example);
   return <div className={s.desk}>
     <div className={s.start}>
       <header className={s.intro}>
         <div className={s.kicker}>Site Behavior Lab · Investigations</div>
-        <h1>Investigate a website</h1>
-        <p>{LIVE_SCAN_ENABLED
-          ? "Enter a domain to check what the browser sends, compare privacy signals and test supported refusals. You can also look up a published scan or open a saved report."
+        <h1>{book ? "Review a private case" : saved ? "Inspect a saved visit" : "Investigate a website"}</h1>
+        <p>{saved ? "Files stay in this tab. Save your work before clearing it or leaving the page." : LIVE_SCAN_ENABLED
+          ? "See what a site sent, what its privacy notice says and what changed after a refusal. Search existing evidence or review a new test."
           : "Look up a published scan or inspect a saved report in this tab."}</p>
-        {!study && !online && (!first || first === example) && !busy && !second &&
-          <SiteSearch key={revision} base={base} index={index} onSearch={setSearching} />}
-        {!study && !online && (!first || first === example) && !busy && !second && !searching && <div className={s.links}>
+        {!study && !online && !book && (!first || first === example) && !busy && !second &&
+          <SiteSearch key={revision} base={base} onLookup={setLookupOrigin} onSearch={setSearching} />}
+        {!study && !online && !book && (!first || first === example) && !busy && !second && !searching && <div className={s.links}>
           <a href={base + "/investigate/mozilla/"}>Read the Mozilla investigation</a>
+          <a href={base + "/investigate/verify/"}>Check a finding yourself</a>
           <a href={base + "/"}>Scan a public page</a>
         </div>}
       </header>
       <section aria-label="Open reports" className={s.imports}>
+        {!saved && <h2 className={s.kicker}>Review a file privately</h2>}
         <div className={s.actions}>
-          <FileButton title="Open report" busy={busy} onOpen={file => open(file)} />
-          {first && !searching && <FileButton title="Compare another file" busy={busy} onOpen={file => open(file, true)} />}
-          {example && first !== example && <button disabled={busy} type="button" onClick={() => reset(example)}>Use example</button>}
-          {(study || online || first || busy || error) && <button type="button" onClick={() => reset()}>Clear all</button>}
+          {(!book && !online) && <>
+            <FileButton title="Open report" busy={busy} onOpen={file => open(file)} />
+            <FileButton title="Open private case" busy={busy} onOpen={restore} />
+          </>}
+          {first && (first !== example || second) && !searching && <FileButton title="Compare another file" busy={busy} onOpen={file => open(file, true)} />}
+          {example && !book && !online && first !== example && <button disabled={busy} type="button" onClick={() => reset(example)}>Use example</button>}
+          {(saved || busy || error) && <button type="button" onClick={clearAll}>Clear all</button>}
         </div>
+        {!online && !book && <>
         <div className={s.muted}>v3 reports and recordings up to {maxMiB} MiB. Journeys and online evidence up to 8 MiB. Files stay in this tab.
-          You can disconnect after the page loads.</div>
+          Private cases up to {CASE_LIMIT / 1024 ** 2} MiB. You can disconnect after the page loads.</div>
         <details className={s.guide}>
           <summary>How to get a file</summary>
           <p>Save the evidence JSON after an online investigation or download a v3 report. Opening a file here makes no visit or upload.
@@ -141,13 +183,31 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
             Keep the recording private. Check the printed digest after opening it.</p>
         </details>
         <PlanBuilder key={revision} />
+        </>}
         <div role="status">{busy ? "Reading locally…" : ""}</div>
         {error && <p role="alert">{error}</p>}
         <noscript>Enable JavaScript to inspect a report in this browser.</noscript>
       </section>
     </div>
+    {lookupOrigin && <PublicLookup key={lookupOrigin} origin={lookupOrigin} base={base} rows={rows} />}
+    {book && <VisitReviewBoundary key={revision}>
+      <CasePanel initial={book.value} fresh={book.fresh} onDirty={setDirty} show={value => {
+        setSelected(value);
+        if (value) requestAnimationFrame(() => reading.current?.focus());
+      }} />
+      {selected && <div ref={reading} tabIndex={-1}>
+        <OnlineReport key={selected.sha256} bundle={selected.bundle} original={selected.raw} imported />
+      </div>}
+    </VisitReviewBoundary>}
     {online && <VisitReviewBoundary key={revision}>
-      <OnlineReport bundle={online} imported />
+      <OnlineReport bundle={online.bundle} original={online.raw} imported>
+        <StartCase key={online.bundle.sha256} raw={online.raw} onStart={value => {
+          setSelected(value.studies[0]);
+          setBook({ value, fresh: true });
+          setOnline(null);
+          setDirty(true);
+        }} />
+      </OnlineReport>
     </VisitReviewBoundary>}
     {study && <VisitReviewBoundary key={revision}>
       <FileDetails file={study} kind="Local journey" />
@@ -155,6 +215,10 @@ export function InspectionDesk({ example, base = "", index = [] }: { example: In
     </VisitReviewBoundary>}
     {first && !searching && <VisitReviewBoundary key={revision}>
       <FileDetails file={first} kind={first === example ? "Published example" : first.activity ? "Local recording" : "Local report"} />
+      {first === example && !second && <div className={s.actions}>
+        <FileButton title="Compare example with a file" busy={busy} onOpen={file => open(file, true)} />
+        <button type="button" onClick={() => reset()}>Close example</button>
+      </div>}
       {second && <>
         <FileDetails file={second} kind="Comparison file" />
         <button type="button" onClick={() => setSecond(null)}>Remove comparison</button>

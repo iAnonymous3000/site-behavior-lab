@@ -221,6 +221,22 @@ test("the production Worker refuses a scan with too many comparison arms before 
         body: JSON.stringify({ url: "https://example.org/", comparisons, turnstileToken: token })
       });
 
+    // Public evidence must never reach storage, Siteverify or the scanner.
+    const lookup = (path: string, name: string, args: Record<string, string>) =>
+      mf!.dispatchFetch("https://scanner.invalid" + path, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })
+      });
+    const publicItem = await lookup("/mcp", "fetch", { id: "cdc-disclosure" });
+    assert.equal(publicItem.status, 200);
+    assert.match(await publicItem.text(), /www.google-analytics.com/);
+    const unlisted = await lookup("/mcp/", "fetch", { id: "absent-from-public-index" });
+    assert.match(await unlisted.text(), /No matching public item/);
+    assert.equal((await lookup("/mcp/private", "lookup", { domain: "cdc.gov" })).status, 404);
+    assert.equal((await mf.dispatchFetch("https://scanner.invalid/mcp")).status, 405);
+    assert.deepEqual(await state(), { forwarded: [], clientMinuteCharges: [] });
+    assert.deepEqual(siteverifyCalls, []);
+
     // The harness configures no operator key, so the route allows two arms.
     const refused = await scan(["gpc", "shields-standard", "consent-reject"], "token-refused");
     assert.equal(refused.status, 400);

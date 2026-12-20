@@ -55,7 +55,7 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-New hosted `sbl-online/2` studies include a signed receipt when the scanner
+Hosted `sbl-online/3` and earlier `sbl-online/2` studies include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
@@ -97,6 +97,7 @@ correct, or what a recipient did with the data.
 | Step | What the browser checks |
 |---|---|
 | Discovery | Start at the domain root. Allow a canonical www or HTTPS landing. Select ordinary same-origin public links for a privacy notice, a website-specific notice, settings, a possible opt-out and one other content page. A ranking rule chooses among candidates. |
+| Linked notices | An identified notice can supply one vendor list and one cookie document on the same HTTPS origin, subject to the discovery limit. The browser reads those documents without clicking their controls. External lists and skipped documents remain open questions. |
 | Baseline | Start signed out with empty storage. Read the page after six seconds, scroll in four steps, check the bottom and allow another observation window. The second page shares the profile. |
 | Signals | Repeat with simulated [Global Privacy Control](https://www.w3.org/TR/gpc/) and [Do Not Track](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/DNT). Check both the outgoing document header and JavaScript property. Reverse trial and page order on the second round. A separate diagnostic pair sends just the headers if space allows. DNT is a historical diagnostic. |
 | Refusal | If authorized and a supported choice is available over HTTPS, try the negative control in two fresh profiles. Test an untouched form separately. On a supported radio form, separate selection from Save by at least 1.7 seconds. |
@@ -112,6 +113,14 @@ diagnostics before testing. An untouched pair, withdrawal, unsaved
 selection, both fields off or the header-only pair can be omitted. A
 failure consumes its slot. Repetition uses the same limits and requires
 permission for HTTPS choice tests.
+
+In `sbl-online/3`, discovery can reserve one more fresh pair of homepage
+visits. A recognized Do Not Track clause takes priority, then a Global
+Privacy Control clause, then selected advertising routes and sensitive
+field names. The extra pair repeats the default and selected condition
+if both fit. It is chosen before experiment outcomes are known. The report
+identifies the choice and which checks did not fit. A study can observe
+a signal without establishing that a server honored it.
 
 During discovery, a language or country prefix can change on a short
 public path on the same HTTPS origin. The scanner checks the redirect
@@ -173,6 +182,51 @@ review a site's source repository or guarantee identical findings.
   a different name, localization or uninspected content. Check definitions,
   exceptions, scope and regional defaults in the original source. There is
   no automatic legal verdict.
+
+## Check a possible discrepancy
+
+Start with the statement's speaker, precise wording, linked definitions,
+covered pages, effective date, applicable jurisdiction and exceptions.
+An identified notice, page text outside a notice and a linked vendor list
+are separate sources. A labeled date is recorded only when unambiguous.
+The report has the study start time, normalized text hash, location and
+selected exact statements. It cannot reconstruct a complete policy or
+certify that it was in force. Record the surrounding wording separately
+in a [private case](investigate.md#keep-a-private-case).
+
+Compare the proposed promise with the right observation.
+
+- **Name check.** A product-specific script route or a responding service
+  domain is compared with names and catalog aliases in checked documents.
+  For each match the study can keep one catalog term, a block number
+  (starting at one) and the SHA-256 of that normalized text block. The
+  reader can separate an ambiguous word such as “clarity” from the more
+  specific phrase “Microsoft Clarity”. Ambiguous matches alone count
+  toward neither the named nor the unmatched list. This rule covers
+  selected terms. Ordinary language can still resemble a product name.
+  A topic hit, brand mention or missing match cannot prove that a service
+  is in use, absent or undisclosed. Inspect the source, including exclusions.
+- **Browser check.** For a Do Not Track script clause, compare fresh
+  profiles, document order and positive default controls. A repeated
+  pattern needs the same script class and site across complete pairs.
+  Separate a tag loader from a conversion or remarketing request. IDs
+  are discarded, so two matching routes can serve different accounts.
+- **Cookie check.** The top document can record the first observed `_ga`
+  setter call, whether a nonempty cookie became visible and a reduced
+  current-script domain when available. A server header can also delete
+  a cookie or be rejected. Pages affect attribution. Deferred code, other
+  frames and other storage APIs can escape this check.
+- **Field check.** For selected successful requests the Lab reports
+  nonempty field categories and whether a supported page field exactly
+  matched the test address. A field name cannot establish that the value
+  identified a person. No value or full script URL is retained.
+- **Request records.** Server retention, onward uses, sale, access and
+  deletion can require separate evidence. Use a narrowly scoped draft,
+  review the recipient and decide whether to send it yourself.
+
+Report uncertainty if an exact condition was missing. A test browser
+cannot document a specific person's visit or harm. Study evidence and
+issuer verification answer separate questions.
 
 ## Data handling and limits
 
@@ -247,4 +301,14 @@ node --test .unit-test-dist/lib/v3-online.test.js
 node scripts/rehearse-online-investigation.mjs
 node scripts/rehearse-online-investigation.mjs standard-repeat.json --repeat
 node scripts/rehearse-online-investigation.mjs banner.json --banner
+node scripts/rehearse-online-investigation.mjs matched.json --notice
+node scripts/rehearse-online-investigation.mjs continued.json --continued
+node scripts/rehearse-online-investigation.mjs events.json --events-only
 ```
+
+The final three controls expect a script suppressed with Do Not Track,
+the same route class responding under both conditions, and a conversion
+request with no matching script control. A local HTTPS server records
+what reached it. All names in this fixture route to the loopback receiver.
+These are regression checks. See the [independent review protocol](../research/investigation-evaluation.md)
+before evaluating accuracy.

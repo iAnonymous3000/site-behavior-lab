@@ -190,10 +190,7 @@ export function analyzePolicyTextV3(input: {
 
   for (const entity of [...new Set(input.observedEntities)].sort((a, b) => a.localeCompare(b))) {
     const aliases = entityPolicyAliasesV3(entity);
-    const found = aliases.some((alias) => {
-      const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(lowered);
-    });
+    const found = aliases.some(alias => policyAlias(lowered, alias) >= 0);
     if (found) mentionedEntities.push(entity);
     else unmentionedEntities.push(entity);
   }
@@ -212,4 +209,10 @@ export function analyzePolicyTextV3(input: {
     // sample names, but the comparison needs the complete set.
     unmentionedEntities: truncated ? [] : unmentionedEntities
   };
+}
+
+/** A full catalog term with the same word boundaries in every viewer. */
+export function policyAlias(lowered: string, alias: string) {
+  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i").exec(lowered)?.index ?? -1;
 }

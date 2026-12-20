@@ -12,11 +12,12 @@ import { buildArmContextOptionsV3 } from "../scanner/run-arm";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { mark } from "./capture";
 import type { Controls } from "./controls";
-import { chooseDocument, type Link, type Purpose } from "./discovery";
+import { linkedKinds, chooseDocument, type Link, type Purpose } from "./discovery";
 import { makeCapture, type Capture } from "./receipt";
 import { seal } from "./evidence";
-import { FILE_BYTES, ONLINE_VERSION, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, LEGACY_VERSION, ONLINE_VERSION, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
 import { blankVisit, type Case, type Profile, type Progress, type Visit } from "./record";
+import { repeats } from "./protocol";
 import { schedule, usable, type Trial } from "./schedule";
 import { close, runVisit } from "./visit";
 
@@ -32,7 +33,8 @@ type Driver = {
  * observer to a controlled receiver without opening any public sockets. */
 export async function conduct(input: Intent, driver: Driver, signal: AbortSignal, progress: Update, recordVisit?: Result) {
   const intent = readIntent(input);
-  const detailed = intent.version === ONLINE_VERSION;
+  const detailed = intent.version !== LEGACY_VERSION;
+  const reviewed = intent.version === ONLINE_VERSION;
   const start = performance.now();
   const record: Case = {
     intent, origin: intent.origin, startedAt: new Date().toISOString(), chromium: driver.chromium,
@@ -49,7 +51,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     const next = new TextEncoder().encode(JSON.stringify(visit)).length;
     if (bytes + next > FILE_BYTES - 65536) {
       record.stop = "evidence-limit";
-      const omitted = blankVisit(visit.document, { role: visit.observed.role, page: visit.observed.page }, detailed);
+      const omitted = blankVisit(visit.document, { role: visit.observed.role, page: visit.observed.page }, detailed, reviewed);
       mark(omitted, "limit");
       return omitted;
     }
@@ -63,7 +65,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     return visit;
   }
 
-  async function perform(trial: Trial, discovery = false) {
+  async function perform(trial: Trial, discovery = false, linkedFrom: number | null = null) {
     const { variant, round } = trial;
     const profile: Profile = { variant, round, visits: [] };
     const aliases = new ProfileAliases();
@@ -90,10 +92,11 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
         progress(update);
         const result = await runVisit(context, {
           origin: record.origin, step, variant, discovery, aliases, signal, controls: controls.get(step.path) ?? null,
-          detailed, occupied: record.discovery.map(d => d.path)
+          detailed, reviewed, occupied: record.discovery.map(d => d.path)
         });
         const visit = admit(result.visit);
         if (discovery) {
+          if (visit.detail?.review) visit.detail.review.linkedFrom = linkedFrom;
           record.origin = result.origin;
           record.discovery.push({ path: result.path, visit });
           if (usable(visit)) {
@@ -116,9 +119,9 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     }
   }
 
-  const discover = (document: Purpose, path: string) => perform({
+  const discover = (document: Purpose, path: string, parent?: number) => perform({
     variant: "default", round: 1, visits: [{ document, path, role: "page", page: 1 }]
-  }, true);
+  }, true, parent);
   try {
     await discover("entry", "/");
     if (!usable(record.discovery[0].visit) && record.stop === "complete") record.stop = "entry-unavailable";
@@ -126,11 +129,33 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     for (const role of ["notice", "web-notice", "settings", "opt-out"] as const) {
       if (record.stop !== "complete") break;
       const candidates = [...links.values()].flat();
-      const target = chooseDocument(record.origin, candidates, role, visited);
+      // A plain "cookie policy" link from an identified notice names a
+      // document, not a control. Preserve its parent and keep it read-only.
+      const linkedCookie = reviewed && role === "settings" && record.origin.startsWith("https://") &&
+        record.discovery.some(({ visit }) => visit.notice?.identified && usable(visit) &&
+          visit.detail?.review?.links.includes("cookie-notice"));
+      const target = chooseDocument(record.origin, candidates, role, visited, linkedCookie ? 5 : 1);
       if (!target) continue;
       visited.add(target.path);
       await discover(role, target.path);
       visited.add(record.discovery.at(-1)!.path);
+    }
+    // Only a verified same-origin notice can introduce a supplement.
+    // New documents are read-only and never supply a choice to click.
+    if (reviewed && record.origin.startsWith("https://")) {
+      for (const role of linkedKinds) {
+        if (record.stop !== "complete" || (repeats(intent) && record.discovery.length === 6)) break;
+        const sources = record.discovery.map((item, i) => ({ visit: item.visit, parent: i + 1 }))
+          .filter(({ visit }) => visit.notice?.identified && usable(visit) && visit.detail?.review?.links.includes(role));
+        for (const { visit, parent } of sources) {
+          const next = chooseDocument(record.origin, links.get(visit.document) ?? [], role, visited);
+          if (!next) continue;
+          await discover(role, next.path, parent);
+          visited.add(next.path);
+          visited.add(record.discovery.at(-1)!.path);
+          break;
+        }
+      }
     }
     const related = chooseDocument(record.origin, links.get("entry") ?? [], "related", visited);
     record.related = related?.path ?? null;

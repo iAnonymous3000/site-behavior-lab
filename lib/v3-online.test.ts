@@ -16,13 +16,17 @@ import { channelCounts } from "./v3/online/activity";
 import { requestInvestigation, readStream } from "./v3/online/client";
 import { carriedRefusal, preferenceState, readPreference } from "./v3/online/consent";
 import { allowedLanding, chooseDocument, localeLanding, publicPath, type Purpose } from "./v3/online/discovery";
-import { openBundle, openDownload, readCase, seal } from "./v3/online/evidence";
+import { digest as studyDigest, openBundle, openDownload, readCase, seal } from "./v3/online/evidence";
+import { captureFlows, classifyFields, routeOf } from "./v3/online/flows";
+import { newReview, type Flow } from "./v3/online/review";
 import { captureInitiators } from "./v3/online/initiators";
 import { keyFingerprint, makeClaim } from "./v3/online/signature";
 import { markdown } from "./v3/online/markdown";
-import { inspectNotice } from "./v3/online/notice";
+import { inspectNotice, statedDate } from "./v3/online/notice";
+import { addStudy, annotate, bytesHash, encodeCase, makeBrief, openCase, pinnedEntries, readPrivateFile } from "./v3/cases/casebook";
+import { compareStudies } from "./v3/cases/retest";
 import { studyAssets } from "./v3/mozilla-study";
-import { LEGACY_VERSION, ONLINE_VERSION, parseInvestigation, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
+import { LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
 import { makeCapture, extendChain } from "./v3/online/receipt";
 import { blankVisit, type Case, type Progress } from "./v3/online/record";
 import { schedule, type VisitStep } from "./v3/online/schedule";
@@ -816,8 +820,7 @@ test("confirmation, later tag changes and quiet recommendations are specific to 
   assert.match(analyze(seal(file)).visitor!.answer, /incomplete/);
 });
 
-function issued(file: Case) {
-  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+function issued(file: Case, pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" })) {
   const { x, y } = pair.publicKey.export({ format: "jwk" });
   const point = Buffer.concat([Buffer.of(4), Buffer.from(x!, "base64url"), Buffer.from(y!, "base64url")]);
   const publicKey = point.toString("hex");
@@ -912,4 +915,365 @@ test("a hosted stream cannot drop its proof, change it or silently fall back to 
   assert.equal(standalone.evidence.stop, "time");
   raw = signed + signed;
   await assert.rejects(run());
+});
+
+const adsPromise = "If “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the website.";
+
+function policyFile(text = adsPromise) {
+  const f = asCurrent(base());
+  f.intent = { ...intent, version: ONLINE_VERSION, choices: false, markers: false, repeat: false };
+  const reviewVisit = (s: VisitStep, mode: Variant = "default") => {
+    const v = clean(s, mode);
+    v.detail = blankVisit(s.document, { role: s.role, page: s.page }, true).detail!;
+    return v;
+  };
+  const visit = reviewVisit(step("notice"));
+  visit.notice = inspectNotice(text, false, true, { domain: "example.org", blocks: [], detail: visit.detail! });
+  f.discovery.push({ visit, path: "/privacy" });
+  f.profiles = schedule(f).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => reviewVisit(s, t.variant)) }));
+  return f;
+}
+
+test("a complete claim keeps its own subject, conditions, section and stated date distinct from retrieval", () => {
+  const f = policyFile("Last updated December 19, 2026\n\nOur settings affect “retargeting.” " + adsPromise);
+  const report = analyze(seal(f));
+  const [s] = report.source.statements;
+  assert.equal(s.kind, "dnt-ads");
+  assert.equal(s.quote, adsPromise);
+  assert.equal(s.id, "D2.1");
+  assert.equal(s.pointer, "/evidence/discovery/1/visit/notice/statements/0");
+  assert.deepEqual(s.date, { label: "updated", day: "2026-12-19" });
+  assert.deepEqual(statedDate("Effective date: 2024-02-29"), { label: "effective", day: "2024-02-29" });
+  for (const value of ["2026-12-19", "Updated February 30, 2026", "Effective 2025-03-12\nUpdated 2024-01-01"]) {
+    assert.equal(statedDate(value), null);
+  }
+  for (const value of [adsPromise.replace("Example.org", "Somebody.org"), adsPromise + " Except in certain states.",
+    "Applies only to residents of California. " + adsPromise, adsPromise + " " + adsPromise,
+    "An example: " + adsPromise, adsPromise.replace("third-party", "first-party")]) {
+    assert.equal(analyze(seal(policyFile(value))).source.statements.length, 0, value);
+  }
+  f.discovery[1].visit.notice!.statements[0].quote = adsPromise.replace("Example.org", "Another.org");
+  assert.throws(() => seal(f));
+});
+
+function addFlow(visit: ReturnType<typeof clean>, source: Partial<Flow> = {}) {
+  const flow: Flow = {
+    site: "googletagmanager.com", position: ++visit.observed.requestsSeen, script: true, route: "google-ads-tag", status: 200,
+    method: "GET", started: 200, pageMatch: false, setsAnalytics: false, fields: [], ...source
+  };
+  visit.detail!.review!.flows.push(flow);
+  return flow;
+}
+
+test("require an order-matched positive control and the same tool, separate delivery from loading, preserve omissions", () => {
+  const f = policyFile();
+  const result = () => analyze(seal(f)).source.statements[0];
+  const visits = (mode: Variant) => f.profiles.filter(p => p.variant === mode).map(p => p.visits[0]);
+  assert.deepEqual(f.profiles.filter(p => p.round === 3).map(p => p.variant), ["default", "dnt"]);
+  visits("gpc").forEach(v => addFlow(v));
+  visits("dnt-header").forEach(v => addFlow(v));
+  visits("dnt").forEach(v => addFlow(v, { site: "doubleclick.net", script: false, route: "ads-remarketing" }));
+  assert.match(result().answer, /No positive default control/);
+  assert.match(result().answer, /with Do Not Track 0\/3.*paths with Do Not Track 3\/3/);
+  assert.equal(result().review, false);
+  const controls = visits("default").map(v => addFlow(v));
+  controls[1].site = "bing.com";
+  controls[1].route = "bing-uet";
+  assert.match(result().answer, /Variation across visits/);
+  assert.equal(result().review, false);
+  controls[1].site = "googletagmanager.com";
+  controls[1].route = "google-ads-tag";
+  assert.match(result().answer, /consistent with suppression/);
+  const other = visits("dnt").map(v => addFlow(v));
+  other[2].site = "bing.com";
+  other[2].route = "bing-uet";
+  assert.equal(result().review, false);
+  other[2].site = "googletagmanager.com";
+  other[2].route = "google-ads-tag";
+  assert.ok(result().review);
+  const matched = analyze(seal(f));
+  assert.equal(matched.headline.key, "dnt-ads");
+  assert.match(matched.headline.answer, /3\/3 default visits and 3\/3 visits with Do Not Track/);
+  assert.equal(matched.headline.refs.length, 7);
+  assert.ok(matched.headline.refs.slice(1).every(r => r.flows?.length === 1 && r.flows[0].route === "google-ads-tag"));
+  assert.match(markdown(seal(f), matched), /\/detail\/review\/flows\/1/);
+  visits("default")[1].detail!.review!.limited = true;
+  assert.equal(result().review, false);
+  assert.match(result().answer, /incomplete/);
+  visits("default")[1].detail!.review!.limited = false;
+  visits("dnt")[0].observed.gaps.push("signal");
+  assert.match(result().answer, /inconclusive/);
+  assert.equal(result().review, false);
+});
+
+test("classify only supported paths and nonempty field names, never emit values, URL parameters or dynamic keys", () => {
+  const host = "www.googletagmanager.com";
+  assert.equal(routeOf(host, "/gtag/js", true, ["G-ABC123"]), "google-analytics-tag");
+  assert.equal(routeOf(host, "/gtag/js", true, ["AW-123456"]), "google-ads-tag");
+  assert.equal(routeOf(host, "/gtag/js", true, ["AW-123456", "G-ABC123"]), "google-tag");
+  assert.equal(routeOf(host, "/gtm.js", true, ["GTM-AB123"]), "tag-manager");
+  assert.equal(routeOf(host, "/gtm.js", false, ["GTM-AB123"]), "other");
+  assert.equal(routeOf("some." + host, "/gtag/js", true), "other");
+  assert.equal(routeOf("googleads.g.doubleclick.net", "/pagead/viewthroughconversion/123/", false), "ads-remarketing");
+  const group = new URLSearchParams("dl=https://example.org/&ep.diagnosis=test-unpublished&symptom=&ssn=&is_email=false");
+  assert.deepEqual(classifyFields(group, '{"x":{"ep.phone":"test-unpublished","accountNumber":0}}', "https://example.org/"),
+    { fields: ["page-address", "health", "financial", "contact"], pageMatch: true, limited: false });
+  assert.equal(classifyFields(group, undefined, "https://example.org/page").pageMatch, false);
+  assert.deepEqual(classifyFields(new URLSearchParams(), '{"email":"a","email":"b"}'),
+    { fields: [], limited: true, pageMatch: false });
+  assert.ok(classifyFields(new URLSearchParams("query=x&".repeat(512))).limited);
+  const review = newReview();
+  const capture = captureFlows(review, "https://example.org/");
+  capture.request(1, "a", "https://secret.example.org/path?" + group.toString(), "POST", false, 120, "benefit_id=dont-keep");
+  capture.request(2, "b", "https://example.net/unavailable?ssn=dont-keep", "POST", false, 250);
+  capture.response("a", { "sET-cOOkie": "prefix_ga=bad\n_ga=secret; Secure" });
+  capture.finish((id, time) => id === "a" && time === 120 ? 204 : null);
+  assert.deepEqual(review.flows, [{ position: 1, started: 120, site: "example.org", method: "POST", route: "other",
+    script: false, fields: ["page-address", "health", "benefits"], pageMatch: true, setsAnalytics: true, status: 204 }]);
+  assert.equal(review.limited, true);
+  assert.doesNotMatch(JSON.stringify(review), /secret|unpublished|dont-keep|diagnosis|_ga/);
+});
+
+test("only a verified predecessor can introduce linked documents and a newer format cannot be smuggled into an older file", () => {
+  const f = policyFile("We retain analytics data for 90 days.");
+  const parent = f.discovery[1].visit;
+  const visit = structuredClone(parent);
+  visit.document = "vendors";
+  parent.detail!.review!.links = ["vendors"];
+  visit.detail!.review!.linkedFrom = 2;
+  visit.notice = inspectNotice("Third-Party Tools and Sites\n\nGoogle Analytics", false, true,
+    { domain: "example.org", blocks: [], detail: visit.detail! });
+  f.discovery.push({ path: "/vendors", visit });
+  const home = f.profiles[0].visits[0];
+  home.recipients.push({ site: "googletagmanager.com", attempts: 1, responses: 1, scripts: 1, posts: 0, firstResponse: 50,
+    afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
+  const g = addFlow(home, { route: "google-analytics-tag" });
+  const result = analyze(seal(f));
+  assert.deepEqual(result.source.mentioned, ["Google Analytics"]);
+  assert.deepEqual(result.source.named, ["Google Analytics"]);
+  assert.match(result.source.services[0].answer, /linked document · D3/);
+  assert.equal(result.source.services[0].terms[0].block, 2);
+  assert.match(result.source.services[0].pointers[0], /review\/flows\/0$/);
+  assert.match(markdown(seal(f), result), /Name matched in a linked document · D3/);
+  assert.deepEqual(result.source.unmatched, []);
+  assert.equal(result.source.statements[0].task, "Request records");
+  assert.match(result.source.statements[0].answer, /Server retention is unknown/);
+  g.pageMatch = true;
+  assert.throws(() => seal(f));
+  g.pageMatch = false;
+  g.script = false;
+  assert.throws(() => seal(f));
+  g.script = true;
+  for (const from of [1, 3, null]) {
+    visit.detail!.review!.linkedFrom = from;
+    assert.throws(() => seal(f));
+  }
+  visit.detail!.review!.linkedFrom = 2;
+  parent.detail!.review!.links = [];
+  assert.throws(() => seal(f));
+  const v2 = asCurrent(measured());
+  v2.intent = { ...intent, version: SECOND_VERSION, repeat: false };
+  assert.throws(() => seal(v2));
+  for (const v of [...v2.discovery.map(d => d.visit), ...v2.profiles.flatMap(p => p.visits)]) delete v.detail!.review;
+  assert.equal(seal(v2).evidence.intent.version, SECOND_VERSION);
+});
+
+test("all policy follow-up plans preserve both primary rounds and the visit ceiling", () => {
+  for (let mask = 0; mask < 256; mask++) {
+    const f = policyFile();
+    const repeat = !!(mask & 1);
+    f.intent = { ...intent, version: ONLINE_VERSION, choices: !!(mask & 2), markers: !!(mask & 4), repeat };
+    f.related = mask & 8 ? "/products" : null;
+    for (const name of ["web-notice", "settings", "opt-out", "vendors", "cookie-notice"] as const) {
+      if (name === "settings" && !(mask & 16) || name === "opt-out" && !(mask & 32) ||
+        name === "vendors" && !(mask & 64) || name === "cookie-notice" && !(mask & 128) ||
+        repeat && f.discovery.length === 6) continue;
+      const v = clean(step(name));
+      if (name === "settings") { v.control = "radio"; v.preferenceControl = true; }
+      if (name === "opt-out") v.control = "telemetry";
+      f.discovery.push({ visit: v, path: "/" + name });
+    }
+    const design = schedule(f);
+    const ceiling = visitCeiling(f.intent.choices, f.intent.markers);
+    assert.equal(ceiling, f.intent.choices ? VISIT_LIMIT : f.intent.markers ? 27 : 25);
+    assert.ok(design.flatMap(t => t.visits).length + f.discovery.length <= ceiling, String(mask));
+    for (const mode of ["default", "dnt", "gpc"]) {
+      assert.deepEqual(design.filter(t => t.variant === mode && t.round < 3).map(t => t.round), [1, 2]);
+    }
+    const extra = design.filter(t => t.round === 3);
+    assert.deepEqual(extra.map(t => t.variant), extra.length ? ["default", "dnt"] : []);
+    assert.ok(extra.every(t => t.visits.length === 1 && t.visits[0].document === "entry"));
+  }
+});
+
+test("private case round trips original file bytes, including whitespace and BOM, without granting the notes an issuer", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "sbl-case-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const { bundle, trusted } = issued(policyFile());
+  const raw = "\ufeff  " + JSON.stringify(bundle, null, 2) + "\r\n";
+  const file = new Blob([raw]);
+  const source = await readPrivateFile(file, signal, file.size);
+  assert.equal(source, raw);
+  const imported = await openInvestigation(file, signal);
+  assert.ok("online" in imported && imported.original === raw);
+  const first = await addStudy(null, source);
+  assert.equal(first.studies[0].sha256, createHash("sha256").update(raw).digest("hex"));
+  const note = "Unpublished claim https://private.example.org/#identifier";
+  let book = annotate(first, 0, "reviewer", "note", note);
+  book = annotate(book, 0, "reviewer", "correction", "The previous hypothesis could not be confirmed.");
+  book = annotate(book, 0, "custodian", "transfer", "Study 1 received by custodian.");
+  book = annotate(book, 0, "custodian", "timestamp", "Receipt kept separately", "4".repeat(64));
+  book = annotate(book, 0, "reviewer", "key", "", trusted.sha256);
+  assert.throws(() => annotate(book, 0, "reviewer", "key", "", "0".repeat(64)));
+  assert.throws(() => annotate(book, 0, "reviewer", "reminder", "2026-02-30"));
+  assert.throws(() => annotate(book, 0, "reviewer", "note", "x\u202ey"));
+  const { updated, body } = makeBrief(book, 0);
+  assert.doesNotMatch(body, /example|private|claim |https?:|_ga|2026-|[a-f0-9]{32}/i);
+  assert.equal(updated.log.at(-1)?.reference, bytesHash(body));
+  const saved = encodeCase(updated);
+  const restored = await openCase(saved);
+  assert.deepEqual(restored, updated);
+  assert.equal(restored.studies[0].raw, raw);
+  assert.equal(first.log.length, 1);
+  assert.notEqual(first.checkpoint, updated.checkpoint);
+  assert.equal(pinnedEntries(updated, first.checkpoint), 1);
+  assert.equal(pinnedEntries(updated, updated.checkpoint), updated.log.length);
+  assert.equal(pinnedEntries(updated, "0".repeat(64)), 0);
+  assert.equal(pinnedEntries(first, updated.checkpoint), 0);
+  await assert.rejects(openCase(saved, AbortSignal.abort()));
+  await assert.rejects(openCase(saved.replace("Unpublished", "Disputed")));
+  await assert.rejects(openCase(saved.replace('{"schema":', '{"schema":"sbl-case/1","schema":')));
+  await assert.rejects(openCase(saved.replace("sbl-interpretation/1", "sbl-interpretation/2")));
+  const forged = JSON.parse(saved);
+  forged.originals[0] = raw + " ";
+  await assert.rejects(openCase(JSON.stringify(forged)));
+  const cut = JSON.parse(saved);
+  cut.log.pop();
+  await assert.rejects(openCase(JSON.stringify(cut)));
+  await assert.rejects(readPrivateFile(file, signal, file.size - 1));
+  await assert.rejects(readPrivateFile(new Blob([Uint8Array.of(255)]), signal, 16));
+
+  const name = join(folder, "file.json");
+  const key = join(folder, "issuer.json");
+  writeFileSync(name, saved);
+  writeFileSync(key, JSON.stringify(trusted));
+  const verify = (pin: string) => spawnSync(process.execPath, ["scripts/verify-investigation-case.mjs", name, pin, key],
+    { encoding: "utf8" });
+  const run = verify(restored.checkpoint);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).studies[0].signature, "verified against supplied key");
+  assert.doesNotMatch(run.stdout, /example|private|Unpublished/);
+  assert.equal(verify(first.checkpoint).status, 1);
+  writeFileSync(name, saved.replace("Unpublished", "Altered"));
+  assert.equal(verify(restored.checkpoint).status, 1);
+});
+
+test("compare only chronological studies on the same origin, preserving prior evidence when a retest cannot be interpreted", async () => {
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const input = policyFile();
+  for (const p of input.profiles) for (const v of p.visits) v.observed.region = "US";
+  const a = issued(input, pair).bundle;
+  const initial = await addStudy(null, JSON.stringify(a));
+  await assert.rejects(addStudy(initial, JSON.stringify(a)));
+  const next = structuredClone(input);
+  next.startedAt = "2026-01-02T00:00:00.000Z";
+  await assert.rejects(addStudy(initial, JSON.stringify(issued(next, pair).bundle)));
+  next.intent.requestId = "2".repeat(32);
+  const b = issued(next, pair).bundle;
+  const book = await addStudy(initial, JSON.stringify(b));
+  assert.equal((await openCase(encodeCase(book))).studies.length, 2);
+  // Recomputing the local log must not let an earlier study stand in
+  // for the next original. The new bytes must be bound to their own row.
+  const misbound = JSON.parse(encodeCase(book));
+  const event = misbound.log[1];
+  event.study = misbound.log[0].study;
+  event.reference = misbound.log[0].reference;
+  delete event.sha256;
+  event.sha256 = studyDigest(event);
+  misbound.checkpoint = studyDigest({
+    schema: misbound.schema, interpretation: misbound.interpretation, entries: 2, latest: event.sha256
+  });
+  await assert.rejects(openCase(JSON.stringify(misbound)));
+  const result = compareStudies(a, b);
+  assert.equal(result.blocked, null);
+  assert.equal(result.paired[0].result, "Same recorded count");
+  assert.match(result.notices[0].result, /Same normalized text/);
+  assert.match(compareStudies(a, issued(next).bundle).blocked!, /signing key changed/);
+  assert.match(compareStudies(a, seal(next)).blocked!, /signed scanner/);
+  assert.equal(compareStudies(a, seal(next)).notices[0].result, "No comparable document");
+  next.profiles[0].visits[0].observed.region = "CA";
+  assert.match(compareStudies(a, issued(next, pair).bundle).paired[0].reason!, /region/);
+  next.profiles[0].visits[0].observed.region = "US";
+  next.profiles[0].visits[0].observed.gaps.push("signal");
+  assert.equal(compareStudies(a, issued(next, pair).bundle).paired[0].result, "Comparison withheld");
+  next.chromium = "152.0.0.0";
+  assert.match(compareStudies(a, issued(next, pair).bundle).blocked!, /browser build/);
+  assert.equal(initial.studies.length, 1);
+});
+
+test("adjacent qualifications suppress general cookie and DNT conclusions", () => {
+  for (const phrase of ["We do not use cookies.", "We honor Global Privacy Control.", adsPromise]) {
+    assert.equal(analyze(seal(policyFile(phrase))).source.statements.length, 1);
+    for (const text of [
+      "California residents\n\n" + phrase, "For example. " + phrase,
+      "Previous policy\n\n" + phrase, phrase + " Some exceptions apply.",
+      phrase + " These provisions apply only to visitors from this region.",
+      phrase + " The policy does not apply to our account portal."
+    ]) assert.equal(analyze(seal(policyFile(text))).source.statements.length, 0, text);
+  }
+});
+
+test("shared tag hosts, precise script routes, topic-only text and missing supplements remain distinct", () => {
+  const f = policyFile("This notice addresses advertising and analytics.");
+  const home = f.profiles[0].visits[0];
+  const notice = f.discovery[1].visit;
+  const inspect = () => analyze(seal(f)).source;
+  home.recipients.push({ site: "googletagmanager.com", attempts: 1, responses: 1, scripts: 1, posts: 0,
+    firstResponse: 200, afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
+  assert.deepEqual(inspect().services, []);
+  const flow = addFlow(home, { route: "google-tag" });
+  assert.deepEqual(inspect().services, []);
+  flow.route = "google-analytics-tag";
+  assert.match(inspect().services[0].answer, /analytics topic appeared in D2/);
+  assert.ok(inspect().services[0].pointers.includes("/evidence/discovery/1/visit/notice/topics"));
+  assert.deepEqual(inspect().unmatched, ["Google Analytics"]);
+  notice.detail!.review!.links.push("outside");
+  assert.deepEqual(inspect().unmatched, []);
+  assert.match(inspect().services[0].answer, /Coverage is incomplete/);
+  notice.notice = inspectNotice("We also discuss using GA4.", false, true, {domain: "example.org", blocks: [], detail: notice.detail!});
+  assert.match(inspect().services[0].answer, /Name matched in the notice · D2/);
+  assert.equal(inspect().services[0].terms[0].alias, "ga4");
+  flow.route = "tag-manager";
+  assert.equal(inspect().services[0].name, "Google Tag Manager");
+  assert.deepEqual(inspect().named, []);
+});
+
+test("ordinary words are withheld from both named and missing service lists, and no surrounding prose leaves the page", () => {
+  const f = policyFile("For clarity, adjust the font size of this segment. Private marker xyz987.");
+  const home = f.profiles[0].visits[0];
+  const notice = f.discovery[1].visit;
+  home.recipients.push({ site: "clarity.ms", attempts: 1, responses: 1, scripts: 1, posts: 0,
+    firstResponse: 200, afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
+  const answer = analyze(seal(f)).source;
+  assert.deepEqual(answer.named, []);
+  assert.deepEqual(answer.unmatched, []);
+  assert.ok(answer.services[0].uncertain);
+  assert.match(answer.services[0].answer, /ordinary word/);
+  assert.match(markdown(seal(f), analyze(seal(f))), /“clarity” \(ambiguous\) · Text block 1/);
+  assert.doesNotMatch(JSON.stringify(seal(f)), /xyz987|font size/);
+  notice.notice = inspectNotice("For clarity, read the next block.\n\nWe use Microsoft Clarity.", false, true,
+    { domain: "example.org", blocks: [], detail: notice.detail! });
+  const direct = analyze(seal(f)).source;
+  assert.deepEqual(direct.named, ["Microsoft Clarity"]);
+  assert.deepEqual(direct.unmatched, []);
+  assert.equal(direct.services[0].terms[0].alias, "microsoft clarity");
+  assert.equal(direct.services[0].terms[0].block, 2);
+  const hit = notice.detail!.review!.names[0];
+  hit.alias = "google analytics";
+  assert.throws(() => seal(f));
+  hit.alias = "clarity";
+  assert.throws(() => seal(f));
+  hit.alias = "microsoft clarity";
+  notice.notice.mentioned = [];
+  assert.throws(() => seal(f));
 });

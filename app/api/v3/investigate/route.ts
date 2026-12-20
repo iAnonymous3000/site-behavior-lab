@@ -8,7 +8,7 @@ import {
   acquireInvestigationSlot, assertRateLimit, clientKeyFromRequest, MAX_BODY_BYTES
 } from "@/lib/scan-limits";
 import {
-  ADMISSION_HEADER, ADMISSION_VERSION, INVESTIGATION_COST, ONLINE_VERSION, parseInvestigation
+  ADMISSION_HEADER, ADMISSION_VERSION, INVESTIGATION_COST, LEGACY_VERSION, parseInvestigation
 } from "@/lib/v3/online/protocol";
 import { investigate } from "@/lib/v3/online/run";
 import { investigationStream } from "@/lib/v3/online/stream";
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     if (raw === null) throw new PublicScanError("Request body is too large.", 413, "request-rejected");
     const plan = parseInvestigation(raw);
     if (!plan.ok) throw new PublicScanError(plan.message, plan.status, plan.cause);
-    const deployment = managed && plan.intent.version === ONLINE_VERSION ? recordedBuildCommit() : undefined;
+    const deployment = managed && plan.intent.version !== LEGACY_VERSION ? recordedBuildCommit() : undefined;
     if (deployment === null) throw new PublicScanError("Scanner build information unavailable.", 503);
     assertRateLimit(clientKeyFromRequest(request), Date.now(), INVESTIGATION_COST);
     release = await acquireInvestigationSlot(request.signal);

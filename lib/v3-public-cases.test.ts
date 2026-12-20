@@ -1,0 +1,166 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import type { ScanReportV3 } from "./v3/schema";
+import { baselineCoverage, compilePublications } from "./v3/cases/compile";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { lookup, federalCount } from "./v3/cases/library";
+import { cases } from "./v3/cases/questions";
+import { caseRows } from "./v3/cases/rows";
+import { studyAssets } from "./v3/mozilla-study";
+import { inquiry } from "./v3/cases/inquiry";
+import snapshot from "./v3/cases/publications.json";
+import directory from "./v3/cases/federal.json";
+
+test("the request log and the planned visit can have independent limits", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  assert.equal(baselineCoverage(report).coverageNote, "");
+  const scroll = arm.phases.find(p => p.name === "scroll-interaction")!;
+  scroll.status = "partial";
+  scroll.reason = "scroll-depth-unverified";
+  const first = baselineCoverage(report);
+  assert.equal(first.networkStatus, "complete");
+  assert.deepEqual(first.visitGaps, ["scroll"]);
+  assert.match(first.coverageNote, /scroll could not be verified/);
+  assert.doesNotMatch(first.coverageNote, /partial|capture limit|missed/i);
+  arm.probes.network = { status: "partial", reason: "worker-requests-unobserved" };
+  const both = baselineCoverage(report);
+  assert.match(both.coverageNote, /scroll could not be verified/);
+  assert.match(both.coverageNote, /background workers ran outside network capture/);
+  scroll.status = "completed";
+  delete scroll.reason;
+  arm.probes.network = { status: "partial", reason: "proxy-capture-limit-reached" };
+  const limited = baselineCoverage(report);
+  assert.deepEqual(limited.visitGaps, []);
+  assert.match(limited.coverageNote, /proxy reached its capture limit/);
+  assert.doesNotMatch(limited.coverageNote, /scroll/);
+});
+
+test("the browser and worker snapshot agrees with the validated public reports, archive and corrections", async () => {
+  const prior = Object.fromEntries(snapshot.items.flatMap(item => item.earlier ? [[item.domain, item.earlier]] : []));
+  const actual = await compilePublications(prior, snapshot.revision, snapshot.previous);
+  for (const row of actual.items) {
+    assert.match(row.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(row.questions.every(q => q.evidence.every(p => p.startsWith("/leadArm/"))));
+    if (row.earlier && row.earlier.scanner !== row.scanner) assert.equal(row.earlier.comparable, false);
+    const original: ScanReportV3 = JSON.parse(readFileSync("public/v3/reports/" + row.id + ".json", "utf8"));
+    const arm = original.leadArm;
+    assert.equal(row.networkStatus, arm.probes.network.status);
+    assert.equal(row.networkTotalsComplete, row.networkStatus === "complete" && row.visitGaps.length === 0);
+    assert.equal(!row.coverageNote, row.networkTotalsComplete);
+    for (const q of row.questions) {
+      assert.ok(q.examples.length <= 5);
+      for (const example of q.examples) {
+        assert.doesNotMatch(example.fact, /undefined|https?:|_[a-zA-Z0-9]{7,}/);
+        const index = Number(example.pointer.split("/").at(-1));
+        if (q.topic === "destinations") {
+          const r = arm.network[index];
+          assert.equal(example.pointer, "/leadArm/network/" + index);
+          assert.ok(r.thirdParty && r.status && r.status >= 200 && r.status < 300 && r.method !== "OPTIONS" &&
+            !r.shields.blocked && !r.fromServiceWorker);
+          assert.ok(example.fact.includes("Request " + r.id + " ·") && example.fact.includes("HTTP " + r.status));
+          if (r.domain.endsWith(".googletagmanager.com")) assert.match(example.fact, /^Shared Google tag host/);
+        } else if (q.topic === "api") {
+          assert.equal(example.pointer, "/leadArm/fingerprinting/" + index);
+          assert.ok(arm.fingerprinting[index]?.kind);
+        } else {
+          assert.equal(q.topic, "storage");
+          assert.equal(example.pointer, "/leadArm/cookies/" + index);
+          const cookie = arm.cookies[index];
+          assert.ok(!cookie.session && cookie.ttlDays && example.fact.includes("about " + cookie.ttlDays + " days"));
+          if (cookie.name.startsWith("_ga_")) assert.ok(!example.fact.includes(cookie.name));
+        }
+      }
+    }
+  }
+  assert.deepEqual(actual, snapshot);
+  assert.equal(federalCount, 735);
+  assert.match(directory.sha256, /^[0-9a-f]{64}$/);
+  for (const [domain, index] of Object.entries(directory.roots)) {
+    assert.match(domain, /^[a-z0-9-]+\.gov$/);
+    assert.ok(directory.agencies[index]);
+  }
+  assert.equal(lookup("www.cdc.gov").federal?.agency, "Department of Health and Human Services");
+  for (const site of ["x.cdc.gov", "cdc.gov.example.org", "constructor", "example.org/private", "www.www.gov.uk"]) {
+    const result = lookup(site);
+    assert.ok(!result.federal && !result.review && !result.report && !result.archive);
+  }
+  const local = inquiry({ domain: "private.example.org", question: "What happens?" }, "local");
+  assert.doesNotMatch(local, /freedom of information act/i);
+  const federal = inquiry({ domain: "cdc.gov", date: "2026-12-19", observation: "Private note", question: "Check this." }, "federal");
+  assert.match(federal, /existing records in effect on 2026-12-19/);
+  assert.doesNotMatch(federal, /Private note/);
+});
+
+test("public answers cite the right requests, controls, phases and storage, even when a provider list changes the interpretation", () => {
+  const rows = caseRows();
+  const unique = new Set<string>();
+  for (const item of cases) {
+    const baseline = lookup(item.domain).report;
+    if (baseline && baseline.id === item.reportId) {
+      assert.equal(baseline.measured, item.measured);
+      assert.equal(baseline.sha256, item.sha256);
+      assert.equal(baseline.id, item.reportId);
+    }
+    for (const q of item.questions) {
+      assert.ok(!unique.has(q.id) && q.id.startsWith(item.slug + "-"));
+      unique.add(q.id);
+      assert.ok(q.rows.length && q.rows.every(p => rows[item.slug][p]));
+      assert.ok(q.answer && q.observation && q.limit && q.next);
+    }
+  }
+  assert.equal(unique.size, 10);
+  const from = (path: string) => JSON.parse(rows.cdc["/leadArm/" + path]);
+  const policy = from("policy");
+  assert.ok(policy.unmentionedEntities.includes("Google Analytics"));
+  assert.equal(policy.url, "https://www.cdc.gov/other/privacy.html");
+  const [script, tag, first, second] = [41,46,48,51].map(i => from("network/" + i));
+  assert.equal(script.id, 42);
+  assert.equal(script.startedAtMs, 487);
+  assert.match(script.url, /Universal-Federated-Analytics-Min\.js$/);
+  assert.equal(tag.startedAtMs, 600);
+  assert.equal(tag.id, 47);
+  assert.equal(tag.url, "https://www.googletagmanager.com/gtag/js");
+  assert.equal(tag.initiator.callStack[0].url, script.url);
+  assert.equal(first.initiator.callStack[0].url, tag.url);
+  assert.deepEqual([first.id, second.id, first.startedAtMs, second.startedAtMs], [49, 52, 869, 5879]);
+  const scroll = from("phases/2");
+  assert.equal(scroll.name, "scroll-interaction");
+  assert.equal(scroll.startedAtMs - first.startedAtMs, 3530);
+  assert.ok(scroll.startedAtMs < second.startedAtMs && second.startedAtMs < scroll.endedAtMs);
+  assert.ok([first, second].every(row => row.status === 204 && row.method === "POST" &&
+    row.url === "https://www.google-analytics.com/g/collect"));
+  assert.ok([9, 10].map(i => from("cookies/" + i)).every(c =>
+    c.name.startsWith("_ga") && c.ttlDays === 400 && !c.thirdParty && c.setVia === "unknown"));
+  assert.equal(from("consent/interaction").attempted, false);
+  const cms = (p: string) => JSON.parse(rows.medicare[p]);
+  const ad = cms("/leadArm/network/136");
+  assert.deepEqual([ad.id, ad.status, ad.domain], [137, 200, "googleads.g.doubleclick.net"]);
+  assert.ok(cms("/leadArm/beacons/4").events.includes("Remarketing"));
+  assert.equal(cms("/leadArm/probes/network").reason, "worker-requests-unobserved");
+  assert.equal(cms("/comparisonArms/0/conditions").shieldsMode, "standard");
+  assert.equal(cms("/comparisonArms/1/conditions").gpcEnabled, true);
+});
+
+test("the two refusal questions use the published study, keeping cookie equality inside each profile", () => {
+  const file = studyAssets("controls").file;
+  assert.equal(file.startedAt, lookup("mozilla.org").review?.measured);
+  for (const i of [3,22]) {
+    const p = file.profiles[i];
+    assert.equal(p.variant, "analytics-off");
+    const [action, reopened] = p.visits;
+    assert.ok(!action.gaps.length && !reopened.gaps.length && action.confirmed !== null);
+    const first = action.requests[2], later = action.requests[5];
+    assert.ok(first.events.includes("page_view") && later.events.includes("scroll"));
+    assert.equal(first.position, 33);
+    assert.equal(later.position, 38);
+    assert.ok(later.started >= action.confirmed + 6000 && later.started >= action.scroll!);
+    assert.deepEqual([first.wire?.ga, first.client, later.wire?.ga, later.client], [1,1,1,2]);
+    assert.equal(later.wire?.refused, true);
+    assert.equal(later.destination, "gtm.mozilla.org");
+    assert.equal(later.status, 200);
+    assert.equal(reopened.before!.analytics, false);
+    assert.deepEqual(reopened.requests.map(q => q.kind), ["document"]);
+  }
+});

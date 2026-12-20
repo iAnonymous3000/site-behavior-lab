@@ -8,8 +8,7 @@ import { readStatusManifestV3 } from "@/lib/status-snapshot";
 import { parseStrictJson } from "@/lib/strict-json";
 import { prepareInspection } from "@/lib/v3/inspect";
 import { sharePageValuesV3 } from "@/lib/v3/report-page-props";
-import { readAgentReport, readPublishedManifest } from "@/lib/v3/agent-reports";
-import { visitSentence, type VisitFinding } from "@/lib/v3/findings";
+import { caseRows } from "@/lib/v3/cases/rows";
 import { InspectionDesk } from "./desk";
 
 export const metadata = publicPageMetadata({
@@ -40,22 +39,10 @@ function publishedExample() {
   return null;
 }
 
-function publishedAnswers() {
-  const seen = new Set<string>();
-  return [...readPublishedManifest().reports].sort((a,b) => b.scannedAt.localeCompare(a.scannedAt)).flatMap(entry => {
-    if (seen.has(entry.canonicalDomain)) return [];
-    seen.add(entry.canonicalDomain);
-    const study = readAgentReport(entry.reportId);
-    if (!study) throw new Error("Missing published evidence");
-    const [visit] = JSON.parse(study.findings).visits as VisitFinding[];
-    return [{domain:entry.canonicalDomain, date:entry.scannedAt.slice(0,10), id:entry.reportId, summary:visitSentence(visit)}];
-  });
-}
-
 export default function InvestigatePage() {
   return (
     <SiteChrome activePath="/investigate/" shellClassName="da">
-      <InspectionDesk example={publishedExample()} index={publishedAnswers()} base={sitePagesBasePath()} />
+      <InspectionDesk example={publishedExample()} rows={caseRows()} base={sitePagesBasePath()} />
     </SiteChrome>
   );
 }

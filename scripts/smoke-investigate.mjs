@@ -53,9 +53,56 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await context.setOffline(true);
 
     const search = page.getByLabel("Find evidence for a website");
+    await search.fill("cdc.gov");
+    await search.press("Enter");
+    await page.getByText(/separate list that names Google Analytics/).waitFor();
+    assert.match(await page.evaluate(() => document.activeElement.textContent), /^Results for cdc.gov/);
+    await page.getByText("Verify the original file", {exact:true}).click();
+    await open("Check saved copy", Buffer.from("changed"));
+    await page.getByText(/Digest mismatch. Check the file/).waitFor();
+    await button("Was there a collection request before the scroll?").click();
+    await page.getByText(/3,530 ms before/).waitFor();
+    await page.getByText("Inspect 3 source rows", { exact: true }).click();
+    await page.getByText("/leadArm/network/48", { exact: true }).first().click();
+    await page.getByRole("region", { name: "Source row /leadArm/network/48" }).waitFor();
+    await page.getByText("Draft a question or records request").click();
+    await page.getByLabel("Intended recipient").selectOption("federal");
+    const draft = page.getByRole("region", { name: "Draft text" });
+    assert.match(await draft.innerText(), /Department of Health and Human Services/);
+    assert.match(await draft.innerText(), /existing records/);
+    await checkWidth();
+    await checkAccessibility(page, "case evidence and federal request");
+    const current = JSON.parse(await readFile("public/v3/manifest.json", "utf8"));
+    if (current.reports.some(row => row.reportId === "20261219-48409f498a79a5c9b2f1eb91688c86cc")) {
+      await page.getByText("Which outside hosts had successful responses?", { exact: true }).click();
+      await page.getByText(/Google Analytics domain · google-analytics\.com · Request 49 · initial load · HTTP 204/).first().waitFor();
+    }
+    await page.setViewportSize({ width: 320, height: 740 });
+    await checkWidth();
+    if (current.reports.some(row => row.reportId === "20261219-288d3c6905aa34c76cc717c3a49e0a2f")) {
+      await search.fill("bbc.com");
+      await search.press("Enter");
+      await page.getByText(/The planned scroll could not be verified/).waitFor();
+      assert.equal(await page.getByText(/Network capture was partial/).count(), 0);
+    }
+    await search.fill("medicare.gov");
+    await search.press("Enter");
+    await page.getByText(/comparison did not test Do Not Track/).waitFor();
+    if (current.reports.some(row => row.reportId === "20261219-dbda4331497899cc9de96dee66309062")) {
+      await page.getByText(/Network capture was partial because one or more background workers/).waitFor();
+    }
+    await page.getByRole("combobox", {name:"Choose a question"}).selectOption("1");
+    await page.getByText(/No. The network recording was partial/).waitFor();
+    await checkWidth();
+    await page.setViewportSize({ width: 1280, height: 920 });
     await search.fill("Mozilla.org");
     await button("Find evidence").click();
-    await page.getByText(/Public scan of mozilla\.org/).waitFor();
+    await page.getByText("Verify the original file", {exact:true}).click();
+    await open("Check saved copy", await readFile("docs/experiments/reference/mozilla.json"));
+    await page.getByText("File matches the source used in this review.", {exact:true}).waitFor();
+    if (current.reports.some(row => row.canonicalDomain === "mozilla.org")) {
+      await page.getByText(/Public scan of mozilla\.org/).waitFor();
+    }
     assert.match(await page.getByRole("link",{name:"Inspect the Mozilla study"}).getAttribute("href"),/\/investigate\/mozilla\/$/);
     assert.equal(await page.getByText("Published example",{exact:true}).count(),0);
     await search.fill("https://private-value:secret@example.org/");
@@ -310,4 +357,62 @@ export async function checkPublishedStudy(browser,baseUrl,checkAccessibility) {
   } finally {
     await context.close();
   }
+}
+
+export async function checkPractice(browser, baseUrl, checkAccessibility) {
+  const context = await browser.newContext({viewport:{width:320,height:810},colorScheme:"dark"});
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(7000);
+    const requests = [];
+    const root = baseUrl + "/investigate/verify/";
+    let loaded = false;
+    page.on("pageerror", () => requests.push("error"));
+    context.on("request", request => {
+      if (loaded || new URL(request.url()).origin !== new URL(root).origin) requests.push(request.resourceType());
+    });
+    await page.goto(root, {waitUntil:"networkidle"});
+    await page.evaluate(() => document.fonts.ready);
+    loaded = true;
+    await context.setOffline(true);
+    const button = name => page.getByRole("button",{name,exact:true});
+    const pick = page.getByRole("combobox",{name:/Choose an example/});
+    await pick.selectOption("1");
+    await page.getByText("/leadArm/network/48",{exact:true}).click();
+    await page.getByRole("region",{name:"Evidence row /leadArm/network/48"}).waitFor();
+    await button("Supported").click();
+    await page.getByText(/Your reading agrees/).waitFor();
+    await checkAccessibility(page, "narrow evidence exercise in dark mode");
+    assert.ok(await page.evaluate(()=> document.documentElement.scrollWidth <= innerWidth + 1));
+    const claimFocused = () => page.waitForFunction(() => {
+      const h = document.querySelector("article h2");
+      if (!h || document.activeElement !== h) return false;
+      const box = h.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    });
+    await button("Next example").click();
+    await claimFocused();
+    assert.equal(await pick.inputValue(), "2");
+    await button("Previous example").click();
+    await claimFocused();
+    await page.getByText(/Your reading agrees/).waitFor();
+    await button("Next example").click();
+    await claimFocused();
+    await button("Supported").click();
+    await page.getByText(/a different answer · Unresolved/).waitFor();
+    await button("Clear answers").click();
+    await claimFocused();
+    assert.equal(await page.locator("button[aria-pressed=true]:visible").count(),0);
+    await page.setViewportSize({width:1280,height:860});
+    await page.emulateMedia({colorScheme:"light"});
+    const saved = page.waitForEvent("download");
+    await button("Save all questions and evidence").click();
+    const file = await saved;
+    const data = parseStrictJson(await readFile(await file.path(),"utf8"), 150000);
+    assert.equal(data.questions.length,10);
+    assert.equal(data.questions[1].rows["/leadArm/network/48"].status,204);
+    assert.ok(data.questions.every(q => q.verdict === undefined && q.answer === undefined));
+    await checkAccessibility(page, "public evidence exercise");
+    assert.deepEqual(requests, []);
+  } finally { await context.close(); }
 }

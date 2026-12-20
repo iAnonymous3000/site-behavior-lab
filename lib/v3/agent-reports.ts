@@ -139,12 +139,21 @@ function publish(source: PublishedEntry, read: typeof readPublishedFile) {
       typing: "/leadArm/keystrokes", comparisons: "/comparisons"
     }
   };
-  return { entry, markdown, findings };
+  return { entry, markdown, findings, report };
+}
+
+// Build-time consumers can select a few cited rows from the very same
+// verified public display projection, without reopening a mutable file.
+export function readPublishedStudy(reportId: string, read = readPublishedFile) {
+  const row = readPublishedManifest(read).reports.find(report => report.reportId === reportId);
+  return row ? publish(row, read) : null;
 }
 
 export function readAgentReport(reportId: string, read = readPublishedFile) {
-  const row = readPublishedManifest(read).reports.find(report => report.reportId === reportId);
-  return row ? publish(row, read) : null;
+  const study = readPublishedStudy(reportId, read);
+  if (!study) return null;
+  const { entry, markdown, findings } = study;
+  return { entry, markdown, findings };
 }
 
 export function buildAgentIndex(read = readPublishedFile) {

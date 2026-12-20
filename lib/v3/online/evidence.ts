@@ -7,8 +7,9 @@ import { changesChoice, savesSettings, type Step, type Variant } from "../journe
 import { check, distinct, object, text } from "../journey/shape";
 import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
-import { subjectMatches } from "./notice";
-import { FILE_BYTES, ONLINE_VERSION, VISIT_LIMIT, type Intent } from "./protocol";
+import { supporting, validateReview } from "./review";
+import { newKinds, subjectMatches } from "./notice";
+import { FILE_BYTES, LEGACY_VERSION, ONLINE_VERSION, repeats, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
 import { readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
@@ -68,6 +69,8 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   distinct(o.gaps);
   validateRequestEvidence(o, site, mode);
   verifyDetail(visit);
+  validateReview(visit);
+  if (mode === "markers") check(!visit.detail?.review?.flows.some(f => f.pageMatch));
   const times = [o.choice, o.save, o.confirmed, o.scroll, o.duration].filter(n => n !== null);
   check(times.every((t, i) => !i || times[i - 1] <= t));
   const action = (step.role === "settings" || step.role === "opt-out") && changesChoice(mode);
@@ -114,7 +117,9 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   check(o.taggedLinks === null || (o.paymentLinks !== null && o.taggedLinks <= o.paymentLinks));
   if (visit.notice) {
     distinct(visit.notice.topics);
-    check(!visit.notice.identified || visit.document === "notice" || visit.document === "web-notice");
+    check(!visit.notice.identified || visit.document === "notice" || visit.document === "web-notice" ||
+      visit.detail?.review && (supporting(visit.document) || visit.document === "settings"));
+    if (!visit.detail?.review) check(!visit.notice.statements.some(s => newKinds.includes(s.kind)));
     if (visit.notice.mentioned) {
       check(visit.notice.identified && !visit.notice.truncated);
       distinct(visit.notice.mentioned);
@@ -165,9 +170,18 @@ export function readCase(value: unknown) {
   const host = new URL(file.origin).hostname;
   let last = -1;
   distinct([...file.discovery.map(d => d.path), ...(file.related ? [file.related] : [])]);
-  const detailed = file.intent.version === ONLINE_VERSION;
-  for (const { path, visit } of file.discovery) {
-    check(!!visit.detail === detailed);
+  const detailed = file.intent.version !== LEGACY_VERSION;
+  const reviewed = file.intent.version === ONLINE_VERSION;
+  check(file.discovery.length <= (reviewed ? repeats(file.intent) ? 6 : 7 : 5));
+  for (const [i, { path, visit }] of file.discovery.entries()) {
+    check(!!visit.detail === detailed && !!visit.detail?.review === reviewed);
+    check(!visit.detail?.review?.flows.some(f => f.pageMatch));
+    const parent = visit.detail?.review?.linkedFrom;
+    if (visit.document === "vendors" || visit.document === "cookie-notice") {
+      check(reviewed && parent && parent <= i && file.origin.startsWith("https://"));
+      const source = file.discovery[parent - 1].visit;
+      check(usable(source) && source.notice?.identified && source.detail?.review?.links.includes(visit.document));
+    } else check(!parent);
     if (visit.detail?.routedFrom) {
       check(file.origin.startsWith("https://") && visit.document !== "entry" &&
         visit.observed.gaps.includes("redirect") && localeLanding(visit.detail.routedFrom, path));
@@ -192,7 +206,8 @@ export function readCase(value: unknown) {
     total += profile.visits.length;
     for (const [j, v] of profile.visits.entries()) {
       const step = trial.visits[j];
-      check(step.document === v.document && v.notice === null && !v.detail?.routedFrom && !!v.detail === detailed);
+      check(step.document === v.document && v.notice === null && !v.detail?.routedFrom && !!v.detail === detailed &&
+        !!v.detail?.review === reviewed && !v.detail?.review?.linkedFrom);
       if ((step.role === "reopened" || step.role === "opt-out-reopened" || step.role === "page") &&
         (savesSettings(trial.variant) || trial.variant === "telemetry-off") && !v.observed.gaps.length) {
         const decision = profile.visits.find(s => s.observed.confirmed !== null);
@@ -201,7 +216,7 @@ export function readCase(value: unknown) {
       verifyVisit(v, host, trial.variant, step);
     }
   }
-  check(total <= VISIT_LIMIT);
+  check(total <= (reviewed ? visitCeiling(file.intent.choices, file.intent.markers) : VISIT_LIMIT));
   if (file.stop === "complete") check(design.length > 0 && file.profiles.length === design.length);
   return file;
 }

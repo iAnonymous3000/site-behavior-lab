@@ -5,6 +5,7 @@ import { references, type Finding } from "./outcomes";
 import type { Initiator } from "./record";
 
 export function siteLabel(site: string) {
+  if (site === "googletagmanager.com" || site.endsWith(".googletagmanager.com")) return site + " (shared Google script host)";
   const provider = lookupEntityV3(site);
   return provider ? site + " (" + provider.entity + ")" : site;
 }

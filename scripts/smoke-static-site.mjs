@@ -3,7 +3,7 @@
 import { createServer } from "node:http";
 import { openV3Exports } from "./v3-report-acceptance.mjs";
 import { checkOnline } from "./smoke-online-investigation.mjs";
-import { checkInvestigation, checkPublishedStudy } from "./smoke-investigate.mjs";
+import { checkInvestigation, checkPractice, checkPublishedStudy } from "./smoke-investigate.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -350,6 +350,8 @@ async function main() {
       await checkOnline(browser,baseUrl,liveScanApiBase,assertNoSeriousAxeViolations);
       pass("online investigations require permission, support cancellation and recheck downloaded evidence offline");
     }
+    await checkPractice(browser,baseUrl,assertNoSeriousAxeViolations);
+    pass("reading exercise stays offline and exports the public questions without answers");
     await checkPublishedStudy(browser,baseUrl,assertNoSeriousAxeViolations);
     pass("the published study links to its pinned plans and observations and supports offline evidence review");
     const sample = publishedRows.find((row) =>
@@ -1889,11 +1891,12 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
 
 async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publishedRows) {
   const directory = path.join(outDir, "v3", "summaries");
-  const [source, indexText, guide, methodology, discovery] = await Promise.all([
+  const [source, indexText, guide, methodology, investigations, discovery] = await Promise.all([
     readFile(path.join(rootDir, "public", "v3", "manifest.json")),
     readFile(path.join(directory, "index.json"), "utf8"),
     readFile(path.join(outDir, "agents", "index.html"), "utf8"),
     readFile(path.join(outDir, "agents", "methodology.json"), "utf8"),
+    readFile(path.join(outDir, "agents", "investigations.json"), "utf8"),
     readFile(path.join(outDir, "llms.txt"), "utf8")
   ]);
   const index = JSON.parse(indexText);
@@ -1905,8 +1908,24 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
     fail("agent index is stale or disagrees with the published v3 manifest or methodology");
   }
   const guideUrl = `${publicBase}/agents/`;
+  const reviews = JSON.parse(investigations);
+  if (reviews.scans.length !== index.reports.length ||
+      reviews.scans.some(scan => !index.reports.some(report => report.reportId === scan.id && report.scannedAt === scan.measured)) ||
+      !guide.includes(reviews.connector) || reviews.connector !== "https://scan.sitebehavior.org/mcp" ||
+      !reviews.tools.every(tool => tool.annotations.readOnlyHint) || reviews.questions.length < 10) {
+    fail("the public connector guide and evidence catalogue must match the exported scans");
+  }
+  for (const q of reviews.questions) {
+    const url = new URL(q.url);
+    if (url.origin !== "https://sitebehavior.org" || !/^\/investigate\/cases\/[a-z]+\/$/.test(url.pathname) ||
+        url.hash !== "#" + q.id || !q.metadata.rows.length ||
+        !(await readFile(path.join(outDir, url.pathname, "index.html"), "utf8")).includes('id="' + q.id + '"')) {
+      fail("public case link is missing for " + q.id);
+    }
+  }
+  pass("public connector catalogue and dated review links match the site");
   const links = new Set([...guide.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map(m => new URL(m[1], guideUrl).href));
-  for (const url of [guideUrl, index.methodologyUrl, `${publicBase}/v3/summaries/index.json`]) {
+  for (const url of [guideUrl, index.methodologyUrl, `${publicBase}/agents/investigations.json`, `${publicBase}/v3/summaries/index.json`]) {
     if (!discovery.includes(`(${url})`) || (url !== guideUrl && !links.has(url))) {
       fail(`agent discovery omits ${url}`);
     }

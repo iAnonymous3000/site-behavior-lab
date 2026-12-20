@@ -4,7 +4,17 @@ import { partyKey } from "../../domain-utils";
 import { check, oneOf } from "../journey/shape";
 import { readOrigin } from "./protocol";
 
-export const PURPOSES = ["entry", "notice", "web-notice", "settings", "opt-out", "related"] as const;
+export const PURPOSES = ["entry", "notice", "web-notice", "settings", "opt-out", "vendors", "cookie-notice", "related"] as const;
+export const linkedKinds = ["vendors", "cookie-notice"] as const;
+export function supportingTitle(role: Purpose, title: string, headings: string[]) {
+  const labels = [title, ...headings].map(label => label.trim().replace(/[-\s]+/g, " "));
+  if (labels.some(s => /\b(?:404|not found|error|unavailable|access denied)\b/i.test(s))) return false;
+  if (role === "vendors") return labels.some(label =>
+    /\b(?:vendors?|third party (?:tools|sites|vendors|pages|services|providers)|service providers|sub ?processors|advertising partners|partner list)\b/i.test(label));
+  if (role === "cookie-notice" || role === "settings") return labels.some(label =>
+    /\b(?:cookies? (?:statement|notice|policy)|(?:use of|about) cookies|cookies (?:on|and tracking))\b/i.test(label));
+  return false;
+}
 export type Purpose = typeof PURPOSES[number];
 export const purpose = oneOf(...PURPOSES);
 
@@ -55,6 +65,12 @@ function rank(path: string, label: string, role: Purpose) {
   const settings = /\b(?:cookie|consent|privacy) (?:preferences|settings|controls|choices|options|management|center|centre)$/.test(slug);
   const manage = /\b(?:manage (?:my )?cookies|cookie settings|cookie preferences|your privacy choices|paramètres des cookies|configuración de cookies|cookie einstellungen|gerenciar cookies|impostazioni cookie)\b/.test(l);
   const optOut = /\b(?:data preferences|analytics opt ?out|telemetry opt ?out|data choices|opt ?out of (?:telemetry|analytics))\b/.test(slug + " " + l);
+  if (role === "vendors") {
+    if (/\b(?:vendor|partner|processor|subprocessor|service provider) (?:list|directory|disclosures?)$|\b(?:subprocessors|vendors|third party (?:tools|pages|providers|services|sites))$/.test(slug)) return 7;
+    return /^(?:(?:our|current) )?(?:(?:third[ -]party|outside) (?:tools|sites|providers|services)(?: (?:and|&) sites)?|vendors?|sub[ -]?processors?|service providers?)(?: list)?$/.test(l) ? 5 : 0;
+  }
+  if (role === "cookie-notice") return /\bcookies? (?:notice|policy|statement)$/.test(slug) ||
+    /^(?:our )?cookies? (?:notice|policy|statement)$/.test(l) ? 6 : /\bcookies?$/.test(slug) ? 4 : 0;
   if (optOut) return role === "opt-out" ? 6 : 0;
   if (settings || manage) return role === "settings" ? (settings ? 6 : 5) : 0;
   if (role === "settings") {
@@ -79,7 +95,7 @@ function rank(path: string, label: string, role: Purpose) {
   return 0;
 }
 
-export function chooseDocument(origin: string, links: readonly Link[], role: Purpose, visited: Set<string>) {
+export function chooseDocument(origin: string, links: readonly Link[], role: Purpose, visited: Set<string>, minimum = 1) {
   let bestScore = 0;
   let best: Target | null = null;
   for (const { href, label } of links) {
@@ -89,6 +105,7 @@ export function chooseDocument(origin: string, links: readonly Link[], role: Pur
       if (u.origin !== origin || u.href !== origin + u.pathname || !publicPath(u.pathname) ||
         visited.has(u.pathname) || u.pathname === "/") continue;
       const score = rank(u.pathname, label, role);
+      if (score < minimum) continue;
       if (score > bestScore || (score === bestScore && best && u.pathname < best.path)) {
         bestScore = score;
         best = { purpose: role, path: u.pathname };

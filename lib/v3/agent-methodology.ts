@@ -77,6 +77,7 @@ export function agentMethodologyV3() {
     schemaVersion: 1,
     scope: "published-v3-baselines",
     humanMethodologyUrl: siteUrl("/methodology/"),
+    investigationsUrl: siteUrl("/agents/investigations.json"),
     indexUrl: siteUrl("/v3/summaries/index.json"),
     indexFields: {
       schemaVersion: "Version of the summary index format. Source reports have a separate schema version.",

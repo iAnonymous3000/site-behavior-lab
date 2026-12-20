@@ -7,6 +7,7 @@ import { browserState } from "../journey/browser-state";
 import { MAX_REQUESTS, reducedHost, type Gap } from "../journey/evidence";
 import type { Markers, ProfileAliases } from "../journey/reduce";
 import { bool, check, list, number, object, optional, text } from "../journey/shape";
+import { chooseDocument, linkedKinds, supportingTitle } from "./discovery";
 import { inspectNotice } from "./notice";
 import { readPreference } from "./consent";
 import { fieldMap, type Controls } from "./controls";
@@ -120,8 +121,22 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
   }
   const host = new URL(page.url()).hostname;
   if (discover) {
-    const identified = (visit.document === "notice" || visit.document === "web-notice") &&
-      isPolicyDestinationV3(page.url(), { url: page.url(), title: surface.title, headings: surface.headings, text: surface.text }, partyKey(host), partyKey);
+    const identified = (visit.document === "notice" || visit.document === "web-notice") ?
+      isPolicyDestinationV3(page.url(), { url: page.url(), title: surface.title, headings: surface.headings, text: surface.text }, partyKey(host), partyKey) :
+      !!visit.detail?.review && supportingTitle(visit.document, surface.title, surface.headings);
+    if (identified && visit.detail?.review) {
+      const origin = new URL(page.url()).origin;
+      for (const kind of linkedKinds) {
+        if (chooseDocument(origin, surface.links, kind, new Set())) visit.detail.review.links.push(kind);
+      }
+      if (surface.links.some(link => {
+        try {
+          const u = new URL(link.href);
+          return u.origin !== origin && u.protocol === "https:" &&
+            linkedKinds.some(k => chooseDocument(u.origin, [link], k, new Set()));
+        } catch { return false; }
+      })) visit.detail.review.links.push("outside");
+    }
     visit.notice = inspectNotice(surface.text, surface.truncated, identified, visit.detail ?
       { domain: partyKey(host), blocks: surface.blocks, detail: visit.detail } : undefined);
   }

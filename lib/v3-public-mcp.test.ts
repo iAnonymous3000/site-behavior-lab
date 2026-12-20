@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { agentIndex, readPublicTool, tools } from "./v3/cases/catalog";
+import { publicMcp } from "./v3/cases/mcp";
+import { cases } from "./v3/cases/questions";
+import { publications } from "./v3/cases/library";
+
+const endpoint = "https://scan.sitebehavior.org/mcp";
+const post = (body: unknown, headers: Record<string, string> = {}) =>
+  publicMcp(new Request(endpoint, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body),
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers } }));
+const call = (name: string, args: Record<string, unknown>) => ({ jsonrpc: "2.0", id: "req", method: "tools/call",
+  params: { name, arguments: args } });
+const invoke = async (name: string, args: Record<string, unknown>) => {
+  const response = await post(call(name, args));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.has("set-cookie"), false);
+  const { result } = await response.json();
+  assert.equal(result.isError, false);
+  assert.deepEqual(result.structuredContent, JSON.parse(result.content[0].text));
+  return result.structuredContent;
+};
+const version = "2026-07-28";
+const _meta = { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} };
+const protocol = { "mcp-protocol-version": version };
+const modern = (method: string) => ({ jsonrpc: "2.0", id: 0, method, params: { _meta } });
+
+test("tools are read-only and refer to exactly the same dated evidence as the public reviews", async () => {
+  const index = agentIndex();
+  assert.equal(index.questions.length, 10);
+  assert.equal(index.scans.length, publications.length);
+  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare"]);
+  assert.ok(tools.every(t => t.annotations.readOnlyHint && !t.annotations.openWorldHint &&
+    !t.annotations.destructiveHint && !t.inputSchema.additionalProperties));
+  const ids = new Set<string>();
+  for (const item of cases) {
+    const { results } = await invoke("search", { query: item.domain });
+    for (const q of item.questions) {
+      const found = results.find((r: { id: string }) => r.id === q.id);
+      const doc = await invoke("fetch", { id: found.id });
+      assert.ok(doc.text.startsWith(q.answer) && doc.text.includes(q.limit) && doc.text.includes(q.next));
+      assert.deepEqual(doc.metadata.rows, q.rows);
+      assert.equal(doc.metadata.sha256, item.sha256);
+      assert.equal(doc.metadata.measured, item.measured);
+      assert.equal(doc.metadata.source, item.source);
+      assert.equal(doc.metadata.corrections.ledger, "https://sitebehavior.org/corrections/");
+      assert.ok(doc.url.endsWith("#" + q.id));
+      assert.ok(!ids.has(doc.id));
+      ids.add(doc.id);
+    }
+  }
+  for (const p of publications) {
+    const entry = await invoke("lookup", { domain: p.domain });
+    assert.equal(entry.baseline.sha256, p.sha256);
+    const doc = await invoke("fetch", { id: entry.baseline.id });
+    assert.equal(doc.metadata.networkStatus, p.networkStatus);
+    assert.equal(doc.metadata.networkTotalsComplete, p.networkTotalsComplete);
+    assert.deepEqual(doc.metadata.visitGaps, p.visitGaps);
+    assert.equal(doc.metadata.coverageNote, p.coverageNote);
+    assert.equal(entry.baseline.coverageNote, p.coverageNote);
+    for (const row of p.questions.flatMap(q => q.examples)) {
+      assert.ok(doc.text.includes(row.fact) && doc.text.includes(row.pointer));
+      assert.ok(doc.metadata.examples.some((x: { fact: string; pointer: string }) => x.fact === row.fact && x.pointer === row.pointer));
+    }
+    if (!p.networkTotalsComplete) assert.ok(p.coverageNote && doc.text.includes(p.coverageNote));
+    if (p.networkStatus === "complete") assert.doesNotMatch(doc.text, /[Pp]artial network|Network capture was partial/);
+    assert.ok(!ids.has(doc.id));
+    ids.add(doc.id);
+  }
+  assert.equal((await invoke("search", { query: "Does cdc.gov name Google Analytics?" })).results[0].id, "cdc-disclosure");
+  assert.equal((await invoke("lookup", { domain: "www.cdc.gov" })).agency.root, "cdc.gov");
+});
+
+test("a coverage gap never starts a visit or points to a similar site, and tool errors do not echo inputs", async () => {
+  const secret = "private-note";
+  for (const query of [secret + ".com Google Analytics", "x.cdc.gov cookies", "example.net cdc.gov", "user@cdc.gov",
+    "https://cdc.gov/account?" + secret, "cdc.gov." + secret + ".com", "https://127.0.0.1/"]) {
+    assert.deepEqual(await invoke("search", { query }), { results: [] });
+  }
+  const gap = await invoke("lookup", { domain: secret + ".com" });
+  assert.equal(gap.coverage, "no-baseline");
+  assert.equal(gap.baseline, null);
+  assert.deepEqual(gap.results, []);
+  assert.equal(gap.plan, "https://sitebehavior.org/investigate/live/");
+  assert.ok(!JSON.stringify(gap).includes(secret));
+  for (const [name, args] of [
+    ["fetch", { id: "https://cdc.gov/" + secret }], ["fetch", { id: secret }], ["fetch", { id: "__proto__" }],
+    ["lookup", { domain: "localhost" }], ["lookup", { domain: "cdc.gov/" + secret }],
+    ["compare", { domain: "cdc.gov", condition: "sale" }], ["search", { query: "cdc.gov", file: secret }]
+  ] as const) {
+    const response = await post(call(name, args));
+    const data = await response.json();
+    assert.equal(data.result.isError, true);
+    assert.ok(!JSON.stringify(data).includes(secret));
+  }
+  assert.equal((await (await post(call("start_scan", {}))).json()).error.code, -32602);
+  assert.ok(readPublicTool("search", { query: "x".repeat(301) }).error);
+});
+
+test("comparison tools expose evidence and withhold unmatched or incompatible comparisons", async () => {
+  assert.equal((await invoke("compare", { domain: "absent-from-catalog.example.org", condition: "gpc" })).supported, false);
+  for (const p of publications) {
+    const history = await invoke("compare", { domain: p.domain, condition: "history" });
+    assert.equal(history.supported, p.earlier?.comparable ?? false);
+    if (p.earlier) {
+      assert.ok(history.earlier.source.includes(p.earlier.revision));
+      assert.equal(history.earlier.sha256, p.earlier.sha256);
+      if (p.earlier.scanner !== p.scanner) {
+        assert.equal(history.supported, false);
+        assert.match(history.reason, /scanner version changed/);
+      }
+    } else {
+      assert.match(history.reason, /No earlier publication/);
+    }
+    for (const condition of ["gpc", "blocking"]) {
+      const comparison = await invoke("compare", { domain: p.domain, condition });
+      const control = p.comparisons.find(v => v.condition === (condition === "gpc" ? "GPC" : "Simulated blocking"));
+      assert.match(comparison.limit, /same-site/);
+      assert.equal(comparison.supported, control?.supported ?? false);
+      assert.deepEqual(comparison.evidence, control?.evidence);
+      if (condition === "gpc" && p.id === cases.find(c => c.slug === "cdc")?.reportId) {
+        assert.equal(comparison.supported, true);
+        assert.ok(comparison.evidence.includes("/leadArm/beacons"));
+        assert.match(comparison.signal, /51 of 51/);
+      }
+    }
+  }
+});
+
+test("modern discovery, immediate calls and legacy negotiation are stateless", async () => {
+  for (const protocolVersion of ["2025-11-25", "2025-06-18", "2025-03-26"]) {
+    const response = await post({ jsonrpc: "2.0", id: 0, method: "initialize",
+      params: { protocolVersion, capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+    const { result } = await response.json();
+    assert.equal(result.protocolVersion, protocolVersion);
+    assert.deepEqual(result.capabilities, { tools: { listChanged: false } });
+    assert.ok(!response.headers.has("mcp-session-id"));
+  }
+  assert.equal((await post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
+  for (const method of ["server/discover", "tools/list", "ping"]) {
+    const response = await post(modern(method), { ...protocol, "Mcp-Method": method });
+    const { result, id } = await response.json();
+    assert.equal(id, 0);
+    assert.equal(result.resultType, "complete");
+    assert.equal(result._meta["io.modelcontextprotocol/serverInfo"].name, "site-behavior-lab");
+    if (method === "server/discover") assert.ok(result.supportedVersions.includes(version));
+    if (method === "tools/list") assert.deepEqual(result.tools, tools);
+  }
+  const rpc = call("search", { query: "mozilla.org" });
+  const req = { ...rpc, params: { ...rpc.params, _meta } };
+  const headers = { ...protocol, "Mcp-Method": rpc.method, "Mcp-Name": "search" };
+  for (const name of ["search", "=?base64?c2VhcmNo?="]) {
+    const { result } = await (await post(req, { ...headers, "Mcp-Name": name })).json();
+    assert.equal(result.resultType, "complete");
+    assert.ok(result.structuredContent.results.length >= 3);
+  }
+  for (const mismatch of [{}, protocol, { ...headers, "Mcp-Name": "fetch" }, { ...headers, "Mcp-Method": "ping" }]) {
+    const response = await post(req, mismatch);
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, -32020);
+  }
+  assert.equal((await (await post(rpc, headers)).json()).error.code, -32602);
+  const unsupported = await post(rpc, { "Mcp-Protocol-Version": "2001-02-03" });
+  assert.equal((await unsupported.json()).error.code, -32022);
+  assert.equal((await post(modern("nope"), { ...protocol, "Mcp-Method": "nope" })).status, 404);
+});
+
+test("only bounded JSON-RPC is accepted and browser origins are checked before tool dispatch", async () => {
+  for (const suffix of ["?file=x", "/private", "/api/v3/scan"]) {
+    assert.equal((await publicMcp(new Request(endpoint + suffix))).status, 404);
+  }
+  const rpc = call("search", { query: "cdc.gov" });
+  for (const origin of ["null", "http://localhost", "https://sitebehavior.org.example.com"]) {
+    const blocked = await post(rpc, { origin });
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.headers.get("access-control-allow-origin"), null);
+  }
+  const origin = "https://sitebehavior.org";
+  const preflight = await publicMcp(new Request(endpoint, { method: "OPTIONS", headers: { origin } }));
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+  assert.equal(preflight.headers.has("access-control-allow-credentials"), false);
+  assert.equal((await publicMcp(new Request(endpoint))).status, 405);
+  assert.equal((await post("x".repeat(16_385))).status, 413);
+  assert.equal((await post(rpc, { "content-type": "text/plain" })).status, 415);
+  assert.equal((await post(rpc, { accept: "text/html" })).status, 406);
+  for (const body of ["{", '{"id":1,"id":2}', [rpc], { ...rpc, id: null }, { ...rpc, result: {} }]) {
+    assert.equal((await post(body)).status, 400);
+  }
+});

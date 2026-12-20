@@ -8,8 +8,9 @@ import { canonicalJsonV3 } from "../lib/v3/canonical-json.ts";
 // receiver rehearsal can supply a real, complete, synthetic browser trace.
 function stopped(intent) {
   const visit = {
-    ...(intent.version === "sbl-online/2" ? { detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
-      choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false } } : {}),
+    ...(intent.version !== "sbl-online/1" ? { detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
+      choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false,
+      ...(intent.version === "sbl-online/3" ? { review: { linkedFrom: null, date: null, names: [], links: [], flows: [], limited: false, incompleteFields: false, writer: null } } : {}) } } : {}),
     document: "entry", control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false,
     before: null, after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
     incompleteLinks: false, attributionLinks: null, externalAttributionLinks: null,
@@ -81,9 +82,9 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await button(name).click();
     return readFile(await (await pending).path());
   };
-  const open = async buffer => {
+  const open = async (buffer, name = "Open report") => {
     const pick = page.waitForEvent("filechooser");
-    await button("Open report").click();
+    await button(name).click();
     await (await pick).setFiles({ name: "synthetic.json", mimeType: "application/json", buffer });
   };
   let continueRequest;
@@ -127,6 +128,17 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     });
     await page.goto(baseUrl + "/investigate/", { waitUntil: "networkidle" });
     const search = page.getByLabel("Find evidence for a website");
+    await search.fill("http://example.org");
+    await search.press("Enter");
+    await button("Review a new investigation").click();
+    await page.waitForURL("**/investigate/live/");
+    assert.equal(await page.getByLabel("Public website", { exact: true }).inputValue(), "http://example.org");
+    assert.ok(await page.getByRole("checkbox", { name: /Test supported refusals/ }).isDisabled());
+    await button("Observe only, without refusals or markers").click();
+    await page.getByText(/Up to 25 visits/).waitFor();
+    assert.ok(await button("Start investigation").isDisabled());
+    assert.equal(starts + checks, 0);
+    await page.goto(baseUrl + "/investigate/", { waitUntil: "networkidle" });
     await search.fill("https://secret@example.org/account");
     await button("Investigate online").click();
     await page.getByText(/Enter a public domain only/).waitFor();
@@ -172,6 +184,8 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await width();
     await accessibility(page, "online investigation result");
     await capture?.(page, "report");
+    assert.equal(await button("Start a private case").count(), 0, "no private file controls on the bot-check page");
+    assert.equal(await page.locator("input[type=file]").count(), 0);
     const data = await save("Save evidence JSON");
     const note = await save("Save report");
     const digest = JSON.parse(data.toString()).sha256;
@@ -218,6 +232,10 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await width();
     await page.emulateMedia({ colorScheme: "dark" });
     await accessibility(page, "online result on a dark phone");
+    for (const [label, id] of [["Site statements", "site-statements"], ["All findings", "report-findings"], ["Next steps", "report-next"]]) {
+      await button(label).click();
+      assert.equal(await page.evaluate(() => document.activeElement.id), id);
+    }
     await capture?.(page, "mobile");
     await page.getByRole("button", { name: /^Inspect (?:P|D)/ }).first().click();
     await page.getByRole("heading", { name: /Visit evidence ·/ }).waitFor();
@@ -252,6 +270,53 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByText(/Imported evidence/).first().waitFor();
     await page.getByText(/Signed receipt included/).waitFor();
     await width();
+    await button("Start a private case").click();
+    await page.getByRole("heading", { name: /Private case/ }).waitFor();
+    await page.getByText("Add a note, source or custody record").click();
+    await page.getByLabel("Private entry").fill("Never export this note · hidden-marker");
+    assert.ok(await button("Save private case").isDisabled());
+    assert.ok(await button("Add a later study").isDisabled());
+    assert.ok(await page.getByLabel("Study to review").isDisabled());
+    let protectedDraft = false;
+    page.once("dialog", async dialog => {
+      protectedDraft = dialog.type() === "confirm" && dialog.message().includes("unsaved case");
+      await dialog.dismiss();
+    });
+    await button("Clear all").click();
+    assert.ok(protectedDraft);
+    assert.match(await page.getByLabel("Private entry").inputValue(), /hidden-marker/);
+    await button("Append entry").click();
+    await page.getByText(/Added to the local history/).waitFor();
+    await page.getByText("Preview a redacted copy").click();
+    const brief = await save("Save counts only");
+    assert.doesNotMatch(brief.toString(), /hidden-marker|example\.org|[0-9a-f]{64}|https?:/i);
+    const privateCase = await save("Save private case");
+    assert.equal(JSON.parse(privateCase.toString()).originals[0], data.toString());
+    assert.ok(privateCase.includes("hidden-marker"));
+    await open(Buffer.from("{}"), "Verify downloaded case");
+    await page.getByText(/copy does not match/).waitFor();
+    await open(privateCase, "Verify downloaded case");
+    await page.getByText("Saved file matches the current case.").waitFor();
+    await width();
+    await accessibility(page, "private investigation case");
+    await button("Clear all").click();
+    await open(privateCase, "Open private case");
+    await page.getByText(/Check history · 3 entries/).click();
+    await page.getByText(/hidden-marker/).waitFor();
+    const checkpoint = (await save("Save checkpoint")).toString().trim();
+    assert.equal(checkpoint, JSON.parse(privateCase).checkpoint);
+    await page.getByLabel("Independent case checkpoint").fill(checkpoint);
+    await page.getByText("Checkpoint matches this edition.").waitFor();
+    assert.ok((await save("Save exact original")).equals(data));
+    await open(data, "Add a later study");
+    await page.getByText(/existing case was kept/).waitFor();
+    await button("Read selected report").click();
+    await report.waitFor();
+    await width();
+    await button("Clear all").click();
+    await open(Buffer.from(privateCase.toString().replace("hidden-marker", "tampered-marker")), "Open private case");
+    await page.getByText(/Could not verify the case/).waitFor();
+    assert.equal(await page.getByText(/tampered-marker/).count(), 0);
     await button("Clear all").click();
     const invalid = JSON.parse(data.toString());
     invalid.receipt.claim.deployment = "f".repeat(40);

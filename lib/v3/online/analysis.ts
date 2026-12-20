@@ -1,13 +1,14 @@
 import { readbackMatches } from "./consent";
 import { channelCounts, channels, timeline } from "./activity";
 import { isThirdParty, partyKey } from "../../domain-utils";
-import { isTrackingServiceCategoryV3 } from "../schema";
 import { lookupEntityV3 } from "../entity-catalog";
 import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Bundle } from "./evidence";
 import type { Case, Visit } from "./record";
-import { chooseControls, usable } from "./schedule";
+import { chooseControls } from "./schedule";
+import { disclosures } from "./disclosures";
+import { flowFindings } from "./flow-findings";
 import { coverage as studyCoverage, pageName } from "./coverage";
 import { attributionFindings } from "./attribution";
 import { adChanges, documentCookies, lifetimes, paymentFindings, references as refs, visitorFinding, type Finding } from "./outcomes";
@@ -301,65 +302,6 @@ function dataNotes(file: Case, rows: Sample[]) {
   return result;
 }
 
-function disclosures(rows: Sample[]) {
-  const first = at(rows, "default", "entry");
-  const analytics = qualifying(first, (_, r) => viewed(r));
-  // The reversed second round can visit a different document first.
-  // A cookie in that jar cannot be attributed to the homepage alone.
-  const fresh = first.filter(s => s.firstInProfile);
-  const gaCookies = count(fresh, v => v.observed.before?.gaPresent ?? null);
-  const cookies = count(fresh, v => v.before ? v.before.cookies > 0 : null);
-  const third = count(fresh, v => v.before ? v.before.thirdParty > 0 : null);
-  const gpc = at(rows, "gpc", "entry");
-  const dnt = at(rows, "dnt", "entry");
-  const disclosures = rows.filter(r => r.profile < 0).flatMap(s => {
-    const visit = s.visit!;
-    const text = visit.notice;
-    // A revalidated locale landing can supply a statement. Its redirect
-    // still excludes the visit from every network comparison.
-    const routed = visit.detail?.routedFrom && usable(visit) &&
-      s.reasons.every(r => ["redirect", "navigation", "missing-headers", "signal"].includes(r)) &&
-      rows.some(r => r.profile >= 0 && r.usable && r.step.path === s.step.path);
-    if (!text || (!s.usable && !routed) || text.truncated) return [];
-    return text.statements.map(({ kind, quote }) => {
-      const cookieOnly = kind === "analytics-consent" && !/collect analytics/i.test(quote);
-      const comparison = cookieOnly ? gaCookies : kind === "analytics-consent" ? analytics : kind === "no-cookies" ? cookies :
-        kind === "no-third-party-cookies" ? third : kind === "honors-gpc" ? qualifying(gpc, (_, r) => beacon(r)) :
-          kind === "dnt-metrics" ? qualifying(dnt, (_, r) => beacon(r)) : null;
-      const detail = cookieOnly ? "_ga present on a fresh homepage visit" :
-        kind === "analytics-consent" ? "GA4 page views without a choice" :
-          kind === "no-cookies" ? "Cookies on fresh homepage visits" : kind === "no-third-party-cookies" ? "Third-party cookies on fresh homepage visits" :
-            kind === "honors-gpc" ? "Collection patterns with GPC" : "Collection patterns with DNT";
-      const context = visit.detail?.clauses.find(c => c.kind === kind);
-      const scoped = kind === "dnt-metrics" && /(?:metrics|analytics) section/i.test(quote);
-      const other = rows.filter(r => r.mode === "telemetry-off" && r.step.role === "opt-out-reopened");
-      const answer = comparison ? detail + " · " + ratio(comparison) + "." +
-        (scoped ? " The statement refers to a specific section. Check which tools it covers before interpreting other requests." : "") +
-        (kind === "honors-gpc" ? " GPC concerns sale or sharing. Network requests alone cannot determine whether it was honored." : "")
-        : kind === "telemetry-opt-out" ? (other.length ?
-          "Opt-out state on reopening · " + ratio(count(other, v => v.observed.before?.optOut ?? null)) +
-            ". Separate traffic can have a different purpose." : "The separate telemetry opt-out was untested.") :
-          "A browser observation cannot determine whether data was sold or shared under a legal definition.";
-      return { sample: s, quote, kind, context,
-        answer: (routed ? "Read after a locale redirect. A separate trial reached this path directly. " : "") + answer,
-        observations: comparison?.refs ?? (kind === "telemetry-opt-out" ? refs(other) : []),
-        review: !!comparison?.yes && ["analytics-consent", "no-cookies", "no-third-party-cookies"].includes(kind) };
-    });
-  });
-  const notices = rows.flatMap(s => s.profile < 0 && s.usable && s.visit?.notice?.identified ? [s.visit.notice] : []);
-  const matchedText = notices.flatMap(n => n.mentioned ?? []);
-  const identified = first.filter(s => s.usable).flatMap(s => s.visit!.recipients.flatMap(r => {
-    const entity = lookupEntityV3(r.site);
-    return r.responses && entity && isTrackingServiceCategoryV3(entity.category) ? [entity.entity] : [];
-  }));
-  const comparable = notices.length > 0 && notices.every(n => n.mentioned !== null);
-  return {
-    statements: disclosures, noticeFound: notices.length > 0, mentioned: unique(matchedText),
-    named: unique(identified.filter(item => matchedText.includes(item))),
-    unmatched: comparable ? unique(identified.filter(item => !matchedText.includes(item))) : []
-  };
-}
-
 export function inventory(file: Case, all: Sample[]) {
   const site = new URL(file.origin).hostname;
   const entries = new Map<string, {
@@ -379,7 +321,7 @@ export function inventory(file: Case, all: Sample[]) {
     }
     for (const r of v.recipients) {
       const entry = entries.get(r.site) ?? {
-        site: r.site, thirdParty: isThirdParty(site, r.site), service: lookupEntityV3(r.site)?.entity ?? null,
+        site: r.site, thirdParty: isThirdParty(site, r.site), service: r.site === "googletagmanager.com" ? "Shared Google script host" : lookupEntityV3(r.site)?.entity ?? null,
         attempts: 0, responses: 0, scripts: 0, posts: 0, after: 0, formats: new Set<string>(), observations: [] as Sample[]
       };
       entry.observations.push(sample);
@@ -416,7 +358,7 @@ function partialResponses(all: Sample[]): Finding[] {
 }
 
 function lead(file: Case, questions: Finding[], defaultView: Comparison | undefined,
-  controls: ReturnType<typeof controlSummary>) {
+  controls: ReturnType<typeof controlSummary>, policy: Finding | undefined) {
   const { old, exposed, pre, after, open, reopened, confirmed, saved } = controls;
   const matched = (key: string) => questions.find(x => x.key === key)!;
   if (!defaultView) return {
@@ -458,6 +400,9 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
         "We saw no matching requests after confirmation, including during the later scroll and when we reopened the page with the refusal saved."
     };
   }
+  if (policy) return policy;
+  const fields = questions.find(q => q.key === "field-names");
+  if (fields) return fields;
   const identifiers = questions.find(q => q.key === "categories");
   if (identifiers) return identifiers;
   const pattern = questions.find(q => q.key.startsWith("channel-entry-"));
@@ -489,15 +434,25 @@ export function analyze(bundle: Bundle) {
   const matrix = comparison(file, all);
   const first = matrix.find(m => m.mode === "default" && m.document === "entry");
   const controls = controlSummary(file, all);
-  const source = disclosures(all);
+  const source = disclosures(all, new URL(file.origin).hostname);
   const recipients = inventory(file, all);
   const patterns = channels(file, all);
-  const notes = [...controls.notes, ...paymentFindings(file, matrix), ...patternNotes(file, matrix, patterns),
+  const notes = [...controls.notes, ...flowFindings(file, all), ...paymentFindings(file, matrix), ...patternNotes(file, matrix, patterns),
     ...signalNotes(matrix), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(all)];
-  const headline = lead(file, notes, first, controls);
+  const flagged = source.statements.find(d => d.identified && d.signalLead);
+  const priority = flagged?.signalLead ? {
+    key: "dnt-ads", question: "Did an ad script request get a response with Do Not Track?",
+    answer: flagged.signalLead.answer,
+    limit: "Check the scope of statement " + flagged.id + ". A shared script can serve several purposes. A response alone cannot show execution or use.",
+    refs: [...refs([flagged.sample]), ...flagged.signalLead.refs]
+  } : undefined;
+  const headline = lead(file, notes, first, controls, priority);
   const visitor = visitorFinding(file, all, matrix);
   const study = studyCoverage(file, all);
   const actions: string[] = [];
+  for (const statement of source.statements) {
+    if (statement.review && !actions.includes(statement.next)) actions.push(statement.next);
+  }
   if (controls.exposed.yes) actions.push("Exclude privacy forms from automatic form-start tracking. Check both field orders before and after the change.");
   if (controls.old.yes) actions.push("Keep previous analytics cookies off denied-state requests. Verify the outgoing Cookie header as well as the event ID.");
   if (notes.some(n => n.key.startsWith("permissions-") && n.summary)) {
@@ -538,7 +493,7 @@ export function analyze(bundle: Bundle) {
     "The site can change its behavior for automated visitors. Zero applies to these pages, windows and detectors only. Server retention, forwarding, identity matching and legal compliance remain unknown."
   ];
   return {
-    all, matrix, recipients, source, notes, headline, actions, method, region, coverage, study, visitor, highlights, observed: completed.length,
+    all, matrix, recipients, source, notes, headline, flagged, actions, method, region, coverage, study, visitor, highlights, observed: completed.length,
     sequence: timeline(all), patterns,
     name: (mode: Variant) => condition(file, mode), page: pageName
   };

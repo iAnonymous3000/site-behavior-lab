@@ -302,6 +302,11 @@ jobs:
       - name: Cloudflare Worker typecheck
         run: npm run cf:typecheck
 
+      - name: Reproduce public investigation citations from publication history
+        run: |
+          node node_modules/typescript/bin/tsc -p tsconfig.test.json
+          node scripts/build-evidence-index.mjs --verify
+
       - name: Resolve the trusted corrections baseline
         id: corrections_baseline
         env:

@@ -1,6 +1,7 @@
 import { changesChoice, type Step, type Variant } from "../journey/plan";
 import { check } from "../journey/shape";
-import { repeats, VISIT_LIMIT } from "./protocol";
+import { supporting } from "./review";
+import { ONLINE_VERSION, repeats, VISIT_LIMIT } from "./protocol";
 import type { Case, Discovery, Visit } from "./record";
 import type { Purpose } from "./discovery";
 
@@ -19,11 +20,30 @@ export function usable(visit: Visit) {
 }
 
 export function chooseControls(discovery: Discovery[]) {
-  const eligible = discovery.filter(({ visit }) => usable(visit));
+  const eligible = discovery.filter(({ visit }) => !supporting(visit.document) && usable(visit));
   const radio = eligible.find(r => r.visit.control === "radio");
   const reject = eligible.find(r => r.visit.control === "reject-all");
   const optOut = eligible.find(r => r.visit.control === "telemetry");
   return { settings: radio ?? reject, optOut };
+}
+
+/** Precommit one fresh pair from discovery alone. Never choose a retest
+ * because an experiment failed or because a result looks surprising. */
+export function followUp({ intent, discovery }: Inputs) {
+  if (intent.version !== ONLINE_VERSION) return null;
+  const pages = discovery.filter(d => usable(d.visit) && d.visit.notice?.identified && !d.visit.notice.truncated);
+  const promises = pages.flatMap(d => d.visit.notice!.statements.map(s => s.kind));
+  if (promises.includes("dnt-ads") || promises.includes("dnt-metrics")) {
+    return { signal: "dnt", reason: "A notice describes Do Not Track." } as const;
+  }
+  if (promises.includes("honors-gpc") || promises.includes("gpc-sale")) {
+    return { signal: "gpc", reason: "A notice mentions honoring Global Privacy Control." } as const;
+  }
+  if (discovery[0]?.visit.detail?.review?.flows.some(f => f.route.startsWith("ads-") ||
+    f.fields.some(k => ["health", "identity", "financial", "benefits"].includes(k)))) {
+    return { signal: "gpc", reason: "Discovery found an advertising route or a potentially sensitive field name." } as const;
+  }
+  return null;
 }
 
 /** Reconstruct the schedule from public choices and the discovery record.
@@ -81,6 +101,13 @@ export function schedule({ discovery, intent, origin, related }: Inputs): Trial[
   }
   if (intent.markers) add("markers", 1, pages);
   const total = () => discovery.length + trials.reduce((n, t) => n + t.visits.length, 0);
+  const extra = followUp({ discovery, intent, origin, related });
+  const follow = () => {
+    if (extra && total() + 2 <= VISIT_LIMIT) {
+      add("default", 3, [pages[0]]);
+      add(extra.signal, 3, [pages[0]]);
+    }
+  };
   if (repeat) {
     // Allocate WHOLE diagnostics up front. Never recycle the budget of a
     // failed visit or make a replacement trial depend on its outcome.
@@ -90,6 +117,7 @@ export function schedule({ discovery, intent, origin, related }: Inputs): Trial[
       if (total() > VISIT_LIMIT) trials.length = start;
     };
     check(total() <= VISIT_LIMIT);
+    follow();
     if (permitted && settings) {
       if (settings.path !== entry.path) fit(() => {
         for (const round of [1, 2]) add("untouched", round,
@@ -118,9 +146,15 @@ export function schedule({ discovery, intent, origin, related }: Inputs): Trial[
     action("withdraw", settings, 1, pages);
   }
   if (permitted && optOut) action("telemetry-off", optOut, 1, pages);
-  add("gpc-header", 1, pages);
-  add("dnt-header", 1, pages);
+  // Reserve the already authorized combined choice before optional
+  // header-only diagnostics. Preserve the original order for older files.
+  const combined = permitted && settings ? 2 + pages.filter(p => p.path !== settings.path).length : 0;
+  if (total() + combined + 2 * pages.length <= VISIT_LIMIT) {
+    add("gpc-header", 1, pages);
+    add("dnt-header", 1, pages);
+  }
   if (permitted && settings) action("gpc-analytics-off", settings, 1, pages);
+  follow();
 
   check(total() <= VISIT_LIMIT);
   return trials;
