@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { readResponseBytesWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
+import { parseStrictJson } from "../lib/strict-json.ts";
 
 export async function checkInvestigation(browser, baseUrl, report, checkAccessibility) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 920 } });
@@ -220,6 +222,18 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
   }
 }
 
+// The response must stay bounded even when the declared length is missing,
+// the content is compressed or a server stalls after returning headers.
+async function studyDownload(url, maxBytes) {
+  const label="Published study download";
+  return withHttpOperationDeadline({timeoutMs:10000,label},async signal=>{
+    const response=await fetch(url,{signal,redirect:"error",credentials:"omit"});
+    const bytes=await readResponseBytesWithinLimit(response,{maxBytes,label});
+    assert.equal(response.status,200);
+    return Buffer.from(bytes);
+  });
+}
+
 export async function checkPublishedStudy(browser,baseUrl,checkAccessibility) {
   const context=await browser.newContext({viewport:{width:1280,height:960}});
   const requests=[], failures=[];
@@ -241,9 +255,8 @@ export async function checkPublishedStudy(browser,baseUrl,checkAccessibility) {
     await checkWidth();
     const downloads=await page.locator('article a[download]').evaluateAll(links=>links.map(a=>[a.download,a.href]));
     assert.equal(downloads.length,9);
-    const indexResponse=await context.request.get(root+"index.json",{maxRedirects:0,timeout:10000});
-    assert.equal(indexResponse.status(),200);
-    const index=await indexResponse.json();
+    const utf8=new TextDecoder("utf-8",{fatal:true});
+    const index=parseStrictJson(utf8.decode(await studyDownload(root+"index.json",32*1024)));
     assert.equal(index.schema,"sbl-study-index/1");
     assert.equal(new URL(index.url).pathname,new URL(root).pathname);
     assert.equal(index.experiments.reduce((n,r)=>n+r.visits,0),90);
@@ -257,15 +270,14 @@ export async function checkPublishedStudy(browser,baseUrl,checkAccessibility) {
         const link=id+suffix;
         const url=root+link;
         assert.equal(downloads.filter(([label,href])=>label===link && href===url).length,1);
-        const response=await context.request.get(url,{maxRedirects:0,timeout:10000});
-        assert.equal(response.status(),200);
-        const data=await response.body();
+        const limit=suffix===".json"?source.length:suffix==="-plan.json"?plan.length:1024*1024;
+        const data=await studyDownload(url,limit);
         const matching=indexed.filter(f=>f.url===index.url+link);
         assert.equal(matching.length,1);
         assert.equal(matching[0].bytes,data.length);
         assert.equal(matching[0].sha256,createHash("sha256").update(data).digest("hex"));
         if(suffix==="-findings.json"){
-          const result=JSON.parse(data);
+          const result=parseStrictJson(utf8.decode(data));
           assert.equal(result.sourceSha256,createHash("sha256").update(source).digest("hex"));
           assert.equal(result.withGaps,0);
           assert.equal(result.plannedVisits,JSON.parse(source).profiles.flatMap(p=>p.visits).length);
