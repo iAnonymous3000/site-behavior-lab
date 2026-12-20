@@ -72,9 +72,10 @@ export class ScanAdmissionPathHarness extends DurableObject {
     if (route === INVESTIGATION_PATH && request.method === "POST") {
       const intent = readIntent(await request.clone().json());
       if (intent.version === ONLINE_VERSION) {
-        // Exercise the real stream and signature, with no dependency on a
-        // running browser. An unsuccessful study is still explicitly scoped.
-        return investigationStream(intent, request.signal, async (input, _, announce, record) => {
+        // Simulate a container returning an internally consistent study
+        // with the wrong scope. Only the edge has the original admission.
+        const returned = intent.origin === "https://mismatch.example.org" ? { ...intent, markers: !intent.markers } : intent;
+        return investigationStream(returned, request.signal, async (input, _, announce, record) => {
           const step = { phase: "discovery", document: "entry", variant: "default", role: "page", round: 1, number: 1 } as const;
           const visit = blankVisit("entry", { page: 1, role: "page" }, true);
           visit.observed.gaps.push("navigation");

@@ -420,6 +420,19 @@ test("the production Worker refuses a scan with too many comparison arms before 
     assert.equal(file.receipt?.claim.deployment, "1".repeat(40));
     assert.equal(file.receipt?.claim.evidenceSha256, file.sha256);
     assert.ok(!JSON.stringify(file).includes(turnstileToken));
+    const different = { ...live, origin: "https://mismatch.example.org" };
+    const mismatch = await investigate({ ...different, turnstileToken },
+      undefined, { "cf-connecting-ip": "203.0.113.102" });
+    assert.equal(mismatch.status, 200);
+    // The stream has already started. A different scope must break
+    // receipt issuance even though the scanner's file hashes correctly.
+    const bytes = new Uint8Array(await mismatch.arrayBuffer());
+    const frames = new TextDecoder().decode(bytes).trim().split("\n").map(line => JSON.parse(line));
+    assert.ok(frames.some(frame => frame.claim));
+    assert.ok(frames.every(frame => !frame.proof));
+    const receiving = readStream(different, () => {});
+    assert.throws(() => receiving.onChunk(bytes));
+    assert.equal(receiving.interrupted(), null);
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });
