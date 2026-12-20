@@ -61,6 +61,13 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     const effectiveRealm = ${JSON.stringify(realm)} === "main" && !isTop ? "iframe" : ${JSON.stringify(realm)};
     const state = { events: [], droppedEvents: 0 };
     const keptByApi = new Map();
+    // Keep attempted names out of the public event log. An attempt need
+    // not succeed. Only report a name if this document can also read it.
+    const cookieWrites = new WeakMap();
+    const saveCookieName = cookieWrites.set.bind(cookieWrites);
+    const readCookieName = cookieWrites.get.bind(cookieWrites);
+    let visibleCookieNames;
+    const hasVisibleName = Function.prototype.call.bind(Set.prototype.has);
     const fontSources = new Map();
     const familyOf = (${checkedFontFamily.toString()});
     const minFamilies = ${FONT_FAMILY_THRESHOLD};
@@ -155,6 +162,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       event.scriptDomain = extractScriptDomain(font ? detail : undefined);
       if (font) rememberFont(event);
       if (newHint) hintExamples.add(event);
+      return event;
     }
 
     function wrapMethod(proto, prop, api, extractDetail) {
@@ -299,19 +307,57 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       });
     }
 
-    // 6. Count setter attempts without inspecting the argument. Chromium
-    // can reject a write silently, and a later jar snapshot cannot prove it.
+    // 6. Never coerce an argument twice or keep a value. Names are
+    // optional positive hints, separate from the count of all attempts.
     if (typeof Document !== "undefined") {
       try {
         const desc = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
         if (desc && desc.set && desc.get) {
+          const read = desc.get.bind(document);
+          const slice = Function.prototype.call.bind(String.prototype.slice);
+          const find = Function.prototype.call.bind(String.prototype.indexOf);
+          const Names = Set;
+          const add = Function.prototype.call.bind(Names.prototype.add);
+          // Never feed a value to a page-overridable string method or leave
+          // it in the realm's legacy RegExp input and capture properties.
+          function cookieName(line, pos) {
+            const limit = pos + 96;
+            while (pos < limit && (line[pos] === " " || line[pos] === "\\t")) pos++;
+            const start = pos;
+            for (; pos < line.length && pos < limit && pos - start <= 80; pos++) {
+              const ch = line[pos];
+              if (ch === "=" && pos > start) return slice(line, start, pos);
+              if (!(ch >= "A" && ch <= "Z" || ch >= "a" && ch <= "z" || ch >= "0" && ch <= "9" ||
+                  ch === "_" || ch === "." || ch === "-")) return;
+            }
+          }
+          visibleCookieNames = () => {
+            const names = new Names();
+            const line = read();
+            if (line.length <= 32768) {
+              for (let pos = 0; pos < line.length;) {
+                const name = cookieName(line, pos);
+                if (name) add(names, name);
+                const end = find(line, ";", pos);
+                if (end < 0) break;
+                pos = end + 1;
+              }
+            }
+            return names;
+          };
           Object.defineProperty(Document.prototype, "cookie", {
             configurable: true,
             get() {
               return desc.get.call(this);
             },
             set(value) {
-              try { record("document.cookie.write"); } catch {}
+              try {
+                const event = record("document.cookie.write");
+                if (event && this === document && typeof value === "string") {
+                  const name = cookieName(value, 0);
+                  if (name) saveCookieName(event, name);
+                }
+              } catch {}
               return desc.set.call(this, value);
             }
           });
@@ -323,7 +369,15 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     try {
       Object.defineProperty(globalThis, ${JSON.stringify(FINGERPRINT_V3_GLOBAL_KEY)}, {
         get() {
-          const copy = e => ({ ...e, detail: e.detail ? { ...e.detail } : undefined });
+          let visible;
+          if (visibleCookieNames && keptByApi.has("document.cookie.write")) {
+            try { visible = visibleCookieNames(); } catch {}
+          }
+          const copy = e => {
+            const name = readCookieName(e);
+            const detail = name && visible && hasVisibleName(visible, name) ? { cookieName: name } : e.detail;
+            return { ...e, detail: detail ? { ...detail } : undefined };
+          };
           const thresholdEvidence = [];
           if (state.droppedEvents) {
             const retained = new Set(state.events);

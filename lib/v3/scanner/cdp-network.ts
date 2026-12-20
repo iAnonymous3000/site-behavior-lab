@@ -237,6 +237,10 @@ export class CdpNetworkV3 {
   private readonly earlyExtraInfo = new Map<string, Pick<MutableRequest, "requestExtraInfoCount" | "responseExtraInfoCount">>();
   private readonly requestsByUrl = new Map<string, MutableRequest[]>();
   private readonly orderedRequests: MutableRequest[] = [];
+  // Temporary, bounded name index. No header line, value or unmatched
+  // name survives the visit. Never join by URL or across redirect hops.
+  private readonly cookieResponses = new Map<number, { names: string[]; blocked: number }>();
+  private cookieNameBudget = 1_500;
   private readonly pendingRouteBlocks: Array<{ url: string; method?: string }> = [];
   private readonly websocketsById = new Map<string, MutableWebSocket>();
   private readonly wsKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
@@ -558,6 +562,7 @@ export class CdpNetworkV3 {
     const existing = this.requestsByCdpId.get(requestId);
     const redirectResponse = params.redirectResponse as Record<string, unknown> | undefined;
     if (existing && redirectResponse) {
+      this.cookieResponses.delete(existing.id);
       // ExtraInfo events share the redirect chain's ID and can arrive late.
       // Reserve the previous hop's pair before judging the new destination.
       if (params.redirectHasExtraInfo !== false) existing.priorExtraInfoPairs++;
@@ -796,13 +801,48 @@ export class CdpNetworkV3 {
   private onResponseExtraInfo(params: Record<string, unknown>): void {
     const entry = this.countExtraInfo(String(params.requestId ?? ""), "responseExtraInfoCount");
     if (!entry) return;
+    this.cookieResponses.delete(entry.id);
     const headers = normalizeHeaderMap(params.headers);
     const merged = extractAllowlistedResponseHeaders(headers);
     if (typeof headers["set-cookie"] === "string" && headers["set-cookie"].length > 0) {
       const count = headers["set-cookie"].split("\n").filter((l) => l.trim().length > 0).length;
       merged.setCookieCount = Math.max(merged.setCookieCount ?? 0, count);
+      if (entry.responseExtraInfoCount === 1 && !entry.redirectChain.length && !entry.priorExtraInfoPairs &&
+          Array.isArray(params.blockedCookies) && params.blockedCookies.length <= count) {
+        const blocked = params.blockedCookies.length;
+        const names: string[] = [];
+        // A blocked line in a batch makes attributing the batch ambiguous.
+        if (!blocked && count <= this.cookieNameBudget && headers["set-cookie"].length <= 32_768) {
+          this.cookieNameBudget -= count;
+          for (const line of headers["set-cookie"].split("\n")) {
+            const separator = line.indexOf("=");
+            if (separator < 1) continue;
+            const name = line.slice(0, separator).trimStart();
+            if (/^[a-zA-Z0-9_.-]{1,80}$/.test(name)) names.push(name);
+          }
+        }
+        if (blocked || names.length) this.cookieResponses.set(entry.id, { names, blocked });
+      }
     }
     entry.responseHeaders = { ...entry.responseHeaders, ...merged };
+  }
+
+  /** Match only rows visible in the frozen request log. A repeated name
+   * on multiple responses cannot be assigned a single response. */
+  cookieResponseIds(rows: readonly NetworkRequestV3[]) {
+    const matches = new Map<string, number | null>();
+    for (const row of rows) {
+      const response = this.cookieResponses.get(row.id);
+      if (!response || row.redirectChain.length || row.fromServiceWorker || row.shields.blocked ||
+          !row.status || row.status < 100 || row.status > 999 || !Number.isInteger(row.status) ||
+          !row.responseHeaders.setCookieCount) continue;
+      if (response.blocked) row.responseHeaders.blockedSetCookieCount = response.blocked;
+      for (const name of response.names) {
+        const key = JSON.stringify([row.domain, name]);
+        matches.set(key, matches.has(key) ? null : row.id);
+      }
+    }
+    return matches;
   }
 
   private onLoadingFinished(params: Record<string, unknown>): void {

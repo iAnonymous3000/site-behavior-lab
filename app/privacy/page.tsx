@@ -59,6 +59,28 @@ export default function PrivacyPage() {
       </section>
 
       <section className="legal-section">
+        <h2>Investigating a saved visit</h2>
+        <p>
+          Loading <Link href="/investigate/" prefetch={false}>Investigate</Link> downloads the viewer and a public
+          example. After it loads, you can disconnect before opening a file. It reads selected files in this tab
+          without uploading them, loading addresses from the report or saving your case in browser storage.
+          Checking a digest happens locally too. A file or digest can identify a case.
+        </p>
+        <p>
+          Clear all removes the open reports from the view. It cannot erase files, downloads, screenshots,
+          extension records or copies the operating system may keep. Exported notes include request positions,
+          phases and outcomes. Someone with the original report may be able to match them.
+        </p>
+        <p>
+          The optional <code>record</code> command visits a page from your computer in a fresh browser context.
+          The site and other hosts it contacts may see your network address. Keep the file private.
+          It includes a reduced report and references to requests associated with script activity.
+          Ordinary v3 reports can include function names in call stacks. Local recordings omit those names.
+          Avoid sensitive addresses, logged-in pages and shared folders.
+        </p>
+      </section>
+
+      <section className="legal-section">
         <h2>Local PageGraph imports</h2>
         <p>
           Opening a paired PageGraph <code>.graphml</code> and <code>.meta.json</code> file is a browser-only import.
@@ -80,6 +102,10 @@ export default function PrivacyPage() {
           Single mode requests one visit. Each comparison adds a separate visit, for up to three visits per
           attempt on the public scanner. The site sees traffic from the scanner. Each visit can record network
           requests, cookie names, storage keys and browser API calls.
+        </p>
+        <p>
+          The scanner can briefly compare cookie values in memory and match a stored cookie name to a response
+          or a script write attempt. The report omits the values, their comparison hashes and raw cookie headers.
         </p>
         <p>
           If the shared Chromium browser disconnects and time remains, the scanner may retry the whole set of

@@ -145,6 +145,11 @@ distinguishes a failed load from a measurement that did not run.
   measured size, even if an older report lists zero. HttpOnly identifies
   an HTTP-set cookie. A script write attempt cannot identify which cookie
   survived or whether the browser accepted the write.
+  From `sbl-v3.28.0`, [investigation clues](investigate.md#interpret-cookie-evidence)
+  can identify matching names and hosts, explicit rejections and changes
+  between snapshots. A missing clue cannot rule out a write. A local
+  recording can add page script activity. Its two windows cannot cover
+  every frame or worker, and enabling the profiler can change the visit.
   Browser API calls alone cannot establish an intent to fingerprint.
 - **Fingerprinting events.** Each instrumented document or worker has
   600 slots for auxiliary observations. Earlier scanners could miss every

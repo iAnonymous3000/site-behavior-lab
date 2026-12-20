@@ -36,7 +36,7 @@ import { validateReportEvidenceV3 } from "../summary-evidence";
 import type { CnameResolverFnV3 } from "../probes/cname-probe";
 import { partitionedStorageProfileV3 } from "./chromium-profile";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
-import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
+import { runScanArmV3, type LocalScriptProbeV3, type SharedArmCachesV3 } from "./run-arm";
 import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
 import { resolveWholeScanDeadlineMsV3 } from "../scan-deadlines";
 import { SCANNER_V3_VERSION } from "./version";
@@ -47,6 +47,7 @@ export { SCANNER_V3_VERSION };
 export type { ScanRequestV3 };
 
 export type ScanSiteV3Deps = {
+  localScriptProbe?: LocalScriptProbeV3;
   browser?: Browser;
   /** A planned study visit must retain a failed attempt rather than silently repeating it. */
   disableBrowserRetry?: boolean;
@@ -291,6 +292,11 @@ export function applyProxyCoverageV3(
 
 /** Execute a full v3 scan (lead arm + concurrent comparison arms) and return a redacted ScanReportV3. */
 export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = {}): Promise<ScanReportV3> {
+  if (deps.localScriptProbe && (request.acquisition !== "cli" || !deps.disableBrowserRetry || request.comparisons?.length ||
+      request.activeInputProbe !== false || request.policyCheck !== false || request.consentMode !== "observe" ||
+      request.scrollCheck !== true || request.gpcEnabled || request.shieldsMode !== "off" || request.device !== "desktop")) {
+    throw new Error("Local script observation requires a single read-only desktop visit.");
+  }
   // Enroll before any preflight await. Explicit shutdown must retire even
   // scans that have not reached browser acquisition yet.
   const shutdown = sharedBrowserShutdown.signal;
@@ -376,6 +382,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
         const settled = await Promise.allSettled(
           batch.map((spec) =>
             runScanArmV3({
+              localScriptProbe: deps.localScriptProbe,
               armId: spec.armId,
               label: spec.label,
               axis: spec.axis,
@@ -433,6 +440,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     if (proxy) applyProxyCoverageV3(proxy, armResults.map(({ arm }) => arm));
 
     const [leadResult, ...comparisonResults] = armResults;
+    deps.localScriptProbe?.match(leadResult.arm);
     const allSentinels = armResults.flatMap((r) => r.sentinelsUsed);
 
     const canonicalDomain = canonicalVisitDomainV3(leadResult.arm.finalUrl, targetUrl);

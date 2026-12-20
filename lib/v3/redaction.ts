@@ -357,6 +357,7 @@ function redactRequest(req: NetworkRequestV3, sentinels: readonly string[] = [])
   const rsh = req.responseHeaders ?? {};
   const cleanRespHeaders: NetworkRequestV3["responseHeaders"] = {
     ...(typeof rsh.setCookieCount === "number" ? { setCookieCount: rsh.setCookieCount } : {}),
+    ...(typeof rsh.blockedSetCookieCount === "number" ? { blockedSetCookieCount: rsh.blockedSetCookieCount } : {}),
     ...(rsh.cacheControl ? { cacheControl: redactBoundedMetadataString(String(rsh.cacheControl), 128, sentinels) } : {}),
     ...(rsh.etagPresent ? { etagPresent: true } : {}),
     ...(rsh.accessControlAllowOrigin
@@ -434,6 +435,12 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
       ttlDays: cookie.ttlDays,
       partitionKey: cookie.partitionKey ? redactOriginV3(cookie.partitionKey, sentinels) : null,
       setVia: cookie.setVia,
+      ...(cookie.observations && redactStorageOrCookieKey(cookie.name, sentinels) === cookie.name &&
+        scrubSentinelsInHost(cookie.domain, sentinels) === cookie.domain ? { observations: {
+        ...(cookie.observations.responseId !== undefined ? { responseId: cookie.observations.responseId } : {}),
+        ...(cookie.observations.scriptAttempt ? { scriptAttempt: true as const } : {}),
+        ...(cookie.observations.changedIn ? { changedIn: cookie.observations.changedIn } : {})
+      } } : {}),
       phase: cookie.phase,
       entity: scrubEntitySentinels(cookie.entity, sentinels)
     })),

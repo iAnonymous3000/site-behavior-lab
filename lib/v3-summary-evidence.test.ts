@@ -125,7 +125,7 @@ test("persistence and readback reject a contradictory modern report without rewr
   assert.equal(JSON.stringify(report), original);
 });
 
-const currentMinor = 27;
+const currentMinor = 28;
 for (let minor = 6; minor < currentMinor; minor++) {
   const previous = `sbl-v3.${minor}.0`;
   test(`a change in measurement rules cannot establish a site regression against ${previous}`, () => {

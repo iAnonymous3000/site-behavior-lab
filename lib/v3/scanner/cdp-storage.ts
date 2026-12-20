@@ -116,6 +116,8 @@ export class CdpStorageV3 {
 
 /** A single final read. Its inventory and partition counts never carry over to another read. */
 class StorageRead {
+  /** Only document events have a frame whose host we can check. */
+  readonly cookieAttempts = new Set<string>();
   readonly storage: StorageRecordV3[] = [];
   omittedStorage = 0;
   private readonly frames: StorageFrame[] = [];
@@ -239,6 +241,11 @@ class StorageRead {
         else storageCoverage.sessionStorage.failed += 1;
 
         for (const ev of fingerprintEvidenceV3(snapshot.fp)) {
+          if (ev.api === "document.cookie.write" && this.cookieAttempts.size < 500 &&
+              typeof ev.detail?.cookieName === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(ev.detail.cookieName) &&
+              frame.url() === frameUrl) {
+            this.cookieAttempts.add(JSON.stringify([host, ev.detail.cookieName]));
+          }
           if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
             fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `frame:${frameIdx}` } });
           } else {

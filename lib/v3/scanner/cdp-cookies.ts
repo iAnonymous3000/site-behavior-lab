@@ -1,4 +1,5 @@
 import type { Cookie } from "playwright";
+import { sha256Hex } from "../../sha256";
 import { partyKey, partyRegistrableDomain } from "../../domain-utils";
 import { attributeDomainV3 } from "../entity-catalog";
 import { CMP_COOKIE_NAMES_V3, type RawCmpCookieV3 } from "../probes/consent-probe";
@@ -7,6 +8,8 @@ import { raceTimeout, type CdpReadSourceV3 } from "./cdp-read";
 import { waitForScanOperationV3 } from "./wait-for-operation";
 
 export const MAX_V3_COOKIES = 500;
+
+type CookieSample = { first: ScanPhaseName; digest: string; changed?: ScanPhaseName };
 
 // Chromium can keep a partitioned cookie and an ordinary cookie with the
 // same domain, path and name. The leading dot distinguishes a domain cookie
@@ -24,11 +27,28 @@ function cookieKey(cookie: Cookie): string {
   ]);
 }
 
-/** Tracks first observations across phases. Raw CMP values only feed consent verification. */
+/** Only the phase of a sampled change leaves the collector. These transient
+ * equality checks never identify a writer or survive into the report. */
 export class CdpCookiesV3 {
-  private readonly firstSeenCookiePhase = new Map<string, ScanPhaseName>();
+  private readonly samples = new Map<string, CookieSample>();
 
   constructor(private readonly source: Pick<CdpReadSourceV3, "page" | "context" | "firstPartyReg" | "currentPhase">) {}
+
+  private observe(cookie: Cookie, phase: ScanPhaseName): CookieSample {
+    const key = cookieKey(cookie);
+    const digest = sha256Hex(cookie.value);
+    const previous = this.samples.get(key);
+    if (!previous) {
+      const sample = { first: phase, digest };
+      this.samples.set(key, sample);
+      return sample;
+    }
+    if (previous.digest !== digest) {
+      previous.changed ??= phase;
+      previous.digest = digest;
+    }
+    return previous;
+  }
 
   async snapshotPhase(phase: ScanPhaseName, isCurrent: () => boolean): Promise<boolean> {
     // A page-target Storage.getCookies can return the default browser
@@ -42,10 +62,7 @@ export class CdpCookiesV3 {
     if (!isCurrent()) return false;
     for (const cookie of cookies.slice(0, MAX_V3_COOKIES)) {
       if (!cookie.name || !cookie.domain) continue;
-      const key = cookieKey(cookie);
-      if (!this.firstSeenCookiePhase.has(key)) {
-        this.firstSeenCookiePhase.set(key, phase);
-      }
+      this.observe(cookie, phase);
     }
     return true;
   }
@@ -119,6 +136,7 @@ export class CdpCookiesV3 {
       const setVia: CookieRecordV3["setVia"] = httpOnly ? "http" : "unknown";
 
       const cookiePath = typeof raw.path === "string" ? raw.path : "/";
+      const sample = this.observe(raw, this.source.currentPhase);
       cookies.push({
         name,
         domain,
@@ -133,7 +151,8 @@ export class CdpCookiesV3 {
         ttlDays,
         partitionKey: raw.partitionKey || null,
         setVia,
-        phase: this.firstSeenCookiePhase.get(cookieKey(raw)) ?? this.source.currentPhase,
+        phase: sample.first,
+        ...(sample.changed ? { observations: { changedIn: sample.changed } } : {}),
         entity: attributeDomainV3(domain, { registrableDomain: reg })
       });
     }

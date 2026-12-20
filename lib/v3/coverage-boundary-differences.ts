@@ -89,9 +89,10 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "response-header-policy-declarations",
     note:
-      "A v3 report keeps a fixed allowlist of response-header facts for each request: how many Set-Cookie headers arrived; the Cache-Control, Access-Control-Allow-Origin, Referrer-Policy, and Clear-Site-Data values; and whether an ETag, an Access-Control-Allow-Credentials value of true, a Content-Security-Policy, a Permissions-Policy or Feature-Policy, and a Strict-Transport-Security header were present. It keeps no other response header. For Content-Security-Policy, Permissions-Policy, and Strict-Transport-Security it records presence only, so what such a policy allows is still not in a report.",
+      "A v3 report records the Set-Cookie header count. From scanner 3.28 it can also count explicit rejections on direct responses. The allowlist includes Cache-Control, Access-Control-Allow-Origin, Referrer-Policy and Clear-Site-Data values. It also covers the presence of an ETag, an Access-Control-Allow-Credentials value of true, a Content-Security-Policy, a Permissions-Policy or Feature-Policy, and a Strict-Transport-Security header. It keeps no other response header. For Content-Security-Policy, Permissions-Policy, and Strict-Transport-Security it records presence only, so what such a policy allows is still not in a report.",
     evidence: [
       { file: CDP_NETWORK, text: "merged.setCookieCount = Math.max(merged.setCookieCount ?? 0, count);" },
+      { file: CDP_NETWORK, text: "row.responseHeaders.blockedSetCookieCount = response.blocked;" },
       { file: CDP_NETWORK, text: 'if (headers["cache-control"]) out.cacheControl = headers["cache-control"].slice(0, 128);' },
       { file: CDP_NETWORK, text: 'if (headers["etag"]) out.etagPresent = true;' },
       { file: CDP_NETWORK, text: 'if (headers["content-security-policy"]) out.contentSecurityPolicyPresent = true;' },

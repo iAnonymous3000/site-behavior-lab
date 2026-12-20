@@ -226,6 +226,48 @@ function describeMismatch(visit: string, field: string, reported: number, expect
 }
 
 function cookieEvidenceIssue(arm: ScanArmV3): string | null {
+  // An attempt is a separate observation from the final jar. Check
+  // references inside this visit only. Do not turn one into a setter.
+  if (arm.cookies.some(cookie => cookie.observations)) {
+    const rows = new Map<number, NetworkRequestV3 | null>();
+    for (const row of arm.network) rows.set(row.id, rows.has(row.id) ? null : row);
+    const names = new Set<string>();
+    const shared = new Set<string>();
+    const key = (c: ScanArmV3["cookies"][number]) => JSON.stringify([c.domain, c.name]);
+    for (const cookie of arm.cookies) {
+      const k = key(cookie);
+      if (names.has(k)) shared.add(k);
+      names.add(k);
+    }
+    const budget = new Map<number, number>();
+    let scripts = arm.fingerprinting.find(row => row.kind === "document-cookie-writes")?.count ?? 0;
+    const phases = arm.phases.map(p => p.name);
+    for (const [i, cookie] of arm.cookies.entries()) {
+      const observed = cookie.observations;
+      if (!observed) continue;
+      const field = `cookies[${i}].observations`;
+      if (observed.changedIn && (!phases.includes(cookie.phase) || phases.indexOf(observed.changedIn) < phases.indexOf(cookie.phase))) {
+        return `${field} has a change before the first observation or outside the visit`;
+      }
+      if (!observed.scriptAttempt && !observed.responseId) continue;
+      if (cookie.partitionKey !== null || shared.has(key(cookie)) || !/^[a-zA-Z0-9_.-]{1,80}$/.test(cookie.name)) {
+        return `${field} has an ambiguous cookie identity`;
+      }
+      if (observed.scriptAttempt && (cookie.httpOnly || !Number.isSafeInteger(scripts) || --scripts < 0)) {
+        return `${field} lacks a supported script attempt`;
+      }
+      if (observed.responseId) {
+        const row = rows.get(observed.responseId);
+        const count = row?.responseHeaders?.setCookieCount;
+        const used = (budget.get(observed.responseId) ?? 0) + 1;
+        if (!row || row.shields.blocked || row.fromServiceWorker || !Array.isArray(row.redirectChain) || row.redirectChain.length ||
+            !row.status || !Number.isInteger(row.status) || row.status < 100 || row.status > 999 ||
+            row.domain !== cookie.domain || !Number.isSafeInteger(count) || (count ?? 0) < used ||
+            row.responseHeaders.blockedSetCookieCount) return `${field} lacks a matching direct response`;
+        budget.set(observed.responseId, used);
+      }
+    }
+  }
   if (!arm.cookies.length) return null;
   // Each jar was classified against one site. The page can navigate between
   // the snapshot and the reported final URL, so compare only within this jar.

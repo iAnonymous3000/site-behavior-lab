@@ -9,6 +9,18 @@ API, and a release tag never declares one.
 
 ### Added
 
+- [Investigate](https://sitebehavior.org/investigate/) reviews a saved v3
+  visit in the browser. Filter the original request rows, follow a script or
+  redirect, check the SHA-256 digest, compare eligible visits and export
+  notes without addresses. Existing reports open the same request viewer.
+- [Local recordings](docs/investigate.md#record-one-visit-locally) can pair
+  script activity with request rows before and during a scroll. Profiling
+  runs only through the opt-in `record` command.
+- Scanner `sbl-v3.28.0` can show direct Set-Cookie rejections, same-name
+  response and document write clues, and the first observed value change.
+  These observations leave unknown setters unknown. Archived files retain
+  their original evidence.
+
 - The [agent guide](https://sitebehavior.org/agents/) links to a versioned
   index, Markdown summaries and machine-readable measurement rules for the
   published v3 reports. Each published report links to its summary and source JSON.

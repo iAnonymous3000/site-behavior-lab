@@ -90,6 +90,7 @@ export class CdpSessionCollectorV3 {
   private readonly workers: CdpWorkersV3;
   private readonly network: CdpNetworkV3;
   private readonly cookies: CdpCookiesV3;
+  private scriptCookieAttempts: ReadonlySet<string> = new Set();
   private readonly storage: CdpStorageV3;
 
   constructor(options: CdpCollectorOptionsV3) {
@@ -360,8 +361,11 @@ export class CdpSessionCollectorV3 {
     const workers = this.snapshotServiceWorkers();
     const starts = this.documentCommits === 1 ? observer?.verifiedStarts(workers) : undefined;
     const unresolved = this.network.unresolvedInterceptions(starts, observer?.sawServiceWorker());
+    const network = this.network.buildNetworkRequests(sourcePageUrl, unresolved);
+    const cookieResponses = this.network.cookieResponseIds(network);
     return {
-      network: this.network.buildNetworkRequests(sourcePageUrl, unresolved),
+      network,
+      cookieResponses,
       omittedRequests: this.getOmittedRequestCount(),
       beaconInputs: this.network.buildBeaconInputs(unresolved),
       incompleteBeaconPayload: this.network.hasIncompleteBeaconPayload(unresolved),
@@ -416,6 +420,7 @@ export class CdpSessionCollectorV3 {
     const fingerprintEvents: RawFingerprintEventV3[] = [];
     const reading = this.storage.startRead();
     const frameDrops = await reading.readFrames(fingerprintEvents, signal);
+    this.scriptCookieAttempts = reading.cookieAttempts;
     const workerDrops = await this.workers.collectTelemetry(fingerprintEvents, signal);
     await reading.readInventories(signal);
     const { cookies, cookieReadSucceeded, rawCmpCookies, cmpCookiePageHostname, omittedCookies } =
@@ -433,5 +438,28 @@ export class CdpSessionCollectorV3 {
       omittedCookies,
       omittedStorage: reading.omittedStorage
     };
+  }
+
+  /** One surviving, unpartitioned row for the name and host. Do not
+   * infer a setter from a snapshot, even if only one attempt was seen. */
+  linkCookieAttempts(cookies: CookieRecordV3[], responses: ReadonlyMap<string, number | null>, writes: number) {
+    const supported = this.scriptCookieAttempts.size <= writes;
+    const unique = new Map<string, CookieRecordV3 | null>();
+    for (const cookie of cookies) {
+      const key = JSON.stringify([cookie.domain, cookie.name]);
+      unique.set(key, unique.has(key) ? null : cookie);
+    }
+    for (const [key, cookie] of unique) {
+      if (!cookie || cookie.partitionKey !== null) continue;
+      const responseId = responses.get(key);
+      const scriptAttempt = supported && !cookie.httpOnly && this.scriptCookieAttempts.has(key);
+      if (responseId || scriptAttempt) {
+        cookie.observations = {
+          ...cookie.observations,
+          ...(responseId ? { responseId } : {}),
+          ...(scriptAttempt ? { scriptAttempt: true } : {})
+        };
+      }
+    }
   }
 }

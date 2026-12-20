@@ -102,7 +102,16 @@ export type SharedArmCachesV3 = {
   policyByUrl: PolicyCacheV3;
 };
 
+// Local CLI instrumentation is a dependency of one controlled visit. It is
+// never selected by a URL, a request body or an environment variable.
+export type LocalScriptProbeV3 = {
+  start(page: Page, signal: AbortSignal): Promise<void>;
+  sample(window: "beforeScroll" | "scroll", signal: AbortSignal): Promise<void>;
+  match(arm: ScanArmV3): void;
+};
+
 export type RunArmOptionsV3 = {
+  localScriptProbe?: LocalScriptProbeV3;
   armId: string;
   label: string;
   axis?: ComparisonAxisV3;
@@ -509,6 +518,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       } else if ((documents !== 1 || atCompletion !== 1) && signal !== null) {
         signal = "document-unverified";
       }
+      if (networkWindow && evidence.cookies.length) {
+        activeCollector.linkCookieAttempts(evidence.cookies, networkWindow.captured.cookieResponses,
+          evidence.fingerprinting.find(row => row.kind === "document-cookie-writes")?.count ?? 0);
+      }
       const arm = buildMeasuredArmV3(options, {
         ...evidence,
         gpcPageReadback: typeof signal === "boolean" ? signal : null,
@@ -541,6 +554,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     };
 
     // --- Phase 1: Passive load ---
+    if (options.localScriptProbe) await options.localScriptProbe.start(page, stopped.signal);
     stopped.signal.throwIfAborted();
     const passiveStart = Date.now() - startedAt;
     phaseStart = passiveStart;
@@ -648,8 +662,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     await runConsentChoicePhaseV3(startPhase("consent-choice"), collector, evidence, probes);
     assertNotAborted();
+    if (options.localScriptProbe) await options.localScriptProbe.sample("beforeScroll", stopped.signal);
     await runScrollPhaseV3(startPhase("scroll-interaction"), options.conditions.scrollCheck, scrollDwellMs, collector);
     assertNotAborted();
+    if (options.localScriptProbe) await options.localScriptProbe.sample("scroll", stopped.signal);
     const typedFrames = await runTypingPhaseV3(startPhase("active-input"), {
       enabled: options.conditions.activeInputProbe, dwellMs: inputDwellMs, scenario: options.typingScenario,
       collector, probes, keystrokes, sentinelsUsed

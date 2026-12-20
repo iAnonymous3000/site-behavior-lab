@@ -2,6 +2,7 @@
 
 import { createServer } from "node:http";
 import { openV3Exports } from "./v3-report-acceptance.mjs";
+import { checkInvestigation } from "./smoke-investigate.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -334,6 +335,16 @@ async function main() {
   try {
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
     await expectText(page.locator("h1"), "See what a site does.");
+    if (!(await page.getByRole("link", { name: "Investigate", exact: true }).isVisible())) {
+      fail("public investigation page is missing from primary navigation");
+    }
+    const inspectionSeed = publishedRows.find(row =>
+      row.visibility === "corpus" && row.loadOutcome === "ok" && row.networkProbeStatus === "complete" && row.totalRequests > 1
+    );
+    if (!inspectionSeed) fail("no complete visit for the investigation test");
+    const inspectionFile = path.join(outDir, "v3", "reports", inspectionSeed.reportId + ".json");
+    await checkInvestigation(browser, baseUrl, JSON.parse(await readFile(inspectionFile, "utf8")), assertNoSeriousAxeViolations);
+    pass("investigation opens, filters, compares, exports and clears files offline without sending or persisting evidence");
     const sample = publishedRows.find((row) =>
       row.visibility === "corpus" && row.loadOutcome === "ok" && row.networkProbeStatus === "complete"
     );
@@ -3324,6 +3335,11 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
       fail(`homepage v3 share copy button wrote ${copied}`);
     }
     await assertNoSeriousAxeViolations(page, "homepage embedded v3 report");
+    await page.getByRole("button", { name: "Investigate this visit" }).click();
+    await page.getByRole("region", { name: "Visit investigation" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Close investigation" }).click();
+    if (sentBodies.length !== 1) fail("inspecting a report submitted another scan");
+    pass("the v3 panel opens for an existing report without a second scan");
 
     // Back to library restores EmptyState
     await page.getByRole("button", { name: "Back to library" }).click();

@@ -141,6 +141,8 @@ export type RequestInitiatorV3 = {
 
 export type AllowlistedResponseHeadersV3 = {
   setCookieCount?: number;
+  /** Chromium explicitly rejected this many lines on a direct response. */
+  blockedSetCookieCount?: number;
   cacheControl?: string;
   etagPresent?: boolean;
   accessControlAllowOrigin?: string;
@@ -238,6 +240,12 @@ export type CookieRecordV3 = {
   /** CHIPS top-level site partition key when partitioned, null otherwise. */
   partitionKey: string | null;
   setVia: "http" | "js" | "unknown";
+  /** Positive observations only. Matching a name and host does not identify the successful setter. */
+  observations?: {
+    responseId?: number;
+    scriptAttempt?: true;
+    changedIn?: ScanPhaseName;
+  };
   phase: ScanPhaseName;
   entity: EntityAttributionV3 | null;
 };
@@ -379,6 +387,10 @@ export function isPreV323ScannerVersionV3(scannerVersion: string | undefined | n
 /** Earlier scanners pooled all Client Hints calls before attributing a high-entropy finding. */
 export function isPreV327ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
   return isScannerVersionBeforeV3(scannerVersion, 27);
+}
+
+export function isPreV328ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 28);
 }
 
 export function completedPhaseV3(arm: Pick<ScanArmV3, "phases">, name: ScanPhaseName): boolean {
@@ -1492,6 +1504,16 @@ function validateArm(
       if (req.redirectChain !== undefined && !Array.isArray(req.redirectChain)) {
         issues.push(`${prefix}.network[${i}].redirectChain must be an array`);
       }
+      const headers = req.responseHeaders;
+      if (isPlainObjectV3(headers) && headers.blockedSetCookieCount !== undefined) {
+        const count = headers.blockedSetCookieCount;
+        if (isPreV328ScannerVersionV3(scannerVersion) || !Number.isSafeInteger(count) || Number(count) < 1 ||
+            !Number.isSafeInteger(headers.setCookieCount) || Number(count) > Number(headers.setCookieCount) ||
+            !Number.isInteger(req.status) || Number(req.status) < 100 || Number(req.status) > 999 ||
+            !Array.isArray(req.redirectChain) || req.redirectChain.length || req.fromServiceWorker || req.shields?.blocked) {
+          issues.push(`${prefix}.network[${i}] has an unsupported blocked Set-Cookie count`);
+        }
+      }
     }
   }
   // The opening and each outbound frame are separate sends. A socket
@@ -1557,6 +1579,14 @@ function validateArm(
       if (!VALID_PHASE_NAMES_V3.has(cookie.phase)) issues.push(`${field}.phase must be a known visit phase`);
       if (cookie.setVia !== "http" && cookie.setVia !== "js" && cookie.setVia !== "unknown") {
         issues.push(`${field}.setVia must be http, js, or unknown`);
+      }
+      const obs = cookie.observations;
+      if (obs !== undefined && (isPreV328ScannerVersionV3(scannerVersion) || !isPlainObjectV3(obs) ||
+          !Object.keys(obs).length || Object.keys(obs).some(k => !["responseId", "scriptAttempt", "changedIn"].includes(k)) ||
+          ("responseId" in obs && (!Number.isSafeInteger(obs.responseId) || Number(obs.responseId) < 1)) ||
+          ("scriptAttempt" in obs && obs.scriptAttempt !== true) ||
+          ("changedIn" in obs && (typeof obs.changedIn !== "string" || !VALID_PHASE_NAMES_V3.has(obs.changedIn) || obs.changedIn === "policy-check")))) {
+        issues.push(`${field}.observations must contain only supported cookie observations`);
       }
       if (cookie.ttlDays !== null && (!Number.isFinite(cookie.ttlDays) || cookie.ttlDays < 0)) {
         issues.push(`${field}.ttlDays must be a non-negative finite number or null`);

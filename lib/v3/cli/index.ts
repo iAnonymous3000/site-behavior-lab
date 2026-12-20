@@ -119,6 +119,9 @@ export const SBL_CLI_HELP = `Site Behavior Lab CLI (${SCANNER_V3_VERSION})
 
 Usage:
   sbl scan <url> [options]
+  sbl record <public-url> --output <new-file.json>
+                                    Local only. Load and scroll once with script observation. No typing or consent action.
+                                    Use only on pages you may test. Open the private file in /investigate/.
   sbl diff <before.json> <after.json> [options]
   sbl repeat <baseline.json> <first.json> <repeat.json> [--map-pages <baseline-url> <current-url>]
                                     Offline JSON. A mismatched series exits 3. In a valid series any alert exits 2, gaps alone exit 3.
@@ -174,6 +177,7 @@ export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}):
 
   const [command, ...rest] = argv;
   if (command === "scan") return handleScanCommand(rest, deps, out, err);
+  if (command === "record") return (await import("./record")).recordCommand(rest, deps, out, err);
   if (command === "diff") return handleDiffCommand(rest, out, err);
   if (command === "repeat") return handleRepeatCommand(rest, out, err);
   if (command === "summary") return handleSummaryCommand(rest, out, err);

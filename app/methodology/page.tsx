@@ -379,7 +379,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.9.0</code>, each visit reads its own cookie jar and tracks the first
             observation separately for each partition. Earlier reports can omit a partition key
             or show a cookie in an earlier phase than when it appeared.
-            Cookie values are never stored.
+            From <code>sbl-v3.28.0</code>, a cookie can point to a direct response with a matching name
+            and host, a JavaScript write attempt, or the first phase where a value changed between samples.
+            A response can also record an explicit rejection count. Missing observations cannot establish
+            that no write was attempted. Reports omit cookie values and their comparison hashes.
           </li>
           <li>
             <strong>Storage.</strong> Up to 1,000 storage records per visit: local and session storage keys in the
@@ -393,6 +396,13 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             recorded for a name before <code>sbl-v3.6.0</code> does not mean the database or cache was empty.
             Older local and session storage sizes counted UTF-16 code units. Reports omit stored values
             and database contents.
+          </li>
+          <li>
+            <strong>Reviewing a visit.</strong> <Link href="/investigate/" prefetch={false}>Investigate</Link> keeps
+            repeated request rows separate. It shows recorded initiators, redirect hops and selected header facts.
+            Chronological order alone cannot establish causation. A local recording can also show script activity
+            under an address that matched one recorded script response. Profiling can change timing and covers
+            only the page target. Code can supply its own address.
           </li>
           <li>
             <strong>Service labels.</strong> A request, cookie, or storage record whose host matches the

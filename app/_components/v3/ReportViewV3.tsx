@@ -1,7 +1,7 @@
 "use client";
 
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3, typingSummaryV3 } from "@/lib/v3/typing-evidence";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
@@ -59,6 +59,8 @@ import {
   type ScanPhaseName,
   type ScanReportV3
 } from "@/lib/v3/schema";
+
+const EmbeddedInspector = lazy(() => import("../../investigate/inspector").then(m => ({ default: m.EmbeddedInspector })));
 
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
 type ReportPage = HTMLElement & { takeEvidenceTab?: () => EvidenceTab | undefined };
@@ -175,6 +177,7 @@ export function ReportViewV3({
     };
   }, [localOnly, rawReport]);
   const [devMode, setDevMode] = useState(initialDevMode);
+  const [investigating, setInvestigating] = useState(false);
   const [expandedRuleCells, setExpandedRuleCells] = useState<ReadonlySet<string>>(() => new Set());
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
   const connectEvidenceTabs = useCallback((list: HTMLDivElement | null) => {
@@ -549,6 +552,10 @@ export function ReportViewV3({
             </details>
           </div>
           <div className={reportStyles.tools}>
+            <button type="button" className={reportStyles.tool} aria-expanded={investigating}
+              onClick={() => setInvestigating(v => !v)}>
+              {investigating ? "Close investigation" : "Investigate this visit"}
+            </button>
             <button
               type="button"
               className={reportStyles.tool}
@@ -571,6 +578,10 @@ export function ReportViewV3({
             )}
           </div>
         </div>
+
+        {investigating && <Suspense fallback={<div role="status">Opening investigation…</div>}>
+          <EmbeddedInspector key={activeArmIndex} source={rawReport} visit={activeArmIndex} />
+        </Suspense>}
 
         {/* Layer 2: Compact Structured Measurement Chips + Visit Scope Drawer */}
         <div className={styles.chipsRow}>
