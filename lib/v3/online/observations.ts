@@ -90,7 +90,10 @@ export function oldIdentifier(v: Visit) {
   const later = o.requests.filter(r => afterScroll(v, r) && response(r) && r.events.includes("scroll") &&
     r.sameSite && r.wire?.ga === alias && r.wire.refused === true && r.client !== null && r.client !== alias &&
     r.gcs?.[3] === "0" && original.some(prev => prev.destination === r.destination));
-  return later.length ? [...original, ...later] : [];
+  // A single alias can appear on multiple destinations. Keep just the
+  // original views that have a matching later request at that destination.
+  const returned = new Set(later.map(row => row.destination));
+  return [...original.filter(row => returned.has(row.destination)), ...later];
 }
 
 export function qualifying(rows: Sample[], test: (v: Visit, r: Row) => boolean) {

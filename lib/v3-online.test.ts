@@ -562,3 +562,71 @@ test("an incomplete page can retain a direct observation without entering a comp
   v.observed.gaps.push("wrong-page");
   assert.ok(!analyze(seal(f)).notes.some(q => q.key === "partial-requests"));
 });
+
+test("baseline headlines cite only the two default home visits in the viewer and the Markdown report", () => {
+  const f = measured();
+  for (const positive of [false, true]) {
+    if (positive) {
+      const v = f.profiles[0].visits[0];
+      pixel(v, "example.net");
+      v.beacons[0].categories = []; // A personal-data category has its own lead finding.
+    }
+    const file = seal(f);
+    const report = analyze(file);
+    assert.equal(report.headline.key, "baseline");
+    assert.equal(report.headline.refs.length, 2);
+    const header = markdown(file, report).split("## Findings")[0];
+    const pointers = [...header.matchAll(/\/evidence\/profiles\/(\d+)\/visits\/(\d+)/g)];
+    assert.equal(pointers.length, 2);
+    for (const [i, ref] of report.headline.refs.entries()) {
+      assert.equal(ref.sample.mode, "default");
+      assert.equal(ref.sample.step.document, "entry");
+      assert.ok(header.includes(ref.sample.path));
+      assert.equal(Number(pointers[i][1]), ref.sample.profile);
+    }
+  }
+});
+
+test("a different pre-choice destination is never named as receiving an earlier cookie after refusal", () => {
+  const f = declineCase();
+  for (const profile of f.profiles.filter(p => p.variant === "analytics-off")) {
+    const visit = profile.visits[0];
+    const o = visit.observed;
+    o.requests.splice(1);
+    o.requestsSeen = 1;
+    visit.recipients = [];
+    visit.beacons = [];
+    o.before!.gaPresent = o.after!.gaPresent = true;
+    o.before!.ga = o.after!.ga = 1;
+    function event(destination: string, start: number, saved: boolean, cookie: number) {
+      const row: JourneyRequest = {
+        ...o.requests[0], kind: "ga4", destination, position: ++o.requestsSeen,
+        started: start, responded: start + 50, client: saved ? 2 : 1,
+        events: [saved ? "scroll" : "page_view"], gcs: saved ? "G100" : "G101",
+        wire: { ...o.requests[0].wire!, ga: cookie, gaPresent: true, refused: saved }
+      };
+      o.requests.push(row);
+      visit.beacons.push({ position: row.position, format: "ga4", categories: [], complete: true });
+    }
+    event("gtm.example.org", 300, false, 1);
+    event("example.org", 400, false, 1);
+    event("gtm.example.org", 13000, true, 2);
+    event("example.org", 13300, true, 1);
+  }
+  const file = seal(f);
+  const report = analyze(file);
+  assert.equal(report.headline.key, "identifier");
+  assert.doesNotMatch(report.headline.answer, /gtm\.example\.org/);
+  const header = markdown(file, report).split("## Findings")[0];
+  assert.doesNotMatch(header, /\/requests\/[13]`/);
+  for (const ref of report.headline.refs.filter(x => x.sample.step.role === "settings")) {
+    assert.deepEqual(ref.matches.map(r => r.position), [3, 5]);
+    assert.match(header, /\/requests\/2`/);
+    assert.match(header, /\/requests\/4`/);
+  }
+  assert.equal(report.sequence.length, 2);
+  for (const trial of report.sequence) {
+    const paired = trial.stages.filter(stage => ["On arrival", "After confirmation"].includes(stage.label));
+    assert.deepEqual(paired.map(s => s.ref.matches[0].position), [3, 5]);
+  }
+});

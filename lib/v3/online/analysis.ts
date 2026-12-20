@@ -74,9 +74,9 @@ function controlSummary(file: Case, rows: Sample[]) {
     });
     if (old.yes) notes.push({
       key: "identifier", question: "Did the browser still send the old cookie after refusal?",
-      answer: "In " + ratio(old) + " profiles, the browser sent the earlier _ga cookie to " + shown(destinations(old)) +
-        " when we scrolled at least six seconds after confirmation. The same request carried the refusal and used a new event client ID.",
-      limit: "The old ID matched both the opening page view and its Cookie header. The browser may attach a cookie automatically. Server-side linking or forwarding is unknown.",
+      answer: "In " + ratio(old) + " profiles, the browser sent the earlier _ga cookie when we scrolled at least six seconds after confirmation. " +
+        "The same request carried the refusal and used a new event client ID. Matching destinations included " + shown(destinations(old)) + ".",
+      limit: "The old ID matched both the opening page view and its Cookie header. Browsers can attach cookies automatically. Server-side linking or forwarding is unknown.",
       refs: old.refs
     });
     if (form) {
@@ -430,20 +430,23 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
       (open.yes ? " Collection also continued in the open document in " + ratio(open) + " trials." : "") + cross
   };
   if (open.yes) return {
-    ...matched("post"), answer: "After confirmation and a six-second pause, the still-open page sent recognized requests to " +
-      shown(destinations(open)) + " in " + ratio(open) + " trials." + cross
+    ...matched("post"), refs: [...open.refs, ...crossRefs],
+    answer: "After confirmation and a six-second pause, the still-open page sent recognized requests in " +
+      ratio(open) + " trials. Responding destinations included " + shown(destinations(open)) + "." + cross
   };
   if (after.yes || reopened.yes) {
     const detail = after.yes ? "After confirmation, the still-open page received responses from " + shown(destinations(after)) +
       " in " + ratio(after) + " trials. " : "";
     const later = reopened.yes ? "On reopening with the refusal saved, " + shown(destinations(reopened)) +
       " answered requests in " + ratio(reopened) + " trials." : "Matching responses on reopening · " + ratio(reopened) + ".";
-    return { ...matched("post"), answer: detail + later };
+    return { ...matched("post"), answer: detail + later,
+      refs: after.yes ? combined(after, reopened) : reopened.refs };
   }
   if (repeated(pre) && every(pre) && every(confirmed) && every(saved) && repeated(after) && repeated(reopened)) {
     return {
       ...matched("post"), question: "What changed after the refusal?",
-      answer: "In both trials, " + shown(destinations(pre)) + " answered analytics or ad requests before the choice. " +
+      answer: "Both trials recorded analytics or ad responses before the choice. Responding destinations included " +
+        shown(destinations(pre)) + ". " +
         "We saw no matching requests after confirmation, including during the later scroll and when we reopened the page with the refusal saved."
     };
   }
@@ -452,13 +455,12 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
   const pattern = questions.find(q => q.key.startsWith("channel-entry-"));
   if (pattern) return pattern;
   const first = defaultView.metrics.collection;
-  const signals = matched("signals-entry");
+  const baseline = { key: "baseline", question: "What happened without a privacy choice?", refs: first.refs };
   if (first.yes) return {
-    ...signals, question: "What happened without a privacy choice?",
+    ...baseline,
     answer: "The homepage sent recognized analytics or ad requests to " + shown(destinations(first)) +
       " and received responses on " + ratio(first) + " default visits.",
-    limit: "These responses show which destinations answered. They cannot tell us what the recipients kept or how they used it.",
-    refs: first.refs
+    limit: "These responses show which destinations answered. They cannot tell us what the recipients kept or how they used it."
   };
   const partial = questions.find(q => q.key === "partial-requests");
   if (partial && !complete(first)) return partial;
@@ -467,7 +469,7 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
   const text = !complete(first) ? "The homepage evidence was incomplete. Some collection may be missing." :
     "No supported analytics or ad response was observed on the homepage in " + first.tested + " default visits.";
   return {
-    ...signals, question: "What happened without a privacy choice?",
+    ...baseline,
     answer: text + " Third-party responses · " + ratio(outsider) + ". Persistent cookies · " + ratio(persistent) + ".",
     limit: "Unrecognized formats, other pages and server-side processing remain outside this result."
   };
@@ -511,6 +513,7 @@ export function analyze(bundle: Bundle) {
     " fresh profiles. " + clean.length + " of " + ordinary.length + " experimental visits passed the visit checks.",
     "Signed-out desktop Chromium " + file.chromium + " · English (US) · " + region + ". No location was selected.",
     "Primary trials reverse condition and page order. A second document can inherit cookies within its profile. The first sample follows a six-second wait. Each verified refusal is followed by at least six seconds before scrolling.",
+    "Destination labels usually group hosts by registrable domain. A match can cover different subdomains. A few known service hosts keep their full label.",
     "A positive collection count needs a recognized request with a 2xx response. Missing evidence and earlier gaps in the same profile withhold comparisons. Inventory counts can include cache hits.",
     "The site can change its behavior for automated visitors. Zero applies to these pages, windows and detectors only. Server retention, forwarding, identity matching and legal compliance remain unknown."
   ];

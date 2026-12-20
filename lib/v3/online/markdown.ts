@@ -8,11 +8,9 @@ export function markdown(bundle: Bundle, result: Analysis) {
   const lines = [
     "# Privacy investigation of " + new URL(f.intent.origin).hostname, "",
     f.startedAt + " · " + STOP[f.stop] + " · " + result.region, "", result.coverage, "",
-    "## " + result.headline.question, "", result.headline.answer, "", result.headline.limit, "",
-    "## Findings", ""
+    "## " + result.headline.question, "", result.headline.answer, "", result.headline.limit, ""
   ];
-  for (const q of result.notes) {
-    lines.push("### " + q.question, "", q.answer, "", q.limit, "");
+  function evidenceFor(q: Analysis["headline"]) {
     const pointers = q.refs.flatMap(({ sample, matches }) => {
       const v = sample.visit;
       if (!v) return [];
@@ -20,6 +18,13 @@ export function markdown(bundle: Bundle, result: Analysis) {
         [sample.id + " `" + sample.path + "`"];
     });
     if (pointers.length) lines.push("Evidence · " + [...new Set(pointers)].join(", "), "");
+  }
+  evidenceFor(result.headline);
+  lines.push("## Findings", "");
+  for (const q of result.notes) {
+    if (q.key === result.headline.key && q.answer === result.headline.answer) continue;
+    lines.push("### " + q.question, "", q.answer, "", q.limit, "");
+    evidenceFor(q);
   }
   lines.push("## Visits by condition", "",
     "Cells count visits with a match out of conclusive visits. The same profile can contribute to more than one page.", "",
@@ -57,11 +62,12 @@ export function markdown(bundle: Bundle, result: Analysis) {
     if (ids.length) lines.push("", "Compared visits · " + ids.join(", "));
   }
   lines.push("", "## Destinations", "",
-    "Counts include discovery and incomplete attempts. Response counts are 2xx and can include cache hits.", "",
-    "| Site | Party | Requests | Responses | Scripts | POST | Formats |", "|---|---|---|---|---|---|---|");
+    "Counts include discovery and incomplete attempts. Response counts are 2xx and can include cache hits. " +
+    "After confirmation counts responses to requests first observed after confirmation in that document.", "",
+    "| Site | Party | Requests | Responses | Scripts | POST | After confirmation | Formats |", "|---|---|---|---|---|---|---|---|");
   for (const r of result.recipients) {
-    lines.push("| `" + r.site + "` | " + (r.thirdParty ? "third" : "same") + " | " + [r.attempts, r.responses, r.scripts, r.posts,
-    [...r.formats].join(", ") || "—"].join(" | ") + " |");
+    lines.push("| `" + r.site + "` | " + (r.thirdParty ? "third" : "same") + " | " + [r.attempts, r.responses, r.scripts, r.posts, r.after,
+      [...r.formats].join(", ") || "—"].join(" | ") + " |");
   }
   lines.push("", "## What to check next", "", ...result.actions.map(s => "- " + s), "", "## Method", "", ...result.method, "",
     "## Visit index", "", "IDs are comparable only inside one profile. D marks a discovery document. P identifies a profile and visit.", "");

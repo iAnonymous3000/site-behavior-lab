@@ -1,7 +1,7 @@
 import { isThirdParty } from "../../domain-utils";
 import { response } from "../journey/findings";
 import type { JourneyRequest } from "../journey/evidence";
-import { afterScroll, field, type Sample, type Reference, type Comparison } from "./observations";
+import { afterScroll, field, oldIdentifier, type Sample, type Reference, type Comparison } from "./observations";
 import type { Case } from "./record";
 
 /** Keep clocks, event IDs and outgoing headers attached to a single request.
@@ -14,12 +14,14 @@ export function timeline(all: Sample[]) {
     const reopened = all.find(r => r.profile === s.profile && r.step.role === "reopened");
     const rows = o.requests.filter(response);
     const preceding = rows.filter(r => (r.kind === "ga4" || r.kind === "other-beacon") && r.responded !== null && r.responded < (o.choice ?? 0));
-    const first = preceding.find(r => r.events.includes("page_view")) ?? preceding[0];
+    const paired = oldIdentifier(v);
+    const first = paired[0] ?? preceding.find(r => r.events.includes("page_view")) ?? preceding[0];
     const pause = rows.find(r => (r.kind === "ga4" || r.kind === "other-beacon") &&
       o.confirmed !== null && o.scroll !== null && r.started >= o.confirmed && r.started < o.scroll);
     const selection = rows.find(r => field(v, r));
     const after = rows.filter(r => afterScroll(v, r));
-    const later = after.find(r => r.events.includes("scroll") && r.wire?.refused) ?? after[0];
+    const later = paired.find(r => r.destination === first?.destination && afterScroll(v, r)) ??
+      after.find(r => r.events.includes("scroll") && r.wire?.refused) ?? after[0];
     function stage(label: string, ms: number | null, detail: string, request?: JourneyRequest, source = s) {
       return { label, ms, detail, ref: { sample: source, matches: request ? [request] : [] } };
     }
