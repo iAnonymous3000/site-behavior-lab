@@ -78,8 +78,18 @@ export default function PrivacyPage() {
           The scanner processes addresses, response data, headers and cookies in memory. It streams a
           reduced result back to this tab without creating a report-store copy or share link.
           Downloads include domain names, selected public paths, the request ID, timestamps, recognized
-          statements, text digests, field categories and profile-specific identifier aliases. They omit
-          raw headers, cookie values, request bodies and marker values. Keep these files private.
+          statements, text digests, field categories and profile-specific identifier aliases. The browser can
+          read collapsed disclosures without clicking them. It reduces script call sites to domain labels,
+          per-visit numbers and line and column positions. Downloads omit raw script URLs, stack traces,
+          headers, cookie values, request bodies and marker values. Keep these files private.
+        </p>
+        <p>
+          For a new hosted study, the scanner signs a receipt covering the evidence, settings, start time
+          and scanner revision. It stores its signing key separately from the report. Opening a file checks
+          the signature locally when present. If you choose <strong>Check scanner key</strong>, your browser
+          asks the configured scanner for its public key. The scanner can see that request and your IP
+          address. The check sends no report, tested domain, request ID or digest. You can instead compare
+          the key fingerprint offline.
         </p>
         <p>
           A separate quota ledger records a client hash and admission time. It checks a rolling 24-hour

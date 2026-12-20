@@ -9,6 +9,13 @@ API, and a release tag never declares one.
 
 ### Added
 
+- [Online investigations](docs/online-investigation.md) compare tested pages,
+  distinguish saved preferences from advertising commands and check which
+  cookies still travel on ordinary requests. Optional repeated trials share
+  the original visit limit. Each report identifies missing checks, links
+  findings to observations and explains the limits of visitor advice.
+  Hosted v2 results include verifiable receipts. Earlier files still open
+  offline and retain their original evidence and digest.
 - Investigate now answers questions about same-site analytics and
   third-party requests separately. The public domain lookup works offline.
   Published v3 scans include machine-readable findings with source digests

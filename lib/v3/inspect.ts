@@ -6,7 +6,7 @@ import { sha256BytesHex } from "../sha256";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
 import { countProbeStatusV3 } from "./count-format";
 import { JOURNEY, readJourney, type Journey } from "./journey/evidence";
-import { openBundle, type Bundle } from "./online/evidence";
+import { openDownload, type Bundle } from "./online/evidence";
 import { REPORT_LIMIT } from "./journey/plan";
 import { LOCAL_RECORDING, recordedVisit, type ScriptActivity } from "./local-recording";
 import { reportSiteDomainV3, toPublicScanReportV3 } from "./public-report";
@@ -111,7 +111,9 @@ export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">
   signal.throwIfAborted();
   const input = parseJsonTextWithPolicy(text, "Report JSON") as { schema?: string; report?: unknown };
   if (input && typeof input === "object" && "evidence" in input && "sha256" in input) {
-    return {online:openBundle(text)};
+    const online = await openDownload(text);
+    signal.throwIfAborted();
+    return { online };
   }
   if (input?.schema === JOURNEY) {
     if (bytes.byteLength > REPORT_LIMIT) throw new Error("Journey file is too large.");

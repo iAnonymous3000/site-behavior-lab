@@ -18,6 +18,11 @@ Seeing the cookie in storage alone cannot answer that question.
 - **A comparison by page.** Select a destination and request format to see
   whether the same pattern continued. A cell counts visits with a match out
   of conclusive visits. A single visit can contain many events.
+- **A tested sequence for visitors.** Look for a repeated default pattern
+  and a condition with no recognized measurement, account-flow or Stripe
+  signal requests on either sampled content page. The report separates
+  activity during a settings change and identifies single-profile results.
+  Other requests, stored identifiers and unobserved processing can remain.
 - **Limits beside the evidence.** A blocked page, incomplete capture,
   ambiguous choice or unreadable signal can prevent a comparison. The
   timeline retains available evidence even when a visit cannot contribute.
@@ -44,9 +49,48 @@ Seeing the cookie in storage alone cannot answer that question.
    Websites change with region, time, traffic source and experiments.
 
 A self-contained digest detects accidental changes. Someone who can
-rewrite the file can recompute it. These checks cannot authenticate the
-author, prove the original visit happened, or establish what a server
-later did with data.
+rewrite the file can recompute it. Earlier `sbl-online/1` evidence, local
+standalone studies and interrupted prefixes are unsigned. Reopening them
+never adds observations or a signature.
+
+## Verify the scanner receipt
+
+New hosted `sbl-online/2` studies include a signed receipt when the scanner
+finishes the stream, including when it reports a blocked or incomplete
+study. Start with **Check evidence integrity**. The viewer verifies the
+signature with the key in the JSON. An attacker could sign a replacement
+with a different key, so check the key independently.
+
+- **Online** · Select **Check scanner key**. This requests the configured
+  scanner’s fixed [public key](https://scan.sitebehavior.org/.well-known/sitebehavior-investigation-key.json).
+  The request omits cookies, referrer, report, site and digest. The scanner
+  sees a normal public document request, including the caller’s IP address.
+- **Offline** · Compare the fingerprint against one obtained through a
+  trusted channel. Save a separate copy of the public key when archiving
+  a case. If the current key changes, verify the historical key before
+  relying on an old signature. A mismatch alone cannot explain the change.
+- **Independent calculation** · From a checkout with the project’s Node
+  version, run the following with your JSON and separately saved key.
+  The [verifier](../scripts/verify-investigation-receipt.mjs) makes no
+  network requests and exits unsuccessfully on a mismatch.
+
+```sh
+node scripts/verify-investigation-receipt.mjs study.json trusted-key.json
+```
+
+The signed message is the UTF-8 canonical JSON of `receipt.claim`. It binds
+the receipt format, study version, scanner build commit, scanner-reported
+start time, SHA-256 of `evidence.intent` and SHA-256 of `evidence`. The
+scope includes the submitted origin, options, authorization and a random
+request ID. ECDSA uses P-256 and SHA-256, with a 64-byte `r || s` signature.
+The key fingerprint hashes the 65-byte uncompressed public point. Both
+point and signature use lowercase hexadecimal in the JSON.
+
+The signature authenticates these observations under the checked key.
+It does not cover the Markdown narrative, later analysis code or a trusted
+external clock. Check the claimed revision against deployment evidence.
+The receipt cannot prove that every visit succeeded, that a detector was
+correct, or what a recipient did with the data.
 
 ## How the study adapts
 
@@ -54,11 +98,26 @@ later did with data.
 |---|---|
 | Discovery | Start at the domain root. Allow a canonical www or HTTPS landing. Select ordinary same-origin public links for a privacy notice, a website-specific notice, settings, a possible opt-out and one other content page. A ranking rule chooses among candidates. |
 | Baseline | Start signed out with empty storage. Read the page after six seconds, scroll in four steps, check the bottom and allow another observation window. The second page shares the profile. |
-| Signals | Repeat with simulated [Global Privacy Control](https://www.w3.org/TR/gpc/) and [Do Not Track](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/DNT). Check both the outgoing document header and JavaScript property. Reverse trial and page order on the second round. Separately send just the header. DNT is a historical diagnostic. |
+| Signals | Repeat with simulated [Global Privacy Control](https://www.w3.org/TR/gpc/) and [Do Not Track](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/DNT). Check both the outgoing document header and JavaScript property. Reverse trial and page order on the second round. A separate diagnostic pair sends just the headers if space allows. DNT is a historical diagnostic. |
 | Refusal | If authorized and a supported choice is available over HTTPS, try the negative control in two fresh profiles. Test an untouched form separately. On a supported radio form, separate selection from Save by at least 1.7 seconds. |
 | Confirmation | Require an independently read negative cookie state and a change in the interface. Wait at least six seconds before scrolling. Compare with a newly opened document and check saved state again. |
 | Other controls | When supported, try selecting without saving, changing field order, leaving Analytics on while turning Preference off, turning off both, withdrawing after a previous visit, a separate telemetry opt-out and GPC with a refusal. These additional trials are diagnostics. |
 | Markers | If authorized, add independent random markers in the URL query and fragment. Check supported requests for echoes. The query reaches the original web server. Scripts can read both markers. |
+
+Standard mode favors breadth. **Prioritize repetition** reserves two fresh
+profiles each for supported Preference-only changes, separate telemetry
+opt-outs and GPC followed by refusal. Both modes repeat the main baseline,
+signal and eligible Analytics refusal trials. The planner budgets entire
+diagnostics before testing. An untouched pair, withdrawal, unsaved
+selection, both fields off or the header-only pair can be omitted. A
+failure consumes its slot. Repetition uses the same limits and requires
+permission for HTTPS choice tests.
+
+During discovery, a language or country prefix can change on a short
+public path on the same HTTPS origin. The scanner checks the redirect
+chain, rejects queries and keeps both paths. The redirected visit stays
+out of traffic comparisons. Testing a choice requires a new direct visit
+and a fresh match for the control. A rejected route stays untested.
 
 Several steps can be absent. A refusal test needs a clear negative choice.
 The current adapters handle selected top-level reject buttons, simple
@@ -93,8 +152,23 @@ review a site's source repository or guarantee identical findings.
   a trial from the denominator. A gap can also withhold later comparisons
   in the same profile. A missing request cannot prove the site never sends
   that data. Repeated profiles are browser contexts, not independent people.
-- A small grammar recognizes complete statements. The document list shows
-  text coverage and a digest of the normalized rendered text. Service names
+- Compare the form defaults, cookie state, advertising commands at
+  confirmation and at the later sample, and state on reopening. Earlier
+  files only have the later sample. A granted command cannot establish
+  ad delivery. For ordinary document requests, an earlier `_ga` match
+  requires the same identifier alias in the outgoing header. Stripe
+  checks report cookie names only. Expiry estimates describe remaining
+  browser lifetimes. The Secure flag does not establish server use.
+- The browser can report the top synchronous script frame of a successful
+  main-frame request, with a visit-local alias, reduced site, line and
+  column. A unique earlier script load supports a URL match. A site can
+  supply a script label. Frame signals and co-occurrence with account or
+  payment requests cannot establish the sender, author or purpose.
+- A small grammar recognizes complete statements. It can read existing
+  text in closed `details` elements and explicitly linked collapsed panels
+  without activating them. The report records a coarse topic, location,
+  passage digest and normalized document digest. A reference to a metrics
+  section needs review of which tools the section actually covers. Service names
   use the Lab's catalog aliases. A missing name can reflect a vendor list,
   a different name, localization or uninspected content. Check definitions,
   exceptions, scope and regional defaults in the original source. There is
@@ -125,7 +199,7 @@ identifiers and marker values. Review downloads before sharing.
 | Evidence | 8 MiB final file, up to 1,500 requests examined and 192 selected timeline rows per document. |
 | Admission | Three shared scan tokens on the public path plus a separate allowance of four starts per client per rolling day, at least ten minutes apart, and 32 starts per rolling day overall. Other limits can also apply. |
 | Concurrency | One long investigation per scanner process, sharing its two browser slots with ordinary scans. |
-| Retention | The additional allowance stores only a client hash and admission time. Expired rows are pruned on the next check. Normal service logs and other quotas still apply. |
+| Retention | The additional allowance stores only a client hash and admission time. Expired rows are pruned on the next check. The scanner’s Durable Object stores a dedicated signing key, with no case index or report copy for receipts. Normal service logs and other quotas still apply. |
 
 The limit applies to starts, including interrupted investigations. Canceling
 signals cleanup. While the tab stays open it can preserve visits whose
@@ -153,7 +227,13 @@ binds the submitted intent, previous receipt, visit and announced step.
 The tab checks the chain and the digest of the entire reconstructed file. Public scans on
 `POST /api/v3/scan` retain their separate observe-only contract.
 A standalone Node deployment needs a configured scanner access key.
-The managed deployment requires admission at the existing Worker.
+The managed deployment requires admission at the existing Worker. The
+[issuer](../cloudflare/investigation-issuer.ts) checks the scope digest
+from admission against the terminal claim from the scanner and appends
+the signature at end of stream. It retains a bounded suffix in memory.
+The public key endpoint accepts only a fixed path with GET or HEAD.
+Only the public document is cached, for up to five minutes per cache.
+An interrupted stream without a proof can only produce a partial report.
 
 Maintainers can check the independent receiver after compiling the unit
 build and installing the pinned Chromium. The rehearsal requires OpenSSL.
@@ -165,4 +245,6 @@ Cloudflare credential or remote challenge is needed for the rehearsal.
 node node_modules/typescript/bin/tsc -p tsconfig.test.json
 node --test .unit-test-dist/lib/v3-online.test.js
 node scripts/rehearse-online-investigation.mjs
+node scripts/rehearse-online-investigation.mjs standard-repeat.json --repeat
+node scripts/rehearse-online-investigation.mjs banner.json --banner
 ```

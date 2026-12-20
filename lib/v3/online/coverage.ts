@@ -1,0 +1,107 @@
+import type { Variant } from "../journey/plan";
+import { condition, DOCUMENT, type Sample } from "./observations";
+import { repeats } from "./protocol";
+import type { Case } from "./record";
+import { chooseControls } from "./schedule";
+
+export type CheckStatus = "repeated" | "single" | "incomplete" | "untested" | "unsupported" | "not selected" | "not reached" | "budget";
+export type CoverageCheck = { title: string; status: CheckStatus; reason: string; samples: Sample[] };
+
+export function pageName(s: Sample) {
+  // Older exports can classify a working form as a second notice.
+  const control = s.visit?.control;
+  if (s.step.document !== "entry" && s.step.document !== "related") {
+    if (control === "radio") return "Cookie settings";
+    if (control === "telemetry") return "Telemetry settings";
+  }
+  return DOCUMENT[s.step.document];
+}
+
+export function incomplete(s: Sample) {
+  return !s.usable || !s.visit || s.visit.incompleteNetwork;
+}
+
+function failedDiscovery(s: Sample) {
+  const reason = s.reasons.includes("challenge") ? "the site presented a challenge" :
+    s.reasons.includes("redirect") ? "the redirected page could not be verified" :
+    s.reasons.includes("wrong-page") ? "the page changed unexpectedly" :
+    s.reasons.includes("deadline") ? "the visit timed out" :
+    s.reasons.includes("navigation") ? "the document did not load successfully" :
+    "the visit was incomplete";
+  return s.id + " (" + reason + ")";
+}
+
+export function coverage(file: Case, all: Sample[]) {
+  const discovery = all.filter(s => s.profile < 0);
+  const experiments = all.filter(s => s.profile >= 0);
+  const { settings, optOut } = chooseControls(file.discovery);
+  const checks: CoverageCheck[] = [];
+  const add = (title: string, status: CheckStatus, reason: string, samples: Sample[]) =>
+    checks.push({ title, status, reason, samples });
+  const stopped = file.stop !== "complete";
+  const noDesign = !experiments.length;
+  const truncated = discovery.some(s => s.visit!.incompleteLinks);
+  const unavailable = (title: string) => add(title, stopped ? "not reached" : truncated ? "untested" : "unsupported",
+    stopped ? "The study stopped before coverage could be established." :
+    truncated ? "Link discovery was limited. No eligible match in the inspected links." : "No eligible match in the inspected links.", discovery);
+  const notices = discovery.filter(s => s.visit!.notice?.identified);
+  if (!notices.length) unavailable("Privacy notice");
+  else {
+    const issues = notices.some(s => !s.usable || s.visit!.notice!.truncated);
+    add("Privacy notice", issues ? "incomplete" : "single",
+      notices.length + " identified. " + (issues ? "Check document gaps or truncation." : "Only supported statements can be compared."), notices);
+  }
+  if (!file.related) unavailable("Second content page");
+  const mode = (variant: Variant, skip?: string) => {
+    const title = condition(file, variant);
+    const rows = experiments.filter(s => s.mode === variant);
+    if (rows.length) {
+      const profiles = new Set(rows.map(s => s.profile)).size;
+      const observed = rows.filter(s => s.visit).length;
+      const missing = rows.filter(incomplete).length;
+      add(title, !observed ? "not reached" : missing ? "incomplete" : profiles > 1 ? "repeated" : "single",
+        (rows.length - missing) + "/" + rows.length + " visits with complete checks across " + profiles +
+          (profiles === 1 ? " planned profile." : " planned profiles."), rows);
+    } else if (skip) add(title, "not selected", skip, []);
+    else if (noDesign) unavailable(title);
+    else if (repeats(file.intent)) add(title, "budget", "Repetition took priority within the visit limit.", []);
+    else unavailable(title);
+  };
+  mode("default"); mode("gpc"); mode("dnt");
+  const choices = !file.intent.choices ? "Refusal checks were off." :
+    !file.origin.startsWith("https://") ? "An HTTPS page is required." : "";
+  function control(variant: Variant, supported: boolean, reason: string) {
+    if (choices || supported || noDesign) { mode(variant, choices); return; }
+    const candidates = discovery.filter(s => variant === "telemetry-off" ? s.step.document === "opt-out" :
+      s.step.document === "settings" || s.visit!.control === "ambiguous" || s.visit!.control === "unsupported");
+    const failed = candidates.filter(s => !s.usable);
+    if (failed.length) {
+      add(condition(file, variant), "untested", "Discovery failed at " +
+        failed.map(failedDiscovery).join(", ") + ".", failed);
+    } else if (stopped && !candidates.length) unavailable(condition(file, variant));
+    else add(condition(file, variant), "unsupported", reason, candidates.length ? candidates : discovery);
+  }
+  const unsupported = "No unambiguous negative control was verified.";
+  control("analytics-off", !!settings, unsupported);
+  control("gpc-analytics-off", !!settings, unsupported);
+  control("telemetry-off", !!optOut, "No separate supported opt-out was verified.");
+  control("preference-off", !!settings?.visit.preferenceControl, "No separate Preference field was available.");
+  control("both-off", !!settings?.visit.preferenceControl, "No pair of supported fields was available.");
+  control("withdraw", !!settings, unsupported);
+  control("preview", settings?.visit.control === "radio", "Requires an eligible form with a Save step.");
+  control("untouched", !!settings && settings.path !== file.discovery[0].path, "Requires a separate settings page.");
+  mode("markers", file.intent.markers ? undefined : "Synthetic markers were off.");
+  mode("gpc-header"); mode("dnt-header");
+  const observed = all.filter(s => s.visit).length;
+  const gaps = all.filter(s => s.visit && incomplete(s)).length;
+  const untested = checks.filter(c => c.status === "not reached" || c.status === "unsupported" ||
+    c.status === "budget" || c.status === "untested" || c.status === "not selected");
+  const line = noDesign ? observed + " discovery " + (observed === 1 ? "visit" : "visits") + " recorded · no comparison scheduled." :
+    observed + "/" + all.length + " scheduled visits recorded · " + (observed - gaps) + " complete · " +
+    gaps + " incomplete" + (all.length > observed ? " · " + (all.length - observed) + " missing" : "") + ".";
+  const omissions = noDesign ? "Discovery stopped before comparisons could be planned." :
+    untested.length === 1 ? untested[0].title + ". " + untested[0].reason :
+    untested.length <= 4 ? untested.map(c => c.title).join(", ") :
+    untested.length + " checks, including " + untested.slice(0, 3).map(c => c.title).join(", ") + ".";
+  return { checks, untested, omissions, line, gaps, truncated, repeat: repeats(file.intent) };
+}

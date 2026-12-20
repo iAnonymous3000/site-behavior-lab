@@ -1,4 +1,5 @@
 import { assertScanAccess, scanAccessTokenConfigured } from "@/lib/access-control";
+import { recordedBuildCommit } from "@/lib/build-provenance";
 import { assertJsonContentType, readRequestBodyWithinLimit } from "@/lib/edge-scan-gate";
 import {
   publicErrorBody, publicErrorHeaders, PublicFacingError, PublicScanError, toPublicError
@@ -7,7 +8,7 @@ import {
   acquireInvestigationSlot, assertRateLimit, clientKeyFromRequest, MAX_BODY_BYTES
 } from "@/lib/scan-limits";
 import {
-  ADMISSION_HEADER, INVESTIGATION_COST, ONLINE_VERSION, parseInvestigation
+  ADMISSION_HEADER, ADMISSION_VERSION, INVESTIGATION_COST, ONLINE_VERSION, parseInvestigation
 } from "@/lib/v3/online/protocol";
 import { investigate } from "@/lib/v3/online/run";
 import { investigationStream } from "@/lib/v3/online/stream";
@@ -27,7 +28,7 @@ export async function POST(request: Request) {
     // No anonymous standalone Node service. In the managed deployment the
     // sole ingress strips client-supplied markers before routing any path.
     const managed = process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS === "cloudflare-containers";
-    if (managed ? request.headers.get(ADMISSION_HEADER) !== ONLINE_VERSION : !scanAccessTokenConfigured()) {
+    if (managed ? request.headers.get(ADMISSION_HEADER) !== ADMISSION_VERSION : !scanAccessTokenConfigured()) {
       throw new PublicScanError("This scanner has not enabled online investigations.", 403, "request-rejected");
     }
     assertJsonContentType(request.headers);
@@ -36,10 +37,12 @@ export async function POST(request: Request) {
     if (raw === null) throw new PublicScanError("Request body is too large.", 413, "request-rejected");
     const plan = parseInvestigation(raw);
     if (!plan.ok) throw new PublicScanError(plan.message, plan.status, plan.cause);
+    const deployment = managed && plan.intent.version === ONLINE_VERSION ? recordedBuildCommit() : undefined;
+    if (deployment === null) throw new PublicScanError("Scanner build information unavailable.", 503);
     assertRateLimit(clientKeyFromRequest(request), Date.now(), INVESTIGATION_COST);
     release = await acquireInvestigationSlot(request.signal);
     request.signal.throwIfAborted();
-    return withScanCors(request, investigationStream(plan.intent, request.signal, investigate, release));
+    return withScanCors(request, investigationStream(plan.intent, request.signal, investigate, release, deployment));
   } catch (error) {
     release?.();
     // Generic errors can include a URL, browser log or a challenge.

@@ -193,6 +193,7 @@ export async function decline(page: Page, url: string, visit: Visit, expected: C
         variant === "preference-off" || v.before.preferenceSelected === null ||
         state.preference === v.before.preferenceSelected)) {
       visit.readback = source;
+      if (visit.detail) visit.detail.confirmedMode = state.mode;
       v.confirmed = await now();
       return;
     }

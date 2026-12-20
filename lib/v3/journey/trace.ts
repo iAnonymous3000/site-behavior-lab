@@ -76,7 +76,11 @@ async function checkPaymentLinks(page: Page, cdp: CDPSession, flow: string | nul
 
 export async function startTrace(page: Page, o: Observation, first: string, aliases: ProfileAliases,
   settings: Settings, markers: Markers | null, gap: (g: Gap) => void,
-  additional?: { refusal: (pairs: string[]) => boolean | null; beacon: BeaconDetails }) {
+  additional?: { refusal: (pairs: string[]) => boolean | null; beacon: BeaconDetails; initiators?: {
+    request: (position: number, id: string, url: string, method: string, resource: string | undefined,
+      frame: { scriptId: string; url: string; lineNumber: number; columnNumber: number } | undefined) => void;
+    finish: (observation: Observation, success: (id: string) => number | null) => void;
+  } }) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Performance.enable");
   await cdp.send("Network.enable", {
@@ -171,6 +175,10 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       inspected += request.url.length + (request.postData?.length ?? 0);
       if (inspected > 8 * 1024 * 1024) { gap("limit"); return; }
       const top = frame === e.frameId && e.type === "Document";
+      if (!top && e.frameId === frame && !e.redirectResponse) {
+        additional?.initiators?.request(position, id, request.url, request.method, e.type,
+          e.initiator.type === "script" ? e.initiator.stack?.callFrames[0] : undefined);
+      }
       const row = reduceRequest(request,position,time(e.timestamp),top,first,aliases,settings,markers,additional?.beacon);
       if (row) rows.push({ id, row });
     } catch { gap("decoding"); }
@@ -229,6 +237,11 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       o.requests.push(row);
     }
     o.requests.sort((a,b) => a.position - b.position);
+    additional?.initiators?.finish(o, id => {
+      const reply = responses.get(id);
+      return !header.ambiguous(id) && reply && !reply.local && !cache.has(id) && reply.status >= 200 && reply.status < 300 &&
+        reply.at <= o.duration ? reply.status : null;
+    });
     for (const row of o.requests) {
       if (row.delivery === "unknown") gap("requests");
       if (!row.complete) gap("decoding");

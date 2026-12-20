@@ -63,16 +63,23 @@ function decodePreference({ name, value }: Pair): State | null {
 /** Distinguish anonymous site state from a request carrying that state.
  * No values or cookie names leave this reduction. Multiple competing
  * interpretations are not evidence of a saved refusal. */
-export function preferenceState(items: Pair[], telemetry = false): State {
-  const unknown = { analytics: null, preference: null, optOut: null, source: null };
+export function readPreference(items: (Pair & { expires?: number; secure?: boolean })[], telemetry = false) {
+  const unknown = { state: { analytics: null, preference: null, optOut: null, source: null } as State, lifetime: null, secure: null };
   if (items.length > 256) return unknown;
   const candidates = items.flatMap(item => {
     const state = decodePreference(item);
     return state && (telemetry ? state.optOut !== null : state.analytics !== null || state.preference !== null || state.source === "onetrust")
-      ? [{ name: item.name, state }] : [];
+      ? [{ item, state }] : [];
   });
-  if (candidates.length !== 1 || items.filter(x => x.name === candidates[0].name).length !== 1) return unknown;
-  return candidates[0].state;
+  if (candidates.length !== 1 || items.filter(x => x.name === candidates[0].item.name).length !== 1) return unknown;
+  const { state, item } = candidates[0];
+  const lifetime = item.expires && item.expires > 0 && Number.isFinite(item.expires)
+    ? Math.min(100_000_000, Math.max(0, Math.round(item.expires - Date.now() / 1000))) : null;
+  return { state, lifetime, secure: item.secure ?? null };
+}
+
+export function preferenceState(items: Pair[], telemetry = false): State {
+  return readPreference(items, telemetry).state;
 }
 
 export function carriedRefusal(pairs: string[]) {

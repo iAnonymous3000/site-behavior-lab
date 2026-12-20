@@ -10,8 +10,9 @@ import { startTrace } from "../journey/trace";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { decline, fieldMap, inspectControls, type Controls } from "./controls";
 import { carriedRefusal, readbackMatches } from "./consent";
+import { captureInitiators } from "./initiators";
 import { mark, network, readFingerprint, readPage, snapshot, storage } from "./capture";
-import { allowedLanding, publicPath, type Link } from "./discovery";
+import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
 import { checkedVisit } from "./evidence";
 import { blankVisit, format, type Visit } from "./record";
 import type { VisitStep } from "./schedule";
@@ -21,7 +22,7 @@ export const close = (resource: { close(): Promise<void> }) =>
 
 type Input = {
   origin: string; step: VisitStep; controls: Controls | null; variant: Variant; discovery: boolean;
-  aliases: ProfileAliases; signal: AbortSignal
+  aliases: ProfileAliases; signal: AbortSignal; detailed?: boolean; occupied?: string[]
 };
 type Result = { visit: Visit; links: Link[]; controls: Controls | null; origin: string; path: string };
 
@@ -41,6 +42,9 @@ async function measure(page: Page, input: Input, result: Result) {
   const o = visit.observed;
   const landing = discovery && step.document === "entry";
   const url = new URL(step.path, origin);
+  const localized = (address: URL) => discovery && !landing && input.detailed &&
+    address.origin === origin && address.href === origin + address.pathname && address.protocol === "https:" &&
+    !input.occupied?.includes(address.pathname) && localeLanding(step.path, address.pathname);
   const markers = variant === "markers" ? {
     query: "sblq" + randomBytes(12).toString("hex"), fragment: "sblf" + randomBytes(12).toString("hex")
   } : null;
@@ -51,6 +55,7 @@ async function measure(page: Page, input: Input, result: Result) {
   const trace = await startTrace(page, o, url.hostname, aliases, input.controls ? fieldMap(input.controls) : null,
     markers, g => mark(visit, g), {
     refusal: carriedRefusal,
+    initiators: visit.detail && captureInitiators(visit.detail),
     beacon(position, name, fields, complete) {
       let kind: ReturnType<typeof format> = "unclassified";
       try { kind = format(name); } catch { mark(visit, "decoding"); }
@@ -72,7 +77,7 @@ async function measure(page: Page, input: Input, result: Result) {
         else {
           const address = new URL(request.url());
           allow = navigating && ++documentRequests <= 6 && request.method() === "GET" &&
-            (address.href === url.href.split("#", 1)[0] ||
+            (address.href === url.href.split("#", 1)[0] || localized(address) ||
               (landing && allowedLanding(origin, address.origin) && publicPath(address.pathname) &&
                 address.href === address.origin + address.pathname));
         }
@@ -91,13 +96,34 @@ async function measure(page: Page, input: Input, result: Result) {
     navigating = false;
     o.status = nav?.status() ?? null;
     if (o.status !== 200) { mark(visit, "navigation"); return; }
+    // A redirect can return to the expected address. Require a direct
+    // response before any experimental action, even on a round trip.
+    if (!discovery && (nav!.request().redirectedFrom() || nav!.url() !== url.href.split("#", 1)[0])) {
+      mark(visit, "wrong-page");
+      return;
+    }
     await wait(PAUSE_MS + 20, undefined, { signal });
     const current = page.url();
     const final = new URL(current);
     if (landing && allowedLanding(origin, final.origin) && current === final.origin + final.pathname && publicPath(final.pathname)) {
       result.origin = final.origin;
       result.path = final.pathname;
-    } else if (current !== url.href) {
+    } else if (current !== url.href && localized(final) && visit.detail) {
+      // Some engines route only the first leg. Check the complete HTTP
+      // redirect chain as well. Never make a choice on this document.
+      let hop = nav!.request();
+      let hops = 0;
+      while (hop.redirectedFrom()) {
+        if (++hops > 3 || hop.method() !== "GET" || !localized(new URL(hop.url()))) {
+          mark(visit, "wrong-page"); return;
+        }
+        hop = hop.redirectedFrom()!;
+      }
+      if (!hops || hop.url() !== url.href || nav!.url() !== current) { mark(visit, "wrong-page"); return; }
+      result.path = final.pathname;
+      visit.detail.routedFrom = step.path;
+      mark(visit, "redirect");
+    } else if (current !== url.href || (!landing && nav!.request().redirectedFrom())) {
       mark(visit, "wrong-page"); return;
     }
     if (visit.observed.gaps.includes("wrong-page")) return;
@@ -135,6 +161,10 @@ async function measure(page: Page, input: Input, result: Result) {
     stage = "state";
     const after = await read();
     o.after = after.state;
+    if (visit.detail) {
+      visit.detail.choiceSecure = after.choiceSecure;
+      visit.detail.optOutSecure = after.optOutSecure;
+    }
     visit.afterChoice = after.source;
     visit.after = await storage(page);
     if (requireSaved) {
@@ -142,7 +172,7 @@ async function measure(page: Page, input: Input, result: Result) {
       if (!readbackMatches(variant, after.state, after.source) || !visit.readback || visit.readback !== after.source) mark(visit, "persistence");
     }
     if (page.url() !== current) mark(visit, "wrong-page");
-    visit.fingerprint = await readFingerprint(page).catch(() => null);
+    visit.fingerprint = await readFingerprint(page, visit.detail).catch(() => null);
   } catch {
     mark(visit, signal.aborted ? "deadline" : stage);
   } finally {
@@ -161,7 +191,7 @@ export async function runVisit(context: BrowserContext, options: Input): Promise
   const { step, variant } = options;
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(48_000)]);
   const empty = (): Result => ({
-    visit: blankVisit(step.document, { role: step.role, page: step.page }),
+    visit: blankVisit(step.document, { role: step.role, page: step.page }, options.detailed),
     origin: options.origin, path: step.path, controls: null, links: []
   });
   let page: Page | undefined;

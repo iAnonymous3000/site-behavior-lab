@@ -41,8 +41,10 @@ with a live report link can read it for seven days. [How scans are handled](http
 [Investigate online](https://sitebehavior.org/investigate/live/). Review
 the checks and confirm permission. The scanner explores public pages,
 tests privacy signals and can save a supported refusal in a disposable
-browser profile. Keep the tab open, then save the report and evidence.
-No installation or public report link is required.
+browser profile. Choose repetition to prioritize a second trial of key
+choices within the same 52-visit limit. Keep the tab open, then save the
+report and evidence. You can [verify the signed receipt](docs/online-investigation.md#verify-the-scanner-receipt)
+without sending the report anywhere. No installation is required.
 [What the online study measures](docs/online-investigation.md)
 
 **To inspect evidence**, open the [investigation desk](https://sitebehavior.org/investigate/).

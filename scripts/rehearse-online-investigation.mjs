@@ -26,12 +26,13 @@ const { sendsDnt, sendsGpc } = load("v3/journey/plan");
 const { browserProcessEnvironment } = load("browser-process-env");
 const directory = await mkdtemp(join(tmpdir(), "sbl-investigation-"));
 const banner = process.argv[3] === "--banner";
+const repeat = process.argv[3] === "--repeat";
 const paths = ["/", "/legal/privacy-policy", "/legal/cookie-settings", "/pricing", "/privacy/websites", "/privacy/data-preferences"];
 const log = [];
 let phase;
 const intent = {
   origin: "https://example.org", version: ONLINE_VERSION, requestId: "1".repeat(32),
-  authorized: true, choices: true, markers: true
+  authorized: true, choices: true, markers: true, repeat
 };
 const before = "238572.1436613790", after = "124163.1197218190";
 
@@ -60,15 +61,19 @@ function html(path) {
     <a href="https://example.net/checkout?device_id=fixture-secret">Checkout</a>
     <a href="/delete">Cookie settings</a><a href="/profile?account=secret">Privacy preferences</a>
     ${path === paths[1] ? '<a href="/privacy/websites">Website privacy policy</a><p>We honor Global Privacy Control.</p>' : ""}
-    ${path === paths[4] ? '<a href="/legal/cookie-settings">Cookie settings</a><a href="/privacy/data-preferences">Data preferences</a>' : ""}
+    ${path === paths[4] ? `<a href="/legal/cookie-settings">Cookie settings</a><a href="/privacy/data-preferences">Data preferences</a>
+      <button aria-expanded="false" aria-controls="terms" onclick="fetch('/forbidden')">How we measure visits</button>
+      <section id="terms" hidden><p>If you send a Do Not Track signal, Example will not use the tools
+      described in the <a href="#metrics">Metrics</a> section.</p><p>fixture-secret</p></section>` : ""}
     ${path === paths[5] ? `<section><p>You can opt out of first-party analytics.</p>
       <button type="button">Opt-out of first-party data collection</button>
       <script>
       const off = document.querySelector("button");
       if (document.cookie.includes("demo-1st-party-data-opt-out=true")) off.hidden=true;
-      off.onclick=()=>{document.cookie="demo-1st-party-data-opt-out=true; path=/; Secure"; off.hidden=true};
+      off.onclick=()=>{document.cookie="demo-1st-party-data-opt-out=true; max-age=31536000; path=/; Secure"; off.hidden=true};
       </script></section>` : ""}
-    ${path === paths[2] ? `<p>We only use analytics cookies with your consent.</p>
+    ${path === paths[2] ? `<details><summary>About analytics</summary><p>We only use analytics cookies with your consent.</p>
+      <p>fixture-secret</p></details>
       <form><fieldset><legend>Analytics</legend>
         <input type=radio name=stat id=positive value=yes checked><label for=positive>Yes</label>
         <label for=analytics-deny><input type=radio name=stat id=analytics-deny value=no>I do not agree</label>
@@ -76,18 +81,21 @@ function html(path) {
         <input type=radio name=extra id=allow-more value=yes checked><label for=allow-more>Yes</label>
         <label for=decline-preference><input type=radio name=extra id=decline-preference value=no>Off</label>
       </fieldset><button type=submit>Save choices</button></form><p class="settings-success" hidden>Your cookie settings have been updated.</p>` : ""}
+    <script src="https://example.net/measure.js?opaque=fixture-secret"></script>
     <script>
     const signals = navigator.globalPrivacyControl || navigator.doNotTrack === "1";
     const state = JSON.parse(decodeURIComponent(document.cookie.split("; ").find(c=>c.startsWith("siteConsent="))?.slice(12) || "null"));
     const consent = !signals && (!state || state.analytics);
-    const collect = (event,id="${before}",more="")=>fetch("/g/collect?v=2&tid=G-TEST&cid="+id+"&en="+event+
+    const collect = (event,id="${before}",more="")=>sendEvent("/g/collect?v=2&tid=G-TEST&cid="+id+"&en="+event+
       "&dl="+encodeURIComponent(location.href)+"&gcs="+(id==="${before}"?"G101":"G100")+"&npa=1"+more);
     if(consent) {
       document.cookie="_ga=GA1.2.${before}; Secure; path=/; max-age=100000";
       collect("page_view");
     }
     localStorage.setItem("private","fixture-secret");
-    window.dataLayer=[["consent","default",{analytics_storage:consent?"granted":"denied"}]];
+    const permissions = value => ({ad_storage:value, ad_user_data:value, ad_personalization:value});
+    window.dataLayer=[["consent","default",{analytics_storage:consent?"granted":"denied",...permissions(state?.analytics?"granted":"denied")}]];
+    if (state?.analytics) localStorage.setItem("_gcl_ls","fixture-secret");
     document.body.append(Object.assign(document.createElement("img"),{src:"https://example.net/static.gif"}));
     const form = document.forms[0];
     if(form) {
@@ -96,7 +104,11 @@ function html(path) {
       form.addEventListener("change",e=>{if(consent)collect("form_start","${before}","&ep.first_field_id="+e.target.id)},{once:true});
       form.addEventListener("submit",e=>{
         e.preventDefault();
-        document.cookie="siteConsent="+encodeURIComponent(JSON.stringify({analytics:!no.checked,preference:!other.checked}))+"; path=/; Secure";
+        document.cookie="siteConsent="+encodeURIComponent(JSON.stringify({analytics:!no.checked,preference:!other.checked}))+"; path=/; Secure; max-age=15724800";
+        if (!no.checked) {
+          dataLayer.push(["consent","update",permissions("granted")]);
+          sendEvent("/g/collect?v=2&tid=G-TEST&cid=${before}&en=update&gcs=G111&npa=0");
+        }
         document.querySelector(".settings-success").hidden=false;
         if(no.checked){
           dataLayer.push(["consent","update",{analytics_storage:"denied"}]);
@@ -119,6 +131,12 @@ try {
         event: url.searchParams.get("en"), gpc: req.headers["sec-gpc"], dnt: req.headers.dnt
       });
       if (url.pathname === "/g/collect" || url.pathname === "/static.gif" || url.pathname === "/tr/") { res.writeHead(204).end(); return; }
+      if (url.pathname === "/measure.js") {
+        res.writeHead(200, { "Content-Type": "text/javascript" }).end("window.sendEvent = url => fetch(url);");
+        return;
+      }
+      if (url.pathname === paths[5]) { res.writeHead(302, { location: "/en-US" + paths[5] }).end(); return; }
+      if (url.pathname === "/en-US" + paths[5]) url.pathname = paths[5];
       if (!paths.includes(url.pathname)) { res.writeHead(404).end(); return; }
       res.writeHead(200, { "Content-Type": "text/html;charset=UTF-8", "Cache-Control": "no-store" }).end(html(url.pathname));
     });
@@ -189,15 +207,39 @@ try {
     const report = analyze(result);
     assert.equal(report.headline.key, "identifier");
     assert.equal(report.observed, 52);
-    assert.match(report.notes.find(n => n.key === "telemetry").answer, /1\/1.*2\/2/);
+    assert.equal(evidence.discovery[4].path, "/en-US" + paths[5]);
+    assert.equal(evidence.discovery[4].visit.detail.routedFrom, paths[5]);
+    assert.equal(log.filter(e => e.path === paths[5]).length, 1);
+    assert.equal(evidence.discovery[3].visit.detail.clauses[0].location, "disclosure");
+    assert.ok(report.source.statements.some(s => s.kind === "dnt-metrics" && s.context.location === "disclosure" &&
+      s.context.section === "metrics" && /specific section/.test(s.answer)));
+    assert.ok(report.source.statements.some(s => s.kind === "telemetry-opt-out" && /locale redirect/.test(s.answer)));
+    const permissions = report.notes.find(n => n.key === "permissions-preference-off");
+    assert.match(permissions.answer, repeat ? /at confirmation · 2\/2/ : /at confirmation · 1\/1/);
+    assert.match(permissions.answer, /G101\/1 → G111\/0/);
+    assert.equal(report.study.untested.some(c => /telemetry/i.test(c.title)), false);
+    assert.match(report.notes.find(n => n.key === "telemetry").answer, repeat ? /2\/2.*4\/4/ : /1\/1.*2\/2/);
     const later = log.filter(e => e.phase.variant === "telemetry-off" && e.phase.role === "page" && e.event === "page_view");
-    assert.equal(later.length, 2);
+    assert.equal(later.length, repeat ? 4 : 2);
     assert.ok(later.every(e => e.cookie.includes("demo-1st-party-data-opt-out=true")));
-    assert.equal(report.all.filter(s => !s.usable).length, 0);
+    assert.deepEqual(report.all.filter(s => !s.usable).map(s => s.id), ["D5"]);
     assert.ok(report.source.statements.some(s => s.review));
-    assert.ok(log.every(r => [...paths, "/static.gif", "/g/collect", "/favicon.ico"].includes(r.path)));
+    assert.ok(log.every(r => [...paths, "/en-US" + paths[5], "/measure.js", "/static.gif", "/g/collect", "/favicon.ico"].includes(r.path)));
     const trials = v => evidence.profiles.filter(p => p.variant === v);
     assert.equal(trials("analytics-off").length, 2);
+    for (const variant of ["preference-off", "gpc-analytics-off", "telemetry-off"]) {
+      assert.equal(trials(variant).length, repeat ? 2 : 1);
+      if (repeat) assert.deepEqual(trials(variant)[1].visits.slice(-2).map(v => v.document), ["related", "entry"]);
+    }
+    for (const p of trials("preference-off")) {
+      assert.equal(p.visits[0].observed.before.mode.ads, false);
+      assert.equal(p.visits[0].detail.confirmedMode.ads, true);
+      assert.equal(p.visits[1].observed.before.gcl, true);
+    }
+    for (const p of trials("telemetry-off")) {
+      assert.ok(p.visits[0].observed.after.ttl.optOut > 31535000);
+      assert.ok(p.visits[0].detail.optOutSecure);
+    }
     for (const p of trials("analytics-off")) {
       const [first, next] = p.visits.map(v => v.observed);
       const rows = log.filter(e => e.phase.variant === p.variant && e.phase.round === p.round);
@@ -206,12 +248,15 @@ try {
       assert.ok(field && scroll && scroll.at - field.at > 7500 && scroll.cookie.includes(before));
       assert.ok(rows.every(e => e.phase.role === "settings" || !e.event));
       assert.ok(!first.gaps.length && !next.gaps.length);
+      assert.ok(first.after.ttl.consent > 15724000 && p.visits[0].detail.choiceSecure);
+      assert.ok(p.visits[0].detail.initiators.some(a => a.site === "example.net" && a.source &&
+        a.target === "example.org" && first.requests.some(r => r.position === a.request && r.firstField === "analytics-no")));
       assert.ok(first.confirmed && first.scroll - first.confirmed >= 6000 && next.before.analytics === false);
       assert.ok(first.requests.some(r => r.firstField === "analytics-no" && r.responded < first.save && r.started >= first.choice));
       assert.ok(first.requests.some(r => r.events.includes("scroll") && r.wire?.refused && r.client !== first.before.ga &&
         r.wire.ga === first.before.ga && r.started >= first.scroll && r.delivery === "response"));
     }
-    for (const v of ["default", "gpc", "dnt", "gpc-header", "dnt-header"]) {
+    for (const v of ["default", "gpc", "dnt", ...(repeat ? [] : ["gpc-header", "dnt-header"])]) {
       const rows = log.filter(e => e.phase.phase === "experiment" && e.phase.variant === v && e.path === "/");
       assert.equal(rows.length, v.endsWith("header") ? 1 : 2);
       assert.ok(rows.every(r => (r.gpc === "1") === sendsGpc(v) && (r.dnt === "1") === sendsDnt(v)));

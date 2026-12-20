@@ -3,7 +3,7 @@ import { observation, MAX_REQUESTS, MAX_ROWS, reducedHost, type Observation } fr
 import { role, variant } from "../journey/plan";
 import { bool, list, number, object, oneOf, optional, text } from "../journey/shape";
 import { purpose, checkedPath } from "./discovery";
-import { readNotice } from "./notice";
+import { claimKind, readNotice } from "./notice";
 import { readIntent, readOrigin, VISIT_LIMIT } from "./protocol";
 
 export const control = oneOf("none", "unsupported", "ambiguous", "radio", "reject-all", "telemetry");
@@ -30,20 +30,47 @@ export const format = oneOf("adobe-classic", "adobe-web-sdk", "amplitude", "bing
 const beacon = object({
   position: number(1, MAX_REQUESTS), format, categories: list(oneOf(...IDENTIFIER_CATEGORIES_V3), 7), complete: bool
 });
+const signals = list(oneOf("canvas-fingerprinting", "canvas-font-fingerprinting", "webgl-fingerprinting",
+  "audio-fingerprinting", "webrtc-fingerprinting", "session-recording", "input-monitoring"), 7);
 const fingerprint = object({
   frames: count, readable: count, limited: bool,
-  signals: list(oneOf("canvas-fingerprinting", "canvas-font-fingerprinting", "webgl-fingerprinting",
-    "audio-fingerprinting", "webrtc-fingerprinting", "session-recording", "input-monitoring"), 7)
+  signals
 });
 
-export const readVisit = object({
+const position = number(1, MAX_REQUESTS);
+const frame = object({ index: number(1, 32), site: optional(reducedHost), signals });
+const initiator = object({
+  request: position, script: position, site: reducedHost, source: optional(position),
+  target: reducedHost, resource: oneOf("fetch", "xhr", "ping", "image", "script", "other"),
+  method: oneOf("GET", "POST", "other"), status: number(200, 299),
+  line: number(1, 10_000_000), column: number(1, 10_000_000)
+});
+export type Initiator = ReturnType<typeof initiator>;
+export const section = oneOf("analytics", "metrics", "privacy", "advertising", "cookies", "choices", "telemetry", "general");
+const clause = object({
+  kind: claimKind, section, location: oneOf("rendered", "disclosure"),
+  sha256: text(/^[a-f0-9]{64}$/)
+});
+const detail = object({
+  routedFrom: optional(checkedPath), disclosures: number(0, 64), clauses: list(clause, 7),
+  confirmedMode: optional(object({ analytics: optional(bool), ads: optional(bool), adData: optional(bool), personalization: optional(bool) })),
+  choiceSecure: optional(bool), optOutSecure: optional(bool),
+  frames: list(frame, 32), initiators: list(initiator, MAX_ROWS), limitedInitiators: bool
+});
+export type Detail = ReturnType<typeof detail>;
+const fields = {
   document: purpose, observed: observation, control, preferenceControl: bool,
   beforeChoice: optional(source), afterChoice: optional(source), readback: optional(source), successMessage: bool, before: optional(readStorage), after: optional(readStorage),
   recipients: list(recipient, RECIPIENT_LIMIT), incompleteNetwork: bool, beacons: list(beacon, MAX_ROWS),
   fingerprint: optional(fingerprint), notice: optional(readNotice), incompleteLinks: bool,
   attributionLinks: optional(count), externalAttributionLinks: optional(count)
-});
-export type Visit = ReturnType<typeof readVisit>;
+};
+const legacyVisit = object(fields);
+const currentVisit = object({ ...fields, detail });
+export type Visit = ReturnType<typeof legacyVisit> & { detail?: Detail };
+export function readVisit(input: unknown): Visit {
+  return input && typeof input === "object" && Object.hasOwn(input, "detail") ? currentVisit(input) : legacyVisit(input);
+}
 const discovery = object({ path: checkedPath, visit: readVisit });
 export type Discovery = ReturnType<typeof discovery>;
 const profile = object({ variant, round: number(1, 2), visits: list(readVisit, 5, 1) });
@@ -63,7 +90,7 @@ export const progress = object({
 });
 export type Progress = ReturnType<typeof progress>;
 
-export function blankVisit(document: Visit["document"], step: Pick<Observation, "role" | "page">): Visit {
+export function blankVisit(document: Visit["document"], step: Pick<Observation, "role" | "page">, detailed = false): Visit {
   return {
     document, control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false, before: null,
     after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
@@ -73,6 +100,10 @@ export function blankVisit(document: Visit["document"], step: Pick<Observation, 
       before: null, after: null, choice: null, save: null, confirmed: null, scroll: null, bottom: false, duration: 0,
       paymentLinks: null, taggedLinks: null, matchedLinks: null, paymentOpened: false, promises: [],
       requestsSeen: 0, requests: [], gaps: []
-    }
+    },
+    ...(detailed ? { detail: {
+      routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null, choiceSecure: null, optOutSecure: null,
+      frames: [], initiators: [], limitedInitiators: false
+    } } : {})
   };
 }

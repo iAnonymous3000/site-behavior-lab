@@ -156,8 +156,10 @@ import {
   v3MaxComparisons
 } from "../lib/v3/comparison-limits";
 import { investigateQuota } from "../lib/v3/online/budget";
+import { KEY_PATH, scopeDigest, type Claim } from "../lib/v3/online/signature";
+import { issueAtEnd, publicSigningKey, signStudy } from "./investigation-issuer";
 import {
-  ADMISSION_HEADER, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, ONLINE_VERSION, parseInvestigation
+  ADMISSION_HEADER, ADMISSION_VERSION, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, ONLINE_VERSION, parseInvestigation
 } from "../lib/v3/online/protocol";
 import { parseHostedScanPlan } from "../lib/v3/hosted-scan-plan";
 import {
@@ -601,6 +603,14 @@ export class ScannerContainer extends Container<Env> {
   investigationQuota(input: PublicScanRateLimitCharge, consume: boolean): PublicScanRateLimitResult {
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => investigateQuota(this.ctx.storage.sql, input, now, consume));
+  }
+
+  investigationPublicKey() {
+    return publicSigningKey(this.ctx.storage);
+  }
+
+  signInvestigation(input: Claim) {
+    return signStudy(this.ctx.storage, input);
   }
 
   chargeAdmissionAttempt(input: { clientHash: string }): PublicScanRateLimitResult {
@@ -2807,6 +2817,17 @@ export class ScannerContainer extends Container<Env> {
   }
 }
 
+// Keep only an already resolved public document in this isolate. Never
+// reuse a promise, request context or key between namespace bindings.
+const publicKeys = new WeakMap<Env["SCANNER"], { json: string; expires: number }>();
+async function investigationKeyDocument(binding: Env["SCANNER"]) {
+  const saved = publicKeys.get(binding);
+  if (saved && Date.now() < saved.expires) return saved.json;
+  const json = JSON.stringify(await getContainer(binding).investigationPublicKey());
+  publicKeys.set(binding, { json, expires: Date.now() + 300_000 });
+  return json;
+}
+
 export default {
   async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -2840,6 +2861,22 @@ export default {
       const expectedToken = env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim() ?? "";
       if (!(await scanAccessTokenMatches(request.headers, expectedToken))) {
         return gateErrorResponse(new EdgeScanGateError("Unauthorized staging request.", 401), request, env);
+      }
+    }
+
+    // One constant public key per deployment environment. There is no
+    // lookup by report, URL, request id, digest or visitor identity.
+    if (url.pathname === KEY_PATH) {
+      if (url.search || !["GET", "HEAD"].includes(request.method)) return privateRouteNotFound();
+      try {
+        const key = await investigationKeyDocument(env.SCANNER);
+        return new Response(request.method === "HEAD" ? null : key, { headers: {
+          "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300",
+          "x-content-type-options": "nosniff",
+          ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN)
+        } });
+      } catch {
+        return containerUnavailableResponse(request, env);
       }
     }
 
@@ -3009,10 +3046,12 @@ export default {
       const forwardedHeaders = scanForwardHeaders(request.headers);
       const forwardedUrl = new URL(request.url);
       forwardedUrl.pathname = investigation ? INVESTIGATION_PATH : "/api/v3/scan";
+      let admitted: { scope: string | null } | undefined;
       if (investigation) {
         // Only the bounded intent goes to Node. A challenge belongs at the edge.
         const plan = parseInvestigation(body);
         if (!plan.ok) return gateErrorResponse(new EdgeScanGateError(plan.message, plan.status), request, env);
+        admitted = { scope: plan.intent.version === ONLINE_VERSION ? scopeDigest(plan.intent) : null };
         body = JSON.stringify(plan.intent);
         forwardedHeaders.delete("cf-turnstile-response");
         forwardedHeaders.delete("content-length");
@@ -3024,7 +3063,7 @@ export default {
         body,
         signal: request.signal
       });
-      return forwardToContainer(forwarded, env, undefined, investigation);
+      return forwardToContainer(forwarded, env, undefined, admitted);
     }
 
     return forwardToContainer(request, env);
@@ -3854,7 +3893,7 @@ async function forwardToContainer(
   request: Request,
   env: Env,
   trustedInternalToken?: string,
-  investigationAdmitted = false
+  investigationAdmitted?: { scope: string | null }
 ): Promise<Response> {
   // The container keys its per-client rate limits on the rightmost
   // X-Forwarded-For entry (SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1). This Worker
@@ -3865,7 +3904,14 @@ async function forwardToContainer(
   const headers = stripDurableScanJobInternalHeaders(request.headers);
   // Never trust a visitor's admission marker, even on fallback paths.
   headers.delete(ADMISSION_HEADER);
-  if (investigationAdmitted) headers.set(ADMISSION_HEADER, ONLINE_VERSION);
+  if (investigationAdmitted) {
+    headers.set(ADMISSION_HEADER, ADMISSION_VERSION);
+    // The issuer appends one frame to the uncompressed stream. Do not
+    // negotiate a client codec or a byte range on the internal hop.
+    headers.set("accept-encoding", "identity");
+    headers.delete("range");
+    headers.delete("if-range");
+  }
   // Staging fault controls are edge-only credentials. Strip them centrally on
   // every route so they can never reach Node health, report, asset, or fallback
   // handlers even if a caller supplies them outside POST /api/scan.
@@ -3911,7 +3957,8 @@ async function forwardToContainer(
       (signal) =>
         getContainer(env.SCANNER).fetch(
           new Request(request, { headers, signal })
-        ),
+        ).then(response => investigationAdmitted?.scope ?
+          issueAtEnd(response, investigationAdmitted.scope, claim => getContainer(env.SCANNER).signInvestigation(claim)) : response),
       { signal: request.signal, ...(investigationAdmitted ? { timeoutMs: FORWARD_MS } : {}) }
     );
   } catch (error) {

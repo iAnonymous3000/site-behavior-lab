@@ -2,6 +2,7 @@ import { PublicFacingError } from "../../public-errors";
 import { extendChain, type Capture } from "./receipt";
 import { digest, type Bundle } from "./evidence";
 import { type Intent } from "./protocol";
+import { makeClaim } from "./signature";
 import { type Progress } from "./record";
 
 type Run = (intent: Intent, signal: AbortSignal, update: (p: Progress) => void,
@@ -9,7 +10,7 @@ type Run = (intent: Intent, signal: AbortSignal, update: (p: Progress) => void,
 
 /** Keep the connection alive without a polling credential or backing store.
  * Never send arbitrary exception text or unvalidated partial evidence. */
-export function investigationStream(intent: Intent, signal: AbortSignal, run: Run, release: () => void) {
+export function investigationStream(intent: Intent, signal: AbortSignal, run: Run, release: () => void, deployment?: string) {
   const stopped = new AbortController();
   const combined = AbortSignal.any([signal, stopped.signal]);
   const encoder = new TextEncoder();
@@ -36,7 +37,8 @@ export function investigationStream(intent: Intent, signal: AbortSignal, run: Ru
             send({ capture, chain });
           });
           const { stop, elapsed, related } = file.evidence;
-          send({ end: { stop, elapsed, related, sha256: file.sha256 } });
+          const end = { stop, elapsed, related, sha256: file.sha256 };
+          send(deployment ? { end, claim: makeClaim(file, deployment) } : { end });
         } catch (error) {
           send({ error: error instanceof PublicFacingError && error.status === 400 ? "target" : "unavailable" });
         } finally {

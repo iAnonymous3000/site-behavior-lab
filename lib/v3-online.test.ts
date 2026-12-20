@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { acquireInvestigationSlot, acquireScanSlot, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
 import { canonicalJsonV3 } from "./v3/canonical-json";
 import { parseHostedScanPlan } from "./v3/hosted-scan-plan";
@@ -10,20 +14,22 @@ import type { JourneyRequest, Snapshot } from "./v3/journey/evidence";
 import { analyze } from "./v3/online/analysis";
 import { channelCounts } from "./v3/online/activity";
 import { requestInvestigation, readStream } from "./v3/online/client";
-import { carriedRefusal, preferenceState } from "./v3/online/consent";
-import { allowedLanding, chooseDocument, publicPath, type Purpose } from "./v3/online/discovery";
-import { openBundle, readCase, seal } from "./v3/online/evidence";
+import { carriedRefusal, preferenceState, readPreference } from "./v3/online/consent";
+import { allowedLanding, chooseDocument, localeLanding, publicPath, type Purpose } from "./v3/online/discovery";
+import { openBundle, openDownload, readCase, seal } from "./v3/online/evidence";
+import { captureInitiators } from "./v3/online/initiators";
+import { keyFingerprint, makeClaim } from "./v3/online/signature";
 import { markdown } from "./v3/online/markdown";
 import { inspectNotice } from "./v3/online/notice";
 import { studyAssets } from "./v3/mozilla-study";
-import { ONLINE_VERSION, parseInvestigation, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
+import { LEGACY_VERSION, ONLINE_VERSION, parseInvestigation, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
 import { makeCapture, extendChain } from "./v3/online/receipt";
 import { blankVisit, type Case, type Progress } from "./v3/online/record";
 import { schedule, type VisitStep } from "./v3/online/schedule";
 import { investigationStream } from "./v3/online/stream";
 
 const intent: Intent = {
-  version: ONLINE_VERSION, origin: "https://example.org", requestId: "1".repeat(32),
+  version: LEGACY_VERSION, origin: "https://example.org", requestId: "1".repeat(32),
   authorized: true, choices: true, markers: true
 };
 const signal = new AbortController().signal;
@@ -41,6 +47,12 @@ test("online admission is a closed domain-only protocol, separate from ordinary 
   const accepted = parseInvestigation(raw);
   assert.ok(accepted.ok);
   assert.deepEqual(accepted.intent, intent);
+  const live = { ...intent, version: ONLINE_VERSION, repeat: true };
+  assert.equal(parseInvestigation(JSON.stringify(live)).ok, true);
+  for (const change of [{ choices: false }, { repeat: 1 }, { version: LEGACY_VERSION },
+    { origin: "http://example.org" }, { repeat: undefined }, { scheduled: ["custom"] }]) {
+    assert.equal(parseInvestigation(JSON.stringify({ ...live, ...change })).ok, false);
+  }
   for (const extra of [{ authorized: false }, { markers: 0 }, { choices: null }, { requestId: "abc" }, { version: "sbl-online/9" },
   { origin: "https://example.org/" }, { visibility: "public" }, { settings: {} }, { url: "https://example.org" }, { script: "open" },
   { turnstileToken: "t".repeat(2049) }, { selector: "body" }, { steps: [] }, { headers: {} }]) {
@@ -264,6 +276,11 @@ test("an interrupted stream still binds every progress update to one validated r
   assert.throws(() => decode(raw.slice(0, raw.indexOf('{"end":')) + '{"error":"unavailable"}\n'));
   assert.equal(retained.evidence.stop, "interrupted");
   assert.equal(retained.evidence.discovery.length, 1);
+  const discoveryOnly = analyze(retained);
+  assert.equal(discoveryOnly.matrix.length, 0);
+  assert.equal(discoveryOnly.all.length, 1);
+  assert.match(discoveryOnly.study.line, /no comparison scheduled/);
+  assert.equal(discoveryOnly.visitor, null);
   assert.notEqual(retained.sha256, packet.sha256);
   const broken = readStream(intent, () => { });
   assert.throws(() => broken.onChunk(new TextEncoder().encode(raw.replace("2026-01", "2026-02"))));
@@ -358,6 +375,13 @@ test("the online analysis recovers the Mozilla field, cookie, reopening and sign
   const q = (name: string) => answer.notes.find(n => n.key === name)!;
   assert.match(q("post").answer, /2\/2.*2\/2.*0\/2/);
   assert.match(q("first-field").answer, /2\/2.*1\/1.*0\/2.*2\/2/);
+  assert.match(q("permissions-preference-off").answer, /later sample · 1\/1.*ad storage 1\/1.*G101\/1 → G111\/0/);
+  assert.match(q("documents-withdraw").answer, /_ga.*2\/2.*__stripe_mid.*2\/2.*0\/2/);
+  assert.match(q("payments-related").answer, /GPC · account 2\/2.*4\/4 payment links.*Stripe POST 2\/2/);
+  assert.match(q("payments-entry").answer, /GPC · account 0\/2, Stripe POST 0\/2/);
+  assert.ok(q("payments-entry").refs.every(r => r.sample.step.document === "entry"));
+  assert.ok(q("payments-related").refs.every(r => r.sample.step.document === "related"));
+  assert.match(answer.visitor!.answer, /one diagnostic profile/);
   for (const doc of ["entry", "related"]) {
     const cells = (mode: string) => answer.matrix.find(row => row.mode === mode && row.document === doc)!.metrics;
     assert.equal(cells("default").pageView.yes, 2);
@@ -629,4 +653,263 @@ test("a different pre-choice destination is never named as receiving an earlier 
     const paired = trial.stages.filter(stage => ["On arrival", "After confirmation"].includes(stage.label));
     assert.deepEqual(paired.map(s => s.ref.matches[0].position), [3, 5]);
   }
+});
+
+function asCurrent(file: Case) {
+  file.intent = { ...file.intent, version: ONLINE_VERSION, repeat: false };
+  for (const visit of [...file.discovery.map(d => d.visit), ...file.profiles.flatMap(p => p.visits)]) {
+    const detail = blankVisit(visit.document, visit.observed, true).detail!;
+    if (visit.observed.confirmed !== null) detail.confirmedMode = state().mode;
+    visit.detail = detail;
+  }
+  return file;
+}
+
+test("a repeated investigation precommits whole profiles within the same traffic ceiling", () => {
+  for (const settings of ["none", "banner", "radio", "preference"] as const) {
+    for (let mask = 0; mask < 32; ++mask) {
+      const file = asCurrent(base());
+      file.intent = { ...file.intent, version: ONLINE_VERSION, repeat: true, markers: !!(mask & 2) };
+      if (mask & 1) file.related = "/pricing";
+      if (settings === "banner") file.discovery[0].visit.control = "reject-all";
+      for (const doc of ["notice", "web-notice", "settings", "opt-out"] as const) {
+        if (doc === "notice" && !(mask & 4) || doc === "web-notice" && !(mask & 8) || doc === "opt-out" && !(mask & 16) ||
+          doc === "settings" && (settings === "none" || settings === "banner")) continue;
+        const visit = clean(step(doc));
+        if (doc === "settings") { visit.control = "radio"; visit.preferenceControl = settings === "preference"; }
+        if (doc === "opt-out") visit.control = "telemetry";
+        file.discovery.push({ path: "/" + doc, visit });
+      }
+      const trials = schedule(file);
+      const byName = (variant: Variant) => trials.filter(t => t.variant === variant);
+      const total = file.discovery.length + trials.flatMap(t => t.visits).length;
+      assert.ok(total <= VISIT_LIMIT);
+      const required: Variant[] = ["default", "gpc", "dnt"];
+      if (settings !== "none") required.push("analytics-off", "gpc-analytics-off");
+      if (settings === "preference") required.push("preference-off");
+      if (mask & 16) required.push("telemetry-off");
+      for (const variant of required) {
+        const pair = byName(variant);
+        assert.deepEqual(pair.map(p => p.round), [1, 2]);
+        const pages = (i: number) => pair[i].visits.filter(s => s.role === "page").map(s => s.path);
+        assert.deepEqual(pages(0), pages(1).reverse());
+      }
+      assert.equal(byName("markers").length, Number(!!(mask & 2)));
+      assert.equal(byName("gpc-header").length, byName("dnt-header").length);
+      assert.notEqual(byName("untouched").length, 1);
+      if (settings === "preference" && mask === 31) {
+        assert.equal(total, VISIT_LIMIT);
+        assert.equal(byName("withdraw").length, 0);
+      }
+    }
+  }
+});
+
+test("control links outrank a privacy prefix and locale routing cannot authorize a different resource", () => {
+  const links = ["/privacy/cookie-settings/", "/privacy/data-preferences/", "/privacy/websites/", "/privacy/"]
+    .map(path => ({ href: intent.origin + path, label: "Privacy" }));
+  const pick = (role: Purpose) => chooseDocument(intent.origin, links, role, new Set())?.path;
+  assert.equal(pick("settings"), "/privacy/cookie-settings/");
+  assert.equal(pick("opt-out"), "/privacy/data-preferences/");
+  assert.equal(pick("web-notice"), "/privacy/websites/");
+  assert.equal(pick("notice"), "/privacy/");
+  const target = "/privacy/data-preferences/";
+  assert.equal(localeLanding(target, "/en-US" + target), true);
+  for (const bad of [target, "//other.org" + target, "/fr/login", "/fr" + target + "?mail=id",
+    "/us" + target + "#hidden", "/de/settings", "/en/confirm/", "/arbitrary" + target, "/de/%2e%2e" + target]) {
+    assert.equal(localeLanding(target, bad), false, bad);
+  }
+  const file = asCurrent(measured());
+  const control = clean(step("opt-out"));
+  control.detail = blankVisit("opt-out", control.observed, true).detail;
+  control.observed.gaps.push("redirect", "navigation");
+  file.discovery.push({ visit: control, path: "/fr" + target });
+  const coverage = analyze(seal(file)).study;
+  assert.ok(coverage.untested.some(check => check.status === "untested" && /D2.*redirect/.test(check.reason)));
+  control.detail!.routedFrom = "/other";
+  assert.throws(() => seal(file));
+  control.detail!.routedFrom = target;
+  seal(file);
+  control.observed.gaps = [];
+  assert.throws(() => seal(file));
+});
+
+test("scoped disclosure claims keep section and digest, reject another actor and withhold qualified text", () => {
+  const detail = blankVisit("notice", step("notice"), true).detail!;
+  const quote = "If your browser sends Do Not Track, Example will not use the tools described in the Metrics section.";
+  const notice = (block: string) => inspectNotice("Website privacy notice", false, true,
+    { domain: "example.org", blocks: [block], detail });
+  const result = notice(quote + " Private address susan@example.org.");
+  assert.deepEqual(result.statements, [{ kind: "dnt-metrics", quote }]);
+  assert.equal(detail.clauses[0].section, "metrics");
+  assert.equal(detail.clauses[0].location, "disclosure");
+  assert.match(detail.clauses[0].sha256, /^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify([result, detail]), /susan/);
+  for (const block of [quote.replace("Example", "Other"), quote + " Unless another provision applies.",
+    quote + " " + quote, "For residents of a single country. " + quote, quote + " This applies only to support pages."]) {
+    assert.deepEqual(notice(block).statements, [], block);
+  }
+  const cookie = { name: "consent", value: '{"preference":false}', secure: false, expires: Date.now() / 1000 + 3600 };
+  const single = readPreference([cookie]);
+  assert.equal(single.secure, false);
+  assert.ok(single.lifetime! > 3595 && single.lifetime! <= 3601);
+  assert.equal(readPreference([cookie, cookie]).secure, null);
+  assert.equal(readPreference([{ ...cookie, expires: -1 }]).lifetime, null);
+});
+
+test("the browser can attribute a direct caller without copying script or target URLs, and drops ambiguous support", () => {
+  const visit = clean(step("entry"));
+  const caller = { scriptId: "3328", url: "https://cdn.example.org/raw.js?token=private", lineNumber: 13, columnNumber: 5 };
+  const target = "https://assets.example.net/collect?secret=hidden";
+  function record(duplicate: boolean, cached: boolean) {
+    const detail = blankVisit("entry", visit.observed, true).detail!;
+    const trace = captureInitiators(detail);
+    trace.request(2, "script", caller.url, "GET", "Script");
+    if (duplicate) trace.request(3, "again", caller.url, "GET", "Script");
+    trace.request(4, "request", target, "POST", "Fetch", caller);
+    trace.request(5, "invalid", target, "GET", "Image", { ...caller, url: "data:,private" });
+    trace.finish(visit.observed, id => cached && id === "request" ? null : 200);
+    assert.doesNotMatch(JSON.stringify(detail), /private|hidden|raw\.js|3328/);
+    assert.equal(detail.limitedInitiators, true);
+    return detail;
+  }
+  const matched = record(false, false);
+  assert.deepEqual(matched.initiators, [{ request: 4, source: 2, script: 1, site: "example.org", target: "example.net",
+    resource: "fetch", method: "POST", status: 200, line: 14, column: 6 }]);
+  assert.equal(record(true, false).initiators[0].source, null);
+  assert.deepEqual(record(false, true).initiators, []);
+  const file = asCurrent(measured());
+  file.discovery[0].visit.detail = matched;
+  assert.throws(() => seal(file));
+  file.discovery[0].visit.observed.requestsSeen = 5;
+  seal(file);
+  matched.initiators[0].source = 4;
+  assert.throws(() => seal(file));
+});
+
+test("confirmation, later tag changes and quiet recommendations are specific to the verified trial", () => {
+  const file = asCurrent(declineCase());
+  const pair = file.profiles.filter(t => t.variant === "analytics-off").map(t => t.visits[0]);
+  for (const v of pair) {
+    v.observed.before!.mode = { ads: false, adData: false, personalization: false, analytics: true };
+    v.detail!.confirmedMode = { ...v.observed.before!.mode, analytics: false };
+    v.observed.after!.mode = { ...v.detail!.confirmedMode };
+  }
+  pair[0].detail!.confirmedMode!.ads = true;
+  pair[1].observed.after!.mode.personalization = true;
+  const get = () => analyze(seal(file)).notes.find(n => n.key === "permissions-analytics-off")!;
+  assert.match(get().summary!, /at confirmation · ad storage.*later sample · ad personalization/);
+  assert.match(get().answer, /ad storage 1\/2.*ad personalization 0\/2/);
+  assert.match(get().answer, /ad storage denied/);
+  pair[0].observed.before!.mode.ads = null;
+  assert.doesNotMatch(get().summary!, /at confirmation · ad storage/);
+  for (const p of file.profiles.filter(t => t.variant === "default")) pixel(p.visits[0], "example.net");
+  assert.match(analyze(seal(file)).visitor!.answer, /Enable Global Privacy Control/);
+  for (const p of file.profiles.filter(t => t.variant === "gpc")) pixel(p.visits[0], "example.net");
+  assert.match(analyze(seal(file)).visitor!.answer, /use the refusal control/);
+  for (const p of file.profiles.filter(t => t.variant === "gpc-analytics-off")) {
+    p.visits[0].observed.before!.mode.ads = false;
+    p.visits[0].detail!.confirmedMode!.ads = true;
+  }
+  assert.match(analyze(seal(file)).visitor!.answer, /do not support a recommendation/);
+  file.stop = "interrupted";
+  assert.match(analyze(seal(file)).visitor!.answer, /incomplete/);
+});
+
+function issued(file: Case) {
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const { x, y } = pair.publicKey.export({ format: "jwk" });
+  const point = Buffer.concat([Buffer.of(4), Buffer.from(x!, "base64url"), Buffer.from(y!, "base64url")]);
+  const publicKey = point.toString("hex");
+  const trusted = { algorithm: "ECDSA-P256-SHA256", publicKey, sha256: createHash("sha256").update(point).digest("hex") };
+  const bundle = seal(file);
+  const claim = makeClaim(bundle, "1".repeat(40));
+  const signature = sign("sha256", Buffer.from(canonicalJsonV3(claim)),
+    { key: pair.privateKey, dsaEncoding: "ieee-p1363" }).toString("hex");
+  return { trusted, bundle: { ...bundle, receipt: { claim, proof: { publicKey, signature } } } };
+}
+
+test("offline signature verification binds the deployment and exact scope, including the independent CLI", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "sbl-verify-investigation-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const path = join(folder, "evidence.json"), key = join(folder, "public.json");
+  const file = asCurrent(measured());
+  const { trusted, bundle } = issued(file);
+  const other = issued(file);
+  const verify = (text: string, pinned = trusted) => {
+    writeFileSync(path, text);
+    writeFileSync(key, JSON.stringify(pinned));
+    const result = spawnSync(process.execPath, ["scripts/verify-investigation-receipt.mjs", path, key], { encoding: "utf8" });
+    assert.equal(result.error, undefined);
+    assert.ok(result.status === 0 || result.status === 1);
+    if (result.status === 0) assert.deepEqual(JSON.parse(result.stdout).keySha256, pinned.sha256);
+    else assert.match(result.stderr, /could not be verified/);
+    return result.status === 0;
+  };
+  assert.equal(keyFingerprint(trusted.publicKey), trusted.sha256);
+  const raw = JSON.stringify(bundle);
+  assert.equal(verify(raw), true);
+  assert.equal(verify(raw, other.trusted), false);
+  assert.equal(verify(JSON.stringify(other.bundle)), false);
+  assert.deepEqual(await openDownload(raw, file.intent), bundle);
+  assert.throws(() => openBundle(raw));
+  await assert.rejects(openDownload(raw, { ...file.intent, requestId: "9".repeat(32) }));
+  const changed = structuredClone(file);
+  changed.intent.requestId = "3".repeat(32);
+  const modified = seal(changed);
+  for (const text of [
+    raw.replace(/"deployment":"1{40}"/, '"deployment":"' + "2".repeat(40) + '"'),
+    raw.replace('"receipt":', '"receipt":null,"receipt":'),
+    JSON.stringify({ ...bundle, ...modified }),
+    JSON.stringify({ ...modified, receipt: { ...bundle.receipt, claim: makeClaim(modified, bundle.receipt.claim.deployment) } }),
+    JSON.stringify({ ...bundle, receipt: { ...bundle.receipt, proof: { ...bundle.receipt.proof, publicKey: other.trusted.publicKey } } })
+  ]) {
+    assert.equal(verify(text), false);
+    await assert.rejects(openDownload(text));
+  }
+  assert.throws(() => makeClaim(seal(measured()), bundle.receipt.claim.deployment));
+  assert.throws(() => makeClaim(seal({ ...file, stop: "interrupted" }), bundle.receipt.claim.deployment));
+  delete file.discovery[0].visit.detail;
+  assert.throws(() => seal(file));
+});
+
+test("a hosted stream cannot drop its proof, change it or silently fall back to a standalone checksum", async t => {
+  const file = asCurrent(base());
+  file.stop = "time";
+  const { bundle } = issued(file);
+  const response = investigationStream(file.intent, signal, async (_, __, update, record) => {
+    update(discovery);
+    record(discovery, makeCapture(file, discovery));
+    return bundle;
+  }, () => {}, bundle.receipt.claim.deployment);
+  const pending = await response.text();
+  const signed = pending + JSON.stringify({ proof: bundle.receipt.proof }) + "\n";
+  let raw = signed;
+  t.mock.method(globalThis, "fetch", async () => {
+    const bytes = new TextEncoder().encode(raw);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += 17) controller.enqueue(bytes.subarray(i, i + 17));
+        controller.close();
+      }
+    });
+    return new Response(body, { headers: { "content-type": "application/x-ndjson" } });
+  });
+  const run = () => requestInvestigation(path => "https://scan.sitebehavior.org" + path, file.intent, "", "", signal, () => {});
+  assert.deepEqual(await run(), bundle);
+  raw = pending;
+  const partial = await run();
+  assert.equal(partial.evidence.stop, "interrupted");
+  assert.equal(partial.receipt, undefined);
+  raw = signed.replace(bundle.receipt.proof.signature, "0".repeat(128));
+  await assert.rejects(run());
+  raw = pending.replace(/,"claim":\{[^\n]+\}\}\n$/, "}\n");
+  assert.doesNotMatch(raw, /"claim"/);
+  await assert.rejects(run());
+  const standalone = await requestInvestigation(path => "https://scanner.invalid" + path,
+    file.intent, "", "", signal, () => {}, false);
+  assert.equal(standalone.receipt, undefined);
+  assert.equal(standalone.evidence.stop, "time");
+  raw = signed + signed;
+  await assert.rejects(run());
 });

@@ -3,10 +3,11 @@ import { isRecord } from "../../guards";
 import { parseStrictJson } from "../../strict-json";
 import { scannerSubmission } from "../client-scan";
 import { check, object } from "../journey/shape";
-import type { Bundle } from "./evidence";
-import { CLIENT_MS, INVESTIGATION_PATH, STREAM_BYTES, readIntent, requestId, type Intent } from "./protocol";
+import { verifyReceipt, type Bundle } from "./evidence";
+import { CLIENT_MS, INVESTIGATION_PATH, ONLINE_VERSION, STREAM_BYTES, readIntent, requestId, type Intent } from "./protocol";
 import { ReceiptReader } from "./receipt";
 import { progress, type Progress } from "./record";
+import { checkClaim, readClaim, readProof, type Claim } from "./signature";
 
 export class InvestigationProblem extends Error { }
 
@@ -22,6 +23,8 @@ function refused(r: Response) {
 
 const begin = object({ begin: requestId });
 const update = object({ progress });
+const announcement = object({ end: (value: unknown) => value, claim: readClaim });
+const signature = object({ proof: readProof });
 
 /** Parse each frame once. A broken connection can leave a verified prefix.
  * Invalid evidence, an explicit failure or a wrong final receipt never can. */
@@ -44,13 +47,21 @@ export function readStream(intent: Intent, onUpdate: (p: Progress) => void) {
   }
   let pending: Progress | null = null;
   let complete: Bundle | null = null;
+  let pendingClaim: Claim | null = null;
   let started = false;
   let failed = false;
   let total = 0;
   let visits = 0;
   let lines = 0;
   function line(raw: string) {
-    check(++lines <= 256 && !complete);
+    check(++lines <= 256 && (!complete || pendingClaim));
+    if (pendingClaim) {
+      check(complete);
+      const { proof } = signature(parseStrictJson(raw, 1024));
+      complete = { ...complete, receipt: { claim: pendingClaim, proof } };
+      pendingClaim = null;
+      return;
+    }
     if (!raw && started) return;
     const item = parseStrictJson(raw, STREAM_BYTES);
     check(isRecord(item));
@@ -72,7 +83,12 @@ export function readStream(intent: Intent, onUpdate: (p: Progress) => void) {
       pending = null;
     } else {
       check(!pending);
-      complete = reader.finish(item);
+      if (Object.hasOwn(item, "claim")) {
+        const { end, claim } = announcement(item);
+        complete = reader.finish({ end });
+        checkClaim(complete, claim);
+        pendingClaim = claim;
+      } else complete = reader.finish(item);
     }
   }
   function onChunk(chunk: Uint8Array) {
@@ -97,7 +113,7 @@ export function readStream(intent: Intent, onUpdate: (p: Progress) => void) {
       check(!failed && total === bytes.length && used === 0);
       // A proxy can end a response cleanly between two verified lines.
       // Without the terminal checksum this is still an interrupted report.
-      if (!complete) {
+      if (!complete || pendingClaim) {
         const partial = reader.partial();
         check(partial);
         return partial;
@@ -110,14 +126,14 @@ export function readStream(intent: Intent, onUpdate: (p: Progress) => void) {
     }
   }
   function interrupted() {
-    if (failed || complete) return null;
+    if (failed || (complete && !pendingClaim)) return null;
     return reader.partial();
   }
   return { onChunk, finish, interrupted };
 }
 
 export async function requestInvestigation(resolveApiUrl: (path: string) => string, input: Intent, token: string, accessKey: string,
-  signal: AbortSignal, notify: (p: Progress) => void) {
+  signal: AbortSignal, notify: (p: Progress) => void, requireSignature = true): Promise<Bundle> {
   const intent = readIntent(input);
   const reader = readStream(intent, notify);
   try {
@@ -128,7 +144,12 @@ export async function requestInvestigation(resolveApiUrl: (path: string) => stri
       httpError: refused, onChunk: reader.onChunk
     });
     signal.throwIfAborted();
-    return reader.finish(bytes);
+    const file = await verifyReceipt(reader.finish(bytes));
+    // A hosted v2 run must never silently downgrade to a standalone
+    // checksum. An interrupted prefix remains explicitly unsigned.
+    if (requireSignature && intent.version === ONLINE_VERSION && file.evidence.stop !== "interrupted") check(file.receipt);
+    signal.throwIfAborted();
+    return file;
   } catch (error) {
     const prefix = reader.interrupted();
     if (prefix) return prefix;

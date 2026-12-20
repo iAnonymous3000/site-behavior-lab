@@ -8,9 +8,9 @@ import { MAX_REQUESTS, reducedHost, type Gap } from "../journey/evidence";
 import type { Markers, ProfileAliases } from "../journey/reduce";
 import { bool, check, list, number, object, optional, text } from "../journey/shape";
 import { inspectNotice } from "./notice";
-import { preferenceState } from "./consent";
+import { readPreference } from "./consent";
 import { fieldMap, type Controls } from "./controls";
-import { RECIPIENT_LIMIT, type Visit, type Recipient, type Storage } from "./record";
+import { RECIPIENT_LIMIT, type Detail, type Visit, type Recipient, type Storage } from "./record";
 
 export function mark(visit: Visit, gap: Gap) {
   if (!visit.observed.gaps.includes(gap)) visit.observed.gaps.push(gap);
@@ -19,14 +19,56 @@ export function mark(visit: Visit, gap: Gap) {
 const string = (max: number) => (x: unknown) => { check(typeof x === "string" && x.length <= max); return x; };
 const readSurface = object({
   title: string(512), headings: list(string(240), 8), text: string(120000), truncated: bool, country: optional(text(/^[A-Z]{2}$/)),
+  blocks: list(string(120000), 64),
   needsConsent: optional(bool), gpc: optional(bool), dnt: optional(bool), banner: bool, clipped: bool,
   links: list(object({ href: string(512), label: string(120) }), 1000)
 });
 
 export async function readPage(page: Page, visit: Visit, discover: boolean) {
-  const surface = readSurface(await page.evaluate(() => {
+  const surface = readSurface(await page.evaluate(includeDisclosures => {
     const root = document.documentElement;
     const body = document.body?.innerText ?? "";
+    const blocks: string[] = [];
+    let remaining = 120000 - body.length;
+    let truncated = remaining < 0;
+    // Read text behind a visible disclosure without activating or modifying
+    // the page. Bound both traversal and total text. Do not read input values,
+    // scripts, raw HTML, unrelated hidden menus or arbitrary hidden nodes.
+    if (includeDisclosures && !truncated) {
+      const controls = document.querySelectorAll('details:not([open]) > summary, button[aria-expanded=false][aria-controls]');
+      const seen = new Set<Element>();
+      let nodes = 0;
+      if (controls.length > 64) truncated = true;
+      for (const control of controls) {
+        if (truncated) break;
+        if (!(control instanceof HTMLElement) || !control.getClientRects().length || control.closest("nav,header,footer,[hidden]") ||
+          getComputedStyle(control).visibility !== "visible") continue;
+        const native = control.tagName === "SUMMARY";
+        const id = control.getAttribute("aria-controls") ?? "";
+        const pane = native ? control.parentElement : /^[A-Za-z][\w-]{0,99}$/.test(id) ? document.getElementById(id) : null;
+        if (!pane || seen.has(pane) || pane.contains(document.body) || (!native && (pane.contains(control) ||
+          pane.getClientRects().length || document.querySelectorAll("#" + id).length !== 1))) continue;
+        seen.add(pane);
+        const walker = document.createTreeWalker(pane, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+        let copy = "";
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (++nodes > 6000) { truncated = true; break; }
+          if (node.nodeType !== Node.TEXT_NODE || !node.parentElement) continue;
+          const parent = node.parentElement;
+          if (parent.closest("script,style,noscript,template,summary,textarea,input,select,button,[contenteditable],nav,svg")) continue;
+          const hidden = parent.closest("[hidden],[aria-hidden=true]");
+          if (hidden && hidden !== pane) continue;
+          const value = node.nodeValue ?? "";
+          if (!value.trim()) continue;
+          const prefix = /^(P|LI|H[1-6]|DIV|DT|DD)$/.test(parent.tagName) && !node.previousSibling ? "\n\n" : " ";
+          remaining -= value.length + prefix.length;
+          if (remaining < 0) { truncated = true; break; }
+          copy += prefix + value;
+        }
+        if (copy) blocks.push(copy);
+      }
+    }
     const country = root.getAttribute("data-country-code");
     const need = root.getAttribute("data-needs-consent")?.toLowerCase();
     const links: { href: string; label: string }[] = [];
@@ -56,12 +98,13 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
       if (value === "1" || value === "0" || value == null) dnt = value === "1";
     } catch { /* A rejected signal read is unavailable. */ }
     return {
-      title: document.title.slice(0, 512), text: body.slice(0, 120000), truncated: body.length > 120000,
+      title: document.title.slice(0, 512), text: body.slice(0, 120000), truncated, blocks,
       headings: Array.from(document.querySelectorAll("h1,h2")).slice(0, 8).map(h => (h.textContent ?? "").slice(0, 240)),
       country: country && /^[A-Z]{2}$/.test(country) ? country : null, gpc, dnt, banner: visible,
       needsConsent: need === "true" ? true : need === "false" ? false : null, links, clipped
     };
-  }));
+  }, discover && !!visit.detail));
+  check(surface.blocks.reduce((n, text) => n + text.length, surface.text.length) <= 120000);
   const o = visit.observed;
   Object.assign(o, {
     gpc: surface.gpc, dnt: surface.dnt, region: surface.country,
@@ -79,7 +122,8 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
   if (discover) {
     const identified = (visit.document === "notice" || visit.document === "web-notice") &&
       isPolicyDestinationV3(page.url(), { url: page.url(), title: surface.title, headings: surface.headings, text: surface.text }, partyKey(host), partyKey);
-    visit.notice = inspectNotice(surface.text, surface.truncated, identified);
+    visit.notice = inspectNotice(surface.text, surface.truncated, identified, visit.detail ?
+      { domain: partyKey(host), blocks: surface.blocks, detail: visit.detail } : undefined);
   }
   visit.incompleteLinks = surface.clipped;
   visit.attributionLinks = 0;
@@ -101,12 +145,18 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
 export async function snapshot(page: Page, controls: Controls, aliases: ProfileAliases, telemetry: boolean) {
   const state = await browserState(page, { settings: fieldMap(controls), optOut: null }, aliases);
   const jar = await page.context().cookies([page.url()]);
-  const decoded = preferenceState(jar);
-  const optOut = preferenceState(jar, true);
-  state.analytics = decoded.analytics;
-  state.preference = decoded.preference;
-  state.optOut = optOut.optOut;
-  return { state, source: telemetry ? optOut.source : decoded.source };
+  const choice = readPreference(jar);
+  const optOut = readPreference(jar, true);
+  state.analytics = choice.state.analytics;
+  state.preference = choice.state.preference;
+  state.optOut = optOut.state.optOut;
+  state.ttl.consent = choice.lifetime;
+  state.ttl.optOut = optOut.lifetime;
+  return { state, source: telemetry ? optOut.state.source : choice.state.source,
+    // A numbered OneTrust group has no independently known purpose. When
+    // this visit records the separate telemetry source it cannot attest to
+    // a specific OneTrust choice, even if such a cookie is present.
+    choiceSecure: telemetry && choice.state.source === "onetrust" ? null : choice.secure, optOutSecure: optOut.secure };
 }
 
 const area = optional(number(0, 100000));
@@ -126,14 +176,30 @@ export async function storage(page: Page): Promise<Storage> {
   };
 }
 
-export async function readFingerprint(page: Page): Promise<Visit["fingerprint"]> {
+export async function readFingerprint(page: Page, detail?: Detail): Promise<Visit["fingerprint"]> {
   const all = page.frames();
-  const result = await collectFingerprintObservationsWithCoverage(all.slice(0, 32));
-  return {
-    frames: all.length, readable: result.readableFrames,
-    limited: result.summaryWithheldFrames !== 0 || result.readableFrames !== all.length,
-    signals: result.observations.detections.map(d => d.kind).filter(k => k !== "keystroke-exfiltration")
-  };
+  const frames: Detail["frames"] = [];
+  let readable = 0;
+  let limited = all.length > 32;
+  for (const [i, frame] of all.slice(0, 32).entries()) {
+    const before = frame.url();
+    const result = await collectFingerprintObservationsWithCoverage([frame]);
+    readable += result.readableFrames;
+    if (result.summaryWithheldFrames || frame.url() !== before) limited = true;
+    const signals = result.observations.detections.map(d => d.kind).filter(k => k !== "keystroke-exfiltration");
+    if (!signals.length) continue;
+    let site = null;
+    try {
+      const url = new URL(before);
+      if (frame.url() === before && ["https:", "http:"].includes(url.protocol) && partyRegistrableDomain(url.hostname)) {
+        site = reducedHost(partyKey(url.hostname));
+      }
+    } catch { /* Opaque or unassignable frames carry no site label. */ }
+    frames.push({ index: i + 1, site, signals });
+  }
+  if (detail) detail.frames = frames;
+  return { frames: all.length, readable, limited: limited || readable !== all.length,
+    signals: [...new Set(frames.flatMap(f => f.signals))] };
 }
 
 /** Breadth alongside the CDP event timeline. Use Playwright request identity,

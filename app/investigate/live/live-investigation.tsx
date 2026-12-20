@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { TurnstileWidget } from "@/app/_components/scan-controls";
-import { LIVE_SCAN_ENABLED, LIVE_SCAN_TURNSTILE_SITE_KEY, scannerApiUrl } from "@/app/client-runtime";
+import { LIVE_SCAN_API_BASE, LIVE_SCAN_ENABLED, LIVE_SCAN_TURNSTILE_SITE_KEY, scannerApiUrl } from "@/app/client-runtime";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import { CONDITION } from "@/lib/v3/journey/findings";
 import { InvestigationProblem, requestInvestigation } from "@/lib/v3/online/client";
@@ -54,6 +54,7 @@ export function LiveInvestigation({ base }: { base: string }) {
   const [target, setTarget] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [choices, setChoices] = useState(true);
+  const [repeat, setRepeat] = useState(false);
   const [markers, setMarkers] = useState(true);
   const [token, setToken] = useState("");
   const [key, setKey] = useState("");
@@ -78,7 +79,7 @@ export function LiveInvestigation({ base }: { base: string }) {
     pending.current = false;
     requirePermission();
     setRunning(false); setUpdate(null); setKey("");
-    setBundle(null); setTarget(""); setMarkers(true); setChoices(true);
+    setBundle(null); setTarget(""); setMarkers(true); setChoices(true); setRepeat(false);
   }
   useEffect(() => {
     const hash = window.location.hash;
@@ -106,8 +107,10 @@ export function LiveInvestigation({ base }: { base: string }) {
     const requestedStop = new AbortController();
     stop.current = requestedStop;
     void operation.run(signal => requestInvestigation(scannerApiUrl, {
-      origin, authorized: true, version: ONLINE_VERSION, requestId, choices: eligible && choices, markers
-    }, token, key.trim(), AbortSignal.any([signal, requestedStop.signal]), p => { if (!signal.aborted) setUpdate(p); }), {
+      origin, authorized: true, version: ONLINE_VERSION, requestId, choices: eligible && choices, markers,
+      repeat: eligible && choices && repeat
+    }, token, key.trim(), AbortSignal.any([signal, requestedStop.signal]), p => { if (!signal.aborted) setUpdate(p); },
+    (LIVE_SCAN_API_BASE || window.location.origin) === "https://scan.sitebehavior.org"), {
       onStart: () => { setRunning(true); setError(""); setToken(""); setKey(""); setUpdate(null); },
       onSuccess: setBundle,
       onError: issue => setError(issue instanceof InvestigationProblem ? issue.message :
@@ -144,6 +147,11 @@ export function LiveInvestigation({ base }: { base: string }) {
                   <span>Test supported refusals and reopen the page. This can save privacy choices in the test browser and leave other settings at their defaults.</span>
                 </label>
                 {!!origin && !eligible && <p>Choice tests require HTTPS.</p>}
+                {choices && (!origin || eligible) && <label>
+                  <input type="checkbox" checked={repeat} onChange={e => { setRepeat(e.currentTarget.checked); requirePermission(); }} />
+                  <span>Prioritize repetition. Repeat supported Preference, telemetry and GPC with refusal checks
+                    in fresh profiles. Some one-off diagnostics may be skipped to stay within the same visit limit.</span>
+                </label>}
                 <label><input type="checkbox" checked={markers} onChange={e => { setMarkers(e.currentTarget.checked); requirePermission(); }} />
                   <span>Use random URL markers to see whether query or fragment values travel onward.</span>
                 </label>

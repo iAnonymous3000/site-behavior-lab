@@ -576,9 +576,15 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
         <p>
           Two rounds compare a baseline, Global Privacy Control and Do Not Track. The browser sends each
-          simulated signal through a request header and a JavaScript property. A separate trial sends just
-          the header. The Lab checks both surfaces and reverses page and condition order in round two.
+          simulated signal through a request header and a JavaScript property. Separate diagnostics can send
+          just the header. The Lab checks both surfaces and reverses page and condition order in round two.
           Optional synthetic markers test whether URL information recurs in another request.
+        </p>
+        <p>
+          Repetition gives priority to a second fresh trial of a supported Preference change, separate
+          telemetry opt-out and Global Privacy Control followed by refusal. Both modes allow up to 52
+          scheduled visits and 12 minutes of browser work. Review coverage to see which diagnostics fit,
+          which controls the browser recognized and which visits were incomplete.
         </p>
         <p>
           With permission, a supported HTTPS page can receive a simulated negative choice. The browser can
@@ -590,8 +596,20 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         <p>
           The report separates the selected field, the save, confirmation, a later scroll and a return visit.
           The timeline distinguishes stored identifiers from those present in request headers. Coverage is
-          limited to supported channels and selected frames. A matched sentence may have exceptions elsewhere.
-          You can reopen the evidence file in the investigation desk to check the digest and recalculate the results.
+          limited to supported channels and selected frames. A script call location can help explain a
+          request. Signals in the same frame alone cannot identify the script that caused them.
+        </p>
+        <p>
+          The browser can read text already present inside supported collapsed disclosures without opening
+          them. A matched sentence may have exceptions elsewhere. For an eligible language redirect, it
+          records the original and final paths and requires a fresh direct visit before testing a choice.
+          No action trial can rely on a redirected page.
+        </p>
+        <p>
+          Reopen the JSON at the investigation desk to check its digest and recalculate the findings.
+          For a signed receipt, compare the signing key with an independent copy of the scanner’s public
+          key. This checks who signed the evidence under that key. A signature cannot prove complete
+          coverage, detector accuracy or what the site did with a request.
         </p>
         <p>
           A zero third-party tracking count can coexist with analytics on a site’s own domain.

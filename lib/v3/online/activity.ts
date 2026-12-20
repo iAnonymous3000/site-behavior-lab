@@ -1,7 +1,7 @@
 import { isThirdParty } from "../../domain-utils";
 import { response } from "../journey/findings";
 import type { JourneyRequest } from "../journey/evidence";
-import { afterScroll, field, oldIdentifier, type Sample, type Reference, type Comparison } from "./observations";
+import { afterScroll, beacon, field, oldIdentifier, type Sample, type Reference, type Comparison } from "./observations";
 import type { Case } from "./record";
 
 /** Keep clocks, event IDs and outgoing headers attached to a single request.
@@ -19,24 +19,34 @@ export function timeline(all: Sample[]) {
     const pause = rows.find(r => (r.kind === "ga4" || r.kind === "other-beacon") &&
       o.confirmed !== null && o.scroll !== null && r.started >= o.confirmed && r.started < o.scroll);
     const selection = rows.find(r => field(v, r));
+    const beforeSave = rows.filter(r => r !== selection && beacon(r) && o.save !== null && o.choice !== null &&
+      r.started >= o.choice && r.responded !== null && r.responded < o.save);
     const after = rows.filter(r => afterScroll(v, r));
     const later = paired.find(r => r.destination === first?.destination && afterScroll(v, r)) ??
       after.find(r => r.events.includes("scroll") && r.wire?.refused) ?? after[0];
-    function stage(label: string, ms: number | null, detail: string, request?: JourneyRequest, source = s) {
-      return { label, ms, detail, ref: { sample: source, matches: request ? [request] : [] } };
+    function stage(label: string, ms: number | null, detail: string, request?: JourneyRequest | JourneyRequest[], source = s) {
+      return { label, ms, detail, ref: { sample: source, matches: Array.isArray(request) ? request : request ? [request] : [] } };
     }
+    // Keep the decisive matched request first. A later batched POST can
+    // repeat the same scroll depths. It is a request, not another trial.
+    const additional = after.filter(r => r !== later);
+    const batch = (rows: JourneyRequest[]) => rows.length > 6 ? [...rows.slice(0, 5), rows[rows.length - 1]] : rows;
+    const describe = (rows: JourneyRequest[]) => rows.length + " other collection " +
+      (rows.length === 1 ? "response" : "responses") + (rows.length > 6 ? " · first five and last shown" : "");
     const stages = [
       ...(first ? [stage("On arrival", first.started, first.events.includes("page_view") ? "Page view" : "Collection request", first)] : []),
       ...(o.choice !== null ? [stage("Choice", o.choice, v.control === "radio" ? "Selected Analytics off" : "Activated the refusal control")] : []),
       ...(selection ? [stage("Before Save", selection.started, selection.firstField === "analytics-no" ?
         "Form start named the Analytics refusal field" : "Form start", selection)] : []),
+      ...(beforeSave.length ? [stage("Between choice and Save", beforeSave[0].started, describe(beforeSave), batch(beforeSave))] : []),
       ...(o.save !== null ? [stage("Save", o.save, "Save action started")] : []),
       ...(o.confirmed !== null ? [stage("Confirmation", o.confirmed, "Interface changed and a refusal cookie was read back")] : []),
       ...(pause ? [stage("Before scrolling", pause.started, "Collection request after confirmation", pause)] : []),
       ...(o.scroll !== null ? [stage("Scroll", o.scroll, o.bottom ? "Scrolled to the bottom" : "Scroll attempted")] : []),
       ...(later ? [stage("After confirmation", later.started,
         (later.events.includes("scroll") ? "Scroll event" : "Collection request") + " · " +
-        ((later.started - o.confirmed!) / 1000).toFixed(3) + " s after confirmation", later)] : [])
+        ((later.started - o.confirmed!) / 1000).toFixed(3) + " s after confirmation", later)] : []),
+      ...(additional.length ? [stage("Other requests after scrolling", null, describe(additional), batch(additional))] : [])
     ];
     if (reopened?.visit) {
       const next = reopened.visit.observed;
@@ -55,9 +65,11 @@ export function requestSummary(row: JourneyRequest) {
   const client = row.client ? "event ID " + row.client : "no comparable event ID";
   const cookie = !row.wire ? "headers unknown" : row.wire.ga ? "cookie ID " + row.wire.ga :
     row.wire.gaPresent ? "cookie ID unknown" : "no _ga in header";
-  return row.destination + " · HTTP " + row.status + (row.kind === "ga4" ?
+  const scroll = row.depths.length ? " · scroll " + row.depths.map(n => n + "%").join(", ") : "";
+  return "#" + row.position + " · " + (row.started / 1000).toFixed(3) + " s · " + row.method + " " +
+    row.destination + " · HTTP " + row.status + scroll + (row.kind === "ga4" ?
     " · " + client + " · " + cookie + (row.wire?.refused ? " · refusal in header" : "") +
-    (row.gcs ? " · " + row.gcs : "") : "");
+    (row.gcs ? " · gcs " + row.gcs : "") + (row.npa === null ? "" : " · npa " + Number(row.npa)) : "");
 }
 
 type Pattern = {

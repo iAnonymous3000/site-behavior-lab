@@ -1,23 +1,73 @@
 import { sha256BytesHex } from "../../sha256";
+import { partyKey, partyRegistrableDomain } from "../../domain-utils";
 import { parseStrictJson } from "../../strict-json";
 import { canonicalJsonV3 } from "../canonical-json";
 import { choiceSaved, PAUSE_MS, signalObserved, validateRequestEvidence } from "../journey/evidence";
 import { changesChoice, savesSettings, type Step, type Variant } from "../journey/plan";
 import { check, distinct, object, text } from "../journey/shape";
 import { readbackMatches } from "./consent";
-import { allowedLanding, PURPOSES } from "./discovery";
-import { FILE_BYTES, VISIT_LIMIT, type Intent } from "./protocol";
+import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
+import { subjectMatches } from "./notice";
+import { FILE_BYTES, ONLINE_VERSION, VISIT_LIMIT, type Intent } from "./protocol";
 import { readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
+import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
 
 const mustReadChoice = (mode: Variant, step: Step) =>
   step.role !== "prior" && (savesSettings(mode) || mode === "telemetry-off");
+
+function verifyDetail(visit: Visit) {
+  const d = visit.detail;
+  if (!d) return;
+  const o = visit.observed;
+  check((d.confirmedMode !== null) === (o.confirmed !== null));
+  check(d.choiceSecure === null || !!o.after &&
+    (visit.afterChoice === "onetrust" || o.after.analytics !== null || o.after.preference !== null));
+  check(d.optOutSecure === null || o.after?.optOut != null);
+  check(!d.disclosures || visit.notice);
+  distinct(d.clauses.map(c => c.kind));
+  check(d.clauses.length === (visit.notice?.statements.length ?? 0));
+  for (const clause of d.clauses) {
+    check(visit.notice?.statements.some(s => s.kind === clause.kind));
+    check(clause.location !== "disclosure" || d.disclosures > 0);
+  }
+  const fp = visit.fingerprint;
+  distinct(d.frames.map(f => f.index));
+  check(d.frames.length <= (fp?.readable ?? 0));
+  const observed = new Set(d.frames.flatMap(frame => {
+    check(fp && frame.index <= fp.frames && frame.signals.length && (!frame.site || partyRegistrableDomain(frame.site) === frame.site));
+    return distinct(frame.signals);
+  }));
+  check(observed.size === (fp?.signals.length ?? 0) && (!fp || fp.signals.every(kind => observed.has(kind))));
+  const requests = new Map(o.requests.map(r => [r.position, r]));
+  const scripts = new Map<number, string>();
+  const sources = new Map<number, string>();
+  let last = 0;
+  for (const item of d.initiators) {
+    check(item.request > last && item.request <= o.requestsSeen && item.script <= o.requestsSeen);
+    last = item.request;
+    check(partyRegistrableDomain(item.site) === item.site && partyRegistrableDomain(item.target) === item.target);
+    check(!scripts.has(item.script) || scripts.get(item.script) === item.site);
+    scripts.set(item.script, item.site);
+    const row = requests.get(item.request);
+    if (row) check(row.owner === "page" && row.kind !== "document" && row.method === item.method &&
+      row.delivery === "response" && row.status === item.status && item.target === partyKey(row.destination));
+    if (item.source !== null) {
+      check(item.source < item.request && (!sources.has(item.source) || sources.get(item.source) === item.site));
+      const source = requests.get(item.source);
+      if (source) check(source.owner === "page" && source.kind !== "document" && source.delivery === "response" &&
+        source.status !== null && source.status >= 200 && source.status < 300 && partyKey(source.destination) === item.site);
+      sources.set(item.source, item.site);
+    }
+  }
+}
 
 export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Step) {
   const o = visit.observed;
   check(o.role === step.role && o.page === step.page && !o.promises.length);
   distinct(o.gaps);
   validateRequestEvidence(o, site, mode);
+  verifyDetail(visit);
   const times = [o.choice, o.save, o.confirmed, o.scroll, o.duration].filter(n => n !== null);
   check(times.every((t, i) => !i || times[i - 1] <= t));
   const action = (step.role === "settings" || step.role === "opt-out") && changesChoice(mode);
@@ -70,6 +120,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
       distinct(visit.notice.mentioned);
     }
     distinct(visit.notice.statements.map(p => p.kind));
+    check(visit.notice.statements.every(s => subjectMatches(s.quote, partyKey(site))));
     check(!visit.notice.truncated || !visit.notice.statements.length);
   }
   for (const storage of [visit.before, visit.after]) if (storage) {
@@ -114,7 +165,13 @@ export function readCase(value: unknown) {
   const host = new URL(file.origin).hostname;
   let last = -1;
   distinct([...file.discovery.map(d => d.path), ...(file.related ? [file.related] : [])]);
-  for (const { visit } of file.discovery) {
+  const detailed = file.intent.version === ONLINE_VERSION;
+  for (const { path, visit } of file.discovery) {
+    check(!!visit.detail === detailed);
+    if (visit.detail?.routedFrom) {
+      check(file.origin.startsWith("https://") && visit.document !== "entry" &&
+        visit.observed.gaps.includes("redirect") && localeLanding(visit.detail.routedFrom, path));
+    }
     const index = PURPOSES.indexOf(visit.document);
     check(index > last && index < PURPOSES.indexOf("related"));
     last = index;
@@ -135,7 +192,7 @@ export function readCase(value: unknown) {
     total += profile.visits.length;
     for (const [j, v] of profile.visits.entries()) {
       const step = trial.visits[j];
-      check(step.document === v.document && v.notice === null);
+      check(step.document === v.document && v.notice === null && !v.detail?.routedFrom && !!v.detail === detailed);
       if ((step.role === "reopened" || step.role === "opt-out-reopened" || step.role === "page") &&
         (savesSettings(trial.variant) || trial.variant === "telemetry-off") && !v.observed.gaps.length) {
         const decision = profile.visits.find(s => s.observed.confirmed !== null);
@@ -159,14 +216,33 @@ export function seal(value: Case) {
   check(new TextEncoder().encode(JSON.stringify(file)).length <= FILE_BYTES);
   return file;
 }
-export type Bundle = ReturnType<typeof seal>;
+export type Bundle = ReturnType<typeof seal> & { receipt?: SignedReceipt };
 
-const envelope = object({ evidence: readCase, sha256: text(/^[a-f0-9]{64}$/) });
-/** Bind a live reply to exactly what this tab authorized. A digest by
- * itself can detect damage, never authorship or the truth of a visit. */
-export function openBundle(input: string, expected?: Intent): Bundle {
-  const file = envelope(parseStrictJson(input, FILE_BYTES));
+const fields = { evidence: readCase, sha256: text(/^[a-f0-9]{64}$/) };
+const envelope = object(fields);
+const signed = object({ ...fields, receipt: readReceipt });
+function checkFile(file: Bundle, expected?: Intent) {
   check(file.sha256 === digest(file.evidence));
   if (expected) check(canonicalJsonV3(file.evidence.intent) === canonicalJsonV3(expected));
   return file;
+}
+/** Bind a live reply to exactly what this tab authorized. A digest by
+ * itself can detect damage, never authorship or the truth of a visit. */
+export function openBundle(input: string, expected?: Intent): Bundle {
+  // The synchronous reader may never bypass signature verification.
+  return checkFile(envelope(parseStrictJson(input, FILE_BYTES)), expected);
+}
+
+export async function verifyReceipt(file: Bundle) {
+  if (file.receipt) {
+    checkClaim(file, file.receipt.claim);
+    await verifySignature(file.receipt);
+  }
+  return file;
+}
+
+export async function openDownload(input: string, expected?: Intent) {
+  const data = parseStrictJson(input, FILE_BYTES);
+  const read = data && typeof data === "object" && Object.hasOwn(data, "receipt") ? signed : envelope;
+  return verifyReceipt(checkFile(read(data), expected));
 }

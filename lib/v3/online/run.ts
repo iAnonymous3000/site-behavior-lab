@@ -15,7 +15,7 @@ import type { Controls } from "./controls";
 import { chooseDocument, type Link, type Purpose } from "./discovery";
 import { makeCapture, type Capture } from "./receipt";
 import { seal } from "./evidence";
-import { FILE_BYTES, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, ONLINE_VERSION, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
 import { blankVisit, type Case, type Profile, type Progress, type Visit } from "./record";
 import { schedule, usable, type Trial } from "./schedule";
 import { close, runVisit } from "./visit";
@@ -32,6 +32,7 @@ type Driver = {
  * observer to a controlled receiver without opening any public sockets. */
 export async function conduct(input: Intent, driver: Driver, signal: AbortSignal, progress: Update, recordVisit?: Result) {
   const intent = readIntent(input);
+  const detailed = intent.version === ONLINE_VERSION;
   const start = performance.now();
   const record: Case = {
     intent, origin: intent.origin, startedAt: new Date().toISOString(), chromium: driver.chromium,
@@ -48,7 +49,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     const next = new TextEncoder().encode(JSON.stringify(visit)).length;
     if (bytes + next > FILE_BYTES - 65536) {
       record.stop = "evidence-limit";
-      const omitted = blankVisit(visit.document, { role: visit.observed.role, page: visit.observed.page });
+      const omitted = blankVisit(visit.document, { role: visit.observed.role, page: visit.observed.page }, detailed);
       mark(omitted, "limit");
       return omitted;
     }
@@ -88,7 +89,8 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
         };
         progress(update);
         const result = await runVisit(context, {
-          origin: record.origin, step, variant, discovery, aliases, signal, controls: controls.get(step.path) ?? null
+          origin: record.origin, step, variant, discovery, aliases, signal, controls: controls.get(step.path) ?? null,
+          detailed, occupied: record.discovery.map(d => d.path)
         });
         const visit = admit(result.visit);
         if (discovery) {
@@ -123,11 +125,12 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     const visited = new Set([record.discovery[0].path]);
     for (const role of ["notice", "web-notice", "settings", "opt-out"] as const) {
       if (record.stop !== "complete") break;
-      const candidates = role === "web-notice" ? links.get("notice") ?? [] : [...links.values()].flat();
+      const candidates = [...links.values()].flat();
       const target = chooseDocument(record.origin, candidates, role, visited);
       if (!target) continue;
       visited.add(target.path);
       await discover(role, target.path);
+      visited.add(record.discovery.at(-1)!.path);
     }
     const related = chooseDocument(record.origin, links.get("entry") ?? [], "related", visited);
     record.related = related?.path ?? null;

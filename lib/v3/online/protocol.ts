@@ -5,7 +5,10 @@ import { normalizeHttpUrlInput } from "../../url-normalization";
 import { bool, check, object, oneOf, text } from "../journey/shape";
 
 export const INVESTIGATION_PATH = "/api/v3/investigate";
-export const ONLINE_VERSION = "sbl-online/1";
+export const LEGACY_VERSION = "sbl-online/1";
+export const ONLINE_VERSION = "sbl-online/2";
+// The ingress marker versions edge admission, independently of the study.
+export const ADMISSION_VERSION = "sbl-online/1";
 export const ADMISSION_HEADER = "x-sbl-investigation-admitted";
 export const VISIT_LIMIT = 52;
 export const RUN_MS = 12 * 60_000;
@@ -39,12 +42,22 @@ export function readOrigin(x: unknown) {
 }
 
 export const requestId = text(/^[a-f0-9]{32}$/);
-export const readIntent = object({
-  version: oneOf(ONLINE_VERSION), requestId, origin: readOrigin,
+const fields = {
+  requestId, origin: readOrigin,
   authorized: (input: unknown) => { check(input === true); return true as const; },
   choices: bool, markers: bool
-});
+};
+const legacy = object({ version: oneOf(LEGACY_VERSION), ...fields });
+const current = object({ version: oneOf(ONLINE_VERSION), ...fields, repeat: bool });
+export function readIntent(input: unknown) {
+  if (input && typeof input === "object" && "version" in input && input.version === LEGACY_VERSION) return legacy(input);
+  const intent = current(input);
+  check(!intent.repeat || intent.choices);
+  check(!intent.choices || intent.origin.startsWith("https://"));
+  return intent;
+}
 export type Intent = ReturnType<typeof readIntent>;
+export const repeats = (intent: Intent) => intent.version === ONLINE_VERSION && intent.repeat;
 
 export function parseInvestigation(body: string) {
   try {

@@ -30,6 +30,10 @@ import {
   v3MaxComparisons
 } from "./v3/comparison-limits";
 import { prepareV3FormScanUrl } from "./v3/client-urls";
+import { KEY_PATH, keyFingerprint } from "./v3/online/signature";
+import { readIntent, ONLINE_VERSION } from "./v3/online/protocol";
+import { readStream } from "./v3/online/client";
+import { openDownload } from "./v3/online/evidence";
 import { V3ShareCapacityError } from "./v3/share-retention";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
@@ -384,6 +388,38 @@ test("the production Worker refuses a scan with too many comparison arms before 
     assert.deepEqual((await state()).forwarded,[...finalState.forwarded,"/api/v3/investigate"]);
     const fallback = await investigate({},"/__harness/fallback");
     assert.equal((await fallback.json() as {marker:string|null}).marker,null);
+    const keyUrl = "https://scanner.invalid" + KEY_PATH;
+    const keys = await Promise.all([1, 2, 3].map(async () => {
+      const result = await mf!.dispatchFetch(keyUrl);
+      assert.equal(result.status, 200);
+      const value = await result.json() as { publicKey: string; sha256: string };
+      assert.deepEqual(Object.keys(value).sort(), ["algorithm", "publicKey", "sha256"]);
+      assert.equal(keyFingerprint(value.publicKey), value.sha256);
+      return value;
+    }));
+    assert.equal(new Set(keys.map(k => k.publicKey)).size, 1);
+    for (const origin of ["https://sitebehavior.org", "https://other.invalid", "null"]) {
+      const response = await mf.dispatchFetch(keyUrl, { method: "HEAD", headers: { origin } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("access-control-allow-origin"), origin === "https://sitebehavior.org" ? origin : null);
+      assert.match(response.headers.get("vary") ?? "", /origin/i);
+      assert.equal(await response.text(), "");
+    }
+    assert.notEqual((await mf.dispatchFetch(keyUrl + "?site=x")).status, 200);
+    assert.notEqual((await mf.dispatchFetch(keyUrl, { method: "POST", body: "no signing oracle" })).status, 200);
+    const { turnstileToken, ...fields } = intent;
+    const live = readIntent({ ...fields, version: ONLINE_VERSION, repeat: true });
+    const signed = await investigate({ ...live, turnstileToken }, undefined, { "cf-connecting-ip": "203.0.113.101" });
+    assert.equal(signed.status, 200);
+    const data = new Uint8Array(await signed.arrayBuffer());
+    const reader = readStream(live, () => {});
+    for (const byte of data) reader.onChunk(Uint8Array.of(byte));
+    const file = await openDownload(JSON.stringify(reader.finish(data)), live);
+    assert.equal(file.evidence.stop, "entry-unavailable");
+    assert.equal(file.receipt?.proof.publicKey, keys[0].publicKey);
+    assert.equal(file.receipt?.claim.deployment, "1".repeat(40));
+    assert.equal(file.receipt?.claim.evidenceSha256, file.sha256);
+    assert.ok(!JSON.stringify(file).includes(turnstileToken));
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });

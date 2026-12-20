@@ -1,6 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import worker, { ScannerContainer } from "../cloudflare/container-worker";
-import { ADMISSION_HEADER, INVESTIGATION_PATH } from "../lib/v3/online/protocol";
+import { ADMISSION_HEADER, INVESTIGATION_PATH, ONLINE_VERSION, readIntent } from "../lib/v3/online/protocol";
+import { type Claim } from "../lib/v3/online/signature";
+import { blankVisit } from "../lib/v3/online/record";
+import { seal } from "../lib/v3/online/evidence";
+import { investigationStream } from "../lib/v3/online/stream";
+import { makeCapture } from "../lib/v3/online/receipt";
 import { chargeAdmissionAttempt } from "../lib/admission-attempt-limit";
 import {
   chargePublicIngressPreflightRateLimit,
@@ -47,6 +52,14 @@ export class ScanAdmissionPathHarness extends DurableObject {
     return ScannerContainer.prototype.investigationQuota.call(this as unknown as ScannerContainer, input, consume);
   }
 
+  investigationPublicKey() {
+    return ScannerContainer.prototype.investigationPublicKey.call(this as unknown as ScannerContainer);
+  }
+
+  signInvestigation(claim: Claim) {
+    return ScannerContainer.prototype.signInvestigation.call(this as unknown as ScannerContainer, claim);
+  }
+
   registerScanJob() {}
 
   override async fetch(request: Request): Promise<Response> {
@@ -56,6 +69,23 @@ export class ScanAdmissionPathHarness extends DurableObject {
       realIp: request.headers.get("x-real-ip")
     });
     const route = new URL(request.url).pathname;
+    if (route === INVESTIGATION_PATH && request.method === "POST") {
+      const intent = readIntent(await request.clone().json());
+      if (intent.version === ONLINE_VERSION) {
+        // Exercise the real stream and signature, with no dependency on a
+        // running browser. An unsuccessful study is still explicitly scoped.
+        return investigationStream(intent, request.signal, async (input, _, announce, record) => {
+          const step = { phase: "discovery", document: "entry", variant: "default", role: "page", round: 1, number: 1 } as const;
+          const visit = blankVisit("entry", { page: 1, role: "page" }, true);
+          visit.observed.gaps.push("navigation");
+          const file = seal({ intent: input, startedAt: new Date().toISOString(), chromium: "150.0.0.0",
+            elapsed: 90, origin: input.origin, discovery: [{ path: "/", visit }], profiles: [], related: null, stop: "entry-unavailable" });
+          announce(step);
+          record(step, makeCapture(file.evidence, step));
+          return file;
+        }, () => {}, "1".repeat(40));
+      }
+    }
     if (route === INVESTIGATION_PATH || route === "/__harness/fallback") {
       return Response.json({
         path: route,

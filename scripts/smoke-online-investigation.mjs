@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { canonicalJsonV3 } from "../lib/v3/canonical-json.ts";
 
@@ -8,6 +8,8 @@ import { canonicalJsonV3 } from "../lib/v3/canonical-json.ts";
 // receiver rehearsal can supply a real, complete, synthetic browser trace.
 function stopped(intent) {
   const visit = {
+    ...(intent.version === "sbl-online/2" ? { detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
+      choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false } } : {}),
     document: "entry", control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false,
     before: null, after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
     incompleteLinks: false, attributionLinks: null, externalAttributionLinks: null,
@@ -24,7 +26,19 @@ function stopped(intent) {
   };
 }
 
-export function responseFixture(intent, evidence) {
+// Exercise the production parser with an independent, throwaway Node signer.
+// No scanner keys or private fixture key material are written to disk.
+export function testIssuer() {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const { x, y } = publicKey.export({ format: "jwk" });
+  const point = Buffer.concat([Buffer.of(4), Buffer.from(x, "base64url"), Buffer.from(y, "base64url")]);
+  const key = { algorithm: "ECDSA-P256-SHA256", publicKey: point.toString("hex"), sha256: createHash("sha256").update(point).digest("hex") };
+  const prove = claim => ({ publicKey: key.publicKey,
+    signature: sign("sha256", Buffer.from(canonicalJsonV3(claim)), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("hex") });
+  return { key, prove };
+}
+
+export function responseFixture(intent, evidence, issuer) {
   const file = evidence ? { ...evidence, intent } : stopped(intent);
   const rows = [
     ...file.discovery.map(({ visit, path }) => ({ visit, path, phase: "discovery", variant: "default", round: 1 })),
@@ -41,7 +55,12 @@ export function responseFixture(intent, evidence) {
     frames.push({ progress: step }, { capture, chain });
     previous = chain;
   }
-  frames.push({ end: { elapsed, related, stop, sha256: hash(file) } });
+  const end = { elapsed, related, stop, sha256: hash(file) };
+  if (issuer) {
+    const claim = { version: "sbl-investigation-receipt/1", study: intent.version, deployment: "c".repeat(40),
+      startedAt, scopeSha256: hash(intent), evidenceSha256: end.sha256 };
+    frames.push({ end, claim }, { proof: issuer.prove(claim) });
+  } else frames.push({ end });
   return frames.map(item => JSON.stringify(item)).join("\n") + "\n";
 }
 
@@ -51,7 +70,8 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
   const failures = [];
   page.on("pageerror", e => failures.push(e.message));
   page.setDefaultTimeout(12_000);
-  let starts = 0, checks = 0;
+  let starts = 0, checks = 0, keyRequests = 0;
+  const issuer = testIssuer(), other = testIssuer();
   let mode = "ready";
   const external = [];
   const button = name => page.getByRole("button", { name, exact: true });
@@ -79,6 +99,13 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
           body: 'window.turnstile={render:(el,opts)=>{setTimeout(()=>opts.callback("local-only"),5);return "widget"},reset(){},remove(){}}'
         });
       }
+      if (url.href === api + "/.well-known/sitebehavior-investigation-key.json" && request.method() === "GET") {
+        keyRequests++;
+        assert.equal(request.headers().cookie, undefined);
+        assert.equal(request.headers().referer, undefined);
+        return route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" },
+          json: keyRequests === 1 ? other.key : issuer.key });
+      }
       if (url.href === api + "/api/v3/investigate" && request.method() === "POST") {
         starts++;
         const { turnstileToken, ...intent } = request.postDataJSON();
@@ -88,7 +115,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
         assert.equal(request.headers().cookie, undefined);
         assert.equal(request.headers().referer, undefined);
         if (mode === "hold") await slow;
-        const content = responseFixture(intent, evidence);
+        const content = responseFixture(intent, evidence, issuer);
         return route.fulfill({
           headers: { "Access-Control-Allow-Origin": new URL(baseUrl).origin },
           contentType: "application/x-ndjson; charset=utf-8",
@@ -116,6 +143,11 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await capture?.(page, "review");
     const permission = page.getByRole("checkbox", { name: /permission to test/ });
     const markers = page.getByRole("checkbox", { name: /random URL markers/ });
+    const repeat = page.getByRole("checkbox", { name: /Prioritize repetition/ });
+    await permission.check();
+    await repeat.check();
+    assert.ok(!await permission.isChecked());
+    await repeat.uncheck();
     await permission.check();
     await markers.uncheck();
     assert.ok(!await permission.isChecked());
@@ -127,6 +159,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     assert.ok(await button("Start investigation").isDisabled());
     assert.equal(starts, 0);
     await input.fill("example.org");
+    if (evidence?.intent.repeat) await repeat.check();
     await permission.check();
     await button("Start investigation").click();
     const report = page.getByRole("article", { name: "Investigation report", exact: true });
@@ -149,6 +182,20 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByText(/Digest mismatch/).waitFor();
     await expected.fill(digest);
     await page.getByText("Digest matches.", { exact: true }).waitFor();
+    assert.equal(keyRequests, 0);
+    const pin = page.getByLabel("Trusted public key SHA-256 for an offline check");
+    await pin.fill(other.key.sha256);
+    await page.getByText("Key fingerprint mismatch.").waitFor();
+    await pin.fill(issuer.key.sha256);
+    await page.getByText("Signature matches the supplied key fingerprint.").waitFor();
+    if (api.startsWith("https://")) {
+      await button("Check scanner key").click();
+      await page.getByText(/Different key/).waitFor();
+      await button("Check scanner key").click();
+      await page.getByText("Signature matches the published scanner key.").waitFor();
+      assert.equal(keyRequests, 2);
+    }
+    await accessibility(page, "online verification");
     await page.getByText("Check evidence integrity", { exact: true }).click();
     if (evidence) {
       const filter = page.getByLabel("Inspect one request format and destination");
@@ -156,8 +203,11 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
       const table = page.getByRole("region", { name: "Visits by condition" });
       assert.equal(await table.getByRole("columnheader").count(), 2);
       if (evidence.related) {
+        await table.getByText(/Both pages · Visits with a match/).waitFor();
+        const count = await table.getByRole("row").count();
         await page.getByRole("button", { name: /^Second page ·/ }).click();
         await table.getByText(/Second page · Visits with a match/).waitFor();
+        assert.ok(await table.getByRole("row").count() < count);
       }
       await filter.selectOption({ index: 0 });
       assert.ok(await table.getByRole("columnheader").count() > 2);
@@ -200,10 +250,11 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await open(data);
     await report.waitFor();
     await page.getByText(/Imported evidence/).first().waitFor();
+    await page.getByText(/Signed receipt included/).waitFor();
     await width();
     await button("Clear all").click();
     const invalid = JSON.parse(data.toString());
-    invalid.sha256 = "0".repeat(64);
+    invalid.receipt.claim.deployment = "f".repeat(40);
     await open(Buffer.from(JSON.stringify(invalid)));
     await page.getByText(/Could not open this file/).waitFor();
     assert.equal(await report.count(), 0);

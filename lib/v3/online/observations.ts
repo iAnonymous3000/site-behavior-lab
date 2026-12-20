@@ -5,7 +5,7 @@ import { PAUSE_MS, type JourneyRequest as Row } from "../journey/evidence";
 import { CONDITION, response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Purpose } from "./discovery";
-import type { Case, Visit } from "./record";
+import type { Case, Initiator, Visit } from "./record";
 import { chooseControls, schedule, type VisitStep } from "./schedule";
 
 export const DOCUMENT: Record<Purpose, string> = {
@@ -33,7 +33,7 @@ export type Sample = {
   id: string; path: string; profile: number; firstInProfile: boolean; mode: Variant; round: number; step: VisitStep;
   visit: Visit | null; usable: boolean; reasons: string[]
 };
-export type Reference = { sample: Sample; matches: Row[] };
+export type Reference = { sample: Sample; matches: Row[]; initiators?: Initiator[] };
 export type Metric = { yes: number; tested: number; planned: number; refs: Reference[] };
 
 export function samples(file: Case) {
@@ -42,6 +42,9 @@ export function samples(file: Case) {
     step: { path, document: visit.document, page: 1, role: "page" }, visit,
     usable: !visit.observed.gaps.length, reasons: visit.observed.gaps
   }));
+  // An interrupted discovery prefix cannot reveal which additional
+  // documents, controls or second page would have entered the plan.
+  if (!file.profiles.length && file.stop === "interrupted") return found;
   for (const [i, trial] of schedule(file).entries()) {
     let previousGap = false;
     for (const [j, step] of trial.visits.entries()) {
@@ -117,7 +120,7 @@ export const every = (r: Metric) => complete(r) && r.yes === r.planned;
 export function comparison(file: Case, all: Sample[]) {
   const site = new URL(file.origin).hostname;
   const rows = all.filter(s => s.profile >= 0 && s.mode !== "markers" &&
-    (s.step.role === "page" || (s.step.document === "entry" && s.step.role === "reopened")));
+    (s.step.role === "page" || (s.step.document === "entry" && (s.step.role === "reopened" || s.step.role === "opt-out-reopened"))));
   const groups = new Map<string, Sample[]>();
   for (const s of rows) {
     const key = s.mode + "-" + s.step.document;
