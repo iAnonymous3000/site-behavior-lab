@@ -82,6 +82,7 @@
   "lib/v3-scan-deadline.test.ts": "mocks the process clock and timer queue to exercise competing scan and arm deadlines",
   "lib/v3-scanner-integration.test.ts": "launches Chromium through the v3 scanner against a live local HTTP fixture",
   "lib/v3-storage-partitions.test.ts": "checks isolated Chromium storage in nested loopback frames",
+  "lib/v3-timestamp.test.ts": "runs a temporary timestamp authority and offline OpenSSL checks with subprocess timeouts",
   "lib/v3-typing-eligibility.test.ts": "launches Chromium to check visible and editable controls across shadow roots",
   "lib/v3-typing-receipts.test.ts": "compares local Chromium typing requests to loopback server receipts",
   "lib/v3-websocket-cname.test.ts": "launches Chromium to check typing and WebSocket aliases against a loopback receiver",

@@ -17,7 +17,8 @@ export function inquiry(lead: Lead, audience: Audience) {
         " for the signed-out public website at " + domain + ". Please limit the search to the web analytics and cookie systems used on the public pages.",
       "1. The approved vendor list and classification of required and optional tools.\n" +
         "2. The analytics event data dictionary and field filtering rules, including any handling of opt-out signals.\n" +
-        "3. The applicable event retention schedule and configuration governing transfers to service providers.",
+        "3. The applicable event retention schedule and configuration governing transfers to service providers." +
+        (federal && agency ? "\n4. Any agency tag inventory distinguishing Digital Analytics Program tags from separate agency analytics, with the access roles for each property." : ""),
       "Please exclude individual visitor records, raw logs, credentials and personal identifiers. I am seeking existing documents only. Please let me know in advance if fees would apply.",
       "Thank you."
     ].join("\n\n");

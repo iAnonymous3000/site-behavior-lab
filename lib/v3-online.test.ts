@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireInvestigationSlot, acquireScanSlot, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
@@ -11,22 +11,31 @@ import { parseHostedScanPlan } from "./v3/hosted-scan-plan";
 import { openInvestigation, openInspectionFile } from "./v3/inspect";
 import { sendsDnt, sendsGpc, type Variant } from "./v3/journey/plan";
 import type { JourneyRequest, Snapshot } from "./v3/journey/evidence";
+import Ajv2020 from "ajv/dist/2020";
+import { portable, portableMarkdown } from "./v3/cases/portable";
+import { privateService, serve } from "./v3/cli/private-mcp";
+import { MCP_BYTES } from "./v3/cases/mcp-rpc";
+import { findingsCommand } from "./v3/cli/journey";
+import { publicService } from "./v3/online/public-service";
 import { analyze } from "./v3/online/analysis";
 import { channelCounts } from "./v3/online/activity";
 import { requestInvestigation, readStream } from "./v3/online/client";
 import { carriedRefusal, preferenceState, readPreference } from "./v3/online/consent";
 import { allowedLanding, chooseDocument, localeLanding, publicPath, type Purpose } from "./v3/online/discovery";
 import { digest as studyDigest, openBundle, openDownload, readCase, seal } from "./v3/online/evidence";
-import { captureFlows, classifyFields, routeOf } from "./v3/online/flows";
+import { captureFlows, classifyFields, measurementRoute, routeOf } from "./v3/online/flows";
 import { newReview, type Flow } from "./v3/online/review";
 import { captureInitiators } from "./v3/online/initiators";
 import { keyFingerprint, makeClaim } from "./v3/online/signature";
 import { markdown } from "./v3/online/markdown";
 import { inspectNotice, statedDate } from "./v3/online/notice";
-import { addStudy, annotate, bytesHash, encodeCase, makeBrief, openCase, pinnedEntries, readPrivateFile } from "./v3/cases/casebook";
+import { documents, snapshotReview } from "./v3/cases/snapshot";
+import { acceptTransfer, preserveNotice, addStudy, annotate, bytesHash, encodeCase, makeBrief, openCase, pinnedEntries, readPrivateFile } from "./v3/cases/casebook";
 import { compareStudies } from "./v3/cases/retest";
 import { studyAssets } from "./v3/mozilla-study";
-import { LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
+import { checkExit, LocationUnavailable } from "./v3/online/check-exit";
+import { exitResponse, EXIT_COUNTRY, EXIT_HEADER, EXIT_PATH, EXIT_STATE, stableExit } from "./v3/online/location";
+import { LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, THIRD_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
 import { makeCapture, extendChain } from "./v3/online/receipt";
 import { blankVisit, type Case, type Progress } from "./v3/online/record";
 import { schedule, type VisitStep } from "./v3/online/schedule";
@@ -660,6 +669,7 @@ test("a different pre-choice destination is never named as receiving an earlier 
 });
 
 function asCurrent(file: Case) {
+  file.location = { placement: "US", before: { country: "US", state: "CA" }, after: { country: "US", state: "CA" } };
   file.intent = { ...file.intent, version: ONLINE_VERSION, repeat: false };
   for (const visit of [...file.discovery.map(d => d.visit), ...file.profiles.flatMap(p => p.visits)]) {
     const detail = blankVisit(visit.document, visit.observed, true).detail!;
@@ -817,6 +827,8 @@ test("confirmation, later tag changes and quiet recommendations are specific to 
   }
   assert.match(analyze(seal(file)).visitor!.answer, /do not support a recommendation/);
   file.stop = "interrupted";
+  assert.throws(() => seal(file)); // A prefix has no final location check.
+  delete file.location;
   assert.match(analyze(seal(file)).visitor!.answer, /incomplete/);
 });
 
@@ -852,6 +864,10 @@ test("offline signature verification binds the deployment and exact scope, inclu
   assert.equal(keyFingerprint(trusted.publicKey), trusted.sha256);
   const raw = JSON.stringify(bundle);
   assert.equal(verify(raw), true);
+  assert.equal(verify("\ufeff" + raw), true);
+  assert.deepEqual(await openDownload("\ufeff" + raw), bundle);
+  assert.equal(verify("\ufeff\ufeff" + raw), false);
+  await assert.rejects(openDownload("\ufeff\ufeff" + raw));
   assert.equal(verify(raw, other.trusted), false);
   assert.equal(verify(JSON.stringify(other.bundle)), false);
   assert.deepEqual(await openDownload(raw, file.intent), bundle);
@@ -1074,6 +1090,8 @@ test("only a verified predecessor can introduce linked documents and a newer for
   const v2 = asCurrent(measured());
   v2.intent = { ...intent, version: SECOND_VERSION, repeat: false };
   assert.throws(() => seal(v2));
+  delete v2.location;
+  assert.throws(() => seal(v2));
   for (const v of [...v2.discovery.map(d => d.visit), ...v2.profiles.flatMap(p => p.visits)]) delete v.detail!.review;
   assert.equal(seal(v2).evidence.intent.version, SECOND_VERSION);
 });
@@ -1164,6 +1182,12 @@ test("private case round trips original file bytes, including whitespace and BOM
   assert.equal(JSON.parse(run.stdout).studies[0].signature, "verified against supplied key");
   assert.doesNotMatch(run.stdout, /example|private|Unpublished/);
   assert.equal(verify(first.checkpoint).status, 1);
+  writeFileSync(name, "\ufeff" + saved);
+  assert.equal(verify(restored.checkpoint).status, 0);
+  assert.deepEqual(await openCase("\ufeff" + saved), restored);
+  writeFileSync(name, "\ufeff\ufeff" + saved);
+  assert.equal(verify(restored.checkpoint).status, 1);
+  await assert.rejects(openCase("\ufeff\ufeff" + saved));
   writeFileSync(name, saved.replace("Unpublished", "Altered"));
   assert.equal(verify(restored.checkpoint).status, 1);
 });
@@ -1198,6 +1222,17 @@ test("compare only chronological studies on the same origin, preserving prior ev
   assert.equal(result.blocked, null);
   assert.equal(result.paired[0].result, "Same recorded count");
   assert.match(result.notices[0].result, /Same normalized text/);
+  assert.equal(result.notices[0].changes[0].change, "same quote");
+  const changed = structuredClone(next);
+  const doc = changed.discovery[1].visit;
+  doc.notice = inspectNotice("Updated January 1, 2026\n\nWe do not use Google Analytics.", false, true,
+    { domain: "example.org", blocks: [], detail: doc.detail! });
+  changed.profiles = changed.profiles.filter(p => p.round !== 3);
+  const notice = compareStudies(a, issued(changed, pair).bundle).notices[0];
+  assert.equal(notice.laterDate, "updated 2026-01-01");
+  assert.deepEqual(notice.changes.map(x => x.change), ["earlier match only", "later match only"]);
+  assert.equal(notice.changes[1].earlier, null);
+  assert.equal(notice.changes[1].later, "/evidence/discovery/1/visit/notice/statements/0");
   assert.match(compareStudies(a, issued(next).bundle).blocked!, /signing key changed/);
   assert.match(compareStudies(a, seal(next)).blocked!, /signed scanner/);
   assert.equal(compareStudies(a, seal(next)).notices[0].result, "No comparable document");
@@ -1276,4 +1311,490 @@ test("ordinary words are withheld from both named and missing service lists, and
   hit.alias = "microsoft clarity";
   notice.notice.mentioned = [];
   assert.throws(() => seal(f));
+});
+
+test("portable findings use bounded per-study citations, distinguish a page address from an identity and keep reduced data separate", async () => {
+  const file = policyFile();
+  const first = file.profiles[0].visits[0];
+  const script = addFlow(first);
+  const sent = addFlow(first, { site: "collect.net", route: "other", script: false, fields: ["page-address"],
+    pageMatch: true, started: 400, method: "POST" });
+  first.detail!.initiators.push({ request: sent.position, script: 1, site: script.site, source: script.position,
+    target: sent.site, resource: "fetch", method: sent.method, status: sent.status, line: 2, column: 3 });
+  addFlow(file.profiles[1].visits[0], { ...sent, position: 2 });
+  const raw = "\ufeff " + JSON.stringify(issued(file).bundle) + "\r\n";
+  const book = annotate(await addStudy(null, raw), 0, "reviewer", "note", "PRIVATE-ANNOTATION");
+  const schema = JSON.parse(readFileSync("public/schemas/investigation-findings.v1.schema.json", "utf8"));
+  const valid = new Ajv2020({ strict: true }).compile(schema);
+  const cited = portable(book.studies, "cited");
+  assert.equal(valid(cited), true, JSON.stringify(valid.errors));
+  assert.doesNotMatch(JSON.stringify(cited), /PRIVATE-ANNOTATION|requestId|publicKey"|signature":"[0-9a-f]/);
+  const study = cited.studies[0];
+  assert.equal(study.originalSha256, bytesHash(raw));
+  assert.ok(portableMarkdown(cited).includes(bytesHash(raw)));
+  const [claim] = study.statements;
+  assert.equal(claim.kind, "dnt-ads");
+  assert.equal(claim.experiments[0].support, "mixed");
+  assert.equal(claim.experiments[0].matched, 1);
+  assert.deepEqual(claim.experiments[0].slots, file.profiles.flatMap((p, i) => p.variant === "default" ? ["P" + (i + 1) + ".1"] : []));
+  assert.ok(study.questions.some(q => q.id === claim.id && q.pointers.includes(claim.pointer)));
+  assert.equal(claim.context?.sha256, bytesHash(claim.quote));
+  assert.match(study.questions[1].answer, /matched the public test page address/);
+  assert.equal(study.traces.find(t => t.visit === "P1.1" && t.position === sent.position)?.chain[0].route, script.route);
+  assert.deepEqual(study.traces.find(t => t.visit === "P2.1" && t.position === 2)?.chain, []);
+  assert.match(portableMarkdown(cited), /Alternative to rule out/);
+  const original = JSON.parse(raw.trim());
+  for (const row of [...study.traces, ...study.questions, ...study.counts]) {
+    for (const path of row.pointers) {
+      assert.doesNotMatch(path, /-1/);
+      assert.notEqual(path.split("/").slice(1).reduce((v, k) => v[k], original), undefined, path);
+    }
+  }
+  const reduced = portable(book.studies, "reduced");
+  assert.equal(valid(reduced), true, JSON.stringify(valid.errors));
+  assert.doesNotMatch(JSON.stringify(reduced) + portableMarkdown(reduced),
+    /PRIVATE-ANNOTATION|example\.org|collect\.net|googletagmanager\.com|2026-01|\/privacy|[a-f0-9]{64}/i);
+  assert.equal(valid({ ...cited, disclosure: "reduced" }), false);
+  assert.equal(valid({ ...reduced, freeText: "leak" }), false);
+  file.stop = "time";
+  file.profiles.length = 1;
+  const stopped = portable([{ bundle: seal(file) }], "cited").studies[0];
+  assert.ok(stopped.visits.some(v => !v.reached && v.pointer === null));
+  assert.ok(stopped.counts.some(m => m.planned && !m.tested && m.matched === null && m.support === "unknown"));
+});
+
+test("study CLI verifies byte and issuer pins, fails closed on a different case edition and never exports notes", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "portable-study-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const path = join(folder, "study.json"), key = join(folder, "key.json");
+  const { bundle, trusted } = issued(policyFile());
+  const text = "\ufeff  " + JSON.stringify(bundle) + "\n";
+  writeFileSync(path, text);
+  writeFileSync(key, JSON.stringify(trusted));
+  const call = async (...args: string[]) => {
+    let out = "", err = "";
+    const status = await findingsCommand([path, ...args], s => { out += s; }, s => { err += s; });
+    assert.doesNotMatch(err + out, /PRIVATE-ANNOTATION|private-folder-name/);
+    if (status) {
+      assert.equal(out, "");
+      assert.doesNotMatch(err, /example\.org|study.json|key.json/);
+      return null;
+    }
+    assert.equal(err, "");
+    return JSON.parse(out);
+  };
+  const hash = bytesHash(text);
+  const reduced = await call("--expected-sha256", hash, "--trusted-key", key);
+  assert.equal(reduced.integrity.pinnedIssuer, true);
+  assert.equal(reduced.disclosure, "reduced");
+  assert.equal((await call("--disclosure", "cited")).studies[0].originalSha256, hash);
+  assert.equal(await call("--checkpoint", hash), null);
+  assert.equal(await call("--expected-sha256", bytesHash(text.trim())), null);
+  assert.equal(await call("--disclosure", "cited", "--disclosure", "reduced"), null);
+  const original = await addStudy(null, text);
+  const updated = annotate(original, 0, "reviewer", "note", "PRIVATE-ANNOTATION");
+  writeFileSync(path, encodeCase(updated));
+  assert.equal(await call("--checkpoint", original.checkpoint), null);
+  const read = await call("--checkpoint", updated.checkpoint, "--trusted-key", key, "--disclosure", "cited");
+  assert.equal(read.integrity.pinnedCheckpoint, true);
+  assert.equal(read.studies[0].originalSha256, hash);
+  writeFileSync(key, JSON.stringify(issued(policyFile()).trusted));
+  assert.equal(await call("--trusted-key", key), null);
+  writeFileSync(path, '{"schema":"sbl-case/1","schema":"sbl-case/1"}');
+  assert.equal(await call(), null);
+});
+
+test("local evidence transport confines sections, recovers after invalid frames and permits proposals without authorization", async () => {
+  const projection = portable([{ bundle: seal(policyFile()) }], "reduced");
+  const service = privateService(projection);
+  const read = { study: 1, offset: 0, section: "counts" };
+  for (const fields of [{ ...read, path: "secret" }, { ...read, study: 2 }, { ...read, section: "source" },
+    { ...read, offset: -1 }, { ...read, offset: 20_001 }, { ...read, section: "__proto__" }]) {
+    assert.ok(service.call("read_section", fields).error);
+  }
+  for (const payload of [{ topic: "policy", authorized: true }, { topic: "signals", domain: "example.org" },
+    { topic: "refusal&site=example.org" }, { topic: "constructor" }]) assert.ok(service.call("propose", payload).error);
+  assert.equal(service.call("propose", { topic: "refusal" }).data?.review,
+    "https://sitebehavior.org/investigate/live/#review=refusal");
+  assert.deepEqual(service.call("read_section", read).data?.rows, projection.studies[0].counts.slice(0, 12));
+  const rpc = (method: string, id?: number, params = {}) => JSON.stringify({ jsonrpc: "2.0", method, params, id }) + "\n";
+  const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } };
+  const input = Buffer.concat([Buffer.from('{"a":1,"a":2}\n'), Buffer.of(0xff, 10), Buffer.alloc(MCP_BYTES + 1, 32),
+    Buffer.from("\n" + rpc("notifications/initialized") + rpc("server/discover", 5, meta) +
+      rpc("tools/call", 6, { name: "read_section", arguments: read }) +
+      rpc("tools/call", 7, { name: "visit", arguments: {} }) + rpc("tools/list", 8) +
+      rpc("tools/call", 9, { name: "overview" }) + rpc("tools/call", 10, { name: "compare", ...meta }) +
+      rpc("tools/call", 11, { name: "read_section" }) +
+      [null, [], true, "secret"].map((value, i) => rpc("tools/call", 12 + i, { name: "overview", arguments: value })).join(""))]);
+  async function* frames() {
+    for (let pos = 0; pos < input.length; pos += 47) yield input.subarray(pos, pos + 47);
+  }
+  const messages: string[] = [];
+  await serve(service, frames(), async text => { messages.push(text); });
+  const replies = messages.map(line => JSON.parse(line));
+  assert.equal(replies.length, 14);
+  assert.deepEqual(replies.slice(0, 3).map(reply => reply.error.code), [-32700, -32700, -32700]);
+  assert.equal(replies[3].result.resultType, "complete");
+  assert.equal(replies[4].result.structuredContent.nextOffset, 12);
+  assert.equal(replies[5].error.code, -32602);
+  assert.deepEqual(replies[6].result.tools.map((t: { name: string }) => t.name), ["overview", "read_section", "compare", "propose"]);
+  assert.deepEqual(replies[7].result.structuredContent, service.call("overview", {}).data);
+  assert.deepEqual(replies[8].result.structuredContent.comparisons, []);
+  assert.equal(replies[8].result.resultType, "complete");
+  assert.equal(replies[9].result.isError, true);
+  assert.deepEqual(replies.slice(10).map(r => r.error.code), [-32602, -32602, -32602, -32602]);
+  assert.doesNotMatch(messages.join(""), /example\.org|secret|2026-01/);
+});
+
+test("only provider metadata and a fixed scanner probe can establish a US start, never target or visitor headers", async t => {
+  const env = {
+    CLOUDFLARE_REGION: "enam", CLOUDFLARE_LOCATION: "east", CLOUDFLARE_COUNTRY_A2: "US",
+    SITE_BEHAVIOR_LAB_SCANNER_EGRESS: "cloudflare-containers"
+  } as NodeJS.ProcessEnv;
+  const current: Intent = { ...intent, version: ONLINE_VERSION, repeat: false, requireUS: true as const };
+  assert.ok(parseInvestigation(JSON.stringify(current)).ok);
+  for (const extra of [{ requireUS: false }, { requireUS: "true" }, { location: "US" }, { version: THIRD_VERSION }]) {
+    assert.equal(parseInvestigation(JSON.stringify({ ...current, ...extra })).ok, false);
+  }
+  let calls = 0;
+  let country = "US";
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls++;
+    assert.equal(url, "https://scan.sitebehavior.org" + EXIT_PATH);
+    assert.deepEqual(init.headers, { [EXIT_HEADER]: "1" });
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.method, "HEAD");
+    assert.equal(init.body, undefined);
+    return exitResponse(new Request(url, init), { country, regionCode: "IL" });
+  });
+  await assert.rejects(checkExit(current, signal, { ...env, SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION: "US" }), LocationUnavailable);
+  await assert.rejects(checkExit(current, signal, { ...env, CLOUDFLARE_LOCATION: "" }), LocationUnavailable);
+  assert.equal(await checkExit(intent, signal, env), undefined);
+  assert.equal(calls, 0);
+  const after = await checkExit(current, signal, env);
+  assert.deepEqual(stableExit(await after!()), { country: "US", state: "IL" });
+  assert.equal(calls, 2);
+  const change = await checkExit(current, signal, env);
+  country = "CA";
+  assert.equal(stableExit(await change!()), null);
+  await assert.rejects(checkExit(current, signal, env), LocationUnavailable);
+  const response = (headers: Record<string,string>, cf?: unknown, method = "HEAD", query = "") =>
+    exitResponse(new Request("https://scanner.invalid" + EXIT_PATH + query, { method, headers }), cf);
+  const accepted = { [EXIT_HEADER]: "1" };
+  for (const h of ["origin", "cookie", "authorization", "referer"]) {
+    assert.equal(response({ ...accepted, [h]: "x" }).status, 404);
+  }
+  assert.equal(response({}).status, 404);
+  assert.equal(response(accepted, {}, "GET").status, 404);
+  assert.equal(response(accepted, {}, "HEAD", "?site=x").status, 404);
+  const unknown = response({ ...accepted, "cf-ipcountry": "US", [EXIT_COUNTRY]: "US" });
+  assert.equal(unknown.headers.get(EXIT_COUNTRY), null);
+  const result = response(accepted, { country: "US", regionCode: "INVALID", city: "SECRET" });
+  assert.equal(result.headers.get(EXIT_COUNTRY), "US");
+  assert.equal(result.headers.get(EXIT_STATE), null);
+  assert.equal(result.headers.get("access-control-allow-origin"), null);
+  assert.match(result.headers.get("cache-control")!, /no-store/);
+  assert.doesNotMatch(JSON.stringify([...result.headers]), /SECRET|INVALID/);
+  assert.equal(await result.text(), "");
+});
+
+test("signed geography separates comparable retests from regional contrasts and refuses incomplete or conflicting labels", async () => {
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const initial = policyFile();
+  const first = issued(initial, pair).bundle;
+  const second = structuredClone(initial);
+  second.intent.requestId = "2".repeat(32);
+  second.startedAt = "2026-01-02T00:00:00.000Z";
+  const compare = () => compareStudies(first, issued(second, pair).bundle);
+  assert.equal(compare().axis, "time");
+  const point = { country: "US", state: "VA" };
+  second.location = { placement: "US", before: point, after: point };
+  assert.equal(compare().axis, "region");
+  assert.match(compare().paired[0].result, /across regions/);
+  const exported = portable([{ bundle: first }, { bundle: issued(second, pair).bundle }], "reduced");
+  assert.equal(exported.comparisons[0].locations, null);
+  assert.doesNotMatch(JSON.stringify(exported), /US-CA|US-VA|country|placement|requireUS/);
+  second.startedAt = "2026-01-02T00:00:00.001Z";
+  assert.match(compare().blocked!, /24 hours/);
+  second.startedAt = "2026-01-01T00:30:00.000Z";
+  second.location.after = null;
+  assert.match(compare().blocked!, /unverified/);
+  second.location.after = { ...point, state: "MD" };
+  assert.match(compare().blocked!, /changed/);
+  second.location = { placement: "GB", before: { country: "GB", state: null }, after: { country: "GB", state: null } };
+  assert.equal(compare().axis, "region");
+  second.profiles[0].visits[0].observed.region = "US";
+  assert.match(compare().paired[0].reason!, /conflicts/);
+  assert.equal(compare().axis, "unknown");
+  assert.match(analyze(seal(second)).region, /Conflicting/);
+  const changed = structuredClone(first);
+  changed.evidence.location!.after!.state = "NY";
+  await assert.rejects(openDownload(JSON.stringify(changed)));
+  second.intent = { ...intent, version: ONLINE_VERSION, repeat: false, requireUS: true };
+  assert.throws(() => seal(second));
+  delete second.location;
+  assert.throws(() => seal(second));
+  const older = policyFile();
+  older.intent = { ...intent, choices: false, markers: false, repeat: false, version: THIRD_VERSION };
+  assert.throws(() => seal(older));
+  delete older.location;
+  for (const v of [...older.discovery.map(d => d.visit), ...older.profiles.flatMap(p => p.visits)]) delete v.detail!.review!.contexts;
+  const legacy = issued(older);
+  assert.deepEqual(await openDownload(JSON.stringify(legacy.bundle)), legacy.bundle);
+});
+
+test("consent readers require explicit actions, consistent categories and unique cookies", () => {
+  const yes = { name: "cookieyes-consent", value: "consentid:private,action:yes,consent:no,necessary:yes,performance:no,analytics:no,advertisement:no" };
+  assert.equal(preferenceState([yes]).source, "cookieyes");
+  assert.equal(carriedRefusal([yes.name + "=" + encodeURIComponent(yes.value)]), true);
+  assert.equal(readPreference([yes], false, false).state.source, null);
+  for (const value of [yes.value + ",analytics:yes", yes.value.replace("action:yes", "action:no"),
+    yes.value.replace("analytics:no", "analytics:yes"), yes.value.replace("necessary:yes", "necessary:no"),
+    yes.value.replace("advertisement:no", "advertisement:yes"), yes.value + ",custom:yes"]) {
+    assert.equal(preferenceState([{ ...yes, value }]).source, null);
+  }
+  const stats = { name: "cmplz_statistics", value: "deny" };
+  const choice = { name: "cmplz_banner-status", value: "dismissed" };
+  assert.equal(preferenceState([stats, choice]).source, "complianz");
+  for (const items of [[stats], [stats, choice, choice], [stats, choice, yes], [stats, { ...choice, value: "visible" }]]) {
+    assert.equal(preferenceState(items).source, null);
+  }
+});
+
+test("compatible analytics formats need both the endpoint and the required request shape", () => {
+  const url = (path: string) => new URL(path, "https://example.org");
+  const plausible = JSON.stringify({ name: "pageview", url: "https://example.org/secret", domain: "example.org" });
+  const umami = JSON.stringify({ type: "event", payload: { website: "marker", hostname: "example.org", url: "/" } });
+  assert.equal(measurementRoute(url("/api/event"), "POST", plausible), "plausible-event");
+  assert.equal(measurementRoute(url("/api/event"), "GET", plausible), null);
+  assert.equal(measurementRoute(url("/api/send"), "POST", plausible), null);
+  assert.equal(measurementRoute(url("/api/send"), "POST", umami), "umami-event");
+  assert.equal(measurementRoute(url("/api/send"), "POST", umami.replace("event", "identify")), null);
+  assert.equal(measurementRoute(url("/matomo.php?idsite=12&rec=1"), "GET"), "matomo-record");
+  assert.equal(measurementRoute(url("/matomo.php?idsite=12&rec=1"), "POST", "idsite=12"), null);
+  assert.equal(measurementRoute(url("/matomo.php?rec=1"), "GET"), null);
+  assert.equal(measurementRoute(url("/other"), "POST", plausible), null);
+  assert.equal(measurementRoute(url("/api/event"), "POST", '{"name":"x",' + plausible.slice(1)), null);
+});
+
+test("a diagnostic pair is replayed from the original trials and never pooled into their counts", () => {
+  const file = policyFile("We retain analytics data for 12 months.");
+  const primary = file.profiles.length;
+  const first = file.profiles.find(p => p.variant === "gpc")!.visits[0];
+  pixel(first, "example.net");
+  assert.equal(schedule(file).length, primary + 2);
+  assert.throws(() => seal(file)); // A complete run may not silently omit the pair.
+  file.stop = "time";
+  const stopped = analyze(seal(file));
+  assert.equal(stopped.all.filter(s => s.diagnostic && !s.visit).length, 2);
+  assert.equal(stopped.matrix.find(m => m.mode === "gpc")?.metrics.collection.planned, 2);
+  const extra = schedule(file).slice(primary);
+  for (const p of extra) {
+    const v = clean(p.visits[0], p.variant);
+    v.detail = blankVisit("entry", v.observed, true).detail;
+    file.profiles.push({ variant: p.variant, round: p.round, visits: [v] });
+  }
+  file.stop = "complete";
+  const report = analyze(seal(file));
+  assert.ok(report.notes.some(n => n.key === "diagnostic" && n.answer.includes("inconsistent")));
+  assert.equal(report.all.filter(s => s.diagnostic).length, 2);
+  assert.equal(report.study.checks.find(c => c.title === "Additional signal test")?.status, "single");
+  assert.equal(report.matrix.find(m => m.mode === "gpc")?.metrics.collection.tested, 2);
+  assert.equal(report.matrix.find(m => m.mode === "gpc")?.metrics.collection.yes, 1);
+  const altered = structuredClone(file);
+  altered.profiles.at(-1)!.variant = "dnt";
+  assert.throws(() => seal(altered));
+  first.observed.gaps.push("challenge");
+  assert.equal(schedule(file).length, primary);
+  assert.throws(() => seal(file));
+  first.observed.gaps = ["missing-headers"];
+  assert.equal(schedule(file).length, primary + 2);
+});
+
+test("compare only the claimed signal, program and request owner and leave qualifications untested", () => {
+  const statements = [
+    "We do not load third-party advertising tags when your browser sends a GPC signal.",
+    "We do not use Google Analytics on our website.",
+    "We participate in the Digital Analytics Program (DAP).",
+    "We do not use third-party advertising pixels.",
+    "We do not share analytics data with third parties."
+  ];
+  const f = policyFile(statements.join("\n\n"));
+  assert.deepEqual(f.profiles.filter(p => p.round === 3).map(p => p.variant), ["default", "gpc"]);
+  for (const p of f.profiles) {
+    if (p.variant === "default") {
+      addFlow(p.visits[0]);
+      addFlow(p.visits[0], { site: "example.org", route: "federal-analytics" });
+    }
+    if (p.variant === "gpc") addFlow(p.visits[0], { via: { owner: "frame", site: "example.net" } });
+  }
+  const disclosures = () => analyze(seal(f)).source.statements;
+  const checks = disclosures();
+  assert.equal(checks.length, statements.length);
+  assert.equal(checks[0].kind, "gpc-ads");
+  assert.equal(checks[0].review, false);
+  assert.match(checks[2].answer, /filename · 3\/3.*GA4 responses.*0\/3/);
+  assert.equal(checks[4].task, "Request records");
+  for (const p of f.profiles.filter(p => p.variant === "gpc")) addFlow(p.visits[0]);
+  const report = analyze(seal(f));
+  assert.equal(report.headline.key, "gpc-ads");
+  assert.match(report.headline.answer, /3\/3 visits with Global Privacy Control/);
+  assert.doesNotMatch(markdown(seal(f), report).split("## Findings")[0], /Do Not Track/);
+  const qualified = policyFile("For California residents only:\n\n" + statements[1]);
+  assert.equal(analyze(seal(qualified)).source.statements.length, 0);
+  const other = policyFile("A vendor may report that it does not use Google Analytics.");
+  assert.equal(analyze(seal(other)).source.statements.length, 0);
+});
+
+test("a public directory entry is a lead and a federal analytics filename alone cannot attribute an event", () => {
+  const f = policyFile("We participate in the Digital Analytics Program.");
+  f.origin = "https://www.medicare.gov";
+  f.intent.origin = f.origin;
+  for (const v of [...f.discovery.map(d => d.visit), ...f.profiles.flatMap(p => p.visits)]) {
+    v.observed.requests[0].destination = "medicare.gov";
+  }
+  const v = f.profiles[0].visits[0];
+  const script = addFlow(v, { site: "medicare.gov", route: "federal-analytics" });
+  const row = pixel(v, "example.net");
+  row.kind = "ga4";
+  v.beacons[0].format = "ga4";
+  const other = f.profiles.find(p => p.variant === "default" && p.round === 2)!.visits[0];
+  pixel(other, "example.net");
+  assert.equal(schedule(f).length, f.profiles.length);
+  assert.throws(() => seal(f));
+  row.wire = { ...v.observed.requests[0].wire! };
+  const result = () => analyze(seal(f));
+  assert.equal(result().government?.match?.agency, "Department of Health and Human Services");
+  const evidence = () => result().notes.find(n => n.key === "public-analytics")!;
+  assert.match(evidence().answer, /0 of those/);
+  v.detail!.initiators.push({ request: row.position, script: 1, source: script.position, site: script.site,
+    target: row.destination, method: row.method, resource: "fetch", status: row.status!, line: 1, column: 1 });
+  assert.match(evidence().answer, /1 of those/);
+  assert.doesNotMatch(JSON.stringify(portable([{ bundle: seal(f) }], "reduced")), /medicare|Human Services|digital\.gov/i);
+  assert.equal(publicService("medicare.gov.example.org"), null);
+});
+
+test("preserve a notice, a qualified copy and a verified handover without reissuing old checkpoints or exporting private text", async t => {
+  const content = "Privacy notice\n\n" + adsPromise + "\n\nContact the privacy office.";
+  const { bundle, trusted } = issued(policyFile(content));
+  const v1 = await addStudy(null, JSON.stringify(bundle));
+  const verified = encodeCase(v1);
+  assert.match(verified, /sbl-case\/1/);
+  assert.equal(encodeCase(await openCase(verified)), verified);
+  assert.deepEqual(documents(bundle), [{ document: 2, path: "/privacy" }]);
+  const exact = content.replace("Privacy notice", " Privacy    notice ");
+  const withNote = "Private attribution\n\n" + adsPromise + "\n\nTerms differ.";
+  assert.equal(snapshotReview(bundle, 2, exact).match, "normalized");
+  assert.equal(snapshotReview(bundle, 2, withNote).match, "passage");
+  assert.equal(snapshotReview(bundle, 2, "Private attribution").match, "unmatched");
+  assert.throws(() => preserveNotice(v1, 0, "reviewer", 1, exact));
+  assert.throws(() => preserveNotice(v1, 0, "reviewer", 2, "\u202e" + exact));
+  assert.throws(() => preserveNotice(v1, 0, "reviewer", 2, "x".repeat(120001)));
+  const extended = preserveNotice(v1, 0, "investigator", 2, exact);
+  assert.throws(() => acceptTransfer(extended, 0, "investigator", "custodian", v1.checkpoint, "Earlier edition"));
+  assert.throws(() => acceptTransfer(v1, 0, "investigator", "investigator", v1.checkpoint, "Same role"));
+  const accepted = acceptTransfer(extended, 0, "investigator", "custodian", extended.checkpoint, "Private handover");
+  const last = preserveNotice(accepted, 0, "reviewer", 2, withNote);
+  const pin = last.checkpoint;
+  assert.equal(pinnedEntries(last, v1.checkpoint), 1);
+  assert.equal(pinnedEntries(last, accepted.checkpoint), 3);
+  const raw = encodeCase(last);
+  assert.match(raw, /sbl-case\/2/);
+  assert.deepEqual(await openCase(raw), last);
+  assert.equal(encodeCase(v1), verified);
+  await assert.rejects(openCase(raw.replace("sbl-case/2", "sbl-case/1")));
+  await assert.rejects(openCase(raw.replace("Terms differ.", "Terms replaced.")));
+  await assert.rejects(openCase(verified.replace("sbl-case/1", "sbl-case/2")));
+  const folder = mkdtempSync(join(tmpdir(), "sbl-preserved-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const name = join(folder, "case.json");
+  const key = join(folder, "issuer.json");
+  writeFileSync(key, JSON.stringify(trusted));
+  writeFileSync(name, raw);
+  const independent = (value: string) => spawnSync(process.execPath,
+    ["scripts/verify-investigation-case.mjs", name, value, key], { encoding: "utf8" });
+  const result = independent(pin);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).transfers, 1);
+  assert.deepEqual(JSON.parse(result.stdout).snapshots, [
+    { step: 2, normalizedMatch: true, matchingPassages: 1 },
+    { step: 4, normalizedMatch: false, matchingPassages: 1 }
+  ]);
+  assert.doesNotMatch(result.stdout, /attribution|Private|handover/);
+  assert.equal(independent(v1.checkpoint).status, 1);
+  let output = "";
+  assert.equal(await findingsCommand([name, "--disclosure", "cited", "--trusted-key", key, "--checkpoint", pin],
+    s => { output += s; }, () => {}), 0);
+  assert.doesNotMatch(output, /Private attribution|Terms differ|Private handover/);
+  assert.match(output, /retargeting/);
+  const spoof = JSON.parse(raw);
+  const e = spoof.log.pop();
+  const { sha256: prior, ...edited } = { ...e, reference: bytesHash("other") };
+  const updated = studyDigest(edited);
+  assert.notEqual(prior, updated);
+  spoof.log.push({ ...edited, sha256: updated });
+  spoof.checkpoint = studyDigest({ schema: spoof.schema, interpretation: spoof.interpretation, entries: 4, latest: updated });
+  writeFileSync(name, JSON.stringify(spoof));
+  assert.equal(independent(spoof.checkpoint).status, 1);
+  await assert.rejects(openCase(JSON.stringify(spoof)));
+});
+
+test("measurement routes count once per visit, preserve request citations and cannot make continued activity look quiet", () => {
+  const file = policyFile("We retain analytics data for 12 months.");
+  for (const p of file.profiles) {
+    const visit = p.visits[0];
+    addFlow(visit, { site: "example.org", script: false, route: "plausible-event", method: "POST" });
+    addFlow(visit, { site: "example.org", script: false, route: "matomo-record", via: { owner: "frame", site: "example.org" } });
+    addFlow(visit, { site: "example.org", script: false, route: "umami-event", method: "POST",
+      via: { owner: "service-worker", site: "example.org" } });
+  }
+  const bundle = seal(file);
+  const report = analyze(bundle);
+  assert.match(report.visitor!.answer, /do not support a recommendation/);
+  assert.equal(report.patterns.length, 3);
+  assert.doesNotMatch(report.visitor!.answer, /refusal|telemetry/);
+  const copy = portable([{ bundle }], "cited").studies[0];
+  assert.match(copy.questions[1].answer, /^Default · Home · P1\.1/);
+  assert.match(copy.questions[1].limit, /does not type into forms/);
+  assert.equal(copy.questions.find(q => q.question === report.visitor!.question)?.answer, report.visitor!.answer);
+  const gpc = copy.counts.find(c => c.test === "collection" && c.condition === "gpc")!;
+  assert.equal(gpc.matched, 2);
+  assert.equal(gpc.tested, 2);
+  assert.equal(gpc.pointers.filter(x => x.includes("/flows/")).length, 6);
+  const signals = copy.visits.find(v => v.condition === "gpc")!.signals!;
+  assert.equal(signals.documentGpc, true);
+  assert.equal(signals.requests, 3);
+  assert.equal(signals.withGpc, 0);
+  assert.equal(signals.unreadable, 3);
+  const regular = file.profiles.filter(p => p.variant === "gpc");
+  regular.forEach(p => { p.visits[0].detail!.review!.flows = []; });
+  assert.match(analyze(seal(file)).visitor!.answer, /Enable Global Privacy Control/);
+  const n = file.profiles.length;
+  regular[0].visits[0].detail!.review!.limited = true;
+  assert.equal(schedule(file).length, n + 2);
+  file.stop = "time";
+  assert.equal(analyze(seal(file)).matrix.find(r => r.mode === "gpc")!.metrics.collection.tested, 1);
+  regular[0].visits[0].detail!.review!.limited = false;
+  regular[0].visits[0].detail!.review!.incompleteFields = true;
+  const partial = analyze(seal(file));
+  assert.equal(partial.matrix.find(r => r.mode === "gpc")!.metrics.collection.tested, 1);
+  assert.equal(partial.study.checks.find(c => c.title === "GPC")!.status, "incomplete");
+});
+
+test("a compatible request after a saved refusal stays visible in the timeline, scroll and reopening", () => {
+  const file = asCurrent(declineCase());
+  const trial = file.profiles.find(p => p.variant === "analytics-off")!;
+  addFlow(trial.visits[0], { site: "example.org", script: false, route: "matomo-record", started: 13000 });
+  addFlow(trial.visits[1], { site: "example.org", script: false, route: "plausible-event", method: "POST" });
+  const report = analyze(seal(file));
+  assert.match(report.headline.answer, /1\/2 trials.*example\.org/);
+  assert.doesNotMatch(report.headline.answer, /no matching requests|no further matching/);
+  const stages = report.sequence[0].stages;
+  assert.match(stages.at(-1)!.detail, /matching response/);
+  assert.doesNotMatch(stages.at(-1)!.detail, /no matching/);
+  assert.equal(stages.at(-1)!.ref.flows![0].route, "plausible-event");
+  assert.equal(stages.find(s => s.ms === 13000)?.ref.flows?.[0].route, "matomo-record");
+  const counts = report.notes.find(n => n.key === "post")!;
+  assert.match(counts.answer, /scroll at least six seconds after confirmation · 1\/2.*choice saved · 1\/2/);
 });

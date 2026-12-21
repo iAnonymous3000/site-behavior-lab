@@ -15,7 +15,7 @@ type Action = "inspect" | "analytics" | "preference" | "save" | "refuse" | "tele
 /** Runs inside the top document. Re-derive eligibility and act synchronously
  * so a second resolution, overlay or navigation cannot redirect a pointer.
  * Use only a DOM activation, never trusted input or a general selector. */
-function examine(command: { url: string; action: Action; previous: Controls | null }) {
+function examine(command: { extended: boolean; url: string; action: Action; previous: Controls | null }) {
   const none = { kind: "none", analytics: null, preference: null, success: false, acted: false };
   if (location.href !== command.url || window !== window.top || !document.body) return none;
   const normal = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
@@ -44,6 +44,7 @@ function examine(command: { url: string; action: Action; previous: Controls | nu
   }
 
   const refuse = /^(?:reject all(?: cookies)?|decline all(?: cookies)?|reject (?:optional|non-essential) cookies|only necessary cookies|use necessary cookies only|tout refuser|alle ablehnen|rechazar (?:todo|todas|todas las cookies)|rifiuta tutt[io]|rejeitar tud[oa]|alles weigeren)$/;
+  const moreRefusals = /^(?:(?:decline|reject) all (?:non-essential|optional) cookies|(?:allow|accept|use) only (?:strictly )?(?:necessary|essential) cookies|necessary cookies only|reject nonessential cookies|refuser tous les cookies|solo cookies necesarias)$/;
   const privacyScope = /\b(?:cookies?|tracking|consent|confidentialité|datenschutz|galletas|riservatezza)\b/i;
   const telemetry = /^(?:opt[ -]out(?: of first-party data collection)?|disable (?:telemetry|analytics))$/;
   const candidates: { button: HTMLButtonElement; kind: "reject-all" | "telemetry" }[] = [];
@@ -52,10 +53,11 @@ function examine(command: { url: string; action: Action; previous: Controls | nu
     if (!(element instanceof HTMLButtonElement) || !visible(element)) continue;
     const label = normal(element.innerText);
     if (/cookie|privacy|reject|consent|opt[ -]out/.test(label)) unsupported = true;
-    if ((!refuse.test(label) && !telemetry.test(label)) || !safe(element) ||
+    const negative = refuse.test(label) || command.extended && moreRefusals.test(label);
+    if ((!negative && !telemetry.test(label)) || !safe(element) ||
       element.form || element.hasAttribute("form") || element.closest("form") ||
       (element.hasAttribute("type") && element.type !== "button")) continue;
-    const kind = refuse.test(label) ? "reject-all" : "telemetry";
+    const kind = negative ? "reject-all" : "telemetry";
     let scope = element.parentElement;
     for (let i = 0; i < 6 && scope && scope !== document.body; i++, scope = scope.parentElement) {
       const copy = scope.innerText;
@@ -130,9 +132,9 @@ function examine(command: { url: string; action: Action; previous: Controls | nu
   return { ...none, kind: unsupported ? "unsupported" : "none", success };
 }
 
-export async function inspectControls(page: Page, url: string, action: Action = "inspect", previous: Controls | null = null) {
+export async function inspectControls(page: Page, url: string, action: Action = "inspect", previous: Controls | null = null, extended = true) {
   check(page.url() === url);
-  const result = readControls(await page.evaluate(examine, { url, action, previous }));
+  const result = readControls(await page.evaluate(examine, { url, action, previous, extended }));
   check(page.url() === url && (action === "inspect" || result.acted));
   return result;
 }
@@ -160,7 +162,7 @@ export async function decline(page: Page, url: string, visit: Visit, expected: C
     signal.throwIfAborted();
     if (v.choice === null) v.choice = await now();
     signal.throwIfAborted();
-    await inspectControls(page, url, action, original);
+    await inspectControls(page, url, action, original, visit.detail?.review?.contexts !== undefined);
   };
   if (form) {
     check(!original.success && v.before.analyticsSelected === true);
@@ -184,7 +186,7 @@ export async function decline(page: Page, url: string, visit: Visit, expected: C
   // insufficient. Require a transition in an independently read cookie too.
   for (let attempt = 0; attempt < 14; attempt++) {
     signal.throwIfAborted();
-    const result = await inspectControls(page, url);
+    const result = await inspectControls(page, url, "inspect", null, visit.detail?.review?.contexts !== undefined);
     const { state, source } = await read();
     visit.successMessage = !original.success && result.success;
     const ui = form ? visit.successMessage : result.kind !== original.kind || visit.successMessage;

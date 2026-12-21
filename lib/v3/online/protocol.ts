@@ -7,7 +7,9 @@ import { bool, check, object, oneOf, text } from "../journey/shape";
 export const INVESTIGATION_PATH = "/api/v3/investigate";
 export const LEGACY_VERSION = "sbl-online/1";
 export const SECOND_VERSION = "sbl-online/2";
-export const ONLINE_VERSION = "sbl-online/3";
+export const THIRD_VERSION = "sbl-online/3";
+export const ONLINE_VERSION = "sbl-online/4";
+export const hasReview = (version: string) => version === THIRD_VERSION || version === ONLINE_VERSION;
 // The ingress marker versions edge admission, independently of the study.
 export const ADMISSION_VERSION = "sbl-online/1";
 export const ADMISSION_HEADER = "x-sbl-investigation-admitted";
@@ -55,15 +57,17 @@ const fields = {
   choices: bool, markers: bool
 };
 const legacy = object({ version: oneOf(LEGACY_VERSION), ...fields });
-const current = object({ version: oneOf(SECOND_VERSION, ONLINE_VERSION), ...fields, repeat: bool });
-export function readIntent(input: unknown) {
+const current = object({ version: oneOf(SECOND_VERSION, THIRD_VERSION, ONLINE_VERSION), ...fields, repeat: bool });
+const american = object({ version: oneOf(ONLINE_VERSION), ...fields, repeat: bool, requireUS: fields.authorized });
+export type Intent = ReturnType<typeof legacy> | ReturnType<typeof current> | ReturnType<typeof american>;
+export function readIntent(input: unknown): Intent {
   if (input && typeof input === "object" && "version" in input && input.version === LEGACY_VERSION) return legacy(input);
-  const intent = current(input);
+  const intent = input && typeof input === "object" && Object.hasOwn(input, "requireUS") ? american(input) : current(input);
   check(!intent.repeat || intent.choices);
   check(!intent.choices || intent.origin.startsWith("https://"));
   return intent;
 }
-export type Intent = ReturnType<typeof readIntent>;
+export const requiresUS = (intent: Intent) => "requireUS" in intent && intent.requireUS === true;
 export const repeats = (intent: Intent) => intent.version !== LEGACY_VERSION && intent.repeat;
 
 export function parseInvestigation(body: string) {

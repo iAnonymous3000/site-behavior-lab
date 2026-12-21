@@ -23,10 +23,17 @@ estimate how often a conclusion is correct.
 Compare an assistant alone, a reader using the Lab, and the same assistant
 with the read-only evidence tools. Use the same model, output budget and
 settings in both assistant arms. Rotate order across cases and use fresh
-sessions. Do not let one response leak into another. The connector only
-knows published items. A new, unpublished case needs a separately isolated
-test catalogue for a matched retrieval experiment. Otherwise record the gap.
-Do not treat such a gap as an absence of activity. A collection comparison
+sessions. Do not let one response leak into another. The remote connector
+only knows published items. For a private reading test use the same
+consented original in all arms. Give the first reader the unaltered JSON,
+the second the Lab viewer and the third the [local read-only connector](../docs/private-evidence.md)
+with cited disclosure for just that file. All receive the same permitted
+references. Record page and token limits, tool output allowance and the
+time required to find and check citations. Use identical model settings
+and total context and completion limits across the two assistant arms.
+Do not let the assistant-only arm retrieve the Lab's calculated answers.
+
+A collection comparison
 needs a separate authorized collector. This program never visits a site,
 calls a model or contacts a reviewer.
 
@@ -35,6 +42,72 @@ ambiguous or conditional wording, a failed visit, unconfirmed refusal and
 a quiet page. Include positive and negative controls. Separate sites, trials
 and questions in the analysis. Several questions about one site share the
 same recording. They are not independent sites.
+
+## Run the controlled receiver exercise
+
+Use a fresh private directory, the pinned Node toolchain, OpenSSL and the
+project's Chromium. The observations below come from a loopback server.
+The names in the requests are fixture labels. No test visit goes to those
+websites. Run the commands from the repository root. The full timed run can
+take about an hour.
+
+```sh
+set -e
+umask 077
+node node_modules/typescript/bin/tsc -p tsconfig.test.json
+mkdir receiver
+export SBL_RECEIVER_COUNTS=1
+node scripts/rehearse-online-investigation.mjs receiver/standard.json
+for variant in repeat continued notice events-only contexts variable quiet denied unconfirmed banner cookieyes complianz
+do
+  node scripts/rehearse-online-investigation.mjs "receiver/$variant.json" "--$variant"
+done
+node scripts/rehearse-investigation-evaluation.mjs rehearsal receiver
+```
+
+The exercise matches eight selected request counts per visit with counters
+from the receiving TLS socket. It also compares header flags on usable
+homepage requests. The extra receiver file contains only fixed counters
+and the hash of the corresponding study. A mismatch stops the exercise.
+A common visit ordinal comes from the driver. These checks are not an
+independent audit of the driver or an accuracy estimate for outside sites.
+
+`materials/` holds originals named by random case ID. `training/` has blank
+forms. `masked/` holds the questions, scripted references, shuffled outputs
+and a blank rating form. Keep `coordinator/`, the mapping, labels, receiver
+files, `plan.json` and `rehearsal.json` separate from a reviewer. The program
+also runs all four handoffs with scripted reference disagreements, answers,
+ratings and abstentions. Zeros in the time and token columns are placeholders.
+There are no real participants, independent ratings, model calls or paid runs.
+
+## Prepare a separate blind study
+
+Create two empty registrations. They cannot be frozen until you complete
+the fields, supply the authorized evidence materials and set the budgets.
+Neither command contacts anyone or visits a website.
+
+```sh
+node scripts/evaluate-investigations.mjs pilot reading-pilot interpretation
+node scripts/evaluate-investigations.mjs pilot collection-pilot collection
+```
+
+Before involving anyone, name a custodian, two independent reference
+readers and an adjudicator. Keep contacts, approvals and any method key
+outside the packets. Freeze a dated recruitment and exclusion rule before
+selecting unfamiliar cases. Exclude development fixtures and any public
+practice, worked example or training case. Record the approved origin,
+owner, authorized interaction types and expiry privately. Never turn a
+training packet into a pilot by changing a label.
+
+Assign opaque case IDs. Rotate the three methods in balanced order across
+sites. Use a fresh session per method and a second person for any transfer.
+For interpretation, keep each study's bytes identical across methods.
+For collection, freeze the maximum starts and allowed checks as well as
+the independent reference, retain server-side counters when the owner
+permits them and count every attempted visit. Keep the two tallies apart.
+Document deviations and any masking failure even if it favors the Lab.
+A power calculation, a held-out sample and external reviewers are required
+before generalizing beyond the reviewed material.
 
 ## Rehearse locally
 
@@ -98,7 +171,11 @@ A digest by itself cannot prove independence, chronology or identity.
   Mark citations `correct` only when every decisive claim leads to the right
   supporting rows. Otherwise choose `incorrect` or `missing`. Record the
   seconds to reproduce and to decide an action, or null for an unmeasured
-  time. Give a one-line rationale for every judgment. Keep the printed
+  time. In `sbl-evaluation/2`, record `suspectedUnblinding` as true
+  or false and explain any suspected method leak. The response checkpoint
+  now binds the exact shuffled order. Older version 1 forms remain readable
+  without this field or order check. Give a one-line rationale for every
+  judgment. Keep the printed
   digest with `tally.json`. All free text uses a single line.
 
 ## Interpret the tally
@@ -111,6 +188,10 @@ the evidence is a serious error. Count it separately even when the answer
 also misses a valid concern. An abstention stays in the denominator.
 
 Report elapsed medians with the measured counts for supported responses.
+The paired counts compare the combined method with each other method per
+claim. Report both directions, including cases where the combined method
+lost a supported answer. Report overclaims on unresolved references,
+unsupported allegations, wrong verdicts and suspected unblinding separately.
 Decision time also needs a useful next step. Missing times are never zero.
 Show each method's counts out of all cases and review paired outcomes. Keep
 failed captures visible. Inspect disagreements and publish corrections with

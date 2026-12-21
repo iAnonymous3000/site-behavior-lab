@@ -127,6 +127,12 @@ Usage:
                                     Local visits from your network. Review the plan before allowing a settings change.
   sbl findings <file.json> [--plan <plan.json>] [--expected-sha256 <hex>] [--format json|markdown]
                                     Offline. Recompute results and evidence pointers from the saved observations.
+  sbl evidence-mcp <file.json>     Local read-only MCP over stdio for a single study or private case.
+  For online studies and cases, findings and evidence-mcp also accept:
+    --disclosure reduced|cited      Counts by default. Cited includes site names and statements. Clients may share data.
+    --trusted-key <file.json>       Require every study signed by this scanner key.
+    --checkpoint <hex>              Require an exact current private case checkpoint.
+    --expected-sha256 <hex>         Pin the exact input file bytes.
   sbl diff <before.json> <after.json> [options]
   sbl repeat <baseline.json> <first.json> <repeat.json> [--map-pages <baseline-url> <current-url>]
                                     Offline JSON. A mismatched series exits 3. In a valid series any alert exits 2, gaps alone exit 3.
@@ -184,6 +190,7 @@ export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}):
   if (command === "scan") return handleScanCommand(rest, deps, out, err);
   if (command === "journey") return (await import("./journey")).journeyCommand(rest, out, err);
   if (command === "findings") return (await import("./journey")).findingsCommand(rest, out, err);
+  if (command === "evidence-mcp") return (await import("./private-mcp")).privateMcpCommand(rest, err);
   if (command === "record") return (await import("./record")).recordCommand(rest, deps, out, err);
   if (command === "diff") return handleDiffCommand(rest, out, err);
   if (command === "repeat") return handleRepeatCommand(rest, out, err);

@@ -42,6 +42,9 @@ Turnstile. Choose **Save private case** and **Verify downloaded case**.
 Select the downloaded file to confirm its bytes match before clearing the
 tab. The browser cannot assume that a requested download succeeded.
 The file is unencrypted. Protect it like any other sensitive record.
+See [Use your own evidence](private-evidence.md) for policy snapshots,
+checkpoint handoffs, independent timestamps, JSON and Markdown copies,
+and the local read-only connector. A case can be up to 51.5 MiB.
 
 - Preserve the original evidence bytes. Keep each issuer key and its
   independently obtained fingerprint, any timestamp-service receipt, the

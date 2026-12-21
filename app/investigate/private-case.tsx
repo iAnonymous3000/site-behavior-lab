@@ -3,27 +3,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import {
-  addStudy, annotate, encodeCase, makeBrief, pinnedEntries, readPrivateFile, CASE_LIMIT, INTERPRETATION, MAX_STUDIES,
+  acceptTransfer, addStudy, annotate, encodeCase, makeBrief, pinnedEntries, preserveNotice, readPrivateFile,
+  CASE_LIMIT, INTERPRETATION, MAX_STUDIES,
   type Activity, type Actor, type Casebook, type Original
 } from "@/lib/v3/cases/casebook";
+import { documents, snapshotReview, SNAPSHOT_LIMIT, SNAPSHOTS } from "@/lib/v3/cases/snapshot";
 import { compareStudies, measureScope, reviewerBrief } from "@/lib/v3/cases/retest";
 import { FILE_BYTES } from "@/lib/v3/online/protocol";
 import { STOP } from "@/lib/v3/online/observations";
 import { keyFingerprint } from "@/lib/v3/online/signature";
+import { EvidenceCopy } from "./evidence-copy";
 import { downloadText } from "./findings";
 import c from "./case.module.css";
 import s from "./investigate.module.css";
 
 const labels = {
+  snapshot: "Policy text snapshot", handover: "Receive a case with a checkpoint",
   original: "Original evidence added", note: "Reviewer note", passage: "Dated policy excerpt",
   reply: "Operator reply", correction: "Correction", transfer: "Transfer record",
   timestamp: "External timestamp reference", key: "Key fingerprint checked", reminder: "Next check", brief: "Counts-only copy created"
 } as const;
 
 function Difference({ first, second }: { first: Original; second: Original }) {
-  const { blocked, paired, notices } = compareStudies(first.bundle, second.bundle);
+  const { axis, locations, blocked, paired, notices } = compareStudies(first.bundle, second.bundle);
   return <section>
-    <h4>Earlier and later visits</h4>
+    <h4>{axis === "region" ? "Visits from different regions" : "Earlier and later visits"}</h4>
+    {locations && <p>Scanner network · {locations[0]} then {locations[1]}.</p>}
+    {axis === "region" && <p className={s.notice}>Regional contrast within 24 hours. The visits also happened at different times.
+      A difference cannot be attributed to location alone.</p>}
     <p>{measureScope} Visit IDs belong to each original separately.</p>
     {blocked && <p className={s.notice}>Comparison withheld. {blocked} Read each study on its own.</p>}
     <dl>{paired.map(p => <div className={c.pair} key={p.question}>
@@ -31,14 +38,28 @@ function Difference({ first, second }: { first: Original; second: Original }) {
       <dd>Earlier · {p.first}</dd><dd>Later · {p.second}</dd>
       {!blocked && <dd>{p.result}{p.reason && ". " + p.reason}</dd>}
     </div>)}</dl>
-    {notices.map(n => <p key={n.path}>Notice <bdi>{n.path}</bdi> · {n.result}</p>)}
+    {notices.map(n => <div key={n.path}>
+      <p>Notice <bdi>{n.path}</bdi> · {n.result}</p>
+      {(n.earlierDate || n.laterDate) && <p>Document dates · {n.earlierDate ?? "unknown"} → {n.laterDate ?? "unknown"}</p>}
+      {n.changes.length > 0 && <details>
+        <summary>Compare matched statements</summary>
+        <p>These are text matches. A missing match may reflect a layout or wording change. Check the scope of both documents.</p>
+        <ul>{n.changes.map(x => <li key={x.kind}>{x.kind} · {x.change}
+          {x.earlier && <p>Earlier · <code>{x.earlier}</code></p>}
+          {x.later && <p>Later · <code>{x.later}</code></p>}</li>)}</ul>
+      </details>}
+    </div>)}
     <p className={s.muted}>A difference can reflect timing, geography or a site experiment. Page-reported region is a hint.
       No result here establishes the cause of a change.</p>
   </section>;
 }
 
-function custodyHint(action: Activity) {
+type Action = Activity | "snapshot" | "handover";
+
+function custodyHint(action: Action) {
   switch (action) {
+    case "snapshot": return "Paste the public text including headings and exceptions. Keep blank lines between paragraphs. Only the pasted text is saved. A mismatch can reflect formatting, omitted disclosures or a different revision.";
+    case "handover": return "Enter the checkpoint you received separately, choose the sender and your receiving role, then describe how the copy arrived. The checkpoint covers the case before this entry. Roles are self-reported.";
     case "transfer": return "Record the date, responsible roles, what was transferred and how the recipient verified the digest.";
     case "passage": return "Record the public document, section, retrieval date, effective date and relevant wording including exceptions.";
     case "timestamp": return "Record the independent service, time and subject digest. Keep the external receipt separately. This does not validate a timestamp.";
@@ -50,25 +71,46 @@ function custodyHint(action: Activity) {
   }
 }
 
+function NoticeMatch({ study, document, copy }: { study: Original; document: number; copy: string }) {
+  try {
+    const review = snapshotReview(study.bundle, document, copy);
+    return <p>Document D{document} · <bdi>{review.path}</bdi>. {review.explanation}
+      {review.clauses.length > 0 && " Matching passages · " + review.clauses.join(", ") + "."}
+      {review.stated && " Copy says " + review.stated.label + " " + review.stated.day + "."}</p>;
+  } catch {
+    return <p>Check the document and remove hidden controls from the copy.</p>;
+  }
+}
+
 type Draft = { note: string; hash: string };
 const emptyDraft: Draft = { note: "", hash: "" };
 function Annotation({ book, index, change, draft, onDraft }: {
   book: Casebook; index: number; change: (b: Casebook) => void; draft: Draft; onDraft: (draft: Draft) => void;
 }) {
   const [actor, setActor] = useState<Actor>("investigator");
-  const [action, setAction] = useState<Activity>("note");
+  const [action, setAction] = useState<Action>("note");
+  const study = book.studies[index];
+  const options = documents(study.bundle);
+  const [doc, setDoc] = useState(options[0]?.document);
+  const [sender, setSender] = useState<Actor>("custodian");
+  const snapshot = action === "snapshot";
+  const transfer = action === "handover";
   const { note, hash } = draft;
   const [message, setMessage] = useState("");
   const key = action === "key";
   const drafting = !!note || !!hash;
   function record() {
     try {
-      const value = annotate(book, index, actor, action, key ? "" : note,
-        key || action === "timestamp" ? hash.trim().toLowerCase() : null);
+      const pin = hash.trim().toLowerCase();
+      const value = snapshot ? preserveNotice(book, index, actor, doc, note) :
+        transfer ? acceptTransfer(book, index, sender, actor, pin, note) :
+          annotate(book, index, actor, action, key ? "" : note, key || action === "timestamp" ? pin : null);
       change(value);
       onDraft(emptyDraft); setMessage("Added to the local history. Save the case to keep this entry.");
     } catch {
-      setMessage(key ? "No key match recorded. Check the independent fingerprint and the study signature." :
+      setMessage(transfer ? "Check the independently received checkpoint, different sending and receiving roles, and your handoff note." :
+        snapshot ? "Check for hidden characters. A case can hold up to " + SNAPSHOTS + " snapshots and 100 entries." :
+        key ? "No key match recorded. Check the independent fingerprint and the study signature." :
         "Check the entry, date or digest. Use plain text without hidden controls. A case can hold 100 entries.");
     }
   }
@@ -82,19 +124,33 @@ function Annotation({ book, index, change, draft, onDraft }: {
     </label>
     <label>Entry type
       <select value={action} disabled={drafting} onChange={e => {
-        setAction(e.currentTarget.value as Activity); setMessage(""); onDraft(emptyDraft);
+        setAction(e.currentTarget.value as Action); setMessage(""); onDraft(emptyDraft);
       }}>
         {Object.entries(labels).filter(([k]) => k !== "original" && k !== "brief" &&
-          (k !== "key" || book.studies[index].bundle.receipt)).map(([k, label]) => <option value={k} key={k}>{label}</option>)}
+          (k !== "snapshot" || options.length) && (k !== "key" || study.bundle.receipt)).map(([k, label]) => <option value={k} key={k}>{label}</option>)}
       </select>
     </label>
     <p className={s.muted}>{custodyHint(action)} Avoid personal details, credentials and identifiers.</p>
+    {transfer && <label>Received from
+      <select value={sender} onChange={e => setSender(e.currentTarget.value as Actor)}>
+        <option value="custodian">Evidence custodian</option><option value="investigator">Investigator</option><option value="reviewer">Reviewer</option>
+      </select>
+    </label>}
+    {snapshot && <label>Document in this study
+      <select value={doc} disabled={drafting} onChange={e => setDoc(Number(e.currentTarget.value))}>
+        {options.map(o => <option key={o.document} value={o.document}>D{o.document} · {o.path}</option>)}
+      </select>
+    </label>}
+    {(snapshot || transfer) && <p>This entry saves the case in version 2. Earlier checkpoints still cover their own entries.
+      Keep the previous file. Snapshots and custody records stay out of findings copies.</p>}
     {action === "reminder" ? <label>Review date <input type="date" value={note} autoComplete="off" onChange={e => { onDraft({ ...draft, note: e.currentTarget.value }); setMessage(""); }} /></label> :
-      !key && <label>Private entry<textarea rows={4} autoComplete="off" spellCheck={false} maxLength={1200}
+      !key && <label>{snapshot ? "Private copy of policy text" : "Private entry"}
+        <textarea rows={snapshot ? 8 : 4} autoComplete="off" spellCheck={false} maxLength={snapshot ? SNAPSHOT_LIMIT : 1200}
         value={note} onChange={e => { onDraft({ ...draft, note: e.currentTarget.value }); setMessage(""); }} /></label>}
-    {(key || action === "timestamp") && <label>{key ? "Independent public key SHA-256" : "External receipt SHA-256"}
+    {snapshot && note && <NoticeMatch study={study} document={doc} copy={note} />}
+    {(key || transfer || action === "timestamp") && <label>{transfer ? "Separately received checkpoint" : key ? "Independent public key SHA-256" : "External receipt SHA-256"}
       <input value={hash} autoComplete="off" spellCheck={false} maxLength={96} onChange={e => { onDraft({ ...draft, hash: e.currentTarget.value }); setMessage(""); }} /></label>}
-    <button type="button" disabled={(!key && !note.trim()) || ((key || action === "timestamp") && !hash.trim())}
+    <button type="button" disabled={(!key && !note.trim()) || ((key || transfer || action === "timestamp") && !hash.trim())}
       onClick={record}>Append entry</button>
     {drafting && <button type="button" onClick={() => {
       onDraft(emptyDraft); setMessage("Draft discarded.");
@@ -139,8 +195,14 @@ function History({ book }: { book: Casebook }) {
       "Checkpoint mismatch. Check the edition.")}</div>
     <ol>{book.log.map(e => <li key={e.sha256}>
       <strong>{labels[e.action]}</strong> · Study {1 + book.studies.findIndex(s => s.sha256 === e.study)} · {e.actor} · {e.at}
-      {e.note && <p className={c.note}>{e.note}</p>}
-      {e.reference && <p>{e.action === "brief" ? "Copy" : e.action === "key" ? "Key" : e.action === "timestamp" ? "External receipt" : "Canonical evidence"} SHA-256 · <code>{e.reference}</code></p>}
+      {e.action === "handover" && <p>From {e.from} to {e.actor}. Matched the preceding checkpoint.</p>}
+      {e.action === "snapshot" ? <details>
+        <summary>Review private text and match</summary>
+        <NoticeMatch study={book.studies.find(study => study.sha256 === e.study)!} document={e.document} copy={e.note} />
+        <pre tabIndex={0} role="region" aria-label="Private policy text">{e.note}</pre>
+      </details> : e.note && <p className={c.note}>{e.note}</p>}
+      {e.reference && <p>{e.action === "snapshot" ? "Pasted text" : e.action === "handover" ? "Received case checkpoint" :
+        e.action === "brief" ? "Copy" : e.action === "key" ? "Key" : e.action === "timestamp" ? "External receipt" : "Canonical evidence"} SHA-256 · <code>{e.reference}</code></p>}
       <p>Entry SHA-256 · <code>{e.sha256}</code></p>
     </li>)}</ol>
   </details>;
@@ -249,6 +311,7 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
       {selected > 0 && <Difference first={book.studies[selected - 1]} second={study} />}
       <Annotation key={"note-" + selected} book={book} change={setBook} index={selected} draft={entry} onDraft={setEntry} />
       <Brief key={"brief-" + selected} book={book} change={setBook} index={selected} />
+      {book.studies.length > 1 && <EvidenceCopy key={book.checkpoint} studies={book.studies} />}
       <History book={book} />
     </fieldset>
     <p className={s.muted}>Up to three chronological studies of the same site and 100 log entries. Retest only with current permission.

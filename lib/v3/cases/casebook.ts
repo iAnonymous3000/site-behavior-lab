@@ -2,18 +2,22 @@
  * subsequent annotation. A locally computed chain needs an independently
  * preserved checkpoint to detect a complete rewrite. It never signs notes. */
 import { readClientFileArrayBuffer } from "../../client-file-policy";
-import { sha256BytesHex } from "../../sha256";
-import { parseStrictJson } from "../../strict-json";
+import { bytesHash, safePlain, snapshotReview, snapshotText, SNAPSHOTS } from "./snapshot";
 import { check, list, number, object, oneOf, optional, text } from "../journey/shape";
-import { digest, openDownload, type Bundle } from "../online/evidence";
+import { digest, openDownload, parseEvidenceFile, type Bundle } from "../online/evidence";
 import { FILE_BYTES } from "../online/protocol";
 import { keyFingerprint } from "../online/signature";
 import { reviewerBrief } from "./retest";
 
+export { bytesHash } from "./snapshot";
+
 export const CASE_FORMAT = "sbl-case/1";
+export const PRESERVED_CASE = "sbl-case/2";
+export const isCaseFormat = (value: unknown) => value === CASE_FORMAT || value === PRESERVED_CASE;
 export const INTERPRETATION = "sbl-interpretation/1";
 export const MAX_STUDIES = 3;
-export const CASE_LIMIT = MAX_STUDIES * 2 * FILE_BYTES + 512 * 1024;
+const ORIGINAL_LIMIT = MAX_STUDIES * 2 * FILE_BYTES + 512 * 1024;
+export const CASE_LIMIT = ORIGINAL_LIMIT + 3 * 1024 ** 2;
 const MAX_LOG = 100;
 const hash = text(/^[0-9a-f]{64}$/);
 const dateTime = (x: unknown) => {
@@ -21,32 +25,44 @@ const dateTime = (x: unknown) => {
   return x;
 };
 const plain = (x: unknown) => {
-  check(typeof x === "string" && x.length <= 1200 && x.trim() === x &&
-    !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\ud800-\udfff]/u.test(x));
+  check(typeof x === "string" && x.length <= 1200 && x.trim() === x && safePlain(x));
   return x;
 };
 const source = (x: unknown) => {
   check(typeof x === "string" && x.length > 0 && x.length <= FILE_BYTES && !/[\ud800-\udfff]/u.test(x));
   return x;
 };
-const record = object({
-  step: number(1, MAX_LOG), previous: optional(hash), at: dateTime, study: hash,
-  actor: oneOf("investigator", "reviewer", "custodian"),
-  action: oneOf("original", "note", "passage", "reply", "correction", "transfer", "timestamp", "key", "reminder", "brief"),
+const role = oneOf("investigator", "reviewer", "custodian");
+const common = {
+  step: number(1, MAX_LOG), previous: optional(hash), at: dateTime, study: hash, actor: role
+};
+const annotation = object({
+  ...common, action: oneOf("original", "note", "passage", "reply", "correction", "transfer", "timestamp", "key", "reminder", "brief"),
   note: plain, reference: optional(hash), sha256: hash
 });
+const snapshot = object({
+  ...common, action: oneOf("snapshot"), document: number(1, 7), note: snapshotText, reference: hash, sha256: hash
+});
+const handover = object({
+  ...common, action: oneOf("handover"), from: role, note: plain, reference: hash, sha256: hash
+});
+function record(value: unknown) {
+  check(!!value && typeof value === "object" && Object.hasOwn(value, "action") && "action" in value);
+  if (value.action === "snapshot") return snapshot(value);
+  if (value.action === "handover") return handover(value);
+  return annotation(value);
+}
 type Entry = ReturnType<typeof record>;
 export type Actor = Entry["actor"];
-export type Activity = Exclude<Entry["action"], "original" | "brief">;
+export type Activity = Exclude<ReturnType<typeof annotation>["action"], "original" | "brief">;
 const fields = object({
-  schema: oneOf(CASE_FORMAT), interpretation: oneOf(INTERPRETATION),
+  schema: oneOf(CASE_FORMAT, PRESERVED_CASE), interpretation: oneOf(INTERPRETATION),
   originals: list(source, MAX_STUDIES, 1), log: list(record, MAX_LOG, 1), checkpoint: hash
 });
 type CaseFile = ReturnType<typeof fields>;
 export type Original = { raw: string; sha256: string; bundle: Bundle };
 export type Casebook = { studies: Original[]; log: Entry[]; checkpoint: string };
 const utf8 = new TextEncoder();
-export const bytesHash = (raw: string) => sha256BytesHex(utf8.encode(raw));
 
 export async function readPrivateFile(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal, maxBytes: number) {
   const data = await readClientFileArrayBuffer(file, { label: "Private evidence", maxBytes, signal });
@@ -55,14 +71,16 @@ export async function readPrivateFile(file: Pick<File, "size" | "arrayBuffer">, 
 }
 async function original(raw: string): Promise<Original> {
   source(raw);
-  check(utf8.encode(raw).length <= FILE_BYTES);
-  // Keep a leading BOM in the original and its byte digest, if present.
-  const bundle = await openDownload(raw.startsWith("\ufeff") ? raw.slice(1) : raw);
+  const bundle = await openDownload(raw);
   return { raw, sha256: bytesHash(raw), bundle };
 }
 
+// An existing chain upgrades only on the first new record type. A pin
+// held before that entry must still match the exact version 1 prefix.
+const edition = (log: Entry[], entries = log.length) =>
+  log.some((e, i) => i < entries && (e.action === "snapshot" || e.action === "handover")) ? PRESERVED_CASE : CASE_FORMAT;
 const checkpoint = (log: Entry[], entries = log.length) => digest({
-  schema: CASE_FORMAT, interpretation: INTERPRETATION, entries, latest: log[entries - 1].sha256
+  schema: edition(log, entries), interpretation: INTERPRETATION, entries, latest: log[entries - 1].sha256
 });
 
 // Only call on a successfully reopened or locally built log. Each entry
@@ -84,9 +102,16 @@ function related(studies: Original[], next: Original) {
   check(a.origin === b.origin && a.startedAt < b.startedAt);
   check(!studies.some(s => s.bundle.evidence.intent.requestId === b.intent.requestId || s.bundle.sha256 === next.bundle.sha256));
 }
-function validateEntry(e: Entry, study: Original, copies = new Map<string, string>()) {
+function validateEntry(e: Entry, study: Original, log: Entry[], copies = new Map<string, string>()) {
   check(e.study === study.sha256);
   switch (e.action) {
+    case "snapshot":
+      check(e.reference === bytesHash(e.note) && log.filter(row => row.action === "snapshot").length < SNAPSHOTS);
+      snapshotReview(study.bundle, e.document, e.note);
+      break;
+    case "handover":
+      check(e.from !== e.actor && e.note && e.reference === checkpoint(log));
+      break;
     case "original":
       check(!e.note && e.reference === study.bundle.sha256);
       break;
@@ -109,13 +134,13 @@ function validateEntry(e: Entry, study: Original, copies = new Map<string, strin
 }
 
 function append(studies: Original[], log: Entry[], study: Original, actor: Actor, action: Entry["action"],
-  note: string, reference: string | null): Casebook {
+  note: string, reference: string | null, extra?: { document: number } | { from: Actor }): Casebook {
   const item = {
     step: log.length + 1, previous: log.at(-1)?.sha256 ?? null, at: new Date().toISOString(),
-    study: study.sha256, actor, action, note, reference
+    study: study.sha256, actor, action, note, reference, ...extra
   };
   const entry = record({ ...item, sha256: digest(item) });
-  validateEntry(entry, study);
+  validateEntry(entry, study, log);
   const updated = [...log, entry];
   return { studies, log: updated, checkpoint: checkpoint(updated) };
 }
@@ -133,6 +158,14 @@ export function annotate(book: Casebook, index: number, actor: Actor, action: Ac
   return append(book.studies, book.log, study, actor, action, note.trim(), reference);
 }
 
+export function preserveNotice(book: Casebook, index: number, actor: Actor, document: number, raw: string) {
+  return append(book.studies, book.log, book.studies[index], actor, "snapshot", raw, bytesHash(snapshotText(raw)), { document });
+}
+
+export function acceptTransfer(book: Casebook, index: number, sender: Actor, recipient: Actor, pin: string, note: string) {
+  return append(book.studies, book.log, book.studies[index], recipient, "handover", note.trim(), pin, { from: sender });
+}
+
 // Only fixed labels and counts enter this derivative. Keep its binding
 // private so the exported brief contains no digest or original lookup ID.
 export function makeBrief(book: Casebook, index: number) {
@@ -143,7 +176,7 @@ export function makeBrief(book: Casebook, index: number) {
 }
 
 export function encodeCase(book: Casebook) {
-  const data: CaseFile = { schema: CASE_FORMAT, interpretation: INTERPRETATION,
+  const data: CaseFile = { schema: edition(book.log), interpretation: INTERPRETATION,
     originals: book.studies.map(s => s.raw), log: book.log, checkpoint: book.checkpoint };
   const raw = JSON.stringify(data);
   check(utf8.encode(raw).length <= CASE_LIMIT);
@@ -152,7 +185,8 @@ export function encodeCase(book: Casebook) {
 
 export async function openCase(raw: string, signal?: AbortSignal): Promise<Casebook> {
   signal?.throwIfAborted();
-  const file = fields(parseStrictJson(raw, CASE_LIMIT));
+  const file = fields(parseEvidenceFile(raw, CASE_LIMIT));
+  check(file.schema === edition(file.log) && (file.schema === PRESERVED_CASE || utf8.encode(raw).length <= ORIGINAL_LIMIT));
   const studies: Original[] = [];
   const log: Entry[] = [];
   const copies = new Map<string, string>();
@@ -169,7 +203,7 @@ export async function openCase(raw: string, signal?: AbortSignal): Promise<Caseb
     }
     const study = studies.find(s => s.sha256 === entry.study);
     check(study);
-    validateEntry(entry, study, copies);
+    validateEntry(entry, study, log, copies);
     log.push(entry);
   }
   check(studies.length === file.originals.length && checkpoint(log) === file.checkpoint);

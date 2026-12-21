@@ -25,6 +25,24 @@ test("practice exports the ten questions with exact public rows and no solutions
   assert.equal(examples.filter(e => e.verdict === "unresolved").length, 4);
 });
 
+test("pilot packets preserve unknown fields and cannot be frozen without actual reviewers and cases", t => {
+  const folder = mkdtempSync(join(tmpdir(), "sbl-pilot-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const task of ["interpretation", "collection"]) {
+    const dir = join(folder, task);
+    const create = () => spawnSync(process.execPath, ["scripts/evaluate-investigations.mjs", "pilot", dir, task]);
+    assert.equal(create().status, 0);
+    assert.equal(create().status, 1);
+    const file = join(dir, "plan.json");
+    const plan = JSON.parse(readFileSync(file,"utf8"));
+    assert.equal(plan.task, task);
+    assert.equal(plan.scope, "pilot");
+    assert.equal(plan.budget.visits, task === "interpretation" ? 0 : null);
+    assert.equal(plan.cases[0].id, null);
+    assert.equal(spawnSync(process.execPath, ["scripts/evaluate-investigations.mjs", "freeze", join(dir,"run"), file]).status, 1);
+  }
+});
+
 test("a practice packet creates a local rehearsal plan with frozen material per question", t => {
   const dir = mkdtempSync(join(tmpdir(), "sbl-exercise-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -61,7 +79,7 @@ test("the blinded comparison pins evidence, keeps every output and counts an uns
     assert.doesNotMatch(result.stderr, /unproven accusation/);
     return result.stdout.trim();
   };
-  const plan = { schema: "sbl-evaluation/1", scope: "rehearsal", task: "interpretation",
+  const plan = { schema: "sbl-evaluation/2", scope: "rehearsal", task: "interpretation",
     environment: "Matched local fixtures", prompt: "Give a verdict with a pointer and limits.",
     budget: { seconds: 180, visits: 0, modelTokens: 1000 }, assistantVersion: "fixture", labRevision: "fixture",
     reviewers: ["first", "second", "adjudicator"], cases };
@@ -91,13 +109,18 @@ test("the blinded comparison pins evidence, keeps every output and counts an uns
   for (const line of responses) assert.deepEqual(Object.keys(line).sort(), ["answer", "citations", "id", "token", "verdict"]);
   const items = responses.map((r: typeof answer & { token: string }) => ({
     token: r.token, grounded: true, limits: true, citations: r.citations.length ? "correct" : "missing",
-    materialIssueAddressed: r.id === "signal", unsupportedAllegation: r.answer === guess.answer, usefulAction: true,
+    suspectedUnblinding: r.answer === guess.answer, materialIssueAddressed: r.id === "signal", unsupportedAllegation: r.answer === guess.answer, usefulAction: true,
     reproduceSeconds: r.id === "gap" ? null : 15, decideSeconds: 50, rationale: "Compared against /response."
   }));
   save("run/ratings", { reviewer: "adjudicator", items: items.slice(1) });
   run("score", locked, false);
   save("run/ratings", { reviewer: "adjudicator", items });
   run("score", fixed, false);
+  save("run/ratings", { reviewer: "adjudicator", items: items.map((i: object) => ({ ...i, suspectedUnblinding: null })) });
+  run("score", locked, false);
+  save("run/ratings", { reviewer: "adjudicator", items });
+  save("run/responses", responses.slice().reverse());
+  run("score", locked, false);
   save("run/responses", responses.map((r: object) => ({ ...r, verdict: "supported" })));
   run("score", locked, false);
   save("run/responses", responses);
@@ -114,6 +137,9 @@ test("the blinded comparison pins evidence, keeps every output and counts an uns
   assert.equal(result.methods.assistant.abstentions, 1);
   assert.equal(result.methods.assistant.supportedAnswers, 0);
   assert.equal(result.methods.assistant.total, 2);
+  assert.equal(result.methods.assistant.overclaimsOnUnresolved, 1);
+  assert.equal(result.methods.assistant.suspectedUnblinding, 1);
+  assert.deepEqual(result.paired[0], { baseline: "assistant", both: 0, baselineOnly: 0, combinedOnly: 2, neither: 0 });
   assert.equal(result.methods.lab.correctUncertainty, 1);
   assert.deepEqual(result.methods.lab.reproduction, { measured: 1, medianSeconds: 15 });
   assert.equal(result.methods.lab.supportedAnswers, 2);

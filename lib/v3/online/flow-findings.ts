@@ -4,8 +4,12 @@ import { at, count, ratio, type Reference, type Sample } from "./observations";
 import type { Finding } from "./outcomes";
 import type { Case, Visit } from "./record";
 import type { Field, Flow, Route } from "./review";
+import { adEvent, measurement } from "./collection";
 
 export const ROUTE: Record<Route, string> = {
+  "matomo-record": "Matomo-compatible recording request",
+  "plausible-event": "Plausible-compatible event",
+  "umami-event": "Umami-compatible event",
   "google-tag": "Google tag",
   "google-ads-tag": "Google tag with an Ads ID",
   "google-analytics-tag": "Google tag with an Analytics ID",
@@ -21,7 +25,7 @@ export const ROUTE: Record<Route, string> = {
 const sensitive = new Set<Field>(["health", "financial", "benefits", "identity", "contact", "location"]);
 export const adScripts: Route[] = ["google-ads-tag", "bing-uet", "meta-pixel", "linkedin-insight"];
 export const analyticsScripts: Route[] = ["google-analytics-tag", "federal-analytics"];
-export const adEvent = (f: Flow) => f.route === "ads-conversion" || f.route === "ads-remarketing";
+export { adEvent };
 const risk = (f: Flow) => f.fields.some(k => sensitive.has(k));
 type Select = (f: Flow) => boolean;
 
@@ -55,7 +59,7 @@ export function describeFlow(sample: Sample, f: Flow) {
     after(o.choice) ? "choice in progress" : o.scroll === null && o.choice === null ? "during visit" : "initial load";
   const caller = v.detail!.initiators.find(i => i.request === f.position);
   const script = caller?.source && v.detail?.review?.flows.find(r => r.position === caller.source);
-  const from = caller ? "script " + caller.script + " at " + caller.site +
+  const from = f.via ? f.via.owner + (f.via.site ? " at " + f.via.site : " with unknown site") : caller ? "script " + caller.script + " at " + caller.site +
     (caller.source ? " (#" + caller.source + (script ? ", " + ROUTE[script.route] : "") + ")" : "") : "caller unknown";
   const tags = [
     ...(f.fields.length ? ["nonempty field classes · " + f.fields.join(", ")] : []),
@@ -112,6 +116,38 @@ export function flowFindings(file: Case, all: Sample[]): Finding[] {
         " default visits. Responding sites included " + [...sites].slice(0, 4).join(", ") + ".",
       limit: "A public page address can reveal a topic. Its presence cannot identify the visitor, prove the purpose or show what was stored. Only selected field names are checked.",
       refs: echo.refs
+    });
+  }
+  const recognized = experiments.flatMap(s => {
+    const flows = s.visit!.detail!.review!.flows.filter(measurement);
+    return flows.length ? [flowRef(s, flows)] : [];
+  });
+  if (recognized.length) {
+    const rows = recognized.flatMap(s => s.flows!);
+    const same = rows.filter(f => !other(f));
+    const formats = [...new Set(rows.map(f => ROUTE[f.route] + " at " + f.site))];
+    result.push({
+      key: "measurement-routes", question: "Were there other signs of analytics collection?",
+      summary: same.length ? "An analytics request pattern matched a same-site endpoint." : "Other analytics request patterns were observed.",
+      answer: "Across usable experimental visits, " + rows.length + " responses matched documented analytics formats, including " +
+        same.length + " from same-site destinations. Examples · " + formats.slice(0, 4).join(", ") + ".",
+      limit: "A proxy or another implementation can use that format. The operator, purpose, forwarding and retention are unknown. The visit comparison counts a visit once even when several requests match.",
+      refs: recognized
+    });
+  }
+  const backgrounds = experiments.flatMap(s => {
+    const rows = s.visit!.detail!.review!.flows.filter(f => !!f.via);
+    return rows.length ? [flowRef(s, rows)] : [];
+  });
+  if (backgrounds.length) {
+    const rows = backgrounds.flatMap(s => s.flows!);
+    result.push({
+      key: "background", question: "Which selected requests came from outside the main page?",
+      answer: "Recorded 2xx responses on usable experimental visits · " + rows.filter(f => f.via!.owner === "frame").length +
+        " from frame requests and " + rows.filter(f => f.via!.owner === "service-worker").length +
+        " from service worker requests. Destinations included " + [...new Set(rows.map(f => f.site))].slice(0, 4).join(", ") + ".",
+      limit: "Only selected fields and route patterns. Worker activity can outlive a page. A frame label does not identify a particular script or organization.",
+      refs: backgrounds
     });
   }
   const entry = at(all, "default", "entry");

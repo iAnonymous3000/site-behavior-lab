@@ -10,9 +10,9 @@ export function supportingTitle(role: Purpose, title: string, headings: string[]
   const labels = [title, ...headings].map(label => label.trim().replace(/[-\s]+/g, " "));
   if (labels.some(s => /\b(?:404|not found|error|unavailable|access denied)\b/i.test(s))) return false;
   if (role === "vendors") return labels.some(label =>
-    /\b(?:vendors?|third party (?:tools|sites|vendors|pages|services|providers)|service providers|sub ?processors|advertising partners|partner list)\b/i.test(label));
+    /\b(?:vendors?|third party (?:tools|sites|vendors|pages|services|providers)|service providers|sub ?processors|advertising partners|third party websites|partner list)\b/i.test(label));
   if (role === "cookie-notice" || role === "settings") return labels.some(label =>
-    /\b(?:cookies? (?:statement|notice|policy)|(?:use of|about) cookies|cookies (?:on|and tracking))\b/i.test(label));
+    /\b(?:cookies? (?:statement|notice|policy)|(?:use of|about) cookies|cookie details|cookies (?:we use|on|and tracking|and similar))\b/i.test(label));
   return false;
 }
 export type Purpose = typeof PURPOSES[number];
@@ -66,9 +66,13 @@ function rank(path: string, label: string, role: Purpose) {
   const manage = /\b(?:manage (?:my )?cookies|cookie settings|cookie preferences|your privacy choices|paramètres des cookies|configuración de cookies|cookie einstellungen|gerenciar cookies|impostazioni cookie)\b/.test(l);
   const optOut = /\b(?:data preferences|analytics opt ?out|telemetry opt ?out|data choices|opt ?out of (?:telemetry|analytics))\b/.test(slug + " " + l);
   if (role === "vendors") {
+    if (/\b(?:third party websites|third party websites and applications|list of (?:vendors|partners|service providers|sub ?processors)|our (?:partners|providers)|advertising partners)$/.test(slug) ||
+      /^(?:list of (?:our )?(?:vendors|partners|sub[ -]?processors|service providers)|third[ -]party websites(?: and applications)?|our advertising partners)$/.test(l)) return 6;
     if (/\b(?:vendor|partner|processor|subprocessor|service provider) (?:list|directory|disclosures?)$|\b(?:subprocessors|vendors|third party (?:tools|pages|providers|services|sites))$/.test(slug)) return 7;
     return /^(?:(?:our|current) )?(?:(?:third[ -]party|outside) (?:tools|sites|providers|services)(?: (?:and|&) sites)?|vendors?|sub[ -]?processors?|service providers?)(?: list)?$/.test(l) ? 5 : 0;
   }
+  if (role === "cookie-notice" && (/\b(?:cookie details|cookies and similar technologies|cookies we use|use of cookies)$/.test(slug) ||
+    /^(?:about our cookies|cookie details|how we use cookies|cookies? (?:and|&) (?:similar|other) technologies)$/.test(l))) return 6;
   if (role === "cookie-notice") return /\bcookies? (?:notice|policy|statement)$/.test(slug) ||
     /^(?:our )?cookies? (?:notice|policy|statement)$/.test(l) ? 6 : /\bcookies?$/.test(slug) ? 4 : 0;
   if (optOut) return role === "opt-out" ? 6 : 0;
@@ -81,12 +85,15 @@ function rank(path: string, label: string, role: Purpose) {
     if (/^(?:(?:our|[a-z]{2,18}) )?(?:websites?|website privacy (?:policy|notice))$/.test(l)) return 3;
   }
   if (role === "notice") {
+    if (/\b(?:privacy and security|privacy security|privacy practices|privacy policies|privacy act statement|privacy and policies)$/.test(slug)) return 5;
+    if (/^(?:policies and notices|privacy (?:&|and) security|notice of privacy practices|privacy rights and policies)$/.test(l)) return 4;
     if (/\b(?:privacy(?: notice| policy| statement)?|datenschutz|confidentialité|privacidad|privacidade|informativa sulla privacy)$/.test(slug)) return 5;
     if (/\b(?:privacy|datenschutz|politique de confidentialité|privacidad|privacidade|informativa sulla privacy|polityka prywatności)\b/.test(l) ||
       /プライバシー|隐私|私隱|개인정보/.test(l)) return 4;
     if (/\bprivacy (?:websites?|sites?)$/.test(slug)) return 4;
   }
   if (role === "related") {
+    if (/\b(?:benefits|benefits overview|eligibility|programs|find services|public services|health topics|forms and publications)$/.test(slug)) return 5;
     if (/\b(?:pricing|plans|prices|subscriptions?|premium)$/.test(slug)) return 6;
     if (/\b(?:products?|services?) [a-z]{2,20}$/.test(slug)) return 5;
     if (/\b(?:features|products?|services?|news|blog|articles|shop|store|solutions|angebot|produkte|tarifs|produits|precios|productos)$/.test(slug)) return 4;

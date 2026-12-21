@@ -2,6 +2,7 @@
 // All DNS and TLS dials terminate at this process's loopback fixture. This
 // harness cannot be reached by a site, intent, imported file or HTTP handler.
 import { strict as assert } from "node:assert";
+import { createHash, X509Certificate } from "node:crypto";
 import { createRequire } from "node:module";
 import { createServer } from "node:https";
 import { connect } from "node:net";
@@ -25,22 +26,54 @@ const { buildArmContextOptionsV3 } = load("v3/scanner/run-arm");
 const { sendsDnt, sendsGpc } = load("v3/journey/plan");
 const { browserProcessEnvironment } = load("browser-process-env");
 const directory = await mkdtemp(join(tmpdir(), "sbl-investigation-"));
-const banner = process.argv[3] === "--banner";
+const denied = process.argv[3] === "--denied";
+const quiet = process.argv[3] === "--quiet";
+const unconfirmed = process.argv[3] === "--unconfirmed";
+const variable = process.argv[3] === "--variable";
+const contexts = process.argv[3] === "--contexts";
+const bannerSource = process.argv[3] === "--cookieyes" ? "cookieyes" :
+  process.argv[3] === "--complianz" ? "complianz" : "explicit";
+const banner = unconfirmed || process.argv[3] === "--banner" || bannerSource !== "explicit";
+const savedChoice = bannerSource === "cookieyes" ? "cookieyes-consent=consentid:fixture-secret,consent:no,action:yes,necessary:yes,analytics:no,performance:no,advertisement:no" :
+  bannerSource === "complianz" ? "cmplz_statistics=deny" : "analytics_consent=denied";
 const continued = process.argv[3] === "--continued";
 const eventsOnly = process.argv[3] === "--events-only";
 const notice = process.argv[3] === "--notice" || continued || eventsOnly;
-assert.ok(!process.argv[3] || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
+assert.ok(!process.argv[3] || quiet || denied || variable || contexts || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
 const repeat = process.argv[3] === "--repeat";
 const paths = ["/", "/legal/privacy-policy", "/legal/cookie-settings", "/pricing", "/privacy/websites", "/privacy/data-preferences"];
 const log = [];
 let phase;
+const observe = notice || contexts || variable || denied || quiet;
 const intent = {
   origin: "https://example.org", version: ONLINE_VERSION, requestId: "1".repeat(32),
-  authorized: true, choices: !notice, markers: !notice, repeat
+  authorized: true, choices: !observe, markers: !observe, repeat
 };
 const before = "238572.1436613790", after = "124163.1197218190";
 
 function html(path) {
+  if (quiet) return `<!doctype html><title>Public information</title><body style="height:2500px">
+    <h1>Public information</h1><p>Test an empty measurement inventory with a qualified statement.</p>
+    ${path === "/" ? '<a href="/legal/privacy-policy">Privacy policy</a>' :
+      '<h2>Website privacy policy</h2><p>For registered users only, we do not use Google Analytics.</p><p>Our services may track some pages.</p>'}
+    </body>`;
+  if (variable) {
+    const active = phase.variant === "gpc" && phase.round === 1;
+    const page = path === "/" ? `<h1>Exercise site</h1>
+      <p>A public page with many navigation links and a privacy statement in the footer.</p>
+      ${'<a href="/directory">Information</a>'.repeat(1200)}
+      <footer><a href="/privacy-and-security">Policies and notices</a></footer>
+      ${active ? '<img src="https://www.facebook.com/tr/?id=321&ev=PageView">' : ""}` :
+      '<h1>Website privacy policy</h1><p>We do not use Google Analytics.</p><p>Further information about how our public website measures visits and uses cookies is available in this privacy policy.</p>';
+    return `<!doctype html><title>Public information</title><body style="min-height:2300px">${page}</body>`;
+  }
+  if (contexts) return `<!doctype html><html lang="en"><title>Public information</title>
+    <body style="height:2500px"><h1>Requests from different contexts</h1>
+    <p>Controlled fixture for requests from a top-level page, cross-site frame and service worker.</p>
+    <iframe title="Context fixture" src="https://example.net/child"></iframe>
+    <script src="/measurement.js"></script>
+    <script>navigator.serviceWorker.register("/sw.js"); window.helper=new Worker("/worker.js")</script>
+    </body></html>`;
   if (notice) {
     const content = path === paths[1] ? `<h1>Privacy policy</h1>
       <p>Last updated December 19, 2026</p>
@@ -68,15 +101,16 @@ function html(path) {
   }
   if (banner) return `<!doctype html><html lang="fr"><title>Portail</title>
     <body style="min-height:2500px"><h1>Portail de démonstration</h1>
-    <section role="dialog"><p>Cookies facultatifs</p><button id="decline">Tout refuser</button>
+    <section role="dialog"><p>Cookies facultatifs</p><button id="decline">${bannerSource === "explicit" ? "Tout refuser" : "Reject all optional cookies"}</button>
     <button id="accept">Tout accepter</button></section><script>
     const hide=()=>document.querySelector("section").remove();
     document.querySelector("#accept").onclick=()=>fetch("/forbidden");
     document.querySelector("#decline").onclick=()=>{
-      document.cookie="analytics_consent=denied; Secure; path=/";
+      ${unconfirmed ? "" : 'document.cookie="' + savedChoice + '; Secure; path=/";'}
+      ${bannerSource === "complianz" ? 'document.cookie="cmplz_banner-status=dismissed; Secure; path=/";' : ""}
       hide();
     };
-    if(document.cookie.includes("analytics_consent=denied"))hide();
+    if(document.cookie.includes("${savedChoice}"))hide();
     else if(!navigator.globalPrivacyControl){
       const pixel=document.createElement("img");
       pixel.src="https://www.facebook.com/tr/?id=123&ev=PageView&ud[em]=fixture-secret&location="+encodeURIComponent(location.href);
@@ -159,6 +193,20 @@ try {
         phase, host: url.hostname, path: url.pathname, at: performance.now(), cookie: req.headers.cookie ?? "",
         event: url.searchParams.get("en"), gpc: req.headers["sec-gpc"], dnt: req.headers.dnt
       });
+      if (denied) return res.writeHead(429, { "content-type": "text/html" }).end("<title>Too many requests</title>");
+      if (contexts && url.pathname !== "/") {
+        const code = source => res.writeHead(200, { "content-type": "text/javascript" }).end(source);
+        if (url.pathname === "/measurement.js") return code(`fetch("/api/event", {method:"POST",
+          body:JSON.stringify({name:"pageview",domain:"example.org",url:location.href})})`);
+        if (url.pathname === "/worker.js") return code("self.onmessage = () => {}");
+        if (url.pathname === "/sw.js") return code(`self.addEventListener("activate",ev=>ev.waitUntil(
+          fetch("/api/send",{method:"POST",body:JSON.stringify({type:"event",
+            payload:{hostname:"example.org",website:"fixture-secret",url:"/",name:"fixture-secret"}})})))`);
+        if (url.pathname === "/child") return res.writeHead(200, { "content-type": "text/html" }).end(
+          '<!doctype html><p>Frame</p><script>fetch("/matomo.php?idsite=25&rec=1&url=fixture-secret")</script>');
+        if (["/api/send", "/api/event", "/matomo.php", "/favicon.ico"].includes(url.pathname)) return res.writeHead(204).end();
+        return res.writeHead(404).end();
+      }
       if (eventsOnly && url.pathname === "/pagead/viewthroughconversion/555444333/") {
         res.writeHead(204).end();
         return;
@@ -176,7 +224,7 @@ try {
       }
       if (url.pathname === paths[5]) { res.writeHead(302, { location: "/en-US" + paths[5] }).end(); return; }
       if (url.pathname === "/en-US" + paths[5]) url.pathname = paths[5];
-      if (!paths.includes(url.pathname) && !(notice && ["/vendors", "/cookies"].includes(url.pathname))) { res.writeHead(404).end(); return; }
+      if (!paths.includes(url.pathname) && !(variable && url.pathname === "/privacy-and-security") && !(notice && ["/vendors", "/cookies"].includes(url.pathname))) { res.writeHead(404).end(); return; }
       res.writeHead(200, { "Content-Type": "text/html;charset=UTF-8", "Cache-Control": "no-store" }).end(html(url.pathname));
     });
   server.listen(0, "127.0.0.1");
@@ -187,12 +235,19 @@ try {
     resolveHost: async hostname => ["example.org", "example.net", "www.facebook.com", "www.googletagmanager.com", "googleads.g.doubleclick.net"].includes(hostname) ? [{ address: "93.184.216.34", family: 4 }] : [],
     connectUpstreamForTests: () => connect(server.address().port, "127.0.0.1")
   });
-  browser = await chromium.launch({ headless: true, env: browserProcessEnvironment() });
+  // Chromium checks the worker script outside Playwright's per-context
+  // certificate handling. Trust just this throwaway loopback fixture key
+  // in the test process. Never install it in an OS or browser trust store.
+  const cert = new X509Certificate(await readFile(join(directory, "cert.pem")));
+  const spki = cert.publicKey.export({ type: "spki", format: "der" });
+  const pin = createHash("sha256").update(spki).digest("base64");
+  browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(),
+    args: ["--ignore-certificate-errors-spki-list=" + pin] });
   const driver = {
     chromium: browser.version(), limits: () => null,
     fresh: mode => browser.newContext({
       ...buildArmContextOptionsV3({ device: "desktop", gpcEnabled: sendsGpc(mode), proxyServer: proxy.server }),
-      ...(sendsDnt(mode) ? { extraHTTPHeaders: { DNT: "1" } } : {}), ignoreHTTPSErrors: true, acceptDownloads: false
+      ...(sendsDnt(mode) ? { extraHTTPHeaders: { DNT: "1" } } : {}), acceptDownloads: false
     })
   };
   let released = false;
@@ -212,9 +267,66 @@ try {
   const raw = JSON.stringify(result);
   if (process.argv[2]) await writeFile(process.argv[2], raw, { mode: 0o600, flag: "wx" });
   const { evidence } = openBundle(raw, intent);
-  assert.equal(evidence.stop, "complete");
+  assert.equal(evidence.stop, denied ? "challenge" : "complete");
   assert.ok(!raw.includes("fixture-secret") && !raw.includes(before) && !raw.includes(after) && !raw.includes("sblq"));
-  if (notice) {
+  if (denied) {
+    assert.equal(evidence.profiles.length, 0);
+    assert.equal(log.filter(e => e.path === "/").length, 1);
+    assert.equal(evidence.discovery[0].visit.observed.status, 429);
+    assert.equal(analyze(result).observed, 1);
+  } else if (quiet) {
+    const report = analyze(result);
+    assert.ok(report.source.noticeFound);
+    assert.equal(report.source.statements.length, 0);
+    assert.ok(report.all.every(s => s.usable && !s.visit.recipients.some(r => r.site !== "example.org")));
+    assert.ok(report.matrix.find(m => m.mode === "default").metrics.collection.tested === 2);
+    assert.equal(report.matrix.find(m => m.mode === "default").metrics.collection.yes, 0);
+    assert.ok(log.every(e => ["/", "/favicon.ico", paths[1]].includes(e.path)));
+  } else if (unconfirmed) {
+    const report = analyze(result);
+    const choices = report.all.filter(s => s.mode === "analytics-off" && s.step.role === "settings");
+    assert.equal(choices.length, 2);
+    assert.ok(choices.every(s => s.visit.observed.choice !== null && s.visit.observed.confirmed === null && !s.usable));
+    assert.equal(report.matrix.find(m => m.mode === "analytics-off").metrics.collection.tested, 0);
+    assert.ok(log.every(e => !e.cookie && e.path !== "/forbidden"));
+  } else if (variable) {
+    const report = analyze(result);
+    const homes = log.filter(e => e.path === "/" && e.phase.variant === "gpc");
+    assert.equal(homes.length, 3);
+    assert.ok(homes.every(e => e.gpc === "1"));
+    assert.equal(log.filter(e => e.path === "/tr/").length, 1);
+    assert.equal(log.filter(e => e.path === "/directory").length, 0);
+    assert.equal(report.study.truncated, true);
+    assert.equal(report.source.statements[0].kind, "no-google-analytics");
+    assert.equal(report.source.statements[0].identified, true);
+    const gpc = report.matrix.find(m => m.mode === "gpc").metrics.collection;
+    assert.equal(gpc.yes, 1);
+    assert.equal(gpc.tested, 2);
+    assert.ok(report.notes.find(n => n.key === "diagnostic")?.answer.includes("inconsistent"));
+    assert.equal(report.all.filter(s => s.diagnostic && s.usable).length, 2);
+  } else if (contexts) {
+    const report = analyze(result);
+    assert.ok(!raw.includes("measurement.js") && !raw.includes("idsite="));
+    for (const [i, sample] of report.all.entries()) {
+      const rows = log.filter(r => r.phase.number === i + 1);
+      assert.ok(sample.usable, sample.id + " " + sample.reasons.join(","));
+      const review = sample.visit.detail.review;
+      for (const [path, route, owner] of [["/api/event", "plausible-event", "page"], ["/matomo.php", "matomo-record", "frame"],
+        ["/api/send", "umami-event", "service-worker"]]) {
+        const hits = rows.filter(r => r.path === path);
+        assert.equal(hits.length, 1, path);
+        const match = review.flows.filter(f => f.route === route && (f.via?.owner ?? "page") === owner);
+        assert.equal(match.length, 1, sample.id + " " + route + " " + owner);
+        assert.equal(match[0].site, hits[0].host);
+        assert.equal(match[0].status, 204);
+        assert.equal(match[0].method, path === "/matomo.php" ? "GET" : "POST");
+        if (path === "/api/event") assert.equal(hits[0].gpc === "1", sendsGpc(sample.mode));
+      }
+      assert.deepEqual(review.contexts.rows.map(r => r.kind).sort(), ["dedicated-worker", "frame", "service-worker"]);
+      assert.equal(review.contexts.rows.find(r => r.kind === "frame").gpc, sample.mode === "gpc" ? "on" : "unset");
+    }
+    console.log("Matched three distinct request owners per visit.", report.all.length * 3, "observations.");
+  } else if (notice) {
     const report = analyze(result);
     assert.deepEqual(evidence.discovery.map(d => d.visit.document), ["entry", "notice", "vendors", "cookie-notice"]);
     assert.equal(report.observed, 14);
@@ -279,7 +391,10 @@ try {
     }
     const reopens = log.filter(e => e.phase.variant === "analytics-off" && e.phase.role === "reopened" && e.path === "/");
     assert.equal(reopens.length, 2);
-    assert.ok(reopens.every(e => e.cookie.includes("analytics_consent=denied")));
+    assert.ok(reopens.every(e => e.cookie.includes(savedChoice)));
+    const saved = report.all.filter(s => s.mode === "analytics-off" && s.step.role === "reopened");
+    assert.equal(saved.length, 2);
+    assert.ok(saved.every(s => s.visit.readback === bannerSource && s.usable));
     assert.equal(log.filter(e => e.phase.role === "reopened" && e.path === "/tr/").length, 0);
     assert.equal(log.filter(e => e.phase.variant === "default" && e.phase.phase === "experiment" && e.path === "/tr/").length, 2);
   } else {
@@ -349,6 +464,27 @@ try {
     }
     assert.ok(trials("markers")[0].visits.every(v => v.observed.requests.some(r => r.queryMarker && r.fragmentMarker)));
     assert.ok(trials("preference-off")[0].visits[0].observed.requests.some(r => r.firstField === "preference-no"));
+  }
+  // Publish only fixed counters from the independent receiving socket. The
+  // visit ordinal comes from the test driver. No request data leaves it.
+  if (process.argv[2] && process.env.SBL_RECEIVER_COUNTS === "1") {
+    const rows = Array.from({ length: phase.number }, (_, index) => {
+      const requests = log.filter(e => e.phase.number === index + 1);
+      const count = path => requests.filter(e => e.path === path).length;
+      return {
+        visit: index + 1, home: count("/"),
+        gpc: requests.filter(e => e.path === "/" && e.gpc === "1").length,
+        dnt: requests.filter(e => e.path === "/" && e.dnt === "1").length,
+        refused: requests.filter(e => e.path === "/" && e.cookie.includes(savedChoice)).length,
+        pageViews: requests.filter(e => e.event === "page_view").length,
+        scrolls: requests.filter(e => e.event === "scroll").length,
+        tag: count("/gtag/js"), conversion: count("/pagead/viewthroughconversion/555444333/"), pixel: count("/tr/"),
+        page: count("/api/event"), frame: count("/matomo.php"), worker: count("/api/send"), forbidden: count("/forbidden")
+      };
+    });
+    assert.ok(rows.every(r => r.forbidden === 0));
+    const counts = { schema: "sbl-loopback-counts/1", studySha256: createHash("sha256").update(raw).digest("hex"), rows };
+    await writeFile(process.argv[2] + ".receiver.json", JSON.stringify(counts, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   }
   console.log("Independent HTTPS receiver and offline recomputation passed.", phase.number, "visits.");
 } finally {

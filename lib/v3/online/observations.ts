@@ -1,7 +1,9 @@
 /** Every comparison is rebuilt from expected trial positions. An interrupted
  * profile leaves unknown cells, even when the only successful row looks clean. */
 import { isThirdParty } from "../../domain-utils";
-import { PAUSE_MS, type JourneyRequest as Row } from "../journey/evidence";
+import type { JourneyRequest as Row } from "../journey/evidence";
+import { beacon, collectionEvidence, inScroll, type CollectionWindow } from "./collection";
+export { beacon };
 import { CONDITION, response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Purpose } from "./discovery";
@@ -30,10 +32,10 @@ export function condition(file: Case, mode: Variant) {
 }
 
 export type Sample = {
-  id: string; path: string; profile: number; firstInProfile: boolean; mode: Variant; round: number; step: VisitStep;
+  id: string; path: string; profile: number; diagnostic?: string; firstInProfile: boolean; mode: Variant; round: number; step: VisitStep;
   visit: Visit | null; usable: boolean; reasons: string[]
 };
-export type Reference = { sample: Sample; matches: Row[]; initiators?: Initiator[]; flows?: import("./review").Flow[] };
+export type Reference = { sample: Sample; contexts?: boolean; matches: Row[]; initiators?: Initiator[]; flows?: import("./review").Flow[] };
 export type Metric = { yes: number; tested: number; planned: number; refs: Reference[] };
 
 export function samples(file: Case) {
@@ -54,7 +56,7 @@ export function samples(file: Case) {
       if (reasons.length) previousGap = true;
       found.push({
         id: "P" + (i + 1) + "." + (j + 1), path: "/evidence/profiles/" + i + "/visits/" + j, profile: i, firstInProfile: j === 0,
-        mode: trial.variant, round: trial.round, step, visit, usable: !reasons.length, reasons
+        mode: trial.variant, round: trial.round, diagnostic: trial.diagnostic, step, visit, usable: !reasons.length, reasons
       });
     }
   }
@@ -72,7 +74,6 @@ export function count(rows: Sample[], evaluate: (v: Visit, s: Sample) => boolean
   });
   return { yes, tested, planned: rows.length, refs };
 }
-export const beacon = (r: Row) => r.kind === "ga4" || r.kind === "other-beacon";
 export const viewed = (r: Row) => r.kind === "ga4" && r.events.includes("page_view");
 export const field = (v: Visit, r: Row) => {
   const o = v.observed;
@@ -80,9 +81,7 @@ export const field = (v: Visit, r: Row) => {
     r.responded < (o.save ?? o.scroll ?? 0);
 };
 export function afterScroll(v: Visit, r: Row) {
-  const o = v.observed;
-  return o.confirmed !== null && o.scroll !== null && r.started - o.confirmed >= PAUSE_MS &&
-    r.started >= o.scroll && beacon(r);
+  return beacon(r) && inScroll(v, r.started);
 }
 export function oldIdentifier(v: Visit) {
   const o = v.observed;
@@ -108,6 +107,15 @@ export function qualifying(rows: Sample[], test: (v: Visit, r: Row) => boolean) 
   }, select);
 }
 
+export function collection(rows: Sample[], window: CollectionWindow = "all", externalTo?: string): Metric {
+  const data = new Map(rows.map(s => [s, s.visit ? collectionEvidence(s.visit, window, externalTo) : null]));
+  const metric = count(rows, (_, s) => data.get(s)?.result ?? null);
+  return { ...metric, refs: rows.map(sample => {
+    const info = data.get(sample);
+    return { sample, matches: info?.matches ?? [], flows: info?.flows };
+  }) };
+}
+
 export function ratio(c: Metric) {
   if (!c.planned) return "Not scheduled";
   const unknown = c.planned - c.tested;
@@ -130,7 +138,7 @@ export function comparison(file: Case, all: Sample[]) {
   return [...groups.values()].map(group => {
     const first = group[0];
     const metrics = {
-      collection: qualifying(group, (_, r) => beacon(r)),
+      collection: collection(group),
       pageView: qualifying(group, (_, r) => viewed(r)),
       cookies: count(group, v => v.after ? v.after.persistent > 0 : null),
       outsiders: count(group, v => v.recipients.some(r => r.responses > 0 && isThirdParty(site, r.site)) ||

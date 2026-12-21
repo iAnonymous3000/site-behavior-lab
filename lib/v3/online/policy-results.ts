@@ -1,50 +1,54 @@
 import { isThirdParty } from "../../domain-utils";
 import { adEvent, adScripts, analyticsScripts, flowMetric, flowRef, ROUTE } from "./flow-findings";
 import type { Notice } from "./notice";
-import { at, beacon, count, every, qualifying, ratio, repeated, viewed, type Metric, type Reference, type Sample } from "./observations";
-import { references } from "./outcomes";
+import { measurement } from "./collection";
+import { at, collection, count, every, qualifying, ratio, repeated, viewed, type Metric, type Reference, type Sample } from "./observations";
 import type { Flow } from "./review";
 import { usable } from "./schedule";
 
 type Statement = Notice["statements"][number];
+type Tests = [label: string, metric: Metric][];
 type Answer = {
+  tests: Tests;
   task: "Check the documents" | "Compare visits" | "Request records";
   signalLead?: { answer: string; refs: Reference[] };
   answer: string; observations: Reference[]; review: boolean; limit: string; next: string;
 };
-const compare = (answer: string, observations: Reference[], limit: string, next: string, review = false): Answer =>
-  ({ task: "Compare visits", answer, observations, review, limit, next });
-const records = (answer: string, limit: string, next: string, observations: Reference[] = []): Answer =>
-  ({ task: "Request records", answer, observations, review: false, limit, next });
+const evidence = (tests: Tests) => ({ tests, observations: tests.flatMap(([, m]) => m.refs) });
+const compare = (answer: string, tests: Tests, limit: string, next: string, review = false): Answer =>
+  ({ task: "Compare visits", answer, ...evidence(tests), review, limit, next });
+const records = (answer: string, limit: string, next: string, tests: Tests = []): Answer =>
+  ({ task: "Request records", answer, ...evidence(tests), review: false, limit, next });
 
 // Match the same candidate, page and order across BOTH directions.
 // Keep request endpoints and attempted scripts out of the load metric.
 // Even a 2xx for a known script cannot establish execution or purpose.
-function dntTest(rows: Sample[], host: string): Answer {
-  const scripts = (f: Flow) => isThirdParty(host, f.site) && adScripts.includes(f.route);
-  const observations: Reference[] = [];
+function adSignalTest(rows: Sample[], host: string, mode: "gpc" | "dnt"): Answer {
+  const name = mode === "gpc" ? "Global Privacy Control" : "Do Not Track";
+  const scripts = (f: Flow) => !f.via && isThirdParty(host, f.site) && adScripts.includes(f.route);
+  const tests: Tests = [];
   const answers: string[] = [];
   let signalLead: Answer["signalLead"];
   for (const doc of ["entry", "related"] as const) {
-    const dnt = at(rows, "dnt", doc);
-    if (!dnt.length) continue;
-    const regular = at(rows, "default", doc).filter(s => dnt.some(d => d.round === s.round && d.firstInProfile === s.firstInProfile));
+    const signaled = at(rows, mode, doc);
+    if (!signaled.length) continue;
+    const regular = at(rows, "default", doc).filter(s => signaled.some(d => d.round === s.round && d.firstInProfile === s.firstInProfile));
     const baseline = flowMetric(regular, scripts);
-    const signal = flowMetric(dnt, scripts);
-    const events = flowMetric(dnt, f => isThirdParty(host, f.site) && adEvent(f));
+    const signal = flowMetric(signaled, scripts);
+    const events = flowMetric(signaled, f => !f.via && isThirdParty(host, f.site) && adEvent(f));
     const same = (a: Flow, b: Flow) => a.route === b.route && a.site === b.site;
     const allHave = (f: Flow, metric: Metric) => every(metric) && metric.refs.every(r => r.flows!.some(row => same(f, row)));
     const controls = (baseline.refs[0]?.flows ?? []).filter(f => allHave(f, baseline));
     const stable = controls.find(f => allHave(f, signal));
-    const clean = [...dnt, ...regular].every(s => s.usable && !s.visit!.incompleteNetwork && !s.visit!.detail!.review!.limited);
-    const complete = clean && repeated(signal) && repeated(baseline) && regular.length === dnt.length &&
-      dnt.some(s => s.round === 1) && dnt.some(s => s.round === 2);
+    const clean = [...signaled, ...regular].every(s => s.usable && !s.visit!.incompleteNetwork && !s.visit!.detail!.review!.limited);
+    const complete = clean && repeated(signal) && repeated(baseline) && regular.length === signaled.length &&
+      signaled.some(s => s.round === 1) && signaled.some(s => s.round === 2);
     const matched = complete && stable;
     if (matched && !signalLead) {
       const target = doc === "entry" ? "the homepage" : "the second page";
       signalLead = {
         answer: "On " + target + ", the browser received a script response matching “" + ROUTE[matched.route] +
-          "” on " + ratio(baseline) + " default visits and " + ratio(signal) + " visits with Do Not Track.",
+          "” on " + ratio(baseline) + " default visits and " + ratio(signal) + " visits with " + name + ".",
         refs: [...baseline.refs, ...signal.refs].map(r => flowRef(r.sample, r.flows!.filter(row => same(matched, row))))
       };
     }
@@ -54,13 +58,14 @@ function dntTest(rows: Sample[], host: string): Answer {
       controls.length && !signal.yes ? "The observed pattern is consistent with suppression in these visits." :
       "Variation across visits leaves the comparison open.";
     answers.push((doc === "entry" ? "Homepage" : "Second page") + " · Third-party ad tool script responses by default " + ratio(baseline) +
-      ", with Do Not Track " + ratio(signal) + ". Separate conversion or remarketing request paths with Do Not Track " +
+      ", with " + name + " " + ratio(signal) + ". Separate conversion or remarketing request paths with " + name + " " +
       ratio(events) + ". " + outcome);
-    observations.push(...baseline.refs, ...signal.refs, ...events.refs);
+    tests.push(["Third-party ad script · default · " + doc, baseline], ["Third-party ad script · " + name + " · " + doc, signal],
+      ["Ad event path · " + name + " · " + doc, events]);
   }
-  return { ...compare(answers.join(" ") || "The Do Not Track comparison was not reached.", observations,
+  return { ...compare(answers.join(" ") || "The " + name + " comparison was not reached.", tests,
     "These are 2xx responses to selected main-frame script requests. The same pattern can serve different accounts or purposes. Neither an event request nor a script response proves execution.",
-    "Verify the tools covered by this clause and their configuration. Repeat with Do Not Track set before navigation, checking both the first request and browser signal.", !!signalLead), signalLead };
+    "Verify the tools covered by this clause and their configuration. Repeat with " + name + " set before navigation, checking both the first request and browser signal.", !!signalLead), signalLead };
 }
 
 function compareStatement({ kind, quote }: Statement, rows: Sample[], host: string): Answer {
@@ -68,13 +73,45 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
   const fresh = entry.filter(s => s.firstInProfile);
   const gpc = at(rows, "gpc", "entry");
   const dnt = at(rows, "dnt", "entry");
-  const analytics = (f: Flow) => analyticsScripts.includes(f.route);
-  const ads = (f: Flow) => adScripts.includes(f.route);
-  const cookie = (m: Metric, label: string) => compare(label + " · " + ratio(m) + ".", m.refs,
+  const analytics = (f: Flow) => !f.via && analyticsScripts.includes(f.route);
+  const ads = (f: Flow) => !f.via && adScripts.includes(f.route);
+  const cookie = (m: Metric, label: string) => compare(label + " · " + ratio(m) + ".", [[label, m]],
     "This checks the opening browser snapshot in fresh profiles. A stored cookie can have a different purpose. A request alone cannot prove a cookie was written.",
     "Check the cookie inventory, exemptions and first write in a clean profile before interacting.", !!m.yes);
   switch (kind) {
-    case "dnt-ads": return dntTest(rows, host);
+    case "dnt-ads": return adSignalTest(rows, host, "dnt");
+    case "gpc-ads": return adSignalTest(rows, host, "gpc");
+    case "no-google-analytics": {
+      const ga = qualifying(entry, (_, r) => r.kind === "ga4");
+      const tags = flowMetric(entry, f => !f.via && f.route === "google-analytics-tag");
+      return compare("Default homepage visits with a GA4 response · " + ratio(ga) +
+        ". Google tag responses with an Analytics ID · " + ratio(tags) + ".", [["GA4 responses", ga], ["Analytics tag responses", tags]],
+        "The service can be proxied. A tag response does not demonstrate use of the service. Tag Manager alone is not an Analytics match.",
+        "Check the request destination, whether events reach a live Analytics property and which site the statement covers.",
+        repeated(ga) && every(ga));
+    }
+    case "no-ad-tools": {
+      const scripts = flowMetric(entry, f => isThirdParty(host, f.site) && ads(f));
+      const events = flowMetric(entry, f => !f.via && isThirdParty(host, f.site) && adEvent(f));
+      return compare("On default homepage visits, third-party ad script responses · " + ratio(scripts) +
+        ". Separate ad event paths · " + ratio(events) + ".", [["Third-party ad scripts", scripts], ["Third-party ad event paths", events]],
+        "A script can serve multiple purposes. A response cannot establish that an ad appeared or that the site used information for targeting.",
+        "Check the configuration and whether the clause covers the responding tool.", repeated(scripts) && every(scripts));
+    }
+    case "government-analytics": {
+      const dap = flowMetric(entry, f => !f.via && f.route === "federal-analytics");
+      const analytics = qualifying(entry, (_, r) => r.kind === "ga4");
+      return compare("Default homepage visits with a federal analytics script filename · " + ratio(dap) +
+        ". GA4 responses across those visits · " + ratio(analytics) + ".", [["Federal analytics filename", dap], ["GA4 responses", analytics]],
+        "A filename can be copied. Analytics events can belong to a different program or a separate agency property.",
+        "Trace the specific calling script. Request the agency analytics configuration and approved list of properties.");
+    }
+    case "no-analytics-sharing": {
+      const m = collection(entry, "all", host);
+      return records("Recognized analytics or ad responses from outside sites on default homepage visits · " + ratio(m) + ".",
+        "The request may be unrelated to the clause. The roles of service providers and any server-to-server transfers are unknown.",
+        "Request data-flow documentation, processor terms and the destination-specific field list.", [["Outside analytics or ad responses", m]]);
+    }
     case "no-third-party-cookies": return cookie(count(fresh, v => v.before ? v.before.thirdParty > 0 : null), "Third-party cookies on fresh homepage visits");
     case "no-cookies": return cookie(count(fresh, v => v.before ? v.before.cookies > 0 : null), "Cookies on fresh homepage visits");
     case "analytics-consent":
@@ -89,41 +126,44 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
       const m = collecting ? qualifying(entry, (_, r) => viewed(r)) :
         flowMetric(entry, f => isAd ? ads(f) : /analytics/i.test(quote) ? analytics(f) : analytics(f) || ads(f));
       return compare((collecting ? "GA4 page views" : "Selected " + (isAd ? "ad" : "measurement") + " script responses") +
-        " on default homepage visits without a choice · " + ratio(m) + ".", m.refs,
+        " on default homepage visits without a choice · " + ratio(m) + ".",
+        [[collecting ? "GA4 page views" : isAd ? "Advertising scripts" : "Measurement scripts", m]],
         "A script can be inactive or have multiple purposes. An event can omit identifiers. These observations cannot establish consent or a server's use of the data.",
         "Check scope, exceptions and the consent state configured at load time.", !!m.yes);
     }
     case "choice-stop": {
       const saved = rows.filter(r => r.mode === "analytics-off" && r.step.role === "reopened");
       const cookies = /analytics cookies[.!]$/i.test(quote);
-      const m = cookies ? flowMetric(saved, f => f.setsAnalytics) : flowMetric(saved, analytics);
+      const m = cookies ? flowMetric(saved, f => !f.via && f.setsAnalytics) : flowMetric(saved, analytics);
       const old = count(saved, v => v.observed.before?.gaPresent ?? null);
       return compare((cookies ? "_ga response headers" : "Selected analytics script responses") +
         " on reopening with a confirmed refusal · " + ratio(m) + ". _ga in the reopened browser · " + ratio(old) + ".",
-        m.refs, "A cookie may predate refusal. A header can delete a cookie or be rejected. Check that this particular control covers the named purpose.",
+        [[cookies ? "_ga response headers" : "Analytics scripts", m], ["_ga on reopening", old]],
+        "A cookie may predate refusal. A header can delete a cookie or be rejected. Check that this particular control covers the named purpose.",
         "Compare the effective group definitions, script configuration and cookie changes after reopening.", !cookies && !!m.yes);
     }
     case "dnt-metrics": {
       const cookies = /analytics cookies/i.test(quote);
       const m = cookies ? count(dnt.filter(s => s.firstInProfile), v => v.observed.before?.gaPresent ?? null) :
-        qualifying(dnt, (_, r) => beacon(r));
+        collection(dnt);
       return compare((cookies ? "_ga present on fresh visits with DNT" : "Collection patterns with DNT") + " · " + ratio(m) + "." +
-        (/(?:metrics|analytics) section/i.test(quote) ? " The statement refers to a specific section." : ""), m.refs,
+        (/(?:metrics|analytics) section/i.test(quote) ? " The statement refers to a specific section." : ""), [[cookies ? "_ga present with DNT" : "Collection with DNT", m]],
         "Only the tools and purposes covered by this sentence are relevant. Unrelated traffic may continue.",
         "Match the named tools to these requests and review their settings before interpreting the pattern.");
     }
     case "telemetry-opt-out": {
       const other = rows.filter(r => r.mode === "telemetry-off" && r.step.role === "opt-out-reopened");
-      return compare(other.length ? "Opt-out state on reopening · " + ratio(count(other, v => v.observed.before?.optOut ?? null)) +
-        "." : "The separate telemetry opt-out was untested.", references(other),
+      const saved = count(other, v => v.observed.before?.optOut ?? null);
+      return compare(other.length ? "Opt-out state on reopening · " + ratio(saved) +
+        "." : "The separate telemetry opt-out was untested.", [["Opt-out on reopening", saved]],
         "Separate traffic can have a different purpose.", "Ask which endpoints honor this opt-out and whether it takes effect immediately.");
     }
     case "gpc-sale":
     case "honors-gpc": {
-      const m = qualifying(gpc, (_, r) => beacon(r));
+      const m = collection(gpc);
       return records("Collection patterns with GPC · " + ratio(m) + ". Whether the opt-out was honored remains open.",
         "A request can serve a permitted purpose. Browser traffic cannot establish sale, sharing or downstream restrictions.",
-        "Request the GPC rules, recipient restrictions and a dated example of how the opt-out is applied.", m.refs);
+        "Request the GPC rules, recipient restrictions and a dated example of how the opt-out is applied.", [["Collection with GPC", m]]);
     }
     case "no-selling-or-sharing": return records("The browser cannot establish whether data was sold or shared under a legal definition.",
       "A vendor may act under a service contract.", "Check the data use terms and recipient contracts in force on the study date.");
@@ -132,10 +172,14 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
     case "analytics-use":
     case "ad-use": {
       const adsClaim = kind === "ad-use";
-      const m = adsClaim ? flowMetric(entry, f => adEvent(f) || ads(f)) : qualifying(entry, (_, r) => r.kind === "ga4");
+      const m = adsClaim ? flowMetric(entry, f => !f.via && (adEvent(f) || ads(f))) : qualifying(entry, (_, r) => r.kind === "ga4");
+      const tests: Tests = [[adsClaim ? "Selected advertising routes" : "GA4 responses", m]];
+      if (!adsClaim && entry.some(s => s.visit?.detail?.review?.contexts !== undefined)) {
+        tests.push(["Matomo, Plausible or Umami compatible event responses", flowMetric(entry, measurement, true)]);
+      }
       return { task: "Check the documents", answer: "The document describes this use. " +
-        (adsClaim ? "Selected advertising routes" : "GA4 responses") + " on default homepage visits · " + ratio(m) + ".",
-        observations: m.refs, review: false, limit: "A stated purpose does not explain every request. The described practice may apply only on some pages.",
+        tests.map(([label, value]) => label + " on default homepage visits · " + ratio(value) + ".").join(" "),
+        ...evidence(tests), review: false, limit: "A stated purpose does not explain every request. The described practice may apply only on some pages.",
         next: "Match the listed service, recipients and purposes to each route." };
     }
   }

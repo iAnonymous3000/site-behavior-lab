@@ -69,7 +69,9 @@ export function readStream(intent: Intent, onUpdate: (p: Progress) => void) {
       check(begin(item).begin === intent.requestId);
       started = true;
     } else if (Object.hasOwn(item, "error")) {
-      const message = item.error === "target" ? "The scanner could not verify a public website at this address." :
+      const message = item.error === "location" && visits === 0 ?
+        "The scanner could not confirm a US network at the start. The website was not visited. This attempt may count toward the limit." :
+        item.error === "target" ? "The scanner could not verify a public website at this address." :
         "The investigation could not finish. A visit may have started.";
       throw new InvestigationProblem(message);
     } else if (Object.hasOwn(item, "progress")) {

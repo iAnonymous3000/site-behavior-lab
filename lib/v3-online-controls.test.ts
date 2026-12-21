@@ -37,6 +37,9 @@ test("online activation is limited to one clear negative control and cannot cred
   const signal = new AbortController().signal;
   const now = async () => Math.floor(performance.now());
   for (const [html, label] of [
+    [banner.replace("Reject all", "Reject all optional cookies"), "reject-all"],
+    [banner.replace("Reject all", "Use only strictly necessary cookies"), "reject-all"],
+    [banner.replace("Reject all", "Allow all optional cookies"), "unsupported"],
     [banner, "reject-all"], [banner.replace("Reject all", "Tout refuser"), "reject-all"],
     [banner.replace("Reject all", "Allow all"), "unsupported"], [banner + banner, "ambiguous"],
     [banner.replace("id=no", 'id=no aria-label="Accept all"'), "none"],

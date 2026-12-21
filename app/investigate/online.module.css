@@ -154,3 +154,22 @@ div.result { border-top: 0; padding-top: 0; }
   .check dt { margin-bottom: .25rem; }
   .report button, .report select { min-height: 44px; }
 }
+
+.copy, .citations { min-width: 0; overflow-wrap: anywhere; margin: .85rem 0; }
+.copy pre {
+  font: .875rem/1.5 var(--a-mono);
+  background: var(--a-bench);
+  padding: 1rem;
+  max-height: 22rem;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+.copy select, .report label { min-width: 0; max-width: 100%; }
+.citations code {
+  display: block;
+  font: .875rem/1.55 var(--a-mono);
+  padding: .2rem 0;
+}
+.report .answer { border-top: 1px solid var(--a-edge); margin: 0; padding-block: .4rem; }
+.report .answer > summary { font-weight: 600; }
+.report .answer[open] { padding-bottom: .9rem; }

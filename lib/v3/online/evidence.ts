@@ -8,8 +8,8 @@ import { check, distinct, object, text } from "../journey/shape";
 import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
-import { newKinds, subjectMatches } from "./notice";
-import { FILE_BYTES, LEGACY_VERSION, ONLINE_VERSION, repeats, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
+import { fourthKinds, newKinds, subjectMatches } from "./notice";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
 import { readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
@@ -70,6 +70,12 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   validateRequestEvidence(o, site, mode);
   verifyDetail(visit);
   validateReview(visit);
+  for (const [source, state] of [[visit.beforeChoice, o.before], [visit.afterChoice, o.after]] as const) {
+    if (source === "cookieyes" || source === "complianz") {
+      check(visit.detail?.review?.contexts !== undefined && state && state.analytics !== null && state.preference === null);
+    }
+  }
+  if (visit.readback === "cookieyes" || visit.readback === "complianz") check(visit.detail?.review?.contexts !== undefined);
   if (mode === "markers") check(!visit.detail?.review?.flows.some(f => f.pageMatch));
   const times = [o.choice, o.save, o.confirmed, o.scroll, o.duration].filter(n => n !== null);
   check(times.every((t, i) => !i || times[i - 1] <= t));
@@ -120,6 +126,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
     check(!visit.notice.identified || visit.document === "notice" || visit.document === "web-notice" ||
       visit.detail?.review && (supporting(visit.document) || visit.document === "settings"));
     if (!visit.detail?.review) check(!visit.notice.statements.some(s => newKinds.includes(s.kind)));
+    if (visit.detail?.review?.contexts === undefined) check(!visit.notice.statements.some(s => fourthKinds.includes(s.kind)));
     if (visit.notice.mentioned) {
       check(visit.notice.identified && !visit.notice.truncated);
       distinct(visit.notice.mentioned);
@@ -171,10 +178,15 @@ export function readCase(value: unknown) {
   let last = -1;
   distinct([...file.discovery.map(d => d.path), ...(file.related ? [file.related] : [])]);
   const detailed = file.intent.version !== LEGACY_VERSION;
-  const reviewed = file.intent.version === ONLINE_VERSION;
+  const reviewed = hasReview(file.intent.version);
+  const extended = file.intent.version === ONLINE_VERSION;
+  const located = extended && file.stop !== "interrupted";
+  check(!!file.location === located);
+  if (located && requiresUS(file.intent)) check(file.location?.placement === "US" && file.location.before?.country === "US");
   check(file.discovery.length <= (reviewed ? repeats(file.intent) ? 6 : 7 : 5));
   for (const [i, { path, visit }] of file.discovery.entries()) {
     check(!!visit.detail === detailed && !!visit.detail?.review === reviewed);
+    check((visit.detail?.review?.contexts !== undefined) === extended);
     check(!visit.detail?.review?.flows.some(f => f.pageMatch));
     const parent = visit.detail?.review?.linkedFrom;
     if (visit.document === "vendors" || visit.document === "cookie-notice") {
@@ -213,6 +225,7 @@ export function readCase(value: unknown) {
         const decision = profile.visits.find(s => s.observed.confirmed !== null);
         if (decision) check(v.readback === decision.readback);
       }
+      check((v.detail?.review?.contexts !== undefined) === extended);
       verifyVisit(v, host, trial.variant, step);
     }
   }
@@ -241,11 +254,17 @@ function checkFile(file: Bundle, expected?: Intent) {
   if (expected) check(canonicalJsonV3(file.evidence.intent) === canonicalJsonV3(expected));
   return file;
 }
+/** JSON files may carry one UTF-8 byte order mark. It is part of the
+ * original file and byte budget, never part of the signed JSON value. */
+export function parseEvidenceFile(raw: string, max: number) {
+  return raw.startsWith("\ufeff") ? parseStrictJson(raw.slice(1), max - 3) : parseStrictJson(raw, max);
+}
+
 /** Bind a live reply to exactly what this tab authorized. A digest by
  * itself can detect damage, never authorship or the truth of a visit. */
 export function openBundle(input: string, expected?: Intent): Bundle {
   // The synchronous reader may never bypass signature verification.
-  return checkFile(envelope(parseStrictJson(input, FILE_BYTES)), expected);
+  return checkFile(envelope(parseEvidenceFile(input, FILE_BYTES)), expected);
 }
 
 export async function verifyReceipt(file: Bundle) {
@@ -257,7 +276,7 @@ export async function verifyReceipt(file: Bundle) {
 }
 
 export async function openDownload(input: string, expected?: Intent) {
-  const data = parseStrictJson(input, FILE_BYTES);
+  const data = parseEvidenceFile(input, FILE_BYTES);
   const read = data && typeof data === "object" && Object.hasOwn(data, "receipt") ? signed : envelope;
   return verifyReceipt(checkFile(read(data), expected));
 }

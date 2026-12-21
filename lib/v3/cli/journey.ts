@@ -1,9 +1,10 @@
 /** No experiment can be started by a file opened for inspection. The plan
  * is parsed before launch. Destinations and page content stay out of stderr. */
-import { createHash } from "node:crypto";
-import { open, lstat } from "node:fs/promises";
+import { CASE_LIMIT } from "../cases/casebook";
+import { portableMarkdown } from "../cases/portable";
+import { investigation, options, studyResult } from "./study";
+import { read } from "./read";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../../report-resource-limits";
-import { parseStrictJson } from "../../strict-json";
 import { findingsMarkdown, findingsV3 } from "../findings";
 import { prepareInspection } from "../inspect";
 import { JOURNEY, readJourney } from "../journey/evidence";
@@ -13,28 +14,6 @@ import { LOCAL_RECORDING, recordedVisit } from "../local-recording";
 import { saveLocalCase } from "./record";
 
 type Writer = (s: string) => void;
-
-async function read(file: string, max: number) {
-  check(file && !file.startsWith("-"));
-  const meta = await lstat(file);
-  check(meta.isFile() && meta.size > 0 && meta.size <= max);
-  const fd = await open(file,"r");
-  try {
-    const current = await fd.stat();
-    check(current.isFile() && current.ino === meta.ino && current.dev === meta.dev && current.size === meta.size);
-    const bytes = Buffer.alloc(current.size + 1);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await fd.read(bytes,offset,bytes.length-offset,null);
-      if (!bytesRead) break;
-      offset += bytesRead;
-    }
-    check(offset === meta.size);
-    const data = bytes.subarray(0,offset);
-    const input = parseStrictJson(new TextDecoder("utf-8",{fatal:true}).decode(data),max) as { schema?: unknown; report?: unknown };
-    return { input, size: offset, sourceSha256: createHash("sha256").update(data).digest("hex") };
-  } finally { await fd.close(); }
-}
 
 async function loadPlan(file: string) {
   return parsePlan((await read(file,PLAN_LIMIT)).input);
@@ -85,22 +64,18 @@ export async function journeyCommand(args: string[], out: Writer, err: Writer) {
 
 export async function findingsCommand(args: string[], out: Writer, err: Writer) {
   try {
-    let format: string | undefined;
-    let expected: string | undefined;
-    let plan: JourneyPlan | undefined;
-    for (let i = 1; i < args.length; i += 2) {
-      check(i + 1 < args.length);
-      if (args[i] === "--plan" && !plan) plan = await loadPlan(args[i+1]);
-      else if (args[i] === "--format" && !format) {
-        format = args[i+1];
-        check(format === "markdown" || format === "json");
-      } else if (args[i] === "--expected-sha256" && !expected) {
-        expected = args[i+1].toLowerCase();
-        check(/^[a-f0-9]{64}$/.test(expected));
-      } else throw new Error("Unknown option");
-    }
-    const {input,size,sourceSha256} = await read(args[0],BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+    const opts = options(args);
+    const { expected, format } = opts;
+    const file = await read(args[0], CASE_LIMIT);
+    const { input, size, sourceSha256 } = file;
     check(!expected || expected === sourceSha256);
+    if (investigation(input)) {
+      const result = await studyResult(file, opts);
+      out(format === "markdown" ? portableMarkdown(result) : JSON.stringify(result) + "\n");
+      return 0;
+    }
+    check(size <= BROWSER_V3_SCAN_RESPONSE_MAX_BYTES && !opts.key && !opts.checkpoint && !opts.disclosure);
+    const plan = opts.plan ? await loadPlan(opts.plan) : undefined;
     if (input?.schema === JOURNEY) {
       check(size <= REPORT_LIMIT);
       const file = readJourney(input,plan);
@@ -119,7 +94,7 @@ export async function findingsCommand(args: string[], out: Writer, err: Writer) 
     }
     return 0;
   } catch {
-    err("Unable to verify this input. Check the file, optional plan, output format and expected digest.\n");
+    err("Unable to verify this input. Check the file, plan, format, disclosure and independent pins.\n");
     return 1;
   }
 }

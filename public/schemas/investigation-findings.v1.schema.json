@@ -1,0 +1,491 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sitebehavior.org/schemas/investigation-findings.v1.schema.json",
+  "title": "Site Behavior Lab investigation findings, version 1",
+  "description": "Unsigned interpretation of separately verified studies. JSON Pointers start in the corresponding original. Schema validation checks structure only. It cannot authenticate or anonymize a file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema","disclosure","warning","privacy","integrity","studies","comparisons"],
+  "properties": {
+    "schema": {"const":"sbl-investigation-findings/1"},
+    "disclosure": {"enum":["reduced","cited"]},
+    "warning": {"type":"string"},
+    "privacy": {"type":"string"},
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pinnedIssuer","pinnedCheckpoint","scope"],
+      "properties": {"pinnedIssuer":{"type":"boolean"},"pinnedCheckpoint":{"type":"boolean"},"scope":{"type":"string"}}
+    },
+    "studies": {"type":"array","items":{"$ref":"#/$defs/study"},"maxItems":3,"minItems":1},
+    "comparisons": {"type":"array","items":{"$ref":"#/$defs/comparison"},"maxItems":2}
+  },
+  "if": {"type":"object","properties":{"disclosure":{"const":"reduced"}}},
+  "then": {
+    "type": "object",
+    "properties": {
+      "studies": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "source": {"type":"null"},
+            "visits": {"type":"array","items":{"type":"object","properties":{"signals":{"type":"null"}}}},
+            "originalSha256": {"type":"null"},
+            "statements": {"type":"array","maxItems":0},
+            "questions": {"type":"array","maxItems":0},
+            "traces": {"type":"array","maxItems":0},
+            "documents": {"type":"array","maxItems":0},
+            "next": {"type":"array","maxItems":0},
+            "checks": {"type":"array","items":{"type":"object","properties":{"detail":{"type":"null"}}}}
+          }
+        }
+      },
+      "comparisons": {"type":"array","items":{"type":"object","properties":{"notices":{"type":"array","maxItems":0},"locations":{"type":"null"}}}}
+    }
+  },
+  "else": {
+    "type": "object",
+    "properties": {
+      "studies": {
+        "type": "array",
+        "items": {"type":"object","properties":{"source":{"$ref":"#/$defs/source"},"questions":{"type":"array","minItems":6}}}
+      }
+    }
+  },
+  "$defs": {
+    "study": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "study",
+        "originalSha256",
+        "protocol",
+        "stop",
+        "observed",
+        "planned",
+        "checks",
+        "counts",
+        "visits",
+        "source",
+        "questions",
+        "traces",
+        "next",
+        "statements",
+        "documents"
+      ],
+      "properties": {
+        "study": {"type":"integer","minimum":1,"maximum":3},
+        "originalSha256": {"anyOf":[{"type":"string","pattern":"^[a-f0-9]{64}$"},{"type":"null"}]},
+        "protocol": {"type":"string","pattern":"^sbl-online/[1-9][0-9]*$"},
+        "stop": {"enum":["complete","entry-unavailable","challenge","time","traffic","evidence-limit","browser","interrupted"]},
+        "observed": {"type":"integer","minimum":0},
+        "planned": {"type":"integer","minimum":0},
+        "checks": {"type":"array","items":{"$ref":"#/$defs/check"}},
+        "counts": {"type":"array","items":{"$ref":"#/$defs/count"}},
+        "visits": {"type":"array","items":{"$ref":"#/$defs/visit"},"maxItems":52,"minItems":1},
+        "source": {"anyOf":[{"$ref":"#/$defs/source"},{"type":"null"}]},
+        "questions": {"type":"array","items":{"$ref":"#/$defs/question"}},
+        "traces": {"type":"array","items":{"$ref":"#/$defs/trace"}},
+        "next": {"type":"array","items":{"type":"string"}},
+        "statements": {"type":"array","items":{"$ref":"#/$defs/statement"}},
+        "documents": {"type":"array","items":{"$ref":"#/$defs/document"}}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "startedAt",
+        "chromium",
+        "region",
+        "evidenceSha256",
+        "deployment",
+        "keySha256",
+        "signature",
+        "government",
+        "location",
+        "conditions"
+      ],
+      "properties": {
+        "origin": {"type":"string","pattern":"^https?://[a-z0-9.-]+$"},
+        "startedAt": {"type":"string"},
+        "chromium": {"type":"string"},
+        "region": {"type":"string"},
+        "evidenceSha256": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+        "deployment": {"anyOf":[{"type":"string","pattern":"^[a-f0-9]{40}$"},{"type":"null"}]},
+        "keySha256": {"anyOf":[{"type":"string","pattern":"^[a-f0-9]{64}$"},{"type":"null"}]},
+        "signature": {"enum":["valid-under-embedded-key","unsigned"]},
+        "government": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["match","task","records","limit"],
+              "properties": {
+                "match": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["domain","agency","source","sha256","scanned"],
+                      "properties": {
+                        "domain": {"type":"string","pattern":"^[a-z0-9.-]+$"},
+                        "agency": {"type":"string"},
+                        "source": {"type":"string"},
+                        "sha256": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+                        "scanned": {"type":"string"}
+                      }
+                    },
+                    {"type":"null"}
+                  ]
+                },
+                "task": {"type":"string"},
+                "records": {"type":"string"},
+                "limit": {"type":"string"}
+              }
+            },
+            {"type":"null"}
+          ]
+        },
+        "location": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["placement","before","after"],
+              "properties": {
+                "placement": {"anyOf":[{"type":"string","pattern":"^[A-Z]{2}$"},{"type":"null"}]},
+                "before": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["country","state"],
+                      "properties": {"country":{"type":"string","pattern":"^[A-Z]{2}$"},"state":{"anyOf":[{"type":"string","pattern":"^[A-Z]{2}$"},{"type":"null"}]}}
+                    },
+                    {"type":"null"}
+                  ]
+                },
+                "after": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["country","state"],
+                      "properties": {"country":{"type":"string","pattern":"^[A-Z]{2}$"},"state":{"anyOf":[{"type":"string","pattern":"^[A-Z]{2}$"},{"type":"null"}]}}
+                    },
+                    {"type":"null"}
+                  ]
+                }
+              }
+            },
+            {"type":"null"}
+          ]
+        },
+        "conditions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requireUS","choices","markers","repeat"],
+          "properties": {"requireUS":{"type":"boolean"},"choices":{"type":"boolean"},"markers":{"type":"boolean"},"repeat":{"type":"boolean"}}
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check","status","slots","detail"],
+      "properties": {
+        "check": {"type":"string"},
+        "status": {"enum":["repeated","single","incomplete","untested","unsupported","not selected","not reached","budget"]},
+        "slots": {"type":"array","items":{"type":"string","pattern":"^(D[1-9][0-9]*|P[1-9][0-9]*\\.[1-9][0-9]*)$"}},
+        "detail": {"anyOf":[{"type":"string"},{"type":"null"}]}
+      }
+    },
+    "count": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["condition","page","test","label","matched","tested","planned","inconclusive","support","summary","pointers","omitted"],
+      "properties": {
+        "condition": {"type":"string"},
+        "page": {"type":"string"},
+        "test": {"type":"string"},
+        "label": {"type":"string"},
+        "matched": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+        "tested": {"type":"integer","minimum":0},
+        "planned": {"type":"integer","minimum":0},
+        "inconclusive": {"type":"integer","minimum":0},
+        "support": {"enum":["not-scheduled","unknown","partial","single","mixed","repeated"]},
+        "summary": {"type":"string"},
+        "pointers": {"type":"array","items":{"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},"maxItems":80},
+        "omitted": {"type":"integer","minimum":0}
+      }
+    },
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["documentGpc","pageGpc","documentDnt","pageDnt","requests","withGpc","withoutGpc","unreadable","contexts"],
+      "properties": {
+        "documentGpc": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+        "pageGpc": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+        "documentDnt": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+        "pageDnt": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+        "requests": {"type":"integer","minimum":0},
+        "withGpc": {"type":"integer","minimum":0},
+        "withoutGpc": {"type":"integer","minimum":0},
+        "unreadable": {"type":"integer","minimum":0},
+        "contexts": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["rows","limited"],
+              "properties": {
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind","site","gpc"],
+                    "properties": {
+                      "kind": {"enum":["frame","dedicated-worker","service-worker"]},
+                      "site": {"anyOf":[{"type":"string","pattern":"^[a-z0-9.-]+$"},{"type":"null"}]},
+                      "gpc": {"enum":["on","off","unset","unknown"]}
+                    }
+                  },
+                  "maxItems": 32
+                },
+                "limited": {"type":"boolean"}
+              }
+            },
+            {"type":"null"}
+          ]
+        }
+      }
+    },
+    "visit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id","diagnostic","signals","condition","round","page","role","reached","usable","gaps","networkIncomplete","pointer"],
+      "properties": {
+        "id": {"type":"string","pattern":"^(D[1-9][0-9]*|P[1-9][0-9]*\\.[1-9][0-9]*)$"},
+        "diagnostic": {"type":"boolean"},
+        "signals": {"anyOf":[{"$ref":"#/$defs/signal"},{"type":"null"}]},
+        "condition": {"type":"string"},
+        "round": {"type":"integer","minimum":1,"maximum":3},
+        "page": {"type":"string"},
+        "role": {"type":"string"},
+        "reached": {"type":"boolean"},
+        "usable": {"type":"boolean"},
+        "gaps": {"type":"array","items":{"type":"string"}},
+        "networkIncomplete": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+        "pointer": {"anyOf":[{"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},{"type":"null"}]}
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id","question","answer","limit","next","alternative","pointers","omitted"],
+      "properties": {
+        "id": {"type":"string"},
+        "question": {"type":"string"},
+        "answer": {"type":"string"},
+        "limit": {"type":"string"},
+        "next": {"type":"string"},
+        "alternative": {"type":"string"},
+        "pointers": {"type":"array","items":{"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},"maxItems":80,"minItems":1},
+        "omitted": {"type":"integer","minimum":0}
+      }
+    },
+    "trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "visit",
+        "position",
+        "started",
+        "destination",
+        "thirdParty",
+        "method",
+        "status",
+        "delivery",
+        "answered",
+        "owner",
+        "ownerSite",
+        "gpcHeader",
+        "dntHeader",
+        "route",
+        "format",
+        "script",
+        "fields",
+        "pageMatch",
+        "events",
+        "afterConfirmation",
+        "afterScroll",
+        "chain",
+        "pointers",
+        "usable"
+      ],
+      "properties": {
+        "visit": {"type":"string","pattern":"^(D[1-9][0-9]*|P[1-9][0-9]*\\.[1-9][0-9]*)$"},
+        "position": {"type":"integer","minimum":0},
+        "started": {"type":"integer","minimum":0},
+        "destination": {"type":"string","pattern":"^[a-z0-9.-]+$"},
+        "thirdParty": {"type":"boolean"},
+        "method": {"enum":["GET","POST","other"]},
+        "status": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+        "delivery": {"enum":["response","local","unknown","redirected"]},
+        "answered": {"type":"boolean"},
+        "owner": {"enum":["page","frame","service-worker"]},
+        "ownerSite": {"anyOf":[{"type":"string","pattern":"^[a-z0-9.-]+$"},{"type":"null"}]},
+        "gpcHeader": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+        "dntHeader": {"anyOf":[{"type":"boolean"},{"type":"null"}]},
+        "route": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "format": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "script": {"type":"boolean"},
+        "fields": {"type":"array","items":{"type":"string"}},
+        "pageMatch": {"type":"boolean"},
+        "events": {"type":"array","items":{"type":"string"}},
+        "afterConfirmation": {"type":"boolean"},
+        "afterScroll": {"type":"boolean"},
+        "chain": {"type":"array","items":{"$ref":"#/$defs/caller"},"maxItems":5},
+        "pointers": {"type":"array","items":{"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},"minItems":1},
+        "usable": {"type":"boolean"}
+      }
+    },
+    "caller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["site","script","source","route"],
+      "properties": {
+        "site": {"type":"string","pattern":"^[a-z0-9.-]+$"},
+        "script": {"type":"integer","minimum":0},
+        "source": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+        "route": {"anyOf":[{"type":"string"},{"type":"null"}]}
+      }
+    },
+    "statement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id","kind","quote","task","document","identified","review","pointer","context","experiments"],
+      "properties": {
+        "id": {"type":"string"},
+        "kind": {"type":"string"},
+        "quote": {"type":"string"},
+        "task": {"type":"string"},
+        "document": {"type":"string","pattern":"^(D[1-9][0-9]*|P[1-9][0-9]*\\.[1-9][0-9]*)$"},
+        "identified": {"type":"boolean"},
+        "review": {"type":"boolean"},
+        "pointer": {"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},
+        "context": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["location","section","sha256"],
+              "properties": {"location":{"enum":["rendered","disclosure"]},"section":{"type":"string"},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}
+            },
+            {"type":"null"}
+          ]
+        },
+        "experiments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["test","matched","tested","planned","inconclusive","support","slots"],
+            "properties": {
+              "test": {"type":"string"},
+              "matched": {"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},
+              "tested": {"type":"integer","minimum":0},
+              "planned": {"type":"integer","minimum":0},
+              "inconclusive": {"type":"integer","minimum":0},
+              "support": {"enum":["not-scheduled","unknown","partial","single","mixed","repeated"]},
+              "slots": {"type":"array","items":{"type":"string","pattern":"^(D[1-9][0-9]*|P[1-9][0-9]*\\.[1-9][0-9]*)$"}}
+            }
+          }
+        }
+      }
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer","path","identified","truncated","sha256","topics","date"],
+      "properties": {
+        "pointer": {"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},
+        "path": {"type":"string"},
+        "identified": {"type":"boolean"},
+        "truncated": {"type":"boolean"},
+        "sha256": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+        "topics": {"type":"array","items":{"type":"string"}},
+        "date": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label","day"],
+              "properties": {"label":{"enum":["updated","effective"]},"day":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}}
+            },
+            {"type":"null"}
+          ]
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["earlier","later","axis","locations","blocked","pairs","notices"],
+      "properties": {
+        "earlier": {"type":"integer","minimum":1,"maximum":3},
+        "later": {"type":"integer","minimum":1,"maximum":3},
+        "axis": {"enum":["time","region","page","unknown"]},
+        "locations": {"anyOf":[{"type":"array","items":{"type":"string"},"maxItems":2,"minItems":2},{"type":"null"}]},
+        "blocked": {"anyOf":[{"type":"string"},{"type":"null"}]},
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["test","first","second","result","reason"],
+            "properties": {
+              "test": {"type":"string"},
+              "first": {"type":"string"},
+              "second": {"type":"string"},
+              "result": {"type":"string"},
+              "reason": {"anyOf":[{"type":"string"},{"type":"null"}]}
+            }
+          }
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path","result","earlierDate","laterDate","changes"],
+            "properties": {
+              "path": {"type":"string"},
+              "result": {"type":"string"},
+              "earlierDate": {"anyOf":[{"type":"string"},{"type":"null"}]},
+              "laterDate": {"anyOf":[{"type":"string"},{"type":"null"}]},
+              "changes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind","change","earlier","later"],
+                  "properties": {
+                    "kind": {"type":"string"},
+                    "change": {"type":"string"},
+                    "earlier": {"anyOf":[{"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},{"type":"null"}]},
+                    "later": {"anyOf":[{"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},{"type":"null"}]}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

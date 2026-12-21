@@ -70,7 +70,15 @@ export default function PrivacyPage() {
         </p>
         <p>
           You can use the investigation desk without an AI provider. Opening a public review or source link
-          can reveal which resource you selected to its host.
+          can reveal which resource you selected to its host. A proposal link carries a topic and
+          gives no permission. A person must choose the website and authorize any visits.
+        </p>
+        <p>
+          The separate <Link href="/agents/#private" prefetch={false}>local evidence reader</Link> works
+          on one selected file. It starts with counts and coverage. The cited option includes site names,
+          dates, statements, selected paths, destination labels and evidence references. Both copies
+          exclude private case entries. A connected client may still send data to its provider.
+          Review the copy and client settings before sharing.
         </p>
       </section>
 
@@ -92,11 +100,19 @@ export default function PrivacyPage() {
           the refusal or markers. A canceled request cannot undo earlier visits.
         </p>
         <p>
+          On managed infrastructure, the scanner can check its own network against the Lab’s edge
+          before and after a study. The edge sees the scanner connection. The check includes no study ID,
+          tested domain or investigator IP address. Downloads may include the scanner country and US
+          state, plus separate region hints from the site. The US start option can consume an attempt
+          even when it stops before the first visit.
+        </p>
+        <p>
           The scanner processes addresses, response data, headers and cookies in memory. It streams a
           reduced result back to this tab without creating a report-store copy or share link.
           Downloads include domain names, selected public paths, the request ID, timestamps, recognized
           statements, catalog terms, text digests, field categories and profile-specific identifier aliases.
           The study checks selected analytics cookie writes and whether events contain the exact page address.
+          It can sample a signal in embedded frames and workers.
           It records flags and reduced source domains. It discards the compared values. The browser can
           read collapsed disclosures without clicking them. It reduces script call sites to domain labels,
           per-visit numbers and line and column positions. Downloads omit raw script URLs, stack traces,
@@ -133,7 +149,9 @@ export default function PrivacyPage() {
         </p>
         <p>
           Private cases contain the original evidence you import, your local notes, roles, dates, fingerprints
-          and any transfer details you record. Case downloads are unencrypted. Keep them in a secure location.
+          and any transfer details or policy snapshots you record. Case downloads are unencrypted. Keep them in a secure location.
+          The optional timestamp command prepares a request locally. If you submit it, your chosen service can see
+          the salted commitment and connection details. Keep the file, salt and receipt private.
           A counts-only brief can still be recognizable. Drafts may name the site and specific observations.
           Inspect files before sharing. The Lab sends no draft and contacts no recipient on your behalf.
         </p>

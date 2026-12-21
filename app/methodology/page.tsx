@@ -582,7 +582,16 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           just the header. The Lab checks both surfaces and reverses page and condition order in round two.
           Optional synthetic markers test whether URL information recurs in another request. A statement or
           request seen during discovery can direct one extra pair of fresh visits to a relevant signal.
-          The study selects that pair before running the comparisons, if both visits fit.
+          The study selects that pair before running the comparisons, if both visits fit. If no pair was selected,
+          a disagreement or missing signal evidence in primary trials can trigger one observation-only pair
+          after the plan finishes. Those observations stay separate from the original counts.
+        </p>
+        <p>
+          The optional US start condition checks the managed scanner’s placement and its route to the Lab’s edge
+          before a target visit. A second network check follows collection. A page can assign another region.
+          Unstable or conflicting locations withhold comparisons. Comparing different scanner regions requires
+          a US study and a second study within 24 hours under comparable conditions. Differences in time
+          and site configuration can still affect the results.
         </p>
         <p>
           Repetition gives priority to a second fresh trial of a supported Preference change, separate
@@ -603,6 +612,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           The timeline distinguishes stored identifiers from those present in request headers. Coverage is
           limited to supported channels and selected frames. A script call location can help explain a
           request. Signals in the same frame alone cannot identify the script that caused them.
+          The investigator also samples the GPC property in up to 32 frames and workers. A context may
+          disappear or change the property. The request view distinguishes these observations from
+          recorded headers and links up to five caller steps within the same visit.
         </p>
         <p>
           For a statement about loading an ad tool, the report checks for a recognized script response

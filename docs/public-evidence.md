@@ -58,6 +58,7 @@ listing in a client directory is implied.
 
 | Tool | Example arguments | What to check |
 | --- | --- | --- |
+| `propose` | `{"topic":"policy"}` | Suggest a human review. No domain, credentials, authorization or automatic measurement. Other topics are `signals`, `refusal` and `markers`. |
 | `lookup` | `{"domain":"cdc.gov"}` | Baseline, reviews, historical links and federal directory coverage are separate. |
 | `search` | `{"query":"cdc.gov Google Analytics"}` | Up to ten ranked public references. A domain restricts the results to that site. |
 | `fetch` | `{"id":"cdc-disclosure"}` | Exact published ID, dated answer, scope, source pointers, counterevidence and follow-up. |
@@ -81,7 +82,9 @@ The handler returns JSON from the compiled catalogue, sets `no-store` and
 uses no application database, session or browser container. Infrastructure
 and client logs are outside that boundary. Keep sensitive domains, private
 links, case files, identifiers, keys and personal histories out of prompts.
-Use [the offline viewer](investigate.md) for private evidence.
+Use [the offline viewer](investigate.md) for private evidence. The
+[local stdio connector](private-evidence.md) takes one investigator-selected
+file on startup. It is separate from this public HTTP service.
 
 ## Reproduce an edition
 

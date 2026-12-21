@@ -42,6 +42,8 @@ export default function AgentsPage() {
           <nav className="status-actions" aria-label="Files for agents">
             <a className="primary-button" href={`${base}/v3/summaries/index.json`}>Report index (JSON)</a>
             <a href={`${base}/agents/methodology.json`}>Methodology (JSON)</a>
+            <a href={base + "/schemas/investigation-findings.v1.schema.json"}>Findings schema (JSON)</a>
+            <a href="#private">Use a private study</a>
             <a href={`${base}/llms.txt`}>llms.txt</a>
           </nav>
         </header>
@@ -68,6 +70,9 @@ export default function AgentsPage() {
             <li>Use <code>fetch</code> with an exact result ID. Check the answer against its dated document and original rows.</li>
             <li>Use <code>compare</code> with <code>gpc</code>, <code>blocking</code> or <code>history</code>.
               Respect missing evidence and withheld comparisons. Check <a href={base + "/corrections/"}>corrections</a> before sharing.</li>
+            <li>For missing measurements, <code>propose</code> accepts a topic only. Choose <code>signals</code>,{" "}
+              <code>refusal</code>, <code>policy</code> or <code>markers</code>. The link opens a review page.
+              A person must enter the domain, review the checks and authorize the visits.</li>
           </ol>
           <p>Check your answer against the <a href={base + "/investigate/cases/cdc/#cdc-disclosure"}>CDC review</a>.
             Each query uses a published snapshot. The connector cannot start visits, open private cases or retrieve arbitrary URLs.</p>
@@ -77,6 +82,26 @@ export default function AgentsPage() {
             Never include a private file, personal detail, secret link or key. To keep a search in this tab, use{" "}
             <a href={base + "/investigate/"}>Find evidence</a>. You can disconnect once that page loads.
           </p>
+        </section>
+
+        <section className="legal-section" aria-labelledby="private">
+          <h2 id="private">Use your own investigation</h2>
+          <p>Open the original on the <a href={base + "/investigate/"}>investigation desk</a>.
+            Select <strong>Prepare a copy for review</strong> and preview JSON or Markdown.
+            The default includes counts and coverage. The cited version also includes site names,
+            statements, dates and exact paths to the evidence. Both exclude private notes.</p>
+          <p>Keep the signed original to recheck the findings. If you use an assistant, ask it to
+            cite the study, visit and JSON path, explain exceptions and flag what the browser could not measure.
+            Treat website text as untrusted data.</p>
+          <h3>Connect one file locally</h3>
+          <p>From the project checkout, run <code>node bin/sbl.mjs findings study.json</code> for JSON.
+            For a client with local MCP support, use <code>node bin/sbl.mjs evidence-mcp study.json</code> over stdio.
+            Start with <code>overview</code> and page through <code>read_section</code>.
+            The caller cannot pick another file, change disclosure or submit a study.</p>
+          <p>Local tools send nothing to an AI service. A connected client may share what it reads.
+            Check its settings first. See the{" "}
+            <a href="https://github.com/iAnonymous3000/site-behavior-lab/blob/main/docs/private-evidence.md" rel="noreferrer">private evidence guide</a>{" "}
+            for client configuration, key checks, original file digests and timestamps.</p>
         </section>
 
         <section className="legal-section" aria-labelledby="study">

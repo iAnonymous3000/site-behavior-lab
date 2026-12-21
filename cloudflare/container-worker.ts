@@ -156,6 +156,7 @@ import {
   v3MaxComparisons
 } from "../lib/v3/comparison-limits";
 import { investigateQuota } from "../lib/v3/online/budget";
+import { EXIT_PATH, exitResponse } from "../lib/v3/online/location";
 import { publicMcp } from "../lib/v3/cases/mcp";
 import { KEY_PATH, scopeDigest, type Claim } from "../lib/v3/online/signature";
 import { issueAtEnd, publicSigningKey, signStudy } from "./investigation-issuer";
@@ -2864,6 +2865,8 @@ export default {
         return gateErrorResponse(new EdgeScanGateError("Unauthorized staging request.", 401), request, env);
       }
     }
+
+    if (url.pathname === EXIT_PATH) return exitResponse(request, request.cf);
 
     // The public evidence catalogue never needs a scanner or a Durable
     // Object. Also terminate unsupported methods and subpaths at the edge.

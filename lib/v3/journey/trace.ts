@@ -128,8 +128,12 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       inspected += req.url().length + (postData?.length ?? 0);
       if (inspected > 8 * 1024 * 1024) { gap("limit"); return; }
       const payload = postData && postData.length <= 64000 ? postData.toString("utf8") : undefined;
+      const started = elapsed();
+      if (additional?.flows?.secondary) {
+        additional.flows.request(n, req, req.url(), req.method(), req.resourceType() === "script", started, payload, !!postData);
+      }
       const row = reduceRequest({url:req.url(), method:req.method(), postData:payload, hasPostData:!!postData},
-        n,elapsed(),false,first,aliases,settings,markers,additional?.beacon);
+        n,started,false,first,aliases,settings,markers,additional?.beacon);
       if (!row) return;
       row.owner = worker ? "service-worker" : "frame";
       const headers = req.allHeaders().then(h => reduceHeaders(h,settings,aliases,additional?.refusal)).catch(() => null);
@@ -140,7 +144,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     if (!active) return;
     const req = response.request();
     const item = pending.get(req);
-    if (!item) return;
+    if (!item) { additional?.flows?.secondary?.(response); return; }
     const { row } = item;
     const start = Math.floor(req.timing().startTime - epoch);
     if (Math.abs(row.started-start) > 500 || start < 0 || start > elapsed()) {
@@ -148,6 +152,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     } else {
       row.started = start;
     }
+    additional?.flows?.secondary?.(response, row.started);
     row.responded = elapsed(); // conservative upper bound, before any awaited header read
     row.status = response.status();
     row.delivery = response.fromServiceWorker() ? "local" : "response";

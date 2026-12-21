@@ -1,6 +1,7 @@
 import type { Variant } from "../journey/plan";
 import { condition, DOCUMENT, type Sample } from "./observations";
-import { ONLINE_VERSION, repeats } from "./protocol";
+import { routesIncomplete } from "./collection";
+import { hasReview, repeats } from "./protocol";
 import type { Case } from "./record";
 import { chooseControls, followUp } from "./schedule";
 
@@ -18,7 +19,7 @@ export function pageName(s: Sample) {
 }
 
 export function incomplete(s: Sample) {
-  return !s.usable || !s.visit || s.visit.incompleteNetwork;
+  return !s.usable || !s.visit || s.visit.incompleteNetwork || routesIncomplete(s.visit);
 }
 
 function failedDiscovery(s: Sample) {
@@ -33,7 +34,8 @@ function failedDiscovery(s: Sample) {
 
 export function coverage(file: Case, all: Sample[]) {
   const discovery = all.filter(s => s.profile < 0);
-  const experiments = all.filter(s => s.profile >= 0);
+  const experiments = all.filter(s => s.profile >= 0 && !s.diagnostic);
+  const diagnostics = all.filter(s => s.diagnostic);
   const { settings, optOut } = chooseControls(file.discovery);
   const checks: CoverageCheck[] = [];
   const add = (title: string, status: CheckStatus, reason: string, samples: Sample[]) =>
@@ -51,7 +53,7 @@ export function coverage(file: Case, all: Sample[]) {
     add("Privacy notice", issues ? "incomplete" : "single",
       notices.length + " identified. " + (issues ? "Check document gaps or truncation." : "Only supported statements can be compared."), notices);
   }
-  if (file.intent.version === ONLINE_VERSION) {
+  if (hasReview(file.intent.version)) {
     for (const kind of ["vendors", "cookie-notice"] as const) {
       const pages = discovery.filter(s => s.step.document === kind);
       const links = discovery.filter(s => s.visit?.detail?.review?.links.includes(kind));
@@ -72,6 +74,8 @@ export function coverage(file: Case, all: Sample[]) {
         extra.reason + (pair.length ? " The extra pair starts on the homepage." : " No additional pair was recorded."), pair);
     }
   }
+  if (diagnostics.length) add("Additional signal test", diagnostics.some(incomplete) ? "incomplete" : "single",
+    diagnostics[0].diagnostic + " This pair is reported separately from the primary trials.", diagnostics);
   if (!file.related) unavailable("Second content page");
   const mode = (variant: Variant, skip?: string) => {
     const title = condition(file, variant);

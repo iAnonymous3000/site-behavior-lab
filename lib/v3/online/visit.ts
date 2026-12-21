@@ -11,6 +11,7 @@ import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { decline, fieldMap, inspectControls, type Controls } from "./controls";
 import { carriedRefusal, readbackMatches } from "./consent";
 import { observeAnalyticsWriter, firstWriter } from "./cookie-writer";
+import { watchContexts } from "./contexts";
 import { captureFlows } from "./flows";
 import { captureInitiators } from "./initiators";
 import { mark, network, readFingerprint, readPage, snapshot, storage } from "./capture";
@@ -24,7 +25,7 @@ export const close = (resource: { close(): Promise<void> }) =>
 
 type Input = {
   origin: string; step: VisitStep; controls: Controls | null; variant: Variant; discovery: boolean;
-  aliases: ProfileAliases; signal: AbortSignal; detailed?: boolean; reviewed?: boolean; occupied?: string[]
+  aliases: ProfileAliases; signal: AbortSignal; detailed?: boolean; reviewed?: boolean; extended?: boolean; occupied?: string[]
 };
 type Result = { visit: Visit; links: Link[]; controls: Controls | null; origin: string; path: string };
 
@@ -56,7 +57,7 @@ async function measure(page: Page, input: Input, result: Result) {
   const requireSaved = (savesSettings(variant) || telemetry) && step.role !== "prior";
   const trace = await startTrace(page, o, url.hostname, aliases, input.controls ? fieldMap(input.controls) : null,
     markers, g => mark(visit, g), {
-    refusal: carriedRefusal,
+    refusal: pairs => carriedRefusal(pairs, !!input.extended),
     initiators: visit.detail && captureInitiators(visit.detail),
     flows: visit.detail?.review && captureFlows(visit.detail.review, discovery || markers ? undefined : url.href),
     beacon(position, name, fields, complete) {
@@ -67,6 +68,7 @@ async function measure(page: Page, input: Input, result: Result) {
     }
   });
   const finishNetwork = network(page, visit, markers);
+  const readContexts = input.extended ? watchContexts(page) : null;
   let stage: Gap = "navigation";
   let navigating = true;
   let documentRequests = 0;
@@ -134,11 +136,11 @@ async function measure(page: Page, input: Input, result: Result) {
     const links = await readPage(page, visit, discovery);
     if (!links) return;
     if (discovery) result.links = links;
-    const controls = await inspectControls(page, current);
+    const controls = await inspectControls(page, current, "inspect", null, !!input.extended);
     result.controls = controls;
     visit.control = controls.kind;
     visit.preferenceControl = controls.preference !== null;
-    const read = () => snapshot(page, controls, aliases, telemetry);
+    const read = () => snapshot(page, controls, aliases, telemetry, !!input.extended);
     const before = await read();
     o.before = before.state;
     visit.beforeChoice = before.source;
@@ -181,6 +183,7 @@ async function measure(page: Page, input: Input, result: Result) {
     mark(visit, signal.aborted ? "deadline" : stage);
   } finally {
     navigating = false;
+    if (readContexts && visit.detail?.review) visit.detail.review.contexts = await readContexts().catch(() => null);
     finishNetwork();
     await trace.finish().catch(() => mark(visit, "requests"));
     await page.context().unroute("**/*", restrict);
@@ -195,7 +198,7 @@ export async function runVisit(context: BrowserContext, options: Input): Promise
   const { step, variant } = options;
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(48_000)]);
   const empty = (): Result => ({
-    visit: blankVisit(step.document, { role: step.role, page: step.page }, options.detailed, options.reviewed),
+    visit: blankVisit(step.document, { role: step.role, page: step.page }, options.detailed, options.reviewed, options.extended),
     origin: options.origin, path: step.path, controls: null, links: []
   });
   let page: Page | undefined;

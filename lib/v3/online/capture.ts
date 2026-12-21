@@ -26,7 +26,7 @@ const readSurface = object({
 });
 
 export async function readPage(page: Page, visit: Visit, discover: boolean) {
-  const surface = readSurface(await page.evaluate(includeDisclosures => {
+  const surface = readSurface(await page.evaluate(({ includeDisclosures, expanded }) => {
     const root = document.documentElement;
     const body = document.body?.innerText ?? "";
     const blocks: string[] = [];
@@ -73,12 +73,27 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
     const country = root.getAttribute("data-country-code");
     const need = root.getAttribute("data-needs-consent")?.toLowerCase();
     const links: { href: string; label: string }[] = [];
-    const end = Math.min(1000, document.links.length);
-    let clipped = end < document.links.length;
+    // Under the existing 1,000-link bound, retain footer links on long
+    // pages and explicit machine-readable policy links in the head.
+    let clipped = false;
+    if (expanded) {
+      const policies = document.querySelectorAll('head link[rel~="privacy-policy" i][href]');
+      if (policies.length > 8) clipped = true;
+      for (let i = 0; i < Math.min(policies.length, 8); i++) {
+        const link = policies[i] as HTMLLinkElement;
+        if (link.href.length <= 512) links.push({ href: link.href, label: "Privacy policy" });
+        else clipped = true;
+      }
+    }
+    const end = Math.min(1000 - links.length, document.links.length);
+    if (end < document.links.length) clipped = true;
     for (let i = 0; i < end; i++) {
-      const a = document.links[i];
+      const index = expanded && i >= end / 2 ? document.links.length - end + i : i;
+      const a = document.links[index];
       if (a.href.length > 512) { clipped = true; continue; }
-      links.push({ href: a.href, label: (a.textContent || a.getAttribute("aria-label") || "").trim().slice(0, 120) });
+      const label = expanded && a.relList.contains("privacy-policy") ? "Privacy policy" :
+        (a.textContent?.trim() || a.getAttribute("aria-label") || (expanded ? a.getAttribute("title") : "") || "").trim().slice(0, 120);
+      links.push({ href: a.href, label });
     }
     const banner = document.querySelectorAll('[role="dialog"],[id*="cookie" i],[class*="consent" i],[class*="cookie-banner" i]');
     let visible = false;
@@ -104,7 +119,7 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
       country: country && /^[A-Z]{2}$/.test(country) ? country : null, gpc, dnt, banner: visible,
       needsConsent: need === "true" ? true : need === "false" ? false : null, links, clipped
     };
-  }, discover && !!visit.detail));
+  }, { includeDisclosures: discover && !!visit.detail, expanded: discover && visit.detail?.review?.contexts !== undefined }));
   check(surface.blocks.reduce((n, text) => n + text.length, surface.text.length) <= 120000);
   const o = visit.observed;
   Object.assign(o, {
@@ -157,10 +172,10 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
   return surface.links;
 }
 
-export async function snapshot(page: Page, controls: Controls, aliases: ProfileAliases, telemetry: boolean) {
+export async function snapshot(page: Page, controls: Controls, aliases: ProfileAliases, telemetry: boolean, extended = true) {
   const state = await browserState(page, { settings: fieldMap(controls), optOut: null }, aliases);
   const jar = await page.context().cookies([page.url()]);
-  const choice = readPreference(jar);
+  const choice = readPreference(jar, false, extended);
   const optOut = readPreference(jar, true);
   state.analytics = choice.state.analytics;
   state.preference = choice.state.preference;

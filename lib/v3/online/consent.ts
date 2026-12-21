@@ -7,7 +7,24 @@ import type { Source } from "./record";
 type Pair = { name: string; value: string };
 type State = { analytics: boolean | null; preference: boolean | null; optOut: boolean | null; source: Source | null };
 
-function decodePreference({ name, value }: Pair): State | null {
+// A default denial is not a recorded choice. Require the action flag
+// and a consistent closed set of categories. Never retain the consent ID.
+function cookieYes(input: string): State | null {
+  const keys = new Map<string, string>();
+  for (const part of input.split(",")) {
+    const m = /^(consentid|consent|action|necessary|functional|analytics|performance|advertisement|other):([A-Za-z0-9_+/=-]{1,256})$/.exec(part);
+    if (!m || keys.has(m[1]) || m[1] !== "consentid" && !/^(yes|no)$/.test(m[2])) return null;
+    keys.set(m[1], m[2]);
+  }
+  if (keys.get("necessary") !== "yes" || keys.get("action") !== "yes" || !keys.has("analytics") ||
+      !keys.has("consent") || !keys.has("advertisement") || !keys.has("performance")) return null;
+  const allowed = keys.get("analytics") === "yes";
+  if (allowed !== (keys.get("consent") === "yes")) return null;
+  if (!allowed && ["advertisement", "performance", "functional", "other"].some(k => keys.get(k) === "yes")) return null;
+  return { analytics: allowed, preference: null, optOut: null, source: "cookieyes" };
+}
+
+function decodePreference({ name, value }: Pair, extended: boolean, dismissed: boolean): State | null {
   if (value.length > 4096 || name.length > 128) return null;
   const k = name.toLowerCase();
   let v: string;
@@ -19,6 +36,10 @@ function decodePreference({ name, value }: Pair): State | null {
   if (/^(?:analytics[-_]consent|consent[-_]analytics|analytics[-_]storage)$/.test(k) &&
     /^(?:denied|granted|true|false|0|1|no|yes|off|on)$/i.test(v)) {
     return { analytics: /^(?:granted|true|1|yes|on)$/i.test(v), preference: null, optOut: null, source: "explicit" };
+  }
+  if (extended && name === "cookieyes-consent") return cookieYes(v);
+  if (extended && name === "cmplz_statistics" && dismissed && /^(allow|deny)$/.test(v)) {
+    return { analytics: v === "allow", preference: null, optOut: null, source: "complianz" };
   }
   if (k === "optanonconsent") {
     // A numbered group does not establish its purpose. Only a dedicated
@@ -63,11 +84,13 @@ function decodePreference({ name, value }: Pair): State | null {
 /** Distinguish anonymous site state from a request carrying that state.
  * No values or cookie names leave this reduction. Multiple competing
  * interpretations are not evidence of a saved refusal. */
-export function readPreference(items: (Pair & { expires?: number; secure?: boolean })[], telemetry = false) {
+export function readPreference(items: (Pair & { expires?: number; secure?: boolean })[], telemetry = false, extended = true) {
   const unknown = { state: { analytics: null, preference: null, optOut: null, source: null } as State, lifetime: null, secure: null };
   if (items.length > 256) return unknown;
+  const banners = items.filter(item => item.name === "cmplz_banner-status");
+  const dismissed = banners.length === 1 && banners[0].value === "dismissed";
   const candidates = items.flatMap(item => {
-    const state = decodePreference(item);
+    const state = decodePreference(item, extended, dismissed);
     return state && (telemetry ? state.optOut !== null : state.analytics !== null || state.preference !== null || state.source === "onetrust")
       ? [{ item, state }] : [];
   });
@@ -82,12 +105,12 @@ export function preferenceState(items: Pair[], telemetry = false): State {
   return readPreference(items, telemetry).state;
 }
 
-export function carriedRefusal(pairs: string[]) {
+export function carriedRefusal(pairs: string[], extended = true) {
   const items = pairs.flatMap(pair => {
     const i = pair.indexOf("=");
     return i > 0 ? [{ name: pair.slice(0, i), value: pair.slice(i + 1) }] : [];
   });
-  const state = preferenceState(items);
+  const { state } = readPreference(items, false, extended);
   return state.analytics === null ? null : !state.analytics;
 }
 

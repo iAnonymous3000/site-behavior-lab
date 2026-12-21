@@ -10,7 +10,7 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 function read(path, limit) {
   const info = statSync(path);
   assert.ok(info.isFile() && info.size <= limit);
-  return parseStrictJson(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)), limit);
+  return parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)), limit);
 }
 function sorted(x) {
   if (Array.isArray(x)) return x.map(sorted);
@@ -34,7 +34,7 @@ export function verifyStudy(file, trusted) {
   assert.equal(proof.publicKey, trusted.publicKey);
   assert.match(proof.signature, /^[a-f0-9]{128}$/);
   assert.equal(sha(canonical(evidence)), sha256);
-  assert.ok(["sbl-online/2", "sbl-online/3"].includes(evidence.intent.version));
+  assert.ok(["sbl-online/2", "sbl-online/3", "sbl-online/4"].includes(evidence.intent.version));
   assert.notEqual(evidence.stop, "interrupted");
   assert.equal(evidence.intent.authorized, true);
   assert.match(claim.deployment, /^[a-f0-9]{40}$/);

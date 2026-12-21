@@ -6,8 +6,14 @@ import { analyze, type Analysis } from "@/lib/v3/online/analysis";
 import type { Bundle } from "@/lib/v3/online/evidence";
 import { DOCUMENT, METRICS, ratio, STOP, type Reference, type Sample } from "@/lib/v3/online/observations";
 import { describeFlow, writerLabel } from "@/lib/v3/online/flow-findings";
+import { signalRecord } from "@/lib/v3/online/signal-coverage";
+import { incomplete } from "@/lib/v3/online/coverage";
+import { pageConflict, pointName, stableExit } from "@/lib/v3/online/location";
+import { requiresUS } from "@/lib/v3/online/protocol";
 import { markdown } from "@/lib/v3/online/markdown";
 import { destinationLabel, sourceLabel } from "@/lib/v3/online/attribution";
+import { Answers } from "./answers";
+import { EvidenceCopy } from "./evidence-copy";
 import { NextStep } from "./next-step";
 import { ReceiptCheck } from "./receipt-check";
 import { downloadText } from "./findings";
@@ -213,12 +219,23 @@ function Detail({ record }: { record: Reference }) {
   const { sample, matches } = record;
   const v = sample.visit!;
   const o = v.observed;
+  const signal = signalRecord(v);
+  const status = (value: boolean | null) => value === null ? "unknown" : value ? "on" : "off or absent";
   return <>
+    {sample.diagnostic && <p className={s.notice}>Additional test · {sample.diagnostic} Excluded from primary counts.</p>}
     <p>{sample.step.path} · {sample.step.role} · {sample.reasons.join(", ") || "Visit checks passed"}</p>
     <p>Recognized control · {v.control} · Saved state source · {v.readback ?? "unconfirmed"}
       {v.successMessage && " · Success message observed"}</p>
     {v.after && <p>After scrolling · {v.after.cookies} cookies in this profile, {v.after.thirdParty} third-party,
       {" "}{v.after.persistent} persistent. Page storage · {v.after.local ?? "unknown"} local and {v.after.session ?? "unknown"} session entries.</p>}
+    <p>GPC · document header {status(signal.documentGpc)} · page property {status(signal.pageGpc)}.
+      {" "}DNT · document header {status(signal.documentDnt)} · page property {status(signal.pageDnt)}.</p>
+    {signal.contexts ? <details>
+      <summary>GPC in embedded pages and workers · {signal.contexts.rows.length}{signal.contexts.limited ? " · partial" : ""}</summary>
+      <p>Property sampled near the end. Worker and frame signals do not establish how a site handled a request.</p>
+      {signal.contexts.rows.map((item, i) => <p key={i}>{item.kind} · <bdi>{item.site ?? "Site unknown"}</bdi> · GPC {item.gpc}</p>)}
+      <code>{sample.path + "/detail/review/contexts"}</code>
+    </details> : <p>Embedded and worker GPC readings unavailable.</p>}
     <p>{v.fingerprint ? "Frame signals · " + (v.fingerprint.signals.join(", ") || "None recognized") +
       " · " + v.fingerprint.readable + "/" + v.fingerprint.frames + " frames read" + (v.fingerprint.limited ? " · Partial" : "") : "Frame signals unavailable."}</p>
     {v.detail?.frames.map(f => <p key={f.index}>Frame {f.index} · <bdi>{f.site ?? "Site unknown"}</bdi> · {f.signals.join(", ")}</p>)}
@@ -240,7 +257,7 @@ function Detail({ record }: { record: Reference }) {
       open={record.flows?.length ? true : undefined}>
       <summary>Request paths and field categories · {v.detail.review.flows.length} matches</summary>
       <p>{writerLabel(v)}</p>
-      <p>Selected successful main-frame requests. Caller labels come from the browser. A name match alone cannot identify the value or purpose. HTTP headers can set, overwrite or delete cookies.</p>
+      <p>Selected successful page, frame and service worker requests where supported. Caller labels come from the browser. A name match alone cannot identify the value or purpose. HTTP headers can set, overwrite or delete cookies.</p>
       {(v.detail.review.limited || v.detail.review.incompleteFields) &&
         <p className={s.notice}>Some {v.detail.review.limited ? "routes" : "request bodies"} could not be assessed.</p>}
       {v.detail.review.flows.map((item, index) => <div key={item.position} className={c.finding}>
@@ -279,9 +296,10 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
   };
   const check = expected.toLowerCase().trim();
   const list = report.all.filter(s => s.visit);
-  const limited = list.filter(s => s.reasons.length || s.visit!.incompleteNetwork);
+  const limited = list.filter(incomplete);
   const name = "investigation-" + file.startedAt.slice(0, 10);
-  const { headline, flagged } = report;
+  const { headline, flagged, government } = report;
+  const office = government?.match;
   const jump = (target: string) => {
     const element = document.getElementById(target);
     element?.focus({ preventScroll: true });
@@ -292,6 +310,18 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
       <div className={s.kicker}>{imported ? "Imported evidence · No new visits" : "Online investigation"} · {file.startedAt.slice(0, 10)} UTC</div>
       <h2><bdi>{new URL(file.intent.origin).hostname}</bdi></h2>
       <p>{STOP[file.stop]} · {report.region}</p>
+      {file.location && <details>
+        <summary>How the scanner location was checked</summary>
+        <p>Container country · {file.location.placement ?? "Unknown"}.
+          {" "}Before · {file.location.before ? pointName(file.location.before) : "Unknown"}.
+          {" "}After · {file.location.after ? pointName(file.location.after) : "Unknown"}.</p>
+        <p>The scanner checks its route to our edge when managed placement is available. Both checks must agree with the placement country and with each other.
+          A state code is a network estimate. The website may see a different route or apply a different policy.</p>
+        <code>/evidence/location</code>
+      </details>}
+      {requiresUS(file.intent) && (!stableExit(file.location) || pageConflict(file)) && <p className={s.notice}>
+        US start requested. Location evidence is incomplete or conflicting. The study cannot establish a US visitor experience.
+      </p>}
       <p className={s.muted}>{report.coverage}</p>
       <p><strong>{report.study.repeat ? "Repeat mode" : "Standard mode"}</strong> · {report.study.line}</p>
     </header>
@@ -301,7 +331,7 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
       <h3>{headline.question}</h3>
       <p>{headline.answer}</p><p className={s.muted}>{headline.limit}</p>
       {flagged?.signalLead && <div className={c.passage}>
-        {headline.key !== "dnt-ads" && <><p>{flagged.signalLead.answer}</p><p className={s.muted}>{flagged.limit}</p></>}
+        {headline.key !== flagged.kind && <><p>{flagged.signalLead.answer}</p><p className={s.muted}>{flagged.limit}</p></>}
         <button type="button" onClick={() => jump("passage-" + flagged.id)}>Check the exact statement · {flagged.id}</button>
       </div>}
       <Pointers items={headline.refs} show={show} />
@@ -311,6 +341,7 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
     </section>
     <Coverage report={report} show={show} />
     <nav className={c.outline} aria-label="Report sections">
+      <button type="button" onClick={() => jump("investigation-answers")}>Quick answers</button>
       <button type="button" onClick={() => jump("site-statements")}>Site statements</button>
       {report.matrix.length > 0 && <button type="button" onClick={() => jump("visit-comparison")}>Compare visits</button>}
       <button type="button" onClick={() => jump("report-findings")}>All findings</button>
@@ -325,6 +356,7 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
       <p className={s.muted}>Save before leaving. No share link was created. The files contain the site and document paths.</p>
       <p>{bundle.receipt ? "Signed receipt included. Compare the key below to verify the issuer." :
         "Unsigned evidence. The digest checks integrity only."}</p>
+      <EvidenceCopy key={bundle.sha256} studies={[{ raw, bundle }]} />
       <details>
         <summary>Check evidence integrity</summary>
         <p>Structure and evidence digest checked. Findings recalculated in this tab.
@@ -341,8 +373,9 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
     {(limited.length > 0 || file.stop !== "complete") && <details className={s.notice}>
       <summary>{file.stop !== "complete" && "Run stopped early. "}{limited.length} visits with incomplete evidence</summary>
       <p>A missing or interrupted observation is never a clean result. The inventory may include partial visits.</p>
-      {limited.map(r => <p key={r.id}>{r.id} · {r.step.path} · {r.reasons.join(", ") || "Network inventory incomplete"}</p>)}
+      {limited.map(r => <p key={r.id}>{r.id} · {r.step.path} · {r.reasons.join(", ") || (r.visit!.incompleteNetwork ? "Network inventory incomplete" : "Route or request field coverage incomplete")}</p>)}
     </details>}
+    <Answers key={"answers-" + bundle.sha256} bundle={bundle} report={report} show={show} />
     {report.visitor && <section>
       <h3>{report.visitor.question}</h3>
       <p>{report.visitor.answer}</p><p className={s.muted}>{report.visitor.limit}</p>
@@ -363,7 +396,15 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
     <section>
       <h3 id="report-next" tabIndex={-1}>What to check next</h3>
       <ul>{report.actions.map(q => <li key={q}>{q}</li>)}</ul>
-      <NextStep lead={{ domain: new URL(file.origin).hostname, date: file.startedAt.slice(0, 10),
+      {government && <div className={c.finding}>
+        <h4>Which public office should I ask?</h4>
+        {office ? <p>The federal directory listed <bdi>{office.domain}</bdi> under {office.agency}
+          {" "}on {office.scanned.slice(0, 10)}. <a href={office.source} rel="noreferrer">Directory source</a>.</p> :
+          <p>The domain suggests a public service. No exact match was found in the local federal directory.</p>}
+        <p>{government.limit}</p>
+        {office && <p>Directory SHA-256 · <code>{office.sha256}</code></p>}
+      </div>}
+      <NextStep lead={{ domain: new URL(file.origin).hostname, agency: office?.agency, date: file.startedAt.slice(0, 10),
         question: "Can you clarify this question and identify the applicable settings? " + headline.question,
         observation: headline.answer, limit: headline.limit }} />
       <h3>How to read this result</h3>
@@ -377,7 +418,7 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
           <select className={c.selector} value={selected.sample.id}
             onChange={e => setSelected(ref(list.find(r => r.id === e.currentTarget.value)!))}>
             {list.map(r => <option key={r.id} value={r.id}>
-              {r.id} · {r.profile < 0 ? "Discovery" : report.name(r.mode)} · {report.page(r)} · {r.step.role}
+              {r.id} · {r.profile < 0 ? "Discovery" : report.name(r.mode)} · {report.page(r)} · {r.step.role}{r.diagnostic ? " · additional test" : ""}
             </option>)}
           </select>
         </label>

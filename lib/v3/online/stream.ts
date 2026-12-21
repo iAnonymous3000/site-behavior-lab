@@ -1,3 +1,4 @@
+import { LocationUnavailable } from "./check-exit";
 import { PublicFacingError } from "../../public-errors";
 import { extendChain, type Capture } from "./receipt";
 import { digest, type Bundle } from "./evidence";
@@ -36,11 +37,12 @@ export function investigationStream(intent: Intent, signal: AbortSignal, run: Ru
             chain = extendChain(chain, step, capture);
             send({ capture, chain });
           });
-          const { stop, elapsed, related } = file.evidence;
-          const end = { stop, elapsed, related, sha256: file.sha256 };
+          const { stop, elapsed, related, location } = file.evidence;
+          const end = { stop, elapsed, related, sha256: file.sha256, ...(location && { location }) };
           send(deployment ? { end, claim: makeClaim(file, deployment) } : { end });
         } catch (error) {
-          send({ error: error instanceof PublicFacingError && error.status === 400 ? "target" : "unavailable" });
+          send({ error: error instanceof LocationUnavailable ? "location" :
+            error instanceof PublicFacingError && error.status === 400 ? "target" : "unavailable" });
         } finally {
           clearInterval(heartbeat);
           combined.removeEventListener("abort", abort);

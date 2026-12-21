@@ -1,8 +1,11 @@
 import { channelCounts, requestSummary } from "./activity";
+import { routesIncomplete } from "./collection";
 import type { Analysis } from "./analysis";
 import type { Bundle } from "./evidence";
 import { DOCUMENT, METRICS, ratio, STOP } from "./observations";
 import { describeFlow, writerLabel } from "./flow-findings";
+import { investigationBrief, traces } from "./brief";
+import { evidenceRows } from "./references";
 import { keyFingerprint } from "./signature";
 
 export function markdown(bundle: Bundle, result: Analysis) {
@@ -14,14 +17,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
     "## " + result.headline.question, "", result.headline.answer, "", result.headline.limit, ""
   ];
   function evidenceFor(q: Pick<Analysis["headline"], "refs">) {
-    const pointers = q.refs.flatMap(({ sample, matches, initiators, flows }) => {
-      const v = sample.visit;
-      if (!v) return [];
-      const requests = matches.map(r => sample.id + " `" + sample.path + "/observed/requests/" + v.observed.requests.indexOf(r) + "`");
-      const scripts = (initiators ?? []).map(item => sample.id + " `" + sample.path + "/detail/initiators/" + v.detail!.initiators.indexOf(item) + "`");
-      const paths = (flows ?? []).map(item => sample.id + " `" + sample.path + "/detail/review/flows/" + v.detail!.review!.flows.indexOf(item) + "`");
-      return requests.length || scripts.length || paths.length ? [...requests, ...scripts, ...paths] : [sample.id + " `" + sample.path + "`"];
-    });
+    const pointers = q.refs.flatMap(r => evidenceRows(r).map(path => r.sample.id + " `" + path + "`"));
     if (!pointers.length) return;
     const visits = [...new Set(q.refs.flatMap(r => r.sample.visit ? [r.sample.id] : []))];
     const paths = [...new Set(pointers)];
@@ -32,10 +28,16 @@ export function markdown(bundle: Bundle, result: Analysis) {
   evidenceFor(result.headline);
   if (result.flagged?.signalLead) {
     const d = result.flagged;
-    if (result.headline.key !== "dnt-ads") lines.push("Do Not Track · " + result.flagged.signalLead.answer, "", d.limit, "");
+    if (result.headline.key !== d.kind) lines.push((d.kind === "gpc-ads" ? "Global Privacy Control · " : "Do Not Track · ") + result.flagged.signalLead.answer, "", d.limit, "");
     lines.push("Check the scope of " + d.id + " in the statement review below. Source · " + d.pointer, "");
   }
   lines.push("## Findings", "");
+  if (result.government) {
+    const { match, task, records, limit } = result.government;
+    lines.push("### Public records and agency review", "", task, "", records, "", limit, "");
+    if (match) lines.push(match.domain + " · " + match.agency + " · directory dated " + match.scanned.slice(0, 10),
+      "", "Source · " + match.source, "", "Source SHA-256 · " + match.sha256, "");
+  }
   if (result.highlights.length) lines.push(...result.highlights.map(q => "- " + q.summary), "");
   if (result.visitor) {
     lines.push("### " + result.visitor.question, "", result.visitor.answer, "", result.visitor.limit, "");
@@ -55,6 +57,11 @@ export function markdown(bundle: Bundle, result: Analysis) {
   }
   const keys = (Object.keys(METRICS) as (keyof typeof METRICS)[]).filter(k =>
     !["stripe", "account", "tags"].includes(k) || result.matrix.some(m => m.metrics[k].yes));
+  const host = new URL(f.origin).hostname;
+  const answers = investigationBrief(bundle, result, result.all.flatMap(s => traces(s, host)));
+  lines.push("## Six questions about this study", "");
+  for (const line of answers) lines.push("### " + line.question, "", line.answer, "",
+    line.limit, "", line.next, "", "Evidence · " + line.pointers.map(p => "`" + p + "`").join(", "), "");
   lines.push("## Visits by condition", "",
     "Cells count visits with a match out of conclusive visits. The same profile can contribute to more than one page.", "",
     "| Condition | Page | " + keys.map(k => METRICS[k]).join(" | ") + " |",
@@ -110,7 +117,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
   const reviewed = result.all.filter(s => s.visit?.detail?.review);
   if (reviewed.length) {
     lines.push("", "## Request paths and field categories", "",
-      "Selected successful main-frame responses. Fields are classified by name. Only a page match compares a value with the exact public test address. " +
+      "Selected successful responses from the page and, when available, frames and service workers. Fields are classified by name. Only a page match compares a value with the exact public test address. " +
       "A script response cannot prove execution. A Set-Cookie header can overwrite or delete a cookie and can be rejected.", "");
     for (const s of reviewed) {
       const r = s.visit!.detail!.review!;
@@ -134,6 +141,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
     lines.push("- " + s.id + " · " + (s.profile < 0 ? "Discovery" : result.name(s.mode) + " · round " + s.round) +
       " · " + s.step.role + " · `" + s.step.path + "` · " + (s.reasons.join(", ") || "visit checks passed") +
       (s.visit?.incompleteNetwork ? " · incomplete network inventory" : "") +
+      (s.visit && routesIncomplete(s.visit) ? " · incomplete route or request field coverage" : "") +
       (s.visit?.detail?.limitedInitiators ? " · partial initiator coverage" : ""));
   }
   lines.push("", "## Verify", "", "Open the accompanying evidence JSON in Site Behavior Lab’s Investigate page. It recalculates the findings in your tab.",

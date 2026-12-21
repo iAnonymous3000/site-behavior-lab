@@ -1,6 +1,8 @@
 import type { Bundle } from "../online/evidence";
-import { afterScroll, at, beacon, qualifying, ratio, repeated, samples, type Metric } from "../online/observations";
+import { at, collection, ratio, repeated, samples, type Metric } from "../online/observations";
 import { chooseControls } from "../online/schedule";
+import { routesIncomplete } from "../online/collection";
+import { pageConflict, pointName, stableExit, type ExitPoint } from "../online/location";
 import { repeats } from "../online/protocol";
 import { flowMetric, adScripts } from "../online/flow-findings";
 import { isThirdParty } from "../../domain-utils";
@@ -10,16 +12,15 @@ function outcomes(bundle: Bundle) {
   const host = new URL(file.origin).hostname;
   const rows = samples(file).filter(s => s.profile >= 0 && s.round <= 2);
   const home = (mode: "gpc" | "dnt" | "default") => at(rows, mode, "entry");
-  const use = (group: typeof rows) => qualifying(group, (_, r) => beacon(r));
-  const ad = (mode: "dnt" | "default") => flowMetric(home(mode), f => adScripts.includes(f.route) && isThirdParty(host, f.site));
+  const ad = (mode: "dnt" | "default") => flowMetric(home(mode), f => !f.via && adScripts.includes(f.route) && isThirdParty(host, f.site));
   const afterChoice = rows.filter(s => s.mode === "analytics-off");
   const measures: [string, Metric][] = [
-    ["Homepage · default", use(home("default"))],
-    ["Homepage · Global Privacy Control", use(home("gpc"))],
-    ["Homepage · Do Not Track", use(home("dnt"))],
-    ["Second page · default", use(at(rows, "default", "related"))],
-    ["Later scroll after confirmed refusal", qualifying(afterChoice.filter(s => s.step.role === "settings"), afterScroll)],
-    ["Reopened with saved refusal", use(afterChoice.filter(s => s.step.role === "reopened"))],
+    ["Homepage · default", collection(home("default"))],
+    ["Homepage · Global Privacy Control", collection(home("gpc"))],
+    ["Homepage · Do Not Track", collection(home("dnt"))],
+    ["Second page · default", collection(at(rows, "default", "related"))],
+    ["Later scroll after confirmed refusal", collection(afterChoice.filter(s => s.step.role === "settings"), "scroll")],
+    ["Reopened with saved refusal", collection(afterChoice.filter(s => s.step.role === "reopened"))],
     ["Selected ad script responses · default homepage", ad("default")],
     ["Selected ad script responses · Do Not Track homepage", ad("dnt")]
   ];
@@ -59,39 +60,88 @@ function comparability(a: Bundle, b: Bundle) {
   };
   return JSON.stringify(setup(x)) !== JSON.stringify(setup(y)) ? "Pages or controls differ." : null;
 }
-function pairReason(a: Metric, b: Metric) {
+// A region contrast is descriptive. The two sessions can still differ
+// in time, routing or personalization. Do not present it as a time trend.
+function geography(a: Bundle, b: Bundle): {
+  axis: "page" | "unknown" | "region" | "time"; reason: string | null; x?: ExitPoint; y?: ExitPoint;
+} {
+  const x = stableExit(a.evidence.location);
+  const y = stableExit(b.evidence.location);
+  if (!a.evidence.location && !b.evidence.location) return { axis: "page" as const, reason: null };
+  const withheld = (reason: string) => ({ axis: "unknown" as const, reason });
+  if (!x || !y) return withheld("A scanner region is unverified or changed during collection.");
+  if (pageConflict(a.evidence) || pageConflict(b.evidence)) return withheld("A page-reported region conflicts with the scanner.");
+  if (x.country === y.country && !!x.state !== !!y.state) return withheld("Different state coverage between the scanner region checks.");
+  if (pointName(x) === pointName(y)) return { axis: "time" as const, x, y, reason: null };
+  if (x.country !== "US" && y.country !== "US") return withheld("A regional comparison needs at least one US study.");
+  if (Date.parse(b.evidence.startedAt) - Date.parse(a.evidence.startedAt) > 86_400_000) {
+    return withheld("The regional comparison window exceeds 24 hours.");
+  }
+  return { axis: "region" as const, x, y, reason: null };
+}
+
+function pairReason(a: Metric, b: Metric, first?: ExitPoint, second?: ExitPoint) {
   if (!repeated(a) || !repeated(b) || a.tested !== b.tested) return "Two complete rounds per study are required.";
   for (const [i, { sample: x }] of a.refs.entries()) {
     const y = b.refs[i].sample;
     if (x.round !== y.round || x.step.path !== y.step.path || x.firstInProfile !== y.firstInProfile ||
         x.visit?.readback !== y.visit?.readback) return "Different order, page or choice evidence.";
-    if (!x.visit?.observed.region || x.visit.observed.region !== y.visit?.observed.region) return "Page-reported region missing or different.";
-    if (x.visit.incompleteNetwork || y.visit!.incompleteNetwork) return "Network coverage was incomplete.";
+    const u = x.visit?.observed.region, v = y.visit?.observed.region;
+    if (first && second) {
+      if (!!u !== !!v || (u && u !== first.country) || (v && v !== second.country)) {
+        return "Page-reported region conflicts with the scanner or has different coverage.";
+      }
+    } else if (!u || u !== v) return "Page-reported region missing or different.";
+    if (x.visit!.incompleteNetwork || y.visit!.incompleteNetwork) return "Network coverage was incomplete.";
+    if (routesIncomplete(x.visit!) || routesIncomplete(y.visit!)) return "Route or request field coverage was incomplete.";
   }
   return null;
 }
 export function compareStudies(a: Bundle, b: Bundle) {
-  const blocked = comparability(a, b);
+  const geo = geography(a, b);
+  const blocked = comparability(a, b) ?? geo.reason;
+  const axis = blocked ? "unknown" : geo.axis;
+  const locations = !blocked && geo.x && geo.y ? [pointName(geo.x), pointName(geo.y)] : null;
   const earlier = outcomes(a);
   const paired = outcomes(b).flatMap(([question, current], index) => {
     const prior = earlier[index][1];
     if (!prior.planned && !current.planned) return [];
-    const reason = blocked ?? pairReason(prior, current);
+    const reason = blocked ?? pairReason(prior, current, geo.x, geo.y);
     const count = (v: Metric) => ratio(v) + " · " + v.refs.map(r => r.sample.id).join(", ");
     return [{
       question, first: count(prior), second: count(current), reason,
-      result: reason ? "Comparison withheld" :
+      result: reason ? "Comparison withheld" : axis === "region" ?
+        prior.yes === current.yes ? "Same count across regions" : "Different counts across regions" :
         prior.yes === current.yes ? "Same recorded count" : current.yes > prior.yes ? "More matching visits" : "Fewer matching visits"
     }];
   });
-  const notices = a.evidence.discovery.flatMap(({ path, visit }) => {
-    const next = b.evidence.discovery.find(n => n.path === path)?.visit;
-    if (!visit.notice?.identified) return [];
-    const available = !blocked && next?.document === visit.document &&
-      !visit.observed.gaps.length && !visit.notice.truncated && next?.notice?.identified &&
-      !next.observed.gaps.length && !next.notice.truncated;
-    return [{ path, result: !available ? "No comparable document" :
-      visit.notice.sha256 === next!.notice!.sha256 ? "Same normalized text" : "Normalized text changed. Check the wording and page layout." }];
+  const paths = [...new Set([a, b].flatMap(study => study.evidence.discovery.flatMap(item =>
+    item.visit.notice?.identified ? [item.path] : [])))];
+  const notices = paths.map(path => {
+    const document = (study: Bundle) => {
+      const index = study.evidence.discovery.findIndex(n => n.path === path);
+      const visit = study.evidence.discovery[index]?.visit;
+      if (!visit?.notice?.identified || visit.notice.truncated || visit.observed.gaps.length) return null;
+      const point = "/evidence/discovery/" + index + "/visit/notice";
+      const date = visit.detail?.review?.date;
+      return { role: visit.document, notice: visit.notice, point, date: date ? date.label + " " + date.day : null };
+    };
+    const before = document(a), after = document(b);
+    if (blocked || !before || !after || before.role !== after.role) return {
+      path, result: "No comparable document", earlierDate: null, laterDate: null, changes: []
+    };
+    const kinds = new Set([...before.notice.statements, ...after.notice.statements].map(s => s.kind));
+    const changes = [...kinds].map(kind => {
+      const i = before.notice.statements.findIndex(s => s.kind === kind);
+      const j = after.notice.statements.findIndex(s => s.kind === kind);
+      const change = i < 0 ? "later match only" : j < 0 ? "earlier match only" :
+        before.notice.statements[i].quote === after.notice.statements[j].quote ? "same quote" : "different quote";
+      return { kind, change, earlier: i < 0 ? null : before.point + "/statements/" + i,
+        later: j < 0 ? null : after.point + "/statements/" + j };
+    });
+    return { path, result: before.notice.sha256 === after.notice.sha256 ?
+      "Same normalized text" : "Normalized text changed. Check the wording and page layout.",
+      earlierDate: before.date, laterDate: after.date, changes };
   });
-  return { blocked, paired, notices };
+  return { axis, locations, blocked, paired, notices };
 }

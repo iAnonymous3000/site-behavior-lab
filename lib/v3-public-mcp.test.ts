@@ -30,7 +30,7 @@ test("tools are read-only and refer to exactly the same dated evidence as the pu
   const index = agentIndex();
   assert.equal(index.questions.length, 10);
   assert.equal(index.scans.length, publications.length);
-  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare"]);
+  assert.deepEqual(tools.map(t => t.name), ["search", "fetch", "lookup", "compare", "propose"]);
   assert.ok(tools.every(t => t.annotations.readOnlyHint && !t.annotations.openWorldHint &&
     !t.annotations.destructiveHint && !t.inputSchema.additionalProperties));
   const ids = new Set<string>();

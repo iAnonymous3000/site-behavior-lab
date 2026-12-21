@@ -3,7 +3,9 @@
 [Enter a domain](https://sitebehavior.org/investigate/live/), choose the
 checks, confirm permission and start. Keep the tab open for several minutes.
 The Lab runs Chromium on the scanner. You need no local software, account,
-API key or test plan on the public site.
+API key or test plan on the public site. The investigator does not type
+into forms or sign in. Seeing a form event or a contact field cannot
+establish that the site recorded anything a visitor typed.
 
 A useful first question is whether a request starts after a refusal, while
 an old identifier is still in its Cookie header. Check the original event,
@@ -26,9 +28,13 @@ Seeing the cookie in storage alone cannot answer that question.
 - **Limits beside the evidence.** A blocked page, incomplete capture,
   ambiguous choice or unreadable signal can prevent a comparison. The
   timeline retains available evidence even when a visit cannot contribute.
+- **Six questions.** Check the event, field categories, responding sites,
+  statement, experiment and next investigation. Open the source visits to
+  trace a specific response. A matched field class does not reveal its value.
 - **A portable result.** Save the Markdown report and the evidence JSON
   before leaving. The service creates no report link. Treat both files as
-  sensitive.
+  sensitive. [Prepare a copy](private-evidence.md) for a reader, use the
+  local connector or preserve an original with a separate timestamp.
 
 ## How to check a report
 
@@ -55,7 +61,7 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-Hosted `sbl-online/3` and earlier `sbl-online/2` studies include a signed receipt when the scanner
+Hosted `sbl-online/4`, `sbl-online/3` and `sbl-online/2` studies include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
@@ -114,13 +120,32 @@ selection, both fields off or the header-only pair can be omitted. A
 failure consumes its slot. Repetition uses the same limits and requires
 permission for HTTPS choice tests.
 
-In `sbl-online/3`, discovery can reserve one more fresh pair of homepage
+Starting with `sbl-online/3`, discovery can reserve one more fresh pair of homepage
 visits. A recognized Do Not Track clause takes priority, then a Global
 Privacy Control clause, then selected advertising routes and sensitive
 field names. The extra pair repeats the default and selected condition
 if both fit. It is chosen before experiment outcomes are known. The report
 identifies the choice and which checks did not fit. A study can observe
 a signal without establishing that a server honored it.
+
+Version 4 can also use a spare pair after the entire primary plan. This
+only applies if the earlier rule did not select a pair, the original
+visits fit, and two more fit. Check GPC, DNT, then default homepage trials
+for an inconclusive or inconsistent recognized event response. Repeat
+default and that signal, using GPC for inconsistent default results.
+Neither visit changes the original denominator. There is no loop, retry of
+an access denial, or new choice or marker test.
+
+Version 4 considers disclosure links in the footer, selected document
+metadata and public service paths within the same link and origin rules.
+Link truncation still appears as missing coverage. A recognized clause
+can select a script comparison for GPC or DNT. The report distinguishes
+use of Google Analytics, third-party ad tools, federal analytics and data
+sharing. Server use, onward transfer and purpose may require records.
+For government sites, an exact federal directory match is a lead for
+finding the responsible office. A filename alone cannot attribute a GA4
+request to a program. The report looks for a direct script caller and a
+unique earlier matching load in the same visit.
 
 During discovery, a language or country prefix can change on a short
 public path on the same HTTPS origin. The scanner checks the redirect
@@ -144,12 +169,59 @@ headers, confirmations and later documents. It has a smaller adaptive
 budget. It does not consult a prewritten verdict, infer hidden settings,
 review a site's source repository or guarantee identical findings.
 
+## Scanner region
+
+A hosted scanner with complete [container placement metadata](https://developers.cloudflare.com/containers/configuration/environment-variables/)
+checks its own route to the Lab edge before and after collection. The
+fixed HEAD request to `/api/v3/investigate/egress` carries no target, client
+address, credentials, cookies, case identifier or report. The edge sees
+the scanner connection and returns a coarse country and, when recognized,
+US state or DC from [Cloudflare request metadata](https://developers.cloudflare.com/workers/runtime-apis/request/).
+It starts no container. No third-party location service, dedicated regional
+pool, state selection or automatic retry is involved.
+
+**Require a US scanner network at the start** requires both placement and
+the first edge observation to indicate the US before resolving the target.
+An unavailable check ends the attempt, which can consume quota. The
+signed result records available checks. A stable label requires both
+checks and placement to agree on the country, and matching state coverage.
+A website can see a different route. A page's label is a separate hint.
+
+For a regional comparison, at least one study must be in the US. The
+24-hour maximum between starts is a conservative comparison rule. It
+cannot isolate geography from time, routing, personalization or experiments.
+The studies also need matched signed builds, key, browser, origin, options,
+pages, controls, order, usable rounds and compatible page region evidence.
+A conflicting page label, changing exit or incomplete location evidence
+withholds the comparison. Earlier studies without these checks retain
+their page-label comparison and cannot establish a verified scanner region.
+
 ## Coverage and interpretation
 
 - A decoded match needs a recognized format and a qualifying 2xx response.
   A preflight, redirect, failed request, cache or worker-local answer is
   insufficient for the strict event checks. The separate domain inventory
   can include cache hits. Attempts and responses are shown separately.
+- Version 4 checks selected requests compatible with
+  [Matomo](https://developer.matomo.org/api-reference/tracking-api),
+  [Plausible](https://plausible.io/docs/events-api) and
+  [Umami](https://docs.umami.is/docs/api/sending-stats), including first-party
+  routes. Both path and structure must match. A compatible format alone
+  cannot identify a vendor, account or recipient. The visit comparison counts
+  recognized beacons, these event routes and selected ad conversion and
+  remarketing responses once per visit. Missing network, route or field
+  coverage withholds a zero. The header check counts each matching request
+  once and reports missing headers separately. Route records alone cannot
+  establish when a response arrived relative to a choice. A service worker can
+  answer locally. The request view separates owners, recorded header
+  evidence and responses. Up to 32 frames and workers per visit can be
+  sampled for their exposed GPC property. A late sample can miss short-lived
+  contexts or reflect a property changed by the page. Missing observations
+  remain unknown. Script links stop at the limit of the recorded chain.
+- Selected CookieYes negative action states and Complianz statistics denial
+  with a dismissed banner are supported alongside the earlier signals.
+  These checks cover particular cookie formats. A click or vanished dialog
+  alone is insufficient. Ambiguity or a lost state withholds the comparison.
 - The browser reduces GA4 fields, supported analytics and advertising
   formats, selected attribution and payment activity, storage counts,
   tag commands and frame-level behavior. A catalog label is an attribution
@@ -275,7 +347,8 @@ A per-run resource limit cannot guarantee an account-wide billing ceiling.
 
 The dedicated route `POST /api/v3/investigate` takes a versioned intent.
 It accepts no plan, arbitrary URL path, selectors, injected code, region
-or publishing options. It streams newline-delimited progress and visit
+routing or publishing options. Version 4 accepts an optional `requireUS: true`
+start condition. It streams newline-delimited progress and visit
 receipts followed by a final digest or a terminal error. Each receipt
 binds the submitted intent, previous receipt, visit and announced step.
 The tab checks the chain and the digest of the entire reconstructed file. Public scans on

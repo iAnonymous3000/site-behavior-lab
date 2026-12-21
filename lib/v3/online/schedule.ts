@@ -1,12 +1,13 @@
 import { changesChoice, type Step, type Variant } from "../journey/plan";
 import { check } from "../journey/shape";
 import { supporting } from "./review";
-import { ONLINE_VERSION, repeats, VISIT_LIMIT } from "./protocol";
+import { collectionEvidence } from "./collection";
+import { hasReview, ONLINE_VERSION, repeats, visitCeiling, VISIT_LIMIT } from "./protocol";
 import type { Case, Discovery, Visit } from "./record";
 import type { Purpose } from "./discovery";
 
 export type VisitStep = Step & { document: Purpose; path: string };
-export type Trial = { variant: Variant; round: number; visits: VisitStep[] };
+export type Trial = { variant: Variant; round: number; visits: VisitStep[]; diagnostic?: string };
 type Inputs = Pick<Case, "discovery" | "intent" | "origin" | "related">;
 
 export function usable(visit: Visit) {
@@ -30,14 +31,14 @@ export function chooseControls(discovery: Discovery[]) {
 /** Precommit one fresh pair from discovery alone. Never choose a retest
  * because an experiment failed or because a result looks surprising. */
 export function followUp({ intent, discovery }: Inputs) {
-  if (intent.version !== ONLINE_VERSION) return null;
+  if (!hasReview(intent.version)) return null;
   const pages = discovery.filter(d => usable(d.visit) && d.visit.notice?.identified && !d.visit.notice.truncated);
   const promises = pages.flatMap(d => d.visit.notice!.statements.map(s => s.kind));
   if (promises.includes("dnt-ads") || promises.includes("dnt-metrics")) {
     return { signal: "dnt", reason: "A notice describes Do Not Track." } as const;
   }
-  if (promises.includes("honors-gpc") || promises.includes("gpc-sale")) {
-    return { signal: "gpc", reason: "A notice mentions honoring Global Privacy Control." } as const;
+  if (promises.includes("honors-gpc") || promises.includes("gpc-sale") || promises.includes("gpc-ads")) {
+    return { signal: "gpc", reason: "A notice describes a Global Privacy Control response." } as const;
   }
   if (discovery[0]?.visit.detail?.review?.flows.some(f => f.route.startsWith("ads-") ||
     f.fields.some(k => ["health", "identity", "financial", "benefits"].includes(k)))) {
@@ -48,7 +49,7 @@ export function followUp({ intent, discovery }: Inputs) {
 
 /** Reconstruct the schedule from public choices and the discovery record.
  * A browser failure cannot shrink a denominator or buy a replacement visit. */
-export function schedule({ discovery, intent, origin, related }: Inputs): Trial[] {
+function primaryPlan({ discovery, intent, origin, related }: Inputs): Trial[] {
   const entry = discovery[0];
   if (!entry || !usable(entry.visit)) return [];
   const pages: VisitStep[] = [{ role: "page", page: 1, document: "entry", path: entry.path }];
@@ -158,4 +159,41 @@ export function schedule({ discovery, intent, origin, related }: Inputs): Trial[
 
   check(total() <= VISIT_LIMIT);
   return trials;
+}
+
+/** Version 4 has one bounded, prespecified decision after the entire
+ * original plan. It can use remaining space for an observational pair,
+ * never replace a visit or change a primary count. Do not retry a block. */
+export function schedule(input: Inputs & Partial<Pick<Case, "profiles">>): Trial[] {
+  const plan = primaryPlan(input);
+  const { profiles = [], intent, discovery } = input;
+  if (intent.version !== ONLINE_VERSION || !plan.length || profiles.length < plan.length ||
+      followUp(input) || plan.some(p => p.round === 3)) return plan;
+  const used = plan.reduce((n, p) => n + p.visits.length, discovery.length);
+  if (used + 2 > visitCeiling(intent.choices, intent.markers)) return plan;
+  const trials = new Map<Variant, ("matched" | "quiet" | "unknown")[]>();
+  for (const [i, p] of plan.entries()) {
+    const profile = profiles[i];
+    if (profile.visits.length !== p.visits.length) return plan;
+    for (const [j, v] of profile.visits.entries()) {
+      const o = v.observed;
+      if (o.status !== 200 || o.gaps.some(g => !["signal", "missing-headers", "decoding", "requests"].includes(g))) return plan;
+      if (p.visits[j].document !== "entry" || p.visits[j].role !== "page" ||
+          !["default", "gpc", "dnt"].includes(p.variant)) continue;
+      const { result } = collectionEvidence(v);
+      const group = trials.get(p.variant) ?? [];
+      group.push(o.gaps.length || v.incompleteNetwork || result === null ? "unknown" : result ? "matched" : "quiet");
+      trials.set(p.variant, group);
+    }
+  }
+  for (const variant of ["gpc", "dnt", "default"] as const) {
+    const pair = trials.get(variant);
+    if (pair?.length !== 2 || pair[0] === pair[1] && pair[0] !== "unknown") continue;
+    const why = pair.includes("unknown") ? "inconclusive evidence" : "inconsistent responses";
+    const diagnostic = "The two primary " + variant + " homepage trials had " + why + ".";
+    const signal = variant === "dnt" ? "dnt" : "gpc";
+    const visits: VisitStep[] = [{ path: discovery[0].path, role: "page", page: 1, document: "entry" }];
+    return [...plan, { variant: "default", round: 3, visits, diagnostic }, { variant: signal, round: 3, visits, diagnostic }];
+  }
+  return plan;
 }

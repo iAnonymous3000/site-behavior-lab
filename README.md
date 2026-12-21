@@ -380,6 +380,21 @@ and the process for refreshing reports and Brave lists.
 See the [dated provider review](docs/provider-review.md) for rate limits,
 log handling and deletion rules.
 
+## Investigate with your own evidence
+
+[Run a study](https://sitebehavior.org/investigate/live/) with permission
+or [open an existing one](https://sitebehavior.org/investigate/). Follow six
+questions back to the actual visits. You can compare signed studies, keep
+a private copy of policy text and inspect what each conclusion depends on.
+
+[Use a private case](docs/private-evidence.md) in the browser, with local
+commands or through a read-only stdio connector. The
+[findings schema](public/schemas/investigation-findings.v1.schema.json)
+is independent of any provider. Start with counts, preview before sharing
+and keep the original for verification. See the
+[controlled evaluation](research/investigation-evaluation.md) for the
+difference between verified bytes and a correct interpretation.
+
 ## Published evidence for agents
 
 The [agent guide](https://sitebehavior.org/agents/) shows how to check a claim

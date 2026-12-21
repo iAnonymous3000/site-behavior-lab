@@ -10,7 +10,7 @@ function stopped(intent) {
   const visit = {
     ...(intent.version !== "sbl-online/1" ? { detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
       choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false,
-      ...(intent.version === "sbl-online/3" ? { review: { linkedFrom: null, date: null, names: [], links: [], flows: [], limited: false, incompleteFields: false, writer: null } } : {}) } } : {}),
+      ...(["sbl-online/3", "sbl-online/4"].includes(intent.version) ? { review: { ...(intent.version === "sbl-online/4" ? { contexts: null } : {}), linkedFrom: null, date: null, names: [], links: [], flows: [], limited: false, incompleteFields: false, writer: null } } : {}) } } : {}),
     document: "entry", control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false,
     before: null, after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
     incompleteLinks: false, attributionLinks: null, externalAttributionLinks: null,
@@ -22,6 +22,7 @@ function stopped(intent) {
     }
   };
   return {
+    ...(intent.version === "sbl-online/4" ? { location: { placement: null, before: null, after: null } } : {}),
     intent, origin: intent.origin, startedAt: "2026-12-01T00:00:00.000Z", chromium: "150.0.0.0", elapsed: 65,
     discovery: [{ path: "/", visit }], related: null, profiles: [], stop: "entry-unavailable"
   };
@@ -56,7 +57,7 @@ export function responseFixture(intent, evidence, issuer) {
     frames.push({ progress: step }, { capture, chain });
     previous = chain;
   }
-  const end = { elapsed, related, stop, sha256: hash(file) };
+  const end = { elapsed, related, stop, sha256: hash(file), ...(file.location && { location: file.location }) };
   if (issuer) {
     const claim = { version: "sbl-investigation-receipt/1", study: intent.version, deployment: "c".repeat(40),
       startedAt, scopeSha256: hash(intent), evidenceSha256: end.sha256 };
@@ -126,6 +127,15 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
       external.push(url.hostname);
       return route.abort();
     });
+    await page.goto(baseUrl + "/investigate/live/#review=refusal", { waitUntil: "networkidle" });
+    await page.getByText(/Proposed question/).waitFor();
+    assert.equal(new URL(page.url()).hash, "");
+    assert.equal(await page.getByLabel("Public website", { exact: true }).inputValue(), "");
+    assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
+    assert.ok(await button("Start investigation").isDisabled());
+    assert.equal(starts + checks, 0);
+    await width();
+    await accessibility(page, "review a proposed study");
     await page.goto(baseUrl + "/investigate/", { waitUntil: "networkidle" });
     const search = page.getByLabel("Find evidence for a website");
     await search.fill("http://example.org");
@@ -156,6 +166,12 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     const permission = page.getByRole("checkbox", { name: /permission to test/ });
     const markers = page.getByRole("checkbox", { name: /random URL markers/ });
     const repeat = page.getByRole("checkbox", { name: /Prioritize repetition/ });
+    const usOnly = page.getByRole("checkbox", { name: /Require a US scanner/ });
+    await permission.check();
+    await usOnly.check();
+    assert.ok(!await permission.isChecked());
+    assert.ok(await button("Start investigation").isDisabled());
+    await usOnly.uncheck();
     await permission.check();
     await repeat.check();
     assert.ok(!await permission.isChecked());
@@ -178,7 +194,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await report.waitFor();
     assert.equal(starts, 1);
     if (!evidence) {
-      await page.getByText(/No comparative finding is available/).waitFor();
+      await report.getByRole("paragraph").filter({ hasText: /No comparative finding is available/ }).waitFor();
       assert.equal(await page.getByRole("table").count(), 0);
     }
     await width();
@@ -232,7 +248,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await width();
     await page.emulateMedia({ colorScheme: "dark" });
     await accessibility(page, "online result on a dark phone");
-    for (const [label, id] of [["Site statements", "site-statements"], ["All findings", "report-findings"], ["Next steps", "report-next"]]) {
+    for (const [label, id] of [["Quick answers", "investigation-answers"], ["Site statements", "site-statements"], ["All findings", "report-findings"], ["Next steps", "report-next"]]) {
       await button(label).click();
       assert.equal(await page.evaluate(() => document.activeElement.id), id);
     }
@@ -270,6 +286,9 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByText(/Imported evidence/).first().waitFor();
     await page.getByText(/Signed receipt included/).waitFor();
     await width();
+    await page.getByRole("button", { name: /^Inspect (?:P|D)/ }).first().click();
+    await button("Back to finding").click();
+    assert.equal(await button("Start a private case").count(), 1, "case controls stay unique after reviewing the evidence");
     await button("Start a private case").click();
     await page.getByRole("heading", { name: /Private case/ }).waitFor();
     await page.getByText("Add a note, source or custody record").click();
@@ -312,6 +331,38 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByText(/existing case was kept/).waitFor();
     await button("Read selected report").click();
     await report.waitFor();
+    await report.getByText("What happened?", { exact: true }).first().click();
+    await report.locator("summary:visible").filter({ hasText: /Evidence references/ }).first().click();
+    await report.locator("code:visible").filter({ hasText: /^\/evidence\// }).first().waitFor();
+    const copy = report.locator("summary").filter({ hasText: /Prepare a copy for review/ });
+    await copy.click();
+    const modeSelector = report.getByLabel("Information to include");
+    assert.equal(await modeSelector.inputValue(), "reduced");
+    await button("Preview JSON").click();
+    const preview = report.getByLabel("Copy preview");
+    const minimal = await save("Save reduced JSON copy");
+    assert.equal(minimal.toString(), await preview.textContent());
+    assert.doesNotMatch(minimal.toString(), /example\.org|hidden-marker|[a-f0-9]{64}/);
+    assert.equal(JSON.parse(minimal).studies[0].source, null);
+    await modeSelector.selectOption("cited");
+    assert.equal(await preview.count(), 0);
+    await button("Preview JSON").click();
+    const full = await save("Save cited JSON copy");
+    assert.equal(full.toString(), await preview.textContent());
+    const study = JSON.parse(full).studies[0];
+    assert.equal(study.originalSha256, createHash("sha256").update(data).digest("hex"));
+    assert.equal(study.source.evidenceSha256, digest);
+    assert.ok(study.questions.length >= 6);
+    assert.ok(!full.includes("hidden-marker"));
+    await button("Preview Markdown").click();
+    const reading = await save("Save cited Markdown copy");
+    assert.ok(reading.includes(digest) && !reading.includes("hidden-marker"));
+    await width();
+    await accessibility(page, "private findings copy");
+    await copy.click();
+    await preview.waitFor({ state: "detached" });
+    await copy.click();
+    assert.equal(await modeSelector.inputValue(), "reduced");
     await width();
     await button("Clear all").click();
     await open(Buffer.from(privateCase.toString().replace("hidden-marker", "tampered-marker")), "Open private case");

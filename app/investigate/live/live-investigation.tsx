@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { TurnstileWidget } from "@/app/_components/scan-controls";
 import { LIVE_SCAN_API_BASE, LIVE_SCAN_ENABLED, LIVE_SCAN_TURNSTILE_SITE_KEY, scannerApiUrl } from "@/app/client-runtime";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
+import { proposal } from "@/lib/v3/cases/proposal";
 import { CONDITION } from "@/lib/v3/journey/findings";
 import { InvestigationProblem, requestInvestigation } from "@/lib/v3/online/client";
 import type { Bundle } from "@/lib/v3/online/evidence";
@@ -54,12 +55,14 @@ function Running({ domain, update, stop }: { domain: string; update: Progress | 
 }
 
 export function LiveInvestigation({ base }: { base: string }) {
+  const [suggested, setSuggested] = useState<ReturnType<typeof proposal>>(null);
   const [operation] = useState(() => new LatestClientOperation());
   const [target, setTarget] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [choices, setChoices] = useState(true);
   const [repeat, setRepeat] = useState(false);
   const [markers, setMarkers] = useState(true);
+  const [requireUS, setRequireUS] = useState(false);
   const [token, setToken] = useState("");
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
@@ -83,11 +86,16 @@ export function LiveInvestigation({ base }: { base: string }) {
     pending.current = false;
     requirePermission();
     setRunning(false); setUpdate(null); setKey("");
-    setBundle(null); setTarget(""); setMarkers(true); setChoices(true); setRepeat(false);
+    setSuggested(null); setRequireUS(false); setBundle(null); setTarget(""); setMarkers(true); setChoices(true); setRepeat(false);
   }
   useEffect(() => {
     const hash = window.location.hash;
-    if (hash.startsWith("#site=")) {
+    if (hash.startsWith("#review=")) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+      const request = proposal(hash.slice(8));
+      setSuggested(request);
+      setMarkers(false); setChoices(false); setRepeat(false);
+    } else if (hash.startsWith("#site=")) {
       window.history.replaceState(window.history.state, "", window.location.pathname);
       if (hash.length <= 1024) {
         const parsed = new URLSearchParams(hash.slice(1));
@@ -112,7 +120,7 @@ export function LiveInvestigation({ base }: { base: string }) {
     stop.current = requestedStop;
     void operation.run(signal => requestInvestigation(scannerApiUrl, {
       origin, authorized: true, version: ONLINE_VERSION, requestId, choices: eligible && choices, markers,
-      repeat: eligible && choices && repeat
+      repeat: eligible && choices && repeat, ...(requireUS ? { requireUS: true as const } : {})
     }, token, key.trim(), AbortSignal.any([signal, requestedStop.signal]), p => { if (!signal.aborted) setUpdate(p); },
     (LIVE_SCAN_API_BASE || window.location.origin) === "https://scan.sitebehavior.org"), {
       onStart: () => { setRunning(true); setError(""); setToken(""); setKey(""); setUpdate(null); },
@@ -141,6 +149,11 @@ export function LiveInvestigation({ base }: { base: string }) {
         running ? <Running domain={origin ?? ""} update={update} stop={() => stop.current?.abort()} /> :
           <div className={c.setup}>
             <form autoComplete="off" onSubmit={submit}>
+              {suggested && <div className={s.notice}>
+                <strong>Proposed question · {suggested.question}</strong>
+                <p>{suggested.steps}</p>
+                <p>No visits started. Choose the site and checks yourself.</p>
+              </div>}
               <label className={c.field} htmlFor="live-domain">Public website
                 <input id="live-domain" type="text" maxLength={512} autoCorrect="off" autoCapitalize="off" inputMode="url"
                   placeholder="example.org" autoComplete="off" aria-invalid={!!target && !origin} value={target} spellCheck={false}
@@ -163,6 +176,11 @@ export function LiveInvestigation({ base }: { base: string }) {
                 <label><input type="checkbox" checked={markers} onChange={e => { setMarkers(e.currentTarget.checked); requirePermission(); }} />
                   <span>Use random URL markers to see whether query or fragment values travel onward.</span>
                 </label>
+                <label><input type="checkbox" checked={requireUS} onChange={e => {
+                  setRequireUS(e.currentTarget.checked); requirePermission();
+                }} />
+                  <span>Require a US scanner network at the start. If the placement and network checks do not agree on the US, stop before visiting. This attempt can still count toward the limit.</span>
+                </label>
                 <button type="button" onClick={() => {
                   setChoices(false); setRepeat(false); setMarkers(false); requirePermission();
                 }}>Observe only, without refusals or markers</button>
@@ -170,7 +188,8 @@ export function LiveInvestigation({ base }: { base: string }) {
               <div className={c.access}>
                 <p aria-live="polite"><strong>Study plan</strong> · Up to {visitCeiling(choices && (!origin || eligible), markers)} visits.
                   {" "}{choices && (!origin || eligible) ? (repeat ? "Repeat supported refusals." : "Test supported refusals.") : "Leave choices untouched."}
-                  {" "}{markers ? "Include random URL markers." : "No URL markers."}</p>
+                  {" "}{markers ? "Include random URL markers." : "No URL markers."}
+                  {requireUS && " US start required."}</p>
                 <label><input type="checkbox" checked={authorized} disabled={!origin}
                   onChange={e => { setAuthorized(e.currentTarget.checked); setToken(""); setError(""); }} />
                   <span>I have permission to test <strong><bdi>{origin || "this website"}</bdi></strong> and authorize these checks.</span>
@@ -190,8 +209,9 @@ export function LiveInvestigation({ base }: { base: string }) {
               <h2>Before you start</h2>
               <p><strong>Keep this tab open.</strong> Allow up to {RUN_MS / 60000} minutes of browser work. A study uses {INVESTIGATION_COST} units of shared scan capacity.</p>
               <p><strong>Use a public domain.</strong> The scanner receives the website and visits from its own network. The site and its providers may record the visits.</p>
-              <p><strong>No account or installation.</strong> The browser looks for privacy notices, linked vendor and cookie documents, settings and one other public page. It won’t enter personal details or sign in.</p>
-              <p><strong>How checks are chosen.</strong> Each main condition runs twice. A stated promise, ad route or field name can prompt an extra comparison within the visit limit. The report shows which checks ran.</p>
+              <p><strong>No account or installation.</strong> The browser looks for privacy notices, linked vendor and cookie documents, settings and one other public page. It won’t type into forms or sign in.</p>
+              <p><strong>How checks are chosen.</strong> Each main condition runs twice. A stated promise, ad route or field name can prompt an extra comparison. If that pair is unused and primary signal tests disagree or have gaps, the scanner may run two additional observation-only visits within the same limit. The report shows which checks ran.</p>
+              <p><strong>Location.</strong> The scanner checks its own network at the start and end. A site may classify the location differently. You cannot select a state.</p>
               <p><strong>Save your evidence.</strong> The report streams to this tab. We don’t create a public link or save the report in our report store.
                 Operational logs and rate-limit records may remain.</p>
               <p className={s.muted}>Up to {INVESTIGATION_LIMITS.clientDay} starts per client in 24 hours, at least {INVESTIGATION_LIMITS.clientMinutes} minutes apart. Shared capacity is limited.</p>

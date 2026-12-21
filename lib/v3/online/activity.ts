@@ -3,6 +3,9 @@ import { response } from "../journey/findings";
 import type { JourneyRequest } from "../journey/evidence";
 import { afterScroll, beacon, field, oldIdentifier, type Sample, type Reference, type Comparison } from "./observations";
 import type { Case } from "./record";
+import { collectionEvidence, inScroll, routesIncomplete } from "./collection";
+import { ROUTE } from "./flow-findings";
+import type { Flow } from "./review";
 
 /** Keep clocks, event IDs and outgoing headers attached to a single request.
  * Dwell time is measured on the same document, never across navigations. */
@@ -24,8 +27,8 @@ export function timeline(all: Sample[]) {
     const after = rows.filter(r => afterScroll(v, r));
     const later = paired.find(r => r.destination === first?.destination && afterScroll(v, r)) ??
       after.find(r => r.events.includes("scroll") && r.wire?.refused) ?? after[0];
-    function stage(label: string, ms: number | null, detail: string, request?: JourneyRequest | JourneyRequest[], source = s) {
-      return { label, ms, detail, ref: { sample: source, matches: Array.isArray(request) ? request : request ? [request] : [] } };
+    function stage(label: string, ms: number | null, detail: string, request?: JourneyRequest | JourneyRequest[], source = s, flows?: Flow[]) {
+      return { label, ms, detail, ref: { sample: source, flows, matches: Array.isArray(request) ? request : request ? [request] : [] } };
     }
     // Keep the decisive matched request first. A later batched POST can
     // repeat the same scroll depths. It is a request, not another trial.
@@ -48,14 +51,19 @@ export function timeline(all: Sample[]) {
         ((later.started - o.confirmed!) / 1000).toFixed(3) + " s after confirmation", later)] : []),
       ...(additional.length ? [stage("Other requests after scrolling", null, describe(additional), batch(additional))] : [])
     ];
+    const extra = collectionEvidence(v).flows.filter(f => !rows.some(r => r.position === f.position && beacon(r)));
+    if (extra.length) {
+      const first = extra[0];
+      stages.push(stage("Additional measurement routes", first.started,
+        ROUTE[first.route] + " at " + first.site + (extra.length > 1 ? " and " + (extra.length - 1) + " more" : ""),
+        undefined, s, extra));
+      stages.sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity));
+    }
     if (reopened?.visit) {
-      const next = reopened.visit.observed;
-      const match = next.requests.find(r => ["ga4", "other-beacon"].includes(r.kind) && response(r));
-      const known = reopened.usable && !reopened.visit.incompleteNetwork &&
-        !next.requests.some(r => ["ga4", "other-beacon"].includes(r.kind) && !response(r));
+      const { result, matches, flows } = collectionEvidence(reopened.visit);
       stages.push(stage("New document", null, !reopened.usable ? "Persistence or measurement inconclusive" :
-        match ? "Saved refusal and a matching response" : known ? "Saved refusal, no matching response" :
-          "Saved refusal, network incomplete", match, reopened));
+        result ? "Saved refusal and a matching response" : result === false ? "Saved refusal, no matching response" :
+          "Saved refusal, network incomplete", matches.find(response), reopened, flows));
     }
     return { sample: s, stages };
   }).filter(group => group.stages.length && group.sample.usable);
@@ -73,7 +81,7 @@ export function requestSummary(row: JourneyRequest) {
 }
 
 type Pattern = {
-  key: string; service: string; destination: string; thirdParty: boolean; fields: Set<string>;
+  key: string; service: string; destination: string; route: boolean; thirdParty: boolean; fields: Set<string>;
   references: Map<string, Reference>; unresolved: Set<string>; profiles: Set<number>; after: Set<number>
 };
 
@@ -82,6 +90,15 @@ type Pattern = {
 export function channels(file: Case, rows: Sample[]) {
   const groups = new Map<string, Pattern>();
   const first = new URL(file.origin).hostname;
+  function channel(service: string, destination: string, route: boolean): Pattern {
+    const key = service + " " + destination;
+    const item = groups.get(key) ?? {
+      key, service, destination, route, thirdParty: isThirdParty(first, destination),
+      fields: new Set<string>(), references: new Map<string, Reference>(), unresolved: new Set<string>(), profiles: new Set<number>(), after: new Set<number>()
+    };
+    groups.set(key, item);
+    return item;
+  }
   for (const sample of rows) {
     const v = sample.visit;
     if (!v || !sample.usable || sample.profile < 0) continue;
@@ -89,12 +106,7 @@ export function channels(file: Case, rows: Sample[]) {
     for (const detail of v.beacons) {
       const r = requests.get(detail.position);
       if (!r) continue;
-      const key = detail.format + " " + r.destination;
-      const item: Pattern = groups.get(key) ?? {
-        key, service: detail.format, destination: r.destination, thirdParty: isThirdParty(first, r.destination),
-        fields: new Set<string>(), references: new Map<string, Reference>(), unresolved: new Set<string>(), profiles: new Set<number>(), after: new Set<number>()
-      };
-      groups.set(key, item);
+      const item = channel(detail.format, r.destination, false);
       if (!response(r)) {
         item.unresolved.add(sample.id);
         continue;
@@ -106,13 +118,23 @@ export function channels(file: Case, rows: Sample[]) {
       item.profiles.add(sample.profile);
       if (afterScroll(v, r)) item.after.add(sample.profile);
     }
+    for (const f of collectionEvidence(v).flows) {
+      const item = channel(ROUTE[f.route], f.site, true);
+      const ref: Reference = item.references.get(sample.id) ?? { sample, matches: [] };
+      (ref.flows ??= []).push(f);
+      for (const field of f.fields) item.fields.add(field);
+      item.references.set(sample.id, ref);
+      item.profiles.add(sample.profile);
+      if (inScroll(v, f.started)) item.after.add(sample.profile);
+    }
   }
   return [...groups.values()].filter(item => item.references.size).sort((a, b) => b.after.size - a.after.size || b.profiles.size - a.profiles.size || a.key.localeCompare(b.key));
 }
 
 export function channelCounts(channel: Pattern, trial: Comparison) {
   const eligible = trial.group.filter(s => s.usable && s.visit &&
-    (channel.references.has(s.id) || !s.visit.incompleteNetwork && !channel.unresolved.has(s.id)));
+    (channel.references.has(s.id) || !s.visit.incompleteNetwork && !channel.unresolved.has(s.id) &&
+      (!channel.route || !routesIncomplete(s.visit))));
   const seen = eligible.filter(s => channel.references.has(s.id));
   return {
     yes: seen.length, tested: eligible.length, planned: trial.group.length,

@@ -1,7 +1,8 @@
 import { check, number, object, optional, text } from "../journey/shape";
 import { checkedPath } from "./discovery";
 import { digest, seal } from "./evidence";
-import { readOrigin, type Intent } from "./protocol";
+import { readLocation } from "./location";
+import { ONLINE_VERSION, readOrigin, type Intent } from "./protocol";
 import { readVisit, stopReason, type Case, type Progress } from "./record";
 
 const checksum = text(/^[a-f0-9]{64}$/);
@@ -12,7 +13,9 @@ const capture = object({
 });
 export type Capture = ReturnType<typeof capture>;
 const record = object({ capture, chain: checksum });
-const final = object({ end: object({ stop: stopReason, elapsed, related: optional(checkedPath), sha256: checksum }) });
+const ending = { stop: stopReason, elapsed, related: optional(checkedPath), sha256: checksum };
+const final = object({ end: object(ending) });
+const finalLocated = object({ end: object({ ...ending, location: readLocation }) });
 
 /** Each claim-bearing record commits to the request, all earlier records
  * and the announced step. The final checksum is over the whole portable
@@ -67,12 +70,13 @@ export class ReceiptReader {
   }
 
   finish(input: unknown) {
-    const { end } = final(input);
+    const { end } = this.intent.version === ONLINE_VERSION ? finalLocated(input) : final(input);
     const file = this.evidence;
     check(file && file.elapsed <= end.elapsed && (!file.profiles.length || file.related === end.related));
     check(end.stop !== "interrupted");
-    const verified = seal({ ...file, related: end.related, elapsed: end.elapsed, stop: end.stop });
-    check(verified.sha256 === end.sha256);
+    const { sha256, ...rest } = end;
+    const verified = seal({ ...file, ...rest });
+    check(verified.sha256 === sha256);
     return verified;
   }
 

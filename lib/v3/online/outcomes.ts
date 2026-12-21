@@ -4,7 +4,9 @@ import { isThirdParty } from "../../domain-utils";
 import type { Snapshot, JourneyRequest } from "../journey/evidence";
 import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
-import { beacon, complete, condition, count, every, qualifying, ratio, type Comparison, type Reference, type Sample } from "./observations";
+import { collectionEvidence } from "./collection";
+import { incomplete } from "./coverage";
+import { collection as activity, complete, condition, count, every, ratio, type Comparison, type Reference, type Sample } from "./observations";
 import { LEGACY_VERSION } from "./protocol";
 import type { Case, Visit } from "./record";
 import { chooseControls } from "./schedule";
@@ -134,7 +136,7 @@ export function documentCookies(file: Case, rows: Sample[]): Finding[] {
       return header.stripeMid && header.stripeSid;
     }, docs);
     if (!ga.yes && !stripe.yes) continue;
-    const collection = qualifying(pages, (_v, r) => beacon(r));
+    const collection = activity(pages);
     const quietPages = complete(collection) && !collection.yes;
     const also = pages.filter(s => {
       if (!s.usable || !s.visit) return false;
@@ -256,11 +258,10 @@ export function paymentFindings(file: Case, matrix: Comparison[]): Finding[] {
   return out;
 }
 
-const measuredActivity = (r: JourneyRequest) => beacon(r) || r.kind === "account-flow" || r.kind === "stripe-signal";
-
 function quiet(s: Sample) {
   const v = s.visit;
-  return !!v && s.usable && !v.incompleteNetwork && !v.observed.requests.some(measuredActivity);
+  return !!v && s.usable && collectionEvidence(v).result === false &&
+    !v.observed.requests.some(r => r.kind === "account-flow" || r.kind === "stripe-signal");
 }
 
 /** Only recommend a sequence that was actually exercised on every sampled
@@ -274,7 +275,7 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]):
   const rows = (mode: Variant) => all.filter(s => s.profile >= 0 && s.mode === mode);
   const compare = (mode: Variant) => {
     const group = rows(mode);
-    if (!group.length || !group.every(s => s.usable && s.visit && !s.visit.incompleteNetwork)) return null;
+    if (!group.length || group.some(incomplete)) return null;
     const pages = matrix.filter(t => t.mode === mode);
     if (pages.length !== baseline.length || !pages.every(t => t.group.every(quiet))) return null;
     const trials = new Set(group.map(s => s.profile)).size;
@@ -298,18 +299,24 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]):
   // default page. Do not compare a single unrelated background response.
   const active = baseline.find(t =>
     [t.metrics.collection, t.metrics.account, t.metrics.stripe].some(m => m.tested >= 2 && every(m)));
-  const picks = (["gpc", "analytics-off", "gpc-analytics-off", "telemetry-off"] as const)
+  const modes = ["gpc", "analytics-off", "gpc-analytics-off", "telemetry-off"] as const;
+  const picks = modes
     .flatMap(mode => { const trial = compare(mode); return trial ? [trial] : []; })
     .sort((a,b) => Number(a.during) - Number(b.during) || b.trials - a.trials);
-  const eligible = file.stop === "complete" && rows("default").every(s => s.usable && s.visit && !s.visit.incompleteNetwork);
+  const eligible = file.stop === "complete" && !rows("default").some(incomplete);
   const chosen = eligible && active && picks[0];
   const limit = "This compares recognized analytics, ad and supported account or payment requests on the sampled pages. Other traffic, stored cookies and server processing can remain.";
   const base = { key: "visitor", question: "What can a visitor do?", limit };
   if (!chosen) {
+    const compared = modes.filter(m => rows(m).length);
+    const groups: Variant[] = eligible && active ? ["default", ...compared] : ["default"];
+    const sampled = matrix.filter(t => groups.includes(t.mode));
     return { ...base, answer: !eligible ? "The study or its baseline is incomplete. No sequence can be recommended from this run." : !active
-      ? "No repeated default activity was established for a comparison. Check the site’s privacy controls and the gaps below."
-      : "The GPC, refusal and telemetry checks do not support a recommendation across all sampled pages. Review each channel and any permission changes.",
-      refs: references(rows("default")) };
+      ? "The default visits did not establish a repeated match in the request categories used for this comparison. Review other activity separately."
+      : "The tested conditions do not support a recommendation across all sampled pages. Conditions compared with default visits · " +
+        compared.map(m => condition(file, m)).join(", ") + ".",
+      refs: [...sampled.flatMap(t => [...t.metrics.collection.refs, ...t.metrics.account.refs, ...t.metrics.stripe.refs]),
+        ...references(groups.flatMap(rows).filter(s => s.step.role !== "page"))] };
   }
   const steps: string[] = [];
   if (chosen.gpc) steps.push("Enable Global Privacy Control before opening this site.");

@@ -1,3 +1,6 @@
+import type { Request, Response } from "playwright";
+import { isRecord } from "../../guards";
+import { contextSite } from "./contexts";
 import { partyRegistrableDomain } from "../../domain-utils";
 import { parseStrictJson } from "../../strict-json";
 import { MAX_REQUESTS, reducedHost } from "../journey/evidence";
@@ -85,12 +88,38 @@ export function classifyFields(query: URLSearchParams, post?: string, page?: str
   return { fields: fields.filter(k => found.has(k)), pageMatch, limited };
 }
 
+// Match both a documented endpoint and a bounded request shape. Proxies,
+// custom implementations and test traffic can use these same formats.
+export function measurementRoute(url: URL, method: string, body?: string): Route | null {
+  if (body && body.length > 64000) return null;
+  if (/\/(?:matomo|piwik)\.php$/.test(url.pathname) && (method === "GET" || method === "POST")) {
+    if (body && (method !== "POST" || !body.includes("=") || /[\r\n\0]/.test(body))) return null;
+    const args = new URLSearchParams(url.search);
+    if (body) for (const [k, v] of new URLSearchParams(body)) args.append(k, v);
+    if (args.getAll("rec").length === 1 && args.get("rec") === "1" &&
+        args.getAll("idsite").length === 1 && /^[1-9]\d{0,11}$/.test(args.get("idsite")!)) return "matomo-record";
+  }
+  if (method !== "POST" || !body || !/\/api\/(?:event|send)$/.test(url.pathname)) return null;
+  try {
+    const data = parseStrictJson(body, 64000);
+    if (!isRecord(data)) return null;
+    const valid = (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !!v.trim();
+    if (url.pathname.endsWith("/api/event") && valid(data.name) && valid(data.url) &&
+        /^https?:\/\//.test(data.url) && valid(data.domain) && new URL(data.url).hostname === data.domain) return "plausible-event";
+    const p = data.payload;
+    if (url.pathname.endsWith("/api/send") && data.type === "event" && isRecord(p) &&
+        valid(p.hostname) && valid(p.website) && valid(p.url) && p.url.startsWith("/") && !p.url.startsWith("//")) return "umami-event";
+  } catch { /* Malformed input cannot establish a service. */ }
+  return null;
+}
+
 type Candidate = Omit<Flow, "status" | "setsAnalytics">;
 export function captureFlows(review: Review, page?: string) {
-  const pending = new Map<string, Candidate>();
+  const pending = new Map<string | Request, Candidate>();
+  const replies = new Map<Request, number>();
   const headers = new Set<string>();
   let examined = 0;
-  function request(position: number, id: string, url: string, method: string, script: boolean, started: number,
+  function request(position: number, id: string | Request, url: string, method: string, script: boolean, started: number,
     postData?: string, hasPostData?: boolean) {
     if (method === "OPTIONS") return;
     try {
@@ -98,12 +127,26 @@ export function captureFlows(review: Review, page?: string) {
       const u = new URL(url);
       const domain = partyRegistrableDomain(u.hostname);
       if (!domain) { review.limited = true; return; }
-      const route = routeOf(u.hostname, u.pathname, script, u.searchParams.getAll("id"));
+      const route = ("contexts" in review && !script ? measurementRoute(u, method, postData) : null) ??
+        routeOf(u.hostname, u.pathname, script, u.searchParams.getAll("id"));
       const fields = classifyFields(u.searchParams, postData, page);
       if (fields.limited || (hasPostData && !postData)) review.incompleteFields = true;
-      pending.set(id, { position, site: reducedHost(domain), method: method === "GET" || method === "POST" ? method : "other",
+      let via: Flow["via"];
+      if (typeof id !== "string") {
+        const sw = id.serviceWorker();
+        via = { owner: sw ? "service-worker" : "frame", site: contextSite(sw ? sw.url() : id.frame().url()) };
+      }
+      pending.set(id, { ...(via && { via }), position, site: reducedHost(domain), method: method === "GET" || method === "POST" ? method : "other",
         started, script, route, fields: fields.fields, pageMatch: fields.pageMatch });
     } catch { review.limited = true; }
+  }
+  function secondary(reply: Response, started?: number) {
+    const id = reply.request();
+    const item = pending.get(id);
+    if (!item || id.redirectedFrom() || id.redirectedTo() || reply.fromServiceWorker() ||
+      reply.status() < 200 || reply.status() >= 300) return;
+    if (started !== undefined) item.started = started;
+    replies.set(id, reply.status());
   }
   function response(id: string, values: Record<string, string>) {
     if (++examined > MAX_REQUESTS) { review.limited = true; return; }
@@ -115,15 +158,16 @@ export function captureFlows(review: Review, page?: string) {
   }
   function finish(success: (id: string, started?: number) => number | null) {
     for (const [id, row] of pending) {
-      const setsAnalytics = headers.has(id);
+      const setsAnalytics = typeof id === "string" && headers.has(id);
       if (!setsAnalytics && !row.fields.length && row.route === "other") continue;
-      const status = success(id, row.started);
+      const status = typeof id === "string" ? success(id, row.started) : replies.get(id) ?? null;
       if (status === null) { review.limited = true; continue; }
       if (review.flows.length === FLOW_LIMIT) { review.limited = true; break; }
       review.flows.push({ ...row, setsAnalytics, status });
     }
     pending.clear();
+    replies.clear();
     headers.clear();
   }
-  return { request, response, finish };
+  return { request, response, finish, secondary: "contexts" in review ? secondary : undefined };
 }

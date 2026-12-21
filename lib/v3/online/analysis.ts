@@ -1,3 +1,6 @@
+import { publicService, publicServiceFindings } from "./public-service";
+import { signalCoverage } from "./signal-coverage";
+import { networkSummary, pageConflict } from "./location";
 import { readbackMatches } from "./consent";
 import { channelCounts, channels, timeline } from "./activity";
 import { isThirdParty, partyKey } from "../../domain-utils";
@@ -13,14 +16,14 @@ import { coverage as studyCoverage, pageName } from "./coverage";
 import { attributionFindings } from "./attribution";
 import { adChanges, documentCookies, lifetimes, paymentFindings, references as refs, visitorFinding, type Finding } from "./outcomes";
 import {
-  afterScroll, at, beacon, comparison, complete, condition, count, every, field, oldIdentifier, qualifying,
+  afterScroll, at, beacon, collection, comparison, complete, condition, count, every, field, oldIdentifier, qualifying,
   ratio, repeated, samples, STOP, viewed, type Comparison, type Metric, type Reference, type Sample
 } from "./observations";
 
 const combined = (...items: Metric[]) => items.flatMap(m => m.refs);
 const unique = (s: string[]) => [...new Set(s)];
 const destinations = (r: Metric) => unique(r.refs.filter(ref => ref.sample.usable)
-  .flatMap(ref => ref.matches.filter(response).map(row => row.destination)));
+  .flatMap(ref => [...ref.matches.filter(response).map(row => row.destination), ...(ref.flows ?? []).map(f => f.site)]));
 const shown = (s: string[]) => s.slice(0, 4).join(", ") + (s.length > 4 ? " and " + (s.length - 4) + " more" : "");
 
 function controlSummary(file: Case, rows: Sample[]) {
@@ -38,10 +41,10 @@ function controlSummary(file: Case, rows: Sample[]) {
     return !v.observed.before?.ga || !later.length || later.some(r => !response(r) || !r.wire ||
       r.wire.refused === null || !r.client || !r.gcs || r.wire.gaPresent && !r.wire.ga) ? null : false;
   }, oldIdentifier);
-  const after = qualifying(fresh, (v, r) => beacon(r) && v.observed.confirmed !== null && r.started >= v.observed.confirmed);
-  const open = qualifying(fresh, afterScroll);
-  const reopened = qualifying(reopen, (_, r) => beacon(r));
-  const pre = qualifying(fresh, (v, r) => beacon(r) && r.responded !== null && r.responded < (v.observed.choice ?? 0));
+  const after = collection(fresh, "confirmed");
+  const open = collection(fresh, "scroll");
+  const reopened = collection(reopen);
+  const pre = collection(fresh, "before");
   const exposed = qualifying(fresh, (v, r) => r.firstField === "analytics-no" && field(v, r));
   const preview = qualifying(rows.filter(s => s.mode === "preview"), (v, r) => r.firstField === "analytics-no" && field(v, r));
   const alternate = qualifying(rows.filter(s => ["preference-off", "both-off"].includes(s.mode) && s.step.role === "settings"),
@@ -105,8 +108,8 @@ function controlSummary(file: Case, rows: Sample[]) {
     notes.push(...adChanges(file, rows), ...documentCookies(file, rows));
     const withdrawals = rows.filter(s => s.mode === "withdraw");
     if (withdrawals.length) {
-      const first = qualifying(withdrawals.filter(s => s.step.role === "prior"), (_, r) => beacon(r));
-      const back = qualifying(withdrawals.filter(s => s.step.role === "page" || (s.step.role === "reopened" && s.step.document === "entry")), (_, r) => beacon(r));
+      const first = collection(withdrawals.filter(s => s.step.role === "prior"));
+      const back = collection(withdrawals.filter(s => s.step.role === "page" || (s.step.role === "reopened" && s.step.document === "entry")));
       const prior = withdrawals[0].visit?.observed.after?.ga;
       const onReturn = withdrawals.find(s => s.step.role === "reopened");
       const persisted = prior && onReturn?.usable && onReturn.visit?.observed.before?.ga === prior;
@@ -122,7 +125,7 @@ function controlSummary(file: Case, rows: Sample[]) {
   if (optOut && rows.some(s => s.mode === "telemetry-off")) {
     const others = rows.filter(s => s.mode === "telemetry-off");
     const state = count(others.filter(s => s.step.role === "opt-out-reopened"), v => v.observed.before?.optOut ?? null);
-    const continued = qualifying(others.filter(s => s.step.role === "page"), (_, r) => beacon(r));
+    const continued = collection(others.filter(s => s.step.role === "page"));
     notes.push({
       key: "telemetry", question: "Did a separate telemetry opt-out change other measurement?",
       answer: "Opt-out cookie on reopening · " + ratio(state) + ". Recognized collection on later content pages · " + ratio(continued) + ".",
@@ -403,6 +406,8 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
   if (policy) return policy;
   const fields = questions.find(q => q.key === "field-names");
   if (fields) return fields;
+  const measurement = questions.find(q => q.key === "measurement-routes");
+  if (measurement) return measurement;
   const identifiers = questions.find(q => q.key === "categories");
   if (identifiers) return identifiers;
   const pattern = questions.find(q => q.key.startsWith("channel-entry-"));
@@ -430,26 +435,46 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
 
 export function analyze(bundle: Bundle) {
   const file = bundle.evidence;
-  const all = samples(file);
+  const full = samples(file);
+  const all = full.filter(s => !s.diagnostic);
+  const diagnostic = full.filter(s => s.diagnostic);
   const matrix = comparison(file, all);
   const first = matrix.find(m => m.mode === "default" && m.document === "entry");
   const controls = controlSummary(file, all);
   const source = disclosures(all, new URL(file.origin).hostname);
   const recipients = inventory(file, all);
+  const government = publicService(new URL(file.origin).hostname);
   const patterns = channels(file, all);
   const notes = [...controls.notes, ...flowFindings(file, all), ...paymentFindings(file, matrix), ...patternNotes(file, matrix, patterns),
-    ...signalNotes(matrix), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(all)];
+    ...signalNotes(matrix), ...signalCoverage(all), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(all)];
+  if (government) notes.push(...publicServiceFindings(all));
   const flagged = source.statements.find(d => d.identified && d.signalLead);
   const priority = flagged?.signalLead ? {
-    key: "dnt-ads", question: "Did an ad script request get a response with Do Not Track?",
+    key: flagged.kind, question: "Did an ad script request get a response with " +
+      (flagged.kind === "gpc-ads" ? "Global Privacy Control?" : "Do Not Track?"),
     answer: flagged.signalLead.answer,
     limit: "Check the scope of statement " + flagged.id + ". A shared script can serve several purposes. A response alone cannot show execution or use.",
     refs: [...refs([flagged.sample]), ...flagged.signalLead.refs]
   } : undefined;
   const headline = lead(file, notes, first, controls, priority);
   const visitor = visitorFinding(file, all, matrix);
-  const study = studyCoverage(file, all);
+  const study = studyCoverage(file, full);
+  if (diagnostic.length) {
+    const results = diagnostic.map(s => collection([s]));
+    notes.push({
+      key: "diagnostic", question: "What did the extra signal test show?",
+      answer: diagnostic[0].diagnostic + " Recognized collection on fresh visits · " +
+        diagnostic.map((s, i) => condition(file, s.mode) + " " + ratio(results[i])).join(", ") + ".",
+      limit: "This pair was triggered by earlier results. It cannot replace an inconclusive visit or establish a stable difference. It is excluded from primary counts and recommendations.",
+      refs: [...refs(all.filter(s => s.profile >= 0 && s.step.document === "entry" && s.step.role === "page" &&
+        ["default", "gpc", "dnt"].includes(s.mode))), ...results.flatMap(m => m.refs)]
+    });
+  }
   const actions: string[] = [];
+  if (file.stop === "challenge") actions.push("Stop here. Ask the site owner for an approved way to observe this page before attempting any further visits.");
+  else if (file.stop !== "complete") actions.push("Keep the partial study. Identify which trials did not finish before comparing conditions.");
+  if (diagnostic.length) actions.push("Compare the two original homepage trials with the separate follow-up pair. Check signal delivery and loading differences before attributing a change to the signal.");
+  if (government) actions.push(government.task, government.records);
   for (const statement of source.statements) {
     if (statement.review && !actions.includes(statement.next)) actions.push(statement.next);
   }
@@ -466,15 +491,21 @@ export function analyze(bundle: Bundle) {
   if (source.statements.some(s => s.review)) actions.push("Review the quoted statement against the default behavior, including regional settings and any stated exceptions.");
   if (first?.metrics.collection.yes) actions.push("Check each pre-choice destination and whether it needs the fields it receives on first load.");
   if (all.some(s => s.visit?.recipients.some(r => r.fragmentEchoes))) actions.push("Strip fragments from measurement payloads. Review which URL components are actually needed.");
-  if (file.intent.choices && !controls.confirmed.tested) actions.push("Check the privacy controls manually in a fresh, signed-out profile. A refusal could not be verified here.");
+  if (file.stop === "complete" && file.intent.choices && !controls.confirmed.yes) actions.push("Check the privacy controls manually in a fresh, signed-out profile. A refusal could not be verified here.");
   if (!source.noticeFound) actions.push("Locate the website-specific privacy notice manually and confirm that it applies to this page and region.");
+  if (!actions.length && source.statements.length) actions.push(source.statements[0].next);
   if (study.untested.length) actions.push("Resolve the untested questions in the coverage list before making a broader claim.");
   if (!actions.length) actions.push("Review unfamiliar recipients and untested pages before drawing a site-wide conclusion.");
-  const completed = all.filter(s => s.visit);
+  const completed = full.filter(s => s.visit);
   const ordinary = completed.filter(s => s.profile >= 0);
   const clean = ordinary.filter(s => s.usable);
   const locations = unique(completed.flatMap(s => s.visit!.observed.region ?? []));
-  const region = locations.length ? "Page-reported region · " + shown(locations) : "Region unverified";
+  const pageRegion = locations.length ? "Page-reported region · " + shown(locations) : "Region unverified";
+  const conflict = pageConflict(file);
+  if (conflict) actions.push("Resolve the conflicting region labels before making any country-specific claim.");
+  const region = file.location ? networkSummary(file.location) +
+    (locations.length ? ". " + pageRegion : ". No page-reported region") +
+    (conflict ? ". Conflicting locations. The visitor region is unknown" : "") : pageRegion;
   const scope = !file.intent.choices ? "Refusal checks off" :
     !controls.confirmed.planned ? "No refusal tested" :
       "Refusals confirmed · " + controls.confirmed.yes + " of " + controls.confirmed.planned +
@@ -484,16 +515,18 @@ export function analyze(bundle: Bundle) {
   const highlights = notes.filter(n => n.summary && n.key !== headline.key &&
     !(n.key === "documents-analytics-off" && notes.some(other => other.key === "documents-withdraw"))).slice(0, 4);
   const method = [
-    completed.length + " of " + all.length + " planned visits observed across " + (file.profiles.length + file.discovery.length) +
+    completed.length + " of " + full.length + " planned visits observed across " + (file.profiles.length + file.discovery.length) +
     " fresh profiles. " + clean.length + " of " + ordinary.length + " experimental visits passed the visit checks.",
-    "Signed-out desktop Chromium " + file.chromium + " · English (US) · " + region + ". No location was selected.",
+    "Signed-out desktop Chromium " + file.chromium + " · English (US) · " + region + ".",
+    ...(file.location ? ["Network checks compare scanner placement with requests to our edge before and after the study. The target can see a different route or assign another region."] :
+      ["No scanner location was verified."]),
     "Primary trials reverse condition and page order. A second document can inherit cookies within its profile. The first sample follows a six-second wait. Each verified refusal is followed by at least six seconds before scrolling.",
     "Destination labels usually group hosts by registrable domain. A match can cover different subdomains. A few known service hosts keep their full label.",
     "A positive collection count needs a recognized request with a 2xx response. Missing evidence and earlier gaps in the same profile withhold comparisons. Inventory counts can include cache hits.",
     "The site can change its behavior for automated visitors. Zero applies to these pages, windows and detectors only. Server retention, forwarding, identity matching and legal compliance remain unknown."
   ];
   return {
-    all, matrix, recipients, source, notes, headline, flagged, actions, method, region, coverage, study, visitor, highlights, observed: completed.length,
+    all: full, matrix, recipients, source, government, notes, headline, flagged, actions, method, region, coverage, study, visitor, highlights, observed: completed.length,
     sequence: timeline(all), patterns,
     name: (mode: Variant) => condition(file, mode), page: pageName
   };

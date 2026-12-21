@@ -19,7 +19,16 @@ export const topic = oneOf(...Object.keys(topics) as (keyof typeof topics)[]);
 // Only closed vocabulary and an exact optional site subject. A product
 // name, a topic hit or an incomplete sentence is never a commitment.
 const dntAds = /^if ["“]?do not track["”]? is (?:set|enabled) before (?:a device|you) (?:visits?|access(?:es)?) (our (?:site|website)|[a-z]{2,30}\.[a-z]{2,12}), third-party conversion tracking and retargeting tools (?:won['’]t|will not) load (?:on the website|on our (?:site|website))[.!]$/i;
+const fourth = {
+  "gpc-ads": /^we (?:will not|do not|don['’]t) load (?:third-party )?(?:advertising|retargeting|conversion tracking) (?:tags|pixels|scripts|tools) (?:if|when) (?:you enable|your browser sends) (?:a |the )?(?:global privacy control(?: \(gpc\))?|gpc)(?: signal)?[.!]$/i,
+  "no-google-analytics": /^(?:we (?:do not|don['’]t) use google analytics(?: (?:on|for) (?:this|our) (?:site|website))?|(?:this|our) (?:site|website) does not use google analytics)[.!]$/i,
+  "government-analytics": /^we (?:use|participate in) (?:the )?(?:federal (?:government['’]s )?)?digital analytics program(?: \(dap\))?(?: (?:to (?:measure|analy[sz]e) (?:site|website) traffic|for (?:website |web )?analytics))?[.!]$/i,
+  "no-ad-tools": /^we (?:do not|don['’]t) (?:use|load) (?:any )?third-party (?:advertising|retargeting) (?:tags|pixels|scripts|tools)(?: on (?:this|our) (?:website|site))?[.!]$/i,
+  "no-analytics-sharing": /^we (?:do not|don['’]t) share (?:any )?(?:web |website )?analytics data with third parties[.!]$/i
+};
+export const fourthKinds = Object.keys(fourth);
 const extension = {
+  ...fourth,
   "dnt-ads": /^(?:we (?:do not|will not) load (?:third-party )?(?:conversion tracking|retargeting|advertising) (?:tools|pixels|tags) (?:if|when) (?:you enable|your browser sends) (?:a )?do not track(?: signal)?)[.!]$/i,
   "consent-before-tracking": /^we (?:will not|do not|don['’]t) (?:load|use|activate) (?:any )?(?:analytics|advertising|marketing|tracking) (?:cookies|scripts|tags|pixels|tools) (?:until you (?:give (?:your )?consent|agree|opt in)|without (?:your )?(?:prior )?consent)[.!]$/i,
   "choice-stop": /^if you (?:opt out of|disable|decline|reject) (?:analytics|performance) cookies, we (?:will not|won['’]t|no longer) (?:use|load|set) (?:analytics cookies|analytics scripts|google analytics)[.!]$/i,
@@ -62,7 +71,7 @@ export function subjectMatches(quote: string, domain: string) {
   return !actor || actor === "we" || actor === domain.split(".")[0];
 }
 
-function matches(source: string, domain?: string, extended = true): Statement[] {
+function matches(source: string, domain?: string, extended = true, latest = true): Statement[] {
   const result: Statement[] = [];
   // Reuse the scanner's limited assertion grammar, including its qualifier
   // and ambiguity rules. Never reproduce arbitrary prose from a web page.
@@ -74,7 +83,7 @@ function matches(source: string, domain?: string, extended = true): Statement[] 
     }
   }
   for (const [key, re] of Object.entries(extra)) {
-    if (!extended && newKinds.includes(key)) continue;
+    if ((!extended && newKinds.includes(key)) || (!latest && fourthKinds.includes(key))) continue;
     const candidates = sentences.flatMap((s, i) => s.length <= 220 &&
       (re.test(s) || (key === "dnt-metrics" && scopedDnt.test(s) || key === "dnt-ads" && dntAds.test(s)) &&
         (domain === undefined || subjectMatches(s, domain))) ? [i] : []);
@@ -127,16 +136,18 @@ function sectionOf(text: string): Section {
   return /\bprivacy\b/i.test(text) ? "privacy" : "general";
 }
 
+// Preserve paragraph breaks. An adjacent heading or footer link must not
+// become the beginning of a privacy statement.
+export const normalizeNotice = (value: string) => value.replace(/\r/g, "").split(/\n[ \t]*\n/)
+  .map(block => block.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+
 export function inspectNotice(body: string, truncated: boolean, identified = false,
   extra?: { domain: string; blocks: string[]; detail: Detail }): Notice {
-  // Preserve paragraph breaks. An adjacent heading or footer link must not
-  // become the beginning of a privacy statement.
-  const normalize = (value: string) => value.replace(/\r/g, "").split(/\n[ \t]*\n/)
-    .map(block => block.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
-  const rendered = normalize(body);
-  const blocks = extra?.blocks.map(normalize).filter(Boolean) ?? [];
+  const rendered = normalizeNotice(body);
+  const blocks = extra?.blocks.map(normalizeNotice).filter(Boolean) ?? [];
   const source = [rendered, ...blocks].join("\n");
-  const statements = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review);
+  const statements = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review,
+    extra?.detail.review?.contexts !== undefined);
   if (extra) {
     if (extra.detail.review && !truncated && identified) extra.detail.review.date = statedDate(source);
     extra.detail.disclosures = blocks.length;

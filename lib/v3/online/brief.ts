@@ -1,0 +1,158 @@
+/** Six questions shared by the report, printable brief and offline clients.
+ * Keep the selected example tied to one request in one visit. Cross-profile
+ * IDs are never joined. Inconclusive slots stay in the coverage table. */
+import { isThirdParty } from "../../domain-utils";
+import { response } from "../journey/findings";
+import type { Analysis } from "./analysis";
+import type { Bundle } from "./evidence";
+import { ROUTE } from "./flow-findings";
+import { incomplete } from "./coverage";
+import { beacon, type Sample } from "./observations";
+import { cited } from "./references";
+
+const unique = <T>(values: T[]) => [...new Set(values)];
+
+export function traces(sample: Sample, host: string) {
+  const v = sample.visit;
+  if (!v) return [];
+  const base = sample.path;
+  const rows = v.observed.requests;
+  const flows = v.detail?.review?.flows ?? [];
+  const initiators = v.detail?.initiators ?? [];
+  const events = new Map(rows.map((r, i) => [r.position, { r, i }]));
+  const routes = new Map(flows.map((f, i) => [f.position, { f, i }]));
+  const beacons = new Map(v.beacons.map((b, i) => [b.position, { b, i }]));
+  const senders = new Map(initiators.map((a, i) => [a.request, { a, i }]));
+  const positions = unique([...flows.map(f => f.position), ...rows.filter(beacon).map(r => r.position)]);
+  return positions.sort((a,b) => a - b).map(position => {
+    const event = events.get(position), route = routes.get(position), detail = beacons.get(position);
+    const r = event?.r, f = route?.f;
+    const destination = f?.site ?? r!.destination;
+    const pointers: string[] = [];
+    if (event) pointers.push(base + "/observed/requests/" + event.i);
+    if (detail) pointers.push(base + "/beacons/" + detail.i);
+    if (route) pointers.push(base + "/detail/review/flows/" + route.i);
+    // Follow only a unique, earlier script match in this exact document.
+    const chain = [];
+    let cursor = position;
+    while (chain.length < 5) {
+      const source = senders.get(cursor);
+      if (!source) break;
+      const { a, i } = source;
+      pointers.push(base + "/detail/initiators/" + i);
+      const load = a.source === null ? undefined : routes.get(a.source);
+      if (load?.f.script && load.f.site === a.site) pointers.push(base + "/detail/review/flows/" + load.i);
+      chain.push({ site: a.site, script: a.script, source: a.source,
+        route: load?.f.script && load.f.site === a.site ? load.f.route : null });
+      if (a.source === null || a.source >= cursor) break;
+      cursor = a.source;
+    }
+    const started = f?.started ?? r!.started;
+    const o = v.observed;
+    const after = (time: number | null) => time !== null && started >= time;
+    return {
+      visit: sample.id, position, started, destination, thirdParty: isThirdParty(host, destination),
+      method: f?.method ?? r!.method, status: f?.status ?? r!.status,
+      delivery: r?.delivery ?? "response", answered: !!f || !!r && response(r),
+      owner: r?.owner ?? f?.via?.owner ?? "page", ownerSite: f?.via?.site ?? null,
+      gpcHeader: r?.wire?.gpc ?? null, dntHeader: r?.wire?.dnt ?? null, route: f?.route ?? null, format: detail?.b.format ?? null,
+      script: f?.script ?? false, fields: unique([...(f?.fields ?? []), ...(detail?.b.categories ?? []), ...(r?.fields ?? [])]),
+      pageMatch: f?.pageMatch ?? false, events: r?.events ?? [],
+      afterConfirmation: after(o.confirmed), afterScroll: after(o.scroll),
+      chain, pointers, usable: sample.usable
+    };
+  });
+}
+export type Trace = ReturnType<typeof traces>[number];
+export type BriefLine = {
+  id: string; question: string; answer: string; limit: string; next: string; pointers: string[]
+};
+
+export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trace[]): BriefLine[] {
+  const host = new URL(bundle.evidence.origin).hostname;
+  const { headline, source, study } = result;
+  const all = result.all.filter(s => !s.diagnostic);
+  const primary = new Set(all.map(s => s.id));
+  const evidence = cited(headline.refs);
+  const experiments = paths.filter(p => primary.has(p.visit) && p.usable && p.answered && p.visit.startsWith("P"));
+  const example = experiments.find(p => p.pageMatch && p.thirdParty) ??
+    experiments.find(p => p.afterConfirmation && p.format) ??
+    experiments.find(p => p.format && p.fields.length) ??
+    experiments.find(p => p.fields.length) ?? experiments.find(p => p.format) ?? experiments[0];
+  const docs = all.filter(s => s.profile < 0 && s.visit?.notice?.identified);
+  const notice = source.statements.find(s => s.identified && s.review) ?? source.statements.find(s => s.identified);
+  const contacts = all.flatMap(s => s.profile < 0 || !s.usable || !s.visit ? [] :
+    s.visit.recipients.flatMap((r, i) => r.responses && isThirdParty(host, r.site) ?
+      [{ site: r.site, path: s.path + "/recipients/" + i }] : []));
+  const responses = experiments.filter(t => t.thirdParty);
+  const external = unique([...contacts.map(r => r.site), ...responses.map(t => t.destination)]);
+  const active = all.filter(s => !!s.visit);
+  const effective = active.filter(s => s.profile >= 0 && s.usable);
+  const missed = study.untested;
+  const detail = example?.fields.length ? "Field categories included " + example.fields.join(", ") + "." :
+    "No field category was identified for this request.";
+  const limit = "A field name alone cannot identify the value or a person. This study does not type into forms or test what happens when you type. Other formats and background activity may be missing.";
+  const gaps = all.filter(incomplete);
+  const discoveries = all.filter(s => s.profile < 0).map(s => s.path);
+  const additional = result.all.filter(s => s.diagnostic && s.visit).map(s => s.path);
+  const stop = bundle.evidence.stop === "challenge";
+  const sample = example && all.find(s => s.id === example.visit);
+  const next = result.actions[0];
+  const selected = example && sample ? result.name(sample.mode) + " · " + result.page(sample) + " · " +
+    example.visit + " · request " + example.position + " · " +
+    (example.format ?? (example.route && ROUTE[example.route]) ?? "selected request") + ". " : "";
+  const lines: BriefLine[] = [
+    { id: "result", question: "What happened?", answer: headline.answer, limit: headline.limit,
+      next: "Open the cited visits. Check which profiles and controls contributed.", pointers: evidence },
+    { id: "data", question: "What left the browser?",
+      answer: example ? selected + detail + (example.pageMatch ? " One field matched the public test page address exactly." : "") :
+        effective.length ? "No qualifying request with supported field or route details was available in the experiment." :
+        "No usable experimental visit. The data sent remains unknown.",
+      limit, next: example ? "Check the matched fields and response against the same page under the other conditions." :
+        "Check the visit gaps and supported request formats before interpreting a missing match.",
+      pointers: example?.pointers ?? effective.map(s => s.path) },
+    { id: "recipient", question: "Which sites responded?",
+      answer: (example ? example.destination + " returned HTTP " + example.status + " for that request. " : "") +
+        (external.length ? "Outside sites included " + external.slice(0, 4).join(", ") + "." :
+          !effective.length || gaps.length ? "Coverage is insufficient for an absence claim." :
+          "No outside response was recorded in the usable experimental visits."),
+      limit: "The inventory can include cache hits and grouped hosts. A response cannot establish who kept the data or where it went next.",
+      next: "Trace the caller and check with the receiving service about access and forwarding.",
+      pointers: unique([...(example?.pointers ?? []), ...contacts.map(r => r.path), ...responses.flatMap(t => t.pointers),
+        ...(!contacts.length ? effective.map(s => s.path + "/recipients") : [])]) },
+    { id: "statement", question: "What did the site say?",
+      answer: notice ? "“" + notice.quote + "”" : docs.length ?
+        "A notice was identified. No supported statement from it could be compared." :
+        "The study could not establish an applicable notice.",
+      limit: "The wording may depend on definitions, linked documents, dates and location.",
+      next: "Read the surrounding section and any linked provider list. Preserve the relevant wording.",
+      pointers: notice ? [notice.pointer] : docs.map(s => s.path + "/notice") },
+    { id: "check", question: "Does the evidence support it?",
+      answer: notice?.answer ?? source.services[0]?.answer ??
+        "Unresolved. A browser record alone cannot establish what the website promised.",
+      limit: notice?.limit ?? "A provider name or a missing match alone cannot establish a disclosure failure.",
+      next: notice?.next ?? "Identify the exact promise and test its stated conditions against an unchanged control.",
+      pointers: notice ? [notice.pointer, ...cited(notice.observations)] : source.services[0]?.pointers ?? [] },
+    { id: "follow-up", question: "What should I check next?",
+      answer: next, limit: study.omissions || "The result only covers the tested pages, formats and observation windows.",
+      next: stop ? "Keep the access denial as evidence of the limit. Do not work around it." :
+        "Repeat only with permission under comparable conditions and retain unsuccessful trials.",
+      pointers: unique([...(stop ? ["/evidence/stop"] : []), ...additional, ...gaps.filter(s => s.visit).map(s => s.path),
+        ...(notice ? [notice.pointer] : []),
+        ...missed.flatMap(c => c.samples.filter(s => s.visit).map(s => s.path)), ...evidence]) }
+  ];
+  return lines.map(line => ({ ...line, pointers: unique(line.pointers.length ? line.pointers :
+    line.id === "statement" || line.id === "check" ? discoveries : ["/evidence/stop", ...discoveries]) }));
+}
+
+/** Hypotheses to rule out, not findings. Choose by the kind of evidence
+ * available, never by searching page text or a quoted statement. */
+export function alternative(line: BriefLine) {
+  if (!line.pointers.length || line.pointers[0] === "/evidence/stop") return "A missing control or an interrupted visit can hide activity.";
+  if (line.id === "statement" || line.id === "check" || line.id.startsWith("statement-") || line.id.startsWith("service-")) {
+    return "The clause may apply to another product, location or purpose. A linked document could narrow its scope.";
+  }
+  if (line.id === "data") return "An apparent personal field may carry a placeholder or synthetic value.";
+  if (line.id === "recipient") return "A shared host may serve static content or proxy traffic for another operator.";
+  return "Timing, a prior page in this profile, or a site experiment could change this observation.";
+}

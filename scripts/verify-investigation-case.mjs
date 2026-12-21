@@ -2,7 +2,7 @@
 // bytes. Does not execute evidence, interpret website claims or make calls.
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, lstatSync } from "node:fs";
 import { parseStrictJson } from "../lib/strict-json.ts";
 import { verifyStudy } from "./verify-investigation-receipt.mjs";
 
@@ -11,24 +11,52 @@ const digest = value => hash(JSON.stringify(value, (_, v) =>
   v && typeof v === "object" && !Array.isArray(v) ?
     Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v));
 function read(path, max) {
-  const s = statSync(path);
+  const s = lstatSync(path);
   assert.ok(s.isFile() && s.size <= max);
-  return parseStrictJson(new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)), max);
+  return parseStrictJson(new TextDecoder("utf8", { fatal: true }).decode(readFileSync(path)), max);
 }
 function check(path, pin, keys) {
   assert.match(pin, /^[a-f0-9]{64}$/);
-  const { schema, interpretation, log, originals, checkpoint, ...unknown } = read(path, 48 * 1024 * 1024 + 512 * 1024);
+  const { schema, interpretation, log, originals, checkpoint, ...unknown } = read(path, 51 * 1024 * 1024 + 512 * 1024);
   assert.deepEqual(unknown, {});
-  assert.equal(schema, "sbl-case/1");
+  assert.ok(["sbl-case/1", "sbl-case/2"].includes(schema));
+  if (schema === "sbl-case/1") assert.ok(lstatSync(path).size <= 48 * 1024 * 1024 + 512 * 1024);
   assert.equal(interpretation, "sbl-interpretation/1");
   assert.ok(Array.isArray(log) && log.length && log.length <= 100);
   assert.ok(Array.isArray(originals) && originals.length && originals.length <= 3);
   const studies = new Map();
-  let previous = null;
+  let previous = null, edition = "sbl-case/1", transfers = 0;
+  const snapshots = [];
+  const records = new Map();
+  const roles = ["investigator", "reviewer", "custodian"];
+  const fields = ["action", "actor", "at", "note", "previous", "reference", "step", "study"];
   for (const [index, { sha256, ...record }] of log.entries()) {
     assert.equal(record.step, index + 1);
     assert.equal(record.previous, previous);
     assert.equal(digest(record), sha256);
+    const extra = record.action === "snapshot" ? ["document"] : record.action === "handover" ? ["from"] : [];
+    assert.deepEqual(Object.keys(record).sort(), [...fields, ...extra].sort());
+    assert.ok(roles.includes(record.actor) && new Date(record.at).toISOString() === record.at);
+    assert.ok(typeof record.note === "string");
+    if (record.action === "handover") {
+      assert.ok(index && roles.includes(record.from) && record.from !== record.actor && record.note.trim());
+      assert.equal(record.reference, digest({ schema: edition, interpretation, entries: index, latest: previous }));
+      edition = "sbl-case/2";
+      transfers++;
+    } else if (record.action === "snapshot") {
+      assert.ok(Number.isInteger(record.document) && record.document > 0 && record.document <= 7 && snapshots.length < 8);
+      const visit = records.get(record.study).discovery[record.document - 1].visit;
+      assert.ok(visit.notice?.identified && record.note.trim() && record.note.length <= 120_000);
+      assert.equal(record.reference, hash(record.note));
+      const text = record.note.replace(/\r/g, "").split(/\n[ \t]*\n/)
+        .map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+      const blocks = new Set([hash(text), ...text.split("\n").map(hash)]);
+      snapshots.push({ step: record.step, normalizedMatch: !visit.notice.truncated && hash(text) === visit.notice.sha256,
+        matchingPassages: visit.detail?.clauses.filter(c => blocks.has(c.sha256)).length ?? 0 });
+      edition = "sbl-case/2";
+    } else {
+      assert.ok(["original","note","passage","reply","correction","transfer","timestamp","key","reminder","brief"].includes(record.action));
+    }
     previous = sha256;
     if (record.action === "original") {
       const raw = originals[studies.size];
@@ -44,14 +72,16 @@ function check(path, pin, keys) {
         assert.ok(trusted);
         signature = verifyStudy(file, trusted).signature;
       }
+      records.set(record.study, file.evidence);
       studies.set(record.study, { bytesSha256: record.study, evidenceSha256: file.sha256, signature });
     }
     assert.ok(studies.has(record.study));
   }
   assert.equal(studies.size, originals.length);
+  assert.equal(schema, edition);
   assert.equal(checkpoint, digest({ schema, interpretation, entries: log.length, latest: previous }));
   assert.equal(pin, checkpoint);
-  return { checkpoint, entries: log.length, studies: [...studies.values()],
+  return { checkpoint, transfers, snapshots, entries: log.length, studies: [...studies.values()],
     scope: "Checkpoint and bytes checked. Notes, dates and roles are self-reported. Reopen the case for schema, observation and derivative checks." };
 }
 try {

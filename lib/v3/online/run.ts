@@ -10,12 +10,14 @@ import { check } from "../journey/shape";
 import { partitionedStorageProfileV3 } from "../scanner/chromium-profile";
 import { buildArmContextOptionsV3 } from "../scanner/run-arm";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
+import { checkExit } from "./check-exit";
+import type { LocationProof } from "./location";
 import { mark } from "./capture";
 import type { Controls } from "./controls";
 import { linkedKinds, chooseDocument, type Link, type Purpose } from "./discovery";
 import { makeCapture, type Capture } from "./receipt";
 import { seal } from "./evidence";
-import { FILE_BYTES, LEGACY_VERSION, ONLINE_VERSION, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
 import { blankVisit, type Case, type Profile, type Progress, type Visit } from "./record";
 import { repeats } from "./protocol";
 import { schedule, usable, type Trial } from "./schedule";
@@ -25,6 +27,7 @@ type Update = (progress: Progress) => void;
 type Result = (step: Progress, capture: Capture) => void;
 type Driver = {
   chromium: string;
+  endLocationCheck?: () => Promise<LocationProof>;
   fresh: (mode: Variant) => Promise<BrowserContext>;
   limits: () => "loss" | "exhausted" | null;
 };
@@ -34,7 +37,8 @@ type Driver = {
 export async function conduct(input: Intent, driver: Driver, signal: AbortSignal, progress: Update, recordVisit?: Result) {
   const intent = readIntent(input);
   const detailed = intent.version !== LEGACY_VERSION;
-  const reviewed = intent.version === ONLINE_VERSION;
+  const reviewed = hasReview(intent.version);
+  const extended = intent.version === ONLINE_VERSION;
   const start = performance.now();
   const record: Case = {
     intent, origin: intent.origin, startedAt: new Date().toISOString(), chromium: driver.chromium,
@@ -51,7 +55,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     const next = new TextEncoder().encode(JSON.stringify(visit)).length;
     if (bytes + next > FILE_BYTES - 65536) {
       record.stop = "evidence-limit";
-      const omitted = blankVisit(visit.document, { role: visit.observed.role, page: visit.observed.page }, detailed, reviewed);
+      const omitted = blankVisit(visit.document, { role: visit.observed.role, page: visit.observed.page }, detailed, reviewed, extended);
       mark(omitted, "limit");
       return omitted;
     }
@@ -92,7 +96,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
         progress(update);
         const result = await runVisit(context, {
           origin: record.origin, step, variant, discovery, aliases, signal, controls: controls.get(step.path) ?? null,
-          detailed, reviewed, occupied: record.discovery.map(d => d.path)
+          detailed, reviewed, extended, occupied: record.discovery.map(d => d.path)
         });
         const visit = admit(result.visit);
         if (discovery) {
@@ -159,14 +163,23 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     }
     const related = chooseDocument(record.origin, links.get("entry") ?? [], "related", visited);
     record.related = related?.path ?? null;
-    for (const trial of schedule(record)) {
+    const plan = schedule(record);
+    for (const trial of plan) {
       if (record.stop !== "complete") break;
       await perform(trial);
+    }
+    if (record.stop === "complete" && extended) {
+      for (const trial of schedule(record).slice(plan.length)) {
+        if (record.stop !== "complete") break;
+        await perform(trial);
+      }
     }
   } catch (error) {
     if (!record.discovery.length) throw error;
     record.stop = signal.aborted ? "time" : "browser";
   }
+  if (intent.version === ONLINE_VERSION) record.location = await driver.endLocationCheck?.() ??
+    { placement: null, before: null, after: null };
   record.elapsed = Math.round(performance.now() - start);
   return seal(record);
 }
@@ -183,6 +196,7 @@ export async function investigate(input: Intent, parent: AbortSignal, progress: 
   const intent = readIntent(input);
   const signal = AbortSignal.any([parent, AbortSignal.timeout(RUN_MS)]);
   signal.throwIfAborted();
+  const endLocationCheck = await checkExit(intent, signal);
   await assertPublicHttpUrl(new URL(intent.origin), { signal });
   const storage = partitionedStorageProfileV3();
   const browser = await waitForScanOperationV3(chromium.launch({
@@ -216,7 +230,7 @@ export async function investigate(input: Intent, parent: AbortSignal, progress: 
     });
   }
   try {
-    return await conduct(intent, { chromium: browser.version(), fresh, limits: () => proxy ? loss(proxy) : "exhausted" }, signal, progress, recordVisit);
+    return await conduct(intent, { chromium: browser.version(), fresh, endLocationCheck, limits: () => proxy ? loss(proxy) : "exhausted" }, signal, progress, recordVisit);
   } finally {
     await Promise.all([close(browser), proxy ? close(proxy) : undefined]);
   }

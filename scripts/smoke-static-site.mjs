@@ -1925,7 +1925,14 @@ async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publi
   }
   pass("public connector catalogue and dated review links match the site");
   const links = new Set([...guide.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map(m => new URL(m[1], guideUrl).href));
-  for (const url of [guideUrl, index.methodologyUrl, `${publicBase}/agents/investigations.json`, `${publicBase}/v3/summaries/index.json`]) {
+  const findings = "schemas/investigation-findings.v1.schema.json";
+  const contract = await readFile(path.join(outDir, findings));
+  if (!contract.equals(await readFile(path.join(rootDir, "public", findings))) ||
+      JSON.parse(contract).$id !== "https://sitebehavior.org/" + findings ||
+      !reviews.tools.some(t => t.name === "propose" && t.annotations.readOnlyHint)) {
+    fail("findings schema or read-only proposal tool missing from the export");
+  }
+  for (const url of [guideUrl, index.methodologyUrl, publicBase + "/" + findings, `${publicBase}/agents/investigations.json`, `${publicBase}/v3/summaries/index.json`]) {
     if (!discovery.includes(`(${url})`) || (url !== guideUrl && !links.has(url))) {
       fail(`agent discovery omits ${url}`);
     }

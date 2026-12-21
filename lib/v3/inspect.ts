@@ -111,9 +111,10 @@ export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">
   signal.throwIfAborted();
   const input = parseJsonTextWithPolicy(text, "Report JSON") as { schema?: string; report?: unknown };
   if (input && typeof input === "object" && "evidence" in input && "sha256" in input) {
-    const online = await openDownload(text);
+    const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const online = await openDownload(original);
     signal.throwIfAborted();
-    return { online, original: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+    return { online, original };
   }
   if (input?.schema === JOURNEY) {
     if (bytes.byteLength > REPORT_LIMIT) throw new Error("Journey file is too large.");
