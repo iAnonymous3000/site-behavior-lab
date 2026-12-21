@@ -1,8 +1,9 @@
 # Chromium 161 qualification
 
 The prior build is [0ce2096a](https://github.com/iAnonymous3000/site-behavior-lab/commit/0ce2096a6f2ff3ea41c8697b0f21faf50d785d38).
-Use the upgrade commit submitted to main as the candidate. Each comparison
-records both full Git revisions, browser versions and individual counts.
+The accepted browser candidate is [42f0bbe9](https://github.com/iAnonymous3000/site-behavior-lab/commit/42f0bbe9fac2ea355673fabe0190cc88bb2a1f74).
+Each comparison records both full Git revisions, browser versions and
+individual counts.
 
 ## Decision on December 21, 2026
 
@@ -69,9 +70,19 @@ conditions, build information, coverage, fixed fixture paths and a hash
 of each synthetic report. The results cannot establish behavior on public
 websites, geographic variation, real DNS or CDN behavior, or hosted capacity.
 
-The first local comparison returned the following counts on every repetition.
-The repeat against the candidate commit must independently match all 45
-case and metric combinations, with no exclusions and no within-build spread.
+The clean candidate repeated the initial counts on all 15 visits.
+All 45 fixture and metric combinations matched the baseline, with
+no exclusions or within-build spread. All 164 focused checks passed on
+macOS and Linux arm64. A supplemental emulated x64 run skipped one
+short-lived worker fixture. The [native Linux x64 runs](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/50900531013)
+exercised that fixture in both lanes with no skips.
+
+The [separate investigation workspace check](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/50900530929)
+found a stale browser pin in the private offline fixture. That fixture
+was outside the original local browser checklist. The follow-up aligns
+its two entry points and checks compilation with the exact files and
+dependencies available to the scanner stage. The [upgrade checklist](../toolchain-epoch.md)
+now includes that suite. The private recorder remains offline.
 
 | Fixture | Requests | Third-party requests | Third-party domains | Cookies | Storage entries | Fingerprint events |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

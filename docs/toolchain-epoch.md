@@ -39,9 +39,16 @@ Run on the candidate:
 npm ci
 npm run lists:verify
 npm run check
+npm run test:investigation:all
 npm run build:pages
 npm run test:smoke:static
 ```
+
+The offline investigation fixture uses the same browser base, shell, Node,
+npm and six source-locked scanner packages. Update the S5 Dockerfile, both
+entry paths and the versioned fixture manifests on a browser change. Keep
+the S4 recorder and its independent runtime pins separate. The investigation
+suite exercises the private build checks and case-machine conformance.
 
 ### Browser qualification
 

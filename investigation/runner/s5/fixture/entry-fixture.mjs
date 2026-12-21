@@ -19,7 +19,7 @@ const FIXTURE_PORT = 8081;
 const STANDIN_PORT = 8790;
 const GUARD_PORT = 8899;
 const SCAN_ORIGIN = "http://www.example.com";
-const BROWSER = "/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux-arm64/chrome-headless-shell";
+const BROWSER = "/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux-arm64/chrome-headless-shell";
 
 const name = process.argv[2] ?? "";
 mkdirSync(`${OUT}/runner`, { recursive: true });

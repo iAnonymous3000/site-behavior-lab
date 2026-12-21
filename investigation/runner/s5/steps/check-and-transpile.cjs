@@ -80,7 +80,11 @@ for (const file of seen) {
   if (result.diagnostics && result.diagnostics.length > 0) fail(`${file}: ${result.diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, " ")).join("; ")}`);
   fs.writeFileSync(out, result.outputText);
 }
-for (const file of data) fs.copyFileSync(path.join(root, file), path.join(root, "dist", file));
+for (const file of data) {
+  const out = path.join(root, "dist", file);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.copyFileSync(path.join(root, file), out);
+}
 
 const list = [...seen].sort().join("\n") + "\n";
 console.log(`transpiled ${seen.size} modules (${[...seen].filter((f) => f.startsWith("investigation/")).length} of investigation/core), copied ${data.size} data files: ${[...data].sort().join(", ")}`);

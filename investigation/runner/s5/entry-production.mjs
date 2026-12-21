@@ -13,7 +13,7 @@ import { handlerClient } from "./runner/handler-client.mjs";
 import { readLaunchFile } from "./runner/launch.mjs";
 
 const GUARD_PORT = 8899;
-const BROWSER = "/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux-arm64/chrome-headless-shell";
+const BROWSER = "/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux-arm64/chrome-headless-shell";
 
 let launch;
 let build;

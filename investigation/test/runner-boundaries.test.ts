@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, linkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
 import { HANDLER_ORIGIN } from "../core/case-container";
@@ -19,6 +19,7 @@ import { CLEANUP_EVENT_TYPES, MAX_RUNNER_OBJECTS_PER_ATTEMPT, MAX_RUNNER_OBJECT_
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSyncBounded } from "../../lib/bounded-spawn";
 import { assertCaughtBy, holds } from "../../lib/finite-check";
 import { RECORDER_6_8_0 } from "../core/recorder-shapes-6-8-0";
 
@@ -806,7 +807,12 @@ test("the private scanner uses the repository browser, revision and exact locked
   const base = /^FROM (\S+\/playwright:v[\d.]+-noble@sha256:[a-f0-9]{64}) AS playwright-base$/m.exec(publicBuild);
   assert.ok(base);
   assert.ok(dockerfile.includes(`FROM ${base[1]} AS scanner\n`));
-  assert.ok(dockerfile.includes('"/usr/bin/node", "/opt/s5/fixture/entry-fixture.mjs"'));
+  assert.ok(dockerfile.includes('"/usr/local/bin/node", "/opt/s5/fixture/entry-fixture.mjs"'));
+  for (const match of publicBuild.matchAll(/test "\$\((?:command -v node|node --version|npm --version)\)" = [^\s]+/g)) {
+    assert.ok(dockerfile.includes(match[0]), match[0]);
+  }
+  const nodeArm = /arm64\) sha=([0-9a-f]{64})/.exec(publicBuild);
+  assert.ok(nodeArm && dockerfile.includes(nodeArm[1]));
   const shell = /^ENV SBL_CHROMIUM=(\/ms-playwright\/chromium_headless_shell-\d+)\/chrome-headless-shell-linux-arm64\/chrome-headless-shell$/m.exec(dockerfile);
   assert.ok(shell);
   assert.ok(publicBuild.includes(shell[1] + "/*/chrome-headless-shell"));
@@ -835,6 +841,34 @@ test("the private scanner uses the repository browser, revision and exact locked
       assert.equal(lock[key][field], pinned[field], key + " " + field);
     }
   }
+});
+
+test("the offline scanner compiles its complete import graph with only the image inputs", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "s5-scanner-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dockerfile = read(`${S5}/Dockerfile`);
+  const contract = "tools/adblock-wasm/reproducibility-contract.json";
+  const version = JSON.parse(read("package.json")).dependencies.playwright;
+  const lock = read(`${S5}/steps/package-lock-${version}.json`);
+  writeFileSync(path.join(dir, "package-lock.json"), lock);
+  writeFileSync(path.join(dir, "commit-package-lock.json"), read("package-lock.json"));
+  mkdirSync(path.join(dir, "node_modules"));
+  for (const name of Object.keys(JSON.parse(lock).packages).filter(Boolean)) {
+    const installed = name === "node_modules/typescript" ? "node_modules/@typescript/old" : name;
+    symlinkSync(path.join(ROOT, installed), path.join(dir, name), "dir");
+  }
+  for (const file of ["lib/", "investigation/core/", contract]) {
+    assert.ok(dockerfile.includes(`COPY --from=src ${file} /opt/scanner/${file}\n`));
+    cpSync(path.join(ROOT, file), path.join(dir, file), { recursive: true });
+  }
+  const compile = () => spawnSyncBounded(process.execPath, [path.join(ROOT, S5, "steps/check-and-transpile.cjs"), dir], {
+    cwd: dir, encoding: "utf8"
+  });
+  const result = compile();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(dir, "dist", contract), "utf8"), read(contract));
+  rmSync(path.join(dir, contract));
+  assert.match(compile().stderr, /reproducibility-contract\.json.*resolves to no file/);
 });
 
 test("the runner refuses substituted, linked, writable or noncanonical plan files", (t) => {
