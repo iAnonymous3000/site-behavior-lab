@@ -357,7 +357,7 @@ identifiers and marker values. Review downloads before sharing.
 |---|---|
 | Work per start | Up to 52 planned top-level visits and 12 minutes of browser work. Redirects, frames and subresources can create more requests. |
 | Traffic | At most two proxy windows, each up to 128 MiB downstream and 8 MiB upstream, with DNS, target and transaction limits. |
-| Evidence | 8 MiB final file, up to 1,500 requests examined and 192 selected timeline rows per document. |
+| Evidence | 8 MiB final file. Each issuer frame is bounded at 1 MiB, including space reserved for metadata. Up to 1,500 requests examined and 192 selected timeline rows per document. |
 | Admission | Three shared scan tokens on the public path plus a separate allowance of four starts per client per rolling day, at least ten minutes apart, and 32 starts per rolling day overall. Other limits can also apply. |
 | Concurrency | One long investigation per scanner process, sharing its two browser slots with ordinary scans. |
 | Retention | The additional allowance stores only a client hash and admission time. Expired rows are pruned on the next check. The scanner’s Durable Object stores a dedicated signing key, with no case index or report copy for receipts. Normal service logs and other quotas still apply. |
@@ -390,9 +390,13 @@ The tab checks the chain and the digest of the entire reconstructed file. Public
 `POST /api/v3/scan` retain their separate observe-only contract.
 A standalone Node deployment needs a configured scanner access key.
 The managed deployment requires admission at the existing Worker. The
-[issuer](../cloudflare/investigation-issuer.ts) checks the scope digest
-from admission against the terminal claim from the scanner and appends
-the signature at end of stream. It retains a bounded suffix in memory.
+[issuer](../cloudflare/investigation-issuer.ts) checks each frame and
+[holds the reduced visits as canonical bytes](../lib/v3/online/issuance.ts)
+in memory for the duration of the stream. It reconstructs the study digest
+and checks the visit sequence, admission scope and scanner revision. It
+withholds the terminal record until the stream ends and signing succeeds.
+A visit that cannot fit within the scanner's evidence budget stops
+collection and leaves a coverage gap.
 The public key endpoint accepts only a fixed path with GET or HEAD.
 Only the public document is cached, for up to five minutes per cache.
 An interrupted stream without a proof can only produce a partial report.
@@ -409,10 +413,18 @@ node --test .unit-test-dist/lib/v3-online.test.js
 node scripts/rehearse-online-investigation.mjs
 node scripts/rehearse-online-investigation.mjs standard-repeat.json --repeat
 node scripts/rehearse-online-investigation.mjs banner.json --banner
+node scripts/rehearse-online-investigation.mjs contexts.json --contexts
 node scripts/rehearse-online-investigation.mjs matched.json --notice
 node scripts/rehearse-online-investigation.mjs continued.json --continued
 node scripts/rehearse-online-investigation.mjs events.json --events-only
 ```
+
+The nine-visit contexts fixture also runs in the serial browser tests. It
+checks Sec-GPC and DNT at the receiver for the page, cross-site frame and
+service worker. Full GPC sets the page and frame properties. The dedicated
+and service workers keep their native value, which is false on Chromium
+161. The header-only trial preserves native properties everywhere. A
+receiver can observe headers that the portable file could not capture.
 
 The final three controls expect a script suppressed with Do Not Track,
 the same route class responding under both conditions, and a conversion

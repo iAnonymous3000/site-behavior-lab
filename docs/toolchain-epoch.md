@@ -49,6 +49,10 @@ npm and six source-locked scanner packages. Update the S5 Dockerfile, both
 entry paths and the versioned fixture manifests on a browser change. Keep
 the S4 recorder and its independent runtime pins separate. The investigation
 suite exercises the private build checks and case-machine conformance.
+The serial checks in `npm run check` also run the [online contexts
+rehearsal](./online-investigation.md) with OpenSSL and loopback HTTPS.
+Compare received headers with the intended signal and verify the native
+off state independently in each JavaScript context on browser changes.
 
 ### Browser qualification
 

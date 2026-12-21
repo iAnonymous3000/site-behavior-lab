@@ -310,11 +310,15 @@ try {
     assert.equal(report.all.filter(s => s.diagnostic && s.usable).length, 2);
   } else if (contexts) {
     const report = analyze(result);
+    assert.deepEqual(report.all.map(s => s.mode).sort(),
+      ["default", "default", "default", "dnt", "dnt", "dnt-header", "gpc", "gpc", "gpc-header"]);
     assert.ok(!raw.includes("measurement.js") && !raw.includes("idsite="));
     for (const [i, sample] of report.all.entries()) {
       const rows = log.filter(r => r.phase.number === i + 1);
       assert.ok(sample.usable, sample.id + " " + sample.reasons.join(","));
       const review = sample.visit.detail.review;
+      const gpc = sample.mode === "gpc" || sample.mode === "gpc-header";
+      const dnt = sample.mode === "dnt" || sample.mode === "dnt-header";
       for (const [path, route, owner] of [["/api/event", "plausible-event", "page"], ["/matomo.php", "matomo-record", "frame"],
         ["/api/send", "umami-event", "service-worker"]]) {
         const hits = rows.filter(r => r.path === path);
@@ -324,10 +328,21 @@ try {
         assert.equal(match[0].site, hits[0].host);
         assert.equal(match[0].status, 204);
         assert.equal(match[0].method, path === "/matomo.php" ? "GET" : "POST");
-        if (path === "/api/event") assert.equal(hits[0].gpc === "1", sendsGpc(sample.mode));
+        // Check actual delivery for each owner, even when the portable study
+        // did not retain headers for a particular request.
+        assert.equal(hits[0].gpc, gpc ? "1" : undefined, sample.id + " Sec-GPC " + owner);
+        assert.equal(hits[0].dnt, dnt ? "1" : undefined, sample.id + " DNT " + owner);
       }
-      assert.deepEqual(review.contexts.rows.map(r => r.kind).sort(), ["dedicated-worker", "frame", "service-worker"]);
-      assert.equal(review.contexts.rows.find(r => r.kind === "frame").gpc, sample.mode === "gpc" ? "on" : "unset");
+      // Chromium 161 exposes native false. Only full GPC changes the
+      // page and frame. The experiment deliberately leaves workers native.
+      assert.equal(sample.visit.observed.gpc, sample.mode === "gpc");
+      assert.equal(sample.visit.observed.dnt, sample.mode === "dnt");
+      assert.equal(review.contexts.limited, false);
+      assert.deepEqual([...review.contexts.rows].sort((a, b) => a.kind.localeCompare(b.kind)), [
+        { kind: "dedicated-worker", site: "example.org", gpc: "off" },
+        { kind: "frame", site: "example.net", gpc: sample.mode === "gpc" ? "on" : "off" },
+        { kind: "service-worker", site: "example.org", gpc: "off" }
+      ], sample.id);
     }
     console.log("Matched three distinct request owners per visit.", report.all.length * 3, "observations.");
   } else if (notice) {

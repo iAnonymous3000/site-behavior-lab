@@ -1,5 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { chromium, type BrowserContext } from "playwright";
 import { browserProcessEnvironment } from "./browser-process-env";
 import { partitionedStorageProfileV3 } from "./v3/scanner/chromium-profile";
@@ -7,6 +12,20 @@ import { decline, inspectControls } from "./v3/online/controls";
 import { blankVisit } from "./v3/online/record";
 import { snapshot } from "./v3/online/capture";
 import { ProfileAliases } from "./v3/journey/reduce";
+
+test("online studies distinguish delivered GPC and DNT headers from page, frame and worker properties", { timeout: 240_000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "sbl-contexts-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const study = join(directory, "contexts.json");
+  await promisify(execFile)(process.execPath, ["scripts/rehearse-online-investigation.mjs", study, "--contexts"], {
+    signal: t.signal, env: { ...process.env, SBL_RECEIVER_COUNTS: "1" }
+  });
+  const { rows } = JSON.parse(await readFile(study + ".receiver.json", "utf8"));
+  assert.equal(rows.length, 9);
+  for (const row of rows) {
+    assert.deepEqual([row.home, row.page, row.frame, row.worker, row.forbidden], [1, 1, 1, 1, 0]);
+  }
+});
 
 const url = "https://example.org/";
 const banner = '<section role=dialog aria-label="Cookies"><p>Optional analytics cookies</p>' +
