@@ -12,6 +12,7 @@ const disabledFeatures = [
   "LensOverlay",
   "MediaRouter",
   "PaintHolding",
+  "SuppressFullscreenFromUnfocusedView",
   "ThirdPartyStoragePartitioning",
   "AvoidCorsURLLoaderRestartOnRedirect",
   "TcpPortRandomizationWin",

@@ -42,6 +42,13 @@ The compatibility tests preserve the timeout on a blocked worker and reject
 a response from another session. The v3 scanner still reports gaps when
 it cannot observe a worker.
 
+The effective launch arguments also changed. Playwright added
+`SuppressFullscreenFromUnfocusedView` to its single disabled-feature
+switch. The scanner matches that full switch, preserves the new default
+and removes only `ThirdPartyStoragePartitioning` from the list. Verify
+the browser's command line and the separate stores in nested cross-site
+frames with `v3-storage-partitions.test.ts` on each upgrade.
+
 In a separate loopback control, the unmodified page, iframe, classic,
 module, shared and service workers all changed from an absent GPC property
 on 159 to a native getter returning `false` on 161. Neither control sent a

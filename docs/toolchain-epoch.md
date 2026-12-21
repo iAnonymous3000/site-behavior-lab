@@ -68,6 +68,12 @@ own acknowledgment before rechecking inactivity after the worker yields.
 A beacon from the worker can arrive before those commands execute.
 The v3 scanner retains its separate limitations on worker observation.
 
+Check `v3-storage-partitions` against the installed version. The
+launch profile replaces Playwright's exact disabled-feature switch.
+Require a single effective switch and independent stores across a
+cross-site ancestor. Run `gpc-worker-verification` and `scanner-gpc-worker`
+to establish the native GPC baseline and the effect of the intervention.
+
 Run `scan-browser-hsts-preload`, `scanner-worker-fingerprint` and
 `worker-fingerprint-realm` sequentially on the target platforms. Verify
 message ordering, the blocked-worker readout, and the 250 ms bound on
