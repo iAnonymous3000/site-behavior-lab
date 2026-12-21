@@ -476,7 +476,7 @@ jobs:
           git archive "$PROBE_REVISION" \
             lib/report-pdf-limits.ts lib/strict-json.ts lib/v3/canonical-json.ts \
             scripts/http-response.mjs scripts/pdf-text-lib.mjs scripts/production-v3-posture.mjs \
-            scripts/verify-report-pdf-v3.mjs | tar -x -C "$RUNNER_TEMP/public-checks"
+            scripts/monitor-investigation.mjs scripts/verify-report-pdf-v3.mjs | tar -x -C "$RUNNER_TEMP/public-checks"
 
       - name: Validate availability and production posture
         id: posture
@@ -543,6 +543,22 @@ jobs:
           assertPosture(health?.ok === true, "ok must be true");
           assertPosture(health?.status === "ok" || continuationOnly, `status must be ok (received ${JSON.stringify(health?.status)})`);
           assertPosture(health?.scansAvailable === true, "scansAvailable must be true");
+          // Schedules start on main before the first Worker-aware revision
+          // reaches production. Only the preceding production commit lacks
+          // these fields. A missing script or response field grants no waiver.
+          if (expectedDeployment !== "fb8164fade7375722615aab55b410220032347b6") {
+            assertPosture(health.workerDeployment === expectedDeployment && /^[0-9a-f]{64}$/.test(health.workerBundleSha256 ?? ""),
+              "Scanner Worker must identify the promoted revision and its attested bundle digest");
+            const { preloadWindow } = require("./scripts/production-v3-posture.mjs");
+            const preload = preloadWindow(health, Date.now());
+            assertPosture(health?.checks?.addressKernel === "ready", "address verification must be ready");
+            assertPosture(preload !== null, "browser preload estimate is unavailable");
+            if (preload && preload.level !== "ok") {
+              const message = `Chromium ${preload.version} has an estimated ${preload.days} days before HSTS preload expiry. Qualify the next browser.`;
+              if (preload.level === "critical") assertPosture(false, message);
+              else console.log("::warning title=Browser upgrade due::" + message);
+            }
+          }
           assertPosture(
             Array.isArray(health?.warnings) && (health.warnings.length === 0 || continuationOnly),
             "warnings must be an empty array"
@@ -737,8 +753,10 @@ jobs:
         working-directory: ${{ runner.temp }}/public-checks
         env:
           SCAN_BASE_URL: https://scan.sitebehavior.org
+          SEED_MANIFEST: ${{ github.workspace }}/public/v3/manifest.json
         run: |
           set -euo pipefail
+          node --input-type=module -e 'import { monitorInvestigation } from "./scripts/monitor-investigation.mjs"; await monitorInvestigation()'
           node <<'NODE'
           const base = process.env.SCAN_BASE_URL;
           const { createHash } = require("node:crypto");
@@ -782,6 +800,12 @@ jobs:
             const distinctSites = statsData?.stats?.distinctSites;
             if (!statsData?.ok || !statsData?.stats || !Number.isSafeInteger(distinctSites) || distinctSites < 1) {
               throw new ProbeError("corpus stats did not confirm a positive site count");
+            }
+
+            const { reports } = JSON.parse(require("node:fs").readFileSync(process.env.SEED_MANIFEST, "utf8"));
+            const expected = new Set(reports.map(r => r.canonicalDomain));
+            if (!expected.size || distinctSites < expected.size) {
+              throw new ProbeError("corpus stats fell below the deployed seed site count");
             }
 
             const { data: listData, elapsedMs: listMs } = await timedRead(

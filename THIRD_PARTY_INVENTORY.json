@@ -31,7 +31,7 @@
     },
     "trustKernelWasmManifest": {
       "path": "tools/trust-kernel/wasm/Cargo.toml",
-      "sha256": "4846ea4d62221647e8a858477310c40a85f50473feb4cdcf25907d3d41491ad3"
+      "sha256": "ece95ab28198fa60ee33a1f77ef5045a060069680b6aafc7e449e0474315c122"
     },
     "filterMetadata": {
       "path": "lib/adblock-wasm/brave-default-filters.meta.json",

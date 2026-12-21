@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { TURNSTILE_CONFIGURATION_PROBE_TIMEOUT_MS } from "./edge-scan-gate";
 import {
   TURNSTILE_PROBE_SETTLED_TTL_MS,
+  TURNSTILE_PROBE_UNAVAILABLE_TTL_MS,
   createTurnstileProbeCache,
   type TurnstileProbeResult
 } from "./turnstile-probe-cache";
@@ -29,6 +30,35 @@ test("a request never receives another request's probe while it is still in flig
   pending.forEach((resolve, index) => resolve(index === 0 ? "unavailable" : "verified"));
   assert.equal(await second, "verified", "the second request settles on its own probe, whatever the first does");
   assert.equal(await first, "unavailable");
+});
+
+test("older probes still answer their own callers but cannot overwrite newer results", async () => {
+  const { probe, pending } = manualProbe();
+  const cache = createTurnstileProbeCache({ probe, now: () => 0 });
+  const slow = cache.get("secret");
+  const current = cache.get("secret");
+  pending[1]("misconfigured");
+  assert.equal(await current, "misconfigured");
+  pending[0]("verified");
+  assert.equal(await slow, "verified");
+  assert.equal(await cache.get("secret"), "misconfigured");
+});
+
+test("rejected probes have short holds and cancelled requests release capacity by their deadline", async () => {
+  let clock = 0;
+  let calls = 0;
+  const cache = createTurnstileProbeCache({ now: () => clock, async probe() {
+    if (++calls <= 2) return new Promise<TurnstileProbeResult>(() => {});
+    if (calls === 3) throw new Error("probe aborted");
+    return "verified";
+  } });
+  void cache.get("secret");
+  void cache.get("secret");
+  assert.equal(await cache.get("secret"), "unavailable");
+  assert.equal(await cache.get("secret"), "unavailable");
+  clock += TURNSTILE_PROBE_UNAVAILABLE_TTL_MS + 1;
+  assert.equal(await cache.get("secret"), "verified");
+  assert.equal(calls, 4);
 });
 
 test("a settled result is reused for a minute and then probed again", async () => {

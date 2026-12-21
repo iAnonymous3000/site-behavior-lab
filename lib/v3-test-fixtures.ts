@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { partyKey } from "./domain-utils";
 import { canonicalJsonV3 } from "./v3/canonical-json";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
@@ -278,11 +279,15 @@ export function makeRecordedVisitV3(
 ): ScanArmV3 {
   const template = makeSyntheticArmV3();
   const [own, remote] = template.network;
-  const network = [{ ...own, domain, registrableDomain: domain, url: `https://${domain}/` }];
+  const network = [{ ...own, domain, registrableDomain: partyKey(domain), url: `https://${domain}/` }];
+  const endpoints = [...new Set([
+    ...visit.beacons.filter(b => !b.firstPartyEndpoint).map(b => b.endpointHost),
+    ...visit.keystrokes.leaks.filter(l => l.thirdParty).map(l => l.domain)
+  ])];
   function contact(index: number, row?: typeof entities[number]) {
-    const host = `service-${index}.example`;
+    const host = endpoints[index] ?? `service-${index}.example`;
     network.push({
-      ...remote, id: network.length + 1, domain: host, registrableDomain: host, url: `https://${host}/collect`,
+      ...remote, id: network.length + 1, domain: host, registrableDomain: partyKey(host), url: `https://${host}/collect`,
       initiator: { type: "script", scriptDomain: domain, scriptUrl: `https://${domain}/app.js` },
       shields: row ? { ...remote.shields, rule: `||${host}^` } : { ...own.shields },
       entity: row ? {
@@ -305,10 +310,28 @@ export function makeRecordedVisitV3(
     for (let i = 0; i < requestCount; i++) {
       network.push({
         ...own, id: network.length + 1, resourceType: "fetch", domain: host,
-        registrableDomain: domain, url: `https://${host}/collect`
+        registrableDomain: partyKey(domain), url: `https://${host}/collect`
       });
     }
   }
+  // Give the synthetic visit actual, distinct HTTP rows to support each
+  // endpoint and phase. Never do this in an import or production reader.
+  const available = network.slice(1);
+  const record = (host: string, thirdParty: boolean, phase: ScanArmV3["network"][number]["phase"]) => {
+    const idx = available.findIndex(row => row.domain === host && row.thirdParty === thirdParty);
+    if (idx !== -1) {
+      available.splice(idx, 1)[0].phase = phase;
+    } else {
+      network.push({
+        ...remote, id: network.length + 1, phase, domain: host, registrableDomain: partyKey(host), thirdParty,
+        url: `https://${host}/collect`, shields: { ...own.shields }, entity: null
+      });
+    }
+  };
+  for (const b of visit.beacons) {
+    for (let i = 0; i < b.requests; i++) record(b.endpointHost, !b.firstPartyEndpoint, b.phases[i % b.phases.length]);
+  }
+  for (const l of visit.keystrokes.leaks) record(l.domain, l.thirdParty, l.phase);
   const cookies = [{ ...template.cookies[0], domain, registrableDomain: domain }];
   const storage: ScanArmV3["storage"] = [{
     origin: `https://${domain}`, domain, thirdParty: false, area: "localStorage",

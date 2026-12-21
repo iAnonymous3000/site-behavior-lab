@@ -1,12 +1,14 @@
--- Site Behavior Lab v3 — Cloudflare D1 / SQLite Metadata & Corpus Index Schema
--- Replaces R2 ListObjectsV2 + 1,000-HEAD pruning and cold 450 MB filesystem corpus scans.
+-- Fresh v3 report index. Keep in sync with V3_INDEX_SCHEMA_STATEMENTS.
+-- Existing installations apply additive column migrations on startup.
+-- Child rows are explicitly cleaned on old schemas without foreign keys.
+-- The retired watch service has no tables here. Existing watch data is untouched.
 
 CREATE TABLE IF NOT EXISTS reports (
   report_id TEXT PRIMARY KEY,
   canonical_domain TEXT NOT NULL,
   final_url TEXT NOT NULL,
   scanned_at TEXT NOT NULL,
-  visibility TEXT NOT NULL DEFAULT 'public', -- 'public' | 'unlisted' | 'corpus'
+  visibility TEXT NOT NULL DEFAULT 'public',
   egress_region TEXT NOT NULL DEFAULT 'local',
   device TEXT NOT NULL DEFAULT 'desktop',
   load_outcome TEXT NOT NULL DEFAULT 'ok',
@@ -45,8 +47,11 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 
 CREATE INDEX IF NOT EXISTS idx_reports_domain_time ON reports(canonical_domain, scanned_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_reports_visibility_time ON reports(visibility, scanned_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_reports_third_party ON reports(visibility, third_party_domains DESC);
+
 CREATE INDEX IF NOT EXISTS idx_reports_expires_at ON reports(expires_at) WHERE expires_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS report_entities (
@@ -64,7 +69,9 @@ CREATE TABLE IF NOT EXISTS report_entities (
 );
 
 CREATE INDEX IF NOT EXISTS idx_report_entities_entity ON report_entities(entity, scanned_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_report_entities_parent ON report_entities(parent_org, scanned_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_report_entities_category ON report_entities(category, scanned_at DESC);
 
 CREATE TABLE IF NOT EXISTS report_beacons (
@@ -81,35 +88,8 @@ CREATE TABLE IF NOT EXISTS report_beacons (
 );
 
 CREATE INDEX IF NOT EXISTS idx_report_beacons_platform ON report_beacons(platform);
+
 CREATE INDEX IF NOT EXISTS idx_report_beacons_sgtm ON report_beacons(server_side_tagging);
-
-CREATE TABLE IF NOT EXISTS watches (
-  watch_id TEXT PRIMARY KEY,
-  canonical_domain TEXT NOT NULL,
-  target_url TEXT NOT NULL,
-  egress_region TEXT NOT NULL DEFAULT 'auto',
-  created_at TEXT NOT NULL,
-  next_run_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  last_report_id TEXT,
-  runs_completed INTEGER NOT NULL DEFAULT 0,
-  max_runs INTEGER NOT NULL DEFAULT 7,
-  status TEXT NOT NULL DEFAULT 'active' -- 'active' | 'completed' | 'deleted'
-);
-
-CREATE INDEX IF NOT EXISTS idx_watches_due ON watches(status, next_run_at);
-
-CREATE TABLE IF NOT EXISTS watch_runs (
-  watch_id TEXT NOT NULL,
-  run_index INTEGER NOT NULL,
-  report_id TEXT NOT NULL,
-  previous_report_id TEXT,
-  scanned_at TEXT NOT NULL,
-  regression_count INTEGER NOT NULL DEFAULT 0,
-  alerts_json TEXT NOT NULL DEFAULT '[]',
-  PRIMARY KEY (watch_id, run_index),
-  FOREIGN KEY (watch_id) REFERENCES watches(watch_id) ON DELETE CASCADE
-);
 
 CREATE TABLE IF NOT EXISTS index_meta (
   key TEXT PRIMARY KEY,
@@ -118,5 +98,6 @@ CREATE TABLE IF NOT EXISTS index_meta (
 
 CREATE TABLE IF NOT EXISTS expired_corpus_reports (
   report_id TEXT PRIMARY KEY,
-  expires_at TEXT NOT NULL
+  expires_at TEXT NOT NULL,
+  blob_cleaned_at TEXT
 );

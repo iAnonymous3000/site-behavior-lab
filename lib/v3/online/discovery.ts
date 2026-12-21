@@ -1,6 +1,6 @@
 /** Discovery uses rendered anchors only. Never guess a path, follow an
  * arbitrary frame, replay a credential or carry a query into another visit. */
-import { partyKey } from "../../domain-utils";
+import { sameWebsiteName } from "../website-name";
 import { check, oneOf } from "../journey/shape";
 import { readOrigin } from "./protocol";
 
@@ -21,9 +21,7 @@ export const purpose = oneOf(...PURPOSES);
 export function allowedLanding(requested: string, landed: string) {
   const from = new URL(readOrigin(requested));
   const to = new URL(readOrigin(landed));
-  return partyKey(from.hostname) === partyKey(to.hostname) &&
-    (from.protocol === "http:" || to.protocol === "https:") &&
-    (from.hostname === to.hostname || from.hostname === "www." + to.hostname || to.hostname === "www." + from.hostname);
+  return (from.protocol === "http:" || to.protocol === "https:") && sameWebsiteName(from.hostname, to.hostname);
 }
 
 const unsafe = /(?:^|[\/_.-])(?:admin|auth|register|unsubscribe|token|oauth|account|settings-account|cart|pay|checkout|orders?|logout|signout|sign-in|signin|signup|log-in|login|delete|confirm|redirect|action|download|purchase|submit|donate|buy|cancel|reset|wp-admin|api|private|user|profile|remove|callback|tracking|verify|session|join|subscribe|out|go)(?:$|[\/_.-])/i;

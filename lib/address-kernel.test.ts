@@ -20,7 +20,7 @@ import { isPublicIpAddress } from "./ip-safety";
 // Rust functions; nothing here extends it.
 
 const root = process.cwd();
-const vendored = (): Buffer => readFileSync(path.join(root, ADDRESS_KERNEL_FILE));
+const vendored = () => readFileSync(path.join(root, ADDRESS_KERNEL_FILE));
 
 function publicByValue(text: string): boolean {
   const value = readAddressValue(text);
@@ -45,6 +45,10 @@ test("the vendored module is the bytes the contract records for every host that 
   const hosts = Object.keys(contract.observed);
   assert.ok(hosts.length >= 1, "the contract lists at least one host");
   const bytes = vendored();
+  const module = new WebAssembly.Module(bytes);
+  assert.deepEqual(WebAssembly.Module.imports(module), []);
+  assert.deepEqual(WebAssembly.Module.exports(module).filter(entry => entry.kind === "function").map(entry => entry.name).sort(),
+    ["sbl_is_public_ipv4_value", "sbl_is_public_ipv6_value"]);
   assert.equal(createHash("sha256").update(bytes).digest("hex"), ADDRESS_KERNEL_SHA256);
   for (const host of hosts) {
     assert.equal(contract.observed[host].sha256, ADDRESS_KERNEL_SHA256, host);

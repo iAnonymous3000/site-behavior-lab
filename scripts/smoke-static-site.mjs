@@ -3519,7 +3519,9 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
       `expected committed seed fixture to carry at least two comparisons for BOM original-fallback smoke, found ${originalFallbackExact.comparisons?.length ?? 0}`
     );
   }
-  // Simulate a historical pre-F06 file carrying stored `keystrokeLeaksDelta: 0` on skipped-typing comparisons.
+  // 3.3 subtracted raw counts even on skipped typing tests. Starting at
+  // 3.4 the stored delta must be null for an unexercised comparison.
+  originalFallbackExact.provenance.scannerVersion = "sbl-v3.3.0";
   for (const comp of originalFallbackExact.comparisons) {
     comp.keystrokeLeaksDelta = 0;
   }

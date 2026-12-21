@@ -26,6 +26,7 @@ export class CdpWorkersV3 {
   readonly serviceWorkerTargetIds = new Set<string>();
   serviceWorkerLaunches = 0;
   private readonly instrumentedWorkers = new WeakSet<object>();
+  readableDedicatedWorkers = 0;
 
   constructor(
     private readonly page: Page,
@@ -162,7 +163,7 @@ export class CdpWorkersV3 {
   }
 
   getObservedServiceWorkerCount(): number {
-    return Math.max(this.serviceWorkerTargetIds.size, this.observedServiceWorkerCount + this.serviceWorkers.size);
+    return Math.max(this.serviceWorkerTargetIds.size, this.observedServiceWorkerCount, this.serviceWorkers.size);
   }
 
   buildServiceWorkers(): ServiceWorkerRecordV3[] {
@@ -171,8 +172,10 @@ export class CdpWorkersV3 {
   }
 
   async collectTelemetry(fingerprintEvents: RawFingerprintEventV3[], signal?: AbortSignal): Promise<number> {
+    this.readableDedicatedWorkers = 0;
     let droppedFingerprintEvents = 0;
-    const allWorkers = signal?.aborted ? [] : [...this.page.workers(), ...this.context.serviceWorkers()];
+    const dedicated = signal?.aborted ? [] : this.page.workers();
+    const allWorkers = signal?.aborted ? [] : [...dedicated, ...this.context.serviceWorkers()];
     for (let workerIdx = 0; workerIdx < allWorkers.length; workerIdx += 1) {
       if (signal?.aborted) break;
       const worker = allWorkers[workerIdx];
@@ -186,7 +189,7 @@ export class CdpWorkersV3 {
           undefined,
           signal
         );
-        if (wSnap?.events?.length) {
+        if (wSnap && Array.isArray(wSnap.events) && Number.isSafeInteger(wSnap.droppedEvents) && wSnap.droppedEvents >= 0) {
           for (const ev of fingerprintEvidenceV3(wSnap)) {
             if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
               fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `worker:${workerIdx}` } });
@@ -194,7 +197,8 @@ export class CdpWorkersV3 {
               fingerprintEvents.push(ev);
             }
           }
-          droppedFingerprintEvents += wSnap.droppedEvents ?? 0;
+          droppedFingerprintEvents += wSnap.droppedEvents;
+          if (workerIdx < dedicated.length) this.readableDedicatedWorkers++;
         }
       } catch {}
     }

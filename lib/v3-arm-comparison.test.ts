@@ -11,6 +11,7 @@ import { redactScanReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { buildArmSummaryV3, buildComparisonDeltaV3, canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanArmV3, type ScanReportV3 } from "./v3/schema";
+import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 
 function recordChoice(arm: ScanArmV3, mode: "accept-all" | "reject-all") {
   arm.conditions.consentMode = arm.consent.mode = mode;
@@ -427,6 +428,30 @@ test("a measured zero survives alongside an unavailable cookie delta across all 
   assert.match(pdfRows[0], /no change.*no change.*Not comparable/);
 });
 
+test("pre-3.4 files keep the old typing subtraction but never present a skipped test as a measured zero", () => {
+  const report = makeLegacyStoredReportV3();
+  for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    arm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+    arm.keystrokes.fieldsTyped = 0;
+    arm.keystrokes.fieldTypes = [];
+  }
+  for (const version of ["sbl-v3.2.0", "sbl-v3.3.0"]) {
+    report.provenance.scannerVersion = version;
+    report.comparisons[0].keystrokeLeaksDelta = 0;
+    assert.deepEqual(validateReportEvidenceV3(report), []);
+    assert.ok(verifyReportV3Json(JSON.stringify(report)).ok);
+    const projected = toPublicScanReportV3(report);
+    assert.equal(projected.comparisons[0].keystrokeLeaksDelta, null);
+    assert.deepEqual(validateReportEvidenceV3(projected), []);
+    assert.equal(report.comparisons[0].keystrokeLeaksDelta, 0);
+    report.comparisons[0].keystrokeLeaksDelta = 1;
+    assert.match(validateReportEvidenceV3(report).join(), /keystrokeLeaksDelta/);
+  }
+  report.provenance.scannerVersion = "sbl-v3.4.0";
+  report.comparisons[0].keystrokeLeaksDelta = 0;
+  assert.match(validateReportEvidenceV3(report).join(), /keystrokeLeaksDelta/);
+});
+
 test("a stored cookie difference needs the measurements in both visits, even with a matching digest", () => {
   const report = makeLegacyStoredReportV3();
   const [arm] = report.comparisonArms;
@@ -460,10 +485,24 @@ test("a stored cookie difference needs the measurements in both visits, even wit
   assert.equal(JSON.stringify(report), bytes);
 });
 
+test("the live and offline validators reject a missing withheld marker even with two empty lists", () => {
+  const report = makeLegacyStoredReportV3();
+  const arm = report.comparisonArms[0];
+  arm.probes.cname = { status: "partial", reason: "host-cap-reached" };
+  const delta = buildComparisonDeltaV3(report.leadArm, arm, "gpc", report.canonicalDomain);
+  report.comparisons = [delta];
+  assert.ok(delta.entitiesWithheld);
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  delete delta.entitiesWithheld;
+  assert.match(validateReportEvidenceV3(report).join(), /comparisons\[0\]/);
+  assert.equal(verifyReportV3Json(JSON.stringify(report)).ok, false);
+});
+
 test("blocked and entity claims must match observations in the selected visits", () => {
   for (const patch of [{ shieldsBlockedCount: 23 }, { entitiesAdded: ["Imaginary"] }, { entitiesRemoved: ["Google Analytics"] }]) {
     const report = makeLegacyStoredReportV3();
     Object.assign(report.comparisons[0], patch);
+    assert.match(validateReportEvidenceV3(report).join(), /comparisons\[0\]/);
     assert.deepEqual(toPublicScanReportV3(report).comparisons, []);
     assertWithheld(report, "no unique comparison recorded");
     assert.equal(verifyReportV3Json(JSON.stringify(report)).ok, false);

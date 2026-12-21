@@ -292,7 +292,7 @@ export class ReportIndexWrites {
     // On transactionless D1, each write mints a unique fencing token in
     // report_digest so overlapping writers cannot overwrite or commit each
     // other's child rows, and public queries hide uncommitted rows until CAS.
-    const pendingToken = transactionless ? `pending:${crypto.randomUUID()}` : null;
+    const pendingToken = transactionless ? `pending:${Date.now()}:${crypto.randomUUID()}` : null;
     const initialDigest = pendingToken ?? digest;
 
     // On D1 the count and parent-row reservation must be one statement.

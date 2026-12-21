@@ -1,16 +1,19 @@
+import { intent, step, clean, base, pixel, asCurrent, adsPromise, policyFile } from "./v3-online-fixtures";
+import { EventEmitter } from "node:events";
+import { network as observeNetwork } from "./v3/online/capture";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireInvestigationSlot, acquireScanSlot, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
 import { canonicalJsonV3 } from "./v3/canonical-json";
 import { parseHostedScanPlan } from "./v3/hosted-scan-plan";
 import { openInvestigation, openInspectionFile } from "./v3/inspect";
-import { sendsDnt, sendsGpc, type Variant } from "./v3/journey/plan";
-import type { JourneyRequest, Snapshot } from "./v3/journey/evidence";
+import type { Variant } from "./v3/journey/plan";
+import type { JourneyRequest } from "./v3/journey/evidence";
 import Ajv2020 from "ajv/dist/2020";
 import { portable, portableMarkdown } from "./v3/cases/portable";
 import { privateService, serve } from "./v3/cli/private-mcp";
@@ -19,6 +22,7 @@ import { findingsCommand } from "./v3/cli/journey";
 import { publicService } from "./v3/online/public-service";
 import { analyze } from "./v3/online/analysis";
 import { channelCounts } from "./v3/online/activity";
+import { readForIssuance } from "./v3/online/frames";
 import { requestInvestigation, readStream } from "./v3/online/client";
 import { carriedRefusal, preferenceState, readPreference } from "./v3/online/consent";
 import { allowedLanding, chooseDocument, localeLanding, publicPath, type Purpose } from "./v3/online/discovery";
@@ -38,13 +42,9 @@ import { exitResponse, EXIT_COUNTRY, EXIT_HEADER, EXIT_PATH, EXIT_STATE, stableE
 import { LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, THIRD_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
 import { makeCapture, extendChain } from "./v3/online/receipt";
 import { blankVisit, type Case, type Progress } from "./v3/online/record";
-import { schedule, type VisitStep } from "./v3/online/schedule";
+import { schedule } from "./v3/online/schedule";
 import { investigationStream } from "./v3/online/stream";
 
-const intent: Intent = {
-  version: LEGACY_VERSION, origin: "https://example.org", requestId: "1".repeat(32),
-  authorized: true, choices: true, markers: true
-};
 const signal = new AbortController().signal;
 
 test("online admission is a closed domain-only protocol, separate from ordinary observe-only scans", () => {
@@ -89,6 +89,9 @@ test("discovery follows safe same-origin documents and never sends credentials, 
   assert.ok(!allowedLanding(origin, "https://foo.example.org"));
   assert.ok(!allowedLanding(origin, "http://www.example.org"));
   assert.ok(!allowedLanding("https://github.io", "https://www.github.io"));
+  assert.ok(allowedLanding("https://gov.uk", "https://www.gov.uk"));
+  assert.ok(allowedLanding("https://www.gov.uk", "https://gov.uk"));
+  assert.ok(!allowedLanding("https://gov.uk", "https://other.gov.uk"));
   const links = ["https://a.example.org/privacy", "https://me@example.org/privacy", origin + "/profile", origin + "/a?access=42",
     origin + "/a#name", origin + "/sign-in", "https://example.net/privacy"].map(href => ({ href, label: "Privacy policy" }));
   assert.equal(chooseDocument(origin, links, "notice", new Set()), null);
@@ -107,9 +110,15 @@ test("cookies require explicit boolean state, do not confuse the jar with an out
   assert.equal(carriedRefusal(["analytics_consent=1"]), false);
   const groups = "groups=C0001%3A1%2CC0002%3A0";
   assert.equal(carriedRefusal(["OptanonConsent=" + groups]), null);
-  assert.equal(preferenceState([{ name: "OptanonConsent", value: groups }]).source, "onetrust");
+  const closed = { name: "OptanonAlertBoxClosed", value: "2026-05-16T08:00:00.000Z" };
+  const active = { name: "OptanonConsent", value: groups + "&interactionCount=1" };
+  assert.equal(preferenceState([closed, active]).source, "onetrust");
+  assert.equal(preferenceState([active]).source, null);
+  assert.equal(preferenceState([closed, { ...active, value: groups + "&interactionCount=0" }]).source, null);
+  assert.equal(preferenceState([closed, { ...active, value: groups }]).source, null);
   assert.equal(preferenceState([{ name: "OptanonConsent", value: groups + ",C0003:1" }]).source, null);
-  assert.equal(carriedRefusal(["CookieConsent={necessary:true,statistics:false,marketing:false}"]), true);
+  assert.equal(carriedRefusal(["CookieConsent={necessary:true,statistics:false,marketing:false}"]), null);
+  assert.equal(carriedRefusal(["CookieConsent={stamp:'-1',necessary:true,statistics:false}"]), null);
   assert.equal(carriedRefusal(["CookieConsent={stamp:'abc',necessary:true,statistics:false,ver:1}"]), true);
   assert.equal(carriedRefusal(["CookieConsent={necessary:true,statistics:false,statistics:true}"]), null);
   assert.equal(carriedRefusal(["CookieConsent={necessary:true,stamp:'a,statistics:false,b'}"]), null);
@@ -132,34 +141,6 @@ test("quotes need complete statements and do not retain arbitrary body text, ide
   assert.deepEqual(inspectNotice("We do not use cookies except on Tuesdays.", false).statements, []);
 });
 
-const state = (): Snapshot => ({
-  ga: null, gaPresent: false, session: false, stripeMid: false, stripeSid: false, stripeDomainCookie: false,
-  analytics: null, preference: null, optOut: null, gcl: false, ttl: { ga: null, consent: null, stripeMid: null, stripeSid: null, optOut: null },
-  mode: { analytics: null, ads: null, adData: null, personalization: null }, analyticsSelected: null, preferenceSelected: null
-});
-const step = (document: Purpose): VisitStep => ({ document, path: "/", role: "page", page: 1 });
-function clean(s: VisitStep, mode: Variant = "default") {
-  const v = blankVisit(s.document, { role: s.role, page: s.page });
-  const r: JourneyRequest = {
-    owner: "page", position: 1, kind: "document", destination: "example.org", sameSite: true, started: 1, responded: 100,
-    status: 200, delivery: "response", method: "GET", wire: {
-      ga: null, gaPresent: false, refused: null, stripeMid: false,
-      stripeSid: false, gpc: sendsGpc(mode), dnt: sendsDnt(mode)
-    }, client: null, gcs: null, npa: null, events: [], depths: [],
-    fields: [], firstField: null, queryMarker: false, fragmentMarker: false, complete: true
-  };
-  Object.assign(v.observed, {
-    status: 200, before: state(), after: state(), scroll: 6100, bottom: true, duration: 10_000,
-    requestsSeen: 1, requests: [r], gpc: mode === "gpc", dnt: mode === "dnt"
-  });
-  return v;
-}
-function base(): Case {
-  return {
-    intent: { ...intent }, origin: intent.origin, chromium: "150.0.0.0", startedAt: "2026-01-01T00:00:00.000Z",
-    elapsed: 128000, discovery: [{ path: "/", visit: clean(step("entry")) }], related: null, profiles: [], stop: "complete"
-  };
-}
 function measured() {
   const file = base();
   file.profiles = schedule(file).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => clean(s, t.variant)) }));
@@ -228,6 +209,14 @@ test("comparison schedule, action permissions, clocks, signal readback and packe
     const sha256 = createHash("sha256").update(canonicalJsonV3(file)).digest("hex");
     assert.throws(() => openBundle(JSON.stringify({ evidence: file, sha256 })));
   }
+});
+
+test("the v3 interoperability vector preserves index ordering and decomposed text", () => {
+  const input = JSON.parse(String.raw`{"z":"e\u0301","4294967295":true,"a":[{"10":1,"2":2}],"02":0,"4294967294":false,"10":"ten","2":"two"}`);
+  const bytes = canonicalJsonV3(input);
+  assert.equal(bytes, '{"2":"two","10":"ten","4294967294":false,"02":0,"4294967295":true,"a":[{"2":2,"10":1}],"z":"e\u0301"}');
+  assert.equal(Buffer.byteLength(bytes), 97);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), "9593d79185d92ff2aa8a105e135cb8c8ba3eaf2c6334657a36bb6d860206b85e");
 });
 
 test("an online download reopens as data only and independently hashes canonical evidence", async () => {
@@ -473,21 +462,6 @@ test("notice matching is suppressed for missing, short, cut-off or unidentified 
   assert.deepEqual(analyze(seal(file)).source.unmatched, []);
 });
 
-function pixel(v: ReturnType<typeof blankVisit>, destination: string, success = true) {
-  const position = ++v.observed.requestsSeen;
-  const row: JourneyRequest = {
-    ...v.observed.requests[0], position, kind: "other-beacon", destination,
-    started: 400, responded: 600, wire: null, sameSite: false, status: success ? 204 : 503
-  };
-  v.observed.requests.push(row);
-  v.beacons.push({ position, format: "meta-pixel", categories: ["email"], complete: true });
-  v.recipients.push({
-    site: destination, responses: success ? 1 : 0, attempts: 1, firstResponse: success ? 600 : null,
-    scripts: 0, posts: 0, afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0
-  });
-  return row;
-}
-
 test("a second vendor cannot hide a repeated change, and a failed response is not a negative control", () => {
   const f = measured();
   for (const p of f.profiles) {
@@ -668,17 +642,6 @@ test("a different pre-choice destination is never named as receiving an earlier 
   }
 });
 
-function asCurrent(file: Case) {
-  file.location = { placement: "US", before: { country: "US", state: "CA" }, after: { country: "US", state: "CA" } };
-  file.intent = { ...file.intent, version: ONLINE_VERSION, repeat: false };
-  for (const visit of [...file.discovery.map(d => d.visit), ...file.profiles.flatMap(p => p.visits)]) {
-    const detail = blankVisit(visit.document, visit.observed, true).detail!;
-    if (visit.observed.confirmed !== null) detail.confirmedMode = state().mode;
-    visit.detail = detail;
-  }
-  return file;
-}
-
 test("a repeated investigation precommits whole profiles within the same traffic ceiling", () => {
   for (const settings of ["none", "banner", "radio", "preference"] as const) {
     for (let mask = 0; mask < 32; ++mask) {
@@ -758,6 +721,8 @@ test("scoped disclosure claims keep section and digest, reject another actor and
   assert.equal(detail.clauses[0].section, "metrics");
   assert.equal(detail.clauses[0].location, "disclosure");
   assert.match(detail.clauses[0].sha256, /^[0-9a-f]{64}$/);
+  notice("A separate disclosure.\n\n" + quote);
+  assert.equal(detail.clauses[0].sha256, createHash("sha256").update(quote).digest("hex"));
   assert.doesNotMatch(JSON.stringify([result, detail]), /susan/);
   for (const block of [quote.replace("Example", "Other"), quote + " Unless another provision applies.",
     quote + " " + quote, "For residents of a single country. " + quote, quote + " This applies only to support pages."]) {
@@ -844,6 +809,41 @@ function issued(file: Case, pair = generateKeyPairSync("ec", { namedCurve: "prim
   return { trusted, bundle: { ...bundle, receipt: { claim, proof: { publicKey, signature } } } };
 }
 
+test("when signature checks are unavailable, a signed import stays closed and a hosted request never leaves the browser", async t => {
+  const file = asCurrent(measured());
+  const { bundle } = issued(file);
+  const outbound = t.mock.method(globalThis, "fetch", async () => assert.fail("unexpected traffic"));
+  t.mock.getter(globalThis.crypto, "subtle", () => undefined);
+  await assert.rejects(openDownload(JSON.stringify(bundle)), /HTTPS or localhost/);
+  await assert.rejects(requestInvestigation(path => "https://scanner.invalid" + path,
+    file.intent, "", "", new AbortController().signal, () => {}), /HTTPS or localhost/);
+  assert.equal(outbound.mock.callCount(), 0);
+  assert.deepEqual(await openDownload(JSON.stringify(seal(file))), seal(file));
+});
+
+test("an independently supplied trusted key requires every original to be signed", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "sbl-originals-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = asCurrent(measured());
+  const book = await addStudy(null, JSON.stringify(seal(file)));
+  const path = join(folder, "book.json"), pin = join(folder, "trusted.json");
+  const { trusted, bundle } = issued(file);
+  writeFileSync(path, encodeCase(book));
+  writeFileSync(pin, JSON.stringify(trusted));
+  const verify = (value: typeof book, ...keys: string[]) => spawnSync(process.execPath,
+    ["scripts/verify-investigation-case.mjs", path, value.checkpoint, ...keys], { encoding: "utf8" });
+  const bytes = verify(book);
+  assert.equal(bytes.status, 0, bytes.stderr);
+  assert.equal(JSON.parse(bytes.stdout).studies[0].signature, "unsigned");
+  assert.equal(verify(book, pin).status, 1);
+  const signed = await addStudy(null, JSON.stringify(bundle));
+  writeFileSync(path, encodeCase(signed));
+  const broken = join(folder, "broken.json");
+  writeFileSync(broken, "{}");
+  assert.equal(verify(signed, pin).status, 0);
+  assert.equal(verify(signed, pin, broken).status, 1);
+});
+
 test("offline signature verification binds the deployment and exact scope, including the independent CLI", async t => {
   const folder = mkdtempSync(join(tmpdir(), "sbl-verify-investigation-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
@@ -864,6 +864,9 @@ test("offline signature verification binds the deployment and exact scope, inclu
   assert.equal(keyFingerprint(trusted.publicKey), trusted.sha256);
   const raw = JSON.stringify(bundle);
   assert.equal(verify(raw), true);
+  const linked = join(folder, "linked-key.json");
+  symlinkSync(key, linked);
+  assert.equal(spawnSync(process.execPath, ["scripts/verify-investigation-receipt.mjs", path, linked]).status, 1);
   assert.equal(verify("\ufeff" + raw), true);
   assert.deepEqual(await openDownload("\ufeff" + raw), bundle);
   assert.equal(verify("\ufeff\ufeff" + raw), false);
@@ -903,6 +906,20 @@ test("a hosted stream cannot drop its proof, change it or silently fall back to 
   }, () => {}, bundle.receipt.claim.deployment);
   const pending = await response.text();
   const signed = pending + JSON.stringify({ proof: bundle.receipt.proof }) + "\n";
+  const issue = (wire: string) => {
+    const frames = readForIssuance(file.intent, bundle.receipt.claim.deployment);
+    for (const byte of new TextEncoder().encode(wire)) frames.onChunk(Uint8Array.of(byte));
+    return frames.verifiedClaim()?.claim ?? null;
+  };
+  const prefix = pending.slice(0, pending.indexOf('{"end":'));
+  assert.deepEqual(issue(pending), bundle.receipt.claim);
+  assert.deepEqual(issue(pending.replace('{"end":', '{' + " ".repeat(3000) + '"end":')), bundle.receipt.claim);
+  assert.equal(issue(prefix + '{"error":"unavailable"}\n'), null);
+  for (const wire of [prefix, pending.slice(0, -1), signed, pending + "\n", pending + pending,
+    pending.replace(/,"claim":.*\n/, "}\n"), pending.replace("2026-01", "2026-02"),
+    pending.replaceAll(bundle.sha256, "0".repeat(64)), prefix + '{"error":"unexpected"}\n']) {
+    assert.throws(() => issue(wire));
+  }
   let raw = signed;
   t.mock.method(globalThis, "fetch", async () => {
     const bytes = new TextEncoder().encode(raw);
@@ -932,23 +949,6 @@ test("a hosted stream cannot drop its proof, change it or silently fall back to 
   raw = signed + signed;
   await assert.rejects(run());
 });
-
-const adsPromise = "If “Do Not Track” is set before a device visits Example.org, third-party conversion tracking and retargeting tools won’t load on the website.";
-
-function policyFile(text = adsPromise) {
-  const f = asCurrent(base());
-  f.intent = { ...intent, version: ONLINE_VERSION, choices: false, markers: false, repeat: false };
-  const reviewVisit = (s: VisitStep, mode: Variant = "default") => {
-    const v = clean(s, mode);
-    v.detail = blankVisit(s.document, { role: s.role, page: s.page }, true).detail!;
-    return v;
-  };
-  const visit = reviewVisit(step("notice"));
-  visit.notice = inspectNotice(text, false, true, { domain: "example.org", blocks: [], detail: visit.detail! });
-  f.discovery.push({ visit, path: "/privacy" });
-  f.profiles = schedule(f).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => reviewVisit(s, t.variant)) }));
-  return f;
-}
 
 test("a complete claim keeps its own subject, conditions, section and stated date distinct from retrieval", () => {
   const f = policyFile("Last updated December 19, 2026\n\nOur settings affect “retargeting.” " + adsPromise);
@@ -1457,10 +1457,11 @@ test("only provider metadata and a fixed scanner probe can establish a US start,
     assert.equal(parseInvestigation(JSON.stringify({ ...current, ...extra })).ok, false);
   }
   let calls = 0;
+  let expectedOrigin = "https://scan.sitebehavior.org";
   let country = "US";
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     calls++;
-    assert.equal(url, "https://scan.sitebehavior.org" + EXIT_PATH);
+    assert.equal(url, expectedOrigin + EXIT_PATH);
     assert.deepEqual(init.headers, { [EXIT_HEADER]: "1" });
     assert.equal(init.credentials, "omit");
     assert.equal(init.redirect, "error");
@@ -1475,6 +1476,16 @@ test("only provider metadata and a fixed scanner probe can establish a US start,
   const after = await checkExit(current, signal, env);
   assert.deepEqual(stableExit(await after!()), { country: "US", state: "IL" });
   assert.equal(calls, 2);
+  expectedOrigin = "https://staging.example.org";
+  const early = new AbortController();
+  const configured = { ...env, SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN: expectedOrigin };
+  const ending = await checkExit(current, early.signal, configured, signal);
+  early.abort();
+  assert.deepEqual(stableExit(await ending!()), { country: "US", state: "IL" });
+  const invalid = { ...configured, SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN: expectedOrigin + "/unexpected" };
+  await assert.rejects(checkExit(current, signal, invalid), LocationUnavailable);
+  assert.equal(calls, 4);
+  expectedOrigin = "https://scan.sitebehavior.org";
   const change = await checkExit(current, signal, env);
   country = "CA";
   assert.equal(stableExit(await change!()), null);
@@ -1576,6 +1587,63 @@ test("compatible analytics formats need both the endpoint and the required reque
   assert.equal(measurementRoute(url("/matomo.php?rec=1"), "GET"), null);
   assert.equal(measurementRoute(url("/other"), "POST", plausible), null);
   assert.equal(measurementRoute(url("/api/event"), "POST", '{"name":"x",' + plausible.slice(1)), null);
+});
+
+test("a homepage-only third pair is counted once and does not invent a third related visit", () => {
+  const f = policyFile("We do not load third-party advertising tags when your browser sends a GPC signal.", "/info");
+  assert.deepEqual(f.profiles.filter(p => p.round === 3).map(p => p.variant), ["default", "gpc"]);
+  for (const p of f.profiles.filter(p => p.variant === "default")) {
+    for (const v of p.visits) {
+      const o = v.observed;
+      o.requests.push({ ...o.requests[0], position: ++o.requestsSeen, kind: "ga4", events: ["page_view"], client: 1 });
+      v.beacons.push({ position: 2, format: "ga4", complete: true, categories: [] });
+    }
+  }
+  const report = analyze(seal(f));
+  assert.match(report.visitor!.answer, /Enable Global Privacy Control/);
+  assert.match(report.notes.find(n => n.key === "payload")!.answer, /both pages · 2\/2\./);
+  const related = f.profiles.find(p => p.variant === "gpc")!.visits.find(v => v.document === "related")!;
+  related.observed.gaps.push("signal");
+  assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+});
+
+test("a profile gap propagates to an entry but an incomplete capture cannot negate a positive", () => {
+  const f = policyFile("We retain analytics data for 12 months.", "/info");
+  const primary = f.profiles.length;
+  const reversed = f.profiles.find(p => p.round === 2 && p.variant === "gpc")!;
+  assert.equal(reversed.visits[0].document, "related");
+  reversed.visits[0].observed.gaps.push("requests");
+  assert.equal(schedule(f).length, primary + 2);
+  const historical = structuredClone(f);
+  historical.intent = { ...intent, version: "sbl-online/4", choices: false, markers: false, repeat: false };
+  assert.equal(schedule(historical).length, primary);
+  const archived = issued(historical).bundle;
+  assert.equal(archived.receipt.claim.study, "sbl-online/4");
+  assert.equal(seal(archived.evidence).sha256, archived.sha256);
+  reversed.visits[0].observed.gaps = [];
+  for (const p of f.profiles.filter(p => p.variant === "gpc")) {
+    const v = p.visits.find(v => v.document === "entry")!;
+    pixel(v, "example.net");
+    v.incompleteNetwork = true;
+  }
+  assert.equal(schedule(f).length, primary);
+  assert.equal(seal(f).evidence.profiles.length, primary);
+});
+
+test("a settled network failure keeps the attempt and a pending request still prevents a negative", () => {
+  for (const failed of [true, false]) {
+    const v = clean(step("entry"));
+    const context = new EventEmitter();
+    const finish = observeNetwork({ context: () => context } as unknown as import("playwright").Page, v, null);
+    const request = { url: () => "https://pixel.example.net/pixel", method: () => "GET" };
+    context.emit("request", request);
+    if (failed) context.emit("requestfailed", request);
+    finish();
+    assert.equal(v.recipients[0].attempts, 1);
+    assert.equal(v.recipients[0].responses, 0);
+    assert.equal(v.incompleteNetwork, !failed);
+    assert.equal(context.listenerCount("requestfailed"), 0);
+  }
 });
 
 test("a diagnostic pair is replayed from the original trials and never pooled into their counts", () => {

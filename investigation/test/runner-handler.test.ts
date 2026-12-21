@@ -105,6 +105,16 @@ test("each call is held to its own cap: a token request past 1 KiB and an event 
   assert.equal(cases.sent.length, 1);
 });
 
+test("a runner object may be explicitly empty, never silently shorter than declared", async () => {
+  for (const length of [0, 1]) {
+    const cases = recordingCases();
+    const headers = { [RUNNER_CALL_HEADER]: "runner-object", [RUNNER_CASE_HEADER]: CASE, [RUNNER_TOKEN_HEADER]: "b".repeat(64), "content-length": String(length) };
+    const response = await runnerHandler(new Request("http://case-handler.internal/", { method: "POST", headers }), cases.env, PROPS);
+    assert.equal(response.status, length === 0 ? 200 : 400);
+    assert.deepEqual(cases.sent.map(call => call.body), length === 0 ? [""] : []);
+  }
+});
+
 test("the handler holds an object to its declared length: past the cap it is refused 413, nothing is read, and no case is called", async () => {
   const sent = async (declared: number) => {
     const cases = recordingCases();

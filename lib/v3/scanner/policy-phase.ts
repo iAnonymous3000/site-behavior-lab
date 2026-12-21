@@ -5,6 +5,8 @@ import { extractThirdPartyRedirectHopsV3 } from "../entity-evidence";
 import {
   analyzePolicyTextV3,
   isPolicyDestinationV3,
+  POLICY_LINK_TEXT_RE,
+  POLICY_PATH_RE,
   selectPrivacyPolicyUrlV3,
   type PolicyLinkCandidateV3
 } from "../probes/policy-probe";
@@ -43,7 +45,9 @@ function observedTrackingEntities({ network, cnameCloaks }: PolicyEvidence, firs
         )
         .map((r) => r.entity!.entity),
       ...network.flatMap((r) => {
-        if (r.shields.blocked || r.fromServiceWorker) return [];
+        // The redirecting servers already answered, independently of what
+        // happened at the final address. Local worker redirects are excluded
+        // by the collector before it appends a hop to this list.
         return extractThirdPartyRedirectHopsV3(r, firstPartyReg)
           .map((hop) => attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain }))
           .filter((ent): ent is NonNullable<typeof ent> =>
@@ -130,15 +134,29 @@ export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">,
     const isIframe = frame !== page.mainFrame();
     try {
       const links = await withEvalTimeout(
-        frame.evaluate(() => {
+        frame.evaluate(({ path, label }) => {
           const res: { href: string; text: string }[] = [];
-          for (const a of Array.from(document.querySelectorAll("a[href]")).slice(0, 400)) {
-            const anchor = a as HTMLAnchorElement;
-            const text = (anchor.innerText || anchor.getAttribute("aria-label") || "").trim().slice(0, 120);
-            if (anchor.href) res.push({ href: anchor.href, text });
+          let incomplete = false;
+          const pathMatch = new RegExp(path, "i"), textMatch = new RegExp(label, "i");
+          const seen = new Set<string>();
+          for (const selector of ["footer a[href], [role=contentinfo] a[href]", "a[href]"]) {
+            const links = document.querySelectorAll<HTMLAnchorElement>(selector);
+            if (links.length > 10_000) incomplete = true;
+            for (let i = 0; i < Math.min(links.length, 10_000); i++) {
+              if (res.length === 400) { incomplete = true; break; }
+              const anchor = links[i];
+              if (!anchor.href) continue;
+              if (anchor.href.length > 8192) { incomplete = true; continue; }
+              const text = (anchor.innerText || anchor.getAttribute("aria-label") || "").trim().slice(0, 120);
+              if (!pathMatch.test(anchor.pathname) && !textMatch.test(text)) continue;
+              const key = JSON.stringify([anchor.href, text]);
+              if (seen.has(key)) continue;
+              seen.add(key);
+              res.push({ href: anchor.href, text });
+            }
           }
-          return res;
-        }),
+          return { candidates: res, incomplete };
+        }, { path: POLICY_PATH_RE.source, label: POLICY_LINK_TEXT_RE.source }),
         4_000,
         null
       );
@@ -146,7 +164,8 @@ export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">,
         failure = "policy-link-timeout";
         continue;
       }
-      for (const link of links) candidates.push({ ...link, fromIframe: isIframe });
+      if (links.incomplete) failure ??= "policy-probe-error";
+      for (const link of links.candidates) candidates.push({ ...link, fromIframe: isIframe });
     } catch {
       failure ??= "policy-probe-error";
     }

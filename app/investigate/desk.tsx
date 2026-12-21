@@ -7,6 +7,7 @@ import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
 import { label, openInspectionFile, openInvestigation, type InspectionFile, type JourneyFile } from "@/lib/v3/inspect";
 import type { Bundle } from "@/lib/v3/online/evidence";
+import { SignatureUnavailable } from "@/lib/v3/online/signature";
 import { CASE_LIMIT, openCase, readPrivateFile, type Casebook, type Original } from "@/lib/v3/cases/casebook";
 import { CasePanel, StartCase } from "./private-case";
 import { OnlineReport } from "./online-report";
@@ -118,7 +119,8 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
     void operation.run(async signal => openCase(await readPrivateFile(file, signal, CASE_LIMIT), signal), {
       onStart: () => { setBusy(true); setError(""); },
       onSuccess: value => setBook({ value, fresh: false }),
-      onError: () => setError("Could not verify the case. Check the original studies, history and case format. No content was displayed."),
+      onError: issue => setError(issue instanceof SignatureUnavailable ? issue.message :
+        "Could not verify the case. Check the original studies, history and case format. No content was displayed."),
       onSettled: () => setBusy(false)
     });
   }
@@ -134,7 +136,8 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
         else if (compare) setSecond(opened);
         else setFirst(opened);
       },
-      onError: () => setError("Could not open " + (compare ? "the comparison" : "this file") +
+      onError: issue => setError(issue instanceof SignatureUnavailable ? issue.message :
+        "Could not open " + (compare ? "the comparison" : "this file") +
         ". Choose a valid v3 report or local recording up to " + maxMiB + " MiB." +
         (compare ? " Compare journeys within their own file." : " Journeys and online evidence must be intact and at most 8 MiB.")),
       onSettled: () => setBusy(false)

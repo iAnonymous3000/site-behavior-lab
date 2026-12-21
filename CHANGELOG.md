@@ -75,6 +75,19 @@ API, and a release tag never declares one.
 
 ### Security
 
+- The scan action separates Node options from scan arguments and validates
+  inputs and outputs. The Worker rejects malformed path segments before
+  dispatch and enforces a single bounded public-ingress decision.
+- The receipt issuer reconstructs streamed evidence and checks the scope and
+  deployed revision before signing. Offline verification with a trusted key
+  requires signed originals.
+- CI now tests and attests the exact Worker script, publishes tested images
+  on a separate runner and checks both deployment records. New schema 3
+  release receipts bind the immutable image reference and Worker digest.
+- The scanner verifies filter assets before loading them. The production
+  address module contains only the numerical classification functions.
+  If verification fails, new scans fail closed and the loader retries.
+
 - Updated the scanner image to Ubuntu's December 17 snapshot and pinned
   `login` and `passwd` to the versions that fix
   [CVE-2026-150246](https://ubuntu.com/security/notices/USN-9867-1).
@@ -91,6 +104,19 @@ API, and a release tag never declares one.
   [dependency advisories](docs/supply-chain-assurance.md#offline-investigation-fixtures).
 
 ### Changed
+
+- Scanner `sbl-v3.29.0` attributes filtering to the initiating document,
+  handles supported inert replacements locally and reports more missing
+  evidence in redirects, frames, service workers and beacon bodies. Compare
+  earlier recordings with their original coverage limits. Early cookie
+  decisions now survive out-of-order browser events without retaining values.
+- Online investigation `sbl-online/5` separates entry-page follow-ups from
+  related-page results, accounts for each visit's network losses and
+  checks recorded choices before treating a refusal as confirmed. Older
+  studies reopen using their original scheduling rules.
+- The [verification register](docs/formal-verification.md) separates active
+  scanner, workspace, legacy and harness checks. The producer checks that
+  each cited test or family ran in the named file.
 
 - Scanner `sbl-v3.26.0` preserves evidence of a script checking ten
   distinct font families and requests for high-entropy client hints when
@@ -155,6 +181,20 @@ API, and a release tag never declares one.
   The public v3 scanner uses its own policy detector.
 
 ### Fixed
+
+- Expiring public shares stay out of search until completion. Cleanup
+  shares one bounded object inventory across a pass. Health exposes
+  cleanup failures and the estimated browser preload window.
+- Report reopening checks comparison and request evidence. Local print and
+  server PDFs use the same finding suppression rules. The saved-report
+  digest refers to the served JSON. The PDF source header distinguishes
+  filesystem cache hits from R2.
+- The investigation desk explains when the browser cannot check a signed
+  file. An investigation requiring a signature stops before submission if
+  verification is unavailable.
+- CLI compilation publishes complete, content-addressed output. Flag
+  parsing, mapped-host diffs, SARIF and browser imports handle previously
+  ambiguous inputs.
 
 - Scanner `sbl-v3.27.0` counts only Client Hints calls that request a
   recognized high-entropy hint when identifying the scripts and realms

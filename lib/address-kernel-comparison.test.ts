@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { AddressKernel } from "./address-kernel";
+import { loadAddressKernel, type AddressKernel } from "./address-kernel";
 import {
   ADDRESS_COMPARISON_LOGGED_PER_KIND,
   ADDRESS_COMPARISON_QUIET_MS,
@@ -14,7 +14,7 @@ import {
   type AddressComparison
 } from "./address-kernel-comparison";
 import { isPublicIpAddress } from "./ip-safety";
-import { assertPublicHttpUrlShape } from "./url-safety";
+import { assertPublicHttpUrl, assertPublicHttpUrlShape } from "./url-safety";
 
 // Live fail-closed enforcement: an address is public ONLY when BOTH the pinned
 // Verus-checked WASM kernel and lib/ip-safety.ts agree it is public. Any
@@ -137,7 +137,48 @@ test("the reference refuses a spelling the value rule admits, and live enforceme
   ]);
 });
 
-test("a kernel that cannot load, or throws, fails closed (returns false) and is tried once", () => {
+test("load errors and traps retry after bounded backoff, still checking both classifiers", () => {
+  let now = 0;
+  let loads = 0;
+  const comparison = createAddressComparison({
+    log: () => {},
+    now: () => now,
+    loadKernel() {
+      loads++;
+      if (loads === 1) throw Error("transient");
+      if (loads === 2) return { isPublicIpv4() { throw Error("trap"); }, isPublicIpv6: () => false };
+      return loadAddressKernel();
+    }
+  });
+  const probe = () => comparison.isPublicIpAddressCompared("1.1.1.1", "url-address-literal");
+  assert.equal(comparison.available(), false);
+  now = 999;
+  assert.equal(probe(), false);
+  assert.equal(loads, 1);
+  now++;
+  assert.equal(probe(), false);
+  assert.equal(comparison.available(), false);
+  now = 2_999;
+  assert.equal(probe(), false);
+  assert.equal(loads, 2);
+  now++;
+  assert.equal(probe(), true);
+  assert.equal(comparison.isPublicIpAddressCompared("127.0.0.1", "url-address-literal"), false);
+  assert.equal(loads, 3);
+});
+
+test("an offline verifier is a scanner outage for literals and lookups", async (t) => {
+  t.mock.method(addressComparison, "available", () => false);
+  t.mock.method(addressComparison, "isPublicIpAddressCompared", () => false);
+  for (const host of ["1.1.1.1", "domain.example"]) {
+    await assert.rejects(assertPublicHttpUrl(new URL("https://" + host), {
+      lookup: async () => [{ address: "1.1.1.1", family: 4 }]
+    }), { status: 503 });
+  }
+  assert.throws(() => assertPublicHttpUrlShape(new URL("https://localhost")), { status: 400 });
+});
+
+test("a kernel that cannot load, or throws, fails closed without per-address retries", () => {
   for (const failure of ["load", "call"] as const) {
     const { lines, log } = collect();
     let loads = 0;

@@ -21,9 +21,15 @@ export function ReceiptCheck({ receipt }: { receipt: SignedReceipt }) {
   useEffect(() => () => operation.cancel(), [operation]);
   const expected = pin.toLowerCase().trim();
   const fingerprint = keyFingerprint(receipt.proof.publicKey);
-  const endpoint = scannerApiUrl(KEY_PATH);
-  const available = LIVE_SCAN_API_BASE.startsWith("https://");
+  // Resolve the current origin after hydration. A same-origin deployment
+  // intentionally leaves LIVE_SCAN_API_BASE empty. Resolution never fetches.
+  const [origin, setOrigin] = useState("");
+  useEffect(() => { setOrigin(window.location.origin); }, []);
+  const base = LIVE_SCAN_API_BASE || origin;
+  const endpoint = base.startsWith("https://")
+    ? new URL(scannerApiUrl(KEY_PATH), base).href : null;
   const verify = () => void operation.run(async signal => {
+    if (!endpoint) throw new Error("No HTTPS key endpoint");
     const data = published(await fetchJsonWithPolicy(endpoint, {
       method: "GET", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", cache: "no-store"
     }, { signal, label: "Scanner public key", maxBytes: 2048, connectTimeoutMs: 6000, operationTimeoutMs: 10000 }));
@@ -36,7 +42,7 @@ export function ReceiptCheck({ receipt }: { receipt: SignedReceipt }) {
     <p>The signature is valid under the included key. To identify the issuer, compare that key with an independent source.</p>
     <p>Scanner revision · <code>{receipt.claim.deployment}</code><br />
       Public key SHA-256 · <code>{fingerprint}</code></p>
-    {available && <>
+    {endpoint && <>
       <p>Checking online requests only the public key from <bdi>{new URL(endpoint).hostname}</bdi>. The report, domain and digest stay here.</p>
       <button type="button" onClick={verify} disabled={result === "pending"}>Check scanner key</button>
       <div role="status">{result === "match" ? "Signature matches the published scanner key." :

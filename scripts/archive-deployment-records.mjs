@@ -77,9 +77,10 @@ export const RECORD_ARTIFACT_PREFIX = "production-container-readback-";
  * artifact, two of one attempt, one named for another commit or no attempt,
  * or one of an attempt the run has not had.
  */
-export function recordArtifacts(run, artifacts) {
-  const own = new RegExp(`^${RECORD_ARTIFACT_PREFIX}${run.head_sha}-([1-9][0-9]{0,3})$`);
-  const named = artifacts.filter((artifact) => typeof artifact?.name === "string" && artifact.name.startsWith(RECORD_ARTIFACT_PREFIX));
+export function recordArtifacts(run, artifacts, pages = false) {
+  const prefix = pages ? "production-pages-readback-" : RECORD_ARTIFACT_PREFIX;
+  const own = new RegExp(`^${prefix}${run.head_sha}-([1-9][0-9]{0,3})$`);
+  const named = artifacts.filter((artifact) => typeof artifact?.name === "string" && artifact.name.startsWith(prefix));
   const foreign = named.find((artifact) => !own.test(artifact.name));
   if (foreign !== undefined) throw new Error(`run ${run.id} lists ${foreign.name}, which is not a record artifact of commit ${run.head_sha}`);
   if (named.length === 0) throw new Error(`run ${run.id} has no record artifact`);
@@ -191,10 +192,11 @@ export function keptRecordProblems(root) {
 }
 
 /** The arguments that verify a record as signed by the deploy workflow at its commit on the production branch. */
-export function recordAttestationArgs(file, commit) {
+export function recordAttestationArgs(file, commit, pages = false) {
+  const workflow = pages ? ".github/workflows/deploy-pages.yml" : DEPLOY_WORKFLOW;
   return [
     "attestation", "verify", file, "--repo", REPOSITORY,
-    "--signer-workflow", `${REPOSITORY}/${DEPLOY_WORKFLOW}`,
+    "--signer-workflow", `${REPOSITORY}/${workflow}`,
     "--source-ref", "refs/heads/production", "--source-digest", commit,
     "--signer-digest", commit, "--deny-self-hosted-runners", "--format", "json"
   ];

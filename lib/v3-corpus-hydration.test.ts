@@ -139,7 +139,7 @@ test("the local transaction rechecks generation, unlisted rows and tombstones af
   try {
     const rows = seeds.map(({ report }) => ({ report, r2Key: reportBlobKeyV3(report.reportId) }));
     await other.store.indexReport(rows[0].report, { r2Key: rows[0].r2Key, visibility: "unlisted" });
-    db.prepare("INSERT INTO expired_corpus_reports VALUES (?, ?)").run(rows[1].report.reportId, generation);
+    db.prepare("INSERT INTO expired_corpus_reports (report_id, expires_at) VALUES (?, ?)").run(rows[1].report.reportId, generation);
     assert.equal(await store.insertNewSeedsIfCurrent(rows.slice(0, 3), generation), 1);
     assert.equal((await store.getReportMeta(rows[0].report.reportId))?.visibility, "unlisted");
     assert.equal(await store.getReportMeta(rows[1].report.reportId), null);
@@ -435,6 +435,31 @@ test("a warm generation migrates permanent digest keys before lifecycle expiry, 
   assert.equal(await store.pruneExpiredReports(primary, newer), 1);
   assert.equal(await primary.getJson(legacyDigest(finite)), null);
   assert.equal(await primary.getJson(key), permanent.serialized);
+});
+
+test("a lost permanent index acknowledgement cannot erase committed evidence", async t => {
+  const { store, primary, seeds } = await fixture(t, 3);
+  const ctx = { reportIndex: store, blobStore: primary };
+  const index = store.indexReport.bind(store);
+  const lookup = store.getReportMeta.bind(store);
+  const error = new Error("Lost write response");
+  store.indexReport = async (...input) => { await index(...input); throw error; };
+  let rollbacks = 0;
+  store.deleteReportRows = async () => { rollbacks++; throw error; };
+  for (const [i, visibility] of (["corpus", "public", "corpus"] as const).entries()) {
+    const { report } = seeds[i];
+    if (i === 2) store.getReportMeta = async () => { throw new Error("Read failed"); };
+    const outcome = await persistFreshReportV3(ctx, report, { visibility }).catch(reason => reason);
+    store.getReportMeta = lookup;
+    const row = await lookup(report.reportId);
+    assert.ok(row);
+    assert.equal(row.reportDigest, storedReportV3Digest(report));
+    assert.equal(row.visibility, visibility);
+    assert.ok(await primary.getJson(row.r2Key), "lost acknowledgement must leave the indexed bytes readable");
+    assert.equal(outcome, i === 2 ? error : row.r2Key);
+    assert.ok(await loadServableReportV3({ ...ctx, seedDir: null }, report.reportId, Date.parse(newer)));
+  }
+  assert.equal(rollbacks, 0);
 });
 
 test("expiry rows cannot delete permanent evidence or unrelated objects", async t => {

@@ -205,8 +205,8 @@ function questions(file: Journey) {
         const first = a.requests.filter(r => pageView(r) && response(r) && r.client !== null);
         const second = b.requests.filter(r => pageView(r) && response(r) && r.client !== null);
         const joined = first.some(x => second.some(y => y.client === x.client && y.destination === x.destination));
-        const last = p.visits[p.visits.length-1];
-        const result = evidence(p,i,last,first.length && second.length ? joined : null);
+        const later = p.visits.indexOf(a) > p.visits.indexOf(b) ? a : b;
+        const result = evidence(p,i,later,first.length && second.length ? joined : null);
         result.rows = [...evidence(p,i,a,null,first).rows,...evidence(p,i,b,null,second).rows];
         return result;
       })));

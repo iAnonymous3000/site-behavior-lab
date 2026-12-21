@@ -299,6 +299,25 @@ test("backup checks keep distinct titles and only deep backups request both priv
   }
 });
 
+test("the production synthetic loads from a checkout without installed packages", () => {
+  // The workflow does no npm install. Deny all package resolution before
+  // reaching the ordinary missing-configuration guard. No network is used.
+  const run = spawnSyncBounded(process.execPath, ["--input-type=module", "-e", `
+    import { registerHooks, isBuiltin } from "node:module";
+    registerHooks({
+      resolve(specifier, context, next) {
+        if (!isBuiltin(specifier) && !specifier.startsWith(".") && !specifier.startsWith("file:")) {
+          throw new Error("Production health requires a package: " + specifier);
+        }
+        return next(specifier, context);
+      }
+    });
+    await import("./scripts/smoke-production-v3-synthetic.mjs");
+  `], { cwd: root, env: {}, encoding: "utf8" });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /FAIL Set SCAN_BASE_URL to the deployed scanner origin/, run.stderr);
+});
+
 test("the activated production synthetic proves v3 scan execution plus remote report readback", () => {
   assert.match(workflow, /secrets\.PRODUCTION_SYNTHETIC_MONITOR_TOKEN/);
   assert.match(workflow, /vars\.PRODUCTION_SYNTHETIC_MONITOR_REQUIRED/);
@@ -379,7 +398,7 @@ test("production health keeps the public ingress preflight separate from the ope
   assert.match(workflow, /monitorBypassUsed === false/);
   assert.match(workflow, /scanSubmitted === false/);
 
-  assert.match(containerWorker, /url\.pathname === "\/api\/health\/public-ingress"/);
+  assert.match(containerWorker, /decodedPathname === "\/api\/health\/public-ingress"/);
   const preflight = sliceBetween(
     containerWorker,
     "async function publicIngressPreflightResponse(",
@@ -387,7 +406,7 @@ test("production health keeps the public ingress preflight separate from the ope
     WORKER
   );
   assert.match(preflight, /scope: "public"/);
-  assert.match(preflight, /peekPublicScanRateLimit/);
+  assert.match(preflight, /\.publicIngressStatus\(/);
   assert.match(preflight, /consumed: false/);
   assert.match(preflight, /monitorBypassUsed: false/);
   assert.match(preflight, /scanSubmitted: false/);
@@ -1059,6 +1078,36 @@ test("posture is skipped only while a rollout is pending, which is what the issu
   );
 });
 
+test("only the exact pre-rollout production revision can lack Worker, kernel and browser identity evidence", () => {
+  const legacy = "fb8164fade7375722615aab55b410220032347b6";
+  const current = "a".repeat(40);
+  const checks = sliceBetween(workflow, 'assertPosture(health?.scansAvailable === true', 'assertPosture(health?.authenticated', WORKFLOW)
+    + sliceBetween(workflow, 'assertPosture(health?.deployment === expectedDeployment', 'assertPosture(typeof pagesDeployment', WORKFLOW);
+  const run = new Function("expectedDeployment", "health", "pagesDeployment", "assertPosture", "require", "continuationOnly", checks);
+  function evaluate(revision: string, fields: Record<string, unknown>) {
+    const failures: string[] = [];
+    run(revision, { deployment: revision, scansAvailable: true, warnings: [], ...fields }, { schemaVersion: 1 },
+      (ok: boolean, message: string) => { if (!ok) failures.push(message); },
+      (name: string) => require(path.resolve(root, name)), false);
+    return failures.join("\n");
+  }
+  const now = Date.now();
+  const present = {
+    timestamp: new Date(now).toISOString(), workerDeployment: current, workerBundleSha256: "ab".repeat(32),
+    checks: { addressKernel: "ready", chromiumPreload: {
+      version: "159.0.8154.6", estimatedCutoff: new Date(now + 30 * 86_400_000).toISOString(), estimatedDaysRemaining: 30
+    } }
+  };
+  assert.equal(evaluate(legacy, {}), "");
+  assert.match(evaluate(current, {}), /Scanner Worker/);
+  assert.match(evaluate(current, {}), /address verification/);
+  assert.match(evaluate(current, {}), /browser preload/);
+  assert.match(evaluate(current, { deployment: legacy }), /scanner deployment/);
+  assert.equal(evaluate(current, present), "");
+  assert.match(evaluate(current, { ...present, workerDeployment: legacy }), /Scanner Worker/);
+  assert.match(evaluate(current, { ...present, workerBundleSha256: "" }), /Scanner Worker/);
+});
+
 test("the production posture check verifies active v3 shares independently of the legacy store", () => {
   const checks = sliceBetween(workflow, 'assertPosture(health?.storage ===', '// This endpoint intentionally proves', WORKFLOW);
   const run = new Function("health", "assertPosture", "require", checks);
@@ -1091,7 +1140,7 @@ test("public health probes use matching imports while the production checkout la
   const sources = [
     "lib/report-pdf-limits.ts", "lib/strict-json.ts", "lib/v3/canonical-json.ts",
     "scripts/http-response.mjs", "scripts/pdf-text-lib.mjs", "scripts/production-v3-posture.mjs",
-    "scripts/verify-report-pdf-v3.mjs"
+    "scripts/monitor-investigation.mjs", "scripts/verify-report-pdf-v3.mjs"
   ];
   for (const file of sources) cpSync(path.join(root, file), path.join(dir, file));
   runFixtureGit(dir, ["add", "--", ...sources]);
@@ -1221,7 +1270,7 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     // Use stdin as the workflow does. In Linux containers Node's eval startup
     // can try to resolve /proc/.reset before any probe code runs.
     const sources = [
-      "package.json", "lib/report-pdf-limits.ts", "lib/strict-json.ts", "lib/v3/canonical-json.ts",
+      "package.json", "public/v3/manifest.json", "lib/report-pdf-limits.ts", "lib/strict-json.ts", "lib/v3/canonical-json.ts",
       "scripts/http-response.mjs", "scripts/pdf-text-lib.mjs", "scripts/verify-report-pdf-v3.mjs"
     ];
     const run = spawnSyncBounded(process.execPath, [
@@ -1230,7 +1279,7 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     ], {
       encoding: "utf8",
       input: harness,
-      env: { ...process.env, SCAN_BASE_URL: "https://probe.invalid", GITHUB_STEP_SUMMARY: "" }
+      env: { ...process.env, SEED_MANIFEST: path.resolve(root, "public/v3/manifest.json"), SCAN_BASE_URL: "https://probe.invalid", GITHUB_STEP_SUMMARY: "" }
     });
     return { status: run.status ?? -1, stdout: run.stdout, stderr: run.stderr };
   };
@@ -1251,7 +1300,10 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     );
   }
 
-  const streamed = runProbe({ ok: true, stats: { distinctSites: 17 } }, 120);
+  const below = runProbe({ ok: true, stats: { distinctSites: 1 } }, 0);
+  assert.equal(below.status, 1);
+  assert.match(below.stderr, /fell below the deployed seed site count/);
+  const streamed = runProbe({ ok: true, stats: { distinctSites: 117 } }, 120);
   assert.equal(streamed.status, 0, streamed.stderr);
   const match = streamed.stdout.match(/stats (\d+)ms, report (\d+)ms, pdf (\d+)ms/);
   assert.ok(match, `unexpected probe stdout: ${streamed.stdout}`);
@@ -1261,7 +1313,7 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
   assert.match(streamed.stdout, /list 120ms/);
 
   const expectFailure = (fault: ProbeFault, detail: string) => {
-    const result = runProbe({ ok: true, stats: { distinctSites: 17 } }, 0, fault);
+    const result = runProbe({ ok: true, stats: { distinctSites: 117 } }, 0, fault);
     assert.equal(result.status, 1);
     assert.equal(result.stdout.trim(), `requests=${fault.request}`, "failed reads must stop the probe without retry");
     assert.equal(result.stderr.trim(), `::error title=v3 production health regression::${detail}`);

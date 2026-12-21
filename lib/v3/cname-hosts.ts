@@ -1,5 +1,72 @@
-import { partyKey } from "../domain-utils";
-import { confirmedWebSocketHostV3, isExcludedCnameHostV3, type NetworkRequestV3, type WebSocketRecordV3 } from "./schema";
+import { partyKey, partyRegistrableDomain } from "../domain-utils";
+import { confirmedWebSocketHostV3, isTrackingServiceCategoryV3, type CnameCloakV3, type NetworkRequestV3, type WebSocketRecordV3 } from "./schema";
+
+function normalizeCnameHostV3(host: string): string {
+  return host.trim().toLowerCase().replace(/^\.+|\.+$/g, "");
+}
+
+// A www label can itself be the registrable part, including on private suffixes.
+function withoutEquivalentWww(host: string): string {
+  if (!host.startsWith("www.")) return host;
+  const domain = partyRegistrableDomain(host);
+  return domain && domain !== host ? host.slice(4) : host;
+}
+
+/**
+ * Derive the first-party site domain (strip `www.` only above a registrable domain) for apex/`www.`
+ * CNAME exclusion from a report's canonical domain or final URL.
+ */
+export function inferFirstPartySiteDomainV3(input: {
+  canonicalDomain?: string | null;
+  finalUrl?: string | null;
+}): string | null {
+  if (input.canonicalDomain) {
+    const d = normalizeCnameHostV3(input.canonicalDomain);
+    if (d) return withoutEquivalentWww(d);
+  }
+  if (input.finalUrl) {
+    try {
+      const host = normalizeCnameHostV3(new URL(input.finalUrl).hostname);
+      if (host) return withoutEquivalentWww(host);
+    } catch {}
+  }
+  return null;
+}
+
+/**
+ * Shared apex and exact `www.<site>` host exclusion rule used by both the CNAME
+ * probe and all summary/render/export consumers.
+ */
+export function isExcludedCnameHostV3(host: string, firstPartyDomain?: string | null): boolean {
+  const normalized = normalizeCnameHostV3(host);
+  if (!normalized) return true;
+  if (!firstPartyDomain) return false;
+  const site = normalizeCnameHostV3(firstPartyDomain);
+  if (!site) return false;
+  const bareSite = withoutEquivalentWww(site);
+  return normalized === bareSite || normalized === `www.${bareSite}`;
+}
+
+/**
+ * Shared CNAME tracking classification: exclude the site apex and exact
+ * `www.<site>`, and keep only rows whose target is a tracking category or
+ * matched Brave Shields filter lists.
+ */
+export function isTrackingCnameCloakV3(
+  cloak: Pick<CnameCloakV3, "host" | "entity" | "shieldsMatched">,
+  firstPartyDomain?: string | null
+): boolean {
+  if (isExcludedCnameHostV3(cloak.host, firstPartyDomain)) return false;
+  return isTrackingServiceCategoryV3(cloak.entity.category) || Boolean(cloak.shieldsMatched);
+}
+
+/** Filter CNAME rows through the single shared tracking and apex/`www.` rule. */
+export function filterTrackingCnameCloaksV3(
+  cloaks: readonly CnameCloakV3[],
+  firstPartyDomain?: string | null
+): CnameCloakV3[] {
+  return cloaks.filter((cloak) => isTrackingCnameCloakV3(cloak, firstPartyDomain));
+}
 
 function aliasHost(
   hostname: string,

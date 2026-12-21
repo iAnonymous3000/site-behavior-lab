@@ -10,6 +10,7 @@ build/
 .vercel/
 
 # Test and coverage output
+.sbl-cli/
 .unit-test-dist/
 .investigation-test-dist/
 .native-shields-dist/

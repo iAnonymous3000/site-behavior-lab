@@ -340,6 +340,22 @@ Shields decisions use the [adblock engine](https://github.com/brave/adblock-rust
 compiled to WebAssembly and a pinned snapshot of Brave's default filter
 lists. A filter match and a catalog label are independent observations.
 
+From `sbl-v3.29.0` the simulation uses the requesting document when
+available. It excludes the iOS- and Android-specific lists and keeps the
+snapshot's default cookie-notice and mobile-app promotion network rules.
+It can satisfy selected GET and HEAD redirects
+with [inert local resources](../lib/v3/scanner/shields-replacement.ts).
+That response does not count as a contact. The simulation never runs
+replacement scripts supplied by a list. A blocked request with no
+supported replacement is aborted.
+
+CNAME checks use the observed request window, DNS results and applicable
+document exceptions. They can identify matching aliases after collection.
+They cannot undo contact or demonstrate that a particular Brave version
+would have stopped it. Capture gaps, unobserved workers and truncated
+network evidence limit negative findings. Compare reports within the
+same scanner version and recorded conditions.
+
 The [dependency inventory](../THIRD_PARTY_INVENTORY.json) records license
 evidence. The checked lockfiles do not establish licenses for 79 third-party Cargo packages or any of the 31 filter-list sources.
 Release 1.0 requires no human license review. See

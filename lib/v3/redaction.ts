@@ -7,6 +7,7 @@
  */
 
 import { sha256Hex } from "../sha256";
+import { MAX_STORAGE_KEY_CHARS, publicRequestMethodV3 } from "./capture-limits";
 import { canonicalJsonV3 } from "./canonical-json";
 export { canonicalJsonV3 } from "./canonical-json";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
@@ -22,12 +23,21 @@ import {
 
 const EMAIL_IN_PATH = /[A-Z0-9._%+-]{1,64}@(?:[A-Z0-9-]{1,63}\.){1,10}[A-Z]{2,24}/gi;
 const UUID_EMBEDDED = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-const JWT_EMBEDDED = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
-const JWT_EMBEDDED_GLOBAL = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
-const TRUNCATED_JWT_GLOBAL = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+// Start once per base64url run. The fixed-size suffix in the lookahead
+// catches adjacent labels ("id" + token) without retrying every prefix.
+const JWT_PAIR = /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*eyJ[A-Za-z0-9_-]{8})[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{8,}/;
+const JWT_EMBEDDED = new RegExp(JWT_PAIR.source + /\.[A-Za-z0-9_-]{8,}/.source);
+const JWT_EMBEDDED_GLOBAL = new RegExp(JWT_EMBEDDED.source, "g");
+const TRUNCATED_JWT_GLOBAL = new RegExp(JWT_PAIR.source, "g");
 const LONG_HEX_SEGMENT = /(?:^|[^0-9a-f])[0-9a-f]{24,}(?:$|[^0-9a-f])/i;
 const HIGH_ENTROPY_TOKEN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_-]{28,}$/;
-const PREFIXED_HIGH_ENTROPY_TOKEN = /(?:^|[_:-])(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{24,}(?:$|[_:-])/;
+function prefixedToken(value: string): boolean {
+  const candidate = /(?:^|[_:-])[A-Za-z0-9]{24,}(?:$|[_:-])/.exec(value);
+  if (!candidate) return false;
+  // Check the suffix only once, even when it contains many separators.
+  const suffix = value.slice(candidate.index);
+  return /[A-Za-z]/.test(suffix) && /\d/.test(suffix);
+}
 // A run of letters and digits that holds both, after any separator: a token
 // after "=", ";" or "." is a token too.
 const EMBEDDED_HIGH_ENTROPY_TOKEN = /(?:^|[^A-Za-z0-9])(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{24,}(?:$|[^A-Za-z0-9])/;
@@ -57,6 +67,7 @@ const PRESERVED_ASSET_EXTENSIONS = new Set([
 ]);
 const VALID_GCS_RE = /^G1[01-][01-]$/;
 const URL_IN_PROSE_RE = /(?:https?|wss?):\/\/[^\s"'<>]+/gi;
+const PRIVATE_KEY_BOUNDARY = /-----(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/i;
 const KNOWN_SECRET_PATTERNS = [
   /AKIA[0-9A-Z]{16}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
@@ -66,11 +77,12 @@ const KNOWN_SECRET_PATTERNS = [
 const KNOWN_SECRET_TEST_RE = new RegExp(KNOWN_SECRET_PATTERNS.map((pattern) => pattern.source).join("|"));
 const KNOWN_SECRET_GLOBAL_RE = new RegExp(KNOWN_SECRET_TEST_RE.source, "g");
 export const FORBIDDEN_SEED_SECRET_PATTERNS_V3: readonly RegExp[] = [
-  /eyJhbGci[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+  /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*eyJhbGci[A-Za-z0-9_-]{10})[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
   ...KNOWN_SECRET_PATTERNS
 ];
 const MAX_URL_LENGTH = 512;
 const MAX_PATH_SEGMENTS = 16;
+const MAX_INSPECTION_CHARS = 8_192;
 
 function scrubSentinels(text: string, sentinels: readonly string[], replacement = "[redacted-sentinel]"): string {
   if (!text || sentinels.length === 0) return text;
@@ -123,16 +135,17 @@ export function redactUrlV3(raw: string, sentinels: readonly string[] = []): str
     }
     const host = scrubSentinelsInHost(parsed.hostname, sentinels);
     const port = parsed.port ? `:${parsed.port}` : "";
-    const rawSegments = parsed.pathname.split("/");
+    const rawSegments = parsed.pathname.split("/", MAX_PATH_SEGMENTS + 2);
     const pathTruncated = rawSegments.length > MAX_PATH_SEGMENTS + 1;
     const segments = rawSegments.slice(0, MAX_PATH_SEGMENTS + 1);
+    const origin = `${parsed.protocol}//${host}${port}`;
+    if (segments.some(containsKeyBoundary)) return `${origin}/[redacted-token]`;
     const lastIndex = segments.length - 1;
     const cleaned = segments.map((segment, index) =>
       redactPathSegment(segment, sentinels, !pathTruncated && index === lastIndex)
     );
     let pathname = cleaned.join("/");
     if (!pathname.startsWith("/")) pathname = `/${pathname}`;
-    const origin = `${parsed.protocol}//${host}${port}`;
     const result = `${origin}${pathname}`;
     if (result.length <= MAX_URL_LENGTH) return result;
     // Truncate on `/` segment boundaries so already-redacted markers like
@@ -212,6 +225,11 @@ function decodePathSegmentForInspection(segment: string): string {
   return decoded;
 }
 
+function containsKeyBoundary(segment: string): boolean {
+  return segment.length <= MAX_INSPECTION_CHARS && (segment.includes("-----") || segment.includes("%")) &&
+    PRIVATE_KEY_BOUNDARY.test(decodePathSegmentForInspection(segment));
+}
+
 function redactPathSegment(segment: string, sentinels: readonly string[] = [], isTerminal = false): string {
   const clean = redactSegmentContents(segment, sentinels, isTerminal);
   return clean.length > 96 ? `${clean.slice(0, 64)}[truncated]` : clean;
@@ -219,6 +237,9 @@ function redactPathSegment(segment: string, sentinels: readonly string[] = [], i
 
 function redactSegmentContents(segment: string, sentinels: readonly string[], isTerminal = false): string {
   if (!segment) return "";
+  if (segment.length > MAX_INSPECTION_CHARS) {
+    return /^[0-9a-f]{24}/i.test(segment) ? "[redacted-token]" : "[truncated]";
+  }
   if (
     segment === "[redacted-token]" ||
     isRedactedTokenAsset(segment) ||
@@ -248,7 +269,7 @@ function redactSegmentContents(segment: string, sentinels: readonly string[], is
     KNOWN_SECRET_TEST_RE.test(decoded) ||
     LONG_HEX_SEGMENT.test(decoded) ||
     HIGH_ENTROPY_TOKEN.test(decoded) ||
-    PREFIXED_HIGH_ENTROPY_TOKEN.test(decoded)
+    prefixedToken(decoded)
   ) {
     return "[redacted-token]";
   }
@@ -266,6 +287,8 @@ const URL_WITH_PATH_OR_SENSITIVE_PARTS_RE = /(?:https?|wss?):\/\/[^\s"'<>]*(?:[/
 
 function redactStorageOrCookieKey(raw: string, sentinels: readonly string[] = []): string {
   if (!raw) return "";
+  if (raw.length > MAX_STORAGE_KEY_CHARS) return "[truncated]";
+  if (containsKeyBoundary(raw)) return "[redacted-token]";
   // Only parse as a URL when the key contains a path, query, fragment, or
   // credential delimiter; leave origin-prefixed vendor keys such as
   // `https://site.example_pending_events` on the segment path so benign keys
@@ -274,25 +297,34 @@ function redactStorageOrCookieKey(raw: string, sentinels: readonly string[] = []
     // A cache key can include an identifier alongside a URL. Inspect the
     // complete key after stripping URL parameters, before any length cap can
     // cut an identifier in half. Never leave a partial URL or marker.
-    const clean = redactSegmentContents(redactProseString(raw, Infinity, sentinels), sentinels);
+    const clean = redactSegmentContents(redactProseString(raw, MAX_INSPECTION_CHARS + 1, sentinels), sentinels);
     return clean.length > 128 ? "[truncated]" : clean;
   }
   return redactPathSegment(raw, sentinels);
 }
 
 function redactCookiePath(rawPath: string, sentinels: readonly string[] = []): string {
-  const base = rawPath.split("?")[0].split("#")[0];
-  const segments = base.split("/").slice(0, MAX_PATH_SEGMENTS + 1);
+  const base = rawPath.split(/[?#]/, 1)[0];
+  const segments = base.split("/", MAX_PATH_SEGMENTS + 1);
+  if (segments.some(containsKeyBoundary)) return "/[redacted-token]";
   const cleaned = segments.map((seg) => redactPathSegment(seg, sentinels)).join("/");
   return (cleaned.startsWith("/") ? cleaned : `/${cleaned}`).slice(0, 128);
 }
 
 function redactProseString(text: string, maxLen = 400, sentinels: readonly string[] = []): string {
+  if (text.length > MAX_INSPECTION_CHARS) return "[truncated]".slice(0, maxLen);
+  const key = PRIVATE_KEY_BOUNDARY.exec(text);
+  if (key) {
+    if (/-----END/i.test(key[0])) return "[redacted-token]".slice(0, maxLen);
+    // The body may be wrapped or incomplete. Retain only the preceding prose.
+    text = text.slice(0, key.index) + "[redacted-token]";
+  }
   const urlsCleaned = text.replace(URL_IN_PROSE_RE, (raw) => {
     // Strip trailing sentence punctuation, never `?`, which would re-attach a
     // query delimiter onto the redacted URL and fail persistence checks.
-    const trailingMatch = /([.,;:!)]+)$/.exec(raw);
-    const trailing = trailingMatch ? trailingMatch[1] : "";
+    let end = raw.length;
+    while (end && ".,;:!)".includes(raw[end - 1])) end--;
+    const trailing = raw.slice(end);
     const core = trailing ? raw.slice(0, -trailing.length) : raw;
     return `${redactUrlV3(core, sentinels)}${trailing}`;
   });
@@ -376,6 +408,7 @@ function redactRequest(req: NetworkRequestV3, sentinels: readonly string[] = [])
 
   return {
     ...req,
+    method: publicRequestMethodV3(req.method),
     url: redactUrlV3(req.url, sentinels),
     domain: scrubSentinelsInHost(req.domain, sentinels),
     registrableDomain: scrubSentinelsInHost(req.registrableDomain, sentinels),
@@ -607,7 +640,12 @@ export function reportV3Digest(report: ScanReportV3): string {
 
 /** Keep the exact immutable JSON hashed for a report available across an async cache lookup. */
 export function snapshotRedactedReportV3(report: ScanReportV3): { canonical: string; digest: string } {
-  const canonical = canonicalJsonV3(redactScanReportV3(report));
+  return snapshotStoredReportV3(redactScanReportV3(report));
+}
+
+/** Read the existing identity without passing historical evidence back through a newer writer. */
+export function snapshotStoredReportV3(report: ScanReportV3): { canonical: string; digest: string } {
+  const canonical = canonicalJsonV3(report);
   return { canonical, digest: sha256Hex(canonical) };
 }
 

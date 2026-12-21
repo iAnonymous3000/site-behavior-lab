@@ -1,6 +1,7 @@
 // Holds the Rust trust kernel's address classifier to the TypeScript
-// reference, answer for answer. scripts/trust-kernel-differential.mjs runs
-// this as its "addresses" part; it is not a program of its own.
+// reference, answer for answer. The --harness build exports text I/O for
+// tests only. Each recognized address is also passed as a value to the
+// exact --wasm production build with no test exports.
 //
 // The reference is lib/ip-safety.ts, read from the compiled unit-test tree:
 // the real exported isIpAddress, isPublicIpAddress and normalizeHostname,
@@ -61,7 +62,7 @@ export function loadAddressReference(root) {
 }
 
 /** The kernel's two address entry points, on a text or on bytes. */
-export function addressKernel(exports) {
+export function addressKernel(exports, production) {
   const { memory, sbl_input, sbl_classify_address, sbl_read_address, sbl_output, sbl_output_length } = exports;
   const encoder = new TextEncoder();
   const give = (input) => {
@@ -95,7 +96,20 @@ export function addressKernel(exports) {
     const family = sbl_read_address();
     const length = sbl_output_length();
     const outPtr = sbl_output();
-    const value = Buffer.from(new Uint8Array(memory.buffer, outPtr, length)).toString("hex");
+    const bytes = Buffer.from(new Uint8Array(memory.buffer, outPtr, length));
+    if (family === 4 || family === 6) {
+      // Spelling can reject an otherwise public IPv6 value. Compare the
+      // two value functions exactly, and independently require that a text
+      // classified as public never has a nonpublic value.
+      const classify = module => family === 4
+        ? module.sbl_is_public_ipv4_value(bytes.readUInt32BE(0))
+        : module.sbl_is_public_ipv6_value(bytes.readBigUInt64BE(0), bytes.readBigUInt64BE(8));
+      const result = classify(production);
+      if ((result !== 0 && result !== 1) || result !== classify(exports) || (answer === 2 && result !== 1)) {
+        throw new Error("The production classifier disagrees with the differential build.");
+      }
+    }
+    const value = bytes.toString("hex");
     return { answer, family, value };
   };
 }
@@ -787,9 +801,9 @@ const DOTTED_SECTION = "IPv6: a dotted quad before a closing ::, which is no add
  * Runs every section. `scale` multiplies the generated cases and thins the
  * walk over every IPv4 prefix; every other section is the same on every run.
  */
-export function runAddressComparison({ root, exports, scale }) {
+export function runAddressComparison({ root, exports, production, scale }) {
   const reference = loadAddressReference(root);
-  const ask = addressKernel(exports);
+  const ask = addressKernel(exports, production);
   const brokenKernelsCaught = checkTheAddressComparison(reference, ask);
   const edges = ipv6Edges();
   const count = (base) => Math.max(1, Math.round(base * scale));
@@ -858,7 +872,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const reportPath = opt("--report", null);
   const scale = Number(opt("--scale", "1"));
   const instance = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmPath)), {});
-  const { report, differences } = runAddressComparison({ root, exports: instance.exports, scale });
+  const harnessPath = opt("--harness", null);
+  if (!harnessPath || instance.exports.sbl_input) throw new Error("Expected a production --wasm and separate --harness file.");
+  const harness = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(harnessPath)), {});
+  const { report, differences } = runAddressComparison({ root, exports: harness.exports, production: instance.exports, scale });
   if (reportPath) writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   console.log(`Address differential: ${report.totals.cases} cases, ${report.totals.differences} differences.`);
   if (differences.length > 0 || report.totals.differences > 0) {

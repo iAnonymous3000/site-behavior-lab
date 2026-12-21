@@ -8,6 +8,8 @@
  * probe coverage.
  */
 
+import { reportSiteDomainV3 } from "../entity-evidence";
+import { hasEntityCatalogV3 } from "../entity-catalog";
 import { visitPairIssuesV3, type PageMappingV3 } from "./visit-pair";
 import { qualifyPageSubjectV3 } from "../page-subject";
 import { resolveBeaconCoverageV3 } from "../count-format";
@@ -21,10 +23,10 @@ import {
   matchesConsentChoiceV3
 } from "../scanner/summary";
 import { networkPartyIssueV3, networkSummaryMatchesV3, recordedCookieCountsV3, recordedNetworkCounts } from "../summary-evidence";
+import { filterTrackingCnameCloaksV3 } from "../cname-hosts";
 import {
   beaconDisplayNamesV3,
   countElevatedFingerprintKindsV3,
-  filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
@@ -33,11 +35,10 @@ import {
   hasTransmissionWithoutReadbackV3,
   hasUnverifiedDocumentV3,
   haveComparableTypingCountsV3,
-  inferFirstPartySiteDomainV3,
   isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
-  isPreV32ScannerVersionV3,
+  withholdConsentVerdictV3,
   isPreV34ScannerVersionV3,
   isPreV36ScannerVersionV3,
   isServerSideTaggingBeaconV3,
@@ -259,6 +260,9 @@ function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): st
     reasons.push(
       `Insufficient evidence for privacy policy disclosure: no readable privacy policy was analyzed in current (${formatProbeNote(currArm.probes.policy)}).`
     );
+  }
+  if (prevArm.policy?.truncated || currArm.policy?.truncated) {
+    reasons.push("Insufficient evidence for privacy policy disclosure because at least one policy was truncated.");
   }
   if (prevArm.policy && currArm.policy) {
     if (prevArm.policy.nameMatching !== currArm.policy.nameMatching) {
@@ -483,8 +487,8 @@ export function evaluateDiffComparabilityV3(
     olderScannerReason ??
     "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose consent verification and typing test rules have since changed.";
   const olderConsentVerification =
-    isPreV32ScannerVersionV3(previous.provenance.scannerVersion) ||
-    isPreV32ScannerVersionV3(current.provenance.scannerVersion);
+    withholdConsentVerdictV3(previous.provenance.scannerVersion, previous.leadArm.consent.verification) ||
+    withholdConsentVerdictV3(current.provenance.scannerVersion, current.leadArm.consent.verification);
   const typingWithheld =
     isTypingTestWithheldV3(previous.provenance.scannerVersion) ||
     isTypingTestWithheldV3(current.provenance.scannerVersion);
@@ -506,6 +510,10 @@ export function evaluateDiffComparabilityV3(
   const partyReasons = [previous, current].some(report =>
     !isPreV34ScannerVersionV3(report.provenance.scannerVersion) && networkPartyIssueV3(report.leadArm))
     ? ["Insufficient evidence because the first-party and third-party request labels conflict."] : [];
+  if ([previous, current].some(report => !hasEntityCatalogV3(report.provenance.engineVersions.entityCatalogDigest) &&
+      report.leadArm.network.some(row => row.redirectChain.length))) {
+    partyReasons.push("Insufficient evidence because the original catalog for a redirect is unavailable.");
+  }
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
     keystrokes: typingWithheld
       ? [olderConsentAndTypingReason]
@@ -641,8 +649,11 @@ function networkCountingRuleMayDifferV3(previous: ScanReportV3, current: ScanRep
 
 // Normalize both sides so a corrected backend label cannot look like a new
 // endpoint or a new contact-data field. Leave the source rows intact.
-function beaconEndpoints(arm: ScanArmV3): Set<string> {
-  return new Set(arm.beacons.map((b) => `${beaconDisplayNamesV3(b).platform}@${b.endpointHost}`));
+function beaconEndpoints(arm: ScanArmV3, mappedHost?: string, currentHost?: string): Set<string> {
+  return new Set(arm.beacons.map((b) => {
+    const host = b.firstPartyEndpoint && b.endpointHost === mappedHost ? currentHost : b.endpointHost;
+    return `${beaconDisplayNamesV3(b).platform}@${host}`;
+  }));
 }
 
 function beaconContactFields(arm: ScanArmV3): Set<string> {
@@ -657,14 +668,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
   const currS = current.leadArm.summary;
   const comparability = evaluateDiffComparabilityV3(previous, current, mapping);
 
-  const prevSiteDomain = inferFirstPartySiteDomainV3({
-    canonicalDomain: previous.canonicalDomain,
-    finalUrl: previous.leadArm.finalUrl
-  });
-  const currSiteDomain = inferFirstPartySiteDomainV3({
-    canonicalDomain: current.canonicalDomain,
-    finalUrl: current.leadArm.finalUrl
-  });
+  const prevSiteDomain = reportSiteDomainV3(previous, previous.leadArm);
+  const currSiteDomain = reportSiteDomainV3(current, current.leadArm);
   const prevCnameCloaks = filterTrackingCnameCloaksV3(previous.leadArm.cnameCloaks, prevSiteDomain);
   const currCnameCloaks = filterTrackingCnameCloaksV3(current.leadArm.cnameCloaks, currSiteDomain);
 
@@ -703,7 +708,11 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
   const entitiesAdded = [...currEntities].filter((e) => !prevEntities.has(e)).sort();
   const entitiesRemoved = [...prevEntities].filter((e) => !currEntities.has(e)).sort();
 
-  const prevBeacons = beaconEndpoints(previous.leadArm);
+  // The declared mapping covers only the two exact page hosts. An
+  // additional first-party collection subdomain remains a real difference.
+  const hosts = mapping && comparability.families.beacons.status === "comparable"
+    ? { from: new URL(mapping.baseline).hostname, to: new URL(mapping.current).hostname } : undefined;
+  const prevBeacons = beaconEndpoints(previous.leadArm, hosts?.from, hosts?.to);
   const currBeacons = beaconEndpoints(current.leadArm);
   const beaconsAdded = [...currBeacons].filter((b) => !prevBeacons.has(b)).sort();
   const beaconsRemoved = [...prevBeacons].filter((b) => !currBeacons.has(b)).sort();
@@ -751,10 +760,13 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
   }
 
   if (comparability.families.beacons.status === "comparable") {
-    const patternHosts = (arm: ScanArmV3) => new Set(
-      arm.beacons.filter(isServerSideTaggingBeaconV3).map((b) => b.endpointHost.toLowerCase())
+    const patternHosts = (arm: ScanArmV3, remap = false) => new Set(
+      arm.beacons.filter(isServerSideTaggingBeaconV3).map((b) => {
+        const host = b.endpointHost.toLowerCase();
+        return remap && hosts && host === hosts.from ? hosts.to : host;
+      })
     );
-    const previousHosts = patternHosts(previous.leadArm);
+    const previousHosts = patternHosts(previous.leadArm, true);
     const addedHosts = [...patternHosts(current.leadArm)].filter((host) => !previousHosts.has(host)).sort();
     if (addedHosts.length > 0) {
       regressions.push({

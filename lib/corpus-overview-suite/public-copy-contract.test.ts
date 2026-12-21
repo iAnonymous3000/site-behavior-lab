@@ -93,7 +93,7 @@ test("both site listings render the shared evidence table, not their own grid", 
     // may format it itself again.
     assert.doesNotMatch(
       contents,
-      /thirdPartyCookies\.toLocaleString\(\)/,
+      /thirdPartyCookies\.toLocaleString\(/,
       `${file} formats a cookie count outside the shared row mapper`
     );
   }
@@ -101,7 +101,7 @@ test("both site listings render the shared evidence table, not their own grid", 
   assert.match(mapper, /cookieEvidenceComplete: report\.cookieEvidenceComplete/);
   assert.match(
     source("app/_components/site-evidence-table.tsx"),
-    /row\.cookieEvidenceComplete \? \(\s*row\.thirdPartyCookies\.toLocaleString\(\)\s*\) : \(/,
+    /row\.cookieEvidenceComplete \? \(\s*row\.thirdPartyCookies\.toLocaleString\("en-US"\)\s*\) : \(/,
     "the one renderer must still withhold a cookie count it cannot vouch for"
   );
 });

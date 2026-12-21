@@ -27,9 +27,27 @@ const pagesJob = workflow.slice(pagesStart, smokeStart);
 const smokeJob = workflow.slice(smokeStart, imageSourceStart);
 const imageSourceJob = workflow.slice(imageSourceStart, imageTestsStart);
 const imageTestsJob = workflow.slice(imageTestsStart, dockerStart);
-const dockerJob = workflow.slice(dockerStart, attestStart);
+const publishStart = workflow.indexOf("\n  publish:");
+const dockerJob = workflow.slice(dockerStart, publishStart);
+const publishJob = workflow.slice(publishStart, attestStart);
 const attestJob = workflow.slice(attestStart, promoteStart);
 const promoteJob = workflow.slice(promoteStart);
+
+test("only an isolated runner publishes after every review gate and attests the built module", () => {
+  assert.ok(publishStart > dockerStart && publishStart < attestStart);
+  assert.doesNotMatch(dockerJob, /CLOUDFLARE_CONTAINER_PUBLISH_TOKEN|publish-tested-container/);
+  assert.match(dockerJob, /docker save site-behavior-lab:smoke/);
+  assert.match(publishJob, /needs:\n      - supply-chain\n      - app\n      - docker\n      - smoke\n      - image-tests\n    if:/);
+  assert.match(publishJob, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(publishJob, /docker load[\s\S]*CLOUDFLARE_CONTAINER_PUBLISH_TOKEN[\s\S]*publish-tested-container\.mjs/);
+  assert.doesNotMatch(publishJob, /docker (?:run|build|exec|start)|npm run\b|release-evidence\.mjs/);
+  for (const job of [imageSourceJob, dockerJob]) {
+    assert.match(job, /cache-to: \$\{\{ github\.event_name != 'pull_request'/);
+    assert.doesNotMatch(job, /cache-to: type=gha/);
+  }
+  assert.match(typecheckJob, /node scripts\/build-worker-bundle\.mjs[\s\S]*tested-worker-\$\{\{ github\.sha \}\}/);
+  assert.match(attestJob, /tested-worker-\$\{\{ github\.sha \}\}[\s\S]*subject-path: .*worker\/container-worker\.js\n/);
+});
 
 test("supply-chain CI uses a read-only job and blocks production promotion", () => {
   assert.notEqual(supplyChainStart, -1);
@@ -57,7 +75,7 @@ test("provenance attestation is isolated, immutable, and limited to exact eviden
   assert.ok(dockerStart < attestStart && attestStart < promoteStart);
   assert.match(
     attestJob,
-    /needs:\n\s+- supply-chain\n\s+- app\n\s+- docker\n\s+- smoke\n\s+- image-tests\n\s+if:/
+    /needs:\n\s+- supply-chain\n\s+- app\n\s+- docker\n\s+- smoke\n\s+- image-tests\n\s+- publish\n\s+if:/
   );
   assert.match(
     attestJob,
@@ -73,7 +91,7 @@ test("provenance attestation is isolated, immutable, and limited to exact eviden
   assert.equal(
     (attestJob.match(/actions\/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\.0\.2/g) ?? [])
       .length,
-    5
+    6
   );
   assert.match(attestJob, /name: exact-sha-static-evidence-\$\{\{ github\.sha \}\}/);
   assert.match(attestJob, /name: exact-sha-container-evidence-\$\{\{ github\.sha \}\}/);
@@ -87,7 +105,7 @@ test("provenance attestation is isolated, immutable, and limited to exact eviden
 
   assert.equal(
     (attestJob.match(/actions\/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4\.2\.2/g) ?? []).length,
-    6
+    7
   );
   assert.match(
     attestJob,
@@ -645,7 +663,7 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
 
 test("every CI Node job verifies the exact reviewed Node and npm runtime", () => {
   const setupCount = (workflow.match(/uses: actions\/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce/g) ?? []).length;
-  assert.equal(setupCount, 8);
+  assert.equal(setupCount, 9);
   assert.equal((workflow.match(/node-version: 26\.15\.0/g) ?? []).length, setupCount);
   assert.equal((workflow.match(/test "\$\(node --version\)" = "v26\.15\.0"/g) ?? []).length, setupCount);
   assert.equal((workflow.match(/test "\$\(npm --version\)" = "11\.21\.3"/g) ?? []).length, setupCount);

@@ -64,25 +64,25 @@
     },
     {
       "path": "tools/trust-kernel/wasm/Cargo.toml",
-      "bytes": 334,
-      "sha256": "4846ea4d62221647e8a858477310c40a85f50473feb4cdcf25907d3d41491ad3"
+      "bytes": 364,
+      "sha256": "ece95ab28198fa60ee33a1f77ef5045a060069680b6aafc7e449e0474315c122"
     },
     {
       "path": "tools/trust-kernel/wasm/src/lib.rs",
-      "bytes": 2632,
-      "sha256": "13a87d6edf05ea4928e6906b6c95e1a058d4282f91ca2d9c6e6ba67518c46ac2"
+      "bytes": 2880,
+      "sha256": "356d8a26e49d54397b1380ca7ba1df54f4c689bd08d9eb93d8f12e9981c932c2"
     }
   ],
   "artifact": "sbl_trust_kernel_wasm.wasm",
   "observed": {
     "aarch64-apple-darwin": {
-      "bytes": 24243,
-      "sha256": "2c99533ef3cc49933e447aeecfcaa2ee68259b64397268c0eefcff262ba0d6bb",
+      "bytes": 886,
+      "sha256": "9d614600142aa5e37adf7b14dbb2eb78816ca89d6bb714e73b1100a36d1a55b4",
       "environment": "macOS on Apple silicon, native"
     },
     "x86_64-unknown-linux-gnu": {
-      "bytes": 24243,
-      "sha256": "2c99533ef3cc49933e447aeecfcaa2ee68259b64397268c0eefcff262ba0d6bb",
+      "bytes": 886,
+      "sha256": "9d614600142aa5e37adf7b14dbb2eb78816ca89d6bb714e73b1100a36d1a55b4",
       "environment": "Docker Desktop linux/amd64 emulated on Apple silicon, Ubuntu 24.04"
     }
   },

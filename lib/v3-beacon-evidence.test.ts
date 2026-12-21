@@ -64,7 +64,10 @@ test("a matching file digest cannot establish a beacon without a positive reques
     assert.equal(JSON.stringify(report), raw);
   }
   beacon.requests = Number.MAX_SAFE_INTEGER;
-  assert.deepEqual(validateReportEvidenceV3(report), []);
+  assert.match(validateReportEvidenceV3(report).join(), /beacons\[0\].*request/);
+  beacon.requests = 1;
+  report.leadArm.beacons.push({ ...beacon, platform: "different" });
+  assert.match(validateReportEvidenceV3(report).join(), /beacons\[1\].*request/);
 });
 
 test("invalid identifier categories cannot supply a clean result or an unsupported accusation", () => {

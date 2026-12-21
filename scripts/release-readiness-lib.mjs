@@ -3507,13 +3507,15 @@ function archivedReleaseReceiptProblems(receipt, directoryVersion, { rootDir, re
   const reasons = [];
   const repository = "https://github.com/iAnonymous3000/site-behavior-lab";
   const legacySchema = receipt.schemaVersion === 1;
-  const governanceBoundSchema = receipt.schemaVersion === 2;
+  const productionBoundSchema = receipt.schemaVersion === 3;
+  const governanceBoundSchema = receipt.schemaVersion === 2 || productionBoundSchema;
   const topLevelKeys = [
     "schemaVersion",
     "evidenceKind",
     ...(governanceBoundSchema
       ? ["releaseTagGovernanceReceiptSha256"]
       : []),
+    ...(productionBoundSchema ? ["production"] : []),
     "release",
     "source",
     "inputs",
@@ -3523,7 +3525,14 @@ function archivedReleaseReceiptProblems(receipt, directoryVersion, { rootDir, re
     reasons.push(`receipt must contain exactly ${topLevelKeys.join(", ")}`);
   }
   if (!legacySchema && !governanceBoundSchema) {
-    reasons.push("schemaVersion must be supported release receipt version 1 or 2");
+    reasons.push("schemaVersion must be supported release receipt version 1, 2 or 3");
+  }
+  if (productionBoundSchema && (!isRecord(receipt.production) ||
+      !hasExactKeys(receipt.production, ["image", "workerBundleSha256"]) ||
+      typeof receipt.production.image !== "string" ||
+      !/^registry\.cloudflare\.com\/dea2502fea1fef952043925374196ae9\/site-behavior-lab-scanner@sha256:[0-9a-f]{64}$/.test(receipt.production.image) ||
+      typeof receipt.production.workerBundleSha256 !== "string" || !SHA256.test(receipt.production.workerBundleSha256))) {
+    reasons.push("production must identify the immutable scanner image and Worker module digest");
   }
   if (
     governanceBoundSchema &&
@@ -3778,7 +3787,7 @@ function archivedReleaseGitProblems(receipt, directoryVersion, { rootDir, receip
   }
 
   if (
-    receipt.schemaVersion === 2 &&
+    [2, 3].includes(receipt.schemaVersion) &&
     SHA256.test(receipt.releaseTagGovernanceReceiptSha256 ?? "")
   ) {
     // The governance RECEIPT is verified for every release, 0.x included: a
@@ -3824,7 +3833,7 @@ function archivedReleaseGitProblems(receipt, directoryVersion, { rootDir, receip
   ) {
     reasons.push(`${tag} does not embed the archived receipt sha256`);
   }
-  if (receipt.schemaVersion === 2) {
+  if ([2, 3].includes(receipt.schemaVersion)) {
     const governanceDigestLine =
       `Release governance receipt sha256: ${receipt.releaseTagGovernanceReceiptSha256}`;
     if (

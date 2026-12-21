@@ -676,6 +676,23 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
   }
 });
 
+test("scan refuses flag-like option values before it can start a visit", async () => {
+  for (const args of [
+    ["--save-report", "--no-typing"], ["--output", "--allow-loopback"], ["--diff", "--index"],
+    ["--typing-scenario", "signup", "--fail-on", "KEYSTROKES-IF-PRESENT"]
+  ]) {
+    let started = false;
+    let error = "";
+    const result = await runSblCli(["scan", "shop.example", ...args], {
+      scanImpl: async () => { started = true; throw Error("Unexpected scan"); },
+      stdout: () => {}, stderr: s => { error += s; }
+    });
+    assert.equal(result, 1);
+    assert.equal(started, false);
+    assert.match(error, /requires? (an exercised field|a value)/);
+  }
+});
+
 test("action.yml defines the reusable composite GitHub Action backed by bin/sbl.mjs", async () => {
   const root = process.cwd();
   const actionYml = await readFile(path.join(root, "action.yml"), "utf8");
@@ -1597,6 +1614,8 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     darkPatternScore: 0
   });
   base.leadArm.gpcPageReadback = false;
+  // The size fixture replaces the entire trace with script requests.
+  base.leadArm.beacons = [];
   const benignUrl = `https://cdn.large-import.example/${"segment/item/".repeat(20)}app.js`;
   const makeArmReqs = (count: number, redirectHops: number): ScanReportV3["leadArm"]["network"] => {
     const hops = Array.from({ length: redirectHops }, (_, h) => `https://hop${h}.large-import.example/${"r/seg/".repeat(18)}h.js`);
@@ -1979,6 +1998,15 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
         shieldsBlockedCount: 0
       }
     ];
+    assert.ok(validateReportEvidenceV3(exactWithDeltaExpansion).some(issue => issue.includes("keystrokeLeaksDelta")),
+      "current reports must not claim zero change without a typing measurement");
+    exactWithDeltaExpansion.provenance.scannerVersion = "sbl-v3.1.0";
+    // Hold all other historical projections constant so the byte difference
+    // measures just the two retired deltas.
+    const historical = toPublicScanReportV3(exactWithDeltaExpansion);
+    exactWithDeltaExpansion.leadArm = historical.leadArm;
+    exactWithDeltaExpansion.comparisonArms = historical.comparisonArms;
+    assert.deepEqual(validateReportEvidenceV3(exactWithDeltaExpansion), []);
     const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]);
     const deltaBaseBytes = Buffer.byteLength(JSON.stringify(exactWithDeltaExpansion), "utf8");
     const deltaPadBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - utf8Bom.byteLength - deltaBaseBytes;
@@ -2127,6 +2155,8 @@ process.exit(0);
     baseline?: string;
     reportOut?: string;
     sarifOut?: string;
+    allowLoopback?: string;
+    insufficient?: string;
   }) => {
     const ghOutput = path.join(dir, `gh-out-${Math.random().toString(16).slice(2)}`);
     const ghSummary = path.join(dir, `gh-sum-${Math.random().toString(16).slice(2)}`);
@@ -2148,10 +2178,10 @@ process.exit(0);
         SBL_SCOPE: opts.scope,
         SBL_BASELINE: opts.baseline ?? "",
         SBL_FAIL_ON: "keystrokes,cname",
-        SBL_FAIL_ON_INSUFFICIENT: "true",
+        SBL_FAIL_ON_INSUFFICIENT: opts.insufficient ?? "true",
         SBL_REPORT_OUT: opts.reportOut ?? "sbl-report.v3.json",
         SBL_SARIF_OUT: opts.sarifOut ?? "sbl-results.sarif",
-        SBL_ALLOW_LOOPBACK: "false",
+        SBL_ALLOW_LOOPBACK: opts.allowLoopback ?? "false",
         GITHUB_OUTPUT: ghOutput,
         GITHUB_STEP_SUMMARY: ghSummary
       }
@@ -2173,6 +2203,22 @@ process.exit(0);
   try {
     const sarifFile = path.join(workDir, "sbl-results.sarif");
     const reportFile = path.join(workDir, "sbl-report.v3.json");
+
+    await writeFile(reportFile, "original");
+    for (const bad of [
+      { reportOut: "--version" }, { baseline: "-v" }, { sarifOut: "-q" },
+      { reportOut: "line\nbreak" }, { sarifOut: "name\r.sarif" }, { baseline: "a\nb" },
+      { allowLoopback: "yes" }, { insufficient: "no" }, { reportOut: "" }
+    ]) {
+      const rejected = await runActionStep({ mode: "pass", ...bad });
+      assert.equal(rejected.status, 1, JSON.stringify(bad));
+      assert.deepEqual(rejected.outputs, { outcome: "error", baseline_comparability: "none", report_path: "", sarif_path: "" });
+      assert.equal(await readFile(reportFile, "utf8"), "original");
+    }
+    const spaced = await runActionStep({ mode: "pass", reportOut: "my report.json", sarifOut: "run = 1.sarif" });
+    assert.equal(spaced.status, 0);
+    assert.equal(spaced.outputs.report_path, "my report.json");
+    assert.equal(spaced.outputs.sarif_path, "run = 1.sarif");
 
     const mapped = await runActionStep({ mode: "mapped", baseline: "before.json", typing: "false" });
     assert.equal(mapped.status, 0, mapped.stderr);

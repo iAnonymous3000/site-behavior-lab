@@ -2,7 +2,7 @@ import { changesChoice, type Step, type Variant } from "../journey/plan";
 import { check } from "../journey/shape";
 import { supporting } from "./review";
 import { collectionEvidence } from "./collection";
-import { hasReview, ONLINE_VERSION, repeats, visitCeiling, VISIT_LIMIT } from "./protocol";
+import { hasLocation, hasReview, FOURTH_VERSION, repeats, visitCeiling, VISIT_LIMIT } from "./protocol";
 import type { Case, Discovery, Visit } from "./record";
 import type { Purpose } from "./discovery";
 
@@ -167,7 +167,7 @@ function primaryPlan({ discovery, intent, origin, related }: Inputs): Trial[] {
 export function schedule(input: Inputs & Partial<Pick<Case, "profiles">>): Trial[] {
   const plan = primaryPlan(input);
   const { profiles = [], intent, discovery } = input;
-  if (intent.version !== ONLINE_VERSION || !plan.length || profiles.length < plan.length ||
+  if (!hasLocation(intent.version) || !plan.length || profiles.length < plan.length ||
       followUp(input) || plan.some(p => p.round === 3)) return plan;
   const used = plan.reduce((n, p) => n + p.visits.length, discovery.length);
   if (used + 2 > visitCeiling(intent.choices, intent.markers)) return plan;
@@ -175,14 +175,19 @@ export function schedule(input: Inputs & Partial<Pick<Case, "profiles">>): Trial
   for (const [i, p] of plan.entries()) {
     const profile = profiles[i];
     if (profile.visits.length !== p.visits.length) return plan;
+    let previousGap = false;
     for (const [j, v] of profile.visits.entries()) {
       const o = v.observed;
       if (o.status !== 200 || o.gaps.some(g => !["signal", "missing-headers", "decoding", "requests"].includes(g))) return plan;
+      previousGap ||= o.gaps.length > 0;
       if (p.visits[j].document !== "entry" || p.visits[j].role !== "page" ||
           !["default", "gpc", "dnt"].includes(p.variant)) continue;
       const { result } = collectionEvidence(v);
       const group = trials.get(p.variant) ?? [];
-      group.push(o.gaps.length || v.incompleteNetwork || result === null ? "unknown" : result ? "matched" : "quiet");
+      // Preserve the exact schedule needed to replay signed version 4
+      // evidence. New runs match samples() and collectionEvidence().
+      const unavailable = intent.version === FOURTH_VERSION ? o.gaps.length > 0 || v.incompleteNetwork : previousGap;
+      group.push(unavailable || result === null ? "unknown" : result ? "matched" : "quiet");
       trials.set(p.variant, group);
     }
   }

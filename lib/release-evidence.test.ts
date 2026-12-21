@@ -1173,7 +1173,7 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
     /RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256: \$\{\{ needs\.prepare\.outputs\.governance_receipt_sha256 \}\}/
   );
   assert.doesNotMatch(attest, /actions\/variables\/RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256/);
-  assert.match(attest, /receipt\.schemaVersion !== 2/);
+  assert.match(attest, /receipt\.schemaVersion !== 3/);
   assert.match(
     attest,
     /receipt\.releaseTagGovernanceReceiptSha256 !==\s*process\.env\.RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256/
@@ -1900,7 +1900,9 @@ async function attestContext(
     "--static-dir",
     "out",
     "--release-tag-governance-receipt-sha256",
-    governanceReceiptSha256
+    governanceReceiptSha256,
+    "--production-image", `registry.cloudflare.com/dea2502fea1fef952043925374196ae9/site-behavior-lab-scanner@sha256:${"cd".repeat(32)}`,
+    "--worker-bundle-sha256", "de".repeat(32)
   ]);
   assert.equal(produced.status, 0, produced.stderr);
   const receipt = JSON.parse(produced.stdout);
@@ -2021,6 +2023,8 @@ async function attestContext(
       PRODUCTION_CI_RUN: "1111",
       SELECTED_CI_RUN: "1111",
       PRODUCTION_MANIFEST: receipt.artifacts[0].manifestSha256,
+      PRODUCTION_IMAGE: receipt.production.image,
+      PRODUCTION_WORKER_SHA256: receipt.production.workerBundleSha256,
       RELEASE_SHA: fixture.commit,
       REQUESTED_SHA: fixture.commit,
       RELEASE_VERSION: releaseVersion,
@@ -2088,10 +2092,12 @@ test("a patch cites the last receipt and passes the isolated validator and tag b
   assert.ok(object.message.includes("Release measurement binding sha256: " + digest));
 });
 
-test("refuse a consistent release receipt when production used a different CI run or Pages export", { skip: hostToolchainSkip }, async (t) => {
+test("refuse a consistent release receipt when production used a different CI run, Pages export, scanner image or Worker", { skip: hostToolchainSkip }, async (t) => {
   const controller = releaseValidatorController(await source(".github/workflows/release.yml"));
   const context = await attestContext(t);
   for (const mismatch of [
+    { PRODUCTION_IMAGE: context.env.PRODUCTION_IMAGE!.slice(0, -64) + "ab".repeat(32) },
+    { PRODUCTION_WORKER_SHA256: "a".repeat(64) }, { PRODUCTION_IMAGE: "" }, { PRODUCTION_WORKER_SHA256: "" },
     { PRODUCTION_MANIFEST: "f".repeat(64) }, { PRODUCTION_MANIFEST: "" },
     { PRODUCTION_CI_RUN: "1112" }, { PRODUCTION_CI_RUN: "", SELECTED_CI_RUN: "" }
   ]) {

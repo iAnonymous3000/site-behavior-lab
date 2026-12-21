@@ -279,7 +279,13 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]):
     const pages = matrix.filter(t => t.mode === mode);
     if (pages.length !== baseline.length || !pages.every(t => t.group.every(quiet))) return null;
     const trials = new Set(group.map(s => s.profile)).size;
-    if (pages.some(t => t.group.length !== trials)) return null;
+    // The precommitted third signal pair covers only the entry. A trial
+    // with a missing result still has a planned Sample and fails above.
+    for (const { document } of baseline) {
+      const measured = pages.find(t => t.document === document);
+      const planned = new Set(group.filter(s => s.step.document === document).map(s => s.profile));
+      if (!measured || measured.group.length !== planned.size || !measured.group.every(s => planned.delete(s.profile))) return null;
+    }
     const telemetry = mode === "telemetry-off";
     const action = telemetry || mode === "analytics-off" || mode === "gpc-analytics-off";
     const changed = group.filter(s => s.step.role === (telemetry ? "opt-out" : "settings"));
@@ -293,7 +299,7 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]):
       (state(s.visit!)?.[k] || s.visit!.observed.after?.mode[k] ||
         opened.some(o => o.profile === s.profile && o.visit!.observed.before?.mode[k]))))) return null;
     const during = action && ![...changed, ...opened].every(quiet);
-    return { mode, group, trials, during, action, telemetry, gpc: mode === "gpc" || mode === "gpc-analytics-off" };
+    return { mode, group, trials, pages, during, action, telemetry, gpc: mode === "gpc" || mode === "gpc-analytics-off" };
   };
   // At least one of the same three outcomes must repeat on the same
   // default page. Do not compare a single unrelated background response.
@@ -327,8 +333,13 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]):
     steps.push("On " + settings.path + ", " + what + ". Wait for confirmation and reopen the page.");
   }
   const paths = baseline.map(t => t.group[0].step.path);
-  steps.push("In " + (chosen.trials === 1 ? "one diagnostic profile" : chosen.trials + " fresh profiles") +
-    ", none of the measured requests appeared on " + paths.join(" or ") + " under this condition.");
+  if (chosen.pages.some(t => t.group.length !== chosen.trials)) {
+    const visits = chosen.pages.map(t => t.group[0].step.path + " (" + t.group.length + " visits)");
+    steps.push("None of the measured requests appeared under this condition on " + visits.join(" or ") + ".");
+  } else {
+    steps.push("In " + (chosen.trials === 1 ? "one diagnostic profile" : chosen.trials + " fresh profiles") +
+      ", none of the measured requests appeared on " + paths.join(" or ") + " under this condition.");
+  }
   if (chosen.during) steps.push("Activity was still recorded on the settings page.");
   else if (chosen.action) steps.push("The settings page and its reopening were also quiet for those requests.");
   const host = new URL(file.origin).hostname;

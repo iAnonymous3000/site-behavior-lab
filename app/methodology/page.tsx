@@ -730,6 +730,15 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           the main page navigation.
         </p>
         <p>
+          From <code>sbl-v3.29.0</code>, filtering uses the requesting frame or its parent for a
+          frame navigation when that address is available. If a rule blocks a request, the
+          scanner can supply an inert local replacement, such as a transparent image. A page
+          can load that image without contacting the blocked server. Unsupported replacements
+          leave the request blocked. The simulation skips iOS- and Android-specific sources.
+          It retains the snapshot&apos;s default cookie-notice and mobile-app promotion network rules.
+          DNS alias checks happen after observation and cannot prevent a request already sent.
+        </p>
+        <p>
           After a redirect, Chromium can follow the new address without giving the scanner another
           chance to block the request. A rule can match that address even when the request goes
           through. Only a recorded block counts as blocked.
@@ -737,9 +746,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         <p>
           Aggressive mode applies blocking rules to eligible first-party and third-party requests.
           Standard mode applies a blocking rule only when the request is third-party, the matching rule comes from Brave&apos;s
-          first-party list, or the rule itself targets first-party requests. Only network rules are applied; there
-          is no cosmetic filtering. This is Site Behavior Lab&apos;s list-based reproduction of Brave&apos;s list
-          blocking in Chromium, not a visit in the Brave browser. Brave applies protections that no filter list
+          first-party list, or the rule itself targets first-party requests. The simulation applies network rules
+          in Chromium and omits cosmetic filtering. Brave applies protections that no filter list
           expresses, so a blocked count describes this engine and list snapshot in this scanner. It does not
           establish what Brave would have done, or a lower bound on it.
         </p>

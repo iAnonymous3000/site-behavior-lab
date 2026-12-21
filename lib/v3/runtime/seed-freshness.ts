@@ -11,6 +11,22 @@ import {
 import type { D1ReportIndexStoreV3 } from "../storage/report-index";
 import { resolveManifestEffectiveTimeMsV3 } from "./seed-corpus";
 
+type GenerationSource = Pick<BlobStoreV3, "getJson" | "listKeys">;
+const pending = new WeakMap<GenerationSource, Promise<SharedSeedManifestWatermarkV3 | null>>();
+
+// Coalesce callers until the read begins. A request arriving after the
+// lookup starts might follow a withdrawal and must get a fresh lookup.
+function currentGeneration(store: GenerationSource) {
+  const queued = pending.get(store);
+  if (queued) return queued;
+  const result = new Promise<void>(resolve => setImmediate(resolve)).then(() => {
+    pending.delete(store);
+    return readSharedSeedWatermarkV3(store, { requireComplete: true });
+  });
+  pending.set(store, result);
+  return result;
+}
+
 /** Verify the generation on each read, even when the local file digest matches. */
 export async function inspectLocalSeedManifestFreshnessV3(
   seedDir: string,
@@ -54,7 +70,7 @@ export async function inspectLocalSeedManifestFreshnessV3(
   let indexWatermarkIso: string | null = null;
   try {
     if (sources.blobStore) {
-      sharedWatermark = await readSharedSeedWatermarkV3(sources.blobStore, { requireComplete: true });
+      sharedWatermark = await currentGeneration(sources.blobStore);
     }
     if (typeof sources.reportIndex?.getSeedManifestWatermark === "function") {
       indexWatermarkIso = await sources.reportIndex.getSeedManifestWatermark();

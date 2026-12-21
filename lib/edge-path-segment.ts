@@ -1,17 +1,12 @@
 /**
- * One URL path segment as Next routes it: percent-decoded, with an encoded
- * slash refused because Next does not treat it as a segment boundary. Null for
- * a segment that cannot be decoded or holds an encoded slash.
- *
- * The edge's charges and refusals key on this reading so that the Worker and
- * the application can never disagree about which resource a path names: the
- * report routes (lib/report-read-edge.ts) and the scan job status path
- * (lib/durable-scan-job-registry.ts) share it.
+ * Decode one segment once. Reject ambiguous separators at the Worker before
+ * dispatch. Static file handling may decode the *whole* path while dynamic
+ * routes see individual segments. Never forward a path we cannot classify.
  */
 export function decodePathSegment(value: string): string | null {
   try {
     const decoded = decodeURIComponent(value);
-    return decoded.includes("/") ? null : decoded;
+    return /[\/\\\u0000-\u001f\u007f]/.test(decoded) ? null : decoded;
   } catch {
     return null;
   }

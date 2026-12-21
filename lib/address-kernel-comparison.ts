@@ -51,6 +51,7 @@ export interface AddressComparisonTimer {
 }
 
 export interface AddressComparisonOptions {
+  now?: () => number;
   loadKernel?: () => AddressKernel;
   readValue?: (text: string) => AddressValue | null;
   log?: (line: string) => void;
@@ -58,6 +59,7 @@ export interface AddressComparisonOptions {
 }
 
 export interface AddressComparison {
+  available(): boolean;
   /** Public only when `isPublicIpAddress(address)` and the kernel both say public and agree; any kernel failure refuses. */
   isPublicIpAddressCompared(address: string, site: AddressDecisionSite): boolean;
   counts(): AddressComparisonCounts;
@@ -87,9 +89,28 @@ export function createAddressComparison(options: AddressComparisonOptions = {}):
   // totals line came from and nothing about a scan.
   const processId = randomBytes(8).toString("hex");
 
-  // undefined: not tried yet. null: tried and failed; it is not tried again
-  // in this process, so a missing file costs one read, not one per decision.
-  let kernel: AddressKernel | null | undefined;
+  const now = options.now ?? (() => performance.now());
+  let kernel: AddressKernel | null = null;
+  let retryAt = 0;
+  let backoffMs = 1_000;
+
+  function unavailable(): void {
+    kernel = null;
+    retryAt = now() + backoffMs;
+    backoffMs = Math.min(30_000, backoffMs * 2);
+  }
+
+  function currentKernel(): AddressKernel | null {
+    if (kernel === null && now() >= retryAt) {
+      try {
+        kernel = loadKernel();
+      } catch {
+        unavailable();
+      }
+    }
+    return kernel;
+  }
+
   let total = 0;
   let totalAtLastTotalsLine = 0;
   let quietTimer: AddressComparisonTimer | undefined;
@@ -139,18 +160,14 @@ export function createAddressComparison(options: AddressComparisonOptions = {}):
     const family: AddressComparisonFamily = value ? (value.family === 4 ? "ipv4" : "ipv6") : "none";
     if (!readsAsAddress || value === null) return { record: "reader-differs", family };
 
-    if (kernel === undefined) {
-      try {
-        kernel = loadKernel();
-      } catch {
-        kernel = null;
-      }
-    }
-    if (kernel === null) return { record: "kernel-unavailable", family };
+    const current = currentKernel();
+    if (current === null) return { record: "kernel-unavailable", family };
     let kernelAnswer: boolean;
     try {
-      kernelAnswer = kernelSaysPublic(kernel, value);
+      kernelAnswer = kernelSaysPublic(current, value);
+      backoffMs = 1_000;
     } catch {
+      unavailable();
       return { record: "kernel-unavailable", family };
     }
     return { record: kernelAnswer === decision ? "agreed" : "decision-differs", family, kernelAnswer };
@@ -176,6 +193,7 @@ export function createAddressComparison(options: AddressComparisonOptions = {}):
   }
 
   return {
+    available: () => currentKernel() !== null,
     isPublicIpAddressCompared(address, site) {
       const tsDecision = isPublicIpAddress(address);
       const outcome = compare(address, tsDecision);
@@ -210,7 +228,10 @@ function sum2(counts: AddressComparisonCounts, record: AddressComparisonRecord, 
 }
 
 /** The comparison of this process. Its counts restart with the process. */
-export const addressComparison = createAddressComparison();
+const comparisonKey = Symbol.for("sbl.address-comparison");
+const shared = globalThis as typeof globalThis & { [comparisonKey]?: AddressComparison };
+export const addressComparison = shared[comparisonKey] ??= createAddressComparison();
+addressComparison.available();
 
 /** Public only when `isPublicIpAddress(address)` and the kernel both say public and agree; any kernel failure refuses. */
 export function isPublicIpAddressCompared(address: string, site: AddressDecisionSite): boolean {

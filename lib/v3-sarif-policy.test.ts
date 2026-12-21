@@ -71,6 +71,27 @@ test("watch comparisons with a transmission and failed readback never infer a re
   }
 });
 
+test("lead-only SARIF paths are URI paths, and repeated results and visit IDs remain distinct", () => {
+  const report = makeSyntheticReportV3({ leadArm: visit("baseline", 2), comparisonArms: [visit("baseline", 1)] });
+  const [lead] = reportToSarifV3(report, null, "folder/a b#%?.json").runs;
+  assert.equal(lead.results.length, 2);
+  assert.equal(lead.results[0].locations[0].physicalLocation.artifactLocation.uri, "folder/a%20b%23%25%3F.json");
+  const [all] = reportToSarifV3(report, null, undefined, { scope: "all", decisions: [] }).runs;
+  assert.deepEqual(all.results.map(r => r.properties?.armIndex), [0, 0, 1]);
+  assert.equal(new Set(all.results.map(r => r.partialFingerprints.primaryLocationLineHash)).size, 3);
+});
+
+test("SARIF identifies a missing named typing scenario and a failed WebSocket observer", () => {
+  const report = makeSyntheticReportV3();
+  const { probes } = report.leadArm;
+  probes.websockets = { status: "unavailable", reason: "cdp-attach-failed" };
+  assert.match(reportToSarifV3(report).runs[0].results[0].message.text, /WebSocket/);
+  probes.websockets = { status: "complete" };
+  probes.keystrokes = { status: "skipped", reason: "input-scenario-missing" };
+  report.leadArm.keystrokes.fieldsTyped = 0;
+  assert.match(reportToSarifV3(report).runs[0].results[0].message.text, /scenario/);
+});
+
 test("all-visit SARIF labels actual observations and keeps fingerprints stable across visit order", () => {
   const report = makeSyntheticReportV3({
     leadArm: visit("baseline", 1),

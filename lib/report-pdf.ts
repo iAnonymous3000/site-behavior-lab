@@ -1,10 +1,11 @@
 import { publicLibraryOrigin, siteBaseUrl } from "./site-url";
-import { chromium, type Browser } from "playwright";
-import { browserProcessEnvironment } from "./browser-process-env";
-import { chromiumSandboxEnabled } from "./chromium-sandbox";
+import {
+  browserForRendering, discardPdfBrowser, reservePdfRender, ReportPdfUnavailableError,
+  type RenderBrowser, type RenderPage
+} from "./local-pdf-browser";
+export { ReportPdfUnavailableError, seedRenderBrowserForTests, memoizedRenderBrowserForTests } from "./local-pdf-browser";
 import { REPORT_PDF_MAX_BYTES } from "./report-pdf-limits";
 import { REPORT_ID_PATTERN } from "./report-validation";
-import { MAX_CONCURRENT_REPORT_PDF_RENDERS } from "./scan-limits";
 import { withScannerOperationDeadline } from "./scanner-resource-lifecycle";
 
 /**
@@ -53,7 +54,6 @@ export { REPORT_PDF_MAX_BYTES };
  * the bound exists to catch a WEDGED renderer rather than a slow one.
  */
 const RENDER_TIMEOUT_MS = 45_000;
-const LAUNCH_TIMEOUT_MS = 30_000;
 /**
  * How long a failed render's page gets to close before the browser is condemned.
  *
@@ -61,72 +61,6 @@ const LAUNCH_TIMEOUT_MS = 30_000;
  * page is stuck", and it runs detached so it never delays the render slot.
  */
 const PAGE_CLOSE_TIMEOUT_MS = 2_000;
-const IDLE_SHUTDOWN_MS = 60_000;
-
-/**
- * The only browser surface the render path uses.
- *
- * Playwright's own Browser and Page satisfy these structurally, so production
- * passes the real thing. Naming the surface is what lets a test drive the real
- * `renderReportPdf` against a stub whose `pdf()` never settles, which is the
- * only way to assert that a wedged renderer releases its slot.
- */
-type RenderPage = {
-  setDefaultTimeout(timeout: number): void;
-  evaluate<T, A>(fn: (arg: A) => T | Promise<T>, arg: A): Promise<T>;
-  goto(
-    url: string,
-    options: { waitUntil: "networkidle"; timeout: number }
-  ): Promise<{ ok(): boolean; status(): number } | null>;
-  pdf(options: {
-    format: string;
-    printBackground: boolean;
-    preferCSSPageSize: boolean;
-    /** Chromium builds bookmarks from the document's heading structure. */
-    outline: boolean;
-    /** Emits the structure tree a screen reader needs. */
-    tagged: boolean;
-  }): Promise<Uint8Array>;
-  close(): Promise<void>;
-};
-type RenderBrowser = {
-  newPage(): Promise<RenderPage>;
-  close(): Promise<void>;
-  /** Playwright's Browser satisfies this; a test stub supplies a no-op. */
-  on?(event: "disconnected", handler: () => void): void;
-};
-
-let launchPromise: Promise<RenderBrowser> | null = null;
-/** Identity of the browser the memoized promise settled to, for disconnect. */
-let launchedBrowser: RenderBrowser | null = null;
-let idleTimer: NodeJS.Timeout | null = null;
-let active = 0;
-
-export class ReportPdfUnavailableError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 503) {
-    super(message);
-    this.name = "ReportPdfUnavailableError";
-    this.status = status;
-  }
-}
-
-/**
- * Seed and read the memoized renderer, for tests only.
- *
- * `browserForTests` deliberately bypasses `browserForRendering`, so it can
- * never observe what happens to the MEMO when a render fails. That is exactly
- * where the eviction bug lived, so these give a test the one thing that seam
- * cannot: a render that goes through the memoized browser.
- */
-export function seedRenderBrowserForTests(browser: RenderBrowser | null): void {
-  launchPromise = browser ? Promise.resolve(browser) : null;
-  launchedBrowser = browser;
-}
-
-export function memoizedRenderBrowserForTests(): RenderBrowser | null {
-  return launchedBrowser;
-}
 
 /** The app's own loopback origin. Never a caller-supplied value. */
 function selfOrigin(): string {
@@ -138,84 +72,6 @@ function selfOrigin(): string {
     throw new ReportPdfUnavailableError("The server port is not configured for local rendering.", 500);
   }
   return `http://127.0.0.1:${port}`;
-}
-
-/**
- * The render browser, launched at most once.
- *
- * The memoized value is the PROMISE, not the browser: two concurrent first
- * requests both observe a null browser, and awaiting a launch each would orphan
- * one Chromium that nothing ever closes. Same shape the scanner uses for its
- * own shared browser. A failed launch clears the slot so one transient failure
- * does not poison every later request, and a launch that lands after its
- * deadline is closed rather than leaked.
- */
-async function browserForRendering(signal?: AbortSignal): Promise<RenderBrowser> {
-  launchPromise ??= withScannerOperationDeadline<Browser>(
-    () =>
-      chromium.launch({
-        headless: true,
-        chromiumSandbox: chromiumSandboxEnabled(),
-        // No scanner launch args: this renders our own trusted page, and the
-        // scanner's WebRTC flag is about measurement fidelity, not printing.
-        args: [],
-        env: browserProcessEnvironment()
-      }),
-    {
-      label: "Report PDF browser launch",
-      timeoutMs: LAUNCH_TIMEOUT_MS,
-      createTimeoutError: () =>
-        new ReportPdfUnavailableError("The PDF renderer could not start in time.", 503),
-      // Playwright's launch takes no AbortSignal. If it materializes after
-      // losing the deadline race, close it immediately so a timed-out launch
-      // cannot leak a browser process.
-      onLateSuccess: (browser) => browser.close()
-    }
-  )
-    .then((browser) => {
-      browser.on("disconnected", () => {
-        // Only the CURRENT browser may clear the slot. A late disconnect from a
-        // browser we already replaced must not evict its successor.
-        if (launchedBrowser === browser) {
-          launchPromise = null;
-          launchedBrowser = null;
-        }
-      });
-      launchedBrowser = browser;
-      return browser;
-    })
-    .catch((error: unknown) => {
-      launchPromise = null;
-      throw error;
-    });
-
-  // One caller abandoning its request must not cancel a launch other callers
-  // are already awaiting, so the caller's signal is raced against the shared
-  // promise instead of being passed into it.
-  const pending = launchPromise;
-  if (!signal) return pending;
-  return Promise.race([
-    pending,
-    new Promise<never>((_, reject) => {
-      if (signal.aborted) reject(signal.reason);
-      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    })
-  ]);
-}
-
-/** Close the idle renderer so a container that never prints holds no browser. */
-function scheduleIdleShutdown(): void {
-  if (idleTimer) clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => {
-    idleTimer = null;
-    if (active > 0) return;
-    const pending = launchPromise;
-    launchPromise = null;
-    launchedBrowser = null;
-    void pending?.then((browser) => browser.close()).catch(() => undefined);
-  }, IDLE_SHUTDOWN_MS);
-  // A pending shutdown must never hold the process open.
-  idleTimer.unref?.();
 }
 
 export function reportPdfFilename(id: string, domain: string): string {
@@ -278,18 +134,7 @@ export async function renderReportPdf(
   if (!match || match[0] !== id) {
     throw new ReportPdfUnavailableError("Not a report id.", 400);
   }
-  if (active >= MAX_CONCURRENT_REPORT_PDF_RENDERS) {
-    throw new ReportPdfUnavailableError(
-      "The report renderer is busy. Print the page from your browser, or retry shortly.",
-      503
-    );
-  }
-
-  active += 1;
-  if (idleTimer) {
-    clearTimeout(idleTimer);
-    idleTimer = null;
-  }
+  const release = reservePdfRender();
   const renderTimeoutMs = renderTimeoutMsForTests ?? RENDER_TIMEOUT_MS;
   let page: RenderPage | null = null;
   try {
@@ -415,16 +260,12 @@ export async function renderReportPdf(
           if (reclaimed) return;
 
           // The page is stuck. Evict the memo BEFORE closing, exactly as
-          // scheduleIdleShutdown does: `disconnected` clears it too, but lands
+          // the idle reaper does: `disconnected` clears it too, but lands
           // an event-loop turn or more later (measured 4-8ms), and a caller
           // admitted in between gets a browser mid-shutdown and fails newPage()
           // with an untyped TargetClosedError. An isConnected() check on reuse
           // does not close that window; it stays true until `disconnected`.
-          if (launchedBrowser === browser) {
-            launchPromise = null;
-            launchedBrowser = null;
-          }
-          void browser.close().catch(() => undefined);
+          discardPdfBrowser(browser);
         })();
       }
       throw error;
@@ -433,8 +274,7 @@ export async function renderReportPdf(
     // Release the slot FIRST and unconditionally. page.close() is unbounded in
     // Playwright, so awaiting it here would put an unbounded operation on the
     // path that frees the only render slot.
-    active -= 1;
-    if (active === 0) scheduleIdleShutdown();
+    release();
     void (page as RenderPage | null)?.close().catch(() => undefined);
   }
 }

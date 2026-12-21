@@ -9,6 +9,10 @@ import { compareReportViewsV3, publicDiffV3 } from "./v3/runtime/public-diff";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { pageMappingV3 } from "./v3/runtime/visit-pair";
+import { inferFirstPartySiteDomainV3, isExcludedCnameHostV3 } from "./v3/cname-hosts";
+import { matchesDomain } from "./v3/cases/library";
+import { reportSiteDomainV3 } from "./v3/entity-evidence";
+import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { diffToSarifV3 } from "./v3/cli/sarif";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { evaluateRepeatV3 } from "./v3/runtime/repeat-check";
@@ -130,6 +134,33 @@ test("even a complete probe label cannot override missing phases or discovery li
     assert.equal(result.comparability.families.keystrokes.status, "insufficient-evidence");
     assert.equal(result.regressions[0]?.kind, "new-fingerprint-signal");
   }
+});
+
+test("first-party attribution follows the landed visit and respects registrable www labels", () => {
+  for (const domain of ["www.gov.uk", "www.github.io"]) {
+    assert.equal(inferFirstPartySiteDomainV3({ canonicalDomain: domain }), domain);
+    assert.equal(isExcludedCnameHostV3(domain.slice(4), domain), false);
+    const report = makeSyntheticReportV3();
+    report.leadArm.finalUrl = "https://" + domain;
+    assert.equal(reportSiteDomainV3(report, report.leadArm), domain);
+  }
+  assert.ok(matchesDomain("gov.uk", "www.gov.uk"));
+  assert.ok(!matchesDomain("github.io", "www.github.io"));
+});
+
+test("a page mapping only aligns the declared first-party endpoint", () => {
+  const { before, after } = visits();
+  after.finalUrl = after.targetUrl = after.leadArm.finalUrl = "https://staging.shop.example/";
+  const mapping = pageMappingV3(before.targetUrl, after.targetUrl);
+  const beacons = (origin: string) => summarizeBeaconEventsV3([{
+    url: origin + "g/collect?v=2&tid=G-FIXTURE1&en=page_view", method: "GET", phase: "passive-load", thirdParty: false
+  }]);
+  before.leadArm.beacons = beacons(before.finalUrl);
+  after.leadArm.beacons = beacons(after.finalUrl);
+  const patterns = () => diffScanReportsV3(before, after, mapping).regressions.filter(r => r.kind === "new-server-side-tagging");
+  assert.equal(patterns().length, 0);
+  after.leadArm.beacons = beacons("https://metrics.shop.example/");
+  assert.equal(patterns().length, 1);
 });
 
 test("only explicit full-page environment mappings admit cross-origin comparisons", () => {

@@ -1,3 +1,4 @@
+import { launchWithinCapacity } from "../../chromium-capacity";
 /**
  * Top-level Site Behavior Lab v3 scanner orchestrator.
  *
@@ -88,14 +89,23 @@ const MAX_CONCURRENT_ARMS_PER_SCAN = 3;
 const SHARED_BROWSER_IDLE_SHUTDOWN_MS = 90_000;
 const MAX_SHARED_BROWSER_ACQUIRE_ATTEMPTS = 2;
 
-let sharedBrowserPromise: Promise<Browser> | null = null;
-let sharedBrowserIdleTimer: ReturnType<typeof setTimeout> | null = null;
-let activeScansV3 = 0;
-const sharedBrowserDevtoolsPorts = new WeakMap<Browser, number>();
-const sharedBrowserOwners = new WeakMap<Browser, { launch: Promise<Browser>; users: number }>();
-const retiredBrowsers = new Set<Promise<Browser>>();
-let sharedBrowserShutdown = new AbortController();
-let sharedBrowserClose = Promise.resolve();
+type BrowserPool = {
+  launch: Promise<Browser> | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  active: number;
+  ports: WeakMap<Browser, number>;
+  owners: WeakMap<Browser, { launch: Promise<Browser>; users: number }>;
+  retired: Set<Promise<Browser>>;
+  shutdown: AbortController;
+  close: Promise<void>;
+};
+const browserKey = Symbol.for("site-behavior-lab.scanner-browser");
+const host = globalThis as typeof globalThis & { [browserKey]?: BrowserPool };
+const scannerPool: BrowserPool = host[browserKey] ??= {
+  launch: null, idleTimer: null, active: 0, ports: new WeakMap(), owners: new WeakMap(),
+  retired: new Set(), shutdown: new AbortController(), close: Promise.resolve()
+};
+const { ports: sharedBrowserDevtoolsPorts, owners: sharedBrowserOwners, retired: retiredBrowsers } = scannerPool;
 
 function reserveLoopbackPort(): Promise<number> {
   return new Promise<number>((resolve, reject) => {
@@ -115,17 +125,17 @@ function reserveLoopbackPort(): Promise<number> {
 }
 
 function scheduleSharedBrowserIdleShutdown(): void {
-  if (sharedBrowserIdleTimer) clearTimeout(sharedBrowserIdleTimer);
-  sharedBrowserIdleTimer = setTimeout(() => {
-    sharedBrowserIdleTimer = null;
-    if (activeScansV3 > 0) return;
+  if (scannerPool.idleTimer) clearTimeout(scannerPool.idleTimer);
+  scannerPool.idleTimer = setTimeout(() => {
+    scannerPool.idleTimer = null;
+    if (scannerPool.active > 0) return;
     void closeSharedBrowserV3();
   }, SHARED_BROWSER_IDLE_SHUTDOWN_MS);
-  sharedBrowserIdleTimer.unref?.();
+  scannerPool.idleTimer.unref?.();
 }
 
 function invalidateSharedBrowser(launch: Promise<Browser>): void {
-  if (sharedBrowserPromise === launch) sharedBrowserPromise = null;
+  if (scannerPool.launch === launch) scannerPool.launch = null;
 }
 
 function scheduleBrowserClose(launch: Promise<Browser>): void {
@@ -133,7 +143,7 @@ function scheduleBrowserClose(launch: Promise<Browser>): void {
   const close = runScannerCleanupWithinDeadline([
     { label: "Chromium shutdown", run: async () => (await launch).close() }
   ]);
-  sharedBrowserClose = Promise.all([sharedBrowserClose, close]).then(() => {});
+  scannerPool.close = Promise.all([scannerPool.close, close]).then(() => {});
 }
 
 // A failed context close leaves an isolated visit in an unknown state.
@@ -141,7 +151,7 @@ function scheduleBrowserClose(launch: Promise<Browser>): void {
 // finish their existing visits before closing the browser itself.
 function retireSharedBrowser(browser: Browser): void {
   const owner = sharedBrowserOwners.get(browser);
-  if (!owner || owner.launch !== sharedBrowserPromise) return;
+  if (!owner || owner.launch !== scannerPool.launch) return;
   invalidateSharedBrowser(owner.launch);
   if (owner.users === 0) scheduleBrowserClose(owner.launch);
   else retiredBrowsers.add(owner.launch);
@@ -155,12 +165,12 @@ function releaseSharedBrowser(browser: Browser): void {
 }
 
 function launchSharedBrowser(): Promise<Browser> {
-  const shutdown = sharedBrowserShutdown.signal;
+  const shutdown = scannerPool.shutdown.signal;
   const launch: Promise<Browser> = (async () => {
     const devtoolsPort = await reserveLoopbackPort();
     shutdown.throwIfAborted();
     const storage = partitionedStorageProfileV3();
-    const browser = await chromium.launch({
+    const browser = await launchWithinCapacity(() => chromium.launch({
       headless: true,
       ignoreDefaultArgs: storage.ignoreDefaultArgs,
       chromiumSandbox: chromiumSandboxEnabled(),
@@ -175,7 +185,7 @@ function launchSharedBrowser(): Promise<Browser> {
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         `--remote-debugging-port=${devtoolsPort}`
       ]
-    });
+    }));
     sharedBrowserDevtoolsPorts.set(browser, devtoolsPort);
     browser.once("disconnected", () => invalidateSharedBrowser(launch));
     return browser;
@@ -195,9 +205,9 @@ async function acquireSharedBrowser(
   signal: AbortSignal, deadlineAtMs: number, replaceBrowser?: Browser,
   maxAttempts = MAX_SHARED_BROWSER_ACQUIRE_ATTEMPTS
 ): Promise<Browser> {
-  if (sharedBrowserIdleTimer) {
-    clearTimeout(sharedBrowserIdleTimer);
-    sharedBrowserIdleTimer = null;
+  if (scannerPool.idleTimer) {
+    clearTimeout(scannerPool.idleTimer);
+    scannerPool.idleTimer = null;
   }
   // A slower sibling may still be reporting the previous browser's failure.
   const previous = replaceBrowser && sharedBrowserOwners.get(replaceBrowser)?.launch;
@@ -205,7 +215,7 @@ async function acquireSharedBrowser(
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     assertScanActive(signal, deadlineAtMs);
-    const launch = (sharedBrowserPromise ??= launchSharedBrowser());
+    const launch = (scannerPool.launch ??= launchSharedBrowser());
     // The scan owns only its wait. Other scans can still need this launch.
     const cancelled = Promise.withResolvers<never>();
     const onAbort = () => cancelled.reject(signal.reason);
@@ -213,7 +223,7 @@ async function acquireSharedBrowser(
     try {
       const browser = await Promise.race([launch, cancelled.promise]);
       assertScanActive(signal, deadlineAtMs);
-      if (browser.isConnected() && sharedBrowserPromise === launch) {
+      if (browser.isConnected() && scannerPool.launch === launch) {
         const owner = sharedBrowserOwners.get(browser) ?? { launch, users: 0 };
         owner.users++;
         sharedBrowserOwners.set(browser, owner);
@@ -228,22 +238,22 @@ async function acquireSharedBrowser(
 }
 
 export async function closeSharedBrowserV3(): Promise<void> {
-  if (sharedBrowserIdleTimer) {
-    clearTimeout(sharedBrowserIdleTimer);
-    sharedBrowserIdleTimer = null;
+  if (scannerPool.idleTimer) {
+    clearTimeout(scannerPool.idleTimer);
+    scannerPool.idleTimer = null;
   }
   // Take ownership of this launch even if it has not resolved. Concurrent
   // closes await the same work, and a new scan gets a fresh shutdown signal.
-  const launch = sharedBrowserPromise;
-  sharedBrowserPromise = null;
+  const launch = scannerPool.launch;
+  scannerPool.launch = null;
   if (launch) scheduleBrowserClose(launch);
   // Explicit shutdown cancels the remaining users of retired browsers too.
   for (const retired of retiredBrowsers) scheduleBrowserClose(retired);
   retiredBrowsers.clear();
-  const shutdown = sharedBrowserShutdown;
-  sharedBrowserShutdown = new AbortController();
+  const shutdown = scannerPool.shutdown;
+  scannerPool.shutdown = new AbortController();
   shutdown.abort(new Error("Shared Chromium browser was closed."));
-  await sharedBrowserClose;
+  await scannerPool.close;
 }
 
 function extractTargetLoopbackPin(parsed: URL): AllowedLoopbackTarget | null {
@@ -299,10 +309,10 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
   }
   // Enroll before any preflight await. Explicit shutdown must retire even
   // scans that have not reached browser acquisition yet.
-  const shutdown = sharedBrowserShutdown.signal;
+  const shutdown = scannerPool.shutdown.signal;
   let proxy: PublicScanProxy | null = null;
   let borrowedBrowser: Browser | undefined;
-  activeScansV3 += 1;
+  scannerPool.active += 1;
   const wholeScanDeadlineMs =
     deps.scanDeadlineMs ?? resolveWholeScanDeadlineMsV3(request.comparisons?.length ?? 0);
   const wholeScanDeadlineAtMs = Date.now() + wholeScanDeadlineMs;
@@ -525,8 +535,8 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
   } finally {
     clearTimeout(scanDeadlineTimer);
     if (borrowedBrowser) releaseSharedBrowser(borrowedBrowser);
-    activeScansV3 = Math.max(0, activeScansV3 - 1);
-    if (activeScansV3 === 0 && sharedBrowserPromise !== null) {
+    scannerPool.active = Math.max(0, scannerPool.active - 1);
+    if (scannerPool.active === 0 && scannerPool.launch !== null) {
       scheduleSharedBrowserIdleShutdown();
     }
     if (proxy) await runScannerCleanupWithinDeadline([{ label: "Public scan proxy close", run: () => proxy?.close() }]);

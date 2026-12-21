@@ -2,7 +2,7 @@ name: "Site Behavior Lab v3 Privacy Gate"
 description: "Scan a public page in Chromium, compare the results with a baseline and report privacy regressions in Markdown and SARIF."
 branding:
   icon: "shield"
-  color: "teal"
+  color: "green"
 
 inputs:
   url:
@@ -175,7 +175,7 @@ runs:
               } catch { return false; }
             };
             process.exit(canon(process.argv[1]) === canon(process.argv[2]) || sameInode(process.argv[1], process.argv[2]) ? 0 : 1);
-          ' "$1" "$2"
+          ' -- "$1" "$2"
         }
 
         fail_config_error() {
@@ -188,6 +188,25 @@ runs:
           } >> "$GITHUB_OUTPUT"
           exit 1
         }
+
+        # Paths are single-line data for both the CLI and the runner's
+        # output file. Reject invalid input before touching any artifact.
+        for value in "$SBL_REPORT_OUT" "$SBL_SARIF_OUT" "$SBL_BASELINE"; do
+          case "$value" in
+            -*|*$'\r'*|*$'\n'*) fail_config_error "Use single-line paths. Prefix a name beginning with a dash with ./." ;;
+          esac
+        done
+        if [ -z "$SBL_REPORT_OUT" ] || [ -z "$SBL_SARIF_OUT" ]; then
+          fail_config_error "Both artifact paths are required."
+        fi
+        case "$SBL_ALLOW_LOOPBACK" in
+          true|false) ;;
+          *) fail_config_error "allow-loopback must be true or false." ;;
+        esac
+        case "$SBL_FAIL_ON_INSUFFICIENT" in
+          true|false) ;;
+          *) fail_config_error "fail-on-insufficient-evidence must be true or false." ;;
+        esac
 
         case "${SBL_TYPING-true}" in
           true) ;;
@@ -275,8 +294,8 @@ runs:
         fi
 
         {
-          echo "report_path=${REPORT_PATH_OUT}"
-          echo "sarif_path=${SARIF_PATH_OUT}"
+          printf 'report_path=%s\n' "$REPORT_PATH_OUT"
+          printf 'sarif_path=%s\n' "$SARIF_PATH_OUT"
           echo "baseline_comparability=${COMPARABILITY}"
           echo "outcome=${OUTCOME}"
         } >> "$GITHUB_OUTPUT"

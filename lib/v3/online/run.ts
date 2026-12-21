@@ -1,4 +1,6 @@
+import { launchWithinCapacity } from "../../chromium-capacity";
 import { chromium, type BrowserContext } from "playwright";
+import { chromiumSandboxEnabled } from "../../chromium-sandbox";
 import { browserProcessEnvironment } from "../../browser-process-env";
 import { partyKey } from "../../domain-utils";
 import { fingerprintObserverInitScript } from "../../fingerprint-observer";
@@ -17,7 +19,7 @@ import type { Controls } from "./controls";
 import { linkedKinds, chooseDocument, type Link, type Purpose } from "./discovery";
 import { makeCapture, type Capture } from "./receipt";
 import { seal } from "./evidence";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, hasLocation, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
 import { blankVisit, type Case, type Profile, type Progress, type Visit } from "./record";
 import { repeats } from "./protocol";
 import { schedule, usable, type Trial } from "./schedule";
@@ -29,7 +31,7 @@ type Driver = {
   chromium: string;
   endLocationCheck?: () => Promise<LocationProof>;
   fresh: (mode: Variant) => Promise<BrowserContext>;
-  limits: () => "loss" | "exhausted" | null;
+  limits: () => () => "loss" | "exhausted" | null;
 };
 
 /** Separate browser orchestration from launch so tests can attach the same
@@ -38,7 +40,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
   const intent = readIntent(input);
   const detailed = intent.version !== LEGACY_VERSION;
   const reviewed = hasReview(intent.version);
-  const extended = intent.version === ONLINE_VERSION;
+  const extended = hasLocation(intent.version);
   const start = performance.now();
   const record: Case = {
     intent, origin: intent.origin, startedAt: new Date().toISOString(), chromium: driver.chromium,
@@ -49,8 +51,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
   let count = 0;
   let bytes = 0;
 
-  function admit(visit: Visit) {
-    const limit = driver.limits();
+  function admit(visit: Visit, limit: "loss" | "exhausted" | null) {
     if (limit) mark(visit, "proxy");
     const next = new TextEncoder().encode(JSON.stringify(visit)).length;
     if (bytes + next > FILE_BYTES - 65536) {
@@ -94,11 +95,12 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
           role: step.role, variant, round, number: count
         };
         progress(update);
+        const limits = driver.limits();
         const result = await runVisit(context, {
           origin: record.origin, step, variant, discovery, aliases, signal, controls: controls.get(step.path) ?? null,
           detailed, reviewed, extended, occupied: record.discovery.map(d => d.path)
         });
-        const visit = admit(result.visit);
+        const visit = admit(result.visit, limits());
         if (discovery) {
           if (visit.detail?.review) visit.detail.review.linkedFrom = linkedFrom;
           record.origin = result.origin;
@@ -178,33 +180,38 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     if (!record.discovery.length) throw error;
     record.stop = signal.aborted ? "time" : "browser";
   }
-  if (intent.version === ONLINE_VERSION) record.location = await driver.endLocationCheck?.() ??
+  if (hasLocation(intent.version)) record.location = await driver.endLocationCheck?.() ??
     { placement: null, before: null, after: null };
   record.elapsed = Math.round(performance.now() - start);
   return seal(record);
 }
 
-function loss(proxy: PublicScanProxy) {
-  const { trafficBudget, uploadByteBudget, responseByteBudget, invalidUpstreamResponseCount } = proxy.getDiagnostics();
-  if (trafficBudget.captureLoss || uploadByteBudget.captureLoss || responseByteBudget.captureLoss) return "exhausted";
-  if (invalidUpstreamResponseCount || proxy.blockedTargets.some(t =>
-    t.reason === "non-public-address" || t.reason === "local-upstream-failure")) return "loss";
-  return null;
+/** Snapshot after context setup, before each visit. The traffic budgets
+ * span the proxy's lifetime. Incidents only taint their own interval. */
+export function visitLimits(proxy: Pick<PublicScanProxy, "getDiagnostics">) {
+  const incidents = (d: ReturnType<PublicScanProxy["getDiagnostics"]>) => d.invalidUpstreamResponseCount +
+    (d.blockedTargetCounts?.["non-public-address"] ?? 0) + (d.blockedTargetCounts?.["local-upstream-failure"] ?? 0);
+  const before = incidents(proxy.getDiagnostics());
+  return (): "loss" | "exhausted" | null => {
+    const d = proxy.getDiagnostics();
+    if (d.trafficBudget.captureLoss || d.uploadByteBudget.captureLoss || d.responseByteBudget.captureLoss) return "exhausted";
+    return incidents(d) > before ? "loss" : null;
+  };
 }
 
 export async function investigate(input: Intent, parent: AbortSignal, progress: Update, recordVisit: Result) {
   const intent = readIntent(input);
   const signal = AbortSignal.any([parent, AbortSignal.timeout(RUN_MS)]);
   signal.throwIfAborted();
-  const endLocationCheck = await checkExit(intent, signal);
+  const endLocationCheck = await checkExit(intent, signal, process.env, parent);
   await assertPublicHttpUrl(new URL(intent.origin), { signal });
   const storage = partitionedStorageProfileV3();
-  const browser = await waitForScanOperationV3(chromium.launch({
-    headless: true, chromiumSandbox: true, env: browserProcessEnvironment(), timeout: 15_000,
+  const browser = await waitForScanOperationV3(launchWithinCapacity(() => chromium.launch({
+    headless: true, chromiumSandbox: chromiumSandboxEnabled(), env: browserProcessEnvironment(), timeout: 15_000,
     ignoreDefaultArgs: storage.ignoreDefaultArgs,
     args: [...storage.args, "--disable-background-networking", "--disable-sync", "--metrics-recording-only",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
-  }), signal, close);
+  })), signal, close);
   let proxy: PublicScanProxy | undefined;
   let rotated = false;
   // At most two bounded traffic windows across all profiles. Rotate only at
@@ -230,7 +237,7 @@ export async function investigate(input: Intent, parent: AbortSignal, progress: 
     });
   }
   try {
-    return await conduct(intent, { chromium: browser.version(), fresh, endLocationCheck, limits: () => proxy ? loss(proxy) : "exhausted" }, signal, progress, recordVisit);
+    return await conduct(intent, { chromium: browser.version(), fresh, endLocationCheck, limits: () => visitLimits(proxy!) }, signal, progress, recordVisit);
   } finally {
     await Promise.all([close(browser), proxy ? close(proxy) : undefined]);
   }

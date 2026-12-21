@@ -127,6 +127,14 @@ export function SiteHistoryViewV3({
   }
 
   useEffect(() => {
+    // The server result belongs only to its exact ordered pair. Keep it
+    // through hydration, including a later return to that selection.
+    if (initialDiff && hasDiffDisplayFields(initialDiff) &&
+        initialDiff.previousReportId === previousId && initialDiff.currentReportId === currentId &&
+        initialDiff.previousScannedAt === history[1]?.scannedAt && initialDiff.currentScannedAt === history[0]?.scannedAt) {
+      setResult((old) => old?.diff === initialDiff ? old : { previousId, currentId, diff: initialDiff });
+      return;
+    }
     setResult(null);
     if (!previousId || !currentId || previousId === currentId) return;
     const controller = new AbortController();
@@ -155,7 +163,7 @@ export function SiteHistoryViewV3({
     }
     void loadDiff();
     return () => controller.abort();
-  }, [previousId, currentId]);
+  }, [previousId, currentId, initialDiff, history]);
 
   return (
     <>

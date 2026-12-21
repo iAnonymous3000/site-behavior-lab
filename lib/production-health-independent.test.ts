@@ -69,9 +69,14 @@ function fixture() {
   const pages = { schemaVersion: 1, deployment: commit };
   const health = {
     ok: true, status: "ok", timestamp: ago(1), deployment: commit, openAccess: true,
+    workerDeployment: commit, workerBundleSha256: "ab".repeat(32),
     turnstile: true, scansAvailable: true, storage: "r2", authenticated: false, warnings: [] as string[],
     capabilities: { savedReports: true },
     checks: {
+      addressKernel: "ready",
+      chromiumPreload: {
+        version: "159.0.8154.6", estimatedCutoff: ago(-30 * 1440), estimatedDaysRemaining: 30
+      },
       reportStore: { maxAgeDays: 7 },
       v3ReportStore: {
         healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "sqlite", maxAgeDays: 7, maxCount: null
@@ -212,13 +217,23 @@ test("a manual run cannot contribute to either schedule history", async () => {
   }
 });
 
+test("a healthy container cannot mask a different Worker revision or absent bundle digest", async () => {
+  for (const patch of [{ workerDeployment: "f".repeat(40) }, { workerBundleSha256: "" }]) {
+    const f = fixture();
+    Object.assign(f.health, patch);
+    const report = await f.check();
+    assert.deepEqual(report.issues, ["scanner"]);
+    assert.equal(report.exitCode, 1);
+  }
+});
+
 test("deployment drift is independent of availability and includes agreement on the wrong SHA", async () => {
   for (const source of ["ref", "pages", "scanner"]) {
     const f = fixture();
     const other = "f".repeat(40);
     if (source === "ref") f.ref.object.sha = other;
     if (source === "pages") f.pages.deployment = f.snapshot.sourceRevision = other;
-    if (source === "scanner") f.health.deployment = other;
+    if (source === "scanner") f.health.deployment = f.health.workerDeployment = other;
     const report = await f.check();
     assert.deepEqual(report.issues, ["deployment"]);
     assert.equal(report.exitCode, 1);
@@ -322,6 +337,24 @@ test("the v3 snapshot must match exact manifest bytes and the latest observation
     Object.assign(bad.manifest.reports[0], change);
     bad.snapshot.v3Corpus.manifestSha256 = bad.manifestSha256();
     assert.equal((await bad.check()).checks.v3Corpus.reason, "invalid-manifest-entry");
+  }
+});
+
+test("the observer detects a missing seed, verification outage and approaching preload cutoff separately", async () => {
+  const f = fixture();
+  f.corpus.stats.distinctSites = 1;
+  f.health.checks.addressKernel = "unavailable";
+  const first = (await f.check()).checks;
+  assert.equal(first.corpus.reason, "incomplete-seed");
+  assert.equal(first.scanner.reason, "address-verification");
+  f.health.checks.addressKernel = "ready";
+  for (const [days, level] of [[15, "ok"], [14, "warning"], [3, "critical"], [-1, "critical"]] as const) {
+    const data = f.health.checks.chromiumPreload;
+    data.estimatedCutoff = ago(-days * 1440);
+    data.estimatedDaysRemaining = days;
+    const scanner = (await f.check()).checks.scanner;
+    assert.equal(scanner.preload.level, level);
+    assert.equal(scanner.status, level === "critical" ? "failed" : "ok");
   }
 });
 

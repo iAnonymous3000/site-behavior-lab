@@ -16,12 +16,12 @@ const form = '<form><fieldset><legend>Analytics</legend><input type=radio name=a
 
 const wrapped = form.replace('<input type=radio name=analytics id=no value=no><label for=no>Off',
   '<label for=no><input type=radio name=analytics id=no value=no>I do not agree');
-async function fixture(context: BrowserContext, body: string) {
+async function fixture(context: BrowserContext, body: string | (() => string)) {
   const page = await context.newPage();
   // Each request can be answered only by this local fixture.
   await page.route("**/*", route => route.fulfill({
     contentType: "text/html", body:
-      '<!doctype html><title>Cookie settings</title><body>' + body +
+      '<!doctype html><title>Cookie settings</title><body>' + (typeof body === 'string' ? body : body()) +
       '<script>window.activated=[];window.addEventListener("click",event=>window.activated.push(event.target.id),true)</script></body>'
   }));
   await page.goto(url);
@@ -36,6 +36,10 @@ test("online activation is limited to one clear negative control and cannot cred
   t.after(() => aliases.dispose());
   const signal = new AbortController().signal;
   const now = async () => Math.floor(performance.now());
+  // Each passive check gets a new local document. Reuse just the tab so
+  // starting 24 renderers cannot consume the action test's time budget.
+  let markup = "";
+  const passive = await fixture(context, () => markup);
   for (const [html, label] of [
     [banner.replace("Reject all", "Reject all optional cookies"), "reject-all"],
     [banner.replace("Reject all", "Use only strictly necessary cookies"), "reject-all"],
@@ -51,18 +55,21 @@ test("online activation is limited to one clear negative control and cannot cred
     [wrapped.replace("id=no", "id=no aria-label=Accept"), "none"],
     [wrapped.replace("I do not agree", '<a href="/checkout">I do not agree</a>'), "none"],
     [form, "radio"], [form.replace("<form>", "<form action=/purchase>"), "unsupported"],
+    [form.replace("Analytics", "Opt out of analytics?"), "unsupported"],
+    [form.replace("Analytics", "Do not allow analytics?"), "unsupported"],
     [form.replace("<form>", "<form><input type=email>"), "unsupported"],
     [form.replace("Save changes", "Continue"), "unsupported"],
     [form.replace(">Off<", ">On<"), "none"],
     ["<section><p>Disable first-party analytics</p><button type=button>Opt out</button></section>", "telemetry"]
   ]) {
-    const page = await fixture(context, html);
-    const read = await inspectControls(page, url);
+    markup = html;
+    await passive.goto(url);
+    const read = await inspectControls(passive, url);
     if (["none", "unsupported"].includes(label)) assert.ok(["none", "unsupported"].includes(read.kind), html);
     else assert.equal(read.kind, label, html);
-    assert.deepEqual(await page.evaluate("window.activated"), []);
-    await page.close();
+    assert.deepEqual(await passive.evaluate("window.activated"), []);
   }
+  await passive.close();
   const nested = await fixture(context, wrapped);
   const control = await inspectControls(nested, url);
   await inspectControls(nested, url, "analytics", control);

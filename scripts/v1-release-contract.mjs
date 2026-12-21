@@ -51,12 +51,45 @@ export const V1_REQUIRED_SUITES = Object.freeze([
   { id: "lib/finite-check.test.ts", minimumTests: 9, minimumVariants: 1 },
   { id: "lib/fv-coverage-loss.test.ts", minimumTests: 26, minimumVariants: 19 },
   { id: "lib/fv-ipv4-classifier.test.ts", minimumTests: 125, minimumVariants: 113 },
+  { id: "lib/fv-online.test.ts", minimumTests: 9, minimumVariants: 5 },
   { id: "lib/fv-producer-identity.test.ts", minimumTests: 38, minimumVariants: 29 },
   { id: "lib/fv-report-consistency.test.ts", minimumTests: 20, minimumVariants: 11 },
+  { id: "lib/fv-share-lifecycle.test.ts", minimumTests: 2, minimumVariants: 1 },
   { id: "lib/fv-v3-comparisons.test.ts", minimumTests: 17, minimumVariants: 10 },
   { id: "lib/fv-warning-fragments.test.ts", minimumTests: 22, minimumVariants: 15 },
+  { id: "lib/turnstile-probe-cache-walk.test.ts", minimumTests: 4, minimumVariants: 0 },
+  { id: "lib/turnstile-probe-cache.test.ts", minimumTests: 9, minimumVariants: 0 },
   { id: "scripts/tla-case-machine-conformance.test.mjs", minimumTests: 30, minimumVariants: 0 }
 ].map((entry) => Object.freeze(entry)));
+// A new file needs an explicit classification. Historical and workspace
+// checks still block a release, but cannot inflate the live scanner counts.
+export const V1_EXECUTION_SCOPES = Object.freeze({
+  production: Object.freeze([
+    "lib/address-kernel.test.ts",
+    "lib/fv-ipv4-classifier.test.ts",
+    "lib/fv-online.test.ts",
+    "lib/fv-share-lifecycle.test.ts",
+    "lib/fv-v3-comparisons.test.ts",
+    "lib/turnstile-probe-cache-walk.test.ts",
+    "lib/turnstile-probe-cache.test.ts"
+  ]),
+  workspace: Object.freeze([
+    "investigation/test/case-exploration.test.ts",
+    "investigation/test/evidence-model.test.ts",
+    "investigation/test/purge.test.ts",
+    "investigation/test/readings.test.ts",
+    "scripts/tla-case-machine-conformance.test.mjs"
+  ]),
+  legacy: Object.freeze([
+    "lib/fv-coverage-loss.test.ts",
+    "lib/fv-producer-identity.test.ts",
+    "lib/fv-report-consistency.test.ts",
+    "lib/fv-warning-fragments.test.ts"
+  ]),
+  harness: Object.freeze([
+    "lib/finite-check.test.ts"
+  ])
+});
 // Every gate this contract defers, with its kind: the two research
 // programmes, and nothing else. v1ProfileProblems holds each record by id and
 // refuses any other id in deferredGates.
@@ -151,6 +184,9 @@ export function v1ProfileProblems(manifest) {
   // gate read the list as written, so an entry with the same values in
   // another order would pass here and be refused there as a broken gate
   // configuration, which says nothing of what to fix.
+  if (!isDeepStrictEqual(manifest.gates?.["formal-verification"]?.executionScopes, V1_EXECUTION_SCOPES)) {
+    problems.push("formal-verification must retain the reviewed execution scopes");
+  }
   const suites = manifest.gates?.["formal-verification"]?.requiredSuites;
   const listed = new Map((Array.isArray(suites) ? suites : []).filter(record).map((entry) => [entry.id, entry]));
   let suiteProblems = 0;

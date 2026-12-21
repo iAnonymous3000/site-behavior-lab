@@ -276,7 +276,7 @@ test("watch read and delete by capability answer without the feature flag or wat
     return next < 0 ? text.slice(from) : text.slice(from, from + start.length + next);
   };
   const handler = body(worker, "async function handleEncryptedWatchItem(");
-  const routerStart = worker.indexOf("const encryptedWatchPath = parseEncryptedWatchPublicPath(url.pathname);");
+  const routerStart = worker.indexOf("const encryptedWatchPath = parseEncryptedWatchPublicPath(decodedPathname);");
   const routerEnd = worker.indexOf("return encryptedWatchNotFoundResponse(request, env);\n    }", routerStart);
   assert.ok(routerStart > 0 && routerEnd > routerStart, "the watch routing block moved; re-check this guard");
   const router = worker.slice(routerStart, routerEnd);

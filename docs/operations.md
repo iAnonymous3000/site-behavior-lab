@@ -89,12 +89,45 @@ Time spent awaiting promotion is excluded. A retry cannot extend the
 window, and the monitor separately limits how long each live revision
 can lag. Require a completed health run against both updated services.
 
+Read `scansAvailable` for whether the scanner can accept work and
+`checks.v3Readiness` for v3-specific warnings. Overall `status` can also
+reflect legacy storage maintenance. `GET` and `HEAD /api/health` share a
+burst limit of 30 per client per ten seconds in one Worker instance.
+This is local load shedding. It provides no cross-instance quota.
+The scanner reuses expensive index probes for up to 20 seconds on success
+or five seconds on failure. The SQLite read-only check waits at most
+100 ms for a lock. A successful `quick_check(1)` can be reused for up to
+ten minutes for the same database identity. See [retention and health](v3-share-retention.md)
+for listing and deletion signals.
+
+At the scanner origin, compare `deployment` and `workerDeployment` to the
+promoted commit. Match `workerBundleSha256` to the tested Worker artifact.
+Read `checks.addressKernel` before treating an address failure as a site
+decision. A missing module blocks scans and recovers through bounded
+retries. `checks.v3Maintenance` reports seed hydration, cleanup failures
+and the result of the last attempted deletion in this process. A pass
+with no deletion cannot demonstrate restored delete permission.
+
+`checks.chromiumPreload` estimates the preload window from the pinned
+browser build record. Production Health warns at 14 days remaining and
+fails at three. Run the real offline preload test and
+[browser qualification](toolchain-epoch.md#browser-qualification)
+before updating the browser and its base image. The timestamp is an
+estimate. The test checks Chromium's actual behavior.
+
+The low-cost investigation checks read the public key, MCP tool list,
+egress response and corpus manifest and try an invalid media type at
+the investigation route. They send no target and do not establish that
+an investigation of a website would finish. See
+[the probe](../scripts/monitor-investigation.mjs) for their exact inputs.
+
 Compare the [dated provider review](provider-review.md) with the
 [release checklist](v1-release-qualification.md#provider-settings-10-does-not-read-back)
 before relying on operational claims.
 
-- Check the provider rate rule for both `POST /api/v3/scan` and
-  `POST /api/v3/scan/`. Record host, path, method, action, threshold,
+- Check the provider rate rule for `POST /api/v3/scan` and
+  `POST /api/v3/investigate`, including trailing slashes and normalized
+  paths. Record host, path, method, action, threshold,
   time window and enabled status separately from application quotas.
 - Check R2 lifecycle rules against the actual expiring object prefixes.
   Application expiry does not prove physical deletion. The public scanner

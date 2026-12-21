@@ -244,7 +244,7 @@ try {
   browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(),
     args: ["--ignore-certificate-errors-spki-list=" + pin] });
   const driver = {
-    chromium: browser.version(), limits: () => null,
+    chromium: browser.version(), limits: () => () => null,
     fresh: mode => browser.newContext({
       ...buildArmContextOptionsV3({ device: "desktop", gpcEnabled: sendsGpc(mode), proxyServer: proxy.server }),
       ...(sendsDnt(mode) ? { extraHTTPHeaders: { DNT: "1" } } : {}), acceptDownloads: false

@@ -64,6 +64,25 @@ Verify both the ordering of queued emissions and the readout of a blocked
 worker, plus the debugger bounds for ordinary and self-named shared
 workers. Keep the drift check reporting newer Playwright releases.
 
+The December 21 macOS check used the same 87 cases from
+`scan-browser-hsts-preload`, `scanner-worker-fingerprint` and
+`worker-fingerprint-realm`. Keep these checks in place for the next candidate.
+
+| Playwright | Chromium | Cases passed | Result |
+| --- | --- | --- | --- |
+| 1.65.1 | 159.0.8154.6 | 87 of 87 | Pinned |
+| 1.66.0 | 160.0.8195.19 | 84 of 87 | All three worker failures reproduced |
+| 1.66.1 | 161.0.8219.4 | 84 of 87 | The same three failures reproduced |
+
+All three builds applied the preload list in the real navigation test.
+An additional shared-worker concurrency failure in an initial run on 161
+did not recur when running the full panel sequentially. Recheck it during
+qualification. The [build record](../scripts/chromium-build-times.json)
+for 159 gives an estimated cutoff of January 20, 2027 at 21:11:54 UTC.
+The tag time is a proxy for the actual build time. Qualify a replacement
+before the monitor starts warning at 14 days remaining. It reports a
+failure at three days remaining.
+
 ### Rebuild the ad-block engine
 
 Use the [pinned rebuild](./supply-chain-assurance.md#the-pinned-rebuild)

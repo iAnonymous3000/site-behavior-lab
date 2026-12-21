@@ -458,7 +458,7 @@ test("the runner-base package step stays isolated from commit inputs and uses it
   assert.ok(refreshStart > 0 && buildStart > refreshStart && recordStart > buildStart, "docker must refresh runner-base before building the deployable image");
   const refreshStep = dockerJob.slice(refreshStart, buildStart);
   assert.match(refreshStep, /target: runner-base\n/);
-  assert.match(refreshStep, /cache-to: type=gha,scope=scanner-runner-base-amd64-v2,version=2,mode=max\n/);
+  assert.match(refreshStep, /cache-to: \$\{\{ github\.event_name != 'pull_request' && 'type=gha,scope=scanner-runner-base-amd64-v2,version=2,mode=max' \|\| '' \}\}\n/);
   assert.doesNotMatch(refreshStep, /scope=scanner-amd64-v2,version=2,mode=max/, "runner-base must use its own cache scope separate from deps");
   const buildStep = dockerJob.slice(buildStart, recordStart);
   assert.match(buildStep, /type=gha,scope=scanner-amd64-v2,version=2\n/);

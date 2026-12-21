@@ -166,13 +166,14 @@ export async function runnerHandler(request: Request, env: Readonly<{ INVESTIGAT
     }
     const token = request.headers.get(RUNNER_TOKEN_HEADER);
     const digest = request.headers.get(RUNNER_DIGEST_HEADER);
-    if (request.headers.get(RUNNER_CASE_HEADER) !== props.caseId || token === null || (digest !== null && !DIGEST.test(digest)) || request.body === null) {
+    if (request.headers.get(RUNNER_CASE_HEADER) !== props.caseId || token === null || (digest !== null && !DIGEST.test(digest)) || (request.body === null && declared !== 0)) {
       await cancel(request);
       return refused(400, request.headers.get(RUNNER_CASE_HEADER) !== props.caseId ? "not-this-attempt" : "malformed-call");
     }
     // Passed on as it arrives, never held whole here, and cut where it runs past what it declared.
     let seen = 0;
-    const counted = request.body.pipeThrough(
+    const stream = request.body ?? new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } });
+    const counted = stream.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           seen += chunk.byteLength;

@@ -7,9 +7,10 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import * as adblock from "./adblock-engine";
+import { addressComparison } from "./address-kernel-comparison";
 import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 import { R2_LIST_MAX_HEAD_CANDIDATES } from "./report-store-r2";
-import { runtimeStatus } from "./runtime-status";
+import { chromiumPreloadEstimate, runtimeStatus } from "./runtime-status";
 import { isScanRuntimeHealth, shareReportMaxAgeDays, type ScanRuntimeHealth } from "./scan-runtime-health";
 import {
   openCloudflareD1HttpReportIndex,
@@ -94,6 +95,30 @@ afterEach(async () => {
   for (const name of R2_ENVS) delete process.env[name];
   globalThis.fetch = originalFetch;
   await rm(hermeticStoreDir, { recursive: true, force: true });
+});
+
+test("health dates the installed Chromium shell without treating a tag as a behavioral test", () => {
+  const { browsers } = JSON.parse(readFileSync("node_modules/playwright-core/browsers.json", "utf8"));
+  const shell = browsers.find((row: { name: string }) => row.name === "chromium-headless-shell");
+  const estimate = chromiumPreloadEstimate();
+  assert.ok(estimate);
+  assert.equal(estimate.version, shell.browserVersion);
+  const cutoff = Date.parse(estimate.estimatedCutoff);
+  for (const days of [21, 14, 3, 0, -1]) {
+    assert.equal(chromiumPreloadEstimate(cutoff - days * 86_400_000)?.estimatedDaysRemaining, days);
+  }
+});
+
+test("an address verifier outage independently pauses scans and clears on recovery", async (t) => {
+  const available = t.mock.method(addressComparison, "available", () => false);
+  const degraded = await runtimeStatus(loadedAdblock);
+  assert.equal(degraded.scansAvailable, false);
+  assert.equal(degraded.checks.addressKernel, "unavailable");
+  assert.equal(degraded.status, "degraded");
+  available.mock.restore();
+  const recovered = await runtimeStatus(loadedAdblock);
+  assert.equal(recovered.checks.addressKernel, "ready");
+  assert.equal(recovered.scansAvailable, true);
 });
 
 test("runtimeStatus degrades instead of throwing when the store backend is misconfigured", async () => {
@@ -313,6 +338,7 @@ test("runtimeStatus exposes historical retention debt separately while keeping l
     assert.equal(status.status, "degraded");
     assert.equal(status.scansAvailable, true);
     assert.equal(status.capabilities.savedReports, true);
+    assert.equal(status.checks.v3Readiness, "ready");
     assert.equal(status.checks.v3ReportStore.healthy, true);
     assert.deepEqual(status.checks.reportStore, {
       kind: "filesystem",
@@ -330,7 +356,7 @@ test("runtimeStatus exposes historical retention debt separately while keeping l
     });
     assert.match(status.checks.reportStore.retentionCheckedAt ?? "", /^\d{4}-\d{2}-\d{2}T/);
     assert.equal(
-      status.warnings.some((warning) => warning.includes("Physical report retention")),
+      status.warnings.some((warning) => warning.includes("Legacy report retention")),
       true
     );
   } finally {
@@ -390,13 +416,13 @@ test("runtimeStatus keeps scans available while a routine expiry backlog drains"
   }
 });
 
-test("runtimeStatus says scans are unavailable exactly while the report store is full", async () => {
+test("runtimeStatus reports a full legacy store without disabling v3 scans", async () => {
   // At its object ceiling the store refuses a finished scan's publication
   // before the first write. Nothing about retention has failed there, so the
   // retention verdict stays healthy and capacity is reported on its own; the
-  // scan page must still not be told that scans are available.
+  // scan page still offers v3 when its own store is healthy.
   const FULL_WARNING =
-    "The report store is full, so a finished scan would not be published; space frees as stored reports pass their minimum keep time or expire.";
+    "The legacy report store is full. Check v3 storage separately.";
   const statusFor = async (standing: number, expired = 0) => {
     const dir = await mkdtemp(path.join(tmpdir(), "sbl-runtime-store-capacity-"));
     try {
@@ -804,7 +830,9 @@ test("runtimeStatus degrades when Brave adblock cannot load", async () => {
   assert.deepEqual(status.warnings, ["Brave Shields classification is unavailable; tracker labels use the curated catalog only."]);
 });
 
-test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades scansAvailable/savedReports; 200 stays ok)", async () => {
+test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades scansAvailable/savedReports; 200 stays ok)", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
   process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
   process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
   process.env.CLOUDFLARE_ACCOUNT_ID = "acct-123";
@@ -832,6 +860,7 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
       headers: { "content-type": "application/json" }
     })) as typeof fetch;
 
+  now += 20_001;
   const d1MissingSchema = await runtimeStatus(loadedAdblock);
   assert.equal(d1MissingSchema.status, "degraded");
   assert.equal(d1MissingSchema.scansAvailable, false);
@@ -858,6 +887,10 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
             headers: { "content-type": "application/json" }
           });
         }
+        if (sql.startsWith("CREATE TABLE IF NOT EXISTS") && sql.includes(";")) {
+          db.exec(sql);
+          return Response.json({ success: true, result: sql.split(";").map(() => ({ success: true, results: [] })) });
+        }
         const res = db.prepare(sql).run(...params);
         return new Response(
           JSON.stringify({
@@ -870,6 +903,7 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
     };
 
     wireD1Sqlite(brokenD1Db);
+    now += 20_001;
     const d1BrokenHealth = await runtimeStatus(loadedAdblock);
     assert.equal(d1BrokenHealth.scansAvailable, false);
     assert.equal(d1BrokenHealth.capabilities.savedReports, false);
@@ -902,6 +936,7 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
     const freshD1Db = new DatabaseSync(freshD1Path);
     try {
       wireD1Sqlite(freshD1Db);
+      now += 20_001;
       const freshD1Health = await runtimeStatus(loadedAdblock);
       assert.equal(freshD1Health.status, "ok");
       assert.equal(freshD1Health.scansAvailable, true);
@@ -949,6 +984,7 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
       });
     }) as typeof fetch;
 
+    now += 20_001;
     const d1Healthy = await runtimeStatus(loadedAdblock);
     assert.equal(d1Healthy.status, "ok");
     assert.equal(d1Healthy.scansAvailable, true);
@@ -995,7 +1031,12 @@ test("D1 health overlaps only bounded column probes and preserves failure order"
     }
   };
 
-  const ready = await runtimeStatus(loadedAdblock);
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const [ready, ...alsoReady] = await Promise.all(Array.from({ length: 30 }, () => runtimeStatus(loadedAdblock)));
+  now = 19_999;
+  alsoReady.push(await runtimeStatus(loadedAdblock));
+  assert.ok(alsoReady.every(status => status.scansAvailable));
   assert.equal(ready.status, "ok");
   assert.deepEqual(groups, [
     ["SELECT name FROM sqlite_master WHERE type = 'table'"],
@@ -1009,22 +1050,26 @@ test("D1 health overlaps only bounded column probes and preserves failure order"
   for (const scenario of [
     {
       fault: "mixed",
-      groups: 3,
+      groups: 4,
+      replay: "PRAGMA table_info(report_entities)",
       reason: "schema-incomplete",
       warning: "The v3 report index (Cloudflare D1) returned an invalid schema definition for reports; new v3 scans cannot be persisted."
     },
     {
       fault: "unavailable",
-      groups: 4,
+      groups: 5,
+      replay: "PRAGMA table_info(index_meta)",
       reason: "d1-unavailable",
       warning: "The v3 report index (Cloudflare D1) is unavailable; new v3 scans cannot be persisted."
     }
   ] as const) {
+    now += 20_001;
     fault = scenario.fault;
     groups.length = 0;
     const failed = await runtimeStatus(loadedAdblock);
     assert.equal(active, 0);
     assert.equal(groups.length, scenario.groups);
+    assert.deepEqual(groups.at(-1), [scenario.replay]);
     assert.equal(failed.status, "degraded");
     assert.equal(failed.scansAvailable, false);
     assert.equal(failed.capabilities.savedReports, false);

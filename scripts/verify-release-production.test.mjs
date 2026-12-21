@@ -12,6 +12,8 @@ import { verifyReleaseProduction } from "./verify-release-production.mjs";
 const commit = "a".repeat(40);
 const tree = "b".repeat(40);
 const image = `${IMAGE_REPOSITORY}@sha256:${"ab".repeat(32)}`;
+const worker = Buffer.from("export default { fetch() {} }");
+const workerBundleSha256 = sha256(worker);
 const bytes = (value) => Buffer.from(JSON.stringify(value));
 const ok = { status: "completed", conclusion: "success" };
 const repository = { full_name: REPOSITORY };
@@ -88,22 +90,24 @@ function fixture() {
   const ci = run(10, "ci");
   ci.upload(`exact-sha-static-evidence-${commit}`, { [STATIC_EVIDENCE]: staticManifest });
   ci.upload(`exact-sha-published-container-evidence-${commit}`, { [PUBLISHED_EVIDENCE]: containerManifest });
+  ci.upload(`tested-worker-${commit}`, { "container-worker.js": worker });
   const pages = run(20, "deploy-pages");
   const container = run(30, "deploy-container");
   const health = run(50, "production-health", "workflow_dispatch", 2);
   const pagesRecord = {
+    schemaVersion: 1, kind: "site-behavior-lab-pages-deployment-record", deployRun: { id: 20, attempt: 1 },
     observedAt, sourceCommit: commit, ciRunId: 10, deploymentId: "01234567-89ab-cdef-0123-456789abcdef",
     verifiedLivePaths: ["deployment.json", "reports/index.json", "scan-report.schema.json", script], manifestSha256
   };
-  const record = deploymentRecord({ observedAt, sourceCommit: commit, image, applicationId: "app" },
+  const record = deploymentRecord({ observedAt, sourceCommit: commit, image, workerBundleSha256, applicationId: "app" },
     { ciRunId: 10, deployRunId: 30, deployRunAttempt: 1 });
-  const scanner = { ok: true, deployment: commit, status: "ok", scansAvailable: true, storage: "r2",
+  const scanner = { ok: true, deployment: commit, workerDeployment: commit, workerBundleSha256, status: "ok", scansAvailable: true, storage: "r2",
     turnstile: true, openAccess: true, timestamp: "2026-12-11T16:30:03.250Z" };
   const ingress = { ok: true, status: "ready", scope: "public-ingress-preflight", checks: {
     openAccess: true, turnstile: { configuration: "verified", challengeSolved: false },
     quota: { readiness: "ready", consumed: false }, monitorBypassUsed: false, scanSubmitted: false
   } };
-  const proof = { invocation, step: health.jobs[0].steps.find((item) => item.name.startsWith("Confirm production")) };
+  const proof = { invocation, pagesInvocation: invocation.replace("/30/", "/20/"), workerInvocation: invocation.replace("/30/", "/10/"), step: health.jobs[0].steps.find((item) => item.name.startsWith("Confirm production")) };
   function verify() {
     pages.upload(`production-pages-readback-${commit}-1`, { "production-pages-readback.json": bytes(pagesRecord) });
     container.upload(`production-container-readback-${commit}-1`, { [DEPLOYMENT_RECORD_FILE]: bytes(record) });
@@ -125,12 +129,19 @@ function fixture() {
         assert.equal(args[1], `${commit}:.github/workflows/production-health.yml`);
         return Buffer.from(workflow("production-health"));
       },
-      attest(body, sha) {
+      attest(body, sha, name) {
         assert.equal(sha, commit);
-        assert.deepEqual(body, bytes(record));
+        const [payload, invocationId] = new Map([
+          [DEPLOYMENT_RECORD_FILE, [bytes(record), proof.invocation]],
+          ["production-pages-readback.json", [bytes(pagesRecord), proof.pagesInvocation]],
+          ["container-worker.js", [worker, proof.workerInvocation]],
+          [PUBLISHED_EVIDENCE, [containerManifest, invocation.replace("/30/", "/10/")]],
+          [STATIC_EVIDENCE, [staticManifest, invocation.replace("/30/", "/10/")]]
+        ]).get(name);
+        assert.deepEqual(body, payload);
         return [{ verificationResult: { statement: {
           subject: [{ digest: { sha256: sha256(body) } }],
-          predicate: { runDetails: { metadata: { invocationId: proof.invocation } } }
+          predicate: { runDetails: { metadata: { invocationId } } }
         } } }];
       }
     });
@@ -139,7 +150,7 @@ function fixture() {
 }
 
 test("the last automated deployment dispatch and its successful retry qualify the exact revision", () => {
-  assert.deepEqual(fixture().verify(), { commit, ciRun: 10, pages: 20, container: 30, health: 50, attempt: 2 });
+  assert.deepEqual(fixture().verify(), { commit, ciRun: 10, image, workerBundleSha256, pages: 20, container: 30, health: 50, attempt: 2 });
 });
 
 for (const [scenario, mutate, reason] of [
@@ -168,6 +179,14 @@ for (const [scenario, mutate, reason] of [
   ["partial list", ({ pages }) => { pages.listing.total_count++; }, /Incomplete artifacts/],
   ["wrong ZIP digest", ({ ci }) => { ci.listing.artifacts[0].digest = ""; }, /digest mismatch/],
   ["expired ZIP", ({ ci }) => { ci.listing.artifacts[1].expired = true; }, /expired artifact/],
+  ["wrong Pages signer", ({ proof }) => { proof.pagesInvocation = proof.invocation; }, /attestation/],
+  ["wrong Worker signing attempt", ({ proof }) => { proof.workerInvocation += "2"; }, /attestation/],
+  ["missing Worker artifact", ({ ci }) => { ci.listing.artifacts[2].expired = true; }, /expired artifact/],
+  ["old container receipt", ({ record }) => { record.schemaVersion = 1; delete record.workerBundleSha256; }, /Container readback/],
+  ["wrong Pages run", ({ pagesRecord }) => { pagesRecord.deployRun.id++; }, /Pages readback/],
+  ["different Worker", ({ record }) => { record.workerBundleSha256 = sha256("other"); }, /Container readback/],
+  ["old Worker", ({ scanner }) => { scanner.workerDeployment = tree; }, /Health does not/],
+  ["stale Worker digest", ({ scanner }) => { scanner.workerBundleSha256 = sha256("other"); }, /Health does not/],
   ["wrong Pages manifest", ({ pagesRecord }) => { pagesRecord.manifestSha256 = sha256("other"); }, /Pages readback/],
   ["wrong CI run", ({ record }) => { record.ciRun.id++; }, /Container readback/],
   ["wrong registry image", ({ record }) => { record.image = image.replaceAll("ab".repeat(32), "bc".repeat(32)); },

@@ -11,10 +11,10 @@ import { readUpstreamV3 } from "../runtime/upstream-response";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingSummaryV3 } from "../typing-evidence";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
-import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence } from "../findings";
+import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence, printedFindings } from "../findings";
 import { readerNoticesV3 } from "../reader-notices";
 import { toPublicScanReportV3 } from "../public-report";
-import { snapshotRedactedReportV3, storedReportV3Digest } from "../redaction";
+import { redactScanReportV3, snapshotStoredReportV3, storedReportV3Digest } from "../redaction";
 import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
 import { armCountDisplayV3, countProbeStatusV3, formatEntityCountsV3 } from "../count-format";
 import { UNCONFIRMED_DELIVERY_NOTE_V3 } from "../summary-evidence";
@@ -55,7 +55,7 @@ export type RenderPdfOptionsV3 = {
 
 export type RenderPdfResultV3 = {
   pdf: Uint8Array;
-  source: "r2-cache" | "cloudflare-browser-rendering" | "local-fallback";
+  source: "r2-cache" | "filesystem-cache" | "cache" | "cloudflare-browser-rendering" | "local-fallback";
 };
 
 /**
@@ -63,18 +63,20 @@ export type RenderPdfResultV3 = {
  * `ScanReportV3` suitable for Cloudflare Browser Rendering or browser print.
  */
 export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
-  return printHtml(snapshotRedactedReportV3(rawReport));
+  return printHtml(snapshotStoredReportV3(rawReport));
 }
 
-function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedReportV3>): string {
+function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReportV3>): string {
   const source = JSON.parse(canonical) as ScanReportV3;
   // Bind the exact JSON API representation separately from the redacted
   // evidence behind the cache key. Display-only qualifications are neither.
   const publicDigest = storedReportV3Digest(toPublicScanReportV3(source));
-  const report = toPublicScanReportV3(source, "display");
+  // The text still passes through the current writer before presentation.
+  // Neither the API digest nor the immutable cache key may depend on it.
+  const report = toPublicScanReportV3(redactScanReportV3(source), "display");
   const arm = report.leadArm;
   const s = arm.summary;
-  const computedHighlights = report.highlights;
+  const computedHighlights = printedFindings(arm, report.highlights);
   const comparison = describeVisitComparisonsV3(report);
   const storageNote = describeUnknownStorageSizesV3(arm, report.provenance.scannerVersion);
   const excerpts = policyExcerptsV3(arm);
@@ -217,7 +219,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
   ${findingsV3(report).visits.map(v => `<p>Visit ${v.visit} · ${esc(visitSentence(v))}</p>`).join("")}
   <p>${esc(BEACON_LIMIT)}</p>
   <h2>Key Observed Behaviors</h2>
-  <ul class="hl-list">${highlightRows || "<li>No elevated behavioral signals observed.</li>"}</ul>
+  <ul class="hl-list">${highlightRows}</ul>
 
   ${
     entityRows
@@ -271,8 +273,15 @@ type PdfFlight = {
 
 // A permanent cache fill must never use another store's lookup or join a
 // transient render. Entries live only for the duration of the shared work.
-const cachedFlights = new WeakMap<BlobStoreV3, Map<string, PdfFlight>>();
-const transientFlights = new Map<string, PdfFlight>();
+const flightKey = Symbol.for("site-behavior-lab.pdf-flights");
+type Flights = {
+  cachedFlights: WeakMap<BlobStoreV3, Map<string, PdfFlight>>;
+  transientFlights: Map<string, PdfFlight>;
+};
+const host = globalThis as typeof globalThis & { [flightKey]?: Flights };
+const { cachedFlights, transientFlights }: Flights = host[flightKey] ??= {
+  cachedFlights: new WeakMap(), transientFlights: new Map()
+};
 
 function pdfFlights(store?: BlobStoreV3): Map<string, PdfFlight> {
   if (!store) return transientFlights;
@@ -308,7 +317,7 @@ export async function renderReportV3Pdf(
 
   // Keep the immutable JSON already produced by hashing. Only a caller that
   // starts a render needs to parse it, even if the input changes during I/O.
-  const snapshot = snapshotRedactedReportV3(input);
+  const snapshot = snapshotStoredReportV3(input);
   const cacheKey = pdfBlobKeyV3(input.reportId, undefined, undefined, snapshot.digest);
   const flights = pdfFlights(cacheStore);
   const flight: PdfFlight = flights.get(cacheKey) ?? { users: 0 };
@@ -319,6 +328,8 @@ export async function renderReportV3Pdf(
   };
   try {
     if (cacheStore) {
+      const source = cacheStore.binaryBackend === "r2" ? "r2-cache" :
+        cacheStore.binaryBackend === "filesystem" ? "filesystem-cache" : "cache";
       // Every reader observes the same result, including a delayed miss.
       // An independent recheck could outlive the render and start it again.
       const read = () => {
@@ -339,7 +350,7 @@ export async function renderReportV3Pdf(
       } catch (error) {
         if (!onCacheMiss || signal?.aborted) throw error;
       }
-      if (cached && isValidPdfBytes(cached)) return { pdf: cached, source: "r2-cache" };
+      if (cached && isValidPdfBytes(cached)) return { pdf: cached, source };
       onCacheMiss?.();
       if (signal?.aborted) throw new Error("PDF render aborted by caller.");
       // The route retries a failed read or invalid bytes once after charging
@@ -347,7 +358,7 @@ export async function renderReportV3Pdf(
       if (cached !== null) {
         flight.retry ??= read();
         const retry = await waitForPdfTask(flight.retry, signal);
-        if (retry && isValidPdfBytes(retry)) return { pdf: retry, source: "r2-cache" };
+        if (retry && isValidPdfBytes(retry)) return { pdf: retry, source };
       }
     }
     if (signal?.aborted) throw new Error("PDF render aborted by caller.");
@@ -455,23 +466,6 @@ function esc(value: string): string {
 // 60s idle shutdown, cached in R2 by `renderReportV3Pdf` on completion).
 // ---------------------------------------------------------------------------
 
-const LOCAL_PDF_IDLE_SHUTDOWN_MS = 60_000;
-let localPdfActive = 0;
-let localPdfBrowserPromise: Promise<import("playwright").Browser> | null = null;
-let localPdfIdleTimer: ReturnType<typeof setTimeout> | null = null;
-
-function scheduleLocalPdfBrowserShutdown(): void {
-  if (localPdfIdleTimer) clearTimeout(localPdfIdleTimer);
-  localPdfIdleTimer = setTimeout(() => {
-    localPdfIdleTimer = null;
-    if (localPdfActive > 0) return;
-    const p = localPdfBrowserPromise;
-    localPdfBrowserPromise = null;
-    void p?.then((b) => b.close()).catch(() => {});
-  }, LOCAL_PDF_IDLE_SHUTDOWN_MS);
-  localPdfIdleTimer.unref?.();
-}
-
 /** A deadline (AbortSignal.timeout) aborts with a TimeoutError; say so rather than blame a caller. */
 function localPdfRenderAbortError(signal: AbortSignal): Error {
   const reason: unknown = signal.reason;
@@ -487,37 +481,16 @@ export async function renderHtmlToPdfLocallyV3(
   options: { signal?: AbortSignal } = {}
 ): Promise<Uint8Array> {
   if (options.signal?.aborted) throw localPdfRenderAbortError(options.signal);
-  if (localPdfActive >= 1) {
-    throw new Error("Local PDF renderer busy; retry shortly or append ?format=html.");
-  }
+  const { reservePdfRender, browserForRendering, discardPdfBrowser } = await import("../../local-pdf-browser");
   const deadline = AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
-  localPdfActive += 1;
-  if (localPdfIdleTimer) {
-    clearTimeout(localPdfIdleTimer);
-    localPdfIdleTimer = null;
-  }
-
-  let launch: Promise<import("playwright").Browser> | null = null;
+  if (signal.aborted) throw localPdfRenderAbortError(signal);
+  const release = reservePdfRender();
   let context: import("playwright").BrowserContext | null = null;
   try {
-    const [{ chromium }, { chromiumSandboxEnabled }, { browserProcessEnvironment }] = await waitForScanOperationV3(Promise.all([
-      import("playwright"),
-      import("../../chromium-sandbox"),
-      import("../../browser-process-env")
-    ]), signal);
+    const browser = await browserForRendering(signal);
     signal.throwIfAborted();
-    launch = localPdfBrowserPromise ??= chromium.launch({
-      headless: true,
-      timeout: PDF_RENDER_TIMEOUT_MS,
-      chromiumSandbox: chromiumSandboxEnabled(),
-      env: browserProcessEnvironment(),
-      args: ["--disable-background-networking", "--disable-sync", "--metrics-recording-only"]
-    });
-    const browser = await waitForScanOperationV3(launch, signal);
-    signal.throwIfAborted();
-    if (!browser.isConnected()) throw new Error("Local PDF browser disconnected.");
-
+    if (!browser.isConnected?.() || !browser.newContext) throw new Error("Local PDF browser disconnected.");
     context = await waitForScanOperationV3(
       browser.newContext({ javaScriptEnabled: false, offline: true }), signal, late => late.close()
     );
@@ -540,15 +513,11 @@ export async function renderHtmlToPdfLocallyV3(
     }
     return new Uint8Array(pdf);
   } catch (error) {
-    if (launch && localPdfBrowserPromise === launch) {
-      localPdfBrowserPromise = null;
-      void launch.then(browser => browser.close()).catch(() => {});
-    }
+    discardPdfBrowser();
     if (signal.aborted) throw localPdfRenderAbortError(signal);
     throw error;
   } finally {
-    localPdfActive -= 1;
-    if (localPdfBrowserPromise) scheduleLocalPdfBrowserShutdown();
+    release();
     void context?.close().catch(() => {});
   }
 }

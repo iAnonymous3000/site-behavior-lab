@@ -19,6 +19,8 @@
  */
 
 import { parseStrictJson } from "../../strict-json";
+import { createHash } from "node:crypto";
+import { RetentionPassV3 } from "../storage/report-index-retention";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
@@ -36,6 +38,7 @@ import {
 } from "../storage/blob-store";
 import { canonicalReportExpiryV3 } from "../report-expiry";
 import {
+  isPendingReportDigestV3,
   openCloudflareD1HttpReportIndex,
   openNodeSqliteReportIndex,
   type CloudflareD1HttpConfigV3,
@@ -74,14 +77,42 @@ type RuntimeMaintenance = {
   prunes: Set<Promise<number>>;
   closing?: Promise<void>;
 };
-const maintenance = new WeakMap<D1ReportIndexStoreV3, RuntimeMaintenance>();
+type SharedRuntime = {
+  maintenance: WeakMap<D1ReportIndexStoreV3, RuntimeMaintenance>;
+  opening: Promise<V3RuntimeContext> | null;
+  key: string | null;
+  nextPrune: number;
+  running: RetentionPassV3 | null;
+  consecutiveFailures: number;
+  lastOperations: number;
+  lastDelete: RetentionPassV3["deletion"];
+  lastResult: "idle" | "ok" | "limited" | "failed";
+  seed: "idle" | "loading" | "complete" | "incomplete" | "disabled";
+};
 
-let cachedContextPromise: Promise<V3RuntimeContext> | null = null;
-let cachedDataDirKey: string | null = null;
-let nextExpiredPruneAtMs = 0;
-// The pass now running, if any. A newer pass or a test reset replaces it, and
-// a replaced pass writes nothing when it ends.
-let expiredPruneInFlight: { startedAtMs: number } | null = null;
+// App Router can evaluate this module in multiple server chunks. One
+// process owns one index, hydration job, checkpoint and sweep timer.
+const runtimeKey = Symbol.for("site-behavior-lab.v3-runtime");
+const host = globalThis as typeof globalThis & { [runtimeKey]?: SharedRuntime };
+const runtime: SharedRuntime = host[runtimeKey] ??= {
+  maintenance: new WeakMap(), opening: null, key: null, nextPrune: 0, running: null,
+  consecutiveFailures: 0, lastOperations: 0, lastDelete: "unobserved", lastResult: "idle", seed: "idle"
+};
+const maintenance = runtime.maintenance;
+
+export function v3MaintenanceStatus() {
+  return {
+    seedHydration: runtime.seed,
+    cleanup: {
+      running: runtime.running !== null,
+      lastResult: runtime.lastResult,
+      lastOperations: runtime.lastOperations,
+      lastDelete: runtime.lastDelete,
+      consecutiveFailures: runtime.consecutiveFailures
+    }
+  };
+}
+
 const EXPIRED_PRUNE_INTERVAL_MS = 10 * 60_000;
 const EXPIRED_PRUNE_RETRY_AFTER_FAILURE_MS = 60_000;
 
@@ -94,26 +125,28 @@ export async function maybePruneExpiredV3Reports(ctx: V3RuntimeContext, nowMs = 
   // Startup schedules a pass after hydration. An early save must not start
   // cleanup while the seed pass is still reading or updating the same rows.
   if (state?.seedPass || state?.closing) return 0;
-  // One pass at a time; a call while a pass runs starts nothing, unless that
-  // pass started a whole interval ago, when it is treated as abandoned.
-  if (expiredPruneInFlight && nowMs - expiredPruneInFlight.startedAtMs < EXPIRED_PRUNE_INTERVAL_MS) return 0;
-  if (nowMs < nextExpiredPruneAtMs) return 0;
-  const pass = { startedAtMs: nowMs };
-  expiredPruneInFlight = pass;
+  if (runtime.running || nowMs < runtime.nextPrune) return 0;
+  const pass = new RetentionPassV3();
+  runtime.running = pass;
   let task: Promise<number> | undefined;
   try {
-    task = ctx.reportIndex.pruneExpiredReports(ctx.blobStore, new Date(nowMs).toISOString(), 100);
+    task = ctx.reportIndex.pruneExpiredReports(ctx.blobStore, new Date(nowMs).toISOString(), 100, pass);
     state?.prunes.add(task);
-    const removed = await task;
-    if (expiredPruneInFlight === pass) nextExpiredPruneAtMs = nowMs + EXPIRED_PRUNE_INTERVAL_MS;
-    return removed;
+    return await task;
   } catch {
-    // A pass that threw is tried again after a short backoff.
-    if (expiredPruneInFlight === pass) nextExpiredPruneAtMs = nowMs + EXPIRED_PRUNE_RETRY_AFTER_FAILURE_MS;
+    pass.failed = true;
     return 0;
   } finally {
     if (task) state?.prunes.delete(task);
-    if (expiredPruneInFlight === pass) expiredPruneInFlight = null;
+    if (runtime.running === pass) {
+      const failed = pass.failed || pass.signal.aborted;
+      runtime.lastOperations = pass.operations;
+      if (pass.deletion !== "unobserved") runtime.lastDelete = pass.deletion;
+      runtime.consecutiveFailures = failed ? runtime.consecutiveFailures + 1 : 0;
+      runtime.lastResult = failed ? "failed" : pass.limited ? "limited" : "ok";
+      runtime.nextPrune = nowMs + (failed || pass.limited ? EXPIRED_PRUNE_RETRY_AFTER_FAILURE_MS : EXPIRED_PRUNE_INTERVAL_MS);
+      runtime.running = null;
+    }
   }
 }
 
@@ -139,24 +172,17 @@ export async function persistFreshReportV3(
   const targetKey = expiresAt === null && meta.visibility === "corpus"
     ? reportDigestBlobKeyV3(cleanReport.reportId, storedReportV3Digest(cleanReport))
     : reportBlobKeyV3(cleanReport.reportId);
+  const needsReceipt = expiresAt !== null && meta.maxCount == null;
+  const pending = JSON.stringify({
+    reportId: report.reportId, expiresAt, version: 2, requiresIndex: true,
+    ...(needsReceipt ? { pending: true } : {})
+  });
+  let mayHaveCommitted = false;
   try {
-    // Write the durable expiry lease BEFORE writing report JSON so a crash or
-    // failed rollback can never strand an expiring blob outside cleanup.
+    // Write a durable expiry lease before report bytes. A capped share
+    // commits at the index. An uncapped share also requires a receipt.
     if (expiresAt !== null) {
-      await stores.blobStore.putJson(
-        leaseKey,
-        JSON.stringify({
-          reportId: report.reportId,
-          expiresAt,
-          // Older readers also recognize requiresIndex and won't recover
-          // these bytes if indexing and rollback both fail.
-          version: 2,
-          requiresIndex: true,
-          // A capped save commits at the index. An uncapped save also
-          // needs the recovery record, even on the writing container.
-          ...(meta.maxCount == null ? { pending: true } : {})
-        })
-      );
+      await stores.blobStore.putJson(leaseKey, pending);
       wroteLease = true;
     }
     saveAttempted = true;
@@ -164,9 +190,50 @@ export async function persistFreshReportV3(
     if (expiresAt === null) {
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
-    await stores.reportIndex.indexReport(cleanReport, { r2Key, ...meta, expiresAt });
+    // Also stage capped shares. A lost index acknowledgement followed by
+    // a failed rollback must never leave a public row without its bytes.
+    const publish = expiresAt !== null && meta.visibility === "public";
+    await stores.reportIndex.indexReport(cleanReport, {
+      ...meta, r2Key, expiresAt, visibility: publish ? "unlisted" : meta.visibility
+    });
+    if (needsReceipt) {
+      const completion = JSON.stringify({
+        reportId: report.reportId, expiresAt, version: 2, commit: shareCommitV3(cleanReport, expiresAt)
+      });
+      try {
+        await stores.blobStore.putJson(leaseKey, completion);
+      } catch (error) {
+        // A failed response is ambiguous. Only the original pending record
+        // permits rollback. A negative read cannot exclude a late PUT. Keep a
+        // possible commit and its cleanup state on an absent or changed record.
+        const observed = await stores.blobStore.getJson(leaseKey).catch(() => undefined);
+        mayHaveCommitted = observed !== pending;
+        if (observed !== completion) throw error;
+      }
+      mayHaveCommitted = true;
+    }
+    if (publish) {
+      // The promotion may have succeeded even if its acknowledgement
+      // never returns. Preserve the completed share through its deadline.
+      mayHaveCommitted = true;
+      await stores.reportIndex.publishCompletedShare(report.reportId, r2Key, storedReportV3Digest(cleanReport), expiresAt);
+    }
   } catch (error) {
-    await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
+    if (mayHaveCommitted) throw error;
+    if (r2Key !== null && expiresAt === null) {
+      // A permanent publication has no completion lease. A lost D1 reply
+      // may be the only failure. Never tear down a committed report or a
+      // different publication while compensating for an ambiguous write.
+      const row = await stores.reportIndex.getReportMeta(report.reportId).catch(() => undefined);
+      if (row !== null) {
+        if (!row || row.r2Key !== r2Key || row.expiresAt !== null || row.visibility !== meta.visibility) throw error;
+        if (row.reportDigest === storedReportV3Digest(cleanReport)) return r2Key;
+        if (!isPendingReportDigestV3(row.reportDigest)) throw error;
+      }
+    }
+    if (r2Key !== null) {
+      await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
+    }
     let reportDeleted = !saveAttempted;
     if (saveAttempted) {
       try {
@@ -182,19 +249,6 @@ export async function persistFreshReportV3(
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
     throw error;
-  }
-  // The durable index is needed for cleanup. The pending lease prevents
-  // both readers from serving an interrupted save. A matching read can
-  // settle a lost PUT response without rolling back a completed save.
-  if (expiresAt !== null && meta.maxCount == null) {
-    const completion = JSON.stringify({
-      reportId: report.reportId, expiresAt, version: 2, commit: shareCommitV3(cleanReport, expiresAt)
-    });
-    try {
-      await stores.blobStore.putJson(leaseKey, completion);
-    } catch (error) {
-      if (await stores.blobStore.getJson(leaseKey).catch(() => null) !== completion) throw error;
-    }
   }
   return r2Key;
 }
@@ -366,11 +420,13 @@ function createSeedCorpusCheck(
   return async () => {
     if (state.closing) return { retryAfterSeconds: 1 };
     if (!ready && Date.now() >= retryAt) {
+      runtime.seed = "loading";
       state.seedPass ??= Promise.allSettled(state.prunes)
         .then(() => runSeedHydration(reportIndex, seedDir, primaryBlobStore))
         .then(({ complete }) => { ready = complete; })
         .catch(() => { ready = false; })
         .finally(() => {
+          runtime.seed = ready ? "complete" : "incomplete";
           if (!ready) retryAt = Date.now() + SEED_RETRY_DELAY_MS;
           state.seedPass = undefined;
         });
@@ -384,7 +440,7 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
   const dataDir = resolveV3DataDir(env);
   const seedDir = resolveV3SeedDir(env);
   const d1Config = resolveD1HttpConfigFromEnv(env);
-  const envKey = [
+  const envKey = createHash("sha256").update(JSON.stringify([
     dataDir,
     seedDir ?? "",
     env.SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND ?? "",
@@ -392,22 +448,22 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
     env.SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT ?? "",
     env.SITE_BEHAVIOR_LAB_R2_ENDPOINT ?? "",
     env.SITE_BEHAVIOR_LAB_R2_BUCKET ?? "",
-    env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID ? "r2ak" : "",
-    env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY ? "r2sk" : "",
+    env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID,
+    env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY,
     env.CLOUDFLARE_ACCOUNT_ID ?? "",
     env.CLOUDFLARE_D1_DATABASE_ID ?? "",
-    env.CLOUDFLARE_D1_API_TOKEN ? "d1tok" : env.CLOUDFLARE_API_TOKEN ? "cftok" : "",
+    d1Config, resolveBrowserRenderingFromEnv(env),
     env.CLOUDFLARE_API_BASE_URL ?? "",
     env.SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON ?? ""
-  ].join("|");
+  ])).digest("hex");
 
-  if (cachedContextPromise && cachedDataDirKey === envKey) {
-    return cachedContextPromise;
+  if (runtime.opening && runtime.key === envKey) {
+    return runtime.opening;
   }
 
-  const previous = cachedContextPromise;
-  cachedDataDirKey = envKey;
-  cachedContextPromise = (async () => {
+  const previous = runtime.opening;
+  runtime.key = envKey;
+  runtime.opening = (async () => {
     if (previous) {
       try {
         await (await previous).close();
@@ -427,6 +483,11 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
 
     const state: RuntimeMaintenance = { prunes: new Set() };
     maintenance.set(reportIndex, state);
+    runtime.seed = seedDir ? "idle" : "disabled";
+    runtime.nextPrune = 0;
+    runtime.lastOperations = runtime.consecutiveFailures = 0;
+    runtime.lastDelete = "unobserved";
+    runtime.lastResult = "idle";
     const ensureSeedCorpus = seedDir ? createSeedCorpusCheck(reportIndex, seedDir, primaryBlobStore, state) : undefined;
 
     const runtimeCtx: V3RuntimeContext = {
@@ -441,14 +502,20 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
       dataDir,
       close() {
         clearInterval(sweep);
-        if (cachedContextPromise === opening) cachedDataDirKey = null;
+        if (runtime.opening === opening) { runtime.key = null; runtime.seed = "idle"; }
         state.closing ??= Promise.allSettled([state.seedPass, ...state.prunes]).then(() => close());
         return state.closing;
       }
     };
     // Retry cleanup on a running server even if no more shares are saved.
     // Never hold a process open or let a timer outlive its underlying store.
-    const sweep = setInterval(() => void maybePruneExpiredV3Reports(runtimeCtx), EXPIRED_PRUNE_INTERVAL_MS);
+    const sweep = setInterval(() => {
+      if (ensureSeedCorpus && runtime.seed === "incomplete") {
+        void ensureSeedCorpus().then(() => maybePruneExpiredV3Reports(runtimeCtx));
+      } else {
+        void maybePruneExpiredV3Reports(runtimeCtx);
+      }
+    }, EXPIRED_PRUNE_RETRY_AFTER_FAILURE_MS);
     sweep.unref();
     // Opening a store is sufficient for scans and independent shares. Only
     // callers that need the complete corpus join the initial pass or retry.
@@ -457,14 +524,14 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
     return runtimeCtx;
   })();
 
-  const opening = cachedContextPromise;
+  const opening = runtime.opening;
   opening.catch(() => {
-    if (cachedContextPromise !== opening) return;
-    cachedContextPromise = null;
-    cachedDataDirKey = null;
+    if (runtime.opening !== opening) return;
+    runtime.opening = null;
+    runtime.key = null;
   });
 
-  return cachedContextPromise;
+  return runtime.opening;
 }
 
 /**
@@ -494,15 +561,19 @@ export async function openLocalV3RuntimeContext(
 
 /** Forget every earlier prune pass, so a test does not depend on the tests before it. */
 export function resetV3ExpiredPruneForTests(): void {
-  nextExpiredPruneAtMs = 0;
-  expiredPruneInFlight = null;
+  runtime.nextPrune = 0;
+  runtime.running = null;
+  runtime.lastOperations = runtime.consecutiveFailures = 0;
+  runtime.lastResult = "idle";
+  runtime.lastDelete = "unobserved";
 }
 
 export async function resetV3RuntimeContextForTests(): Promise<void> {
-  if (!cachedContextPromise) return;
-  const p = cachedContextPromise;
-  cachedContextPromise = null;
-  cachedDataDirKey = null;
+  if (!runtime.opening) return;
+  const p = runtime.opening;
+  runtime.opening = null;
+  runtime.key = null;
+  runtime.seed = "idle";
   try {
     const ctx = await p;
     await ctx.close();

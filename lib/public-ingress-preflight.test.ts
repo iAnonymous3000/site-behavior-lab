@@ -67,11 +67,13 @@ test("the scan form does not call the ingress preflight", () => {
 
 test("the Worker charges the preflight before answering it, for a GET with no query string only", () => {
   const worker = readFileSync(path.join(root, "cloudflare", "container-worker.ts"), "utf8");
-  const start = requireIndex(worker, 'url.pathname === "/api/health/public-ingress"', "container-worker.ts");
+  const start = requireIndex(worker, 'decodedPathname === "/api/health/public-ingress"', "container-worker.ts");
   const route = worker.slice(worker.lastIndexOf("if (", start), worker.indexOf("\n    }\n", start) + 6);
-  assert.match(route, /request\.method === "GET" && url\.pathname === "\/api\/health\/public-ingress" && !url\.search/);
-  const charge = route.indexOf("chargePublicIngressPreflight(request, env)");
-  const answer = route.indexOf("publicIngressPreflightResponse(request, env)");
-  assert.ok(charge !== -1, "the route must take the charge");
-  assert.ok(charge < answer, "the charge comes before the preflight answers");
+  assert.match(route, /request\.method !== "GET" \|\| url\.search\) return privateRouteNotFound/);
+  assert.match(route, /return publicIngressPreflightResponse\(request, env\)/);
+  const handler = worker.slice(requireIndex(worker, "async function publicIngressPreflightResponse(", "container-worker.ts"));
+  const charge = requireIndex(handler, "await getContainer(env.SCANNER).publicIngressStatus(", "container-worker.ts");
+  const refusal = requireIndex(handler, "publicIngressPreflightRefusal(charge)", "container-worker.ts");
+  const answer = requireIndex(handler, 'scope: "public-ingress-preflight"', "container-worker.ts");
+  assert.ok(charge < refusal && refusal < answer, "the charge and refusal check precede the answer");
 });

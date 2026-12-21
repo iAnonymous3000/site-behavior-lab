@@ -262,7 +262,7 @@ function installToolchain() {
   );
 }
 
-function cleanBuild(workspace, targetDirectory) {
+function cleanBuild(workspace, targetDirectory, differential = false) {
   const tools = toolchain(workspace);
   // cargo creates its home on first use; make it now so its real path can
   // be remapped even on a machine that has never run cargo.
@@ -296,11 +296,19 @@ function cleanBuild(workspace, targetDirectory) {
   });
   execFileSync(
     "cargo",
-    ["build", "--locked", "--release", "--target", PINS.rust.target, "-p", "sbl-trust-kernel-wasm"],
+    ["build", "--locked", "--release", "--target", PINS.rust.target, "-p", "sbl-trust-kernel-wasm",
+      ...(differential ? ["--features", "differential"] : [])],
     { cwd: workspace, env, stdio: ["ignore", "inherit", "inherit"] }
   );
   assertWrapperLog(wrapperLog);
   const wasm = readFileSync(path.join(targetDirectory, ARTIFACT));
+  const module = new WebAssembly.Module(wasm);
+  const functions = WebAssembly.Module.exports(module).filter(e => e.kind === "function").map(e => e.name).sort();
+  const expected = ["sbl_is_public_ipv4_value", "sbl_is_public_ipv6_value"];
+  if (differential) expected.push("sbl_input", "sbl_output", "sbl_output_length", "sbl_classify_address", "sbl_read_address");
+  if (WebAssembly.Module.imports(module).length || JSON.stringify(functions) !== JSON.stringify(expected.sort())) {
+    throw new Error("Unexpected trust kernel imports or entry points.");
+  }
   return { wasm, tools, hostPaths: [realpathSync(workspace), cargoHome, realpathSync(tools.sysroot), os.homedir()] };
 }
 
@@ -443,16 +451,16 @@ function main() {
     if (rest.length !== 0 && !(rest.length === 2 && rest[0] === "--environment")) throw new Error("contract takes --environment <text> or nothing");
     return printContract(rest[1] ?? `${os.type()} ${os.release()} ${os.arch()}, not described further`);
   }
-  if (command === "build" && rest[0] === "--out" && rest[1]) {
+  if (["build", "harness"].includes(command) && rest[0] === "--out" && rest[1]) {
     return withScratch((scratch) => {
-      const built = cleanBuild(WORKSPACE, path.join(scratch, "target"));
+      const built = cleanBuild(WORKSPACE, path.join(scratch, "target"), command === "harness");
       assertNoHostPath(built.wasm, built.hostPaths);
       mkdirSync(path.dirname(path.resolve(rest[1])), { recursive: true });
       copyFileSync(path.join(scratch, "target", ARTIFACT), path.resolve(rest[1]));
       console.log(`${sha256(built.wasm)}  ${rest[1]} (${built.wasm.length} bytes, ${built.tools.host})`);
     });
   }
-  throw new Error("Usage: trust-kernel-build.mjs toolchain | verify [--out <file>] | contract [--environment <text>] | build --out <file>");
+  throw new Error("Usage: trust-kernel-build.mjs toolchain | verify [--out <file>] | contract [--environment <text>] | build --out <file> | harness --out <file>");
 }
 
 try {

@@ -1,3 +1,5 @@
+import { NODE_PLAYWRIGHT_VERSION } from "./legacy-methodology";
+import chromiumBuildTimes from "../scripts/chromium-build-times.json";
 import { createHash } from "node:crypto";
 import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
 import path from "node:path";
@@ -25,6 +27,7 @@ import {
   reportStoreStatus
 } from "./report-store";
 import type { ReportStoreKind } from "./report-store-backend";
+import { addressComparison } from "./address-kernel-comparison";
 import {
   classifyReportStoreFailure,
   type ReportStoreFailureReason
@@ -49,6 +52,7 @@ import {
 } from "./scanner-egress";
 import {
   resolveBlobStoreFromEnv,
+  v3MaintenanceStatus,
   resolveD1HttpConfigFromEnv,
   resolveV3DataDir
 } from "./v3/runtime/store-context";
@@ -118,6 +122,10 @@ export type RuntimeStatus = {
   turnstile: boolean;
   scansAvailable: boolean;
   checks: {
+    chromiumPreload: ReturnType<typeof chromiumPreloadEstimate>;
+    v3Maintenance: ReturnType<typeof v3MaintenanceStatus>;
+    v3Readiness: "ready" | "degraded" | "unavailable";
+    addressKernel: "ready" | "unavailable";
     adblock: RuntimeStatusAdblockCheck;
     chromiumSandbox: "enabled" | "disabled";
     scanAccess: "configured" | "open";
@@ -158,8 +166,23 @@ export type RuntimeStatus = {
   warnings: string[];
 };
 
+// The tag time approximates Chromium's build time. Keep the real browser
+// navigation test authoritative. An estimate must never block a hotfix.
+export function chromiumPreloadEstimate(now = Date.now()) {
+  const match = Object.entries(chromiumBuildTimes.builds).find(([, build]) => build.bundledBy === "Playwright " + NODE_PLAYWRIGHT_VERSION);
+  if (!match) return null;
+  const [version, { committedAt }] = match;
+  const day = 86_400_000;
+  const cutoff = Date.parse(committedAt) + 70 * day;
+  return {
+    version,
+    estimatedCutoff: new Date(cutoff).toISOString(),
+    estimatedDaysRemaining: Math.floor((cutoff - now) / day)
+  };
+}
+
 export async function runtimeStatus(
-  // The v3 scanner uses the detailed engine. The basic engine can load independently.
+  // The v3 and legacy APIs share the same integrity-checked engine.
   getAdblockStatus: () => Promise<RuntimeStatusAdblockCheck> = () => adblockEngineStatus(getDetailedAdblockEngine)
 ): Promise<RuntimeStatus> {
   const adblock = await getAdblockStatus();
@@ -171,6 +194,11 @@ export async function runtimeStatus(
   const store = await safeReportStoreStatus();
   const egressLabel = resolveScannerEgressLabel();
   const warnings = productionWarnings(store.status, egressLabel.status);
+  const v3Maintenance = v3MaintenanceStatus();
+  if (v3Maintenance.seedHydration === "incomplete") warnings.push("The committed corpus could not be fully loaded. A retry is scheduled.");
+  if (v3Maintenance.cleanup.consecutiveFailures >= 2) warnings.push("Expired share cleanup has failed repeatedly. Reads still enforce expiry.");
+  const kernelAvailable = addressComparison.available();
+  if (!kernelAvailable) warnings.push("Public address verification is unavailable. Scans are paused.");
   const shadow = shadowRuntimeCheck();
   warnings.push(...shadow.warnings);
   const publicR2Config = publicR2ReportsReadiness();
@@ -187,7 +215,7 @@ export async function runtimeStatus(
   const encryptedWatches = encryptedWatchesRuntimeCheck(durableJobs.check);
   warnings.push(...encryptedWatches.warnings);
   const egressRegion = resolveScannerEgressRegion();
-  const v3Store = await checkV3StoreHealth();
+  const v3Store = { ...await checkV3StoreHealth() };
   const sharePolicy = v3Store.indexBackend === "unavailable"
     ? null
     : resolveV3SharePolicy(process.env, v3Store.indexBackend);
@@ -218,8 +246,8 @@ export async function runtimeStatus(
   if (store.reason !== null) {
     warnings.push(
       store.status === null
-        ? `The report store backend is misconfigured and unavailable (${store.reason}).`
-        : `The report store retention maintenance check failed (${store.reason}).`
+        ? `The legacy report store backend is misconfigured and unavailable (${store.reason}).`
+        : `The legacy report store retention maintenance check failed (${store.reason}).`
     );
   }
   if (!store.public.retentionHealthy) {
@@ -230,10 +258,10 @@ export async function runtimeStatus(
     // means the pass did not complete, not that debt was found.
     warnings.push(
       store.public.retentionDebtCount === null
-        ? "Physical report-retention state could not be verified; publication is disabled."
+        ? "Legacy report retention could not be verified. Legacy publication is disabled."
         : store.public.retentionDebtCount > 0
-          ? `Physical report retention requires maintenance (${store.public.retentionDebtCount} durable deletion debt marker(s)).`
-          : "Physical report retention could not be confirmed; the maintenance pass did not complete."
+          ? `Legacy report retention requires maintenance (${store.public.retentionDebtCount} durable deletion debt marker(s)).`
+          : "Legacy report retention could not be confirmed. The maintenance pass did not complete."
     );
   } else if (store.public.retentionContinuationPending && !store.public.capacityExhausted) {
     // The store publishes in this state (retentionRefusesPublication), so it
@@ -242,13 +270,19 @@ export async function runtimeStatus(
   }
   if (store.public.capacityExhausted) {
     warnings.push(
-      "The report store is full, so a finished scan would not be published; space frees as stored reports pass their minimum keep time or expire."
+      "The legacy report store is full. Check v3 storage separately."
     );
   }
   if (!adblock.active) {
     warnings.push("Brave Shields classification is unavailable; tracker labels use the curated catalog only.");
   }
 
+  const scansAvailable = kernelAvailable && durableJobs.check.readiness !== "misconfigured" && v3Store.healthy;
+  const v3Degraded = !adblock.active || v3Maintenance.seedHydration === "incomplete" ||
+    v3Maintenance.cleanup.consecutiveFailures >= 2 || v3Maintenance.cleanup.lastDelete === "failed";
+  if (v3Maintenance.cleanup.lastDelete === "failed") {
+    warnings.push("The last observed v3 cleanup deletion failed. Verify the scanner's storage permissions.");
+  }
   return asScanRuntimeHealth({
     ok: true,
     status: warnings.length === 0 ? "ok" : "degraded",
@@ -266,13 +300,15 @@ export async function runtimeStatus(
     // (SQLite or D1), never through the retired v1/v2 report store. Keep
     // historical report-store and public-r2 posture visible in `checks` and
     // `warnings` without falsifying live v3 scan availability.
-    scansAvailable:
-      durableJobs.check.readiness !== "misconfigured" &&
-      v3Store.healthy,
+    scansAvailable,
     // Top-level `storage` is the shared-contract field the client status text
     // reads; reflect the active v3 blob backend.
     storage: v3Store.blobBackend,
     checks: {
+      chromiumPreload: chromiumPreloadEstimate(),
+      v3Maintenance,
+      v3Readiness: !scansAvailable ? "unavailable" : v3Degraded ? "degraded" : "ready",
+      addressKernel: kernelAvailable ? "ready" : "unavailable",
       adblock,
       chromiumSandbox: chromiumSandboxEnabled() ? "enabled" : "disabled",
       scanAccess: authenticated ? "configured" : "open",
@@ -349,7 +385,6 @@ function checkWritableDirectoryChain(pathsToVerify: readonly string[]): string |
 // Only one bounded list request per active store per interval. No report
 // content, object keys, provider diagnostics or credentials enter health.
 type R2ListStatus = "passed" | "failed";
-let listProbe: { key: string; expires: number; result: Promise<R2ListStatus> } | undefined;
 
 function probeV3R2List(): Promise<R2ListStatus> {
   const key = createHash("sha256").update(JSON.stringify([
@@ -357,7 +392,7 @@ function probeV3R2List(): Promise<R2ListStatus> {
     process.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID, process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY
   ])).digest("hex");
   const now = performance.now();
-  if (listProbe?.key === key && now < listProbe.expires) return listProbe.result;
+  if (probes.list?.key === key && now < probes.list.expires) return probes.list.result;
   const result = (async (): Promise<R2ListStatus> => {
     try {
       const store = resolveBlobStoreFromEnv();
@@ -372,7 +407,7 @@ function probeV3R2List(): Promise<R2ListStatus> {
       return "failed";
     }
   })();
-  const entry = listProbe = { key, expires: now + 30_000, result };
+  const entry = probes.list = { key, expires: now + 30_000, result };
   void result.then(status => {
     if (status === "failed") entry.expires = performance.now() + 5_000;
   });
@@ -381,14 +416,26 @@ function probeV3R2List(): Promise<R2ListStatus> {
 
 const D1_COLUMN_PROBE_CONCURRENCY = 3;
 
-async function checkV3StoreHealth(): Promise<{
+type StoreHealth = {
   healthy: boolean;
   blobBackend: "filesystem" | "r2" | "unavailable";
   indexBackend: "sqlite" | "d1-http" | "unavailable";
   schemaReady: boolean;
   reason?: string;
   warning?: string;
-}> {
+};
+
+type ProbeState = {
+  index?: { key: string; expires: number; result: Promise<StoreHealth> };
+  integrity?: { key: string; expires: number };
+  list?: { key: string; expires: number; result: Promise<R2ListStatus> };
+};
+
+const probeKey = Symbol.for("sbl.v3-health-probes");
+const shared = globalThis as typeof globalThis & { [probeKey]?: ProbeState };
+const probes: ProbeState = shared[probeKey] ??= {};
+
+async function checkV3StoreHealth(): Promise<StoreHealth> {
   // 1. Validate the selected v3 blob store configuration first (fails closed on
   //    explicit backend=r2 or partial R2 credentials with missing fields).
   let blobBackend: "filesystem" | "r2";
@@ -460,6 +507,43 @@ async function checkV3StoreHealth(): Promise<{
     }
   }
 
+  // Only coalesce the costly operations. Check environment, file permissions
+  // and file replacement on every request. A pending probe has no expiry.
+  const dbPath = path.join(dataDir, "v3-index.sqlite");
+  let identity: number[] | null = null;
+  if (!d1Config) {
+    try {
+      const st = statSync(dbPath, { throwIfNoEntry: false });
+      if (st) {
+        accessSync(dbPath, fsConstants.R_OK | fsConstants.W_OK);
+        identity = [st.dev, st.ino, st.birthtimeMs, st.mode];
+      }
+    } catch {
+      return probeIndex(blobBackend, dataDir, d1Config, null);
+    }
+  }
+  const key = createHash("sha256")
+    .update(JSON.stringify([blobBackend, dataDir, d1Config, identity])).digest("hex");
+  const previous = probes.index;
+  if (previous?.key === key && performance.now() < previous.expires) return previous.result;
+  const result = probeIndex(blobBackend, dataDir, d1Config, identity ? key : null);
+  const entry = probes.index = { key, expires: Infinity, result };
+  try {
+    const status = await result;
+    entry.expires = performance.now() + (status.healthy ? 20_000 : 5_000);
+    return status;
+  } catch (error) {
+    if (entry === probes.index) delete probes.index;
+    throw error;
+  }
+}
+
+async function probeIndex(
+  blobBackend: "filesystem" | "r2",
+  dataDir: string,
+  d1Config: ReturnType<typeof resolveD1HttpConfigFromEnv>,
+  identity: string | null
+): Promise<StoreHealth> {
   // 2. Probe the active v3 index backend (Cloudflare D1 HTTP or local SQLite)
   //    against what normal `D1ReportIndexStoreV3.init()` + persistence can use:
   //    fresh empty databases and supported databases behind only by additive
@@ -583,16 +667,22 @@ async function checkV3StoreHealth(): Promise<{
     accessSync(dbPath, fsConstants.R_OK | fsConstants.W_OK);
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      const checkRow = db.prepare("PRAGMA quick_check(1)").get() as { quick_check?: string } | undefined;
-      if (!checkRow || String(checkRow.quick_check).toLowerCase() !== "ok") {
-        return {
-          healthy: false,
-          blobBackend,
-          indexBackend: "sqlite",
-          schemaReady: false,
-          reason: "sqlite-corrupt",
-          warning: "The local v3 report index (SQLite) failed integrity verification; new v3 scans cannot be persisted."
-        };
+      // This read-only probe is synchronous. Bound a short busy wait here
+      // and retry on the next health interval, without blocking for seconds.
+      db.exec("PRAGMA busy_timeout = 100");
+      if (!identity || probes.integrity?.key !== identity || performance.now() >= probes.integrity.expires) {
+        const checkRow = db.prepare("PRAGMA quick_check(1)").get() as { quick_check?: string } | undefined;
+        if (!checkRow || String(checkRow.quick_check).toLowerCase() !== "ok") {
+          return {
+            healthy: false,
+            blobBackend,
+            indexBackend: "sqlite",
+            schemaReady: false,
+            reason: "sqlite-corrupt",
+            warning: "The local v3 report index (SQLite) failed integrity verification; new v3 scans cannot be persisted."
+          };
+        }
+        if (identity) probes.integrity = { key: identity, expires: performance.now() + 600_000 };
       }
       const tableRows = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

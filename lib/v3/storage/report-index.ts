@@ -4,6 +4,7 @@
  * methods return their promises directly so callers observe the same timing.
  */
 
+import { setTimeout as delay } from "node:timers/promises";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type {
@@ -21,7 +22,7 @@ import {
   type CorpusQueryResultV3,
   type IndexedReportStateV3
 } from "./report-index-queries";
-import { ReportIndexRetention, type PruneStore } from "./report-index-retention";
+import { ReportIndexRetention, type PruneStore, type RetentionPassV3 } from "./report-index-retention";
 import {
   V3_INDEX_ADDITIVE_REPORT_MIGRATIONS,
   V3_INDEX_SCHEMA_STATEMENTS,
@@ -79,10 +80,9 @@ export class D1ReportIndexStoreV3 {
   }
 
   async init(): Promise<void> {
-    for (const stmt of V3_INDEX_SCHEMA_STATEMENTS) {
-      await this.db.exec(stmt);
-    }
-    const readColumns = async (table: "reports" | "report_entities"): Promise<Set<string>> => {
+    if (this.db.initializeSchema) await this.db.initializeSchema();
+    else for (const stmt of V3_INDEX_SCHEMA_STATEMENTS) await this.db.exec(stmt);
+    const readColumns = async (table: "reports" | "report_entities" | "expired_corpus_reports"): Promise<Set<string>> => {
       const rows = await this.db.all<{ name?: unknown }>(`PRAGMA table_info(${table})`);
       return new Set(
         rows
@@ -92,7 +92,8 @@ export class D1ReportIndexStoreV3 {
     };
     for (const [table, migrations] of [
       ["reports", V3_INDEX_ADDITIVE_REPORT_MIGRATIONS],
-      ["report_entities", [["request_ids", "TEXT"]]]
+      ["report_entities", [["request_ids", "TEXT"]]],
+      ["expired_corpus_reports", [["blob_cleaned_at", "TEXT"]]]
     ] as const) {
       const existingColumns = await readColumns(table);
       for (const [column, definition] of migrations) {
@@ -143,6 +144,19 @@ export class D1ReportIndexStoreV3 {
     meta: ReportIndexWriteV3
   ): Promise<void> {
     return this.writes.indexReport(report, meta);
+  }
+
+  /** Publish only the staged row after its required index and lease writes. */
+  publishCompletedShare(reportId: string, key: string, digest: string, expires: string): Promise<void> {
+    return this.runSerializedWrite(async () => {
+      const result = await this.db.run(
+        `UPDATE reports SET visibility = 'public'
+         WHERE report_id = ? AND r2_key = ? AND report_digest = ?
+           AND expires_at = ? AND visibility = 'unlisted'`,
+        [reportId, key, digest, expires]
+      );
+      if (result.changes !== 1) throw new Error("The completed share could not be published.");
+    });
   }
 
   /** Avoid starting an expensive scan when full. The INSERT checks again atomically. */
@@ -342,9 +356,10 @@ export class D1ReportIndexStoreV3 {
   pruneExpiredReports(
     blobStore: PruneStore,
     nowIso = new Date().toISOString(),
-    limit = 100
+    limit = 100,
+    pass?: RetentionPassV3
   ): Promise<number> {
-    return this.retention.pruneExpiredReports(blobStore, nowIso, limit);
+    return this.retention.pruneExpiredReports(blobStore, nowIso, limit, pass);
   }
 }
 
@@ -359,52 +374,77 @@ export function createCloudflareD1HttpExecutorV3(config: CloudflareD1HttpConfigV
   const timeoutMs = Math.max(1_000, Math.min(60_000, config.timeoutMs ?? 15_000));
   const doFetch = config.fetchImpl ?? fetch;
 
+  const schema = V3_INDEX_SCHEMA_STATEMENTS.join(";\n");
+  // Only reads and the exact, idempotent CREATE IF NOT EXISTS batch may
+  // replay. A failed response can mean a write already committed on D1.
   async function executeQuery<T = Record<string, unknown>>(
     sql: string,
-    params: readonly unknown[] = []
+    params: readonly unknown[] = [],
+    read = false
   ): Promise<{ results: T[]; changes: number }> {
-    const body = params.length > 0 ? JSON.stringify({ sql, params: [...params] }) : JSON.stringify({ sql });
-    const resp = await doFetch(queryUrl, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${config.apiToken}`,
-        "content-type": "application/json"
-      },
-      body,
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-
-    const rawText = await resp.text();
-    type D1RestPayload = {
-      success?: boolean;
-      errors?: Array<{ code?: number; message?: string }>;
-      result?: Array<{ success?: boolean; results?: T[]; meta?: { changes?: number } }>;
-    };
-    let payload: D1RestPayload | null = null;
-    try {
-      payload = JSON.parse(rawText) as D1RestPayload;
-    } catch {
-      payload = null;
+    const body = JSON.stringify(params.length ? { sql, params } : { sql });
+    const replay = sql === schema || (read && !sql.includes(";") &&
+      /^\s*(?:SELECT\b|PRAGMA\s+table_info\([a-z_]+\)\s*$)/i.test(sql));
+    const deadline = AbortSignal.timeout(timeoutMs);
+    for (let attempt = 0; ; attempt++) {
+      let resp: Response;
+      let text: string;
+      const retry = replay && !attempt && !deadline.aborted;
+      try {
+        resp = await doFetch(queryUrl, {
+          method: "POST",
+          headers: { authorization: `Bearer ${config.apiToken}`, "content-type": "application/json" },
+          body, signal: deadline, redirect: "error"
+        });
+        text = await resp.text();
+      } catch {
+        if (!retry || deadline.aborted) throw new Error("Cloudflare D1 request failed");
+        await delay(100, undefined, { signal: deadline });
+        continue;
+      }
+      if (retry && [408, 429, 500, 502, 503, 504].includes(resp.status)) {
+        const retryAfter = resp.headers.get("retry-after");
+        // Don't turn a long rate-limit hold into retries within the same request.
+        const wait = retryAfter === null ? 100 : Number(retryAfter) * 1_000;
+        if (Number.isFinite(wait) && wait >= 0 && wait <= 1_000) {
+          await delay(Math.max(100, wait), undefined, { signal: deadline });
+          continue;
+        }
+      }
+      type D1RestPayload = {
+        success?: boolean;
+        errors?: Array<{ message?: string }>;
+        result?: Array<{ success?: boolean; results?: T[]; meta?: { changes?: number } }>;
+      };
+      let payload: D1RestPayload | null;
+      try {
+        payload = JSON.parse(text) as D1RestPayload;
+      } catch {
+        payload = null;
+      }
+      if (!resp.ok || payload?.success !== true) {
+        const error = payload?.errors?.[0]?.message;
+        const detail = typeof error === "string" && !error.includes(config.apiToken)
+          ? error.slice(0, 256) : `HTTP ${resp.status}`;
+        throw new Error(`Cloudflare D1 query failed: ${detail}`);
+      }
+      const rows = payload.result;
+      if (!Array.isArray(rows) || !rows.length || rows.some(row => row?.success !== true) ||
+        (read && !Array.isArray(rows[0].results))) {
+        throw new Error("Cloudflare D1 did not confirm all statements.");
+      }
+      return {
+        results: rows[0].results ?? [],
+        changes: Number(rows[0].meta?.changes ?? 0)
+      };
     }
-
-    if (!resp.ok || !payload?.success) {
-      const apiErr = payload?.errors?.[0]?.message || `HTTP ${resp.status}`;
-      throw new Error(`Cloudflare D1 query failed: ${apiErr}`);
-    }
-
-    const first = Array.isArray(payload.result) ? payload.result[0] : undefined;
-    if (first && first.success === false) {
-      throw new Error("Cloudflare D1 statement returned success=false");
-    }
-
-    return {
-      results: Array.isArray(first?.results) ? first.results : [],
-      changes: Number(first?.meta?.changes ?? 0)
-    };
   }
 
   return {
     supportsTransactions: false,
+    async initializeSchema() {
+      await executeQuery(schema);
+    },
     async exec(sql: string) {
       await executeQuery(sql);
     },
@@ -413,11 +453,11 @@ export function createCloudflareD1HttpExecutorV3(config: CloudflareD1HttpConfigV
       return { changes: res.changes };
     },
     async all<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) {
-      const res = await executeQuery<T>(sql, params);
+      const res = await executeQuery<T>(sql, params, true);
       return res.results;
     },
     async first<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) {
-      const res = await executeQuery<T>(sql, params);
+      const res = await executeQuery<T>(sql, params, true);
       return res.results[0] ?? null;
     }
   };

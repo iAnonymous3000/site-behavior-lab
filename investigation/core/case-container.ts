@@ -93,13 +93,16 @@ export function runnerRunsOver(world: RunnerRunsWorld): RunnerRuns {
   const { sql } = storage;
   sql.exec("CREATE TABLE IF NOT EXISTS runner_runs (slot TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, ordinal INTEGER NOT NULL, started_at_ms INTEGER NOT NULL, start_failed_at_ms INTEGER, destroy_failed_at_ms INTEGER, destroyed_at_ms INTEGER)").toArray();
 
-  type Run = Readonly<{ slot: SlotName; ordinal: number; destroyed: boolean }>;
+  type Run = Readonly<{ slot: SlotName; ordinal: number; destroyed: boolean; failed: boolean }>;
   const runs = (): readonly Run[] =>
     sql
-      .exec("SELECT slot, ordinal, destroyed_at_ms FROM runner_runs ORDER BY ordinal DESC")
+      .exec("SELECT slot, ordinal, destroyed_at_ms, start_failed_at_ms, destroy_failed_at_ms FROM runner_runs ORDER BY ordinal DESC")
       .toArray()
-      .flatMap((row) => (isSlot(row.slot) ? [{ slot: row.slot, ordinal: Number(row.ordinal), destroyed: row.destroyed_at_ms !== null }] : []));
-  const latest = (): Run | undefined => runs()[0];
+      .flatMap((row) => (isSlot(row.slot) ? [{ slot: row.slot, ordinal: Number(row.ordinal), destroyed: row.destroyed_at_ms !== null,
+        failed: row.start_failed_at_ms !== null || row.destroy_failed_at_ms !== null }] : []));
+  // A refused launch records a durable flag but never owns the container.
+  // This also repairs ownership after awakening on an older failed handoff.
+  const latest = (): Run | undefined => runs().find(run => !run.failed);
   const mark = (slot: SlotName, column: "start_failed_at_ms" | "destroy_failed_at_ms" | "destroyed_at_ms"): void => {
     sql.exec(`UPDATE runner_runs SET ${column} = ? WHERE slot = ? AND ${column} IS NULL`, now(), slot).toArray();
   };
@@ -114,53 +117,74 @@ export function runnerRunsOver(world: RunnerRunsWorld): RunnerRuns {
     world.recordDestroyed(slot);
   }
 
-  return {
-    async launch(props) {
-      if (container === null || world.handlerFor === null) return "no-container";
-      const { slot, attemptId } = props;
-      if (sql.exec("SELECT slot FROM runner_runs WHERE slot = ?", slot).toArray().length > 0) return "already-started";
-      const before = latest();
-      const ordinal = before === undefined ? 1 : before.ordinal + 1;
-      sql.exec("INSERT INTO runner_runs (slot, attempt_id, ordinal, started_at_ms) VALUES (?, ?, ?, ?)", slot, attemptId, ordinal, now()).toArray();
-      // Never two runs at once: a live earlier run is destroyed, and recorded, before this one starts.
-      if (before !== undefined && !before.destroyed && container.running) {
-        try {
-          await container.destroy();
-          mark(before.slot, "destroyed_at_ms");
-          world.recordDestroyed(before.slot);
-        } catch {
-          mark(slot, "destroy_failed_at_ms");
-          world.recordStop(slot);
-          return "container-destroy-failed";
-        }
-      }
+  function observe(slot: SlotName, instance: ContainerSeam) {
+    const exited = async () => {
+      const owner = latest();
+      if (owner?.slot !== slot || owner.destroyed) return;
       try {
-        await container.interceptOutboundHttp(HANDLER_HOST, world.handlerFor(props));
-        container.start({ env: { SBL_ATTEMPT_ID: attemptId, SBL_CASE_ID: props.caseId, SBL_HANDLER_ORIGIN: HANDLER_ORIGIN, SBL_SLOT: slot }, enableInternet: false });
+        await world.onExit(slot);
       } catch {
-        mark(slot, "start_failed_at_ms");
-        world.recordStop(slot);
-        return "container-start-failed";
+        // The attempt deadline retries a refused stop.
       }
-      // The exit of this run, however it ends, ends it here too. A later run is never touched by it.
-      const exited = async (): Promise<void> => {
-        const newest = latest();
-        if (newest?.slot !== slot || newest.destroyed) return;
-        try {
-          await world.onExit(slot);
-        } catch {
-          // The stop is recorded either way; the attempt's deadline asks again.
-        }
-      };
-      container.monitor().then(exited, exited);
-      return "launched";
-    },
+    };
+    // On wake a process may already have ended while no monitor existed.
+    // Always await the destroy operation before writing its record.
+    try {
+      if (instance.running) void instance.monitor().then(exited, exited);
+      else void Promise.resolve().then(exited);
+    } catch {
+      // Without a monitor this run must be stopped, not left unsupervised.
+      void Promise.resolve().then(exited);
+    }
+  }
 
-    destroy,
+  const existing = latest();
+  if (container && existing && !existing.destroyed) observe(existing.slot, container);
+
+  async function launch(props: HandlerProps): Promise<LaunchResult> {
+    if (container === null || world.handlerFor === null) return "no-container";
+    const { slot, attemptId } = props;
+    if (sql.exec("SELECT slot FROM runner_runs WHERE slot = ?", slot).toArray().length > 0) return "already-started";
+    const before = latest();
+    const ordinal = (runs()[0]?.ordinal ?? 0) + 1;
+    if (before && !before.destroyed) {
+      try {
+        await destroy(before.slot);
+      } catch {
+        sql.exec("INSERT INTO runner_runs (slot, attempt_id, ordinal, started_at_ms, destroy_failed_at_ms) VALUES (?, ?, ?, ?, ?)",
+          slot, attemptId, ordinal, now(), now()).toArray();
+        world.recordStop(slot);
+        return "container-destroy-failed";
+      }
+    }
+    sql.exec("INSERT INTO runner_runs (slot, attempt_id, ordinal, started_at_ms) VALUES (?, ?, ?, ?)", slot, attemptId, ordinal, now()).toArray();
+    try {
+      await container.interceptOutboundHttp(HANDLER_HOST, world.handlerFor(props));
+      container.start({ env: { SBL_ATTEMPT_ID: attemptId, SBL_CASE_ID: props.caseId, SBL_HANDLER_ORIGIN: HANDLER_ORIGIN, SBL_SLOT: slot }, enableInternet: false });
+    } catch {
+      mark(slot, "start_failed_at_ms");
+      world.recordStop(slot);
+      return "container-start-failed";
+    }
+    observe(slot, container);
+    return "launched";
+  }
+
+  // A second launch or a late stop may arrive across either platform await.
+  // Serialize only container operations and recheck ownership inside the queue.
+  let pending = Promise.resolve();
+  function serial<T>(operation: () => Promise<T>): Promise<T> {
+    const next = pending.then(operation);
+    pending = next.then(() => {}, () => {});
+    return next;
+  }
+  return {
+    launch: props => serial(() => launch(props)),
+    destroy: slot => serial(() => destroy(slot)),
 
     liveSlots() {
       return runs()
-        .filter(({ destroyed }) => !destroyed)
+        .filter(({ destroyed, failed }) => !destroyed && !failed)
         .map(({ slot }) => slot);
     },
 

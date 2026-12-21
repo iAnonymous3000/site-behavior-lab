@@ -45,8 +45,8 @@
     },
     {
       "path": "tools/adblock-wasm/src/lib.rs",
-      "bytes": 9321,
-      "sha256": "c76c6a94b858abc748f0464c5c8263ff677ab79061d549074b602422965e2602"
+      "bytes": 17428,
+      "sha256": "0ab16ba01b9fe63a6a50e0d91ef59d73bc37778aa694767891de5bf42634143a"
     },
     {
       "path": "tools/adblock-wasm/build-pins.json",
@@ -67,8 +67,8 @@
     },
     {
       "path": "lib/adblock-wasm/sbl_adblock_wasm_bg.wasm",
-      "bytes": 2082956,
-      "sha256": "da6acfb653927330d8eef413f74f4fa3b79bdeceb6e8dcfa040a118e55a73156"
+      "bytes": 2095797,
+      "sha256": "8552e2e8a0873f54bfe933fcdbb17230c891874836d37fc9028a17bf0e534896"
     },
     {
       "path": "lib/adblock-wasm/sbl_adblock_wasm_bg.wasm.d.ts",

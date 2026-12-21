@@ -47,6 +47,10 @@ import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 import {
   createFsBlobStoreV3,
+  createLayeredBlobStoreV3,
+  createReadOnlySeedBlobStoreV3,
+  createS3R2BlobStoreV3,
+  createWorkerR2BlobStoreV3,
   readSharedSeedWatermarkV3,
   reportBlobKeyV3,
   reportDigestBlobKeyV3,
@@ -264,6 +268,34 @@ test("C3: Redaction blocks raw gcs secrets, %40 emails, JWTs, highlight query le
   assert.equal(fps.some((f) => f.kind === "mutation-observer-replay"), false);
 });
 
+test("redaction drops oversized input and complete key material, including secrets adjacent to labels", () => {
+  const jwt = "eyJabcdefgh.abcdefghij.abcdefghijkl";
+  const huge = "eyJ".repeat(100_000);
+  const report = makeSyntheticReportV3();
+  const row = report.leadArm.network[0];
+  row.method = "PRIVATE_METHOD";
+  row.responseHeaders.cacheControl = "-----BEGIN PRIVATE KEY----- test-content -----END PRIVATE KEY-----";
+  row.responseHeaders.referrerPolicy = "prefix" + jwt;
+  const result = redactScanReportV3(report);
+  const { method, responseHeaders } = result.leadArm.network[0];
+  assert.equal(method, "OTHER");
+  assert.equal(responseHeaders.cacheControl, "[redacted-token]");
+  assert.equal(responseHeaders.referrerPolicy, "[redacted-token]");
+  assert.deepEqual(redactScanReportV3(result), result);
+  const url = "https://shop.example/";
+  assert.equal(redactUrlV3(url + "id" + jwt), url + "[redacted-token]");
+  assert.equal(redactUrlV3(url + "passage/-----BEGIN%20RSA%20PRIVATE%20KEY-----/test-content"), url + "[redacted-token]");
+  assert.equal(redactUrlV3(url + "release-assets/application.js"), url + "release-assets/application.js");
+  assert.equal(redactUrlV3(url + "label-" + "a".repeat(24) + "-v1"), url + "[redacted-token]");
+  assert.equal(redactUrlV3(url + huge), url + "[truncated]");
+  assert.equal(redactUrlV3(url + "p_".repeat(80_000) + "1"), url + "[truncated]");
+  row.method = "POST";
+  row.responseHeaders.cacheControl = huge;
+  const clipped = redactScanReportV3(report).leadArm.network[0];
+  assert.equal(clipped.method, "POST");
+  assert.equal(clipped.responseHeaders.cacheControl, "[truncated]");
+});
+
 test("H1: Rotating single-shot IPv6 flood cannot evict an active high-rate client's admission limit", () => {
   const db = new DatabaseSync(":memory:");
   const sql: DurableScanJobStoreSql = {
@@ -410,6 +442,28 @@ function localPdfOptions(
 
 const JOINED_PDF_BYTES = new Uint8Array(Buffer.from("%PDF-1.7\n%joined\n"));
 
+test("PDF cache hits name the configured backend only when the source is unambiguous", async () => {
+  const report = makeSyntheticReportV3();
+  const bucket = createWorkerR2BlobStoreV3({
+    get: async () => ({ arrayBuffer: async () => Uint8Array.from(JOINED_PDF_BYTES).buffer, text: async () => "" }),
+    put: async () => {}, delete: async () => {}
+  });
+  const http = createS3R2BlobStoreV3({
+    endpoint: "https://fixture.r2.cloudflarestorage.com", bucket: "fixture", accessKeyId: "test", secretAccessKey: "test",
+    fetchImpl: async () => new Response(Uint8Array.from(JOINED_PDF_BYTES))
+  });
+  const seed = createReadOnlySeedBlobStoreV3("unused", null);
+  const memory = memoryPdfStore();
+  for (const [store, expected] of [
+    [bucket, "r2-cache"], [http, "r2-cache"], [createLayeredBlobStoreV3(http, seed), "r2-cache"],
+    [createLayeredBlobStoreV3(memory, bucket), "cache"]
+  ] as const) {
+    const result = await renderReportV3Pdf(report, { cacheStore: store, onCacheMiss: () => assert.fail("expected a cached PDF") });
+    assert.deepEqual(result.pdf, JOINED_PDF_BYTES);
+    assert.equal(result.source, expected);
+  }
+});
+
 test("PDF route reads once per uncontended cache lookup and meters only misses", async () => {
   const report = makeSyntheticReportV3();
   const expectedKey = reportPdfBlobKeyV3(report);
@@ -448,7 +502,7 @@ test("PDF route reads once per uncontended cache lookup and meters only misses",
   assert.equal((await get()).headers.get("x-sbl-pdf-source"), "local-fallback");
   assert.deepEqual({ reads, charges, renders }, { reads: 1, charges: 1, renders: 1 });
   assert.deepEqual(store.binaries.get(expectedKey), JOINED_PDF_BYTES);
-  assert.equal((await get()).headers.get("x-sbl-pdf-source"), "r2-cache");
+  assert.equal((await get()).headers.get("x-sbl-pdf-source"), "cache");
   assert.deepEqual({ reads, charges, renders }, { reads: 2, charges: 1, renders: 1 });
 });
 
@@ -510,7 +564,7 @@ test("PDF callers share one delayed miss through the cache fill and pay their ow
   delayedWrite.resolve();
   for (const result of await Promise.all([first, second, duringFill])) assert.deepEqual(result.pdf, JOINED_PDF_BYTES);
   assert.deepEqual({ reads, charges, renders, writes }, { reads: 1, charges: 3, renders: 1, writes: 1 });
-  assert.equal((await render()).source, "r2-cache");
+  assert.equal((await render()).source, "cache");
   assert.deepEqual({ reads, charges }, { reads: 2, charges: 3 });
 });
 
@@ -533,7 +587,7 @@ test("a PDF caller can rejoin a pending lookup or retry after all prior callers 
     await assert.rejects(first, /aborted/);
     const replacement = renderReportV3Pdf(report, { cacheStore: store });
     delayed.resolve();
-    assert.equal((await replacement).source, "r2-cache");
+    assert.equal((await replacement).source, "cache");
     assert.equal(reads, attempt);
   }
 });
@@ -590,7 +644,7 @@ test("PDF render quota and second cache read failures prevent a blind cache fill
     onCacheMiss: () => { charges++; },
     localHtmlToPdf: async () => assert.fail("unexpected render")
   };
-  assert.equal((await renderReportV3Pdf(report, options)).source, "r2-cache");
+  assert.equal((await renderReportV3Pdf(report, options)).source, "cache");
   assert.deepEqual({ reads, charges }, { reads: 2, charges: 1 });
   await assert.rejects(renderReportV3Pdf(report, options), /cache unavailable/);
   assert.deepEqual({ reads, charges }, { reads: 4, charges: 2 });
@@ -633,7 +687,7 @@ test("H2 single-flight: a joiner gets the PDF when the first caller disconnects,
   assert.deepEqual(store.binaries.get(reportPdfBlobKeyV3(rep)), JOINED_PDF_BYTES, "the render filled the cache");
 
   const later = await renderReportV3Pdf(rep, localPdfOptions(store, renderer.render));
-  assert.equal(later.source, "r2-cache");
+  assert.equal(later.source, "cache");
   assert.equal(renderer.calls.length, 1);
 });
 

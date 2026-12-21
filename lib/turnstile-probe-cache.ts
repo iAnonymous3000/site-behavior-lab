@@ -6,7 +6,7 @@ export type TurnstileProbeResult = "verified" | "misconfigured" | "unavailable";
 export const TURNSTILE_PROBE_SETTLED_TTL_MS = 60_000;
 /** How long an unavailable answer stands: a transient Siteverify failure, retried soon. */
 export const TURNSTILE_PROBE_UNAVAILABLE_TTL_MS = 5_000;
-/** The most probes one isolate runs at once for the unauthenticated ingress preflight. */
+/** Concurrent probes per isolate while a settled answer remains usable. */
 export const TURNSTILE_PROBE_MAX_IN_FLIGHT = 2;
 
 /**
@@ -39,30 +39,43 @@ export function createTurnstileProbeCache(options: {
   now?: () => number;
 }): { get(secret: string): Promise<TurnstileProbeResult> } {
   const now = options.now ?? Date.now;
-  let settled: { settledAt: number; holdMs: number; result: TurnstileProbeResult; secret: string } | undefined;
-  let inFlight = 0;
+  let settled: { sequence: number; settledAt: number; holdMs: number; result: TurnstileProbeResult; secret: string } | undefined;
+  let sequence = 0;
+  // Keep deadlines only. A cancelled Worker request can lose its finally
+  // block. Release its reservation before the first decision past expiry.
+  const reservations = new Map<number, number>();
   return {
     async get(secret) {
+      const started = now();
+      for (const [ticket, expires] of reservations) {
+        if (expires >= started) break;
+        reservations.delete(ticket);
+      }
       const known = settled?.secret === secret ? settled : undefined;
-      const age = known ? now() - known.settledAt : Infinity;
+      const age = known && started >= known.settledAt ? started - known.settledAt : Infinity;
       if (known && age < known.holdMs) return known.result;
       if (
         known &&
-        inFlight >= TURNSTILE_PROBE_MAX_IN_FLIGHT &&
+        reservations.size >= TURNSTILE_PROBE_MAX_IN_FLIGHT &&
         age <= known.holdMs + TURNSTILE_CONFIGURATION_PROBE_TIMEOUT_MS
       ) {
         return known.result;
       }
-      inFlight += 1;
+      const ticket = ++sequence;
+      reservations.set(ticket, started + TURNSTILE_CONFIGURATION_PROBE_TIMEOUT_MS);
       let result: TurnstileProbeResult;
       try {
         result = await options.probe(secret);
       } catch {
         result = "unavailable";
       } finally {
-        inFlight -= 1;
+        reservations.delete(ticket);
       }
+      // Each caller gets its own result. Only the latest started of the
+      // completed probes may supply a cached answer to future callers.
+      if (settled && settled.sequence > ticket) return result;
       settled = {
+        sequence: ticket,
         settledAt: now(),
         holdMs: result === "unavailable" ? TURNSTILE_PROBE_UNAVAILABLE_TTL_MS : TURNSTILE_PROBE_SETTLED_TTL_MS,
         result,

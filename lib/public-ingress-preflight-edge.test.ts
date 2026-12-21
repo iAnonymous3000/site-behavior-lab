@@ -28,6 +28,10 @@ test("the production Worker refuses a client past the ingress preflight ceiling 
     mf = new Miniflare({
       modules: true, scriptPath: path.join(dir, "scan-admission-path-runtime.test.js"), modulesRoot: dir,
       compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
+      bindings: {
+        SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT: "1".repeat(40),
+        SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256: "2".repeat(64)
+      },
       durableObjects: { SCANNER: { className: "ScanAdmissionPathHarness", useSQLite: true } },
       durableObjectsPersist: false, log: new Log(LogLevel.ERROR),
       // A recognized secret with the probe's dummy token: Siteverify's answer
@@ -106,6 +110,43 @@ test("the production Worker refuses a client past the ingress preflight ceiling 
     const neighbour = await preflight("203.0.113.21", ALLOWED_ORIGIN);
     assert.equal(neighbour.status, 200, "another client is not refused by this client's charges");
     await neighbour.arrayBuffer();
+
+    const ingressState = async (failNext = false) =>
+      await (await mf!.dispatchFetch("https://scanner.invalid/__harness/ingress", {
+        method: failNext ? "POST" : "GET"
+      })).json() as { preflights: number; peeks: number };
+    const start = await ingressState(true);
+    const unavailable = await preflight("203.0.113.22", ALLOWED_ORIGIN);
+    assert.equal(unavailable.status, 503);
+    await unavailable.arrayBuffer();
+    assert.deepEqual(await ingressState(), { preflights: start.preflights + 1, peeks: 0 });
+    const recovered = await preflight("203.0.113.22", ALLOWED_ORIGIN);
+    assert.equal(recovered.status, 200);
+    await recovered.arrayBuffer();
+    assert.deepEqual(await ingressState(), { preflights: start.preflights + 2, peeks: 0 });
+
+    // The Worker supplies its own revision, even if the scanner says otherwise.
+    const health = async (index: number) => mf!.dispatchFetch(
+      "https://scanner.invalid/" + (index % 2 ? "%61pi/health/" : "api/health"),
+      { method: index % 2 ? "HEAD" : "GET", headers: { "cf-connecting-ip": "203.0.113.23" } }
+    );
+    const first = await health(0);
+    assert.equal(first.status, 200);
+    const identity = await first.json() as Record<string, unknown>;
+    assert.equal(identity.workerDeployment, "1".repeat(40));
+    assert.equal(identity.workerBundleSha256, "2".repeat(64));
+    for (let i = 1; i < 30; i++) {
+      const allowed = await health(i);
+      assert.equal(allowed.status, 200, String(i));
+      await allowed.arrayBuffer();
+    }
+    for (const i of [30, 31]) {
+      const denied = await health(i);
+      assert.equal(denied.status, 429);
+      assert.ok(denied.headers.has("retry-after"));
+      if (i === 31) assert.equal(await denied.text(), "");
+    }
+    assert.deepEqual(await ingressState(), { preflights: start.preflights + 2, peeks: 0 });
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });

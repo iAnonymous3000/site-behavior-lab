@@ -8,10 +8,10 @@
  */
 
 import dns from "node:dns/promises";
-import { cnameHostsForRequestV3, cnameHostsForWebSocketsV3 } from "../cname-hosts";
+import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
+import { cnameHostsForRequestV3, cnameHostsForWebSocketsV3, isTrackingCnameCloakV3 } from "../cname-hosts";
 import { attributeDomainV3 } from "../entity-catalog";
 import {
-  isTrackingCnameCloakV3,
   type CnameCloakV3,
   type NetworkRequestV3,
   type WebSocketRecordV3
@@ -32,6 +32,7 @@ export type CnameProbeOptionsV3 = {
   timeoutMs?: number;
   /** Optional wall-clock epoch ms deadline bounding the entire CNAME probe. */
   deadlineAtMs?: number;
+  signal?: AbortSignal;
   registrableDomain: (hostname: string) => string;
   shieldsMatchHost?: (targetHost: string, requestedHost: string) => boolean;
   resolveCnameChain?: CnameResolverFnV3;
@@ -121,7 +122,7 @@ export async function runCnameProbeV3(
   const unresolvedHosts = new Set(allCandidates);
   const capOmittedCount = Math.max(0, allCandidates.length - candidates.length);
   const deadlineAtMs = options.deadlineAtMs;
-  if (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs) {
+  if (options.signal?.aborted || (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs)) {
     return {
       cloaks: [],
       cloakTargetByHost: new Map(),
@@ -142,7 +143,7 @@ export async function runCnameProbeV3(
 
   const worker = async () => {
     while (cursor < candidates.length) {
-      if (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs) {
+      if (options.signal?.aborted || (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs)) {
         timedOut = true;
         break;
       }
@@ -166,12 +167,10 @@ export async function runCnameProbeV3(
               maxHops: options.maxHops ?? DEFAULT_MAX_HOPS,
               timeoutMs: perHostTimeoutMs
             });
-        resolution =
-          remainingMs !== undefined
-            ? await withDeadline(lookupPromise, remainingMs)
-            : await lookupPromise;
+        const lookup = waitForScanOperationV3(lookupPromise, options.signal);
+        resolution = remainingMs !== undefined ? await withDeadline(lookup, remainingMs) : await lookup;
       } catch (err) {
-        if (err instanceof CnameDeadlineError) {
+        if (err instanceof CnameDeadlineError || options.signal?.aborted) {
           timedOut = true;
           deadlineOmitted += 1;
           break;

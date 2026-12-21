@@ -1,6 +1,6 @@
 /** Shared service contacts for the scanner, verifier, public report and index. */
 import { partyKey } from "../domain-utils";
-import { cnameHostsForRequestV3, cnameHostsForWebSocketsV3 } from "./cname-hosts";
+import { cnameHostsForRequestV3, cnameHostsForWebSocketsV3, filterTrackingCnameCloaksV3, inferFirstPartySiteDomainV3, isTrackingCnameCloakV3 } from "./cname-hosts";
 import {
   attributeDomainV3,
   hasEntityCatalogV3,
@@ -9,11 +9,9 @@ import {
   lookupEntityV3
 } from "./entity-catalog";
 import {
-  filterTrackingCnameCloaksV3,
   isPreV34ScannerVersionV3,
   isPreV37ScannerVersionV3,
   isPreV311ScannerVersionV3,
-  isTrackingCnameCloakV3,
   SERVICE_CATEGORIES_V3,
   type CnameCloakV3,
   type EntityAttributionV3,
@@ -27,6 +25,16 @@ export function visitFirstPartyV3(arm: ScanArmV3, canonicalDomain: string): stri
   const url = URL.canParse(arm.finalUrl) ? new URL(arm.finalUrl) : null;
   const host = url && /^https?:$/.test(url.protocol) ? url.hostname : canonicalDomain;
   return partyKey(host).toLowerCase();
+}
+
+/** Use the same first party for a visit's summary, stage counts and request filters. */
+export function reportSiteDomainV3(
+  report: Pick<ScanReportV3, "canonicalDomain" | "provenance">,
+  arm: ScanArmV3
+): string | null {
+  return isPreV34ScannerVersionV3(report.provenance.scannerVersion)
+    ? inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+    : visitFirstPartyV3(arm, report.canonicalDomain);
 }
 
 export function normalizeFirstPartyRegV3(

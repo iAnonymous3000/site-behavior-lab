@@ -18,6 +18,13 @@ import {
   startPublicScanProxy
 } from "./public-scan-proxy";
 
+// Compute byte allowances from the literal wire messages independently
+// of the proxy's accounting. Fixture responses suppress automatic Date.
+const okHeaders = Buffer.byteLength("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n");
+const postHeaders = (path: string, port: number, n: number) => Buffer.byteLength(
+  `POST ${path} HTTP/1.1\r\nHost: public.test:${port}\r\nContent-Length: ${n}\r\nConnection: close\r\n\r\n`
+);
+
 test("response bytes have a distinct identity from the request-count ceiling", () => {
   assert.equal(PUBLIC_SCAN_PROXY_RESPONSE_BYTE_BUDGET_NAME, "response-bytes");
   assert.notEqual(PUBLIC_SCAN_PROXY_RESPONSE_BYTE_BUDGET_NAME, "request-capture");
@@ -51,6 +58,81 @@ test("public scan proxy refuses private DNS results before opening the upstream 
       reason: "non-public-address"
     }
   ]);
+});
+
+test("a client that leaves during CONNECT lookup or dialing cannot strand an upstream", { timeout: 5000 }, async t => {
+  for (const duringDns of [false, true]) {
+    const started = Promise.withResolvers<void>();
+    const resolved = Promise.withResolvers<void>();
+    const dials: net.Socket[] = [];
+    const proxy = await startPublicScanProxy({
+      resolveHost: async () => {
+        if (duringDns) {
+          started.resolve();
+          await resolved.promise;
+        }
+        return [{ address: "1.1.1.1", family: 4 }];
+      },
+      connectUpstreamForTests: () => {
+        const socket = new net.Socket();
+        dials.push(socket);
+        started.resolve();
+        return socket;
+      }
+    });
+    t.after(() => proxy.close());
+    const url = new URL(proxy.server);
+    const browser = net.connect(Number(url.port), url.hostname);
+    browser.on("error", () => {});
+    t.after(() => { browser.destroy(); });
+    browser.write("CONNECT fixture.test:443 HTTP/1.1\r\nHost: fixture.test:443\r\n\r\n");
+    await started.promise;
+    browser.end();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    resolved.resolve();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(dials.length, duringDns ? 0 : 1);
+    assert.ok(dials.every(socket => socket.destroyed), "pre-connect FIN releases every open dial");
+  }
+});
+
+test("a plain HTTP request cannot dial without space for its header block", async t => {
+  let dials = 0;
+  const proxy = await startPublicScanProxy({
+    uploadByteLimitBytes: 8,
+    resolveHost: async () => [{ address: "1.1.1.1", family: 4 }],
+    connectUpstreamForTests: () => {
+      dials++;
+      const socket = new net.Socket();
+      setImmediate(() => socket.destroy(new Error("not connected")));
+      return socket;
+    }
+  });
+  t.after(() => proxy.close());
+  await rawProxyGet(proxy.server, "http://fixture.test/resource").catch(() => {});
+  assert.equal(dials, 0);
+  assert.equal(proxy.getDiagnostics().uploadByteBudget.captureLoss?.count, 1);
+});
+
+test("a proxy failure belongs only to its interval, even past the examples cap", async t => {
+  const { visitLimits } = await import("./v3/online/run");
+  const proxy = await startPublicScanProxy({
+    resolveHost: async () => [{ address: "127.0.0.1", family: 4 }],
+    transactionLimit: MAX_RECORDED_PROXY_BLOCKS + 1
+  });
+  t.after(() => proxy.close());
+  const before = proxy.getDiagnostics();
+  for (let i = 0; i <= MAX_RECORDED_PROXY_BLOCKS; i++) {
+    const check = visitLimits(proxy);
+    await rawProxyGet(proxy.server, "http://fixture.test/resource").catch(() => {});
+    assert.equal(check(), "loss");
+    assert.equal(visitLimits(proxy)(), null);
+  }
+  assert.deepEqual(before.blockedTargetCounts, {});
+  assert.equal(proxy.blockedTargets.length, MAX_RECORDED_PROXY_BLOCKS);
+  assert.equal(proxy.getDiagnostics().blockedTargetCounts?.["non-public-address"], MAX_RECORDED_PROXY_BLOCKS + 1);
+  await rawProxyGet(proxy.server, "http://fixture.test/resource").catch(() => {});
+  assert.equal(visitLimits(proxy)(), "exhausted");
 });
 
 test("the production dial receives the verified address, never the hostname, on both proxy paths", async (t) => {
@@ -536,7 +618,7 @@ test("public scan proxy closes and records a malformed upstream status without p
   const upstreamSockets = trackServerSockets(upstream);
   await listen(upstream);
   const upstreamPort = portOf(upstream);
-  const proxy = await budgetTestProxy(16);
+  const proxy = await budgetTestProxy(okHeaders + 16);
 
   t.after(async () => {
     await proxy.close();
@@ -554,7 +636,7 @@ test("public scan proxy closes and records a malformed upstream status without p
 
   const valid = await rawProxyGet(proxy.server, `http://public.test:${upstreamPort}/valid`);
   assert.equal(rawResponseBody(valid).toString(), "ok");
-  assert.equal(proxy.getDiagnostics().responseByteBudget.forwardedBytes, 2);
+  assert.equal(proxy.getDiagnostics().responseByteBudget.forwardedBytes, okHeaders + 2);
   assert.equal(upstreamHits, 2);
 });
 
@@ -987,13 +1069,15 @@ test("public scan proxy forwards a normal HTTP upload and meters it separately f
       received += chunk.byteLength;
     });
     request.on("end", () => {
+      response.sendDate = false;
       response.setHeader("Connection", "close");
       response.end(String(received));
     });
   });
   await listen(upstream);
   const upstreamPort = portOf(upstream);
-  const proxy = await budgetTestProxy(64, 6);
+  const head = postHeaders("/upload", upstreamPort, 5);
+  const proxy = await budgetTestProxy(okHeaders + 64, head + 6);
 
   t.after(async () => {
     await proxy.close();
@@ -1006,13 +1090,13 @@ test("public scan proxy forwards a normal HTTP upload and meters it separately f
   assert.deepEqual(proxy.getDiagnostics().uploadByteBudget, {
     name: "request-upload",
     family: "requests",
-    limitBytes: 6,
-    forwardedBytes: 5,
+    limitBytes: head + 6,
+    forwardedBytes: head + 5,
     remainingBytes: 1,
     limitReached: false,
     captureLoss: null
   });
-  assert.equal(proxy.getDiagnostics().responseByteBudget.forwardedBytes, 1);
+  assert.equal(proxy.getDiagnostics().responseByteBudget.forwardedBytes, okHeaders + 1);
 });
 
 test("public scan proxy truncates an oversized HTTP upload before bytes exceed the aggregate cap", async (t) => {
@@ -1036,7 +1120,8 @@ test("public scan proxy truncates an oversized HTTP upload before bytes exceed t
   });
   await listen(upstream);
   const upstreamPort = portOf(upstream);
-  const proxy = await budgetTestProxy(64, 16);
+  const head = postHeaders("/oversized", upstreamPort, 1024 * 1024);
+  const proxy = await budgetTestProxy(okHeaders + 64, head + 16);
 
   t.after(async () => {
     await proxy.close();
@@ -1051,8 +1136,8 @@ test("public scan proxy truncates an oversized HTTP upload before bytes exceed t
   assert.deepEqual(proxy.getDiagnostics().uploadByteBudget, {
     name: "request-upload",
     family: "requests",
-    limitBytes: 16,
-    forwardedBytes: 16,
+    limitBytes: head + 16,
+    forwardedBytes: head + 16,
     remainingBytes: 0,
     limitReached: true,
     captureLoss: {
@@ -1142,7 +1227,7 @@ test("public scan proxy forwards a socket-level HTTP response below the aggregat
   const upstream = responseServer(() => "hello");
   await listen(upstream);
   const upstreamPort = portOf(upstream);
-  const proxy = await budgetTestProxy(6);
+  const proxy = await budgetTestProxy(okHeaders + 6);
 
   t.after(async () => {
     await proxy.close();
@@ -1155,8 +1240,8 @@ test("public scan proxy forwards a socket-level HTTP response below the aggregat
   assert.deepEqual(proxy.getDiagnostics().responseByteBudget, {
     name: "response-bytes",
     family: "requests",
-    limitBytes: 6,
-    forwardedBytes: 5,
+    limitBytes: okHeaders + 6,
+    forwardedBytes: okHeaders + 5,
     remainingBytes: 1,
     limitReached: false,
     captureLoss: null
@@ -1171,7 +1256,7 @@ test("public scan proxy permits an exact HTTP byte-cap response, then refuses ne
   });
   await listen(upstream);
   const upstreamPort = portOf(upstream);
-  const proxy = await budgetTestProxy(5);
+  const proxy = await budgetTestProxy(okHeaders + 5);
 
   t.after(async () => {
     await proxy.close();
@@ -1186,8 +1271,8 @@ test("public scan proxy permits an exact HTTP byte-cap response, then refuses ne
   assert.deepEqual(proxy.getDiagnostics().responseByteBudget, {
     name: "response-bytes",
     family: "requests",
-    limitBytes: 5,
-    forwardedBytes: 5,
+    limitBytes: okHeaders + 5,
+    forwardedBytes: okHeaders + 5,
     remainingBytes: 0,
     limitReached: true,
     captureLoss: null
@@ -1211,7 +1296,7 @@ test("public scan proxy truncates a socket-level HTTP response that exceeds the 
   const upstream = responseServer(() => "abcdef");
   await listen(upstream);
   const upstreamPort = portOf(upstream);
-  const proxy = await budgetTestProxy(5);
+  const proxy = await budgetTestProxy(okHeaders + 5);
 
   t.after(async () => {
     await proxy.close();
@@ -1224,8 +1309,8 @@ test("public scan proxy truncates a socket-level HTTP response that exceeds the 
   assert.deepEqual(proxy.getDiagnostics().responseByteBudget, {
     name: "response-bytes",
     family: "requests",
-    limitBytes: 5,
-    forwardedBytes: 5,
+    limitBytes: okHeaders + 5,
+    forwardedBytes: okHeaders + 5,
     remainingBytes: 0,
     limitReached: true,
     captureLoss: {
@@ -1267,7 +1352,7 @@ test("public scan proxy aggregates one byte budget across HTTP responses and CON
   await Promise.all([listen(httpUpstream), listen(tunnelUpstream)]);
   const httpPort = portOf(httpUpstream);
   const tunnelPort = portOf(tunnelUpstream);
-  const proxy = await budgetTestProxy(10);
+  const proxy = await budgetTestProxy(2 * okHeaders + 10);
 
   t.after(async () => {
     await proxy.close();
@@ -1287,8 +1372,8 @@ test("public scan proxy aggregates one byte budget across HTTP responses and CON
   assert.deepEqual(proxy.getDiagnostics().responseByteBudget, {
     name: "response-bytes",
     family: "requests",
-    limitBytes: 10,
-    forwardedBytes: 10,
+    limitBytes: 2 * okHeaders + 10,
+    forwardedBytes: 2 * okHeaders + 10,
     remainingBytes: 0,
     limitReached: true,
     captureLoss: {
@@ -1333,6 +1418,7 @@ async function proxyGet(proxyServer: string, targetUrl: string): Promise<string>
 function responseServer(body: () => string): http.Server {
   return http.createServer((_request, response) => {
     const payload = body();
+    response.sendDate = false;
     response.setHeader("Content-Length", Buffer.byteLength(payload));
     response.setHeader("Connection", "close");
     response.end(payload);

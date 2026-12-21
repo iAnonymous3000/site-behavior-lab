@@ -29,6 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       current: ${{ steps.candidate.outputs.current }}
+      worker_sha256: ${{ steps.candidate.outputs.worker_sha256 }}
       # The attempt that deployed and kept the record. A rerun of the failed
       # signing job alone runs as a later attempt and reuses this job's
       # outputs and artifact, so the signing job names the record by this
@@ -74,6 +75,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINER_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: dea2502fea1fef952043925374196ae9
+          EXPECTED_WORKER_SHA256: ${{ steps.candidate.outputs.worker_sha256 }}
           PUBLISHED_EVIDENCE: ${{ steps.candidate.outputs.evidence }}
           WRANGLER_SEND_METRICS: "false"
         run: |
@@ -84,8 +86,9 @@ jobs:
       - name: Verify provider image and live scanner revision
         if: steps.candidate.outputs.current == 'true'
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINER_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINER_READ_TOKEN || secrets.CLOUDFLARE_CONTAINER_DEPLOY_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: dea2502fea1fef952043925374196ae9
+          EXPECTED_WORKER_SHA256: ${{ steps.candidate.outputs.worker_sha256 }}
           EXPECTED_IMAGE: ${{ steps.candidate.outputs.image }}
           CI_RUN_ID: ${{ steps.candidate.outputs.ci_run }}
           WRANGLER_SEND_METRICS: "false"
@@ -138,6 +141,7 @@ jobs:
       - name: Hold the deployment record to this commit and run
         env:
           RECORD: ${{ runner.temp }}/production-deployment-record/production-container-readback.json
+          VERIFIED_WORKER: ${{ needs.deploy.outputs.worker_sha256 }}
           DEPLOY_RUN_ATTEMPT: ${{ needs.deploy.outputs.attempt }}
         run: |
           set -euo pipefail
@@ -153,6 +157,10 @@ jobs:
             }
             if (String(record?.deployRun?.id) !== process.env.GITHUB_RUN_ID || String(record?.deployRun?.attempt) !== deployAttempt) {
               throw new Error("the record is of another deployment run");
+            }
+            if (record.schemaVersion !== 2 || !/^[0-9a-f]{64}$/.test(record.workerBundleSha256 ?? "") ||
+                record.workerBundleSha256 !== process.env.VERIFIED_WORKER) {
+              throw new Error("the record does not identify the verified Worker module");
             }
             if (!/^registry\.cloudflare\.com\/[0-9a-f]{32}\/site-behavior-lab-scanner@sha256:[0-9a-f]{64}$/.test(record?.image ?? "")) {
               throw new Error("the record names no immutable production image");

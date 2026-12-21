@@ -1,3 +1,4 @@
+import { sameWebsiteName } from "../website-name";
 import directory from "./federal.json";
 import index from "./publications.json";
 import { reviewedCase, sourceAt, type PublicCase } from "./questions";
@@ -25,8 +26,7 @@ export const sourceUrl = (entry: Pick<Published, "id" | "revision">) =>
     : "https://sitebehavior.org/v3/reports/" + entry.id + ".json";
 export const reviewPath = (item: PublicCase) => "/investigate/cases/" + item.slug + "/";
 
-export const matchesDomain = (domain: string, canonical: string) =>
-  domain === canonical || (!canonical.startsWith("www.") && domain === "www." + canonical);
+export const matchesDomain = sameWebsiteName;
 
 export function lookup(domain: string) {
   const report = publications.find(row => matchesDomain(domain, row.domain));

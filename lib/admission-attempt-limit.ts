@@ -1,3 +1,4 @@
+import { decodePathSegment } from "./edge-path-segment";
 import { INVESTIGATION_PATH } from "./v3/online/protocol";
 import { edgeClientIdentity } from "./client-identity";
 import { scanCorsHeaders } from "./cors";
@@ -130,11 +131,9 @@ export function decodeCanonicalPath(pathname: string): string | null {
   const parts = pathname.split("/");
   const decoded: string[] = [];
   for (const part of parts) {
-    try {
-      decoded.push(decodeURIComponent(part));
-    } catch {
-      return null;
-    }
+    const segment = decodePathSegment(part);
+    if (segment === null) return null;
+    decoded.push(segment);
   }
   const joined = decoded.join("/");
   return joined.length > 1 ? joined.replace(/\/+$/, "") || "/" : joined;

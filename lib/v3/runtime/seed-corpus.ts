@@ -1,10 +1,10 @@
+import { createPdfCleanupV3 } from "../storage/pdf-cleanup";
 import { parseStrictJson } from "../../strict-json";
 import { storedReportV3Digest } from "../redaction";
 import { canonicalReportExpiryV3 } from "../report-expiry";
 import { DERIVED_COUNTS_VERSION_V3, type ScanReportV3 } from "../schema";
 import { validateReportEvidenceV3 } from "../summary-evidence";
 import {
-  deleteCachedReportPdfsV3,
   expiringRetentionBlobKeyV3,
   isValidReportBlobKeyForIdV3,
   readSeedManifestV3,
@@ -150,6 +150,7 @@ export async function runSeedHydration(
   seedDir: string,
   primaryBlobStore?: SeedPrimaryStore
 ): Promise<SeedCounts & { complete: boolean }> {
+  const removePdfs = primaryBlobStore && createPdfCleanupV3(primaryBlobStore);
   const manifest = await readSeedManifestV3(seedDir);
   if (!manifest || manifest.reports.length === 0) {
     return { hydrated: 0, skipped: 0, rejected: 0, complete: manifest !== null };
@@ -417,9 +418,7 @@ export async function runSeedHydration(
         indexWatermarkPromoted = true;
       }
       if (primaryBlobStore && (existing !== undefined || needsPrimarySync)) {
-        await deleteCachedReportPdfsV3(primaryBlobStore, report.reportId, {
-          reportDigest: existing?.reportDigest
-        });
+        await removePdfs?.(report.reportId, existing?.reportDigest);
       }
       if (needsIndex) {
         // When an existing corpus row already has matching parent and child rows
@@ -554,9 +553,7 @@ export async function runSeedHydration(
         }
         const retired = await reportIndex.retireSupersededSeedRowIfCurrent(reportId, effectiveManifestIso);
         if (retired && !(await isSupersededByNewerManifest())) {
-          await deleteCachedReportPdfsV3(primaryBlobStore, reportId, {
-            reportDigest: state.reportDigest
-          });
+          await removePdfs?.(reportId, state.reportDigest);
         }
       } catch {
         // Transient storage/index failure: leave the row intact for retry.

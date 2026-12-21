@@ -448,6 +448,12 @@ const METHODOLOGY_FACTS: {
       label: "Shields route passing non-HTTP requests through"
     },
     {
+      statement: /inert local replacement/,
+      file: RUN_ARM_FILE,
+      text: "const local = shieldsReplacementV3(detailed.redirect, method);",
+      label: "local replacement of supported blocked requests"
+    },
+    {
       statement: /\bconsent\s+verification and the typing test on a report from before <code>sbl-v3\.2\.0<\/code>/,
       file: "lib/v3/schema.ts",
       text: "return isScannerVersionBeforeV3(scannerVersion, 2);",

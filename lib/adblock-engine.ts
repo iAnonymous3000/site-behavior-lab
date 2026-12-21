@@ -1,6 +1,10 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import { getDomainWithoutSuffix } from "tldts";
+import contract from "../tools/adblock-wasm/reproducibility-contract.json";
+import lists from "./adblock-wasm/brave-default-filters.meta.json";
 import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 
 // Server-only: loads Brave's adblock engine (vendored WASM) plus the vendored
@@ -32,6 +36,7 @@ type AdblockEngineLike = {
   checkWithMethod(url: string, sourceUrl: string, requestType: string, method: string): boolean;
   checkDetailed?(url: string, sourceUrl: string, requestType: string, method: string): string;
   sourceCount?(): number;
+  skipCnameForDocument?(url: string): boolean;
 };
 
 export type AdblockDetailedResult = {
@@ -135,65 +140,77 @@ function vendorRequire(): NodeRequire {
 
 type AdblockWasmGlue = {
   AdblockEngine: {
-    new (rules: string): AdblockEngineLike;
-    newWithDebug?: (rules: string) => AdblockEngineLike;
+    newWithDebug: (rules: string) => AdblockEngineLike;
   };
 };
 
-let enginePromise: Promise<AdblockEngineLike | null> | null = null;
-let detailedEnginePromise: Promise<AdblockEngineLike | null> | null = null;
+function verifyBytes(bytes: Buffer, pin: { bytes: number; sha256: string } | undefined) {
+  if (!pin || bytes.length !== pin.bytes || createHash("sha256").update(bytes).digest("hex") !== pin.sha256) {
+    throw new Error("Adblock snapshot integrity check failed.");
+  }
+}
 
-function readVendoredFilterRules(): string {
+function readDesktopRules(): string {
   const gz = readFileSync(path.join(ADBLOCK_DIR, "brave-default-filters.txt.gz"));
-  return gunzipSync(gz).toString("utf8");
+  if (gz.length !== lists.gzipBytes) throw new Error("Incorrect filter bundle length.");
+  const bytes = gunzipSync(gz, { maxOutputLength: lists.rawBytes });
+  verifyBytes(bytes, { bytes: lists.rawBytes, sha256: lists.rulesDigest });
+  const rules = bytes.toString("utf8");
+  const headers = [...rules.matchAll(/^! ===== source: (https:\/\/\S+) =====\n/gm)];
+  if (headers.length !== lists.sourceCount) throw new Error("Unexpected number of filter sources.");
+  // Keep the original source indices and line numbers for attribution.
+  return headers.map(([marker, url], i) => {
+    if (url !== lists.sources[i].url) throw new Error("Unexpected filter source order.");
+    if (/\/brave-(?:android|ios)-specific\.txt$/.test(url)) return marker;
+    return rules.slice(headers[i].index, headers[i + 1]?.index);
+  }).join("");
 }
 
-function loadWasmGlue(): AdblockWasmGlue {
-  const runtimeRequire = vendorRequire();
-  return runtimeRequire(path.join(ADBLOCK_DIR, "sbl_adblock_wasm.js")) as AdblockWasmGlue;
-}
-
-async function loadEngine(): Promise<AdblockEngineLike | null> {
-  try {
-    const glue = loadWasmGlue();
-    const rules = readVendoredFilterRules();
-    return new glue.AdblockEngine(rules);
-  } catch {
-    return null;
+// The pinned snapshot contains only document-domain exceptions to $cname.
+// They suppress the additional filter lookup, never the DNS observation.
+function cnameExceptions(rules: string) {
+  const hosts = new Set<string>();
+  const entities = new Set<string>();
+  for (const [, host] of rules.matchAll(/^@@\|\|([a-z0-9.-]+(?:\.\*)?)\^\$cname\r?$/gm)) {
+    if (host.endsWith(".*")) entities.add(host.slice(0, -2));
+    else hosts.add(host);
   }
+  return (documentUrl: string) => {
+    const host = URL.parse(documentUrl)?.hostname.toLowerCase().replace(/\.$/, "");
+    if (!host) return false;
+    for (const exception of hosts) if (host === exception || host.endsWith(`.${exception}`)) return true;
+    return entities.has(getDomainWithoutSuffix(host, { allowPrivateDomains: true }) ?? "");
+  };
 }
 
-async function loadDetailedEngine(): Promise<AdblockEngineLike | null> {
+function loadDesktopEngine(): AdblockEngineLike | null {
   try {
-    const glue = loadWasmGlue();
-    const rules = readVendoredFilterRules();
-    if (typeof glue.AdblockEngine.newWithDebug === "function") {
-      return glue.AdblockEngine.newWithDebug(rules);
+    for (const name of ["sbl_adblock_wasm.js", "sbl_adblock_wasm_bg.wasm"]) {
+      const pin = contract.outputs.find(file => file.path === `lib/adblock-wasm/${name}`);
+      verifyBytes(readFileSync(path.join(ADBLOCK_DIR, name)), pin);
     }
-    return new glue.AdblockEngine(rules);
+    const glue = vendorRequire()(path.join(ADBLOCK_DIR, "sbl_adblock_wasm.js")) as AdblockWasmGlue;
+    const rules = readDesktopRules();
+    const engine = glue.AdblockEngine.newWithDebug(rules);
+    if (!engine.checkDetailed || engine.sourceCount?.() !== lists.sourceCount) return null;
+    engine.skipCnameForDocument = cnameExceptions(rules);
+    return engine;
   } catch {
     return null;
   }
 }
 
-/** Lazily loads and caches the wasm adblock engine for the process. Null when unavailable. */
+// Next can bundle this module into multiple server chunks. The boolean and
+// detailed APIs share one verified ruleset and one WASM heap across chunks.
+const ENGINE = Symbol.for(`sbl.adblock.desktop.v1.${lists.rulesDigest}.${contract.outputs.map(o => o.sha256).join(".")}`);
+const processCache = globalThis as typeof globalThis & { [ENGINE]?: Promise<AdblockEngineLike | null> };
+
 export function getAdblockEngine(): Promise<AdblockEngineLike | null> {
-  if (!enginePromise) {
-    enginePromise = loadEngine();
-  }
-  return enginePromise;
+  return processCache[ENGINE] ??= Promise.resolve().then(loadDesktopEngine);
 }
 
-/**
- * Lazily loads and caches the debug-enabled wasm adblock engine (`FilterSet::new(true)`),
- * exposing matched rule text, list URL, exception rule, `$redirect`, `$removeparam`,
- * and Brave Standard vs. Aggressive verdicts via {@link checkAdblockDetailed}.
- */
 export function getDetailedAdblockEngine(): Promise<AdblockEngineLike | null> {
-  if (!detailedEnginePromise) {
-    detailedEnginePromise = loadDetailedEngine();
-  }
-  return detailedEnginePromise;
+  return getAdblockEngine();
 }
 
 const EMPTY_DETAILED_RESULT: AdblockDetailedResult = {
@@ -271,12 +288,7 @@ export function shortFilterListName(listUrl: string | null | undefined): string 
 
 export function adblockListMeta(): AdblockListMeta | null {
   try {
-    const runtimeRequire = vendorRequire();
-    const meta = runtimeRequire(path.join(ADBLOCK_DIR, "brave-default-filters.meta.json")) as {
-      sourceCount: number;
-      fetchedAt: string;
-      manifestDigest: string;
-    };
+    const meta = lists;
     if (
       !Number.isSafeInteger(meta.sourceCount) ||
       meta.sourceCount <= 0 ||

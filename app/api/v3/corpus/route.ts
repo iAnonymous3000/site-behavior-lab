@@ -44,6 +44,14 @@ export async function GET(request: Request): Promise<Response> {
 async function handleCorpusQueryV3(request: Request): Promise<Response> {
   try {
     assertReportReadRateLimit(clientKeyFromRequest(request));
+    const params = new URL(request.url).searchParams;
+    const offsets = params.getAll("offset");
+    const offset = Number(offsets[0] ?? 0);
+    if (offsets.length > 1 || (offsets.length && !/^[0-9]+$/.test(offsets[0])) || !Number.isSafeInteger(offset)) {
+      return NextResponse.json({ ok: false, error: "The offset must be a single non-negative safe integer." }, {
+        status: 400, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" }
+      });
+    }
     const ctx = await getV3RuntimeContext();
     const pending = await ctx.ensureSeedCorpus?.();
     if (pending) {
@@ -59,7 +67,6 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
         }
       );
     }
-    const params = new URL(request.url).searchParams;
 
     const view = params.get("view");
     if (view === "stats") {
@@ -80,7 +87,6 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
         return NextResponse.json({ ok: false, error: "Invalid site history domain." }, { status: 400 });
       }
       const limit = parsePositiveInt(params.get("limit"), 25, 100);
-      const offset = Math.max(0, parseOptionalInt(params.get("offset")) ?? 0);
       const now = new Date().toISOString();
       const [history, total] = await Promise.all([
         ctx.reportIndex.getSiteHistory(domain, limit, now, offset),
@@ -115,7 +121,7 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
       minThirdPartyDomains: parseOptionalInt(params.get("minThirdPartyDomains")),
       sort,
       limit: parsePositiveInt(params.get("limit"), 50, 200),
-      offset: parseOptionalInt(params.get("offset")) ?? 0
+      offset
     };
 
     const result = await ctx.reportIndex.queryCorpus(filters);
@@ -138,5 +144,5 @@ function parsePositiveInt(raw: string | null, fallback: number, max: number): nu
 function parseOptionalInt(raw: string | null): number | undefined {
   if (!raw) return undefined;
   const n = Number(raw);
-  return Number.isFinite(n) ? Math.floor(n) : undefined;
+  return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
 }

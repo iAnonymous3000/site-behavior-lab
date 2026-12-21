@@ -2,7 +2,7 @@ import dns from "node:dns/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import net from "node:net";
 import { type Duplex, type Readable, type Writable } from "node:stream";
-import { isPublicIpAddressCompared } from "./address-kernel-comparison";
+import { addressComparison, isPublicIpAddressCompared } from "./address-kernel-comparison";
 import { RESPONSE_BYTE_CAPTURE_LOSS_DETAIL } from "./capture-loss-detail-contract";
 import { isIpAddress, normalizeHostname } from "./ip-safety";
 import { assertPublicHttpUrlShape, isAuthoritativeDnsFailure } from "./url-safety";
@@ -126,6 +126,8 @@ export const MAX_RECORDED_PROXY_BLOCKS = 100;
  * first query was dropped would be refused here where it loads today.
  */
 export const PUBLIC_SCAN_PROXY_DNS_LOOKUP_TIMEOUT_MS = 35_000;
+const TCP_CONNECT_MS = 12_000;
+const UPSTREAM_IDLE_MS = 30_000;
 
 type PublicScanProxyByteBudgetName =
   | typeof PUBLIC_SCAN_PROXY_RESPONSE_BYTE_BUDGET_NAME
@@ -146,6 +148,8 @@ export type PublicScanProxyDiagnostics = {
    * so evidence-quality decisions must use this diagnostic instead.
    */
   invalidUpstreamResponseCount: number;
+  /** Target-free cumulative counts. The capped examples can stop growing. */
+  blockedTargetCounts?: Partial<Record<BlockedProxyTarget["reason"], number>>;
   trafficBudget: {
     name: typeof PUBLIC_SCAN_PROXY_TRAFFIC_BUDGET_NAME;
     family: "requests";
@@ -165,7 +169,7 @@ export type PublicScanProxyDiagnostics = {
     name: typeof PUBLIC_SCAN_PROXY_RESPONSE_BYTE_BUDGET_NAME;
     family: "requests";
     limitBytes: number;
-    /** HTTP response-body bytes plus raw upstream CONNECT tunnel bytes. */
+    /** Normalized HTTP status line, headers and body plus raw upstream CONNECT bytes. */
     forwardedBytes: number;
     remainingBytes: number;
     /** The cap was reached; capture loss exists only when a stream was cut. */
@@ -176,7 +180,7 @@ export type PublicScanProxyDiagnostics = {
     name: typeof PUBLIC_SCAN_PROXY_UPLOAD_BYTE_BUDGET_NAME;
     family: "requests";
     limitBytes: number;
-    /** Plain HTTP request-body bytes plus raw client-to-upstream CONNECT bytes. */
+    /** Normalized HTTP request line, headers and body plus raw client-to-upstream CONNECT bytes. */
     forwardedBytes: number;
     remainingBytes: number;
     /** The cap was reached; capture loss exists only when a stream was cut. */
@@ -225,6 +229,9 @@ type StartPublicScanProxyOptions = {
   uniqueTargetLimit?: number;
   /** Test override that can only shorten the per-lookup DNS backstop. */
   dnsLookupTimeoutMs?: number;
+  /** Test overrides can shorten but cannot extend these backstops. */
+  connectTimeoutMs?: number;
+  idleTimeoutMs?: number;
   resolveHost?: ResolvePublicHost;
   /** Routes an already validated, pinned target in deterministic socket tests. */
   connectUpstreamForTests?: (target: Readonly<PinnedTarget>) => net.Socket;
@@ -290,66 +297,46 @@ export async function startPublicScanProxy(options: StartPublicScanProxyOptions 
     normalizeTransactionLimit(options.transactionLimit),
     normalizeUniqueTargetLimit(options.uniqueTargetLimit)
   );
-  const upstreamResponseDiagnostics = new UpstreamResponseDiagnostics();
+  const blockedTargetCounts: NonNullable<PublicScanProxyDiagnostics["blockedTargetCounts"]> = {};
   const dialUpstream: UpstreamDialer = options.dialUpstreamForTests ?? net.connect;
   const rawConnectUpstream =
     options.connectUpstreamForTests ?? ((target: Readonly<PinnedTarget>) => defaultConnectUpstream(target, dialUpstream));
+  const connectMs = normalizePositiveBoundedLimit(options.connectTimeoutMs ?? TCP_CONNECT_MS, TCP_CONNECT_MS, "connect time");
+  const idleMs = normalizePositiveBoundedLimit(options.idleTimeoutMs ?? UPSTREAM_IDLE_MS, UPSTREAM_IDLE_MS, "idle time");
   let closing = false;
   const connectUpstream = (target: Readonly<PinnedTarget>): net.Socket => {
     const socket = rawConnectUpstream(target);
     trackSocket(socket, sockets);
+    const expire = () => socket.destroy(Object.assign(new Error("Proxy upstream timeout"), { code: "ETIMEDOUT" }));
+    const timer = setTimeout(expire, connectMs);
+    timer.unref();
+    socket.once("close", () => clearTimeout(timer));
+    socket.once("connect", () => {
+      clearTimeout(timer);
+      socket.setTimeout?.(idleMs, expire);
+    });
     if (closing) socket.destroy();
     return socket;
   };
 
+  const state: ProxyState = {
+    allowNonStandardPorts: options.allowNonStandardPortsForTests === true,
+    allowedLoopbackTarget, resolveHost, blockedTargets, blockedTargetCounts, pinnedTargets,
+    trafficBudget, responseByteBudget, uploadByteBudget, connectUpstream
+  };
   const server = http.createServer((request, response) => {
-    handleHttpProxyRequest(request, response, {
-      allowNonStandardPorts: options.allowNonStandardPortsForTests === true,
-      allowedLoopbackTarget,
-      resolveHost,
-      blockedTargets,
-      pinnedTargets,
-      trafficBudget,
-      upstreamResponseDiagnostics,
-      responseByteBudget,
-      uploadByteBudget,
-      connectUpstream
-    }).catch(() => {
+    handleHttpProxyRequest(request, response, state).catch(() => {
       if (!response.destroyed) response.destroy();
     });
   });
 
   server.on("connect", (request, socket, head) => {
-    handleHttpsConnect(request, socket, head, {
-      allowNonStandardPorts: options.allowNonStandardPortsForTests === true,
-      allowedLoopbackTarget,
-      resolveHost,
-      blockedTargets,
-      pinnedTargets,
-      trafficBudget,
-      upstreamResponseDiagnostics,
-      responseByteBudget,
-      uploadByteBudget,
-      connectUpstream
-    }).catch(() => {
+    handleHttpsConnect(request, socket, head, state).catch(() => {
       if (!socket.destroyed) socket.destroy();
     });
   });
 
-  server.on("upgrade", (request, socket) => {
-    handleUpgradeRequest(request, socket, {
-      allowNonStandardPorts: options.allowNonStandardPortsForTests === true,
-      allowedLoopbackTarget,
-      resolveHost,
-      blockedTargets,
-      pinnedTargets,
-      trafficBudget,
-      upstreamResponseDiagnostics,
-      responseByteBudget,
-      uploadByteBudget,
-      connectUpstream
-    });
-  });
+  server.on("upgrade", (request, socket) => handleUpgradeRequest(request, socket, state));
 
   server.on("connection", (socket) => trackSocket(socket, sockets));
 
@@ -376,7 +363,8 @@ export async function startPublicScanProxy(options: StartPublicScanProxyOptions 
     server: `http://127.0.0.1:${address.port}`,
     blockedTargets,
     getDiagnostics: () => ({
-      invalidUpstreamResponseCount: upstreamResponseDiagnostics.invalidResponseCount,
+      invalidUpstreamResponseCount: blockedTargetCounts["invalid-upstream-response"] ?? 0,
+      blockedTargetCounts: { ...blockedTargetCounts },
       trafficBudget: trafficBudget.snapshot(),
       responseByteBudget: responseByteBudget.snapshot(),
       uploadByteBudget: uploadByteBudget.snapshot()
@@ -395,6 +383,27 @@ export async function startPublicScanProxy(options: StartPublicScanProxyOptions 
   };
 }
 
+function hasTransferCapacity(state: ProxyState) {
+  for (const budget of [state.responseByteBudget, state.uploadByteBudget]) {
+    if (!budget.hasCapacity()) {
+      budget.recordCaptureLoss();
+      return false;
+    }
+  }
+  return true;
+}
+
+// Count normalized start lines, fields and terminating CRLF without
+// retaining values. Chunk framing and transport overhead are excluded.
+function headerBytes(firstLine: string, fields: http.OutgoingHttpHeaders) {
+  let bytes = firstLine.length + 4;
+  for (const [name, values] of Object.entries(fields)) {
+    if (values === undefined) continue;
+    for (const value of Array.isArray(values) ? values : [values]) bytes += name.length + 4 + String(value).length;
+  }
+  return bytes;
+}
+
 async function handleHttpProxyRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -402,18 +411,17 @@ async function handleHttpProxyRequest(
 ): Promise<void> {
   const targetUrl = parseHttpProxyUrl(request);
   if (!state.trafficBudget.claim(targetUrl)) {
-    recordBlockedTarget(state.blockedTargets, targetUrl ? safeTargetLabel(targetUrl) : "unknown", "resource-limit");
+    recordBlockedTarget(state, targetUrl ? safeTargetLabel(targetUrl) : "unknown", "resource-limit");
     response.destroy();
     return;
   }
   if (!targetUrl || targetUrl.protocol !== "http:") {
-    recordBlockedTarget(state.blockedTargets, request.url ?? "unknown", "invalid-target");
+    recordBlockedTarget(state, request.url ?? "unknown", "invalid-target");
     response.destroy();
     return;
   }
 
-  if (!state.responseByteBudget.hasCapacity()) {
-    state.responseByteBudget.recordCaptureLoss();
+  if (!hasTransferCapacity(state)) {
     response.destroy();
     return;
   }
@@ -422,23 +430,30 @@ async function handleHttpProxyRequest(
   try {
     target = await getPinnedTarget(targetUrl, state);
   } catch (error) {
-    recordBlockedTarget(state.blockedTargets, safeTargetLabel(targetUrl), blockedReasonFromError(error));
+    recordBlockedTarget(state, safeTargetLabel(targetUrl), blockedReasonFromError(error));
     response.destroy();
     return;
   }
 
+  if (response.destroyed || request.socket.destroyed) return;
+  const path = `${targetUrl.pathname}${targetUrl.search}`;
+  const headers = proxyRequestHeaders(request.headers, targetUrl.host);
+  if (!hasTransferCapacity(state) ||
+      !state.uploadByteBudget.claimHeaders(headerBytes(`${request.method} ${path} HTTP/1.1`, headers))) {
+    response.destroy();
+    return;
+  }
   let uploadCapped = false;
   let upstreamOutcomeRecorded = false;
   const recordUpstreamFailure = (error: unknown) => {
     if (uploadCapped || upstreamOutcomeRecorded) return;
     upstreamOutcomeRecorded = true;
-    recordBlockedTarget(state.blockedTargets, safeTargetLabel(targetUrl), upstreamFailureReason(error));
+    recordBlockedTarget(state, safeTargetLabel(targetUrl), upstreamFailureReason(error));
   };
   const recordInvalidUpstreamResponse = () => {
     if (upstreamOutcomeRecorded) return;
     upstreamOutcomeRecorded = true;
-    state.upstreamResponseDiagnostics.recordInvalidResponse();
-    recordBlockedTarget(state.blockedTargets, safeTargetLabel(targetUrl), "invalid-upstream-response");
+    recordBlockedTarget(state, safeTargetLabel(targetUrl), "invalid-upstream-response");
   };
 
   const upstream = http.request(
@@ -447,8 +462,8 @@ async function handleHttpProxyRequest(
       port: target.port,
       family: target.family,
       method: request.method,
-      path: `${targetUrl.pathname}${targetUrl.search}`,
-      headers: proxyRequestHeaders(request.headers, targetUrl.host),
+      path,
+      headers,
       createConnection: () => state.connectUpstream(target)
     },
     (upstreamResponse) => {
@@ -460,6 +475,12 @@ async function handleHttpProxyRequest(
       }
       if (!isValidPublicScanProxyUpstreamStatusLine(upstreamResponse.statusCode, upstreamResponse.statusMessage)) {
         recordInvalidUpstreamResponse();
+        upstreamResponse.destroy();
+        response.destroy();
+        return;
+      }
+      const statusLine = `HTTP/${upstreamResponse.httpVersion} ${upstreamResponse.statusCode} ${upstreamResponse.statusMessage ?? ""}`;
+      if (!state.responseByteBudget.claimHeaders(headerBytes(statusLine, upstreamResponse.headersDistinct))) {
         upstreamResponse.destroy();
         response.destroy();
         return;
@@ -479,6 +500,9 @@ async function handleHttpProxyRequest(
     }
   );
 
+  response.once("close", () => {
+    if (!response.writableFinished) upstream.destroy();
+  });
   upstream.on("error", (error) => {
     if (isHttpParserError(error)) {
       recordInvalidUpstreamResponse();
@@ -541,21 +565,30 @@ async function handleHttpsConnect(
   // used to run with no listener attached, so a routine reset in that window
   // took down the whole scanner container.
   clientSocket.on("error", () => clientSocket.destroy());
+  // Node hands off CONNECT before DNS or the dial has settled. Stop an
+  // abandoned dial here, then let the pipes own normal half-closes.
+  let dialing: net.Socket | undefined;
+  const abandon = () => {
+    dialing?.destroy();
+    if (!clientSocket.destroyed) clientSocket.destroy();
+  };
+  clientSocket.once("end", abandon);
+  clientSocket.once("close", abandon);
+  clientSocket.read(0);
 
   const targetUrl = parseConnectUrl(request.url ?? "");
   if (!state.trafficBudget.claim(targetUrl)) {
-    recordBlockedTarget(state.blockedTargets, targetUrl ? safeTargetLabel(targetUrl) : request.url ?? "unknown", "resource-limit");
+    recordBlockedTarget(state, targetUrl ? safeTargetLabel(targetUrl) : request.url ?? "unknown", "resource-limit");
     closeTunnel(clientSocket, 509);
     return;
   }
   if (!targetUrl) {
-    recordBlockedTarget(state.blockedTargets, request.url ?? "unknown", "invalid-target");
+    recordBlockedTarget(state, request.url ?? "unknown", "invalid-target");
     closeTunnel(clientSocket, 400);
     return;
   }
 
-  if (!state.responseByteBudget.hasCapacity()) {
-    state.responseByteBudget.recordCaptureLoss();
+  if (!hasTransferCapacity(state)) {
     closeTunnel(clientSocket, 509);
     return;
   }
@@ -564,20 +597,31 @@ async function handleHttpsConnect(
   try {
     target = await getPinnedTarget(targetUrl, state);
   } catch (error) {
-    recordBlockedTarget(state.blockedTargets, safeTargetLabel(targetUrl), blockedReasonFromError(error));
+    recordBlockedTarget(state, safeTargetLabel(targetUrl), blockedReasonFromError(error));
     closeTunnel(clientSocket, 403);
     return;
   }
 
+  if (clientSocket.destroyed || clientSocket.readableEnded) return;
+  if (!hasTransferCapacity(state)) {
+    closeTunnel(clientSocket, 509);
+    return;
+  }
   const upstream = state.connectUpstream(target);
+  dialing = upstream;
   let uploadCapped = false;
   // Once the 200 has gone out, the client socket carries the browser's TLS
   // record stream. Any further status line would be injected INTO that stream.
   let tunnelEstablished = false;
 
   upstream.once("connect", () => {
-    if (!state.responseByteBudget.hasCapacity()) {
-      state.responseByteBudget.recordCaptureLoss();
+    clientSocket.off("close", abandon);
+    clientSocket.off("end", abandon);
+    if (clientSocket.destroyed || clientSocket.readableEnded) {
+      upstream.destroy();
+      return;
+    }
+    if (!hasTransferCapacity(state)) {
       upstream.destroy();
       closeTunnel(clientSocket, 509);
       return;
@@ -593,7 +637,7 @@ async function handleHttpsConnect(
   });
 
   upstream.once("error", (error) => {
-    if (!uploadCapped) recordBlockedTarget(state.blockedTargets, safeTargetLabel(targetUrl), upstreamFailureReason(error));
+    if (!uploadCapped) recordBlockedTarget(state, safeTargetLabel(targetUrl), upstreamFailureReason(error));
     if (tunnelEstablished) {
       // An upstream reset AFTER the tunnel opened (the ordinary case: the site
       // RSTs mid-response) must terminate the tunnel, never write to it.
@@ -621,11 +665,11 @@ function handleUpgradeRequest(request: IncomingMessage, socket: Duplex, state: P
   // not a malformed request and not a private-network block.
   const targetUrl = parseUpgradeProxyUrl(request);
   if (!state.trafficBudget.claim(targetUrl)) {
-    recordBlockedTarget(state.blockedTargets, targetUrl ? safeTargetLabel(targetUrl) : request.url ?? "unknown", "resource-limit");
+    recordBlockedTarget(state, targetUrl ? safeTargetLabel(targetUrl) : request.url ?? "unknown", "resource-limit");
     closeTunnel(socket, 509);
     return;
   }
-  recordBlockedTarget(state.blockedTargets, targetUrl ? safeTargetLabel(targetUrl) : request.url ?? "unknown", "upgrade-blocked");
+  recordBlockedTarget(state, targetUrl ? safeTargetLabel(targetUrl) : request.url ?? "unknown", "upgrade-blocked");
   closeTunnel(socket, 400);
 }
 
@@ -636,23 +680,11 @@ type ProxyState = {
   blockedTargets: BlockedProxyTarget[];
   pinnedTargets: Map<string, Promise<PinnedTarget>>;
   trafficBudget: ProxyTrafficBudget;
-  upstreamResponseDiagnostics: UpstreamResponseDiagnostics;
+  blockedTargetCounts: NonNullable<PublicScanProxyDiagnostics["blockedTargetCounts"]>;
   responseByteBudget: AggregateByteBudget<typeof PUBLIC_SCAN_PROXY_RESPONSE_BYTE_BUDGET_NAME>;
   uploadByteBudget: AggregateByteBudget<typeof PUBLIC_SCAN_PROXY_UPLOAD_BYTE_BUDGET_NAME>;
   connectUpstream: (target: Readonly<PinnedTarget>) => net.Socket;
 };
-
-class UpstreamResponseDiagnostics {
-  private invalidResponses = 0;
-
-  get invalidResponseCount(): number {
-    return this.invalidResponses;
-  }
-
-  recordInvalidResponse(): void {
-    this.invalidResponses += 1;
-  }
-}
 
 async function getPinnedTarget(targetUrl: URL, state: ProxyState): Promise<PinnedTarget> {
   const hostname = normalizeHostname(targetUrl.hostname);
@@ -782,7 +814,7 @@ async function resolvePinnedTarget(
   }
 
   if (!addresses.every(({ address }) => isPublicIpAddressCompared(address, "proxy-connect-addresses"))) {
-    throw new ProxyTargetBlockedError("non-public-address");
+    throw new ProxyTargetBlockedError(addressComparison.available() ? "non-public-address" : "local-upstream-failure");
   }
 
   // Pin the literal the public check read, never the string it was handed.
@@ -904,7 +936,7 @@ function parseUpgradeProxyUrl(request: IncomingMessage): URL | null {
 }
 
 function proxyRequestHeaders(headers: IncomingMessage["headers"], host: string): http.OutgoingHttpHeaders {
-  const forwarded: http.OutgoingHttpHeaders = { ...headers, host };
+  const forwarded: http.OutgoingHttpHeaders = { ...headers, host, connection: "close" };
   delete forwarded["proxy-authorization"];
   delete forwarded["proxy-connection"];
   return forwarded;
@@ -924,10 +956,11 @@ function closeTunnel(socket: Duplex, status: 400 | 403 | 502 | 509): void {
 }
 
 function recordBlockedTarget(
-  blockedTargets: BlockedProxyTarget[],
+  { blockedTargets, blockedTargetCounts }: ProxyState,
   target: string,
   reason: BlockedProxyTarget["reason"]
 ): void {
+  blockedTargetCounts[reason] = (blockedTargetCounts[reason] ?? 0) + 1;
   const entry = { target, reason };
   if (blockedTargets.length < MAX_RECORDED_PROXY_BLOCKS) {
     blockedTargets.push(entry);
@@ -1017,6 +1050,16 @@ class AggregateByteBudget<Name extends PublicScanProxyByteBudgetName> {
 
   hasCapacity(): boolean {
     return this.forwardedBytes < this.limitBytes;
+  }
+
+  // Never forward part of a header block.
+  claimHeaders(bytes: number): boolean {
+    if (bytes > this.limitBytes - this.forwardedBytes) {
+      this.recordCaptureLoss();
+      return false;
+    }
+    this.forwardedBytes += bytes;
+    return true;
   }
 
   claim(requestedBytes: number): { allowedBytes: number; exceeded: boolean } {

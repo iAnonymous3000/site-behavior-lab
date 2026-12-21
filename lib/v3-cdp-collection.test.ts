@@ -15,8 +15,8 @@ test("a redirected visit keeps acquisition order, realm identity and first obser
     url: () => pageUrl,
     parentFrame: () => null,
     isDetached: () => false,
-    async evaluate(_script: unknown, key?: string) {
-      if (!key) return { local: ["early"], session: [] };
+    async evaluate(_script: unknown, key?: unknown) {
+      if (typeof key !== "object") return { local: ["early"], session: [] };
       reads.push("frame");
       return {
         local: [{ key: "early", bytes: 4 }], session: [], localOk: true, sessionOk: true,

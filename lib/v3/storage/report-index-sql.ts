@@ -2,6 +2,8 @@
 export type SqlExecutorV3 = {
   /** Whether the backing SQL engine accepts explicit `BEGIN IMMEDIATE` / `COMMIT` statements. */
   supportsTransactions?: boolean;
+  /** The HTTP adapter can batch the trusted idempotent schema in one request. */
+  initializeSchema?(): Promise<void>;
   exec(sql: string): Promise<void> | void;
   run(sql: string, params?: readonly unknown[]): Promise<{ changes: number }> | { changes: number };
   all<T = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<T[]> | T[];
@@ -68,7 +70,8 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     request_count INTEGER NOT NULL DEFAULT 0,
     domain_count INTEGER NOT NULL DEFAULT 0,
     request_ids TEXT,
-    PRIMARY KEY (report_id, entity)
+    PRIMARY KEY (report_id, entity),
+    FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_report_entities_entity ON report_entities(entity, scanned_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_report_entities_parent ON report_entities(parent_org, scanned_at DESC)`,
@@ -82,16 +85,19 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     server_side_tagging INTEGER NOT NULL DEFAULT 0,
     has_identifiers INTEGER NOT NULL DEFAULT 0,
     request_count INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (report_id, platform, endpoint_host)
+    PRIMARY KEY (report_id, platform, endpoint_host),
+    FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_report_beacons_platform ON report_beacons(platform)`,
+  `CREATE INDEX IF NOT EXISTS idx_report_beacons_sgtm ON report_beacons(server_side_tagging)`,
   `CREATE TABLE IF NOT EXISTS index_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS expired_corpus_reports (
     report_id TEXT PRIMARY KEY,
-    expires_at TEXT NOT NULL
+    expires_at TEXT NOT NULL,
+    blob_cleaned_at TEXT
   )`
 ];
 
@@ -160,7 +166,7 @@ export const REQUIRED_V3_INDEX_SCHEMA: Readonly<Record<string, readonly string[]
     "request_count"
   ],
   index_meta: ["key", "value"],
-  expired_corpus_reports: ["report_id", "expires_at"]
+  expired_corpus_reports: ["report_id", "expires_at", "blob_cleaned_at"]
 };
 
 /**
@@ -191,7 +197,7 @@ const ADDITIVE_REPORT_MIGRATION_COLUMNS: ReadonlySet<string> = new Set(
  * - Missing tables are created by `CREATE TABLE IF NOT EXISTS ...`.
  * - Missing additive columns in `V3_INDEX_ADDITIVE_REPORT_MIGRATIONS` on
  *   `reports` are added by `ALTER TABLE reports ADD COLUMN ...`.
- * - `report_entities.request_ids` is also an additive migration.
+ * - `report_entities.request_ids` and `expired_corpus_reports.blob_cleaned_at` are also additive.
  * - Any other missing column on an existing required table (e.g., `reports.canonical_domain`)
  *   cannot be repaired by `init()`
  *   and must fail closed.
@@ -210,6 +216,7 @@ export function findUnmigratableV3IndexSchemaItems(
       if (presentCols.has(col)) continue;
       if (table === "reports" && ADDITIVE_REPORT_MIGRATION_COLUMNS.has(col)) continue;
       if (table === "report_entities" && col === "request_ids") continue;
+      if (table === "expired_corpus_reports" && col === "blob_cleaned_at") continue;
       unmigratable.push(`${table}.${col}`);
     }
   }

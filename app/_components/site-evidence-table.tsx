@@ -224,15 +224,15 @@ export function SiteEvidenceTable({
                 </th>
                 <td className={styles.numericColumn} data-label="Third-party requests">
                   {!row.requestEvidenceComplete && <span className={styles.bound}>at least </span>}
-                  {row.thirdPartyRequests.toLocaleString()}
+                  {row.thirdPartyRequests.toLocaleString("en-US")}
                 </td>
                 <td className={styles.numericColumn} data-label="Third-party tracking-service requests">
                   {!row.requestEvidenceComplete && <span className={styles.bound}>at least </span>}
-                  {row.trackerRequests.toLocaleString()}
+                  {row.trackerRequests.toLocaleString("en-US")}
                 </td>
                 <td className={styles.numericColumn} data-label="Third-party cookies">
                   {row.cookieEvidenceComplete ? (
-                    row.thirdPartyCookies.toLocaleString()
+                    row.thirdPartyCookies.toLocaleString("en-US")
                   ) : (
                     <span className={styles.notMeasured}>Not measured</span>
                   )}

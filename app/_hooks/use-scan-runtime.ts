@@ -118,7 +118,11 @@ export function useScanRuntime({
           url: navigation.targetUrl ?? current.url
         }));
         setReviewInput(null);
-        setUrlNotice("");
+        setUrlNotice(navigation.inspect
+          ? "This older link requested a connection inspection. A v3 visit cannot repeat that check. Only the address was filled in."
+          : navigation.check
+            ? "This older link requested a separate scroll check. A v3 visit records scrolling as part of the visit. Only the address was filled in."
+            : "");
         setUrlError("");
         setPrefilledUrl(navigation.targetUrl);
         setHeldMode(navigation.mode);

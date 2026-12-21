@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import {
   SCANNER_CLEANUP_TIMEOUT_MS,
   runScannerCleanupWithinDeadline,
@@ -8,6 +8,7 @@ import {
 import { waitForScanOperationV3 } from "./wait-for-operation";
 
 type ArmLifetimeOptions = {
+  browser?: Browser;
   signal?: AbortSignal;
   scanDeadlineAtMs?: number;
   armDeadlineSignal?: AbortSignal;
@@ -31,6 +32,7 @@ export function createArmLifecycleV3(
   const armDeadlineAtMs = Math.min(Date.now() + armDeadlineMs, scanDeadlineAtMs ?? Infinity);
   const assertNotAborted = () => {
     if (options.signal?.aborted) throw new Error("Scan arm aborted by caller");
+    if (disconnected || options.browser?.isConnected?.() === false) throw disconnected ?? new BrowserDisconnectedError();
     if (drained) throw stopped.signal.reason;
   };
 
@@ -62,6 +64,12 @@ export function createArmLifecycleV3(
     }, SCANNER_CLEANUP_TIMEOUT_MS);
   };
   const onAbort = () => stop(new Error("Scan arm aborted by caller"));
+  let disconnected: BrowserDisconnectedError | undefined;
+  const onDisconnect = () => {
+    disconnected = new BrowserDisconnectedError();
+    stop(disconnected);
+  };
+  options.browser?.once?.("disconnected", onDisconnect);
   const onDeadlineSignal = () => {
     if (stopped.signal.aborted) return;
     try {
@@ -106,19 +114,30 @@ export function createArmLifecycleV3(
 
   async function run<T>(visit: () => Promise<T>, interrupted: () => T, cleanup: ScannerCleanupOperation[]): Promise<T> {
     try {
-      return await Promise.race([visit(), drainLimit.promise]);
+      const result = await Promise.race([visit(), drainLimit.promise]);
+      assertNotAborted();
+      return result;
     } catch (error) {
       if (!stopped.signal.aborted || error !== stopped.signal.reason) throw error;
       if (options.signal?.aborted) throw new Error("Scan arm aborted by caller");
+      if (disconnected) throw disconnected;
       return interrupted();
     } finally {
       clearTimeout(deadlineTimer);
       clearTimeout(drainTimer);
       options.signal?.removeEventListener("abort", onAbort);
+      options.browser?.off?.("disconnected", onDisconnect);
       options.armDeadlineSignal?.removeEventListener("abort", onDeadlineSignal);
       await Promise.all([runScannerCleanupWithinDeadline(cleanup), closeContext()]);
     }
   }
 
   return { signal: stopped.signal, armDeadlineAtMs, assertNotAborted, acquireContext, waitForSetup, openPage, run };
+}
+
+class BrowserDisconnectedError extends Error {
+  constructor() {
+    super("Chromium disconnected during the visit");
+    this.name = "BrowserDisconnectedError";
+  }
 }

@@ -39,6 +39,12 @@ seconds on success or five seconds on failure. A failure disables the
 offer to run a scan. A successful list cannot prove that writes, readback
 or deletion work. Verify those separately using the deployment checks.
 
+Read `checks.v3Maintenance.cleanup` alongside `checks.v3Readiness`.
+`lastDelete` records the most recent pass with a deletion attempt in this
+process. A failed attempt remains visible through idle passes until another
+pass with successful deletes, or a process restart. An unobserved result
+does not prove delete access. A separate canary checks its own credentials.
+
 ## What readers see
 
 `POST /api/v3/scan` returns the saved deadline in `expiresAt`. The report
@@ -74,6 +80,12 @@ publication and removal rules.
 Keep the blob store private and serve links through the scanner. Do not
 cache unlisted responses at a proxy.
 
+A save intended for public listing first creates an unlisted index entry.
+A capped save promotes the entry only after the index acknowledges it.
+An uncapped save also needs a matching completion lease before promotion.
+If the promotion response is lost, the writer preserves the committed
+objects so that an already listed report remains readable.
+
 A capped save requires a committed index. New uncapped saves start with a
 pending version 2 lease. Both indexed and unindexed readers withhold the
 report until the writer replaces that lease with a record binding the ID,
@@ -98,10 +110,22 @@ index row, even if a later configuration removes the cap.
 The scanner starts bounded cleanup at startup and after successful saves.
 An open server also checks every ten minutes without a new save. A stopped
 or suspended container resumes cleanup on the next start. It processes at
-most 100 reports per pass and resumes large backlogs across passes. For a local SQLite index backed
+most 100 reports per pass and resumes large backlogs across passes.
+A single pass has a budget of 384 object operations, including the shared
+checkpoint, and a 25-second abort signal. It inventories cached PDFs only
+when needed. An already running pass in the same process is shared.
+For a local SQLite index backed
 by shared blobs, `v3/retention/lease-position-v1.json` records where to
 resume listing leases after an index restart. Losing that position can
 delay cleanup. It cannot extend a link or authorize a deletion.
+
+The optional D1 index timestamps new capacity reservations. After one hour,
+a sweep can release a stale reservation only if its unfinished lease and
+index entry still agree. At most four claims run per pass. Later passes
+resume from the saved position. Cleanup leaves report bytes and leases
+for their actual expiry. Older reservations with no reliable start time
+retain their original deadline. A successful cleanup of a retired sample
+records completion without removing the tombstone that prevents fallback.
 
 The scanner retries failed deletions on later passes. The time of physical erasure
 depends on traffic, storage availability and backlog. Check these separately
@@ -113,6 +137,10 @@ when testing in an isolated store.
   JSON under `v3/reports/`, then removes the lease and index row. A failed
   PDF deletion keeps cleanup state for a retry. New transient PDFs are
   rendered on demand without a persistent cache.
+- A permanent report's PDF response uses `x-sbl-pdf-source` to indicate
+  what served this request. A hit can be `filesystem-cache`, `r2-cache`
+  or `cache` for a store with an ambiguous origin. Fresh renders identify
+  the renderer. A cache hit alone cannot identify the original renderer.
 - Keep any storage lifecycle backstop longer than the longest outstanding
   deadline. The [provider review](provider-review.md) recorded eight-day
   rules for report JSON and PDFs. Check the rules on your own bucket and

@@ -289,8 +289,9 @@ test("the exported PDF is navigable and tagged", () => {
   assert.match(call, /outline: true/, "bookmarks come from the document's own headings");
   assert.match(call, /tagged: true/, "a screen reader needs the structure tree");
   // The structural type must admit them, or production silently drops both.
-  assert.match(pdf, /outline: boolean;/);
-  assert.match(pdf, /tagged: boolean;/);
+  const browser = source("lib/local-pdf-browser.ts");
+  assert.match(browser, /outline: boolean;/);
+  assert.match(browser, /tagged: boolean;/);
 });
 
 /**

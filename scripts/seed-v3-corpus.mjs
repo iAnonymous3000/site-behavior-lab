@@ -144,6 +144,19 @@ export async function resolveTargets(opts) {
 }
 
 /** Build the catalog from the same latest-per-site visits chosen by the index. */
+export async function buildCorpusSnapshotV3(memIndex, reports, generatedAt, entityFootprintRowsV3) {
+  const stats = await memIndex.getCorpusOverviewStats();
+  const { items } = await memIndex.queryCorpus({ visibility: "all-public", latestPerSite: true, limit: 200 });
+  const selected = new Set(items.map(row => row.reportId));
+  return {
+    schemaVersion: 1,
+    generatedAt,
+    stats,
+    items,
+    ...buildVendorSnapshotV3(reports.filter(r => selected.has(r.reportId)), entityFootprintRowsV3)
+  };
+}
+
 export function buildVendorSnapshotV3(reports, entityFootprintRowsV3) {
   const entityStats = new Map();
   const parentStats = new Map();
@@ -294,16 +307,7 @@ async function runPublicSeed(opts, modules, targets) {
     };
     await writeFile(path.join(opts.outDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
-    const stats = await memIndex.getCorpusOverviewStats();
-    const { items } = await memIndex.queryCorpus({ visibility: "all-public", latestPerSite: true, limit: 200 });
-    const selected = new Set(items.map(row => row.reportId));
-    const snapshot = {
-      schemaVersion: 1,
-      generatedAt,
-      stats,
-      items,
-      ...buildVendorSnapshotV3(staged.map(item => item.report).filter(r => selected.has(r.reportId)), entityFootprintRowsV3)
-    };
+    const snapshot = await buildCorpusSnapshotV3(memIndex, staged.map(item => item.report), generatedAt, entityFootprintRowsV3);
     await writeFile(path.join(opts.outDir, "corpus-snapshot.json"), JSON.stringify(snapshot), "utf8");
 
     if (opts.syncRuntime) {

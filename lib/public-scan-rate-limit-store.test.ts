@@ -583,7 +583,7 @@ test("the ingress preflight charges no world bucket, so many addresses cannot re
   withDatabase((database, sql) => {
     const now = 60_001;
     for (let client = 0; client < 5_000; client += 1) {
-      assert.deepEqual(chargePublicIngressPreflightRateLimit(sql, clientHashFor(client), now), { allowed: true }, `client ${client}`);
+      assert.deepEqual(chargePublicIngressPreflightRateLimit(sql, clientHashFor(client).slice(-2) + clientHashFor(client).slice(0, -2), now), { allowed: true }, `client ${client}`);
     }
     const buckets = database.prepare("SELECT bucket FROM public_scan_rate_limits").all() as Array<{ bucket: string }>;
     assert.equal(
@@ -591,6 +591,19 @@ test("the ingress preflight charges no world bucket, so many addresses cannot re
       0,
       "only per-client preflight buckets are written"
     );
+  });
+});
+
+test("preflight row pressure stays local to its prefix without evicting active quotas", () => {
+  withDatabase((database, sql) => {
+    const charge = (id: number, time = 60_001) => chargePublicIngressPreflightRateLimit(sql, clientHashFor(id), time);
+    for (let i = 0; i < 64; i++) assert.ok(charge(i).allowed);
+    for (let i = 64; i < 256; i++) assert.equal(charge(i).allowed, false);
+    assert.equal(database.prepare("SELECT count(*) AS n FROM public_scan_rate_limits").get()?.n, 64);
+    for (let i = 1; i < PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE; i++) assert.ok(charge(0).allowed);
+    assert.equal(charge(0).allowed, false);
+    assert.ok(chargePublicIngressPreflightRateLimit(sql, "f".repeat(64), 60_001).allowed);
+    assert.ok(charge(64, 120_000).allowed);
   });
 });
 

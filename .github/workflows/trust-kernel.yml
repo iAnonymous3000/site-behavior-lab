@@ -110,6 +110,9 @@ jobs:
           node scripts/trust-kernel-build.mjs verify
           --out "$RUNNER_TEMP/sbl_trust_kernel_wasm.wasm"
 
+      - name: Build the separate differential harness with text input and output
+        run: node scripts/trust-kernel-build.mjs harness --out "$RUNNER_TEMP/kernel-harness.wasm"
+
       - name: Compile the TypeScript reference
         run: node node_modules/typescript/bin/tsc -p tsconfig.test.json
 
@@ -117,6 +120,7 @@ jobs:
         run: >-
           node scripts/trust-kernel-address-differential.mjs
           --wasm "$RUNNER_TEMP/sbl_trust_kernel_wasm.wasm"
+          --harness "$RUNNER_TEMP/kernel-harness.wasm"
           --report "$RUNNER_TEMP/trust-kernel-differential.json"
 
       - name: Install the pinned Verus release

@@ -40,7 +40,7 @@ async function readHealth(timeoutMs) {
 }
 
 export async function waitForDeployment({
-  expectedImage, expectedCommit,
+  expectedImage, expectedCommit, expectedWorkerSha256,
   // Cloudflare can drain a replaced process for up to 15 minutes. This is a
   // ceiling, not a fixed wait; a matching provider/runtime pair returns at once.
   timeoutMs = 20 * 60_000, pollMs = 10_000,
@@ -50,6 +50,7 @@ export async function waitForDeployment({
   assert.ok(expectedImage?.startsWith(`${IMAGE_REPOSITORY}@sha256:`));
   assert.match(expectedImage.slice(IMAGE_REPOSITORY.length), /^@sha256:[0-9a-f]{64}$/);
   assert.match(expectedCommit ?? "", /^[0-9a-f]{40}$/);
+  assert.match(expectedWorkerSha256 ?? "", /^[0-9a-f]{64}$/);
   assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs > 0);
   assert.ok(Number.isSafeInteger(pollMs) && pollMs > 0);
   const deadline = now() + timeoutMs;
@@ -69,9 +70,11 @@ export async function waitForDeployment({
         lastObservation += `; live revision: ${live?.deployment ?? "unavailable"}`;
         // Never combine a matching image from a previous attempt with a later
         // health response, or accept an observation completed after the deadline.
-        if (live?.deployment === expectedCommit && remaining() > 0) {
+        lastObservation += `; Worker: ${live?.workerDeployment ?? "unavailable"} / ${live?.workerBundleSha256 ?? "unavailable"}`;
+        if (live?.deployment === expectedCommit && live.workerDeployment === expectedCommit &&
+            live.workerBundleSha256 === expectedWorkerSha256 && remaining() > 0) {
           return { observedAt: new Date().toISOString(), sourceCommit: live.deployment,
-            applicationId: app.id, image: app.image };
+            applicationId: app.id, image: app.image, workerBundleSha256: live.workerBundleSha256 };
         }
       }
     } catch (error) {
@@ -93,7 +96,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     deployRunAttempt: positiveInteger(process.env.GITHUB_RUN_ATTEMPT, "GITHUB_RUN_ATTEMPT")
   };
   const readback = await waitForDeployment({
-    expectedImage: process.env.EXPECTED_IMAGE, expectedCommit: process.env.GITHUB_SHA
+    expectedImage: process.env.EXPECTED_IMAGE, expectedCommit: process.env.GITHUB_SHA,
+    expectedWorkerSha256: process.env.EXPECTED_WORKER_SHA256
   });
   const record = deploymentRecord(readback, runs);
   const problems = deploymentRecordProblems(record, { commit: process.env.GITHUB_SHA, ...runs });

@@ -84,7 +84,7 @@ function checkDeployment({ commit, tree, runId, runAttempt }) {
   });
   assert.match(manifest, digest);
   console.log("Verified CI, deployment and health", result);
-  return manifest;
+  return { manifest, image: result.image, worker: result.workerBundleSha256 };
 }
 
 function main(env) {
@@ -102,10 +102,10 @@ function main(env) {
   } else {
     assert.match(env.REQUESTED_VERSION, /^0\.\d+\.\d+(-[-0-9A-Za-z.]+)?$/);
   }
-  const manifest = checkDeployment({ commit: release, runId });
+  const { manifest, image, worker } = checkDeployment({ commit: release, runId });
   console.log("Confirming the current production revision");
   assert.equal(api("git/ref/heads/production").object.sha, release, "Production has moved");
-  appendFileSync(env.GITHUB_OUTPUT, `manifest=${manifest}\nci_run_id=${runId}\n`);
+  appendFileSync(env.GITHUB_OUTPUT, `manifest=${manifest}\nimage=${image}\nworker_sha256=${worker}\nci_run_id=${runId}\n`);
 }
 
 if (import.meta.main) {

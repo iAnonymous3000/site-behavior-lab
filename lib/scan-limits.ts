@@ -56,16 +56,27 @@ type Waiter = {
 // Next may bundle the two route handlers independently in one scanner
 // process. Share their browser pool limit and client charges in that process.
 const poolKey = Symbol.for("site-behavior-lab.scan-slots.v1");
-type Pool = { active: number; investigation: boolean; queue: Waiter[]; timestamps: Map<string,number[]> };
+type Pool = {
+  active: number;
+  investigation: boolean;
+  queue: Waiter[];
+  timestamps: Map<string, number[]>;
+  reads: Map<string, number[]>;
+  pdfs: Map<string, number[]>;
+  lastRateLimitSweepMs: number;
+  lastReportReadLimitSweepMs: number;
+  lastReportPdfLimitSweepMs: number;
+};
 const host = globalThis as typeof globalThis & { [poolKey]?: Pool };
-const pool: Pool = host[poolKey] ??= { active:0, investigation:false, queue:[], timestamps:new Map() };
+const pool: Pool = host[poolKey] ??= {
+  active: 0, investigation: false, queue: [],
+  timestamps: new Map(), reads: new Map(), pdfs: new Map(),
+  lastRateLimitSweepMs: 0, lastReportReadLimitSweepMs: 0, lastReportPdfLimitSweepMs: 0
+};
 const scanTimestampsByClient = pool.timestamps;
-const reportReadTimestampsByClient = new Map<string, number[]>();
-const reportPdfTimestampsByClient = new Map<string, number[]>();
+const reportReadTimestampsByClient = pool.reads;
+const reportPdfTimestampsByClient = pool.pdfs;
 const queue = pool.queue;
-let lastRateLimitSweepMs = 0;
-let lastReportReadLimitSweepMs = 0;
-let lastReportPdfLimitSweepMs = 0;
 
 export function assertRequestBodySize(request: Request): void {
   const contentLength = Number(request.headers.get("content-length") || "0");
@@ -75,8 +86,8 @@ export function assertRequestBodySize(request: Request): void {
 }
 
 export function peekRateLimit(clientKey: string, now = Date.now(), cost = 1): void {
-  sweepRateLimitState(scanTimestampsByClient, now, RATE_LIMIT_WINDOW_MS, lastRateLimitSweepMs, (value) => {
-    lastRateLimitSweepMs = value;
+  sweepRateLimitState(scanTimestampsByClient, now, RATE_LIMIT_WINDOW_MS, pool.lastRateLimitSweepMs, (value) => {
+    pool.lastRateLimitSweepMs = value;
   });
   ensureRateLimitCapacity(scanTimestampsByClient, clientKey, now, RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX, cost, "Too many scan requests. Try again shortly.", "request-limit");
 }
@@ -91,8 +102,8 @@ export function assertRateLimit(clientKey: string, now = Date.now(), cost = 1): 
 }
 
 export function assertReportReadRateLimit(clientKey: string, now = Date.now()): void {
-  sweepRateLimitState(reportReadTimestampsByClient, now, REPORT_READ_RATE_LIMIT_WINDOW_MS, lastReportReadLimitSweepMs, (value) => {
-    lastReportReadLimitSweepMs = value;
+  sweepRateLimitState(reportReadTimestampsByClient, now, REPORT_READ_RATE_LIMIT_WINDOW_MS, pool.lastReportReadLimitSweepMs, (value) => {
+    pool.lastReportReadLimitSweepMs = value;
   });
 
   chargeRateLimit(
@@ -119,8 +130,8 @@ export function assertReportReadRateLimit(clientKey: string, now = Date.now()): 
  * of the JSON their PDF request was never going to compete with.
  */
 export function assertReportPdfRateLimit(clientKey: string, now = Date.now()): void {
-  sweepRateLimitState(reportPdfTimestampsByClient, now, REPORT_READ_RATE_LIMIT_WINDOW_MS, lastReportPdfLimitSweepMs, (value) => {
-    lastReportPdfLimitSweepMs = value;
+  sweepRateLimitState(reportPdfTimestampsByClient, now, REPORT_READ_RATE_LIMIT_WINDOW_MS, pool.lastReportPdfLimitSweepMs, (value) => {
+    pool.lastReportPdfLimitSweepMs = value;
   });
 
   chargeRateLimit(
@@ -363,13 +374,13 @@ export function resetScanLimitStateForTests(): void {
   }
   pool.active = 0;
   pool.investigation = false;
-  lastRateLimitSweepMs = 0;
-  lastReportReadLimitSweepMs = 0;
+  pool.lastRateLimitSweepMs = 0;
+  pool.lastReportReadLimitSweepMs = 0;
   // The PDF bucket's cursor was left behind when its map was added here. Every
   // limiter takes `now` from its caller, so a suite that charges at t=1000
   // after one that swept at a much later timestamp would skip the sweep and
   // inherit the previous test's entries.
-  lastReportPdfLimitSweepMs = 0;
+  pool.lastReportPdfLimitSweepMs = 0;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {

@@ -3,6 +3,7 @@
  * the manifest. The seeder can omit unsuccessful visits, so the number of
  * attempted scans and the number of independent reference labels are unknown.
  */
+import { reportSiteDomainV3 } from "./entity-evidence";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { partyKey } from "../domain-utils";
@@ -16,7 +17,6 @@ import { buildArmSummaryV3 } from "./scanner/summary";
 import {
   completedPhaseV3,
   visitEvidenceGapsV3,
-  inferFirstPartySiteDomainV3,
   isPreV34ScannerVersionV3,
   validateScanReportV3,
   type ScanArmV3,
@@ -86,7 +86,7 @@ export function checkBaseline(report: ScanReportV3, acquisition: "cli" | "ci-cor
   if (!["https:", "http:"].includes(finalUrl.protocol) || partyKey(finalUrl.hostname) !== report.canonicalDomain ||
       !/^https?:$/.test(new URL(report.targetUrl).protocol)) throw new Error("Invalid baseline address");
   if (!isDeepStrictEqual(arm.summary, buildArmSummaryV3({
-    ...arm, firstPartyDomain: inferFirstPartySiteDomainV3(report), catalogDigest: entityCatalogDigest
+    ...arm, firstPartyDomain: reportSiteDomainV3(report, arm), catalogDigest: entityCatalogDigest
   }))) {
     throw new Error("Stored baseline summary disagrees with observations");
   }

@@ -222,7 +222,7 @@ test("the form wires the note, the one submit button and the arrival as the copy
   const hook = source("app/_hooks/use-scan-runtime.ts");
   holds(
     hook,
-    /if \(navigation\.targetUrl\) \{\s*setForm\(\(current\) => \(\{\s*\.\.\.current,\s*url: navigation\.targetUrl \?\? current\.url\s*\}\)\);\s*setReviewInput\(null\);\s*setUrlNotice\(""\);\s*setUrlError\(""\);\s*setPrefilledUrl\(navigation\.targetUrl\);\s*setHeldMode\(navigation\.mode\);\s*\}/,
+    /if \(navigation\.targetUrl\) \{\s*setForm\(\(current\) => \(\{\s*\.\.\.current,\s*url: navigation\.targetUrl \?\? current\.url\s*\}\)\);\s*setReviewInput\(null\);\s*setUrlNotice\(navigation\.inspect\s*\? "[^"]+inspection[^"]*"\s*:\s*navigation\.check\s*\? "[^"]+scroll check[^"]*"\s*:\s*""\);\s*setUrlError\(""\);\s*setPrefilledUrl\(navigation\.targetUrl\);\s*setHeldMode\(navigation\.mode\);\s*\}/,
     "the hook records the address and holds the mode a prefill asked for inside the accepted-target branch"
   );
   assert.equal(hook.match(/setForm\(\(current\) => \(\{ \.\.\.current, url: normalized \}\)\)/g)?.length, 1, "one normalization of the URL in the form");

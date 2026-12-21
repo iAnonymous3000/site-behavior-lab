@@ -2,25 +2,21 @@
 // bytes. Does not execute evidence, interpret website claims or make calls.
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
-import { readFileSync, lstatSync } from "node:fs";
 import { parseStrictJson } from "../lib/strict-json.ts";
-import { verifyStudy } from "./verify-investigation-receipt.mjs";
+import { readDocument, trustedKey, verifyStudy } from "./verify-investigation-receipt.mjs";
 
 const hash = x => createHash("sha256").update(x).digest("hex");
 const digest = value => hash(JSON.stringify(value, (_, v) =>
   v && typeof v === "object" && !Array.isArray(v) ?
     Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v));
-function read(path, max) {
-  const s = lstatSync(path);
-  assert.ok(s.isFile() && s.size <= max);
-  return parseStrictJson(new TextDecoder("utf8", { fatal: true }).decode(readFileSync(path)), max);
-}
 function check(path, pin, keys) {
   assert.match(pin, /^[a-f0-9]{64}$/);
-  const { schema, interpretation, log, originals, checkpoint, ...unknown } = read(path, 51 * 1024 * 1024 + 512 * 1024);
+  keys.forEach(trustedKey);
+  const { data, size } = readDocument(path, 51 * 1024 * 1024 + 512 * 1024);
+  const { schema, interpretation, log, originals, checkpoint, ...unknown } = data;
   assert.deepEqual(unknown, {});
   assert.ok(["sbl-case/1", "sbl-case/2"].includes(schema));
-  if (schema === "sbl-case/1") assert.ok(lstatSync(path).size <= 48 * 1024 * 1024 + 512 * 1024);
+  if (schema === "sbl-case/1") assert.ok(size <= 48 * 1024 * 1024 + 512 * 1024);
   assert.equal(interpretation, "sbl-interpretation/1");
   assert.ok(Array.isArray(log) && log.length && log.length <= 100);
   assert.ok(Array.isArray(originals) && originals.length && originals.length <= 3);
@@ -71,6 +67,9 @@ function check(path, pin, keys) {
         const trusted = keys.find(k => k.publicKey === file.receipt.proof.publicKey);
         assert.ok(trusted);
         signature = verifyStudy(file, trusted).signature;
+      } else {
+        assert.equal(keys.length, 0);
+        assert.deepEqual(Object.keys(file).sort(), ["evidence", "sha256"]);
       }
       records.set(record.study, file.evidence);
       studies.set(record.study, { bytesSha256: record.study, evidenceSha256: file.sha256, signature });
@@ -89,7 +88,7 @@ try {
     console.error("Usage · node scripts/verify-investigation-case.mjs case.json independent-checkpoint [trusted-key.json ...]");
     process.exitCode = 2;
   } else {
-    console.log(JSON.stringify(check(process.argv[2], process.argv[3], process.argv.slice(4).map(p => read(p, 2048))), null, 2));
+    console.log(JSON.stringify(check(process.argv[2], process.argv[3], process.argv.slice(4).map(p => readDocument(p, 2048).data)), null, 2));
   }
 } catch {
   console.error("The case, independent checkpoint or signing keys could not be verified.");

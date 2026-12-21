@@ -33,7 +33,7 @@ import path from "node:path";
  * that built it; lib/address-kernel.test.ts holds the two together. A file
  * with any other bytes is refused before it is compiled.
  */
-export const ADDRESS_KERNEL_SHA256 = "2c99533ef3cc49933e447aeecfcaa2ee68259b64397268c0eefcff262ba0d6bb";
+export const ADDRESS_KERNEL_SHA256 = "9d614600142aa5e37adf7b14dbb2eb78816ca89d6bb714e73b1100a36d1a55b4";
 
 export const ADDRESS_KERNEL_FILE = path.join("lib", "trust-kernel-wasm", "sbl_trust_kernel_wasm.wasm");
 

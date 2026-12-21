@@ -22,6 +22,7 @@ export const ENCRYPTED_WATCH_READ_GLOBAL_RATE_LIMIT_PER_MINUTE = 600;
 export const SCAN_ADMISSION_RECOVERY_RATE_LIMIT_PER_MINUTE = 30;
 export const SCAN_ADMISSION_RECOVERY_GLOBAL_RATE_LIMIT_PER_MINUTE = 300;
 export const PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE = 30;
+const PREFLIGHT_CLIENTS_PER_PREFIX = 64;
 export const PUBLIC_SCAN_RATE_LIMIT_CLEANUP_MAX_ROWS = 64;
 
 export type PublicScanRateLimitCharge = Readonly<{
@@ -192,7 +193,27 @@ export function chargePublicIngressPreflightRateLimit(
     perClient: PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE,
     now
   });
+  // The primary key is namespace/window/hex SHA-256. Bound live rows to
+  // 256 prefixes × 64 clients. An exhausted prefix cannot reset a charged
+  // client or spend another prefix's allowance. Read at most 64 index entries.
+  const prefix = clientWindow.bucket.slice(0, -62);
+  if (sql.exec(
+    `SELECT 1 FROM public_scan_rate_limits
+     WHERE bucket >= ? AND bucket < ? AND bucket <> ?
+     LIMIT 1 OFFSET ${PREFLIGHT_CLIENTS_PER_PREFIX - 1}`,
+    prefix, prefix + "g", clientWindow.bucket
+  ).toArray().length > 0) return { allowed: false, retryAfterSeconds: clientWindow.retryAfterSeconds };
   return evaluateFixedWindows(sql, [clientWindow], now, true, 1);
+}
+
+/** Call inside one transaction. A refused preflight never performs the peek. */
+export function checkPublicIngress(
+  sql: DurableScanJobStoreSql,
+  input: { clientHash: string; quota: PublicScanRateLimitCharge | null },
+  now: number
+) {
+  const charge = chargePublicIngressPreflightRateLimit(sql, input.clientHash, now);
+  return { charge, quotaReady: charge.allowed && !!input.quota && peekPublicScanRateLimit(sql, input.quota, now).allowed };
 }
 
 /**

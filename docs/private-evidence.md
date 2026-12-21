@@ -28,6 +28,11 @@ guarantees anonymity.
 
 ## Recompute locally
 
+For signed files, open the investigation desk over HTTPS or on localhost.
+Browsers restrict [signature verification](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/subtle)
+to secure contexts. You can also use the offline commands below. Checking
+the published scanner key online is optional and requires HTTPS.
+
 Use the [project toolchain](../README.md) and install the locked dependencies
 once. Run from a trusted checkout. First use may compile local TypeScript.
 No browser, model, remote key lookup or API account is needed for these commands.
@@ -91,6 +96,32 @@ Regenerate from a checked original before relying on a copy.
    Compare changed text with the complete dated source. Earlier-only or
    later-only matches can reflect a wording or layout change.
 
+### Reproducing an evidence digest
+
+For a v3 report, serialize the verified report value. For a study's
+`evidenceSha256`, serialize just `evidence`. Validate the document and
+reject duplicate object keys before using a parsed value.
+
+The [existing v3 format](../lib/v3/canonical-json.ts) orders each object's
+keys using these rules. Write canonical decimal [array indices](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-object-type)
+from `0` to `4294967294` first, in numeric order. Sort all other keys,
+including `02` and `4294967295`, by UTF-16 code units. Preserve array
+order and string contents without Unicode normalization. Use ECMAScript
+`JSON.stringify` string escaping and number formatting, no extra whitespace,
+and UTF-8 without a byte-order mark or final newline. Hash those bytes with
+SHA-256. These rules preserve the [property order](https://tc39.es/ecma262/multipage/ordinary-and-exotic-objects-behaviours.html#sec-ordinaryownpropertykeys)
+of previously issued files.
+
+Try this input to check an implementation. Its last character in `z` is a
+combining accent.
+
+```json
+{"z":"e\u0301","4294967295":true,"a":[{"10":1,"2":2}],"02":0,"4294967294":false,"10":"ten","2":"two"}
+```
+
+The canonical form has 97 bytes. Its digest is
+`9593d79185d92ff2aa8a105e135cb8c8ba3eaf2c6334657a36bb6d860206b85e`.
+
 ## Read a selected file through MCP
 
 For a compatible client with a local
@@ -144,11 +175,13 @@ the checkout and use exact, absolute file paths. This example grants the
 reader no network, child process or file write permission.
 
 ```sh
-node node_modules/typescript/bin/tsc -p tsconfig.test.json
+node bin/sbl.mjs --version
 root=$(pwd -P)
 study=/private/location/study.json
 node --permission --allow-fs-read="$root/bin" --allow-fs-read="$root/lib" \
-  --allow-fs-read="$root/.unit-test-dist" --allow-fs-read="$root/node_modules" \
+  --allow-fs-read="$root/.sbl-cli" --allow-fs-read="$root/node_modules" \
+  --allow-fs-read="$root/tsconfig.json" --allow-fs-read="$root/tsconfig.test.json" \
+  --allow-fs-read="$root/tsconfig.cli.json" --allow-fs-read="$root/package-lock.json" \
   --allow-fs-read="$root/package.json" --allow-fs-read="$study" \
   "$root/bin/sbl.mjs" evidence-mcp "$study"
 ```

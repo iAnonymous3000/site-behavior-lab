@@ -39,6 +39,8 @@ test("the production Worker answers /api/metrics with a bare 404 and never forwa
     const json = JSON.stringify({ any: "body" });
     const requests: Array<{ method: string; path: string; headers?: Record<string, string>; body?: string }> = [
       { method: "GET", path: "/api/metrics" },
+      { method: "GET", path: "/api/metrics/" },
+      { method: "GET", path: "/%61pi/%6Detrics?return=%2f" },
       { method: "HEAD", path: "/api/metrics" },
       { method: "GET", path: "/api/metrics?x=1" },
       { method: "POST", path: "/api/metrics" },
@@ -73,14 +75,30 @@ test("the production Worker answers /api/metrics with a bare 404 and never forwa
     }
     assert.deepEqual(await forwardedPaths(), []);
 
+    for (const [route, expected] of [
+      ["/reports%2findex.json", 400],
+      ["/v3%2Freports%2Ftest.json", 400],
+      ["/v3%5Creports/sample.json", 400],
+      ["/%6dcp", 404],
+      ["/api/health/public-ingress?x=1", 404],
+      ["/%61pi/health/public-ingress/?x=2", 404]
+    ] as const) {
+      const result = await mf.dispatchFetch("https://scanner.invalid" + route, {
+        headers: { "cf-connecting-ip": "203.0.113.9" }
+      });
+      await result.arrayBuffer();
+      assert.equal(result.status, expected, route);
+    }
+    assert.deepEqual(await forwardedPaths(), []);
+
     // The nearest other path is forwarded like any unserved one. So the match
     // is exact, and the stand-in does record a forward: the empty list above
     // is a fact about this path and not about the harness.
-    const neighbour = await mf.dispatchFetch("https://scanner.invalid/api/metrics/", {
+    const neighbour = await mf.dispatchFetch("https://scanner.invalid/api/metrics-other", {
       headers: { "cf-connecting-ip": "203.0.113.9" }
     });
     await neighbour.arrayBuffer();
-    assert.deepEqual(await forwardedPaths(), ["/api/metrics/"]);
+    assert.deepEqual(await forwardedPaths(), ["/api/metrics-other"]);
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });

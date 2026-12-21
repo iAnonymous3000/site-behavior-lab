@@ -9,6 +9,22 @@ import { serializePublicSeedReportV3, storedReportV3Digest } from "./v3/redactio
 import type { CorpusOverviewStatsV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
+test("unrepresentable corpus offsets are refused before hydration or SQLite", async () => {
+  let opens = 0;
+  const route = loadTsxModule<{ GET(request: Request): Promise<Response> }>("app/api/v3/corpus/route.ts", {
+    "@/lib/scan-limits": { assertReportReadRateLimit() {}, clientKeyFromRequest() { return "local"; } },
+    "@/lib/v3/runtime/store-context": { getV3RuntimeContext: async () => { opens++; throw new Error("unexpected query"); } }
+  });
+  for (const value of ["1e308", "9007199254740992", "-1", "0.5", "1&offset=4"]) {
+    for (const filter of ["", "domain=shop.example&"]) {
+      const res = await route.GET(new Request(`https://scanner.example/api/v3/corpus?${filter}offset=${value}`));
+      assert.equal(res.status, 400, value);
+      assert.match((await res.json()).error, /offset/i);
+    }
+  }
+  assert.equal(opens, 0);
+});
+
 test("snapshot filters and order match the live corpus route over the same sites", async (t) => {
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
   t.after(close);

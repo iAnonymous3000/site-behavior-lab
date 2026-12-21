@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
-import { HANDLER_HOST, START_ENV_NAMES } from "../core/case-container";
+import { DatabaseSync } from "node:sqlite";
+import { HANDLER_HOST, START_ENV_NAMES, runnerRunsOver, type RunnerRuns } from "../core/case-container";
 import { MAX_RUNNER_OBJECT_BYTES_PER_ATTEMPT, MAX_RUNNER_OBJECTS_PER_ATTEMPT } from "../core/case-runner";
 import { MAX_EVIDENCE_BYTES } from "../core/case-log";
 import { RUNNER_CALL_HEADER, RUNNER_CASE_HEADER, RUNNER_DIGEST_HEADER, RUNNER_TOKEN_HEADER } from "../core/runner-handler";
@@ -446,6 +447,60 @@ test("15. never two runs at once: a live earlier run is destroyed and recorded b
       assert.deepEqual((await openAnswer(caseId)).runnerFlags, [{ slot: "B2", reason: "container-destroy-failed" }], label);
       assert.equal((await recordsOf(caseId, "B1")).run?.destroyed_at_ms, null, label);
     }
+  }
+});
+
+test("a refused replacement never displaces cleanup, and an unwatched exit is recovered on wake", async (t) => {
+  for (const restart of [false, true]) {
+    const db = new DatabaseSync(":memory:");
+    t.after(() => db.close());
+    let refused = true, destroys = 0;
+    const container = {
+      running: false,
+      start() { this.running = true; },
+      async interceptOutboundHttp() {},
+      monitor: () => new Promise<void>(() => {}),
+      async destroy() {
+        if (refused) throw new Error("refused");
+        destroys++;
+        this.running = false;
+      }
+    };
+    const stopped: string[] = [], destroyed: string[] = [];
+    let runs: RunnerRuns;
+    const wake = () => runnerRunsOver({
+      storage: {
+        sql: { exec(query, ...params) {
+          const rows = db.prepare(query).all(...params);
+          return { rowsWritten: 0, toArray: () => rows };
+        } },
+        transactionSync: fn => fn()
+      },
+      now: () => 10, container, handlerFor: props => props,
+      recordStop: slot => { stopped.push(slot); },
+      recordDestroyed: slot => { destroyed.push(slot); },
+      onExit: async slot => { stopped.push(slot); await runs.destroy(slot); }
+    });
+    runs = wake();
+    const start = (slot: "B1" | "B2") => runs.launch({ caseId: "c".repeat(32), attemptId: slot === "B1" ? "a".repeat(32) : "b".repeat(32), slot });
+    assert.deepEqual(await Promise.all([start("B1"), start("B1")]), ["launched", "already-started"]);
+    if (restart) {
+      container.running = false;
+      refused = false;
+      runs = wake();
+      await new Promise(resolve => setImmediate(resolve));
+    } else {
+      assert.equal(await start("B2"), "container-destroy-failed");
+      assert.deepEqual(runs.liveSlots(), ["B1"]);
+      assert.equal(await start("B2"), "already-started");
+      assert.deepEqual(destroyed, []);
+      refused = false;
+      await Promise.all([runs.destroy("B1"), runs.destroy("B1")]);
+    }
+    assert.deepEqual(destroyed, ["B1"]);
+    assert.deepEqual(runs.liveSlots(), []);
+    assert.equal(container.running, false);
+    assert.equal(destroys, 1);
   }
 });
 

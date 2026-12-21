@@ -109,7 +109,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.0
-          cache: npm
+          package-manager-cache: false
 
       - name: Verify exact Node and npm runtime
         run: |
@@ -586,6 +586,24 @@ jobs:
           path: ${{ runner.temp }}/tested-pages
           digest-mismatch: error
 
+      - name: Fetch the published scanner identity from the selected CI run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci_run.outputs.run_id }}
+          name: exact-sha-published-container-evidence-${{ steps.release.outputs.release_sha }}
+          path: ${{ runner.temp }}/published-scanner
+          digest-mismatch: error
+
+      - name: Fetch the tested Worker module from the selected CI run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci_run.outputs.run_id }}
+          name: tested-worker-${{ steps.release.outputs.release_sha }}
+          path: ${{ runner.temp }}/tested-worker
+          digest-mismatch: error
+
       - name: Verify every required CI job without an API token
         run: |
           set -euo pipefail
@@ -650,6 +668,8 @@ jobs:
         run: >-
           npm run release:evidence --
           --static-dir out
+          --production-image "$(jq -er '.artifacts[0].repoDigests[0]' "$RUNNER_TEMP/published-scanner/site-behavior-lab-published-container-evidence.json")"
+          --worker-bundle-sha256 "$(sha256sum "$RUNNER_TEMP/tested-worker/container-worker.js" | cut -d ' ' -f 1)"
           --release-tag-governance-receipt-sha256 "$RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256"
           --output "$RUNNER_TEMP/site-behavior-lab-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
 
@@ -696,6 +716,8 @@ jobs:
       attestations: read
     outputs:
       manifest: ${{ steps.verify.outputs.manifest }}
+      image: ${{ steps.verify.outputs.image }}
+      worker_sha256: ${{ steps.verify.outputs.worker_sha256 }}
       ci_run_id: ${{ steps.verify.outputs.ci_run_id }}
     steps:
       - name: Check out the verifier from the dispatch revision
@@ -855,6 +877,8 @@ jobs:
         id: validate
         env:
           PRODUCTION_MANIFEST: ${{ needs.production.outputs.manifest }}
+          PRODUCTION_IMAGE: ${{ needs.production.outputs.image }}
+          PRODUCTION_WORKER_SHA256: ${{ needs.production.outputs.worker_sha256 }}
           PRODUCTION_CI_RUN: ${{ needs.production.outputs.ci_run_id }}
           SELECTED_CI_RUN: ${{ steps.ci_run.outputs.run_id }}
           ARTIFACT_ID: ${{ needs.prepare.outputs.receipt_artifact_id }}
@@ -991,6 +1015,7 @@ jobs:
               "schemaVersion",
               "evidenceKind",
               "releaseTagGovernanceReceiptSha256",
+              "production",
               "release",
               "source",
               "inputs",
@@ -999,7 +1024,7 @@ jobs:
             "receipt"
           );
           if (
-            receipt.schemaVersion !== 2 ||
+            receipt.schemaVersion !== 3 ||
             receipt.evidenceKind !== "exact-source-and-tested-artifact-manifest" ||
             !/^[0-9a-f]{64}$/.test(
               process.env.RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256 ?? ""
@@ -1284,12 +1309,17 @@ jobs:
           if (sha256(JSON.stringify(walked)) !== staticArtifact.manifestSha256) {
             fail("The recomputed static manifest digest does not match the receipt.");
           }
+          exactKeys(receipt.production, ["image", "workerBundleSha256"], "production");
           if (
+            !/^registry\.cloudflare\.com\/dea2502fea1fef952043925374196ae9\/site-behavior-lab-scanner@sha256:[0-9a-f]{64}$/.test(process.env.PRODUCTION_IMAGE ?? "") ||
+            !/^[0-9a-f]{64}$/.test(process.env.PRODUCTION_WORKER_SHA256 ?? "") ||
+            receipt.production.image !== process.env.PRODUCTION_IMAGE ||
+            receipt.production.workerBundleSha256 !== process.env.PRODUCTION_WORKER_SHA256 ||
             !/^[1-9][0-9]*$/.test(process.env.PRODUCTION_CI_RUN ?? "") ||
             process.env.PRODUCTION_CI_RUN !== process.env.SELECTED_CI_RUN ||
             process.env.PRODUCTION_MANIFEST !== staticArtifact.manifestSha256
           ) {
-            fail("The tested CI run or static bytes differ from verified production.");
+            fail("The tested CI run, Pages export, scanner image or Worker bytes differ from verified production.");
           }
 
           const receiptSha256 = sha256(bytes);

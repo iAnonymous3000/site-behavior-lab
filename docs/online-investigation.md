@@ -61,11 +61,17 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-Hosted `sbl-online/4`, `sbl-online/3` and `sbl-online/2` studies include a signed receipt when the scanner
+Hosted `sbl-online/5`, `sbl-online/4`, `sbl-online/3` and `sbl-online/2` studies include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
 with a different key, so check the key independently.
+
+The Worker verifies the final evidence digest, the admitted scope and the
+deployment revision before signing. It cannot certify what the browser or
+a remote server really did. Identify the evidence by its recorded digest,
+scope and deployment, then verify the issuer. Different signatures can
+refer to the same evidence.
 
 - **Online** · Select **Check scanner key**. This requests the configured
   scanner’s fixed [public key](https://scan.sitebehavior.org/.well-known/sitebehavior-investigation-key.json).
@@ -128,7 +134,7 @@ if both fit. It is chosen before experiment outcomes are known. The report
 identifies the choice and which checks did not fit. A study can observe
 a signal without establishing that a server honored it.
 
-Version 4 can also use a spare pair after the entire primary plan. This
+Starting with version 4, the study can also use a spare pair after the entire primary plan. This
 only applies if the earlier rule did not select a pair, the original
 visits fit, and two more fit. Check GPC, DNT, then default homepage trials
 for an inconclusive or inconsistent recognized event response. Repeat
@@ -136,7 +142,18 @@ default and that signal, using GPC for inconsistent default results.
 Neither visit changes the original denominator. There is no loop, retry of
 an access denial, or new choice or marker test.
 
-Version 4 considers disclosure links in the footer, selected document
+Version 5 counts each planned page in its own condition. A precommitted
+third visit counts toward the entry page's total. The related page still
+has two planned trials. Diagnostic visits stay outside those totals.
+Earlier gaps in a profile
+carry forward to later observations. If the capture is incomplete, a
+confirmed response can still show that an event occurred. An incomplete
+capture cannot establish that it was quiet. A browser failure closes the
+pending request without counting it as a response. A request still in
+flight at the observation cutoff leaves a gap. Per-visit proxy incidents
+belong to that visit. The overall resource budget still covers the run.
+
+Version 4 introduced discovery of disclosure links in the footer, selected document
 metadata and public service paths within the same link and origin rules.
 Link truncation still appears as missing coverage. A recognized clause
 can select a script comparison for GPC or DNT. The report distinguishes
@@ -177,7 +194,10 @@ fixed HEAD request to `/api/v3/investigate/egress` carries no target, client
 address, credentials, cookies, case identifier or report. The edge sees
 the scanner connection and returns a coarse country and, when recognized,
 US state or DC from [Cloudflare request metadata](https://developers.cloudflare.com/workers/runtime-apis/request/).
-It starts no container. No third-party location service, dedicated regional
+The Worker serves this route directly. A managed self-host can set
+`SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN` to its own HTTPS origin.
+The final check has its own three-second deadline after browser work ends.
+Cancelling the investigation also cancels the check. No third-party location service, dedicated regional
 pool, state selection or automatic retry is involved.
 
 **Require a US scanner network at the start** requires both placement and

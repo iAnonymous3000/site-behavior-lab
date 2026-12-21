@@ -5,34 +5,31 @@ The Cloudflare-native way to run the full **Node/Playwright scanner**, and there
 account. It runs the existing [Dockerfile](../Dockerfile) as a Cloudflare Container,
 fronted by a Worker, with your existing Cloudflare Pages site as the UI/gallery front door.
 
-> This replaces "parked pending paid compute." The only prerequisite is the **Workers Paid
-> plan** ($5/mo + metered container compute). The scanner code, Dockerfile, Shields engine,
-> and R2 report backend already exist; this is configuration.
+For the deployed project use the two tested-artifact workflows below.
+The configuration examples further down are for isolated self-hosts.
+Check [Containers pricing](https://developers.cloudflare.com/containers/pricing/)
+when budgeting for compute and egress.
 
 ## Production deployment from the tested image
 
-The prebuilt deployment path replaces the second container build in Workers
-Builds. Trusted main CI still builds the Dockerfile, runs its complete checks,
-exercises filesystem and R2 modes, and enforces fresh vulnerability and package
-review gates. It then pushes that same local image to Cloudflare's existing
-registry. The source image is stored as a GitHub Actions artifact for one day,
-so the test jobs and the release build read the same bytes.
+Main CI builds and tests the scanner image, exports the Pages site, and
+bundles the Worker once. A separate publisher job receives the tested image
+after the build, smoke and supply-chain checks. It checks the image ID,
+revision, tree and layers, publishes it, and records its immutable registry
+digest. Keep the registry credential in that job. The publisher has no
+reason to run the image or build from the checkout.
 
-The original release evidence and package inventory remain unchanged. A second
-receipt uses the existing release-evidence schema and adds the registry digest;
-the isolated attestation job refuses any other difference from the tested
-receipt. Source, source tree, image ID, filesystem layers, runtime, and the
-production configuration remain bound. All four subjects, and the formal
-verification execution report beside them, are attested only after the
-existing required CI jobs succeed.
-
-After promotion, `Deploy Tested Container` resolves a gated main-CI run for the
-exact `production` SHA, verifies the published receipt's attestation using the
-byte-pinned GitHub CLI, and deploys its immutable registry reference. It rejects
-PR/fork provenance, a different configuration, and superseded production runs.
-The deployment records the provider's selected image and the live scanner SHA,
-then requests the existing independent Production Health scan and R2 canary.
-That separate health result is required before declaring a rollout verified.
+After the required checks, CI attests the release evidence and package
+inventory, the published evidence, the Worker module, the Pages manifest
+and the formal verification execution report. After promotion, `Deploy Tested
+Container` resolves the exact main CI run for the `production` revision. It
+checks provenance and deploys the selected image digest with the attested
+Worker module using `--no-bundle`. It rejects PR and fork inputs and stale
+production runs. The provider image and live container revision must agree.
+The edge independently supplies `workerDeployment` and `workerBundleSha256`
+in health. The digest is a deployment setting. Only the artifact check
+verifies the module bytes. Require separate deployment readbacks from the
+container and Pages workflows and successful deep Production Health.
 
 Cloudflare accepts a deployment before its container rollout finishes. The
 readback therefore polls for the exact provider image and live scanner revision
@@ -58,7 +55,7 @@ accelerate deployment. See [Cloudflare's rollout lifecycle](https://developers.c
    names, and push the change again. A refused publish deploys nothing.
 2. Store a dedicated Cloudflare API token as the secret
    `CLOUDFLARE_CONTAINER_DEPLOY_TOKEN` of the GitHub environment `production`.
-   The two deploy jobs name that environment and read it. Until you delete the
+   Both deployment jobs use that environment. Pages can use its own token. Until you delete the
    repository Actions secret of the same name, the same value is in both
    places; see "Deploy token behind the production environment" below. Use the
    proven six-permission scope: Containers, Cloudchamber, and Workers Scripts
@@ -99,9 +96,14 @@ The deploy job of `deploy-container.yml` and the deploy job of
 `deploy-pages.yml` name the GitHub environment `production`. No other job names
 it. The environment has one branch rule, the branch `production`, and no
 required reviewers or wait timer. Its secret `CLOUDFLARE_CONTAINER_DEPLOY_TOKEN`
-holds the deploy token. While a repository secret of the same name exists, any
-workflow on any branch can still read that copy, so the environment limits the
-token only after step 7.
+holds the deploy token. A repository copy can still be available to workflows outside
+that environment. Remove the redundant copy after verifying the environment.
+
+Where supported, configure distinct `CLOUDFLARE_PAGES_DEPLOY_TOKEN` for
+Pages and `CLOUDFLARE_CONTAINER_READ_TOKEN` for provider readback. Leave
+write access out of the read token. Until those environment secrets exist,
+both steps retain the shared deployment-token fallback. The isolated
+registry publisher uses `CLOUDFLARE_CONTAINER_PUBLISH_TOKEN`.
 
 To move the deploy token behind the environment:
 
@@ -156,8 +158,8 @@ The static browser checks use an explicit test health response and inert
 Turnstile script. They exercise UI contracts without claiming a live scan or
 CAPTCHA verification. Independent production health exercises the live service.
 
-For cutover, add Account / Cloudflare Pages / Edit to the dedicated deployment
-token, restricted to the existing account. Disable automatic Pages production
+For cutover, scope the Pages token to the account's Pages deployment.
+If using the compatibility fallback, the shared token also needs Pages Edit. Disable automatic Pages production
 deployments and keep previews disabled, then set repository variable
 `SITE_BEHAVIOR_LAB_PREBUILT_PAGES_DEPLOY=1`. Do this before the first production
 promotion with the new workflow. The project, domain and production branch
@@ -205,7 +207,8 @@ visitor ─▶ Cloudflare Pages (sitebehavior.org)         ← UI, gallery, comm
         Worker (Container class)  scan.sitebehavior.org/*
                  ▼  forwards to port 3000
         ScannerContainer = the Dockerfile (Next.js + Playwright Chromium)
-          /api/v3/scan  /api/v3/reports/:id  /api/reports/:id  /api/health
+          /api/v3/scan  /api/v3/investigate  /api/health
+          /v3/reports/:id  /api/v3/reports/:id  /api/v3/reports/:id/pdf
           per-scan connect-time SSRF proxy ─▶ public internet only
                  ▼
         Cloudflare R2  (durable report store, see "Report storage" below)
@@ -217,57 +220,12 @@ Containers require it. Workers & Pages → Plans → Workers Paid.
 
 ## 2. Add a container Worker
 
-The front Worker just routes requests to a container instance running the image.
-
-`cloudflare/container-worker.ts`:
-
-```ts
-import { Container, getContainer } from "@cloudflare/containers";
-
-export class ScannerContainer extends Container {
-  defaultPort = 3000;      // the Dockerfile serves Next on :3000
-  sleepAfter = "15m";      // keep warm between scans; cold start re-launches Chromium
-}
-
-export default {
-  async fetch(request: Request, env: { SCANNER: DurableObjectNamespace }): Promise<Response> {
-    // The default singleton remains the Phase-1 route and durable coordinator.
-    // The committed Worker alone may fan fenced Phase-2 execution out.
-    return getContainer(env.SCANNER).fetch(request);
-  }
-};
-```
-
-> The committed `cloudflare/container-worker.ts` is fuller than this sketch: it
-> also forwards the report-store, egress, async, CORS, and secret env vars into
-> the container via the `ScannerContainer` `envVars`. Use the committed file.
-
-`wrangler.container.jsonc` (named rather than defaulted; the retired Browser Run
-worker's `wrangler.browser-run.jsonc` was deleted with its source on 2026-07-24):
-
-```jsonc
-{
-  "name": "site-behavior-lab-scanner",
-  "main": "cloudflare/container-worker.ts",
-  "compatibility_date": "2026-06-19",
-  "vars": {
-    // Browser CORS allow-list, forwarded into the container by container-worker.ts.
-    "SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN": "https://sitebehavior.org"
-  },
-  "containers": [
-    {
-      "class_name": "ScannerContainer",
-      "image": "./Dockerfile",
-      "instance_type": "standard-2",
-      "max_instances": 3
-    }
-  ],
-  "durable_objects": {
-    "bindings": [{ "name": "SCANNER", "class_name": "ScannerContainer" }]
-  },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ScannerContainer"] }]
-}
-```
+Use the [front Worker](../cloudflare/container-worker.ts) and its
+[configuration](../wrangler.container.jsonc) together. A pass-through
+Worker would omit access control, body limits, admission, quotas, receipt
+issuance and the handling of retired routes. Use independent names,
+bindings, keys, origins and storage for any isolated deployment. Keep the
+existing migration history for an established deployment.
 
 `max_instances` is a platform ceiling. With the committed flags off, the Worker
 routes through one default `getContainer(env.SCANNER)` singleton so the
@@ -296,14 +254,7 @@ The committed `wrangler.container.watch-staging.jsonc` describes the separate,
 temporary open/Turnstile canary topology; it is not a production deployment and
 must never share production R2, Durable Object, container, DNS, or credentials.
 
-> **Verify these against current Cloudflare docs**, the `@cloudflare/containers` routing
-> helper (`getContainer`), the Durable Object migration shape (`new_sqlite_classes`), and
-> how container env/secrets are passed are the version-sensitive lines. The reliable way to
-> get correct, current boilerplate is to scaffold once with
-> `npm create cloudflare@latest -- --template=cloudflare/templates/containers-template`
-> and copy this project's `class_name`/`image`/`instance_type` into it.
-
-## 3. Report storage, use R2, not the container disk
+## 3. Store shares in R2
 
 Container disk is **ephemeral** (it does not survive instance recycling), so the
 filesystem report store would lose share links. Use the existing R2 backend instead:
@@ -325,10 +276,10 @@ SITE_BEHAVIOR_LAB_R2_PREFIX=reports/
 SITE_BEHAVIOR_LAB_SCANNER_EGRESS=cloudflare-containers
 # The r2 egress region is auto-recorded only when the platform injects the full
 # CLOUDFLARE_REGION/CLOUDFLARE_LOCATION/CLOUDFLARE_COUNTRY_A2 placement tuple;
-# a partial tuple makes health fail. Set SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION
+# an incomplete tuple can trigger a legacy health warning. Set SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION
 # only to override it with a value that truthfully names the egress location.
 SITE_BEHAVIOR_LAB_ASYNC_SCANS=1                          # no longer read; retired with POST /api/scan
-SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=0                    # separate post-durability gate
+SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=0                    # retired
 # Worker secrets only; never forward into the container:
 # SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_KEY=<32-byte unpadded base64url>
 # SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_PREVIOUS_KEY=<optional prior key>
@@ -337,7 +288,17 @@ SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX=1                    # asserted by health + d
 SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN=<strong secret>     # operator-gated launch (see §6)
 ```
 
-### Migrating retained shares after a redaction revision
+For v3, use [the retention guide](v3-share-retention.md). `reports/` is
+legacy. Keep `v3/corpus/reports/`, `v3/meta/` and the listing checkpoint
+`v3/retention/lease-position-v1.json` outside expiring lifecycle rules.
+R2 stores bytes. A local SQLite index can disappear with the container.
+D1 is an optional, separately configured index. Plan a verified backfill
+and rollback before switching a populated deployment.
+
+### Legacy storage migration after a redaction revision
+
+The procedure below applies to older storage formats under `reports/`.
+It does not rewrite v3 shares under `v3/reports/`.
 
 Do not deploy a stricter managed-report provenance gate before retained R2
 shares have matching public bytes and sidecars. If the stricter reader is
@@ -452,36 +413,12 @@ SHA rather than reopening an old-writer window.
 
 ## 4. Deploy
 
-```bash
-npm run cf:container:deploy
-```
-
-The wrapper injects the exact Git SHA into the image, then builds the Dockerfile,
-pushes the image to Cloudflare's registry, and deploys the Worker + container. Add
-a custom domain/route (e.g. `scan.sitebehavior.org`) to the Worker.
-
-### Building without local Docker (Cloudflare Workers Builds)
-
-`wrangler deploy` builds the image locally and uploads it, which needs a working Docker
-daemon and can stall when a slow or proxied uplink pushes the multi-GB image. To build the
-image **on Cloudflare instead**, connect the repo under the scanner Worker's
-**Settings → Build**: set the deploy command to `npm run cf:container:deploy`,
-leave the build command empty, and trigger a build. Cloudflare builds and stores the image
-server-side, so nothing is uploaded from your machine. Worker secrets set beforehand are
-preserved across Workers Builds deploys. The deploy command must stay explicit: on
-2026-07-11 a Workers Builds settings regression reset it to the default
-(`npx wrangler versions upload`), which loaded the repo-root wrangler config, hit the
-retired Browser Run worker's name, and failed the build. That config was named
-`wrangler.browser-run.jsonc` rather than `wrangler.jsonc`, and has since been deleted
-along with the worker; no root `wrangler.jsonc` exists either, so a defaulted command
-fails with "no config file found" instead of silently targeting the wrong Worker. The production scanner always deploys through the wrapper, which defaults to
-the repo-root `wrangler.container.jsonc`. Its bounded `--config <filename>` override
-accepts only a regular `.jsonc` file directly in the repository root and exists for the
-separate `wrangler.container.staging.jsonc` replay-canary deployment; the production
-Workers Builds command must not select that override.
-Workers Builds supplies `WORKERS_CI_COMMIT_SHA`; local deployments require a
-clean worktree and then fall back to the exact local `HEAD`. The Dockerfile rejects an empty or placeholder SHA, and
-`/api/health` exposes the deployed revision for rollout verification.
+For the reference deployment, use [the tested image
+workflow](#production-deployment-from-the-tested-image). Leave automatic
+Workers Builds off. For an independent deployment, review the build
+origin, Worker name and bindings, then run the wrapper's `--check` on
+a clean revision with your own configuration. Never use the reference
+project's credentials, domains, or buckets for a fork.
 
 ## 5. Point the existing Pages site at it
 
@@ -511,7 +448,7 @@ both arbitrary public HTTP(S) scans and connect-time IP pinning still work. The 
 deployment therefore relies on the in-app proxy plus Chromium's non-proxied-WebRTC block,
 not a platform egress firewall. Start **operator-gated**
 (keep `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` set, you run the scans): it unlocks live
-Shields for building the corpus with no open-abuse surface. Open `POST /api/scan` to the
+Shields for building the corpus with no open-abuse surface. Open `POST /api/v3/scan` to the
 public only behind **Turnstile + a WAF rate rule**, and only after accepting that the
 egress backstop is the in-app proxy alone. That open posture is what sitebehavior.org has
 run in production since 2026-06-22; the switch sequence is
@@ -568,7 +505,7 @@ The reference deployment has this lane active. For a fresh deployment or a
 credential rotation, configure one new random value in both control planes only
 after the commit containing the lane is live on the `production` branch. The
 Cloudflare secret stays in the front Worker and bypasses Turnstile only for the
-monitor's authenticated `POST /api/scan`; the GitHub secret is disclosed only to
+monitor's authenticated `POST /api/v3/scan`; the GitHub secret is disclosed only to
 the hourly workflow step.
 
 ```bash
@@ -583,12 +520,14 @@ unset SBL_MONITOR_TOKEN
 gh workflow run production-health.yml --ref main
 ```
 
-The separate operator-only synthetic performs one neutral IANA scan, polls it to
-completion, verifies the public v2/r2 result, reads the exact persisted report back
-from R2, and renders its HTML report page. Every request rejects redirects,
-returned capability URLs are restricted to the exact scanner origin and expected
-path, and per-request plus whole-run deadlines bound failure handling. Its report
-follows the ordinary seven-day/500-report retention policy; the synthetic never
+The hourly operator probe uses the [fixed v3 targets](../lib/production-synthetic.ts).
+It checks CORS and the synchronous scan, compares the returned report with
+the saved JSON at `/api/v3/reports/:id`, then reads `/v3/reports/:id` and
+checks the PDF. The unlisted share has the ordinary seven-day deadline.
+The public checks separately verify the deployed corpus counts, anonymous
+investigation egress, public issuer key, investigation admission on an
+unsupported content type, and the MCP tool catalogue without starting an
+investigation. The synthetic never
 deletes that report and does not replace the separately authenticated delete
 canary. The workflow
 requests four best-effort checks per hour, runs this synthetic on the hourly `:07`
@@ -607,8 +546,8 @@ log-retention, egress, and staging-teardown evidence.
 Where a release contract asks for a human attestation, it binds their
 digests; it does not replace the underlying receipts.
 
-1. Verify that the Cloudflare WAF ceiling covers both `POST /api/scan` and
-   `GET /api/scan/admission`, sits above each stricter in-app quota, and has a
+1. Verify that the Cloudflare WAF ceiling covers both `POST /api/v3/scan` and
+   `POST /api/v3/investigate`, sits above each stricter in-app quota, and has a
    bounded proof that it rejects traffic at the intended boundary.
 2. Verify the effective Worker/container log-retention window and execute one
    bounded query that can diagnose a failed health or synthetic run without
@@ -799,271 +738,17 @@ successful canary receipt showed absence after deletion. If the final canary
 failed after creating an object, investigate and remove only its exact fixed-prefix
 health object before considering teardown complete.
 
-## 8. Verify private v2/r2 shadows before the schema alias flip
+## 8. Retired deployment procedures
 
-The container writes flag-gated v2/r2 shadows to the existing reports bucket under
-`v2-shadow/<full-build-sha>/<single|comparison>/`. Objects are create-only and disjoint
-from public `reports/` shares. The scanner has no endpoint that reads or lists them.
-A prefix is not an access-control boundary, so the bucket itself must also pass the
-private-access preflight below. Do not move the public schema alias or regenerate the
-corpus until one deployed GPC, Shields, and consent comparison has passed the verifier.
-
-First inspect both independent R2 public-access mechanisms:
-
-```bash
-npx wrangler r2 bucket dev-url get site-behavior-lab-reports
-npx wrangler r2 bucket domain list site-behavior-lab-reports
-```
-
-Require the `r2.dev` Public Development URL to be disabled. Require no enabled custom
-domain, or independently prove that every connected domain is protected by Cloudflare
-Access and does not anonymously serve an exact object key. Stop before enabling shadow
-emission if either check is uncertain. Cloudflare documents that `r2.dev` and custom
-domains expose bucket objects independently; disabling one does not disable the other.
-See [Public buckets](https://developers.cloudflare.com/r2/buckets/public-buckets/) and
-the [`r2 bucket` Wrangler commands](https://developers.cloudflare.com/r2/reference/wrangler-commands/).
-
-Shadow objects have no public sidecar or scanner-side retention/listing mechanism. A
-prefix-scoped lifecycle rule is therefore a precondition even for this bounded test, not
-deferred cleanup. Inspect the existing rules and, if an equivalent `v2-shadow/` rule is
-absent, add a one-day expiry before enabling emission:
-
-```bash
-npx wrangler r2 bucket lifecycle list site-behavior-lab-reports
-npx wrangler r2 bucket lifecycle add site-behavior-lab-reports \
-  v2-shadow-expire-1d v2-shadow/ --expire-days 1
-npx wrangler r2 bucket lifecycle list site-behavior-lab-reports
-```
-
-After the exact candidate commit is live, record its build SHA. The production scanner
-is normally open, so first place it behind a temporary operator token and verify the gate
-before enabling either staging flag. That ordering prevents concurrent public scans from
-creating untracked shadows. Any jobs accepted before the gate ran with shadow emission
-off. Using Worker secrets keeps these rollout values out of committed configuration:
-
-```bash
-SCAN_BASE_URL=https://scan.sitebehavior.org
-DEPLOYMENT=$(curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq -er '.deployment')
-SHADOW_SCAN_TOKEN=$(openssl rand -hex 32)
-
-printf '%s' "$SHADOW_SCAN_TOKEN" | npx wrangler secret put \
-  SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN -c wrangler.container.jsonc
-
-curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq \
-  '{deployment, authenticated, openAccess}'
-# require the same full deployment SHA, authenticated == true, openAccess == false
-
-printf '1' | npx wrangler secret put SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION \
-  -c wrangler.container.jsonc
-printf '1' | npx wrangler secret put SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION \
-  -c wrangler.container.jsonc
-
-curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq \
-  '{deployment, authenticated, openAccess, shadow: .checks.v2ShadowEmission, consent: .checks.consentVerification}'
-# require the same full deployment SHA, shadow.status == "enabled",
-# shadow.backend == "r2", consent == "enabled", authenticated == true,
-# and openAccess == false
-```
-
-Open the scanner Worker's **Containers → Observability** live logs in the Cloudflare
-dashboard; `observability.enabled` is already committed in `wrangler.container.jsonc`.
-Enter `SHADOW_SCAN_TOKEN` in the UI's access-key field and complete one GPC comparison,
-one Shields comparison, and one consent comparison. The operator-token path deliberately
-bypasses Turnstile while the public gate is closed. Wait for each scan to finish and
-record the exact object key from the container's `Shadow v2/r2 emission written.` log
-entry; its closed `axis` field maps each key deterministically and `order` records AB/BA.
-The success log contains only the private key, report type, opaque IDs, closed axis/order,
-and build SHA; it never contains the target or evidence. Because ingress is gated, exactly
-three comparison writes should appear. If any extra success entry appears, account for,
-retrieve, and delete its key too. `npx wrangler tail -c wrangler.container.jsonc` may also
-be useful for Worker logs, but do not depend on it for container stdout unless the
-deployed platform proves it is present. See Cloudflare's
-[container logging guidance](https://developers.cloudflare.com/containers/faq/#how-do-container-logs-work).
-
-Download only those exact keys. Do not grant the scanner a list/read route and do not
-copy the objects into `reports/`:
-
-```bash
-SHADOW_DIR=$(mktemp -d)
-npx wrangler r2 object get "site-behavior-lab-reports/$GPC_KEY" \
-  --remote --file "$SHADOW_DIR/$(basename "$GPC_KEY")"
-npx wrangler r2 object get "site-behavior-lab-reports/$SHIELDS_KEY" \
-  --remote --file "$SHADOW_DIR/$(basename "$SHIELDS_KEY")"
-npx wrangler r2 object get "site-behavior-lab-reports/$CONSENT_KEY" \
-  --remote --file "$SHADOW_DIR/$(basename "$CONSENT_KEY")"
-
-npm run reports:verify-v2-shadow -- \
-  --expected-build "$DEPLOYMENT" \
-  --dir "$SHADOW_DIR" \
-  --require-axes gpc,shields,consent
-```
-
-The verifier must report all three axes, the observed AB/BA order, eligibility,
-verification, and both arm outcomes without printing subjects or evidence. Any invalid
-object, filename/ID mismatch, non-r2 revision, or build mismatch fails the run.
-
-### Optional operator/CI supporting-pair artifact
-
-ScanReport v2/r2 can record a second complete pair, but it cannot claim a replicated
-effect: its strength remains `observed-difference` even when the two recorded orders
-cover both AB and BA. To exercise that wire shape without adding an undercharged public
-four-visit mode, run the same comparison axis twice as two ordinary jobs. Each job is
-independently admitted and costs two scan tokens. Preselect the two attempts; never keep
-or discard a pair based on its measured delta.
-
-Download the two exact comparison keys into an input directory, then aggregate them into
-a different, local-only output directory:
-
-```bash
-REPEAT_INPUT_DIR=$(mktemp -d)
-REPEAT_OUTPUT_DIR=$(mktemp -d)
-
-npx wrangler r2 object get "site-behavior-lab-reports/$PRIMARY_KEY" \
-  --remote --file "$REPEAT_INPUT_DIR/primary.json"
-npx wrangler r2 object get "site-behavior-lab-reports/$SUPPORTING_KEY" \
-  --remote --file "$REPEAT_INPUT_DIR/supporting.json"
-
-npm run reports:aggregate-v2-shadow -- \
-  --expected-build "$DEPLOYMENT" \
-  --primary "$REPEAT_INPUT_DIR/primary.json" \
-  --supporting "$REPEAT_INPUT_DIR/supporting.json" \
-  --primary-key "$PRIMARY_KEY" \
-  --supporting-key "$SUPPORTING_KEY" \
-  --out-dir "$REPEAT_OUTPUT_DIR"
-```
-
-The command requires primary-only, validator-clean, pair-eligible, verified inputs from
-the same build and axis; the final four run IDs and two pair IDs must be unique, and the
-subject, conditions, and measurement environment must match. It writes one public r2
-JSON artifact plus a separate local receipt binding the exact input keys and byte hashes.
-The receipt is operator provenance, not part of the frozen report schema. Add
-`--require-counterbalanced` only when the two preselected pairs recorded opposite AB/BA
-orders; otherwise the artifact truthfully records `counterbalanced: false`. The command
-is create-only and refuses a combined public wire larger than 8 MiB. Do not upload either
-file into `reports/` or describe it as a replicated difference. Delete both source
-objects by exact key and remove both temporary directories after verification.
-
-Keep the operator gate in place while disabling shadow emission, then delete every test
-object by exact key and remove the temporary directory. Restore the scan gate last so no
-public request can race the cleanup. These commands assume all three rollout secrets were
-previously absent and the scanner was public; if they were already managed, restore the
-intended managed values instead:
-
-```bash
-npx wrangler secret delete SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION \
-  -c wrangler.container.jsonc
-npx wrangler secret delete SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION \
-  -c wrangler.container.jsonc
-
-curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq \
-  '{deployment, authenticated, openAccess, shadow: .checks.v2ShadowEmission, consent: .checks.consentVerification}'
-# require shadow.status == "disabled", consent == "disabled",
-# authenticated == true, and openAccess == false
-
-npx wrangler r2 object delete "site-behavior-lab-reports/$GPC_KEY" --remote
-npx wrangler r2 object delete "site-behavior-lab-reports/$SHIELDS_KEY" --remote
-npx wrangler r2 object delete "site-behavior-lab-reports/$CONSENT_KEY" --remote
-rm -rf "$SHADOW_DIR"
-
-npx wrangler secret delete SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN \
-  -c wrangler.container.jsonc
-unset SHADOW_SCAN_TOKEN
-
-curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq \
-  '{deployment, authenticated, openAccess, shadow: .checks.v2ShadowEmission, consent: .checks.consentVerification}'
-# for the normal public posture require shadow.status == "disabled",
-# consent == "disabled", authenticated == false, and openAccess == true
-```
-
-## 9. Enable public v2/r2 reports after verification
-
-Public r2 production is a separate fail-closed switch from private shadow emission.
-Enable it only after the candidate build has passed the shadow verifier and the public
-report-store configuration is constructible. Health verifies configuration readiness,
-not remote bucket reachability or permissions; confirm those with a saved-report smoke.
-The exact prerequisites are a full deployed build SHA,
-`SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION=1`, and a configured report-store backend.
-When the gate is on, a builder or persistence failure fails the scan; it never returns a
-v1 substitute. Shadow emission remains independently usable when both flags are on.
-
-The production values are committed under `vars` in `wrangler.container.jsonc`, so the
-tested production branch is the source of truth and a later deploy cannot silently reset
-them. Before promoting the enabling commit, set the temporary scan access token so no
-public scan can enter during the mixed Pages/container rollout. Keep that lock until the
-updated Pages client and container both serve the exact tested SHA, then require the
-combined edge/container health signal:
-
-```bash
-umask 077
-export R2_ROLLOUT_TOKEN_FILE="$(mktemp)"
-openssl rand -hex 32 > "$R2_ROLLOUT_TOKEN_FILE"
-npx wrangler secret put SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN \
-  -c wrangler.container.jsonc < "$R2_ROLLOUT_TOKEN_FILE"
-
-curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq \
-  '{authenticated, openAccess, turnstile}'
-# require authenticated == true, openAccess == false, and turnstile == false
-```
-
-Before enabling the producer, deploy the updated Pages client that recognizes r2 report
-roots without a v1-style `ok` field; an older client will reject a valid r2 result.
-
-```bash
-curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq \
-  '{deployment, scansAvailable, publicR2: .checks.publicR2Reports, consent: .checks.consentVerification, store: .checks.reportStore}'
-# require deployment == the verified full SHA, scansAvailable == true,
-# publicR2.status == "enabled", consent == "enabled", and store.kind != "unavailable"
-
-curl --fail-with-body -s https://sitebehavior.org/scan-report.schema.json | jq -e \
-  '."$id" == "https://sitebehavior.org/schemas/scan-report.v2.r2.schema.json"'
-
-SCAN_BASE_URL="$SCAN_BASE_URL" \
-  SMOKE_SCAN_ACCESS_TOKEN="$(tr -d '\r\n' < "$R2_ROLLOUT_TOKEN_FILE")" \
-  npm run test:smoke:scanner
-```
-
-Run one authenticated deployed scan and retrieve its saved JSON before removing the
-temporary access token. That write/read round trip is the remote R2 permission and
-reachability proof that `/api/health` intentionally does not attempt.
-
-The synchronous response and the submitter-only completed-job response may carry the
-ephemeral screenshot block. `/api/reports/:id` and the stored report object carry only
-the public r2 projection plus its share pointer. Managed provenance is written as a
-separate sidecar object.
-
-Remove the lock last, then prove the public posture. Keep the token file until the
-secret deletion succeeds so a failed unlock can be retried safely:
-
-```bash
-npx wrangler secret delete SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN \
-  -c wrangler.container.jsonc
-rm -f "$R2_ROLLOUT_TOKEN_FILE"
-unset R2_ROLLOUT_TOKEN_FILE
-
-curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq -e '
-  .authenticated == false and .openAccess == true and .turnstile == true and
-  .checks.publicR2Reports.status == "enabled" and
-  .checks.consentVerification == "enabled" and
-  .checks.v2ShadowEmission.status == "disabled"'
-```
-
-Rollback the public producer first. Keep or restore the temporary scan access token and
-change `SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS` to `0`. Leave consent verification enabled
-until private shadow emission is also disabled, then optionally return consent to `0`
-and promote the tested rollback. With the public gate off, the runtime returns to its v1
-response path. The production-health workflow intentionally fails while r2 is disabled;
-if the rollback is expected to persist, change its asserted posture in the same rollback
-commit. Do not reopen traffic until health proves the rollback SHA and disabled producer:
-
-```bash
-curl --fail-with-body -s "$SCAN_BASE_URL/api/health" | jq \
-  '{deployment, scansAvailable, publicR2: .checks.publicR2Reports, consent: .checks.consentVerification}'
-# require the rollback SHA, scansAvailable == true, publicR2.status == "disabled",
-# and consent == "disabled"
-```
+The former v2/r2 producer and shadow rollout applied to `POST /api/scan`.
+That endpoint returns `410`. The historical
+[procedures and receipts](https://github.com/iAnonymous3000/site-behavior-lab/blob/fb8164fade7375722615aab55b410220032347b6/docs/deploy-cloudflare-containers.md#8-verify-private-v2r2-shadows-before-the-schema-alias-flip)
+remain available for interpreting old evidence. V3 does not need an alias
+flip or shadow rollout. Its consent probe runs inside a visit, so a
+separate `consentComparison` capability remains `false`.
 
 ## Cost
 
-Workers Paid is $5/mo; container compute is metered while an instance is running
-(`sleepAfter` lets it scale to zero between scans). R2 has a free tier that comfortably
-covers a report corpus. Realistic low-traffic total: roughly $5-15/mo.
+Measure container runtime, CPU, memory, egress, storage operations and any
+PDF offload separately. Scheduled health traffic can keep an instance
+awake. A configured instance ceiling alone cannot predict the bill.

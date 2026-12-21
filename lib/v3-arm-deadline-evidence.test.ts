@@ -39,7 +39,7 @@ function startVisit(stage: "scroll" | "consent API read" | "navigation" | "typin
         await stall();
         return { fieldsTyped: 1, fieldsAttempted: 1, readbackFailedFields: 0, shadowDomFieldsTyped: 0, fieldTypes: ["email"] };
       }
-      if (typeof key !== "string") return { local: [], session: [] };
+      if (!key || typeof key !== "object" || !("key" in key)) return { local: [], session: [] };
       return {
         localOk: true, sessionOk: true, local: [{ key: "cart", bytes: 4 }], session: [],
         localOmitted: 0, sessionOmitted: 0, fp: { events: [], droppedEvents: 0 }

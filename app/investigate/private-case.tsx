@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import {
   acceptTransfer, addStudy, annotate, encodeCase, makeBrief, pinnedEntries, preserveNotice, readPrivateFile,
@@ -11,7 +11,7 @@ import { documents, snapshotReview, SNAPSHOT_LIMIT, SNAPSHOTS } from "@/lib/v3/c
 import { compareStudies, measureScope, reviewerBrief } from "@/lib/v3/cases/retest";
 import { FILE_BYTES } from "@/lib/v3/online/protocol";
 import { STOP } from "@/lib/v3/online/observations";
-import { keyFingerprint } from "@/lib/v3/online/signature";
+import { keyFingerprint, SignatureUnavailable } from "@/lib/v3/online/signature";
 import { EvidenceCopy } from "./evidence-copy";
 import { downloadText } from "./findings";
 import c from "./case.module.css";
@@ -24,7 +24,7 @@ const labels = {
   timestamp: "External timestamp reference", key: "Key fingerprint checked", reminder: "Next check", brief: "Counts-only copy created"
 } as const;
 
-function Difference({ first, second }: { first: Original; second: Original }) {
+const Difference = memo(function Difference({ first, second }: { first: Original; second: Original }) {
   const { axis, locations, blocked, paired, notices } = compareStudies(first.bundle, second.bundle);
   return <section>
     <h4>{axis === "region" ? "Visits from different regions" : "Earlier and later visits"}</h4>
@@ -52,7 +52,7 @@ function Difference({ first, second }: { first: Original; second: Original }) {
     <p className={s.muted}>A difference can reflect timing, geography or a site experiment. Page-reported region is a hint.
       No result here establishes the cause of a change.</p>
   </section>;
-}
+});
 
 type Action = Activity | "snapshot" | "handover";
 
@@ -71,7 +71,7 @@ function custodyHint(action: Action) {
   }
 }
 
-function NoticeMatch({ study, document, copy }: { study: Original; document: number; copy: string }) {
+const NoticeMatch = memo(function NoticeMatch({ study, document, copy }: { study: Original; document: number; copy: string }) {
   try {
     const review = snapshotReview(study.bundle, document, copy);
     return <p>Document D{document} · <bdi>{review.path}</bdi>. {review.explanation}
@@ -80,7 +80,7 @@ function NoticeMatch({ study, document, copy }: { study: Original; document: num
   } catch {
     return <p>Check the document and remove hidden controls from the copy.</p>;
   }
-}
+});
 
 type Draft = { note: string; hash: string };
 const emptyDraft: Draft = { note: "", hash: "" };
@@ -159,9 +159,10 @@ function Annotation({ book, index, change, draft, onDraft }: {
   </details>;
 }
 
-function Brief({ book, index, change }: { book: Casebook; index: number; change: (b: Casebook) => void }) {
+const Brief = memo(function Brief({ book, index, change }: { book: Casebook; index: number; change: (b: Casebook) => void }) {
   const [message, setMessage] = useState("");
-  const preview = reviewerBrief(book.studies[index].bundle);
+  const bundle = book.studies[index].bundle;
+  const preview = useMemo(() => reviewerBrief(bundle), [bundle]);
   return <details className={c.action}>
     <summary>Preview a redacted copy</summary>
     <p>Only the following counts and fixed labels leave this case. Keep the original private.</p>
@@ -175,12 +176,12 @@ function Brief({ book, index, change }: { book: Casebook; index: number; change:
     }}>Save counts only</button>
     <div role="status">{message}</div>
   </details>;
-}
+});
 
-function History({ book }: { book: Casebook }) {
+const History = memo(function History({ book }: { book: Casebook }) {
   const [pin, setPin] = useState("");
   const expected = pin.toLowerCase().trim();
-  const covered = pinnedEntries(book, expected);
+  const covered = useMemo(() => pinnedEntries(book, expected), [book, expected]);
   return <details className={c.action}>
     <summary>Check history · {book.log.length} entries</summary>
     <p>The history links file bytes and local entries. Save the checkpoint separately to detect a rewritten history.
@@ -206,7 +207,7 @@ function History({ book }: { book: Casebook }) {
       <p>Entry SHA-256 · <code>{e.sha256}</code></p>
     </li>)}</ol>
   </details>;
-}
+});
 
 type Inputs = { initial: Casebook; fresh: boolean; show: (study: Original | null) => void; onDirty: (dirty: boolean) => void };
 export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
@@ -251,7 +252,8 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
     }, {
       onStart: () => { setBusy(true); setError(""); },
       onSuccess: value => { setBook(value); select(value.studies.length - 1); show(null); },
-      onError: () => setError("Choose a later, distinct online evidence file for the same final origin, up to 8 MiB. The existing case was kept."),
+      onError: issue => setError(issue instanceof SignatureUnavailable ? issue.message :
+        "Choose a later, distinct online evidence file for the same final origin, up to 8 MiB. The existing case was kept."),
       onSettled: () => setBusy(false)
     });
   }

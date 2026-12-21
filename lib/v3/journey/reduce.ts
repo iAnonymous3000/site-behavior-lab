@@ -164,6 +164,6 @@ export function reduceRequest(input: RawRequest, position: number, started: numb
     ["dl","page-location"], ["dt","page-title"], ["sid","session"], ["sr","screen"],
     ["ul","language"], ["uap","platform"]
   ] as const;
-  for (const [k,label] of keys) if (parts.some(part => part.get(k))) fields.push(label);
+  for (const [k,label] of keys) if (parts.some(part => part.getAll(k).some(Boolean))) fields.push(label);
   return row;
 }

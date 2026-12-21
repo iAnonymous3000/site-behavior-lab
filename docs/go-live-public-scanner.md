@@ -2,47 +2,33 @@
 
 > **Workflow scope.** The [staging archive](operator-evidence-capture.md#toolchain-comparisons) covers toolchain comparisons only. Durable archive profiles are unavailable. The durable workflows `durable-soak-exercises.yml` and `durable-soak-monitor.yml` were removed in commit `2bffb6d1`.
 
-> **Status: LIVE on r2 (2026-07-13).** The original public go-live completed on
-> 2026-06-22. The full Containers scanner at `scan.sitebehavior.org` now returns
-> public r2 reports behind Turnstile and the in-app atomic quota. The combined
-> WAF rate-limit rule was verified on both admission routes on 2026-07-29;
-> retain a fresh receipt for each release rather than treating that dated
-> observation as permanent proof.
+> **Current service.** The public scanner at `scan.sitebehavior.org` accepts
+> `POST /api/v3/scan` and `POST /api/v3/investigate` behind Turnstile and
+> shared admission limits. The original June 22, 2026 opening and July 29
+> rate-limit review covered the retired paths. Check both current routes
+> against the deployed WAF configuration before making a coverage claim.
 
-This runbook takes the full Node/Playwright scanner (the path that runs the
-**Brave-list blocking simulation**, tried-vs-blocked) from operator-gated to a **public** front door
-on [sitebehavior.org](https://sitebehavior.org), behind Cloudflare Turnstile and
-rate limiting.
+Follow [the Containers deployment guide](deploy-cloudflare-containers.md).
+The [front Worker](../cloudflare/container-worker.ts) applies the
+[admission gate](../lib/edge-scan-gate.ts) before launching Chromium.
+The scanner connects through a DNS-pinning proxy. The outer WAF limit,
+an attempt budget, Turnstile and the atomic admission quota constrain
+different kinds of load.
 
-It assumes the scanner is already deployed on Cloudflare Containers per
-[deploy-cloudflare-containers.md](deploy-cloudflare-containers.md). The Containers
-front Worker (`cloudflare/container-worker.ts`) is the enforcement point: it
-applies the access-token / Turnstile / atomic rate-limit gate, using primitives
-shared with the Browser Run worker via
-[`lib/edge-scan-gate.ts`](../lib/edge-scan-gate.ts),
-**before** any request reaches the container's real Chromium.
-
-> **Why this needs care.** Each public scan launches a real browser against a
-> caller-chosen URL: it costs container compute/egress and is an abuse magnet.
-> The connect-time DNS proxy in the Node scanner is the SSRF backstop (unlike
-> Browser Run, the container pins DNS at connect time, so opening it does **not**
-> require the DNS-rebinding risk flag). Turnstile + the atomic Durable Object
-> quota + a Cloudflare WAF rule are the cost/abuse controls. The minute and day
-> checks are charged together in one SQLite transaction; the WAF is a coarse
-> outer ceiling.
+For a live deployment, use the [current steps](#open-it-to-the-public)
+and [verification procedure](#verify). The sections on restart-safe jobs,
+sharding and encrypted scheduled rescans document the retired design.
 
 ## Gating model
 
-Before parsing a scan body, looking up recovery credentials, or contacting
-Siteverify, the Worker charges a separate admission-attempt budget in the
-existing singleton Durable Object. `POST /api/scan`, `POST /api/v3/scan` and
-`GET /api/scan/admission` share a rolling ten-second allowance of ten attempts
-per client. There is no global allowance, so one client's attempts do not
-count against another's. Invalid requests count; changing route or
-credential does not reset the budget. Refusals return `429` and a remaining
-`Retry-After`; unavailable storage returns `503` before that work begins.
-OPTIONS and job polling retain their existing treatment. This budget does not
-consume scan tokens or change the number of browser runs a scan costs.
+The Worker checks the content type and charges a shared attempt budget
+before parsing the JSON body or contacting Siteverify. `POST /api/v3/scan`
+and `POST /api/v3/investigate` share a rolling allowance of ten attempts
+per ten seconds per client. Invalid JSON counts. The Worker returns `429`
+with `Retry-After` for a refused attempt or `503` if storage is unavailable.
+This budget is separate from the quota for browser visits. Preflight and
+retired paths consume neither. The old `POST /api/scan` and
+`GET /api/scan/admission` return `410`.
 
 Only Cloudflare's client-IP header selects an attempt identity, which is hashed
 before storage. At most 5,000 admitted-attempt rows remain; expired rows are
@@ -59,8 +45,8 @@ The front Worker chooses one of three postures from its config:
 |---|---|---|
 | **Gated** (default) | `SCAN_ACCESS_TOKEN` secret set | Only callers with the token can scan. |
 | **Public** | no token + `SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS=1` + `TURNSTILE_SECRET_KEY` | Anyone can scan; Turnstile **and** the atomic per-client quota are enforced. |
-| **Refused** | no token + not opened | `/api/scan` returns `503`, an unconfigured scanner is never silently world-open. |
-| **Refused (fail-closed)** | open, but no `TURNSTILE_SECRET_KEY` and no waiver | `/api/scan` returns `503`. The operator must set `SITE_BEHAVIOR_LAB_ACCEPT_NO_TURNSTILE_RISK=1` to consciously waive human verification and rely on atomic quota + WAF controls alone. |
+| **Refused** | no token + not opened | Live submissions return `503`, an unconfigured scanner is never silently world-open. |
+| **Refused (fail-closed)** | open, but no `TURNSTILE_SECRET_KEY` and no waiver | Live submissions return `503`. The operator must set `SITE_BEHAVIOR_LAB_ACCEPT_NO_TURNSTILE_RISK=1` to consciously waive human verification and rely on atomic quota + WAF controls alone. |
 
 ## Pre-flight
 
@@ -966,21 +952,11 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
    npm run cf:container:deploy
    ```
 
-6. **Add a Cloudflare WAF rate-limiting rule** covering both public admission
-   routes as a coarse outer cap. This route coverage is a release requirement
-   when durable public scans are enabled:
-
-   - throttle `POST /api/scan` per client IP to a ceiling above the in-app scan
-     limit; and
-   - throttle `GET /api/scan/admission` per client IP to a ceiling above its
-     dedicated 30-per-minute client limit (for example, ten requests per ten
-     seconds with a short block).
-
-   The recovery endpoint also enforces an atomic 300-per-minute global ceiling
-   and bounded SQLite cleanup, but that in-app control does not replace the WAF
-   layer. Consider a managed challenge for known-bot ASNs. Do not enable the
-   durable public route until the combined WAF rule is active and both routes
-   have fresh receipts.
+6. **Verify the WAF rule for both live submission routes.** Set an outer
+   per-client ceiling for `POST /api/v3/scan` and `POST /api/v3/investigate`
+   above the stricter in-app limits. Collect current, scoped evidence for
+   both routes. Preserve the dated legacy WAF receipts below as history.
+   They do not establish coverage of the current endpoints.
 
 7. **Point the public site at the scanner.** Rebuild and deploy Cloudflare Pages
    with:
@@ -996,15 +972,19 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
 
 ## Verify
 
-1. `GET <scanner>/api/health` → `ok: true`, `openAccess: true`, `turnstile: true`.
+1. Check `GET <scanner>/api/health` for `ok: true`, `openAccess: true`,
+   `turnstile: true`, `scansAvailable: true` and `checks.v3Readiness: "ready"`.
+   Compare `deployment` and `workerDeployment` to the promoted commit and
+   `workerBundleSha256` to the attested module.
 2. `GET <scanner>/api/health/public-ingress` → `ok: true`, `status: "ready"`.
    This separate preflight proves that Siteverify recognizes the configured
    secret and that a non-consuming public-scope quota peek succeeds. It must
    also report `challengeSolved: false`, `scanSubmitted: false`,
    `quota.consumed: false`, and `monitorBypassUsed: false`; it is not a claim
    that a visitor completed a scan.
-3. From sitebehavior.org, complete the Turnstile challenge and run a real scan;
-   confirm a report renders with the live Shields (tried-vs-blocked) diff.
+3. From sitebehavior.org, complete the challenge and run a v3 scan on
+   an authorized target. Open the saved report. For a Shields comparison,
+   check the separate matched and blocked counts.
 4. Confirm a request **without** a Turnstile token is rejected (`400`), and that
    exceeding the per-minute limit returns `429`.
 5. Re-run the automated smoke test. An **open** origin that enforces Turnstile

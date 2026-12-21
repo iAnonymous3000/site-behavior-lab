@@ -102,8 +102,9 @@ test("a comparison visit keeps both a confirmed send and the gap without making 
   gpc.conditions.gpcEnabled = gpc.gpcPageReadback = true;
   gpc.network[0].requestHeaders.secGpc = "1";
   gpc.probes.keystrokes = { status: "partial", reason: "websocket-cap-reached", omittedCount: 1 };
+  gpc.network[1].phase = "active-input";
   gpc.keystrokes.leaks.push({
-    domain: "google-analytics.com", registrableDomain: "google-analytics.com", thirdParty: true,
+    domain: "www.google-analytics.com", registrableDomain: "google-analytics.com", thirdParty: true,
     transport: "http-body", encoding: "plain", phase: "active-input"
   });
   gpc.summary = buildArmSummaryV3(gpc);

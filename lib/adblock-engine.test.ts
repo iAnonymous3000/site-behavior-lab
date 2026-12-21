@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { spawnSyncBounded } from "./bounded-spawn";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
@@ -8,6 +10,7 @@ import {
   adblockEngineStatus,
   adblockListMeta,
   checkAdblockDetailed,
+  getAdblockEngine,
   getDetailedAdblockEngine,
   mapRequestType,
   shortFilterListName
@@ -145,6 +148,67 @@ test("adblockEngineStatus pairs the loaded engine version with the list manifest
   assert.equal(status.engineVersion, NODE_ADBLOCK_ENGINE_VERSION);
   assert.equal(status.manifestDigest, vendored.manifestDigest);
   assert.equal(status.lists, vendored.sourceCount);
+});
+
+test("isolated adblock loads require the pinned glue, WASM and decoded rules", t => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "sbl-desktop-filter-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const folder = path.join(cwd, "lib/adblock-wasm");
+  mkdirSync(folder, { recursive: true });
+  const assets = ["sbl_adblock_wasm.js", "sbl_adblock_wasm_bg.wasm", "brave-default-filters.txt.gz"];
+  const load = () => {
+    const child = spawnSyncBounded(process.execPath, ["-e", `
+      const api = require(process.argv[1]);
+      Promise.all([api.getDetailedAdblockEngine(), api.getAdblockEngine()]).then(([engine, same]) => {
+        if (engine !== same) process.exitCode = 1;
+        process.stdout.write(engine ? "available" : "disabled");
+      });
+    `, require.resolve("./adblock-engine")], { cwd, encoding: "utf8" });
+    assert.equal(child.status, 0, child.stderr);
+    return child.stdout;
+  };
+  for (const name of assets) copyFileSync(path.join("lib/adblock-wasm", name), path.join(folder, name));
+  assert.equal(load(), "available");
+  for (const name of assets) {
+    const target = path.join(folder, name);
+    const bytes = readFileSync(target);
+    // Same lengths. A whitespace change in the JS would still evaluate.
+    if (name.endsWith(".js")) bytes[bytes.indexOf(10)] = 32;
+    else bytes[Math.floor(bytes.length / 2)] ^= 1;
+    writeFileSync(target, bytes);
+    assert.equal(load(), "disabled", name);
+    copyFileSync(path.join("lib/adblock-wasm", name), target);
+  }
+});
+
+test("the desktop simulation uses one detailed ruleset and skips mobile-only lists", async () => {
+  const detailed = await getDetailedAdblockEngine();
+  assert.ok(detailed);
+  assert.equal((await getAdblockEngine()) === detailed, true);
+  assert.equal(detailed.sourceCount?.(), vendoredMetadata().sourceCount);
+  const ios = checkAdblockDetailed(detailed, "https://eviltracker.net/", "https://example.org/", "subdocument");
+  assert.doesNotMatch(ios.filterList ?? "", /brave-ios-specific/);
+  const exceptions = detailed as { skipCnameForDocument?: (url: string) => boolean };
+  assert.equal(exceptions.skipCnameForDocument?.("https://www.google.co.uk/"), true);
+  assert.equal(exceptions.skipCnameForDocument?.("https://www.google.example.com/"), false);
+  assert.equal(exceptions.skipCnameForDocument?.("https://media.crackle.com/"), true);
+  assert.equal(exceptions.skipCnameForDocument?.("https://notcrackle.com/"), false);
+});
+
+test("Shields retains list line numbers and separates strict matches from redirect suggestions", () => {
+  const engine = syntheticEngine([
+    "! ===== source: https://example.com/custom.txt =====", "", "",
+    "||shop.example^$script,strict1p", "||ad.example^$script,redirect=noopjs",
+    "||ad.example^$image,redirect-rule=1x1.gif", "@@||ad.example/exempt$script"
+  ].join("\n"), { debug: true });
+  const check = (host: string, type: string) => checkAdblockDetailed(engine, `https://${host}`, "https://shop.example/", type);
+  assert.equal(check("shop.example", "script").filterLine, 3);
+  assert.equal(check("shop.example", "script").shouldBlockStandard, true);
+  assert.equal(check("cdn.shop.example", "script").shouldBlockAggressive, false);
+  assert.equal(check("ad.example", "script").redirect, "noop.js");
+  assert.equal(check("ad.example", "image").redirect, "1x1.gif");
+  assert.equal(check("ad.example", "image").shouldBlockAggressive, false);
+  assert.equal(check("ad.example/exempt", "script").shouldBlockAggressive, false);
 });
 
 test("$to= restricts a script rule to the destination domain and honors excluded subdomains", () => {

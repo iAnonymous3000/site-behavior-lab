@@ -121,8 +121,10 @@ test("a stalled PDF setup or render frees its slot, retires the launch and close
       newPage: () => step("page", page)
     };
     const browser = {
+      disconnect: [] as (() => void)[],
+      once(_event: string, callback: () => void) { this.disconnect.push(callback); },
       isConnected: () => true,
-      close: async () => { closed.push("browser"); },
+      close: async () => { closed.push("browser"); browser.disconnect.forEach(fn => fn()); },
       newContext: () => step("context", context)
     };
     nextLaunch = () => step("launch", browser);

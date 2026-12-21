@@ -743,7 +743,8 @@ function EmptyState({
           </div>
           <p className="homepage-tools-note">
             PageGraph imports require a <code>.graphml</code> file and its matching <code>.meta.json</code> sidecar.
-            Browser imports are capped at 8 MB for report JSON, 16 MB for GraphML, and 256 KB for metadata.
+            Browser imports allow up to {BROWSER_V3_SCAN_RESPONSE_MAX_BYTES / 1024 ** 2} MiB for v3 report JSON,
+            {" "}{BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES / 1024 ** 2} MiB for older reports, 16 MiB for GraphML and 256 KiB for metadata.
             Unsupported evidence families remain censored rather than guessed.
           </p>
           {staticExport && archiveRequested && (

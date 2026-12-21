@@ -1,5 +1,6 @@
 import type { Frame } from "playwright";
 import { partyKey } from "../../domain-utils";
+import { MAX_STORAGE_KEY_CHARS } from "../capture-limits";
 import { attributeDomainV3 } from "../entity-catalog";
 import {
   fingerprintEvidenceV3,
@@ -66,23 +67,23 @@ export class CdpStorageV3 {
         continue;
       }
       try {
-        const pending = frame.evaluate(() => {
+        const pending = frame.evaluate((limit: number) => {
           const local: string[] = [];
           const session: string[] = [];
           try {
             for (let i = 0; i < Math.min(window.localStorage.length, 200); i++) {
               const k = window.localStorage.key(i);
-              if (k !== null) local.push(k);
+              if (k !== null && k.length <= limit) local.push(k);
             }
           } catch {}
           try {
             for (let i = 0; i < Math.min(window.sessionStorage.length, 200); i++) {
               const k = window.sessionStorage.key(i);
-              if (k !== null) session.push(k);
+              if (k !== null && k.length <= limit) session.push(k);
             }
           } catch {}
           return { local, session };
-        });
+        }, MAX_STORAGE_KEY_CHARS);
         const remember = (snap: Awaited<typeof pending>) => {
           if (!isCurrent() || frame.isDetached() || this.source.page.isClosed()) return;
           const partition = documentPartition(frame, origin);
@@ -120,6 +121,7 @@ class StorageRead {
   readonly cookieAttempts = new Set<string>();
   readonly storage: StorageRecordV3[] = [];
   omittedStorage = 0;
+  unreadableFingerprintFrames = 0;
   private readonly frames: StorageFrame[] = [];
   private readonly seenStorageKeys = new Set<string>();
   readonly storageCoverage: StorageReadCoverageV3 = {
@@ -135,6 +137,10 @@ class StorageRead {
   ) {}
 
   private pushStorage(rec: StorageRecordV3, partitionKey: string): void {
+    if (rec.keyOrStore.length > MAX_STORAGE_KEY_CHARS) {
+      this.omittedStorage++;
+      return;
+    }
     const dedupKey = `${partitionKey}|${rec.area}|${rec.keyOrStore}`;
     if (this.seenStorageKeys.has(dedupKey)) return;
     this.seenStorageKeys.add(dedupKey);
@@ -149,12 +155,39 @@ class StorageRead {
     const { storageCoverage } = this;
     const seenOmissionPartitions = new Set<string>();
     let droppedFingerprintEvents = 0;
+    const readFingerprint = (fp: RawFingerprintSnapshotV3 | undefined, frameIdx: number, host?: string) => {
+      if (!fp || !Array.isArray(fp.events) || !Number.isSafeInteger(fp.droppedEvents) || fp.droppedEvents < 0) {
+        this.unreadableFingerprintFrames++;
+        return;
+      }
+      for (const ev of fingerprintEvidenceV3(fp)) {
+        if (host && ev.api === "document.cookie.write" && this.cookieAttempts.size < 500 &&
+            typeof ev.detail?.cookieName === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(ev.detail.cookieName)) {
+          this.cookieAttempts.add(JSON.stringify([host, ev.detail.cookieName]));
+        }
+        if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
+          fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `frame:${frameIdx}` } });
+        } else fingerprintEvents.push(ev);
+      }
+      droppedFingerprintEvents += fp.droppedEvents;
+    };
     const frames = signal?.aborted ? [] : this.source.page.frames();
     for (let frameIdx = 0; frameIdx < frames.length; frameIdx += 1) {
       if (signal?.aborted) break;
       const frame = frames[frameIdx];
       const frameUrl = frame.url();
-      if (!frameUrl.startsWith("http://") && !frameUrl.startsWith("https://")) continue;
+      if (!frameUrl.startsWith("http://") && !frameUrl.startsWith("https://")) {
+        // srcdoc and inherited/opaque origins can run scripts. Do not invent
+        // a storage partition or cookie setter from their frame URL.
+        try {
+          const snapshot = await raceTimeout(frame.evaluate(
+            key => (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined,
+            FINGERPRINT_V3_GLOBAL_KEY
+          ), FRAME_EVAL_TIMEOUT_MS, undefined, signal);
+          readFingerprint(snapshot, frameIdx);
+        } catch { this.unreadableFingerprintFrames++; }
+        continue;
+      }
       let origin: string;
       let host: string;
       try {
@@ -163,6 +196,7 @@ class StorageRead {
         host = parsed.hostname.toLowerCase();
         this.frames.push({ frame, url: frameUrl });
       } catch {
+        this.unreadableFingerprintFrames++;
         continue;
       }
       const reg = partyKey(host).toLowerCase();
@@ -175,7 +209,7 @@ class StorageRead {
       try {
         const snapshot = await raceTimeout(
           frame.evaluate(
-            (key: string) => {
+            ({ key, limit }: { key: string; limit: number }) => {
               const fp = (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined;
               // Measure the UTF-8 representation inside the frame. Only the
               // length crosses the boundary, never the stored value.
@@ -192,12 +226,13 @@ class StorageRead {
                 for (let i = 0; i < localLimit; i++) {
                   const k = window.localStorage.key(i);
                   if (k !== null) {
+                    if (k.length > limit) { localOmitted++; continue; }
                     const v = window.localStorage.getItem(k);
                     if (v === null) throw new Error("Storage changed during enumeration");
                     local.push({ key: k, bytes: encoder.encode(v).byteLength });
                   }
                 }
-                if (totalLocal > 200) localOmitted = totalLocal - 200;
+                localOmitted += totalLocal - localLimit;
                 localOk = true;
               } catch {}
               try {
@@ -206,16 +241,17 @@ class StorageRead {
                 for (let i = 0; i < sessionLimit; i++) {
                   const k = window.sessionStorage.key(i);
                   if (k !== null) {
+                    if (k.length > limit) { sessionOmitted++; continue; }
                     const v = window.sessionStorage.getItem(k);
                     if (v === null) throw new Error("Storage changed during enumeration");
                     session.push({ key: k, bytes: encoder.encode(v).byteLength });
                   }
                 }
-                if (totalSession > 200) sessionOmitted = totalSession - 200;
+                sessionOmitted += totalSession - sessionLimit;
                 sessionOk = true;
               } catch {}
               return {
-                fp: fp ?? { events: [], droppedEvents: 0 },
+                fp,
                 local,
                 session,
                 localOmitted,
@@ -224,13 +260,14 @@ class StorageRead {
                 sessionOk
               };
             },
-            FINGERPRINT_V3_GLOBAL_KEY
+            { key: FINGERPRINT_V3_GLOBAL_KEY, limit: MAX_STORAGE_KEY_CHARS }
           ),
           FRAME_EVAL_TIMEOUT_MS,
           null,
           signal
         );
         if (!snapshot) {
+          this.unreadableFingerprintFrames++;
           storageCoverage.localStorage.failed += 1;
           storageCoverage.sessionStorage.failed += 1;
           continue;
@@ -240,19 +277,7 @@ class StorageRead {
         if (snapshot.sessionOk) storageCoverage.sessionStorage.succeeded += 1;
         else storageCoverage.sessionStorage.failed += 1;
 
-        for (const ev of fingerprintEvidenceV3(snapshot.fp)) {
-          if (ev.api === "document.cookie.write" && this.cookieAttempts.size < 500 &&
-              typeof ev.detail?.cookieName === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(ev.detail.cookieName) &&
-              frame.url() === frameUrl) {
-            this.cookieAttempts.add(JSON.stringify([host, ev.detail.cookieName]));
-          }
-          if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
-            fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `frame:${frameIdx}` } });
-          } else {
-            fingerprintEvents.push(ev);
-          }
-        }
-        droppedFingerprintEvents += snapshot.fp.droppedEvents;
+        readFingerprint(snapshot.fp, frameIdx, frame.url() === frameUrl ? host : undefined);
         for (const item of snapshot.local) {
           this.pushStorage(
             {
@@ -299,6 +324,7 @@ class StorageRead {
         }
       } catch {
         // Cross-origin frame detached or navigation in progress
+        this.unreadableFingerprintFrames++;
         storageCoverage.localStorage.failed += 1;
         storageCoverage.sessionStorage.failed += 1;
       }

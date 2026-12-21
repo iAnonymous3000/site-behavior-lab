@@ -11,6 +11,7 @@ sbl-results.sarif
 sbl-report.v3.json
 *.har
 *.trace.zip
+.sbl-cli/
 .unit-test-dist
 .investigation-test-dist
 .readiness-schema-*

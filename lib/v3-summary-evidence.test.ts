@@ -10,6 +10,57 @@ import { SCANNER_V3_VERSION } from "./v3/scanner/version";
 import { loadReportV3, saveReportV3, type BlobStoreV3 } from "./v3/storage/blob-store";
 import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 
+test("an HTTP typing report needs an eligible phase, observed host and matching recipient", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.keystrokes.countingUnit = "request-or-frame";
+  const row = arm.network[1];
+  row.phase = "active-input";
+  arm.keystrokes.leaks = [{
+    phase: "active-input", transport: "http-body", domain: row.domain, registrableDomain: row.registrableDomain,
+    thirdParty: true, encoding: "plain"
+  }];
+  arm.summary.keystrokeLeaksCount = 1;
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  const leak = arm.keystrokes.leaks[0];
+  for (const patch of [
+    { transport: "invalid" }, { phase: "other" }, { phase: "passive-load" },
+    { domain: "different.example" }, { thirdParty: false }, { cnameTarget: "unsupported.example" }
+  ]) {
+    const invalid = structuredClone(report);
+    Object.assign(invalid.leadArm.keystrokes.leaks[0], patch);
+    assert.match(validateReportEvidenceV3(invalid).join(" "), /keystrokes\.leaks/);
+    assert.equal(verifyReportV3Json(JSON.stringify(invalid)).ok, false);
+  }
+  const preflight = structuredClone(report);
+  preflight.leadArm.network[1].method = "OPTIONS";
+  assert.match(validateReportEvidenceV3(preflight).join(" "), /matching active-input/);
+  preflight.leadArm.keystrokes.leaks[0].transport = "http-url";
+  assert.deepEqual(validateReportEvidenceV3(preflight), []);
+  arm.keystrokes.leaks.push(leak);
+  arm.summary.keystrokeLeaksCount = 2;
+  assert.match(validateReportEvidenceV3(report).join(" "), /leaks\[1\]/);
+  arm.keystrokes.leaks = [];
+  arm.summary.keystrokeLeaksCount = 0;
+  arm.conditions.activeInputProbe = false;
+  assert.match(validateReportEvidenceV3(report).join(" "), /typing disabled/);
+});
+
+test("a truncated policy cannot certify a disclosure change or complete coverage", () => {
+  const before = makeSyntheticReportV3();
+  before.leadArm.policy = {
+    url: "https://shop.example/privacy", language: "en", textLength: 500, fromIframe: false,
+    claims: [], mentionedEntities: ["Google Analytics"], unmentionedEntities: []
+  };
+  const after = structuredClone(before);
+  after.scannedAt = "2026-12-18T12:00:00.000Z";
+  after.leadArm.policy = { ...before.leadArm.policy, truncated: true, mentionedEntities: [], unmentionedEntities: ["Google Analytics"] };
+  assert.match(validateReportEvidenceV3(after).join(" "), /policy\.truncated/);
+  const diff = diffScanReportsV3(before, after);
+  assert.equal(diff.comparability.families.policy.status, "insufficient-evidence");
+  assert.ok(!diff.regressions.some(r => r.kind === "policy-disclosure-regression"));
+});
+
 test("current typing reports preserve discovery and credible field counts across every arm", () => {
   const report = makeSyntheticReportV3({ comparisonArms: [makeSyntheticArmV3({ armId: "other" })] });
   assert.deepEqual(validateReportEvidenceV3(report), []);
@@ -125,7 +176,7 @@ test("persistence and readback reject a contradictory modern report without rewr
   assert.equal(JSON.stringify(report), original);
 });
 
-const currentMinor = 28;
+const currentMinor = 29;
 for (let minor = 6; minor < currentMinor; minor++) {
   const previous = `sbl-v3.${minor}.0`;
   test(`a change in measurement rules cannot establish a site regression against ${previous}`, () => {

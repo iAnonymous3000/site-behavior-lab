@@ -14,7 +14,7 @@
 import { V3_REPORT_ID_RE } from "../report-id";
 import { parseStrictJson } from "../../strict-json";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AwsClient } from "aws4fetch";
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
@@ -39,12 +39,14 @@ export type BlobListResultV3 = {
 };
 
 export type BlobStoreV3 = {
-  putJson(key: string, body: string): Promise<void>;
-  getJson(key: string): Promise<string | null>;
+  /** Where binary hits can come from. JSON-only stores never supply a PDF. */
+  readonly binaryBackend?: "filesystem" | "r2" | "none";
+  putJson(key: string, body: string, signal?: AbortSignal): Promise<void>;
+  getJson(key: string, signal?: AbortSignal): Promise<string | null>;
   putBinary(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
   getBinary(key: string): Promise<Uint8Array | null>;
-  delete(key: string): Promise<void>;
-  listKeys?(prefix: string, options?: { limit?: number; cursor?: string; signal?: AbortSignal }): Promise<BlobListResultV3>;
+  delete(key: string, signal?: AbortSignal): Promise<void>;
+  listKeys?(prefix: string, options?: { limit?: number; cursor?: string; startAfter?: string; signal?: AbortSignal }): Promise<BlobListResultV3>;
 };
 
 /**
@@ -175,9 +177,10 @@ export async function deleteCachedReportPdfsV3(
         for (let page = 0; page < 10; page += 1) {
           const listed = await blobStore.listKeys(versionPrefix, { limit: 100, cursor });
           for (const key of listed.keys) {
-            if (key.endsWith(".pdf")) keysToDelete.add(key);
+            if (key.startsWith(versionPrefix) && /^[a-f0-9]{64}\.pdf$/.test(key.slice(versionPrefix.length))) keysToDelete.add(key);
           }
-          if (!listed.cursor || listed.keys.length === 0) break;
+          if (!listed.cursor) break;
+          if (listed.cursor === cursor || !listed.keys.length || page === 9) throw Error("Incomplete PDF list");
           cursor = listed.cursor;
         }
       } catch (err) {
@@ -268,6 +271,7 @@ export function createWorkerR2BlobStoreV3(bucket: {
   }>;
 }): BlobStoreV3 {
   return {
+    binaryBackend: "r2",
     async putJson(key, body) {
       await bucket.put(key, body, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
     },
@@ -295,6 +299,7 @@ export function createWorkerR2BlobStoreV3(bucket: {
               limit,
               ...(options?.cursor ? { cursor: options.cursor } : {})
             });
+            if (res.truncated && !res.cursor) throw new Error("Missing R2 continuation token");
             return {
               keys: res.objects.map((o) => o.key),
               ...(res.truncated && res.cursor ? { cursor: res.cursor } : {})
@@ -346,6 +351,12 @@ function parseS3ListObjectsV2Xml(xml: string): BlobListResultV3 {
   while ((match = keyRe.exec(body)) !== null) {
     keys.push(decodeS3XmlText(match[1]));
   }
+  const count = /<KeyCount>([^<]*)<\/KeyCount>/.exec(body)?.[1]?.trim();
+  if ((count !== undefined && String(keys.length) !== count) ||
+      keys.length !== (body.match(/<Contents>/g) ?? []).length ||
+      keys.length !== (body.match(/<Key>/g) ?? []).length) {
+    throw new Error("Incomplete S3 object listing");
+  }
   const truncatedMatch = /<IsTruncated>\s*(true|false)\s*<\/IsTruncated>/i.exec(body);
   if (!truncatedMatch) throw new Error("Missing S3 pagination status");
   const isTruncated = truncatedMatch[1].toLowerCase() === "true";
@@ -390,8 +401,11 @@ export function createS3R2BlobStoreV3(config: {
     const headers = init.body === undefined
       ? init.headers
       : { ...init.headers, "content-length": String(Buffer.byteLength(init.body)) };
+    // Signal-bound maintenance gets a single physical request. The next
+    // scheduled sweep retries failed keys under a fresh operation budget.
+    const delays = caller ? [] : R2_RETRY_DELAYS_MS;
     let lastError: unknown = null;
-    for (let attempt = 0; attempt <= R2_RETRY_DELAYS_MS.length; attempt += 1) {
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
       caller?.throwIfAborted();
       const controller = new AbortController();
       const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal;
@@ -415,18 +429,18 @@ export function createS3R2BlobStoreV3(config: {
           ? successMaxBytes
           : Math.min(successMaxBytes, R2_CONTROL_RESPONSE_MAX_BYTES);
         const bytes = await readDurableScanJobInternalResponseBytes(resp, signal, maxBytes);
-        if (R2_RETRYABLE_STATUSES.has(resp.status) && attempt < R2_RETRY_DELAYS_MS.length) {
+        if (R2_RETRYABLE_STATUSES.has(resp.status) && attempt < delays.length) {
           clearTimeout(timer);
-          await new Promise((resolve) => setTimeout(resolve, R2_RETRY_DELAYS_MS[attempt]));
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
           continue;
         }
         return { status: resp.status, ok: resp.ok, bytes };
       } catch (err) {
         caller?.throwIfAborted();
         lastError = err;
-        if (attempt < R2_RETRY_DELAYS_MS.length) {
+        if (attempt < delays.length) {
           clearTimeout(timer);
-          await new Promise((resolve) => setTimeout(resolve, R2_RETRY_DELAYS_MS[attempt]));
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
           continue;
         }
         throw err;
@@ -438,7 +452,8 @@ export function createS3R2BlobStoreV3(config: {
   }
 
   return {
-    async putJson(key, body) {
+    binaryBackend: "r2",
+    async putJson(key, body, signal) {
       const res = await signedFetchBytes(
         urlFor(key),
         {
@@ -446,12 +461,12 @@ export function createS3R2BlobStoreV3(config: {
           headers: { "content-type": "application/json; charset=utf-8" },
           body
         },
-        R2_CONTROL_RESPONSE_MAX_BYTES
+        R2_CONTROL_RESPONSE_MAX_BYTES, signal
       );
       if (!res.ok) throw new Error(`R2 PUT ${key} failed with HTTP ${res.status}`);
     },
-    async getJson(key) {
-      const res = await signedFetchBytes(urlFor(key), { method: "GET" }, R2_BLOB_JSON_MAX_BYTES);
+    async getJson(key, signal) {
+      const res = await signedFetchBytes(urlFor(key), { method: "GET" }, R2_BLOB_JSON_MAX_BYTES, signal);
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`R2 GET ${key} failed with HTTP ${res.status}`);
       return new TextDecoder("utf-8", { fatal: true }).decode(res.bytes);
@@ -474,8 +489,8 @@ export function createS3R2BlobStoreV3(config: {
       if (!res.ok) throw new Error(`R2 GET ${key} failed with HTTP ${res.status}`);
       return res.bytes;
     },
-    async delete(key) {
-      const res = await signedFetchBytes(urlFor(key), { method: "DELETE" }, R2_CONTROL_RESPONSE_MAX_BYTES);
+    async delete(key, signal) {
+      const res = await signedFetchBytes(urlFor(key), { method: "DELETE" }, R2_CONTROL_RESPONSE_MAX_BYTES, signal);
       if (!res.ok && res.status !== 404) {
         throw new Error(`R2 DELETE ${key} failed with HTTP ${res.status}`);
       }
@@ -485,6 +500,7 @@ export function createS3R2BlobStoreV3(config: {
       const params = new URLSearchParams({ "list-type": "2", "max-keys": String(limit) });
       if (prefix) params.set("prefix", prefix);
       if (options?.cursor) params.set("continuation-token", options.cursor);
+      else if (options?.startAfter) params.set("start-after", options.startAfter);
       const res = await signedFetchBytes(
         `${baseUrl}?${params.toString()}`, { method: "GET" },
         limit === 1 ? R2_CONTROL_RESPONSE_MAX_BYTES : R2_BLOB_JSON_MAX_BYTES, options?.signal
@@ -522,6 +538,7 @@ export function createFsBlobStoreV3(rootDir: string): BlobStoreV3 {
   };
 
   return {
+    binaryBackend: "filesystem",
     async putJson(key, body) {
       await writeAtomic(safeResolve(key), body);
     },
@@ -579,7 +596,8 @@ export function createFsBlobStoreV3(rootDir: string): BlobStoreV3 {
 
       await walk(walkRoot);
       matched.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      const filtered = options?.cursor ? matched.filter((k) => k > options.cursor!) : matched;
+      const after = options?.cursor ?? options?.startAfter;
+      const filtered = after ? matched.filter(k => k > after) : matched;
       const page = filtered.slice(0, limit);
       return {
         keys: page,
@@ -610,9 +628,28 @@ export type V3SeedManifestV3 = {
   reports: V3SeedManifestEntryV3[];
 };
 
+// One active local bundle. An atomic replacement, in-place rewrite or
+// disappearance invalidates it even when the path or file length is unchanged.
+let manifestCache: { identity: string; read: Promise<V3SeedManifestV3 | null> } | undefined;
+
 /** Read and structurally check `manifest.json` from a v3 seed directory. */
 export async function readSeedManifestV3(seedV3Dir: string): Promise<V3SeedManifestV3 | null> {
   const manifestPath = path.resolve(seedV3Dir, "manifest.json");
+  try {
+    const file = await stat(manifestPath, { bigint: true });
+    if (!file.isFile()) return null;
+    const identity = [manifestPath, file.dev, file.ino, file.mtimeNs, file.ctimeNs, file.size].join("|");
+    const entry = manifestCache?.identity === identity ? manifestCache :
+      manifestCache = { identity, read: loadSeedManifest(manifestPath) };
+    const result = await entry.read;
+    if (!result && entry === manifestCache) manifestCache = undefined;
+    return structuredClone(result);
+  } catch {
+    return null;
+  }
+}
+
+async function loadSeedManifest(manifestPath: string): Promise<V3SeedManifestV3 | null> {
   let parsed: unknown;
   try {
     parsed = parseStrictJson(await readFile(manifestPath, "utf8")) as unknown;
@@ -688,6 +725,7 @@ export function createReadOnlySeedBlobStoreV3(
   manifestSnapshot?: V3SeedManifestV3 | null
 ): BlobStoreV3 {
   return {
+    binaryBackend: "none",
     async putJson() {
       throw new Error("Read-only v3 seed blob store does not accept writes.");
     },
@@ -720,7 +758,10 @@ export const SEED_MANIFEST_WATERMARK_BLOB_KEY_V3 = "v3/meta/seed-manifest-waterm
 export const SEED_MANIFEST_WATERMARK_PREFIX_V3 = "v3/meta/seed-manifest-watermarks/";
 const SEED_MANIFEST_WATERMARK_KEY_RE =
   /^v3\/meta\/seed-manifest-watermarks\/(\d{16})-[a-f0-9]{16}\.json$/;
-const MAX_WATERMARK_LIST_PAGES = 50;
+// Emergency fallback for an absent/stale rolling-upgrade marker. The
+// normal R2 path starts at its lower bound, independent of history length.
+const WATERMARK_PAGE_SIZE = 1_000;
+const MAX_WATERMARK_LIST_PAGES = 128;
 
 export type SharedSeedManifestWatermarkV3 = {
   schemaVersion: 1;
@@ -812,7 +853,7 @@ export function seedManifestWatermarkBlobKeyV3(
 /**
  * Read the newest valid shared seed-manifest generation watermark across both
  * immutable generation-keyed objects under `v3/meta/seed-manifest-watermarks/`
- * (paginating through all pages) and the legacy single key
+ * (including every possible tie and later generation) and the legacy single key
  * `v3/meta/seed-manifest-watermark.json`.
  *
  * A completed lookup with no markers returns null. Transport errors and
@@ -855,24 +896,32 @@ export async function readSharedSeedWatermarkV3(
     }
   };
 
+  // Never trust the mutable compatibility key as a latest pointer. Its
+  // time is only a lower bound: an older paused writer can replace it. Read
+  // all immutable markers at or above that time on every serving check.
+  await consider(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, false);
   if (typeof store.listKeys === "function") {
+    const startAfter = Number.isFinite(bestMs) && bestMs >= 0
+      ? SEED_MANIFEST_WATERMARK_PREFIX_V3 + String(bestMs).padStart(16, "0") + "-" : undefined;
     const listedKeys: string[] = [];
+    const seen = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < MAX_WATERMARK_LIST_PAGES; page += 1) {
       const listed = await store.listKeys(SEED_MANIFEST_WATERMARK_PREFIX_V3, {
-        limit: 100,
-        cursor
+        limit: WATERMARK_PAGE_SIZE, cursor, startAfter: cursor ? undefined : startAfter
       });
+      if (listed.keys.length > WATERMARK_PAGE_SIZE) throw new Error("Oversized shared seed generation page.");
       for (const key of listed.keys) {
         if (key.startsWith(SEED_MANIFEST_WATERMARK_PREFIX_V3) && key.endsWith(".json")) {
           listedKeys.push(key);
         }
       }
       if (!listed.cursor) break;
-      if (listed.cursor === cursor || page + 1 === MAX_WATERMARK_LIST_PAGES) {
+      if (seen.has(listed.cursor) || page + 1 === MAX_WATERMARK_LIST_PAGES) {
         throw new Error("Incomplete shared seed generation listing.");
       }
       cursor = listed.cursor;
+      seen.add(cursor);
     }
 
     // Separate timestamp-prefixed keys (inspected newest-first with early stop
@@ -901,7 +950,6 @@ export async function readSharedSeedWatermarkV3(
     }
   }
 
-  await consider(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, false);
   return best;
 }
 
@@ -977,13 +1025,17 @@ export function createLayeredBlobStoreV3(
   fallbackReadOnly: BlobStoreV3,
   options?: { shouldSuppressFallback?: (key: string) => Promise<boolean> }
 ): BlobStoreV3 {
+  const first = primary.binaryBackend;
+  const second = fallbackReadOnly.binaryBackend;
   return {
-    async putJson(key, body) {
-      await primary.putJson(key, body);
+    binaryBackend: first === "none" ? second : second === "none" || first === second ? first : undefined,
+    async putJson(key, body, signal) {
+      await primary.putJson(key, body, signal);
     },
-    async getJson(key) {
-      const primaryHit = await primary.getJson(key);
-      if (primaryHit !== null) return primaryHit;
+    async getJson(key, signal) {
+      const primaryHit = await primary.getJson(key, signal);
+      // Maintenance reads only the store being swept, never the seed fallback.
+      if (signal || primaryHit !== null) return primaryHit;
       if (await options?.shouldSuppressFallback?.(key)) return null;
       return fallbackReadOnly.getJson(key);
     },
@@ -995,12 +1047,12 @@ export function createLayeredBlobStoreV3(
       if (primaryHit !== null) return primaryHit;
       return fallbackReadOnly.getBinary(key);
     },
-    async delete(key) {
-      await primary.delete(key);
+    async delete(key, signal) {
+      await primary.delete(key, signal);
     },
     ...(typeof primary.listKeys === "function"
       ? {
-          listKeys(prefix: string, options?: { limit?: number; cursor?: string }) {
+          listKeys(prefix: string, options?: { limit?: number; cursor?: string; startAfter?: string; signal?: AbortSignal }) {
             return primary.listKeys!(prefix, options);
           }
         }

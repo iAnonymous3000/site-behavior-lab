@@ -6,7 +6,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import {
-  maybePruneExpiredV3Reports, resetV3ExpiredPruneForTests, type V3RuntimeContext
+  maybePruneExpiredV3Reports, resetV3ExpiredPruneForTests, v3MaintenanceStatus, type V3RuntimeContext
 } from "./v3/runtime/store-context";
 import {
   EXPIRING_RETENTION_BLOB_PREFIX_V3 as leases,
@@ -15,6 +15,7 @@ import {
   reportBlobKeyV3 as report,
   type BlobStoreV3
 } from "./v3/storage/blob-store";
+import { RetentionPassV3 } from "./v3/storage/report-index-retention";
 import { D1ReportIndexStoreV3, openNodeSqliteReportIndex, type SqlExecutorV3 } from "./v3/storage/report-index";
 
 const now = "2026-12-16T00:00:00.000Z";
@@ -50,9 +51,8 @@ function memoryBucket(pageSize = 200) {
       if (broken.has(key)) throw new Error("delete failed");
       data.delete(key);
     },
-    async listKeys(prefix, { cursor, limit = 200 } = {}) {
-      if (prefix !== leases) return { keys: [] };
-      cursors.push(cursor);
+    async listKeys(prefix, { cursor, limit = 200 } = {}): Promise<{ keys: string[]; cursor?: string }> {
+      if (prefix === leases) cursors.push(cursor);
       if (cursor && broken.delete(cursor)) throw new Error("stale continuation token");
       const after = cursor ? Buffer.from(cursor, "base64url").toString() : "";
       const listed = [...data.keys()].filter(k => k.startsWith(prefix) && k > after).sort();
@@ -68,12 +68,42 @@ function memoryBucket(pageSize = 200) {
 
 async function coldPass(bucket: ReturnType<typeof memoryBucket>, limit = 100) {
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  const pass = new RetentionPassV3();
   try {
-    return await store.pruneExpiredReports(bucket.blobs, now, limit);
+    const result = await store.pruneExpiredReports(bucket.blobs, now, limit, pass);
+    assert.ok(pass.operations <= 384);
+    return result;
   } finally {
     close();
   }
 }
+
+test("one sweep lists the PDF cache once, deletes only actual files and never touches another report", async () => {
+  const bucket = memoryBucket();
+  const { share, data, blobs } = bucket;
+  for (let i = 1; i <= 100; i++) {
+    share(i);
+    if (i > 1) data.delete(pdf(id(i)));
+  }
+  share(101, later);
+  const old = "v3/pdfs/v2/" + id(2) + "-" + "a".repeat(64) + ".pdf";
+  data.set(old, "%PDF");
+  const list = blobs.listKeys, remove = blobs.delete;
+  let lists = 0, deletes = 0;
+  blobs.listKeys = async (prefix, opts) => {
+    if (prefix.startsWith("v3/pdfs/")) lists++;
+    return list(prefix, opts);
+  };
+  blobs.delete = async key => {
+    deletes++;
+    return remove(key);
+  };
+  assert.equal(await coldPass(bucket), 100);
+  assert.ok(!data.has(pdf(id(1))) && !data.has(old));
+  assert.ok(data.has(pdf(id(101))) && data.has(lease(id(101))));
+  assert.equal(lists, 1);
+  assert.equal(deletes, 202);
+});
 
 test("after replacing SQLite, lease 2,001 expires behind ten full pages of live shares", async () => {
   const bucket = memoryBucket();
@@ -82,11 +112,13 @@ test("after replacing SQLite, lease 2,001 expires behind ten full pages of live 
   share(2001);
   data.set(report(id(0)), "{}"); // Another index owns this permanent report.
   assert.equal(await coldPass(bucket), 0);
-  assert.equal(cursors.length, 10);
+  assert.ok(cursors.length < 10, "the operation budget interrupts a full ten-page pass");
   assert.ok(data.has(position));
-  assert.equal(await coldPass(bucket), 1);
-  assert.ok(cursors[10]);
-  assert.equal(cursors.length, 11);
+  let total = 0;
+  for (let i = 0; i < 8 && !total; i++) total += await coldPass(bucket);
+  assert.equal(total, 1);
+  assert.ok(cursors.length >= 11 && cursors.at(-1));
+  const next = cursors.length;
   assert.ok(!data.has(position));
   for (const key of [report, pdf, lease]) {
     assert.ok(!data.has(key(id(2001))));
@@ -95,7 +127,62 @@ test("after replacing SQLite, lease 2,001 expires behind ten full pages of live 
   assert.ok(data.has(report(id(0))));
   share(1);
   assert.equal(await coldPass(bucket), 1, "wrap back to leases that expired behind the cursor");
-  assert.equal(cursors[11], undefined);
+  assert.equal(cursors[next], undefined);
+});
+
+test("an interrupted sweep keeps the lease and stops scheduling object calls", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  const { blobs, data, share } = memoryBucket();
+  share(1);
+  share(2);
+  const controller = new AbortController();
+  const pass = new RetentionPassV3(controller.signal);
+  let calls = 0;
+  const bucket = { ...blobs, async delete(key: string, signal?: AbortSignal) {
+    assert.equal(signal, controller.signal);
+    calls++;
+    controller.abort();
+    signal.throwIfAborted();
+    await blobs.delete(key);
+  } };
+  assert.equal(await store.pruneExpiredReports(bucket, now, 100, pass), 0);
+  assert.equal(calls, 1);
+  assert.equal(pass.failed, true);
+  assert.ok(data.has(lease(id(1))) && data.has(lease(id(2))));
+  // Resume at the next key, then wrap and retry the interrupted deletion.
+  assert.equal(await store.pruneExpiredReports(blobs, now), 1);
+  assert.equal(await store.pruneExpiredReports(blobs, now), 1);
+  assert.equal(data.has(lease(id(1))) || data.has(lease(id(2))), false);
+});
+
+test("partial sweeps expose only aggregate failures and clear them on recovery", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  resetV3ExpiredPruneForTests();
+  t.after(resetV3ExpiredPruneForTests);
+  t.after(close);
+  const { blobs, broken, share } = memoryBucket();
+  share(1);
+  broken.add(pdf(id(1)));
+  const ctx = { reportIndex: store, blobStore: blobs } as V3RuntimeContext;
+  assert.equal(v3MaintenanceStatus().cleanup.lastDelete, "unobserved");
+  for (let i = 0; i < 2; i++) {
+    await maybePruneExpiredV3Reports(ctx, Date.parse(now) + i * 60_000);
+    const status = v3MaintenanceStatus().cleanup;
+    assert.equal(status.consecutiveFailures, i + 1);
+    assert.equal(status.lastDelete, "failed");
+    assert.equal(status.lastResult, "failed");
+    assert.ok(!JSON.stringify(status).includes(id(1)));
+  }
+  broken.clear();
+  // An idle pass can establish that listing works, but says nothing about
+  // the previous failed deletion. Only a real successful retry clears it.
+  const idle = { ...ctx, blobStore: memoryBucket().blobs } as V3RuntimeContext;
+  await maybePruneExpiredV3Reports(idle, Date.parse(now) + 120_000);
+  assert.equal(v3MaintenanceStatus().cleanup.lastDelete, "failed");
+  assert.equal(await maybePruneExpiredV3Reports(ctx, Date.parse(now) + 720_000), 1);
+  assert.equal(v3MaintenanceStatus().cleanup.consecutiveFailures, 0);
+  assert.equal(v3MaintenanceStatus().cleanup.lastDelete, "succeeded");
 });
 
 test("scheduled prune resumes from the reopened SQLite file if shared checkpoint writing fails", async t => {
@@ -187,6 +274,7 @@ test("failed indexed deletions rotate past other rows, leases and corpus tombsto
   data.set(lease(id(6)), JSON.stringify({ reportId: id(4), expiresAt: now }));
   share(7, "2026-12-15T20:00:00-08:00"); // Four hours after now, despite the earlier date.
   share(8, "not-a-date");
+  data.set(pdf(id(1)), "%PDF");
   broken.add(pdf(id(1)));
   assert.equal(await store.pruneExpiredReports(blobs, now, 1), 0);
   for (const n of [4, 3, 2]) {
@@ -248,7 +336,31 @@ test("a late SQLite writer does not replace a peer's visible continuation token"
   assert.ok(!data.has(position));
 });
 
-test("transactionless D1 resumes on a new instance without using provider checkpoint objects", async t => {
+test("an expired corpus record remains authoritative after cleanup without re-reading R2", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  const { data, blobs, reads, broken } = memoryBucket();
+  for (const n of [1, 2, 3]) {
+    await store.indexReport(makeSyntheticReportV3({ reportId: id(n) }), {
+      r2Key: report(id(n)), visibility: "corpus", expiresAt: now
+    });
+  }
+  data.set(report(id(1)), "{}");
+  data.set(report(id(2)), "{}");
+  broken.add(report(id(2)));
+  await store.deleteExpiredRows(now);
+  assert.equal(await store.pruneExpiredReports(blobs, now), 1);
+  broken.clear();
+  reads.length = 0;
+  assert.equal(await store.pruneExpiredReports(blobs, later), 1);
+  assert.deepEqual(reads.filter(k => k.includes("/reports/")), [report(id(2))]);
+  reads.length = 0;
+  assert.equal(await store.pruneExpiredReports(blobs, later), 0);
+  assert.deepEqual(reads.filter(k => k.includes("/reports/")), []);
+  for (const n of [1, 2, 3]) assert.ok(await store.isCorpusReportExpired(id(n), later));
+});
+
+function transactionless(t: import("node:test").TestContext) {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   const db: SqlExecutorV3 = {
@@ -262,6 +374,72 @@ test("transactionless D1 resumes on a new instance without using provider checkp
     first: <T>(sql: string, params: readonly unknown[] = []) =>
       (sqlite.prepare(sql).get(...params as SQLInputValue[]) ?? null) as T | null
   };
+  return { sqlite, db };
+}
+
+test("an abandoned D1 reservation releases capacity only with its original unfinished lease", async t => {
+  const { db, sqlite } = transactionless(t);
+  const { data, share, blobs } = memoryBucket();
+  const store = new D1ReportIndexStoreV3(db);
+  await store.init();
+  const pending = (n: number) => `pending:${Date.parse(now) - (n === 2 ? 1_000 : 7_200_000)}:${crypto.randomUUID()}`;
+  for (const n of [1, 2, 3, 4, 5, 6]) {
+    const reportId = id(n);
+    share(n, later);
+    await store.indexReport(makeSyntheticReportV3({ reportId }), {
+      visibility: "unlisted", r2Key: report(reportId), expiresAt: later
+    });
+    sqlite.prepare("UPDATE reports SET report_digest = ? WHERE report_id = ?").run(pending(n), reportId);
+    if (n !== 4) data.set(lease(reportId), JSON.stringify({
+      reportId, version: 2, requiresIndex: true, expiresAt: n === 3 ? now : later,
+      ...(n === 5 && { commit: "a".repeat(64) })
+    }));
+  }
+  // Another writer wins the race after the sweep read the index.
+  const read = blobs.getJson;
+  blobs.getJson = async key => {
+    if (key === lease(id(6))) sqlite.prepare("UPDATE reports SET report_digest = ? WHERE report_id = ?").run("a".repeat(64), id(6));
+    return read(key);
+  };
+  assert.equal(await store.pruneExpiredReports(blobs, now), 0);
+  assert.equal(await store.getReportMeta(id(1)), null);
+  for (const n of [2, 3, 4, 5, 6]) assert.ok(await store.getReportMeta(id(n)), String(n));
+  assert.equal((await store.getReportMeta(id(6)))?.reportDigest, "a".repeat(64));
+  assert.ok(data.has(report(id(1))) && data.has(lease(id(1))));
+  await store.pruneExpiredReports(blobs, later);
+  assert.ok(!data.has(report(id(1))) && !data.has(lease(id(1))));
+});
+
+test("D1 resumes after the claim budget even when earlier reservations are still stuck", async t => {
+  const { db, sqlite } = transactionless(t);
+  const { data, share, reads, blobs } = memoryBucket();
+  const store = new D1ReportIndexStoreV3(db);
+  await store.init();
+  for (let n = 1; n <= 6; n++) {
+    const reportId = id(n);
+    share(n, later);
+    await store.indexReport(makeSyntheticReportV3({ reportId }), {
+      visibility: "unlisted", r2Key: report(reportId), expiresAt: later
+    });
+    sqlite.prepare("UPDATE reports SET report_digest = ? WHERE report_id = ?").run(
+      `pending:${Date.parse(now) - 7_200_000}:${crypto.randomUUID()}`, reportId
+    );
+    data.set(lease(reportId), JSON.stringify({ reportId, version: 2, requiresIndex: true, expiresAt: later }));
+  }
+  sqlite.exec(`CREATE TRIGGER keep_four BEFORE UPDATE ON reports WHEN OLD.report_id <= '${id(4)}'
+    BEGIN SELECT RAISE(IGNORE); END`);
+  assert.equal(await store.pruneExpiredReports(blobs, now), 0);
+  assert.ok(await store.getReportMeta(id(5)));
+  assert.ok(!reads.includes(lease(id(5))));
+  assert.equal(await new D1ReportIndexStoreV3(db).pruneExpiredReports(blobs, now), 0);
+  assert.ok(await store.getReportMeta(id(4)));
+  assert.equal(await store.getReportMeta(id(5)), null);
+  assert.equal(await store.getReportMeta(id(6)), null);
+  assert.ok(data.has(report(id(6))) && data.has(lease(id(6))));
+});
+
+test("transactionless D1 resumes on a new instance without using provider checkpoint objects", async t => {
+  const { db } = transactionless(t);
   const { data, share, reads, blobs } = memoryBucket(1);
   for (let i = 1; i <= 10; i++) share(i, later);
   share(11);

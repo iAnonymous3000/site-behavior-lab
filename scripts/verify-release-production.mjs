@@ -20,6 +20,7 @@ import { STATIC_EVIDENCE, validatePagesReceipt } from "./published-pages-lib.mjs
 import { requiredCiJobs, unmetRequiredJobs } from "./verify-required-ci-jobs.mjs";
 
 const LIMIT = 8 * 1024 * 1024;
+const WORKER_FILE = "container-worker.js";
 const PAGES_FILE = "production-pages-readback.json";
 const HEALTH_FILES = [
   "production-health.json",
@@ -60,8 +61,10 @@ export function readers() {
       try {
         const file = join(dir, filename);
         writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
-        const args = filename === DEPLOYMENT_RECORD_FILE ? recordAttestationArgs : attestationArgs;
-        return json(command(gh, args(file, commit)));
+        const args = [DEPLOYMENT_RECORD_FILE, PAGES_FILE].includes(filename)
+          ? recordAttestationArgs(file, commit, filename === PAGES_FILE)
+          : attestationArgs(file, commit);
+        return json(command(gh, args));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -139,6 +142,8 @@ function verifyCi(api, { commit, ciRun, staticManifest, containerManifest }) {
     if (bytes !== undefined) check(bytes.equals(manifest[file]), `Different ${kind} manifest from exact main CI`);
     receipts[file] = manifest[file];
   }
+  receipts[WORKER_FILE] = download(api, run, entries, `tested-worker-${commit}`, [WORKER_FILE])[WORKER_FILE];
+  check(receipts[WORKER_FILE].length > 0, "Missing Worker module");
   return { run, items, receipts };
 }
 
@@ -150,27 +155,19 @@ function observedAt(value, job) {
   return time;
 }
 
-function verifyPages(api, run, ciRun, artifact) {
-  const job = requireJob(jobs(api, run), "Deploy the attested production Pages export", [
-    "Verify and deploy the tested static artifact",
-    "Preserve provider and live artifact readback",
-    "Request independent production verification"
-  ]);
-  const name = `production-pages-readback-${run.head_sha}-${run.run_attempt}`;
-  const record = json(download(api, run, artifacts(api, run), name, [PAGES_FILE])[PAGES_FILE]);
-  const script = artifact.files.find(({ path }) => path.startsWith("_next/static/") && path.endsWith(".js"));
-  const paths = ["deployment.json", "reports/index.json", "scan-report.schema.json", script?.path];
-  check(record.sourceCommit === run.head_sha && record.ciRunId === ciRun &&
-    record.manifestSha256 === artifact.manifestSha256 && /^[0-9a-f-]{36}$/.test(record.deploymentId) &&
-    script && JSON.stringify(record.verifiedLivePaths) === JSON.stringify(paths),
-    "Pages readback differs from the tested CI export");
-  return observedAt(record.observedAt, job);
+function signedByRun(signed, bytes, run) {
+  const invocation = `https://github.com/${REPOSITORY}/actions/runs/${run.id}/attempts/${run.run_attempt}`;
+  check(Array.isArray(signed) && signed.some((entry) => {
+    const statement = entry.verificationResult?.statement;
+    return statement?.predicate?.runDetails?.metadata?.invocationId === invocation &&
+      statement.subject?.some((subject) => subject.digest?.sha256 === sha256(bytes));
+  }), "No verified attestation for this artifact and signing attempt");
 }
 
-function verifyContainer({ api, attest }, run, ciRun, image) {
+function verifiedDeployment({ api, attest }, run, file, deploy, steps) {
   const entries = artifacts(api, run);
   // A signing-only retry reuses the successful deployment attempt's bytes.
-  const { kept, expired } = recordArtifacts(run, entries);
+  const { kept, expired } = recordArtifacts(run, entries, file === PAGES_FILE);
   check(kept.length > 0 && !expired.length, "Missing or expired deployment record");
   const { name, attempt } = kept.at(-1);
   const latest = jobs(api, run);
@@ -179,29 +176,45 @@ function verifyContainer({ api, attest }, run, ciRun, image) {
     "Hold the deployment record to this commit and run",
     "Attest the deployment record"
   ]);
-  const deploy = "Deploy the attested production image";
   check(attempt === run.run_attempt || !latest.some((job) => job.name === deploy),
-    "Missing current container deployment record");
-  const job = requireJob(attempt === run.run_attempt ? latest : jobs(api, run, attempt), deploy, [
+    "Missing current deployment record");
+  const job = requireJob(attempt === run.run_attempt ? latest : jobs(api, run, attempt), deploy, steps);
+  const bytes = download(api, run, entries, name, [file])[file];
+  const record = json(bytes);
+  signedByRun(attest(bytes, run.head_sha, file), bytes, run);
+  return { job, record, attempt };
+}
+
+function verifyPages(io, run, ciRun, artifact) {
+  const { job, record, attempt } = verifiedDeployment(io, run, PAGES_FILE, "Deploy the attested production Pages export", [
+    "Verify and deploy the tested static artifact",
+    "Preserve provider and live artifact readback",
+    "Request independent production verification"
+  ]);
+  const script = artifact.files.find(({ path }) => path.startsWith("_next/static/") && path.endsWith(".js"));
+  const paths = ["deployment.json", "reports/index.json", "scan-report.schema.json", script?.path];
+  check(record.schemaVersion === 1 && record.kind === "site-behavior-lab-pages-deployment-record" &&
+    record.deployRun?.id === run.id && record.deployRun?.attempt === attempt &&
+    record.sourceCommit === run.head_sha && record.ciRunId === ciRun &&
+    record.manifestSha256 === artifact.manifestSha256 && /^[0-9a-f-]{36}$/.test(record.deploymentId) &&
+    script && JSON.stringify(record.verifiedLivePaths) === JSON.stringify(paths),
+    "Pages readback differs from the tested CI export");
+  return observedAt(record.observedAt, job);
+}
+
+function verifyContainer(io, run, ciRun, image, workerBundleSha256) {
+  const { job, record, attempt } = verifiedDeployment(io, run, DEPLOYMENT_RECORD_FILE, "Deploy the attested production image", [
     "Resolve the gated main image",
     "Verify attestation and deploy the immutable image",
     "Verify provider image and live scanner revision",
     "Preserve deployment readback",
     "Request independent production scan and R2 verification"
   ]);
-  const bytes = download(api, run, entries, name, [DEPLOYMENT_RECORD_FILE])[DEPLOYMENT_RECORD_FILE];
-  const record = json(bytes);
   check(!deploymentRecordProblems(record, {
     commit: run.head_sha, deployRunId: run.id, deployRunAttempt: attempt
-  }).length && record.ciRun.id === ciRun && record.image === image,
+  }).length && record.ciRun.id === ciRun && record.image === image && record.schemaVersion === 2 &&
+    record.workerBundleSha256 === workerBundleSha256,
   "Container readback differs from the tested CI image or deployment");
-  const signed = attest(bytes, run.head_sha);
-  const invocation = `https://github.com/${REPOSITORY}/actions/runs/${run.id}/attempts/${run.run_attempt}`;
-  check(Array.isArray(signed) && signed.some((entry) => {
-    const statement = entry.verificationResult?.statement;
-    return statement?.predicate?.runDetails?.metadata?.invocationId === invocation &&
-      statement.subject?.some((subject) => subject.digest?.sha256 === sha256(bytes));
-  }), "No verified attestation for this deployment record and signing attempt");
   return observedAt(record.observedAt, job);
 }
 
@@ -228,7 +241,7 @@ function verifyDispatch({ api, git }, job, commit, deployIds) {
     "Health dispatch does not identify this deployment");
 }
 
-function verifyHealth(io, run, artifact, deployIds, deployedAt) {
+function verifyHealth(io, run, artifact, deployIds, deployedAt, workerBundleSha256) {
   const { api } = io;
   const job = requireJob(jobs(api, run), "Verify scanner health and posture", [
     "Resolve expected production revision",
@@ -263,7 +276,8 @@ function verifyHealth(io, run, artifact, deployIds, deployedAt) {
   const health = json(files["production-health.json"]);
   const ingress = json(files["production-public-ingress.json"]);
   check(json(files["production-pages-deployment.json"]).deployment === run.head_sha &&
-    health.deployment === run.head_sha && health.ok === true && health.scansAvailable === true &&
+    health.deployment === run.head_sha && health.workerDeployment === run.head_sha &&
+    health.workerBundleSha256 === workerBundleSha256 && health.ok === true && health.scansAvailable === true &&
     health.storage === "r2" && health.turnstile === true && health.openAccess === true &&
     observedAt(health.timestamp, job) >= deployedAt, "Health does not confirm the deployed revision");
   check(ingress.ok === true && ingress.status === "ready" && ingress.scope === "public-ingress-preflight" &&
@@ -279,18 +293,24 @@ export function verifyReleaseProduction(input, io, authenticateCi) {
   const { api, git } = io;
   const ci = verifyCi(api, input);
   if (authenticateCi) authenticateCi(ci);
-  else check(Buffer.isBuffer(input.staticManifest) && Buffer.isBuffer(input.containerManifest), "Expected both pinned manifests");
+  else {
+    check(Buffer.isBuffer(input.staticManifest) && Buffer.isBuffer(input.containerManifest), "Expected both pinned manifests");
+    for (const [name, bytes] of Object.entries(ci.receipts)) {
+      signedByRun(io.attest(bytes, commit, name), bytes, ci.run);
+    }
+  }
+  const workerBundleSha256 = sha256(ci.receipts[WORKER_FILE]);
   const tree = text(git(["rev-parse", `${commit}^{tree}`])).trim();
   const configBytes = git(["show", `${commit}:wrangler.container.jsonc`]);
   const artifact = validatePagesReceipt(json(ci.receipts[STATIC_EVIDENCE]), { commit, tree });
   const image = validatePublishedContainer(json(ci.receipts[PUBLISHED_EVIDENCE]), { commit, tree, configBytes });
   const pages = productionRun(api, commit, "deploy-pages");
   const container = productionRun(api, commit, "deploy-container");
-  const pagesAt = verifyPages(api, pages, ciRun, artifact);
-  const containerAt = verifyContainer(io, container, ciRun, image);
+  const pagesAt = verifyPages(io, pages, ciRun, artifact);
+  const containerAt = verifyContainer(io, container, ciRun, image, workerBundleSha256);
   const health = productionRun(api, commit, "production-health", "workflow_dispatch");
-  verifyHealth(io, health, artifact, [pages.id, container.id], Math.max(pagesAt, containerAt));
-  return { commit, ciRun, pages: pages.id, container: container.id, health: health.id, attempt: health.run_attempt };
+  verifyHealth(io, health, artifact, [pages.id, container.id], Math.max(pagesAt, containerAt), workerBundleSha256);
+  return { commit, ciRun, image, workerBundleSha256, pages: pages.id, container: container.id, health: health.id, attempt: health.run_attempt };
 }
 
 function manifest(file) {

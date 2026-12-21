@@ -5,6 +5,7 @@
  * without any external dependencies.
  */
 
+import { reportSiteDomainV3 } from "../entity-evidence";
 import { sha256Hex } from "../../sha256";
 import { countProbeStatusV3 } from "../count-format";
 import { toPublicScanReportV3 } from "../public-report";
@@ -15,9 +16,9 @@ import { buildReportHighlightsV3, isCompleteProbeV3 } from "../scanner/summary";
 import { SCANNER_V3_VERSION } from "../scanner/version";
 import { networkPartyIssueV3 } from "../summary-evidence";
 import type { PolicyGateDecisionV3, PolicyGateEvaluationV3 } from "./formatters";
+import { filterTrackingCnameCloaksV3 } from "../cname-hosts";
 import {
   beaconDisplayNamesV3,
-  filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
@@ -25,7 +26,6 @@ import {
   hasInconsistentLoadV3,
   hasTransmissionWithoutReadbackV3,
   hasUnverifiedDocumentV3,
-  inferFirstPartySiteDomainV3,
   isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
@@ -211,7 +211,8 @@ const RULES: Record<string, SarifRule> = {
 
 function makeLocation(artifactUri: string) {
   // Repo-relative artifact path keeps GitHub Code Scanning SARIF ingestion compatible.
-  return [{ physicalLocation: { artifactLocation: { uri: artifactUri }, region: { startLine: 1 } } }];
+  const uri = artifactUri.split("/").map(part => encodeURIComponent(part)).join("/");
+  return [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 1 } } }];
 }
 
 function makeFingerprint(ruleId: string, key: string): { primaryLocationLineHash: string } {
@@ -223,6 +224,15 @@ function sarifLog(
   version: string,
   policy?: PolicyGateEvaluationV3
 ): SarifLogV210 {
+  // Keep the first occurrence stable. Repeated sends, including those
+  // in a lead-only export, must remain independently addressable.
+  const occurrences = new Map<string, number>();
+  for (const result of results) {
+    const hash = result.partialFingerprints.primaryLocationLineHash;
+    const ordinal = occurrences.get(hash) ?? 0;
+    occurrences.set(hash, ordinal + 1);
+    if (ordinal) result.partialFingerprints = makeFingerprint(result.ruleId, `${hash}:${ordinal}`);
+  }
   const rules = [...new Set(results.map(result => result.ruleId))].map(id => RULES[id]);
   const run: SarifLogV210["runs"][number] = {
     tool: { driver: { name: "Site Behavior Lab", version, informationUri: "https://sitebehavior.org", rules } },
@@ -351,33 +361,36 @@ export function reportToSarifV3(
   }
 
   const all = policy?.scope === "all";
-  const visits = new Map<string, ScanArmV3 | null>([[report.leadArm.armId, report.leadArm]]);
-  if (all) {
-    for (const arm of report.comparisonArms) visits.set(arm.armId, arm);
-    // Requested visits that never ran still need a coverage warning.
-    for (const { armId } of policy.decisions) {
-      if (armId !== null && !visits.has(armId)) visits.set(armId, null);
-    }
-  }
-  for (const [armId, arm] of visits) {
-    const items = arm ? visitResults(report, arm, artifactUri) : [];
+  const visits = all ? [report.leadArm, ...report.comparisonArms] : [report.leadArm];
+  for (const [index, arm] of visits.entries()) {
+    const { armId } = arm;
+    const items = visitResults(report, arm, artifactUri);
     applyPolicy(items, policy, armId, report.canonicalDomain, artifactUri, arm);
     if (all) {
-      const occurrences = new Map<string, number>();
       for (const result of items) {
-        result.properties = { ...result.properties, armId };
+        result.properties = { ...result.properties, armId, armIndex: index };
         result.message.text = `[${armId}] ${result.message.text}`;
-        // Keep the original lead fingerprint. Other visits and repeated
-        // sends at the same destination must remain independently visible.
-        const hash = result.partialFingerprints.primaryLocationLineHash;
-        const ordinal = occurrences.get(hash) ?? 0;
-        occurrences.set(hash, ordinal + 1);
-        if (arm !== report.leadArm || ordinal > 0) {
-          result.partialFingerprints = makeFingerprint(result.ruleId, `${armId}:${hash}:${ordinal}`);
+        if (index) {
+          const hash = result.partialFingerprints.primaryLocationLineHash;
+          result.partialFingerprints = makeFingerprint(result.ruleId, `${armId}:${hash}:0`);
         }
       }
     }
     results.push(...items);
+  }
+  if (all) {
+    const seen = new Set(visits.map(arm => arm.armId));
+    for (const { armId } of policy.decisions) {
+      if (armId === null || seen.has(armId)) continue;
+      seen.add(armId);
+      const items: SarifResult[] = [];
+      applyPolicy(items, policy, armId, report.canonicalDomain, artifactUri);
+      for (const result of items) {
+        result.properties = { ...result.properties, armId };
+        result.message.text = `[${armId}] ${result.message.text}`;
+      }
+      results.push(...items);
+    }
   }
   const baseline = diff ? diffResults(diff, artifactUri) : [];
   applyPolicy(baseline, policy, null, report.canonicalDomain, artifactUri);
@@ -389,6 +402,7 @@ export function reportToSarifV3(
 // Only the typing probe knows whether the gap affected an outgoing test.
 function typingTransmissionGap(arm: ScanArmV3) {
   const probe = arm.probes.keystrokes;
+  if (probe.reason === "input-scenario-missing") return probe;
   if (countProbeStatusV3(probe) !== "partial") return;
   const { reason, omittedCount } = probe;
   const gap = { status: "partial", reason, ...(omittedCount !== undefined ? { omittedCount } : {}) };
@@ -409,12 +423,14 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
   const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
   const unverifiedDocument = hasUnverifiedDocumentV3(arm);
   const typingGap = typingTransmissionGap(arm);
+  const socketGap = arm.conditions.activeInputProbe && arm.keystrokes.fieldsTyped > 0 &&
+    arm.probes.websockets.status === "unavailable";
   const beaconGap = arm.probes.beacons.reason === "beacon-decoding-incomplete" ||
     arm.probes.beacons.reason === "beacon-evidence-invalid";
   const network = arm.probes.network;
   const invalidLoad = hasInconsistentLoadV3(arm);
   const partyConflict = !isPreV34ScannerVersionV3(report.provenance.scannerVersion) && !!networkPartyIssueV3(arm);
-  if (invalidLoad || partyConflict || arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || typingGap || beaconGap) {
+  if (invalidLoad || partyConflict || arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || typingGap || socketGap || beaconGap) {
     const gaps = [];
     if (partyConflict) gaps.push("the first-party and third-party labels conflict");
     if (invalidLoad) {
@@ -429,7 +445,8 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
     }
     if (unverifiedDocument) gaps.push("the observations could not be tied to one document");
     if (incompleteScroll) gaps.push("the scroll check did not finish");
-    if (typingGap) gaps.push(`the typing test was partial because ${formatProbeReasonV3(typingGap.reason)}`);
+    if (typingGap) gaps.push(`the typing test was ${typingGap.status} because ${formatProbeReasonV3(typingGap.reason)}`);
+    if (socketGap) gaps.push("WebSocket evidence was unavailable during the typing test");
     if (beaconGap) gaps.push(formatProbeReasonV3(arm.probes.beacons.reason));
     results.push({
       ruleId: "SBL-INCOMPLETE-SCAN",
@@ -445,6 +462,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
         ...(partyConflict ? { partyConflict } : {}),
         networkProbe: arm.probes.network,
         ...(beaconGap ? { beaconsProbe: arm.probes.beacons } : {}),
+        ...(socketGap ? { websocketsProbe: arm.probes.websockets } : {}),
         ...(typingGap ? { keystrokesProbe: typingGap } : {})
       }
     });
@@ -474,7 +492,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
 
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(
     arm.cnameCloaks,
-    inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+    reportSiteDomainV3(report, arm)
   );
   for (const cloak of trackingCnameCloaks) {
     results.push({
@@ -517,7 +535,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
         message: {
           text: `${platform} beacon at ${beacon.endpointHost} includes personal-identifier fields: ${contactIds.join(", ")}.`
         },
-        partialFingerprints: makeFingerprint("SBL-BEACON-PII", `${report.canonicalDomain}:${beacon.platform}:${contactIds.join(",")}`),
+        partialFingerprints: makeFingerprint("SBL-BEACON-PII", `${report.canonicalDomain}:${beacon.platform}:${beacon.endpointHost}:${contactIds.join(",")}`),
         locations: makeLocation(artifactUri),
         properties: {
           platform,

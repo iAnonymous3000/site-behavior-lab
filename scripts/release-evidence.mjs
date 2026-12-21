@@ -41,6 +41,8 @@ export async function buildReleaseEvidence({
   staticDir,
   containerImage,
   releaseTagGovernanceReceiptSha256,
+  productionImage,
+  workerBundleSha256,
   dockerBin = env.DOCKER_BIN?.trim() || "docker"
 } = {}) {
   const root = realpathSync(path.resolve(cwd));
@@ -83,12 +85,19 @@ export async function buildReleaseEvidence({
     );
   }
   const governanceBound = releaseTagGovernanceReceiptSha256 !== undefined;
+  const productionBound = productionImage !== undefined || workerBundleSha256 !== undefined;
+  if (productionBound && (!governanceBound || !staticDir || containerImage ||
+      !/^registry\.cloudflare\.com\/dea2502fea1fef952043925374196ae9\/site-behavior-lab-scanner@sha256:[0-9a-f]{64}$/.test(productionImage ?? "") ||
+      !SHA256.test(workerBundleSha256 ?? ""))) {
+    throw new Error("A production receipt requires the static export, governance, immutable image and Worker digest");
+  }
   const evidence = {
-    schemaVersion: governanceBound ? 2 : 1,
+    schemaVersion: productionBound ? 3 : governanceBound ? 2 : 1,
     evidenceKind: "exact-source-and-tested-artifact-manifest",
     ...(governanceBound
       ? { releaseTagGovernanceReceiptSha256 }
       : {}),
+    ...(productionBound ? { production: { image: productionImage, workerBundleSha256 } } : {}),
     release,
     source: {
       repository: release.repository,
@@ -672,6 +681,8 @@ function parseArgs(argv) {
       ![
         "--static-dir",
         "--container-image",
+        "--production-image",
+        "--worker-bundle-sha256",
         "--release-tag-governance-receipt-sha256",
         "--output"
       ].includes(flag)
@@ -687,6 +698,8 @@ function parseArgs(argv) {
   return {
     staticDir: options["--static-dir"],
     containerImage: options["--container-image"],
+    productionImage: options["--production-image"],
+    workerBundleSha256: options["--worker-bundle-sha256"],
     releaseTagGovernanceReceiptSha256:
       options["--release-tag-governance-receipt-sha256"],
     output: options["--output"]
@@ -697,12 +710,16 @@ async function runCli() {
   const {
     staticDir,
     containerImage,
+    productionImage,
+    workerBundleSha256,
     releaseTagGovernanceReceiptSha256,
     output
   } = parseArgs(process.argv.slice(2));
   const evidence = await buildReleaseEvidence({
     staticDir,
     containerImage,
+    productionImage,
+    workerBundleSha256,
     releaseTagGovernanceReceiptSha256
   });
   const serialized = `${JSON.stringify(evidence, null, 2)}\n`;

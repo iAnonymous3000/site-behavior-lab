@@ -1,7 +1,7 @@
 ------------------------- MODULE TurnstileProbeCache -------------------------
 (***************************************************************************)
 (* The public-ingress preflight's Turnstile probe cache, in each of the    *)
-(* three forms it has had:                                                 *)
+(* forms it has had:                                                       *)
 (*                                                                         *)
 (*   "pending"  cachedTurnstileConfigurationProbe in                       *)
 (*              cloudflare/container-worker.ts at 3b093595 (974626e0^):     *)
@@ -10,7 +10,8 @@
 (*              at fb617874 (844eddf9^): settled answers only, and at most *)
 (*              MaxInFlight probes, the rest read the last answer or       *)
 (*              "unavailable".                                             *)
-(*   "current"  createTurnstileProbeCache at 844eddf9 and later.           *)
+(*   "late"     844eddf9, before startup order and expiring reservations. *)
+(*   "current"  order probes by start, expire abandoned reservations.       *)
 (*   "uncapped" a seeded fault: "current" without its cap.                 *)
 (*                                                                         *)
 (* One isolate, one secret. Each request runs get() once. JavaScript runs  *)
@@ -22,7 +23,7 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-  Version,        \* "pending", "capped", "current" or "uncapped"
+  Version,        \* "pending", "capped", "late", "current" or "uncapped"
   Requests,       \* request ids; each is also the id of the probe it starts
   MaxTime,        \* the last tick explored
   SettledTTL,     \* TURNSTILE_PROBE_SETTLED_TTL_MS (and the old 60 s window)
@@ -33,7 +34,7 @@ CONSTANTS
 
 Results == {"verified", "misconfigured", "unavailable"}
 None == "none"
-NoSettled == [has |-> FALSE, at |-> 0, hold |-> 0, result |-> None]
+NoSettled == [owner |-> 0, has |-> FALSE, at |-> 0, hold |-> 0, result |-> None]
 NoPending == [has |-> FALSE, expiresAt |-> 0, owner |-> None]
 Hold(res) == IF res = "unavailable" THEN UnavailableTTL ELSE SettledTTL
 
@@ -83,7 +84,9 @@ StartProbe(r) ==
 (* get(), from its start to the await of the probe. *)
 Arrive(r) ==
   /\ pc[r] = "idle"
-  /\ CASE Version = "current" ->
+  \* Identities are interchangeable. Number callers by arrival order.
+  /\ \A q \in Requests : q < r => pc[q] # "idle"
+  /\ CASE Version \in {"current", "late"} ->
           \/ /\ Fresh
              /\ Finish(r, settled.result, "cache", now - settled.at)
              /\ UNCHANGED <<probe, inFlight, settled, pending, awaits, returned>>
@@ -145,7 +148,9 @@ Settle(r, res) ==
             /\ UNCHANGED <<age, inFlight, settled>>
        ELSE /\ Finish(r, res, "own", 0)
             /\ inFlight' = inFlight - 1
-            /\ settled' = [has |-> TRUE, at |-> now, hold |-> Hold(res), result |-> res]
+            /\ settled' = IF Version \in {"current", "uncapped"} /\ r < settled.owner
+                          THEN settled
+                          ELSE [owner |-> r, has |-> TRUE, at |-> now, hold |-> Hold(res), result |-> res]
   /\ UNCHANGED <<now, pending, awaits>>
 
 (* The client goes away. The request's I/O goes with it: its probe never   *)
@@ -159,16 +164,24 @@ Cancel(r) ==
        ELSE UNCHANGED <<probe, inFlight>>
   /\ UNCHANGED <<now, settled, pending, awaits, answer, source, age, returned>>
 
-(* Time passes; a running probe settles by its deadline. *)
+(* catch maps a rejected probe to the same short-lived result. *)
+Reject(r) == Settle(r, "unavailable")
+
+(* Time passes; a running probe settles by its deadline. Current code
+   expires abandoned reservations before the next decision. *)
+Abandoned == {r \in Requests : probe[r].status = "dead" /\ now - probe[r].started <= Deadline}
+Expiring == {r \in Abandoned : now - probe[r].started = Deadline}
 Tick ==
   /\ now < MaxTime
   /\ \A r \in Requests : probe[r].status = "running" => now + 1 - probe[r].started <= Deadline
   /\ now' = now + 1
-  /\ UNCHANGED <<pc, probe, inFlight, settled, pending, awaits, answer, source, age, returned>>
+  /\ inFlight' = IF Version \in {"current", "uncapped"} /\ ~CancelRunsFinally
+                 THEN inFlight - Cardinality(Expiring) ELSE inFlight
+  /\ UNCHANGED <<pc, probe, settled, pending, awaits, answer, source, age, returned>>
 
 Next ==
   \/ Tick
-  \/ \E r \in Requests : Arrive(r) \/ Cancel(r)
+  \/ \E r \in Requests : Arrive(r) \/ Cancel(r) \/ Reject(r)
   \/ \E r \in Requests, res \in Results : Settle(r, res)
 
 Spec == Init /\ [][Next]_vars
@@ -188,9 +201,14 @@ NoInventedAnswer == \A r \in Requests : pc[r] = "done" => answer[r] \in returned
 BoundedAge == \A r \in Requests :
   (pc[r] = "done" /\ source[r] = "cache") => age[r] <= Hold(answer[r]) + Deadline
 
-(* The counter the cap reads is the number of probes running.             *)
+(* An older probe completing late cannot replace a newer settled probe. *)
+Latest == Version = "pending" \/
+  (\A r \in Requests : probe[r].status = "settled" => settled.owner >= r)
+
+(* A lost finally can reserve capacity only through the probe deadline. *)
 CounterTrue == Version = "pending" \/
   inFlight = Cardinality({r \in Requests : probe[r].status = "running"})
+             + (IF CancelRunsFinally THEN 0 ELSE Cardinality(Abandoned))
 
 (* The cost bound: a probe starts while MaxInFlight are already counted   *)
 (* only when no answer is there to read within the age bound.             *)

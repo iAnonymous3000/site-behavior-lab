@@ -93,7 +93,7 @@ async function evaluate(report: ScanReportV3, options: {
         const { requestId, ...requested } = JSON.parse(String(init.body));
         assert.match(requestId, /^[a-f0-9]{32}$/);
         assert.deepEqual(requested, {
-          receiptVersion: 1, expectedScannerVersion: "sbl-v3.28.0",
+          receiptVersion: 1, expectedScannerVersion: "sbl-v3.29.0",
           url: base.url, region: "auto", device: "desktop", gpcEnabled: false, activeInputProbe: options.activeInputProbe ?? true,
           consentMode: "observe", comparisons: { single: [], gpc: ["gpc"], shields: ["shields-standard"] }[mode]
         });
@@ -338,12 +338,14 @@ test("partial network capture bounds dependent probes, rendered counts and compa
   const partial = toPublicScanReportV3(report);
   assert.deepEqual((await evaluate(partial, { mode: "gpc" })).evaluation.failures, []);
   partial.comparisons.push(delta);
+  await assert.rejects(evaluate(partial, { mode: "gpc" }), /comparisons\[0\] is unsupported/);
+  partial.comparisons.pop();
   partial.leadArm.probes.beacons = { status: "complete" };
   partial.leadArm.probes.cname = { status: "partial" };
   const failures = (await evaluate(partial, {
     mode: "gpc", description: "Site Behavior Lab multi-arm report for shop.example: 1 third-party domains."
   })).evaluation.failures.join();
-  for (const issue of ["comparison delta", "beacons", "cname", "rendered"]) assert.ok(failures.includes(issue), issue);
+  for (const issue of ["beacons", "cname", "rendered"]) assert.ok(failures.includes(issue), issue);
 });
 
 test("omitted redirect payloads can limit typing without truncating network capture", async () => {
@@ -372,15 +374,17 @@ test("schema-valid contradictions in either arm or the public projection fail th
   await assert.rejects(evaluate(report, { mode: "shields" }), /leadArm\.keystrokes\.fieldsTyped/);
   report.leadArm.keystrokes.fieldsTyped = 1;
   report.comparisonArms[0].conditions.device = "mobile";
-  await assert.rejects(evaluate(report, { mode: "shields" }), /did not match/);
+  await assert.rejects(evaluate(report, { mode: "shields" }), /comparisons\[0\] is unsupported/);
   report.comparisonArms[0].conditions.device = "desktop";
   report.leadArm.probes.storage.omittedCount = 2;
   report.leadArm.probes.network = { status: "partial", reason: "request-cap-reached" };
   report.leadArm.probes.policy = { status: "partial", reason: "arm-deadline-exceeded" };
   report.comparisons[0].requestsDelta = 9;
+  await assert.rejects(evaluate(report, { mode: "shields" }), /comparisons\[0\] is unsupported/);
+  report.comparisons.pop();
   report.highlights = [];
   const failures = (await evaluate(report, { mode: "shields" })).evaluation.failures.join();
-  for (const issue of ["keystrokes", "storage", "comparison delta", "highlights", "deadline", "omitted requests"]) {
+  for (const issue of ["keystrokes", "storage", "highlights", "deadline", "omitted requests"]) {
     assert.ok(failures.includes(issue), failures);
   }
   await assert.rejects(evaluate(fixture(), { mode: "gpc" }), /did not match/);

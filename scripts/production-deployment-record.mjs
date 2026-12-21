@@ -14,7 +14,7 @@ import { IMAGE_REPOSITORY } from "./published-container-lib.mjs";
 
 export const DEPLOYMENT_RECORD_KIND = "site-behavior-lab-production-deployment-record";
 export const DEPLOYMENT_RECORD_FILE = "production-container-readback.json";
-export const DEPLOYMENT_RECORD_KEYS = [
+const HISTORICAL_KEYS = [
   "schemaVersion",
   "kind",
   "sourceCommit",
@@ -25,6 +25,7 @@ export const DEPLOYMENT_RECORD_KEYS = [
   "deployRun"
 ];
 
+export const DEPLOYMENT_RECORD_KEYS = [...HISTORICAL_KEYS, "workerBundleSha256"];
 const SHA = /^[0-9a-f]{40}$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -42,22 +43,25 @@ export function positiveInteger(value, name) {
 /** The record of a converged rollout, as waitForDeployment returned it, with the runs that made and deployed the image. */
 export function deploymentRecord(readback, { ciRunId, deployRunId, deployRunAttempt }) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: DEPLOYMENT_RECORD_KIND,
     sourceCommit: readback.sourceCommit,
     image: readback.image,
     applicationId: readback.applicationId,
     observedAt: readback.observedAt,
     ciRun: { id: ciRunId },
-    deployRun: { id: deployRunId, attempt: deployRunAttempt }
+    deployRun: { id: deployRunId, attempt: deployRunAttempt },
+    workerBundleSha256: readback.workerBundleSha256
   };
 }
 
 /** Every way a record fails to be the record of this deployment run of this commit; empty when it is. */
 export function deploymentRecordProblems(value, { commit, deployRunId, deployRunAttempt }) {
-  if (!exactKeys(value, DEPLOYMENT_RECORD_KEYS)) return ["the record does not hold exactly its fields, in order"];
+  if (!exactKeys(value, value?.schemaVersion === 1 ? HISTORICAL_KEYS : DEPLOYMENT_RECORD_KEYS)) return ["the record does not hold exactly its fields, in order"];
   const problems = [];
-  if (value.schemaVersion !== 1 || value.kind !== DEPLOYMENT_RECORD_KIND) problems.push("the record is of another kind or version");
+  if (![1, 2].includes(value.schemaVersion) || value.kind !== DEPLOYMENT_RECORD_KIND) problems.push("the record is of another kind or version");
+  if (value.schemaVersion === 2 && (typeof value.workerBundleSha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(value.workerBundleSha256))) problems.push("invalid Worker module digest");
   if (!SHA.test(value.sourceCommit ?? "") || value.sourceCommit !== commit) problems.push(`the record names commit ${value.sourceCommit}, not ${commit}`);
   if (typeof value.image !== "string" || !imagePattern.test(value.image)) {
     problems.push("the record names no immutable image of the production repository");

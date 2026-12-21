@@ -1,10 +1,9 @@
+import { createPdfCleanupV3 } from "./pdf-cleanup";
 import { parseStrictJson } from "../../strict-json";
 import { sha256Hex } from "../../sha256";
-import { reportV3Digest } from "../redaction";
 import { canonicalReportExpiryV3, parseReportExpiryMsV3 } from "../report-expiry";
-import type { IndexedReportVisibilityV3, ScanReportV3 } from "../schema";
+import type { IndexedReportVisibilityV3 } from "../schema";
 import {
-  deleteCachedReportPdfsV3,
   EXPIRING_RETENTION_BLOB_PREFIX_V3,
   expiringRetentionBlobKeyV3,
   isValidReportBlobKeyForIdV3,
@@ -26,6 +25,24 @@ const PRUNE_PROGRESS = "retention_sweep_v1";
 const LEASE_POSITION_KEY = "v3/retention/lease-position-v1.json";
 const LEASE_PAGE_SIZE = 200;
 const LEASE_PAGES_PER_PASS = 10;
+const STALE_RESERVATION_MS = 60 * 60 * 1_000;
+type IndexedLease = {
+  report_id: string;
+  r2_key: string;
+  visibility: string;
+  expires_at: string | null;
+  report_digest: string;
+};
+
+function staleReservation(row: IndexedLease, nowMs: number) {
+  // Older tokens have no trustworthy start time. Retain those until normal
+  // expiry. A scan's observation time is not the start of an index write.
+  const token = /^pending:(\d{13}):[a-f0-9-]{36}(?::retiring)?$/.exec(row.report_digest);
+  return token && Number(token[1]) <= nowMs - STALE_RESERVATION_MS &&
+    (row.visibility === "public" || row.visibility === "unlisted") &&
+    row.expires_at !== null && parseReportExpiryMsV3(row.expires_at) > nowMs &&
+    row.r2_key === reportBlobKeyV3(row.report_id);
+}
 const MAX_CURSOR_CHARS = 8_192;
 type LeasePosition = { cursor?: string; resumeAt?: string };
 type PruneProgress = {
@@ -35,6 +52,54 @@ type PruneProgress = {
   start?: "leases" | "tombstones";
 };
 export type PruneStore = Pick<BlobStoreV3, "delete"> & Partial<Pick<BlobStoreV3, "getJson" | "putJson" | "listKeys">>;
+
+/** One budget shared by all three cleanup sources, including PDF inventory.
+ * Reserve two requests to read and advance the cold-start checkpoint. */
+export class RetentionPassV3 {
+  operations = 0;
+  deletion: "unobserved" | "succeeded" | "failed" = "unobserved";
+  failed = false;
+  limited = false;
+
+  constructor(readonly signal = AbortSignal.timeout(25_000), private readonly limit = 384) {
+    if (!Number.isSafeInteger(limit) || limit < 4 || limit > 4096) throw Error("Invalid cleanup budget");
+  }
+
+  stop(): boolean {
+    if (this.signal.aborted) this.failed = true;
+    if (this.operations >= this.limit - 2) this.limited = true;
+    return this.limited || this.signal.aborted;
+  }
+
+  private charge(key: string) {
+    this.signal.throwIfAborted();
+    if (this.operations >= this.limit || (key !== LEASE_POSITION_KEY && this.stop())) {
+      this.limited = true;
+      throw Error("Cleanup budget exhausted");
+    }
+    this.operations++;
+    return this.signal;
+  }
+
+  bind(source: PruneStore): PruneStore {
+    return {
+      delete: async key => {
+        const signal = this.charge(key);
+        try {
+          await source.delete(key, signal);
+          if (this.deletion !== "failed") this.deletion = "succeeded";
+        } catch (error) {
+          this.deletion = "failed";
+          throw error;
+        }
+      },
+      getJson: source.getJson && (async key => source.getJson!(key, this.charge(key))),
+      putJson: source.putJson && (async (key, body) => source.putJson!(key, body, this.charge(key))),
+      listKeys: source.listKeys && (async (prefix, options) =>
+        source.listKeys!(prefix, { ...options, signal: this.charge(prefix) }))
+    };
+  }
+}
 
 function boundedCursor(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 && value.length <= MAX_CURSOR_CHARS ? value : undefined;
@@ -74,6 +139,27 @@ export class ReportIndexRetention {
     this.runSerializedWrite = runSerializedWrite;
   }
 
+  // Claim the same stalled write before touching its children. A writer
+  // that committed in the meantime wins. An interrupted cleanup can resume
+  // from the retiring token. Only the lease can later expire the bytes.
+  private async releaseReservation(row: IndexedLease) {
+    const token = row.report_digest.endsWith(":retiring") ? row.report_digest : `${row.report_digest}:retiring`;
+    const claim = await this.db.run(
+      `UPDATE reports SET report_digest = ? WHERE report_id = ? AND report_digest = ?
+       AND r2_key = ? AND expires_at = ? AND visibility = ?`,
+      [token, row.report_id, row.report_digest, row.r2_key, row.expires_at, row.visibility]
+    );
+    if (!claim.changes) return;
+    for (const table of ["report_entities", "report_beacons"]) {
+      await this.db.run(
+        `DELETE FROM ${table} WHERE report_id = ? AND EXISTS
+          (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+        [row.report_id, row.report_id, token]
+      );
+    }
+    await this.db.run("DELETE FROM reports WHERE report_id = ? AND report_digest = ?", [row.report_id, token]);
+  }
+
   async deleteExpiredRows(nowIso: string): Promise<number> {
     const nowMs = parseReportExpiryMsV3(nowIso);
     if (!Number.isFinite(nowMs)) return 0;
@@ -84,7 +170,7 @@ export class ReportIndexRetention {
         `INSERT INTO expired_corpus_reports (report_id, expires_at)
          SELECT report_id, ${EXPIRY_UTC} FROM reports
          WHERE visibility = 'corpus' AND ${EXPIRED_REPORT_SQL}
-         ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at`,
+         ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at, blob_cleaned_at = NULL`,
         args
       );
       await this.db.run(
@@ -112,14 +198,15 @@ export class ReportIndexRetention {
   private async deleteExpiredReportRows(
     reportId: string,
     visibility: IndexedReportVisibilityV3,
-    expiresAt: string | null
+    expiresAt: string | null,
+    cleanedAt: string
   ): Promise<number> {
     return this.runSerializedWrite(async () => {
       if (visibility === "corpus" && expiresAt !== null) {
         await this.db.run(
-          `INSERT INTO expired_corpus_reports (report_id, expires_at) VALUES (?, ?)
-           ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at`,
-          [reportId, canonicalReportExpiryV3(expiresAt)]
+          `INSERT INTO expired_corpus_reports (report_id, expires_at, blob_cleaned_at) VALUES (?, ?, ?)
+           ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at, blob_cleaned_at = excluded.blob_cleaned_at`,
+          [reportId, canonicalReportExpiryV3(expiresAt), cleanedAt]
         );
       }
       await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
@@ -130,10 +217,12 @@ export class ReportIndexRetention {
   }
 
   async pruneExpiredReports(
-    blobStore: PruneStore,
+    source: PruneStore,
     nowIso: string,
-    limit: number
+    limit: number,
+    pass = new RetentionPassV3()
   ): Promise<number> {
+    const blobStore = pass.bind(source);
     const nowMs = parseReportExpiryMsV3(nowIso);
     if (!Number.isFinite(nowMs)) return 0;
     const now = new Date(nowMs).toISOString();
@@ -167,13 +256,14 @@ export class ReportIndexRetention {
     }
     const initialPosition = progress.leases;
 
+    const removePdfs = createPdfCleanupV3(blobStore);
     const deleteBlobs = async (reportId: string, key: string, reportDigest?: string) => {
       // A damaged or stale expiry row must never authorize deletion of
       // permanent evidence, another report, or an arbitrary object key.
       if (!key.startsWith(SHARE_REPORT_PREFIX_V3) || !isValidReportBlobKeyForIdV3(reportId, key)) {
         throw new Error("Invalid expiring report key");
       }
-      await deleteCachedReportPdfsV3(blobStore, reportId, { reportDigest });
+      await removePdfs(reportId, reportDigest);
       await blobStore.delete(key);
       const legacyKey = reportBlobKeyV3(reportId);
       if (key !== legacyKey) await blobStore.delete(legacyKey);
@@ -193,17 +283,26 @@ export class ReportIndexRetention {
          ORDER BY report_id LIMIT ?`,
         [now, now, progress.indexedAfter ?? "", remaining + 1]
       );
+      let lastAttempted = progress.indexedAfter;
       progress.indexedAfter = undefined;
       if (rows.length > remaining) {
         rows.pop();
         progress.indexedAfter = rows[rows.length - 1].report_id;
       }
       for (const row of rows) {
+        if (pass.stop()) {
+          // Move only past the last attempted row, never past queued work.
+          progress.indexedAfter = lastAttempted;
+          remaining = 0;
+          return;
+        }
+        lastAttempted = row.report_id;
         remaining--;
         try {
           await deleteBlobs(row.report_id, row.r2_key, row.report_digest);
-          removed += await this.deleteExpiredReportRows(row.report_id, row.visibility, row.expires_at);
+          removed += await this.deleteExpiredReportRows(row.report_id, row.visibility, row.expires_at, now);
         } catch {
+          if (!pass.limited) pass.failed = true;
           // Advance past a broken object so it cannot hide later expirations.
         }
       }
@@ -211,31 +310,22 @@ export class ReportIndexRetention {
 
     const deleteUnindexed = async (reportId: string, requireReport: boolean) => {
       const key = reportBlobKeyV3(reportId);
-      // With a verified expired lease, the GET only helps identify PDF keys.
-      // An unreadable report (including an oversized one) must still expire.
-      // A tombstone, by contrast, outlives the blob and needs a positive read.
-      const raw = requireReport
-        ? await blobStore.getJson!(key)
-        : await blobStore.getJson!(key).catch(() => null);
-      if (requireReport && raw === null) return;
+      // The lease supplies the deadline. Inventory identifies even the PDFs
+      // of a damaged report. A permanent tombstone needs a positive read.
+      if (requireReport && await blobStore.getJson!(key) === null) return;
       remaining--;
-      let digest: string | undefined;
-      if (raw !== null) {
-        try {
-          const report = parseStrictJson(raw) as ScanReportV3;
-          if (report?.schemaVersion === 3) digest = reportV3Digest(report);
-        } catch {
-          // PDF prefix listing also covers reports whose JSON cannot be parsed.
-        }
-      }
-      await deleteBlobs(reportId, key, digest);
+      await deleteBlobs(reportId, key);
       removed++;
     };
 
     const leases = async () => {
       if (!blobStore.listKeys || !blobStore.getJson) return;
       const seen = new Set<string>();
+      // The shared object budget bounds reads. Limit only database claims,
+      // and resume before the next one, even when every earlier claim fails.
+      let reservationClaims = 4;
       for (let page = 0; page < LEASE_PAGES_PER_PASS && remaining; page++) {
+        if (pass.stop()) { remaining = 0; return; }
         const { cursor, resumeAt } = progress.leases ?? {};
         let listed;
         try {
@@ -248,6 +338,7 @@ export class ReportIndexRetention {
             progress.leases = undefined;
             continue;
           }
+          if (!pass.limited) pass.failed = true;
           break;
         }
         if (cursor) seen.add(cursor);
@@ -259,23 +350,40 @@ export class ReportIndexRetention {
         const ids = keys.slice(start).flatMap(key =>
           /^v3\/retention\/expiring\/(\d{8}-[a-f0-9]{16,64})\.json$/.exec(key)?.[1] ?? []
         );
-        const indexedIds = new Set((ids.length ? await this.db.all<{ report_id: string }>(
-          `SELECT report_id FROM reports WHERE report_id IN (SELECT value FROM json_each(?))`,
+        const indexed = new Map((ids.length ? await this.db.all<IndexedLease>(
+          `SELECT report_id, r2_key, visibility, expires_at, report_digest FROM reports
+           WHERE report_id IN (SELECT value FROM json_each(?))`,
           [JSON.stringify(ids)]
-        ) : []).map(row => row.report_id));
+        ) : []).map(row => [row.report_id, row]));
         for (let i = 0; i < ids.length; i++) {
           const reportId = ids[i];
-          if (indexedIds.has(reportId)) continue;
+          const row = indexed.get(reportId);
+          if (row && (this.db.supportsTransactions !== false || !staleReservation(row, nowMs))) continue;
           const leaseKey = expiringRetentionBlobKeyV3(reportId);
+          if ((row && !reservationClaims) || pass.stop()) {
+            progress.leases = { cursor, resumeAt: sha256Hex(leaseKey) };
+            remaining = 0;
+            return;
+          }
           try {
             const raw = await blobStore.getJson(leaseKey);
             if (!raw) continue;
-            const lease = parseStrictJson(raw) as { reportId?: unknown; expiresAt?: unknown };
+            const lease = parseStrictJson(raw) as Record<string, unknown>;
             if (lease?.reportId !== reportId || typeof lease.expiresAt !== "string") continue;
+            if (row) {
+              if (lease.version === 2 && lease.requiresIndex === true && lease.expiresAt === row.expires_at &&
+                  (!("pending" in lease) || lease.pending === true) &&
+                  Object.keys(lease).length === (lease.pending === true ? 5 : 4)) {
+                reservationClaims--;
+                await this.releaseReservation(row);
+              }
+              continue;
+            }
             const deadline = parseReportExpiryMsV3(lease.expiresAt);
             if (!Number.isFinite(deadline) || deadline > nowMs) continue;
             await deleteUnindexed(reportId, false);
           } catch {
+            if (!pass.limited) pass.failed = true;
             // Never discard the lease before all corresponding blobs are gone.
           }
           if (!remaining && i + 1 < ids.length) {
@@ -290,24 +398,42 @@ export class ReportIndexRetention {
 
     const tombstones = async () => {
       if (!canList) return;
-      const rows = await this.db.all<{ report_id: string }>(
-        `SELECT t.report_id FROM expired_corpus_reports t
-         WHERE t.report_id > ? AND ${expiryUtcSql("t.expires_at")} <= ?
+      const rows = await this.db.all<{ report_id: string; expires_at: string }>(
+        `SELECT t.report_id, t.expires_at FROM expired_corpus_reports t
+         WHERE t.blob_cleaned_at IS NULL AND t.report_id > ? AND ${expiryUtcSql("t.expires_at")} <= ?
            AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.report_id = t.report_id)
          ORDER BY t.report_id LIMIT ?`,
         [progress.tombstoneAfter ?? "", now, LEASE_PAGE_SIZE + 1]
       );
+      const cleaned: typeof rows = [];
       progress.tombstoneAfter = undefined;
       for (let i = 0; i < rows.length; i++) {
+        if (pass.stop()) remaining = 0;
         if (!remaining || i === LEASE_PAGE_SIZE) {
-          progress.tombstoneAfter = rows[i - 1].report_id;
+          progress.tombstoneAfter = rows[i - 1]?.report_id;
           break;
         }
         try {
           await deleteUnindexed(rows[i].report_id, true);
+          cleaned.push(rows[i]);
         } catch {
+          if (!pass.limited) pass.failed = true;
           // The permanent tombstone also keeps seed fallback closed.
         }
+      }
+      // A missing object or a successful deletion is terminal for this exact
+      // expiry. Keep the tombstone itself, which still forbids seed fallback.
+      // A failed read or delete never reaches this batch.
+      if (cleaned.length) {
+        await this.runSerializedWrite(async () => {
+          await this.db.run(
+            `UPDATE expired_corpus_reports SET blob_cleaned_at = ?
+             WHERE blob_cleaned_at IS NULL AND (report_id, expires_at) IN (
+               SELECT json_extract(value, '$.report_id'), json_extract(value, '$.expires_at') FROM json_each(?)
+             ) AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.report_id = expired_corpus_reports.report_id)`,
+            [now, JSON.stringify(cleaned)]
+          );
+        });
       }
     };
 
@@ -318,7 +444,7 @@ export class ReportIndexRetention {
     for (let offset = 0; offset < order.length; offset++) {
       const i = (first + offset) % order.length;
       await stages[order[i]]();
-      if (!remaining) {
+      if (!remaining || pass.stop()) {
         if (canList && i === 0) progress.start = "leases";
         if (canList && i === 1) progress.start = "tombstones";
         break;

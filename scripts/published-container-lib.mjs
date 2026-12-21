@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { lstatSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { createHash } from "node:crypto";
 
 import { REPOSITORY } from "./production-ci-lib.mjs";
@@ -8,12 +10,29 @@ export const IMAGE_REPOSITORY = `registry.cloudflare.com/${ACCOUNT_ID}/site-beha
 export const PUBLISHED_EVIDENCE = "site-behavior-lab-published-container-evidence.json";
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-export function assertRegistryManifest(manifest, reference, imageId) {
-  assert.equal(manifest?.Descriptor?.digest, reference.split("@")[1], "Registry returned a different manifest");
-  const body = manifest.SchemaV2Manifest ?? manifest.OCIManifest;
+// The resolver downloads the single-file Worker artifact beside the image
+// receipt. Both are independently attested by CI for the same source.
+export function workerModule(receipt) {
+  const directory = path.join(path.dirname(receipt), "worker");
+  assert.ok(lstatSync(directory).isDirectory(), "Expected the Worker artifact directory");
+  const file = path.join(directory, "container-worker.js");
+  const info = lstatSync(file);
+  assert.ok(info.isFile() && info.size > 0 && info.size < 8 * 1024 * 1024, "Expected a bounded Worker module");
+  return { file, digest: sha256(readFileSync(file)) };
+}
+
+export function assertRegistryManifest(bytes, reference, imageId) {
+  assert.ok(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 4 * 1024 * 1024);
+  assert.equal(`sha256:${sha256(bytes)}`, reference.split("@")[1], "Registry returned a different manifest");
+  const body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   assert.equal(body?.schemaVersion, 2);
-  assert.equal(body?.config?.digest, imageId, "Registry manifest does not address the tested image configuration");
-  assert.ok(Array.isArray(body?.layers) && body.layers.length > 0);
+  assert.ok(!("manifests" in body) && [
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json"
+  ].includes(body.mediaType), "Expected a single-platform image manifest");
+  assert.equal(body.config?.digest, imageId, "Registry manifest does not address the tested image configuration");
+  assert.ok(Array.isArray(body.layers) && body.layers.length > 0 && body.layers.every(layer =>
+    /^sha256:[a-f0-9]{64}$/.test(layer?.digest) && Number.isSafeInteger(layer.size) && layer.size > 0));
 }
 
 // Also executed verbatim in CI's isolated attestation job, which must not

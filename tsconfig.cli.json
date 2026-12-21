@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.test.json",
+  "compilerOptions": {
+    "noEmitOnError": true,
+    "outDir": ".sbl-cli/build"
+  },
+  "include": ["lib/v3/cli/index.ts"]
+}

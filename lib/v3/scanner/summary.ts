@@ -8,6 +8,7 @@
  * long-lived third-party tracking, policy checks).
  */
 
+import { typingEvidenceV3 } from "../typing-evidence";
 import {
   countThirdPartyTrackingRequestsV3,
   hasUnconfirmedDeliveryV3,
@@ -15,17 +16,18 @@ import {
   recomputeContactedNetworkCountsV3,
   recordedVisitCountsV3,
   validNetworkTotalsV3
-} from "../summary-evidence";
+} from "../visit-evidence";
 export {
   countThirdPartyTrackingRequestsV3,
   isThirdPartyTrackingRequestV3,
   recomputeContactedNetworkCountsV3
-} from "../summary-evidence";
+} from "../visit-evidence";
 import {
   extractAllArmEntitiesV3,
   extractAllArmEntitiesWithOwnershipV3,
   normalizeFirstPartyRegV3,
-  summarizeArmEntitiesV3
+  summarizeArmEntitiesV3,
+  visitFirstPartyV3
 } from "../entity-evidence";
 export {
   extractAllArmEntitiesV3,
@@ -34,11 +36,11 @@ export {
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3 } from "../highlight-limits";
 import { armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "../count-format";
 import { checkedConsentSignalsV3 } from "../probes/consent-probe";
+import { filterTrackingCnameCloaksV3, inferFirstPartySiteDomainV3 } from "../cname-hosts";
 import {
   beaconDisplayNamesV3,
   beaconEvidenceIssueV3,
   countElevatedFingerprintKindsV3,
-  filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
@@ -46,7 +48,6 @@ import {
   hasInconsistentLoadV3,
   hasUnverifiedDocumentV3,
   haveComparableTypingCountsV3,
-  inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
@@ -144,9 +145,7 @@ export function areArmComparisonFamiliesComparableV3(
   const fingerprinting = complete("fingerprinting");
   const keystrokes = complete("network") && complete("keystrokes") &&
     haveComparableTypingCountsV3(baseline.keystrokes, variant.keystrokes) &&
-    [baseline, variant].every(arm =>
-      arm.conditions.activeInputProbe && Number.isSafeInteger(arm.keystrokes.fieldsTyped) && arm.keystrokes.fieldsTyped > 0
-    );
+    [baseline, variant].every(arm => typingEvidenceV3(arm).covered);
   return { cookies, beacons, fingerprinting, keystrokes };
 }
 
@@ -157,7 +156,7 @@ function comparisonEntitiesV3(arm: ScanArmV3, canonicalDomain?: string | null, l
     catalogDigest,
     network: legacy ? arm.network.map((r) => r.redirectChain?.length ? { ...r, redirectChain: [] } : r) : arm.network,
     cnameCloaks: arm.cnameCloaks,
-    firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: arm.finalUrl })
+    firstPartyDomain: legacy ? inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: arm.finalUrl }) : visitFirstPartyV3(arm, canonicalDomain ?? "")
   });
   const recorded = legacy && !arm.network.length && !entities.length ? arm.summary.topEntities : entities;
   return new Set(recorded.map((e) => e.entity));
@@ -211,10 +210,6 @@ function comparisonDeltaV3(
     ...(!aliasesComplete ? { entitiesWithheld: true as const } : {}),
     shieldsBlockedCount
   };
-}
-
-export function isPartialNetworkCoverageV3(arm: ScanArmV3): boolean {
-  return armCountDisplayV3(arm, "network").partial;
 }
 
 export function isVisitMeasuredV3(arm: ScanArmV3): boolean {
@@ -400,7 +395,7 @@ export function resolveArmComparisonsV3(report: ScanReportV3) {
         delta.thirdPartyRequestsDelta !== expected.thirdPartyRequestsDelta ||
         delta.thirdPartyDomainsDelta !== expected.thirdPartyDomainsDelta ||
         delta.shieldsBlockedCount !== expected.shieldsBlockedCount ||
-        (delta.entitiesWithheld && !expected.entitiesWithheld) ||
+        Boolean(delta.entitiesWithheld) !== Boolean(expected.entitiesWithheld) ||
         !sameEntities(delta.entitiesAdded, expected.entitiesAdded) ||
         !sameEntities(delta.entitiesRemoved, expected.entitiesRemoved)) {
       return { arm, delta: null, reason: "comparison contradicts the recorded visits" };
@@ -612,10 +607,7 @@ export function buildReportHighlightsV3(
     });
   }
 
-  const siteDomain = inferFirstPartySiteDomainV3({
-    canonicalDomain,
-    finalUrl: leadArm.finalUrl
-  });
+  const siteDomain = visitFirstPartyV3(leadArm, canonicalDomain ?? "");
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(leadArm.cnameCloaks, siteDomain);
   if (
     trackingCnameCloaks.length > 0 &&

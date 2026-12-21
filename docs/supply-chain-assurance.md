@@ -295,6 +295,15 @@ Three checks bind the module to its recorded bytes.
   runner and compares its build with the contract. It does not read the
   vendored file itself; the two are tied through the test above.
 
+The deployed module exports the two numerical classifiers. The text input
+buffer, readout and allocation functions belong to the separate test
+harness. Build it with `node scripts/trust-kernel-build.mjs harness --out
+<temporary-path>`. Pass that path as `--harness` to the address differential
+runner alongside the verified production module. The runner cross-checks
+the two classifiers on decoded inputs and checks the text parser against
+its reference. A spelling the parser rejects can still describe bytes that
+the numerical classifier accepts.
+
 The digest binds the bytes to a build. It does not bind them to the Verus
 proof, which is about the Rust source: the compiler is trusted.
 
@@ -324,6 +333,15 @@ commit records that the module came from the pinned rebuild described below,
 and the hosted rebuild gave the same bytes. On December 12, 2026 the
 pinned rebuild replaced the module with adblock-rust 0.13.7 and `psl`
 2.1.277. The JavaScript and declaration files stayed byte-identical.
+
+The December 21 rebuild adds inert redirect mappings, corrects source
+line attribution and distinguishes a regular expression's end anchor from
+first-party rule options. The loader checks the JavaScript and WASM
+against the contract before use. It verifies the size and digest of the
+decoded rules and the source order, excludes the iOS- and Android-specific
+bodies, and retains their headers to preserve source numbering. Both APIs
+reuse the same detailed engine. The snapshot digest identifies the inputs.
+The scanner version identifies how the simulation applies them.
 
 Earlier wasm-pack builds could resolve a different walrus when installing
 wasm-bindgen, and could skip wasm-opt when its cache was empty. The pinned
@@ -418,11 +436,32 @@ Legal review is separate, and none has been performed: byte reproducibility does
 bundled engine or filter-list corpus satisfies every notice or redistribution
 obligation.
 
+## CI handoff and deployment credentials
+
+The typecheck runner builds the front Worker and verifies a local Wrangler
+`--no-bundle` upload against the exact module bytes. The Docker runner
+saves its tested image as a one-day compressed artifact on main. A
+separate publisher loads it without starting it, checks the image ID,
+revision, tree, platform and ordered layer identities against CI evidence
+and checks the registry manifest bytes by digest with `docker buildx
+imagetools inspect --raw` before comparing its configuration ID. Only its
+publication step receives registry write credentials. Pull requests may
+read the build cache, while exports are confined to trusted runs.
+
+The Pages job prefers `CLOUDFLARE_PAGES_DEPLOY_TOKEN`. The container
+readback step prefers `CLOUDFLARE_CONTAINER_READ_TOKEN`. Both use
+`CLOUDFLARE_CONTAINER_DEPLOY_TOKEN` if the narrower secret is absent.
+Provision and verify separate credentials at the provider before treating
+that separation as enforced. The deploy job verifies the Worker attestation
+and deploys the downloaded JavaScript with bundling disabled. The version
+and digest in health are deployment declarations. Only the full chain of
+CI evidence, deployment readbacks and live checks supports a release.
+
 ## GitHub artifact attestations
 
 The separate `Attest exact-SHA evidence manifests` job runs only for a
-non-pull-request workflow on `main`, after the supply-chain, app, Docker, and
-Chromium smoke jobs pass. Candidate code is never checked out or executed in
+non-pull-request workflow on `main`, after the required CI jobs, image tests and
+registry publication succeed. Candidate code is never checked out or executed in
 that job. Its permissions are exactly `contents: read`, `id-token: write`,
 `attestations: write`, and `artifact-metadata: write`, so pull-request code does
 not receive OIDC or attestation authority.
@@ -444,12 +483,16 @@ The resulting Sigstore bundles, attestation IDs, and GitHub URLs are preserved
 for 90 days as `exact-sha-provenance-attestations-<sha>`. Promotion depends on
 this job.
 
-This boundary is deliberate. Those three attested subjects are JSON evidence
-artifacts, not the static output directory, the smoke-tested OCI image, a
-registry image, the raw Trivy reports, or either Cloudflare deployment. The
-subjects bind and describe those tested bytes, but attesting a manifest does
-not transitively turn each referenced artifact into an attestation subject and
-does not prove that Cloudflare deployed it.
+The job separately attests the bytes of `container-worker.js`, the
+published container record containing the immutable registry digest,
+and the split build and image-test records. The respective bundles live
+in `exact-sha-worker-attestation-<sha>`,
+`exact-sha-published-container-attestation-<sha>` and
+`exact-sha-split-build-attestation-<sha>`. The export, image and live
+deployments are not themselves the three JSON subjects above. Each
+deployment workflow separately attests its readback on an isolated runner.
+`scripts/verify-release-production.mjs` ties these to successful attempts,
+the same CI run, the intended image and Worker, and subsequent live health.
 
 The same job signs one more subject and keeps it apart from those three:
 `site-behavior-lab-formal-verification-report.json`, the execution report the

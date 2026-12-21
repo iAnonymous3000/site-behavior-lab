@@ -21,8 +21,8 @@ async function fixture(pageEnabled = true) {
     url: () => "https://storage.example/",
     isDetached: () => false,
     parentFrame: () => null,
-    evaluate(_script: unknown, telemetryKey?: string) {
-      if (telemetryKey !== undefined) {
+    evaluate(_script: unknown, telemetryKey?: unknown) {
+      if (typeof telemetryKey === "object") {
         return Promise.resolve({
           fp: { events: [], droppedEvents: 0 },
           local: [{ key: "early", bytes: 1 }],

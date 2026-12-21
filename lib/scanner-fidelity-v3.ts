@@ -14,11 +14,11 @@ import { toPublicScanReportV3 } from "./v3/public-report";
 import { assertNoUnredactedSecretsV3, redactUrlV3 } from "./v3/redaction";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 import { buildArmSummaryV3, buildComparisonDeltaV3, canCompareArmsV3 } from "./v3/scanner/summary";
+import { inferFirstPartySiteDomainV3 } from "./v3/cname-hosts";
 import {
   formatLoadOutcomeV3,
   hasIncompleteScrollV3,
   hasUnverifiedDocumentV3,
-  inferFirstPartySiteDomainV3,
   type ArmConditionsV3,
   type ScanArmV3,
   type ScanDeviceV3,
@@ -28,7 +28,7 @@ import { V3_REPORT_ID_RE } from "./v3/storage/blob-store";
 
 // A new scanner version must be checked against these invariants before its
 // answers can qualify. The positive tests use the actual producer version.
-const FIDELITY_SCANNER_VERSION = "sbl-v3.28.0";
+const FIDELITY_SCANNER_VERSION = "sbl-v3.29.0";
 const VISIT_PHASES = ["passive-load", "consent-choice", "scroll-interaction", "active-input", "policy-check"];
 
 type Options = {

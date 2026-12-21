@@ -790,7 +790,7 @@ test("the profile holds the formal-verification gate, its kind, its paths and ev
 
   // The gate removed, or its kind changed.
   assert.deepEqual(refusal((m) => { delete m.gates["formal-verification"]; }),
-    [GATE_SET, ...suites.map((suite) => `formal-verification must retain required suite ${suite.id}`), PATHS]);
+    [GATE_SET, "formal-verification must retain the reviewed execution scopes", ...suites.map((suite) => `formal-verification must retain required suite ${suite.id}`), PATHS]);
   assert.deepEqual(refusal((m) => { m.gates["formal-verification"].kind = "review-ledger"; }), [GATE_SET]);
   assert.deepEqual(refusal((m) => { m.deferredGates["formal-verification"] = { ...m.gates["formal-verification"], deferredTo: "1.1.0", reason: "later" }; delete m.gates["formal-verification"]; }).slice(0, 1),
     [GATE_SET], "moving the gate to the deferred list is not a deferral this contract knows");

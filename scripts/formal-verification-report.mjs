@@ -40,6 +40,7 @@
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, existsSync, fsyncSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import os from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -53,7 +54,7 @@ import {
 } from "./formal-verification-report-lib.mjs";
 import { resolveExactStaticDeploymentCommit } from "./static-deployment-provenance.mjs";
 import { describeLane, runLane, stopLanesOnSignal } from "./unit-test-lanes.mjs";
-import { V1_PROFILE, v1ProfileProblems } from "./v1-release-contract.mjs";
+import { V1_EXECUTION_SCOPES, V1_PROFILE, V1_REQUIRED_SUITES, v1ProfileProblems } from "./v1-release-contract.mjs";
 
 export const FORMAL_VERIFICATION_GATE = "formal-verification";
 const REPORTER = pathToFileURL(fileURLToPath(new URL("./formal-verification-report-lib.mjs", import.meta.url))).href;
@@ -212,6 +213,38 @@ function writeExclusive(output, text) {
   }
 }
 
+// On the release path, require a passing result from the named file for
+// each exact citation, template or family. Source checks alone miss a test
+// that was commented out. Neither check establishes the property's truth.
+export function checkRegister(root, required, report, markdown = readFileSync(path.join(root, "docs/formal-verification.md"), "utf8")) {
+  const problems = [];
+  const sources = new Map(required.map(({ id }) => [id, readFileSync(path.join(root, id), "utf8")]));
+  const cited = new Set();
+  for (const line of markdown.split(/\r?\n/)) {
+    if (!/^  - `[^`]*\.test\./.test(line)) continue;
+    const match = /^  - `([^`]+)`: (names beginning )?(["`])(.+)\3$/.exec(line);
+    if (!match) {
+      problems.push(`Malformed citation: ${line}`);
+      continue;
+    }
+    const [, id, prefix, quote, name] = match;
+    cited.add(id);
+    if (!sources.get(id)?.includes(prefix ? name : quote + name + quote)) {
+      problems.push(`Missing cited test in ${id}: ${name}`);
+      continue;
+    }
+    if (!report) continue;
+    const parts = quote === "`" ? name.split(/\$\{\w+\}/) : [name];
+    const pattern = new RegExp("^" + parts.map(RegExp.escape).join(".+?") + (prefix ? "" : "$"));
+    const ran = report.suites.find(suite => suite.id === id)?.tests.some(test => test.outcome === "passed" && pattern.test(test.name));
+    if (!ran) problems.push(`No passing test for ${id}: ${name}`);
+  }
+  for (const id of sources.keys()) if (!cited.has(id)) problems.push(`Missing register coverage for ${id}`);
+  const spec = "specs/turnstile-probe-cache/TurnstileProbeCache.tla";
+  if (!markdown.includes(spec) || !existsSync(path.join(root, spec))) problems.push(`Missing cache specification: ${spec}`);
+  return problems;
+}
+
 /**
  * Run the required suites in the working directory and judge the result.
  * Returns { ok, problems, totals, report }. With `output`, an ok report is
@@ -248,6 +281,11 @@ export async function produceFormalVerificationReport({ requiredSuites, output, 
   }
   const report = buildFormalVerificationReport({ commit: source?.commit ?? NO_SOURCE, tree: source?.tree ?? NO_SOURCE, suites: records });
   problems.push(...formalVerificationReportProblems(report, requiredSuites, source ?? {}));
+  // The CLI always supplies the complete, pinned list. Tiny standalone
+  // producer fixtures do not describe this repository's register.
+  if (isDeepStrictEqual(requiredSuites, V1_REQUIRED_SUITES)) {
+    problems.push(...checkRegister(root, requiredSuites, report));
+  }
   if (problems.length > 0) return { ok: false, problems, totals: null, report: null };
 
   if (source !== null) {
@@ -303,6 +341,11 @@ async function main(argv) {
       ? `Dry run, nothing written. ${ran}.`
       : `Formal verification report for ${result.report.source.commit} written to ${path.resolve(output)}. ${ran}.`
   );
+  for (const [scope, ids] of Object.entries(V1_EXECUTION_SCOPES)) {
+    const subset = result.report.suites.filter(suite => ids.includes(suite.id));
+    const counts = formalVerificationReportTotals({ suites: subset });
+    console.log(`${scope}: ${counts.suites} suites, ${counts.tests} passing tests, ${counts.variants} recorded catches`);
+  }
   return 0;
 }
 

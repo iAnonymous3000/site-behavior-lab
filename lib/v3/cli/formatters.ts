@@ -22,14 +22,13 @@ import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerpt
 import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   formatArmProbeCountV3,
-  isCompleteProbeV3,
-  resolveArmComparisonsV3
+  isCompleteProbeV3
 } from "../scanner/summary";
-import { hasEmptyCompleteTypingV3, networkSummaryMatchesV3, summaryIssuesV3 } from "../summary-evidence";
+import { hasEmptyCompleteTypingV3, networkSummaryMatchesV3, reportIssuesAfterSchemaV3 } from "../summary-evidence";
+import { filterTrackingCnameCloaksV3 } from "../cname-hosts";
 import {
   beaconEvidenceIssueV3,
   countElevatedFingerprintKindsV3,
-  filterTrackingCnameCloaksV3,
   formatDiffFamilyNameV3,
   formatLoadOutcomeV3,
   formatProbeNameV3,
@@ -39,7 +38,6 @@ import {
   hasInconsistentLoadV3,
   hasTransmissionWithoutReadbackV3,
   hasUnverifiedDocumentV3,
-  inferFirstPartySiteDomainV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
@@ -219,7 +217,7 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string,
     case "cname": {
       const count = filterTrackingCnameCloaksV3(
         arm.cnameCloaks,
-        inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+        reportSiteDomainV3(report, arm)
       ).length;
       return count > 0
         ? violation(`CNAME uncloaking linked first-party subdomains to third-party tracking hosts (${count} host${count === 1 ? "" : "s"}).`)
@@ -420,7 +418,7 @@ export function formatReportMarkdownV3(
             : `${typingCount} (${fields} ${fields === 1 ? "field" : "fields"})`;
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(
     arm.cnameCloaks,
-    inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+    reportSiteDomainV3(report, arm)
   );
   const cnameCell = formatArmProbeCountV3(arm, "cname", trackingCnameCloaks.length);
   const fpCell = isWithheldOlderScannerProbeV3(arm.probes.fingerprinting)
@@ -612,28 +610,6 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** Omitted comparisons and nulls assert nothing. Ignore retired measurements
- * that the public reader deliberately withholds for older scanner versions. */
-function comparisonIssues(report: ScanReportV3): string[] {
-  if (!report.comparisons.length) return [];
-  const supported = new Map(resolveArmComparisonsV3(report).map(({ arm, delta }) => [arm.armId, delta]));
-  const version = report.provenance.scannerVersion;
-  const issues: string[] = [];
-  for (const [i, row] of report.comparisons.entries()) {
-    const delta = row.baselineArmId === report.leadArm.armId && supported.get(row.variantArmId);
-    if (!delta) {
-      issues.push(`comparisons[${i}] is unsupported by the recorded visits`);
-      continue;
-    }
-    for (const field of ["cookiesDelta", "beaconsDelta", "fingerprintKindsDelta", "keystrokeLeaksDelta"] as const) {
-      if (field === "fingerprintKindsDelta" && isPreV31ScannerVersionV3(version)) continue;
-      if (field === "keystrokeLeaksDelta" && isTypingTestWithheldV3(version)) continue;
-      if (row[field] !== delta[field]) issues.push(`comparisons[${i}].${field} is unsupported by the recorded visits`);
-    }
-  }
-  return issues;
-}
-
 /**
  * Offline verification of a serialized `ScanReportV3` JSON document.
  *
@@ -683,8 +659,7 @@ export function verifyReportV3Json(
 
   if (schemaIssues.length === 0) {
     try {
-      issues.push(...comparisonIssues(parsed));
-      if (issues.length === 0) issues.push(...summaryIssuesV3(parsed));
+      issues.push(...reportIssuesAfterSchemaV3(parsed));
     } catch {
       issues.push("Could not validate comparisons against the recorded visits.");
     }

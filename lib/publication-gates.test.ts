@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { reportV3Digest, serializePublicSeedReportV3 } from "./v3/redaction";
+import { buildArmSummaryV3 } from "./v3/scanner/summary";
+import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { test } from "node:test";
 import { planVisitArmsV3 } from "./v3/visit-plan";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -111,10 +117,12 @@ test("artifact-only dispatch keeps offline v3 validation and skips the repositor
   assert.doesNotMatch(validation, /if: .*artifact_only|git push|gh pr create/);
   assert.match(validation, /node bin\/sbl\.mjs verify/);
   assert.match(validation, /actions\/upload-artifact@/);
-  assert.match(validation, /validateScanReportV3\(report\)/);
-  assert.match(validation, /assertNoUnredactedSecretsV3\(report\)/);
-  assert.match(validation, /if \(totalBytes > 25 \* 1024 \* 1024\)/);
-  assert.match(validation, /if \(Buffer\.byteLength\(snapshotRaw, "utf8"\) > 1024 \* 1024\)/);
+  assert.match(validation, /node scripts\/validate-v3-seed\.mjs/);
+  const gate = source("scripts/validate-v3-seed.mjs");
+  assert.match(gate, /validateScanReportV3\(report\)/);
+  assert.match(gate, /assertNoUnredactedSecretsV3\(report\)/);
+  assert.match(gate, /if \(totalBytes > 25 \* 1024 \* 1024\)/);
+  assert.match(gate, /if \(Buffer\.byteLength\(snapshotRaw, "utf8"\) > 1024 \* 1024\)/);
   assert.match(writes, /^.*\n        if: github\.event_name != 'workflow_dispatch' \|\| !inputs\.artifact_only\n/);
   assert.match(writes, /git push origin/);
   assert.match(writes, /gh pr create/);
@@ -150,12 +158,67 @@ test("scheduled v3 corpus refresh isolates untrusted scanning, keeps the Chromiu
   );
   assert.doesNotMatch(proposeJob, /name: v3-corpus-seed-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(proposeJob, /npm ci --ignore-scripts/);
-  assert.match(proposeJob, /validateScanReportV3/);
-  assert.match(proposeJob, /qualifyPageSubjectV3\(arm, SCANNER_V3_VERSION\)\.loadOutcome !== arm\.loadOutcome/);
-  assert.match(proposeJob, /assertNoUnredactedSecretsV3/);
+  assert.match(proposeJob, /node scripts\/validate-v3-seed\.mjs/);
+  const gate = source("scripts/validate-v3-seed.mjs");
+  assert.match(gate, /validateScanReportV3/);
+  assert.match(gate, /qualifyPageSubjectV3\(arm, SCANNER_V3_VERSION\)\.loadOutcome !== arm\.loadOutcome/);
+  assert.match(gate, /assertNoUnredactedSecretsV3/);
   assert.match(proposeJob, /PROPOSAL_BRANCH: automation\/seed-v3-corpus-/);
   assert.match(proposeJob, /gh pr create/);
   assert.doesNotMatch(proposeJob, /git push origin main|git push origin HEAD:refs\/heads\/main/);
+});
+
+test("offline seed publication discards a fabricated snapshot and rebuilds only from validated reports", async t => {
+  const { validateSeedBundle } = require(path.join(root, "scripts/validate-v3-seed.mjs"));
+  const dir = mkdtempSync(path.join(tmpdir(), "seed-publisher-"));
+  const old = process.env.GITHUB_SHA;
+  t.after(() => {
+    if (old === undefined) delete process.env.GITHUB_SHA;
+    else process.env.GITHUB_SHA = old;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.GITHUB_SHA = "1".repeat(40);
+  mkdirSync(path.join(dir, "reports"));
+  const report = makeSyntheticReportV3();
+  report.provenance.acquisition = "ci-corpus";
+  report.provenance.buildCommit = process.env.GITHUB_SHA;
+  const arm = report.leadArm;
+  arm.conditions.activeInputProbe = false;
+  arm.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
+  arm.phases = arm.phases.filter(phase => phase.name !== "active-input");
+  arm.keystrokes = { fieldsTyped: 0, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: [], leaks: [] };
+  arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
+  const { report: clean, serialized } = serializePublicSeedReportV3(report);
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  const reportId = clean.reportId;
+  const entry = {
+    reportId, canonicalDomain: clean.canonicalDomain, scannedAt: clean.scannedAt, file: `reports/${reportId}.json`,
+    bytes: Buffer.byteLength(serialized), sha256: createHash("sha256").update(serialized).digest("hex"),
+    reportDigest: reportV3Digest(clean), ...store.expectedChildRowCounts(clean)
+  };
+  const input = { schemaVersion: 1, generatedAt: "2999-01-01T00:00:00.000Z", reports: [entry], extra: "untrusted" };
+  const manifestFile = path.join(dir, "manifest.json");
+  writeFileSync(manifestFile, JSON.stringify(input));
+  writeFileSync(path.join(dir, entry.file), serialized);
+  writeFileSync(path.join(dir, "corpus-snapshot.json"), JSON.stringify({
+    schemaVersion: 1, stats: { totalReports: 80 }, items: [{ reportId, canonicalDomain: "fabricated.example" }],
+    entityDomains: { fabricated: ["fabricated.example"] }
+  }));
+  const { manifest, snapshotRaw, files } = await validateSeedBundle(dir);
+  const snapshot = JSON.parse(snapshotRaw);
+  assert.equal(files.get(reportId), serialized);
+  assert.deepEqual(manifest.reports, [entry]);
+  assert.notEqual(manifest.generatedAt, input.generatedAt);
+  assert.equal(manifest.generatedAt, snapshot.generatedAt);
+  assert.ok(!("extra" in manifest));
+  assert.doesNotMatch(snapshotRaw, /fabricated/);
+  assert.equal(snapshot.items[0].canonicalDomain, report.canonicalDomain);
+  assert.equal(snapshot.items[0].totalRequests, arm.summary.totalRequests);
+  writeFileSync(manifestFile, JSON.stringify({ ...input, reports: [entry, entry] }));
+  await assert.rejects(validateSeedBundle(dir), /duplicate/);
+  writeFileSync(manifestFile, JSON.stringify({ ...input, reports: [{ ...entry, canonicalDomain: "fabricated.example" }] }));
+  await assert.rejects(validateSeedBundle(dir), /metadata/);
 });
 
 test("corpus visits disable synthetic input and consent actions before dispatch and reject contradictory evidence", () => {
@@ -187,7 +250,7 @@ test("corpus visits disable synthetic input and consent actions before dispatch 
   other.consent.interaction.attempted = false;
   arm.keystrokes.fieldsTyped = 1;
   assert.throws(() => assertObservationOnlySeed(report), /observation-only/);
-  const workflow = source(".github/workflows/seed-v3-corpus.yml");
+  const workflow = source("scripts/validate-v3-seed.mjs");
   assert.match(workflow, /assertObservationOnlySeed\(report\)/);
   assert.match(workflow, /report\.provenance\.buildCommit !== process\.env\.GITHUB_SHA/);
   assert.match(workflow, /report\.provenance\.scannerVersion !== SCANNER_V3_VERSION/);

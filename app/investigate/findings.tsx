@@ -14,7 +14,7 @@ export function downloadText(content: string, filename: string, type: string) {
   link.href = url;
   link.download = filename;
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 function amount(n: number | null, complete: boolean) {

@@ -369,7 +369,7 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
   // The report suite and numeric collection mode distinguish a hit from
   // an unrelated document that happens to contain the same path fragment.
   if (/^\/b\/ss\/[^/]+\/\d+(?:\/|$)/.test(pathLower)) {
-    return decodeAdobeClassic(host, parsed, input.postData, firstPartyEndpoint);
+    return decodeAdobeClassic(host, parsed, input, firstPartyEndpoint);
   }
 
   // 8. Adobe Edge. The browser's OPTIONS preflight carries no event.
@@ -655,6 +655,20 @@ function decodeGa4(
   };
 }
 
+// Preserve form traffic sent without a content type. A JSON or opaque
+// payload (including one containing "=") cannot establish absence of fields.
+function beaconForm(input: BeaconInputV3): URLSearchParams | null {
+  const body = input.postData;
+  const media = input.contentType?.split(";", 1)[0].trim().toLowerCase();
+  if (!body || body.length > MAX_BEACON_BODY_CHARS || looksLikeJson(body) ||
+      (media && media !== "application/x-www-form-urlencoded" && media !== "text/plain") ||
+      body.split("&").some(pair => pair.indexOf("=") < 1)) return null;
+  try {
+    decodeURIComponent(body);
+    return new URLSearchParams(body);
+  } catch { return null; }
+}
+
 function decodeMeta(host: string, query: URLSearchParams, input: BeaconInputV3): DecodedBeacon | null {
   const isMetaHost = hostMatches(host, "facebook.com");
   const firstPartyEndpoint = !input.thirdParty;
@@ -664,8 +678,8 @@ function decodeMeta(host: string, query: URLSearchParams, input: BeaconInputV3):
   // A multipart value can itself be a URL. Read only its enclosing field
   // and never use multipart content alone to identify a first-party proxy.
   const boundary = complete ? multipartBoundary(input.contentType, body ?? "") : undefined;
-  const form = body && complete && boundary === undefined && !looksLikeJson(body) && body.includes("=")
-    ? new URLSearchParams(body) : null;
+  const form = boundary === undefined ? beaconForm(input) : null;
+  if (body && !form && boundary === undefined) complete = false;
   if (!isMetaHost && !(query.get("ev")?.trim() && query.get("id")?.trim())) {
     // A form alone is weaker evidence than a known vendor host. Require a
     // first-party POST with an unambiguous pixel ID and a standard event in
@@ -775,21 +789,19 @@ function decodeTikTok(
 function decodeAdobeClassic(
   host: string,
   parsed: URL,
-  postData: string | null | undefined,
+  input: BeaconInputV3,
   firstPartyEndpoint: boolean
 ): DecodedBeacon {
   const params = new URLSearchParams(parsed.search);
-  let complete = true;
-  if (postData) {
-    if (postData.length > MAX_BEACON_BODY_CHARS) complete = false;
-    else if (postData.includes("=") && !looksLikeJson(postData)) {
-      new URLSearchParams(postData).forEach((v, k) => params.append(k, v));
-    }
-  }
+  const form = beaconForm(input);
+  const complete = !input.postData || form !== null;
+  form?.forEach((v, k) => params.append(k, v));
   const pe = (params.get("pe") ?? "").trim();
   const events: string[] = [];
   const scrollDepths: number[] = [];
-  if (pe === "") events.push("page_view");
+  if (pe === "") {
+    if (complete && !input.incompleteBody) events.push("page_view");
+  }
   else if (pe === "lnk_d") events.push("download_link");
   else if (pe === "lnk_e") events.push("exit_link");
   else if (pe === "lnk_o") {

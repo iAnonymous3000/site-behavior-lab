@@ -153,7 +153,7 @@ export function inspectNotice(body: string, truncated: boolean, identified = fal
     extra.detail.disclosures = blocks.length;
     extra.detail.clauses = statements.map(({ kind, quote }) => {
       const block = !rendered.includes(quote) && blocks.find(s => s.includes(quote));
-      const context = block || rendered.split("\n").find(line => line.includes(quote)) || quote;
+      const context = (block || rendered).split("\n").find(line => line.includes(quote)) || quote;
       return { kind, location: block ? "disclosure" : "rendered", section: sectionOf(quote) === "general" ?
         sectionOf(context) : sectionOf(quote), sha256: hash(context) };
     });

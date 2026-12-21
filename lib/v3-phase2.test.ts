@@ -90,6 +90,7 @@ function makeReport(overrides: {
   keystrokeLeaks?: number;
   cnameCloaks?: number;
   serverSideTagging?: boolean;
+  beacons?: ScanReportV3["leadArm"]["beacons"];
   beaconIdentifiers?: ("email" | "phone" | "name" | "address" | "date_of_birth" | "gender" | "external_id")[];
   fingerprintKinds?: FingerprintSignalKindV3[];
   unmentionedEntities?: string[];
@@ -179,7 +180,7 @@ function makeReport(overrides: {
       },
       websockets: [],
       serviceWorkers: [],
-      beacons: [
+      beacons: overrides.beacons ?? [
         {
           platform: "Google Analytics 4",
           product: "GA4",
@@ -570,7 +571,7 @@ test("renderReportV3PrintHtml escapes XSS and renderReportV3Pdf offloads + cache
       cloudflareBrowserRendering: { accountId: "acct-123", apiToken: "tok-secret" },
       fetchImpl: mockFetch
     });
-    assert.equal(second.source, "r2-cache");
+    assert.equal(second.source, "filesystem-cache");
     assert.equal(fetchCalls, 1);
     assert.deepEqual(second.pdf, fakePdf);
   } finally {
@@ -874,6 +875,57 @@ test("diffScanReportsV3 judges only elevated fingerprinting kinds and reports re
     swapped.metrics.fingerprintKindsDelta,
     swapped.fingerprintsAdded.length - swapped.fingerprintsRemoved.length
   );
+});
+
+test("D1 bootstrap and runtime create equivalent tables, constraints and indexes", async t => {
+  const { V3_INDEX_SCHEMA_STATEMENTS } = await import("./v3/storage/report-index");
+  const schema = (sql: string) => {
+    const db = new DatabaseSync(":memory:");
+    t.after(() => db.close());
+    db.exec(sql);
+    const rows = db.prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").all();
+    return rows.map(row => String(row.sql).replace(/\s+/g, " "));
+  };
+  assert.deepEqual(schema(await readFile("lib/v3/storage/d1-schema.sql", "utf8")), schema(V3_INDEX_SCHEMA_STATEMENTS.join(";")));
+});
+
+test("D1 retries transient reads and idempotent DDL, never ambiguous writes or malformed replies", async () => {
+  const calls: string[] = [];
+  const config = {
+    accountId: "acct", databaseId: "db", apiToken: "fake",
+    fetchImpl: (async (_input, init) => {
+      const { sql } = JSON.parse(String(init?.body));
+      calls.push(sql);
+      if (sql.includes("broken")) return Response.json({ success: true, result: [] });
+      if (sql.includes("partial")) return Response.json({ success: true, result: [{ success: true }, { success: false }] });
+      if (sql.includes("fail-write")) throw new TypeError("connection lost");
+      if (calls.length === 1) return new Response(null, { status: 502 });
+      if (sql === "SELECT 1" && calls.filter(q => q === sql).length === 1) throw new TypeError("offline");
+      if (sql.startsWith("PRAGMA table_info")) {
+        const db = new DatabaseSync(":memory:");
+        try {
+          db.exec(calls[0]);
+          return Response.json({ success: true, result: [{ success: true, results: db.prepare(sql).all() }] });
+        } finally { db.close(); }
+      }
+      return Response.json({
+        success: true, result: sql.split(";").filter(Boolean).map(() => ({ success: true, results: [{ n: 1 }] }))
+      });
+    }) as typeof fetch
+  };
+  await openCloudflareD1HttpReportIndex(config);
+  assert.match(calls[0], /CREATE TABLE IF NOT EXISTS reports[\s\S]*;[\s\S]*CREATE TABLE IF NOT EXISTS expired_corpus_reports/);
+  assert.equal(calls[0], calls[1]);
+  assert.ok(calls.length <= 5);
+  const db = createCloudflareD1HttpExecutorV3(config);
+  assert.deepEqual(await db.first("SELECT 1"), { n: 1 });
+  assert.equal(calls.filter(sql => sql === "SELECT 1").length, 2);
+  await assert.rejects(async () => db.run("UPDATE fail-write SET n=1"));
+  await assert.rejects(async () => db.first("SELECT broken"));
+  await assert.rejects(async () => db.exec("CREATE TABLE partial (id); CREATE TABLE more (id)"));
+  for (const name of ["fail-write", "broken", "partial"]) {
+    assert.equal(calls.filter(sql => sql.includes(name)).length, 1);
+  }
 });
 
 test("createCloudflareD1HttpExecutorV3 sends parameterized queries without BEGIN and sanitizes errors", async () => {
@@ -1944,32 +1996,21 @@ test("prune calls made while a recent pass runs start no second pass", async () 
   assert.deepEqual(await Promise.all([first, second, third]), [3, 0, 0]);
 });
 
-test("a prune pass still running after the interval is abandoned, and its late end changes nothing", async () => {
+test("a slow prune stays single-flight even when another interval elapses", async () => {
   resetV3ExpiredPruneForTests();
   const { ctx, finishers } = heldPruneContext();
   const interval = 10 * 60_000;
   const t = 1_000_000_000;
-  const abandoned = maybePruneExpiredV3Reports(ctx, t);
-  const replacement = maybePruneExpiredV3Reports(ctx, t + interval);
-  assert.equal(finishers.length, 2, "a pass in flight for the whole interval must not block a new one");
-
-  // Each pass count is read before awaiting, so a pass started by mistake
-  // fails the test instead of holding it open.
+  const first = maybePruneExpiredV3Reports(ctx, t);
+  const overlapping = maybePruneExpiredV3Reports(ctx, t + interval);
+  assert.equal(finishers.length, 1);
+  assert.equal(await overlapping, 0);
   finishers[0](5);
-  assert.equal(await abandoned, 5);
-  const duringReplacement = maybePruneExpiredV3Reports(ctx, t + interval + 1);
-  assert.equal(finishers.length, 2, "the abandoned pass's end must not clear the running pass's marker");
-  assert.equal(await duringReplacement, 0);
-
-  finishers[1](7);
-  assert.equal(await replacement, 7);
-  const beforeStamp = maybePruneExpiredV3Reports(ctx, t + 2 * interval - 1);
-  assert.equal(finishers.length, 2, "the stamp comes from the replacement pass");
-  assert.equal(await beforeStamp, 0);
+  assert.equal(await first, 5);
   const next = maybePruneExpiredV3Reports(ctx, t + 2 * interval);
-  assert.equal(finishers.length, 3, "a call one interval after the replacement pass starts a pass");
-  finishers[2](0);
-  assert.equal(await next, 0);
+  assert.equal(finishers.length, 2);
+  finishers[1](7);
+  assert.equal(await next, 7);
 });
 
 test("v3 PDF keeps confirmed transmissions visible when no field retained the test value", () => {
@@ -2500,8 +2541,10 @@ test("read-only seed blob store serves manifest-verified files and refuses diges
   }
 });
 
-function setOnlyRequest(report: ScanReportV3, request: ScanReportV3["leadArm"]["network"][number]) {
-  report.leadArm.network = [request];
+function setPrimaryAndBeaconRequests(report: ScanReportV3, request: ScanReportV3["leadArm"]["network"][number]) {
+  const { beacons, network } = report.leadArm;
+  const supporting = network.filter(row => beacons.some(b => b.endpointHost === row.domain));
+  report.leadArm.network = [request, ...supporting.map((row, i) => ({ ...row, id: i + 2, entity: null }))];
   report.leadArm.summary = buildArmSummaryV3({ ...report.leadArm, firstPartyDomain: report.canonicalDomain });
 }
 
@@ -2518,7 +2561,7 @@ test("hydrateV3SeedCorpus refreshes stale corpus primary JSON, digest, and PDF c
     canonicalDomain: "upgrade-corpus.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  setOnlyRequest(corpusReportOld, {
+  setPrimaryAndBeaconRequests(corpusReportOld, {
     id: 1,
     phase: "passive-load",
     url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
@@ -2692,7 +2735,7 @@ test("interrupted transactionless (D1) seed refresh recovers complete entity and
     canonicalDomain: "d1-retry.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  setOnlyRequest(rawReport, {
+  setPrimaryAndBeaconRequests(rawReport, {
     id: 1,
     phase: "passive-load",
     url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
@@ -2844,7 +2887,7 @@ test("two overlapping transactionless (D1) writers cannot publish partial result
     canonicalDomain: "d1-overlap.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  setOnlyRequest(rawReport, {
+  setPrimaryAndBeaconRequests(rawReport, {
     id: 1,
     phase: "passive-load",
     url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
@@ -3037,7 +3080,7 @@ test("hydrateV3SeedCorpus updates an already-expired corpus row in place without
     canonicalDomain: "expired-corpus.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  setOnlyRequest(oldReport, {
+  setPrimaryAndBeaconRequests(oldReport, {
     id: 1,
     phase: "passive-load",
     url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
@@ -3180,7 +3223,7 @@ test("loadServableReportV3 serves the verified corrected seed when primary-store
     canonicalDomain: "primary-fail.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  setOnlyRequest(corpusOld, {
+  setPrimaryAndBeaconRequests(corpusOld, {
     id: 1,
     phase: "passive-load",
     url: `https://tracker.example/activityi;dc_pre=${token}`,
@@ -4126,7 +4169,7 @@ test("a changed report digest under an existing ID invalidates cached PDFs even 
       }
     });
     assert.equal(renderCalls, 1, "repeat request for corrected digest must hit the new cache entry");
-    assert.equal(repeat.source, "r2-cache");
+    assert.equal(repeat.source, "filesystem-cache");
     assert.deepEqual(repeat.pdf, newMarker);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -4253,6 +4296,7 @@ test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and save
   const makeLargeArm = (armId: string, reqCount: number): ScanReportV3["leadArm"] => ({
     ...structuredClone(largeReport.leadArm),
     armId,
+    beacons: [],
     network: Array.from({ length: reqCount }, (_, i) => ({
       id: i + 1,
       phase: "passive-load" as const,
@@ -5330,49 +5374,49 @@ test("F20: two writers sharing transactionless D1 preserve newer corrected bytes
   const baseV0 = makeReport(visit);
   const oldRevision = makeReport({
     ...visit,
-    topEntities: [{ entity: "OldTracker", parentOrg: "OldCorp", category: "advertising", requests: 2, domains: 1 }]
+    topEntities: [{ entity: "OldTracker", parentOrg: "OldCorp", category: "advertising", requests: 2, domains: 1 }],
+    beacons: [
+      {
+        platform: "OldBeacon",
+        product: "OldBeacon",
+        format: "generic",
+        endpointHost: "old.tracker.example",
+        firstPartyEndpoint: false,
+        serverSideTagging: false,
+        events: ["page_view"],
+        scrollDepths: [],
+        consentModeSignals: [],
+        identifierCategories: [],
+        phases: ["passive-load"],
+        requests: 1,
+        complete: true
+      }
+    ]
   });
   oldRevision.finalUrl = "https://same-id.example/old-revision";
-  oldRevision.leadArm.beacons = [
-    {
-      platform: "OldBeacon",
-      product: "OldBeacon",
-      format: "generic",
-      endpointHost: "old.tracker.example",
-      firstPartyEndpoint: false,
-      serverSideTagging: false,
-      events: ["page_view"],
-      scrollDepths: [],
-      consentModeSignals: [],
-      identifierCategories: [],
-      phases: ["passive-load"],
-      requests: 1,
-      complete: true
-    }
-  ];
 
   const newRevision = makeReport({
     ...visit,
-    topEntities: [{ entity: "CorrectedTracker", parentOrg: "CorrectedCorp", category: "analytics", requests: 5, domains: 2 }]
+    topEntities: [{ entity: "CorrectedTracker", parentOrg: "CorrectedCorp", category: "analytics", requests: 5, domains: 2 }],
+    beacons: [
+      {
+        platform: "Google Analytics 4",
+        product: "GA4",
+        format: "ga4",
+        endpointHost: "www.google-analytics.com",
+        firstPartyEndpoint: false,
+        serverSideTagging: false,
+        events: ["page_view"],
+        scrollDepths: [],
+        consentModeSignals: [],
+        identifierCategories: [],
+        phases: ["passive-load"],
+        requests: 3,
+        complete: true
+      }
+    ]
   });
   newRevision.finalUrl = "https://same-id.example/corrected-revision";
-  newRevision.leadArm.beacons = [
-    {
-      platform: "Google Analytics 4",
-      product: "GA4",
-      format: "ga4",
-      endpointHost: "www.google-analytics.com",
-      firstPartyEndpoint: false,
-      serverSideTagging: false,
-      events: ["page_view"],
-      scrollDepths: [],
-      consentModeSignals: [],
-      identifierCategories: [],
-      phases: ["passive-load"],
-      requests: 3,
-      complete: true
-    }
-  ];
 
   const oldSeed = serializePublicSeedReportV3(oldRevision);
   const newSeed = serializePublicSeedReportV3(newRevision);
@@ -5668,49 +5712,49 @@ test("F20: paused D1 retirement resuming after a newer generation reintroduces t
   };
   const v1Base = makeReport({
     ...visit,
-    topEntities: [{ entity: "OldTrackerV1", parentOrg: "OldCorpV1", category: "advertising", requests: 2, domains: 1 }]
+    topEntities: [{ entity: "OldTrackerV1", parentOrg: "OldCorpV1", category: "advertising", requests: 2, domains: 1 }],
+    beacons: [
+      {
+        platform: "OldBeaconV1",
+        product: "OldBeaconV1",
+        format: "generic",
+        endpointHost: "v1.tracker.example",
+        firstPartyEndpoint: false,
+        serverSideTagging: false,
+        events: ["page_view"],
+        scrollDepths: [],
+        consentModeSignals: [],
+        identifierCategories: [],
+        phases: ["passive-load"],
+        requests: 1,
+        complete: true
+      }
+    ]
   });
-  v1Base.leadArm.beacons = [
-    {
-      platform: "OldBeaconV1",
-      product: "OldBeaconV1",
-      format: "generic",
-      endpointHost: "v1.tracker.example",
-      firstPartyEndpoint: false,
-      serverSideTagging: false,
-      events: ["page_view"],
-      scrollDepths: [],
-      consentModeSignals: [],
-      identifierCategories: [],
-      phases: ["passive-load"],
-      requests: 1,
-      complete: true
-    }
-  ];
   const v1Seed = serializePublicSeedReportV3(v1Base);
 
   const v3Base = makeReport({
     ...visit,
-    topEntities: [{ entity: "ReintroducedTrackerV3", parentOrg: "ReintroducedCorp", category: "analytics", requests: 6, domains: 2 }]
+    topEntities: [{ entity: "ReintroducedTrackerV3", parentOrg: "ReintroducedCorp", category: "analytics", requests: 6, domains: 2 }],
+    beacons: [
+      {
+        platform: "Google Analytics 4",
+        product: "GA4",
+        format: "ga4",
+        endpointHost: "www.google-analytics.com",
+        firstPartyEndpoint: false,
+        serverSideTagging: false,
+        events: ["page_view"],
+        scrollDepths: [],
+        consentModeSignals: [],
+        identifierCategories: [],
+        phases: ["passive-load"],
+        requests: 4,
+        complete: true
+      }
+    ]
   });
   v3Base.finalUrl = "https://reintroduced.example/v3";
-  v3Base.leadArm.beacons = [
-    {
-      platform: "Google Analytics 4",
-      product: "GA4",
-      format: "ga4",
-      endpointHost: "www.google-analytics.com",
-      firstPartyEndpoint: false,
-      serverSideTagging: false,
-      events: ["page_view"],
-      scrollDepths: [],
-      consentModeSignals: [],
-      identifierCategories: [],
-      phases: ["passive-load"],
-      requests: 4,
-      complete: true
-    }
-  ];
   const v3Seed = serializePublicSeedReportV3(v3Base);
   const v3Digest = reportV3Digest(v3Seed.report);
 

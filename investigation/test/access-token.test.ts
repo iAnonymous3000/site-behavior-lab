@@ -242,6 +242,23 @@ test("a rotated key is picked up on its first miss after the interval", async ()
   assert.equal(certs.calls(), 2);
 });
 
+test("a transient cold-start failure backs off briefly without a full unknown-key lockout", async () => {
+  let now = NOW_MS;
+  const certs = certsFor(signing);
+  certs.respond(() => Promise.reject(new Error("offline")));
+  const keys = new AccessKeySet(ISSUER, certs.fetcher, () => now);
+  const owner = await signToken(signing, ownerClaims());
+  const ok = async () => (await verifyAccessToken(owner, POLICY, keys, () => now)).ok;
+  assert.equal(await ok(), false);
+  certs.respond(() => certsResponse(signing));
+  now += 999;
+  assert.equal(await ok(), false);
+  assert.equal(certs.calls(), 1);
+  now++;
+  assert.equal(await ok(), true);
+  assert.equal(certs.calls(), 2);
+});
+
 test("a known key does not refetch while the set is trusted", async () => {
   const certs = certsFor(signing);
   let now = NOW_MS;
@@ -668,7 +685,7 @@ test("removing the trust limit keeps a revoked key working", async () => {
   assert.equal(await run(variant({ find: "const trusted = isWithin(this.keysFetchStartedAt, now, exports.KEY_SET_TRUST_MS);", replace: "const trusted = this.keysFetchStartedAt !== null;" })), true);
 });
 
-const REFETCH_GUARD = 'if (isWithin(this.lastFetchFinishedAt, now, exports.KEY_SET_REFETCH_INTERVAL_MS))\n            return trusted ? "unknown-key" : "keys-unavailable";';
+const REFETCH_GUARD = 'if (isWithin(this.lastFetchFinishedAt, now, cooldown))\n            return trusted ? "unknown-key" : "keys-unavailable";';
 
 test("removing the refetch interval lets a stream of unknown key ids fetch every time", async () => {
   const calls = async (module: TokenModule) => {

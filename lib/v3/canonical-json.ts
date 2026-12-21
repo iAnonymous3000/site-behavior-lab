@@ -1,4 +1,9 @@
-/** Canonical deterministic JSON representation (keys sorted recursively). */
+/**
+ * V3 evidence bytes use JSON.stringify on recursively sorted objects.
+ * Array-index property names therefore come first in numeric order,
+ * then the remaining names in UTF-16 code-unit order. Do not normalize
+ * strings or reorder arrays. See the vector in docs/private-evidence.md.
+ */
 export function canonicalJsonV3(value: unknown): string {
   return JSON.stringify(sortKeys(value));
 }

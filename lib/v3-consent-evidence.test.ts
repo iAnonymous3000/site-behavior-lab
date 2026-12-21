@@ -46,6 +46,26 @@ test("TCF requires matching purposes and both legal bases, subject to publisher 
   }
 });
 
+test("consent defaults, optional categories and conflicting v2 signals do not verify refusal", () => {
+  const state = (cookie: string) => evaluateConsentVerificationV3({
+    mode: "reject-all", clicked: true, clickedAtMs: 1, googleConsentMode: [], apis: emptyConsentApisV3(),
+    rawCmpCookies: [{ name: "CookieConsent", value: cookie, domain: "site.example", path: "/", appliesToPage: true }],
+    pageHostname: "site.example"
+  });
+  assert.equal(state("{stamp:'-1',marketing:false,statistics:false}").consistency, "inconclusive");
+  assert.equal(state("{stamp:'ok',marketing:false,statistics:false,preferences:true}").consistency, "inconclusive");
+  assert.equal(state("{stamp:'ok',marketing:false,statistics:false,preferences:false}").consistency, "verified");
+  assert.equal(verify(emptyConsentApisV3(), "groups=base:1,ads:0&interactionCount=0").consistency, "inconclusive");
+  for (const flag of ["adPersonalization", "adUserData"]) {
+    const result = evaluateConsentVerificationV3({
+      mode: "reject-all", clicked: true, clickedAtMs: 1, apis: emptyConsentApisV3(), rawCmpCookies: [], pageHostname: "site.example",
+      googleConsentMode: [{ adStorage: "denied", analyticsStorage: "denied", adPersonalization: "denied",
+        adUserData: "denied", startedAtMs: 500, [flag]: "granted" }]
+    });
+    assert.equal(result.consistency, "inconclusive");
+  }
+});
+
 test("custom OneTrust IDs, repeated IDs and ambiguous active groups never get C0001 semantics", () => {
   for (const [groups, expected] of [
     ["base:1,analytics:0,ads:0", "denied"], ["base:1,analytics:1,ads:1", "granted"],

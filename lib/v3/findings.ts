@@ -7,9 +7,45 @@ import { armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "
 import { visitFirstPartyV3 } from "./entity-evidence";
 import { qualifyPageSubjectV3 } from "./page-subject";
 import { resolveArmComparisonsV3 } from "./scanner/summary";
-import { beaconEvidenceIssueV3, completedPhaseV3, getContactIdentifierCategoriesV3, visitEvidenceGapsV3, type ScanArmV3, type ScanReportV3 } from "./schema";
+import { beaconEvidenceIssueV3, completedPhaseV3, getContactIdentifierCategoriesV3, visitEvidenceGapsV3, type ReportHighlightV3, type ScanArmV3, type ScanReportV3 } from "./schema";
 import { investigationQuestions } from "./investigation-questions";
 import { typingEvidenceV3 } from "./typing-evidence";
+
+// Use the same finding on screen and in both print formats. Lead with a failure or
+// coverage limit before an observation, even on reports with older findings.
+export function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlightV3[]) {
+  const network = arm.probes.network;
+  const incomplete = network.status === "complete" && Boolean(network.omittedCount || network.reason);
+  const skipped = network.status === "skipped";
+  const visible = highlights.filter(({ id }) => {
+    if (skipped) return ["older-scanner-withheld", "visit-incomplete", "shields-unavailable"].includes(id);
+    return !incomplete || (id !== "minimal-footprint" && id !== "third-party-footprint");
+  });
+  const failure = visible.find(({ id }) =>
+    id === "visit-incomplete" || id === "shields-unavailable" || id === "network-unavailable"
+  );
+  if (!failure && (skipped || incomplete)) {
+    return {
+      title: skipped ? "The network check did not run." : "The request record is incomplete.",
+      detail: skipped
+        ? "This visit cannot tell us which other sites the page contacted."
+        : "The request counts are lower bounds. Other connections may have gone unrecorded.",
+      visible, remaining: visible
+    };
+  }
+  const lead = failure ?? visible.find(({ id }) => id !== "older-scanner-withheld") ?? visible[0];
+  return {
+    title: lead?.title ?? "This visit produced no summary finding.",
+    detail: lead?.detail ?? "Check which measurements were available before interpreting the evidence.",
+    explainContacts: lead?.id === "third-party-footprint",
+    visible, remaining: visible.filter((item) => item !== lead)
+  };
+}
+
+export function printedFindings(arm: ScanArmV3, highlights: readonly ReportHighlightV3[]) {
+  const { title, detail, remaining } = visitFindings(arm, highlights);
+  return [{ title, detail }, ...remaining];
+}
 
 export const TRACKING_SCOPE = "The tracking count covers classified third-party requests. Same-site analytics are counted separately.";
 export const BEACON_LIMIT = "A request pattern cannot establish who processed, stored or forwarded the data.";

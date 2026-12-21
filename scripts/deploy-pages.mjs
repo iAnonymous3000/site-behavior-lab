@@ -78,7 +78,9 @@ const readback = await waitForPagesDeployment({ project: readProject, artifact, 
       })
 });
 await writeFile(path.join(process.env.RUNNER_TEMP, "production-pages-readback.json"), `${JSON.stringify({
-  observedAt: new Date().toISOString(), sourceCommit: commit, ciRunId: runId,
+  schemaVersion: 1, kind: "site-behavior-lab-pages-deployment-record",
+  observedAt: new Date().toISOString(), sourceCommit: commit, ciRunId: Number(runId),
+  deployRun: { id: Number(process.env.GITHUB_RUN_ID), attempt: Number(process.env.GITHUB_RUN_ATTEMPT) },
   ...readback, manifestSha256: artifact.manifestSha256
 }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
 await appendFile(process.env.GITHUB_OUTPUT, "deployed=true\n");

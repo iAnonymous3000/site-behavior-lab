@@ -207,6 +207,33 @@
       "title": "Every required formal verification suite file ran at the candidate with no test or describe block skipped, left todo or failed, and met its pinned minimums of tests passed and catches recorded",
       "report": "research/measurement-candidate/site-behavior-lab-formal-verification-report.json",
       "bundle": "research/measurement-candidate/formal-verification-report.bundle.json",
+      "executionScopes": {
+        "production": [
+          "lib/address-kernel.test.ts",
+          "lib/fv-ipv4-classifier.test.ts",
+          "lib/fv-online.test.ts",
+          "lib/fv-share-lifecycle.test.ts",
+          "lib/fv-v3-comparisons.test.ts",
+          "lib/turnstile-probe-cache-walk.test.ts",
+          "lib/turnstile-probe-cache.test.ts"
+        ],
+        "workspace": [
+          "investigation/test/case-exploration.test.ts",
+          "investigation/test/evidence-model.test.ts",
+          "investigation/test/purge.test.ts",
+          "investigation/test/readings.test.ts",
+          "scripts/tla-case-machine-conformance.test.mjs"
+        ],
+        "legacy": [
+          "lib/fv-coverage-loss.test.ts",
+          "lib/fv-producer-identity.test.ts",
+          "lib/fv-report-consistency.test.ts",
+          "lib/fv-warning-fragments.test.ts"
+        ],
+        "harness": [
+          "lib/finite-check.test.ts"
+        ]
+      },
       "requiredSuites": [
         {
           "id": "investigation/test/case-exploration.test.ts",
@@ -249,6 +276,11 @@
           "minimumVariants": 113
         },
         {
+          "id": "lib/fv-online.test.ts",
+          "minimumTests": 9,
+          "minimumVariants": 5
+        },
+        {
           "id": "lib/fv-producer-identity.test.ts",
           "minimumTests": 38,
           "minimumVariants": 29
@@ -259,6 +291,11 @@
           "minimumVariants": 11
         },
         {
+          "id": "lib/fv-share-lifecycle.test.ts",
+          "minimumTests": 2,
+          "minimumVariants": 1
+        },
+        {
           "id": "lib/fv-v3-comparisons.test.ts",
           "minimumTests": 17,
           "minimumVariants": 10
@@ -267,6 +304,16 @@
           "id": "lib/fv-warning-fragments.test.ts",
           "minimumTests": 22,
           "minimumVariants": 15
+        },
+        {
+          "id": "lib/turnstile-probe-cache-walk.test.ts",
+          "minimumTests": 4,
+          "minimumVariants": 0
+        },
+        {
+          "id": "lib/turnstile-probe-cache.test.ts",
+          "minimumTests": 9,
+          "minimumVariants": 0
         },
         {
           "id": "scripts/tla-case-machine-conformance.test.mjs",

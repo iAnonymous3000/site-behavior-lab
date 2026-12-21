@@ -7,7 +7,7 @@
 import { statusMatchesManifestV3, summarizeStatusManifestV3 } from "../lib/status-snapshot-v3.ts";
 import { parseStrictJson } from "../lib/strict-json.ts";
 import { readResponseBytesWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
-import { productionV3StoreReady } from "./production-v3-posture.mjs";
+import { preloadWindow, productionV3StoreReady } from "./production-v3-posture.mjs";
 import { readProductionGitRef } from "./production-git-ref.mjs";
 
 // Keep the public observer usable in Web Workers without pulling in the
@@ -120,6 +120,12 @@ function scannerCheck(data, now) {
   if (!Number.isFinite(measured) || measured > now + minute) return unverified("invalid-timestamp");
   const state = { measuredAt: new Date(measured).toISOString() };
   if (now - measured > 5 * minute) return { ...failure("stale"), ...state };
+  if (!sha(data.workerDeployment) || data.workerDeployment !== data.deployment ||
+      !/^[0-9a-f]{64}$/.test(data.workerBundleSha256 ?? "")) return { ...failure("worker-identity"), ...state };
+  const preload = preloadWindow(data, now);
+  if (!preload) return { ...unverified("missing-browser-evidence"), ...state };
+  if (preload.level === "critical") return { ...failure("preload-upgrade-due"), ...state, preload };
+  if (data.checks?.addressKernel !== "ready") return { ...failure("address-verification"), ...state };
   // The same bounded retention continuation as production-health.yml.
   const store = data.checks?.reportStore;
   const continuation = data.status === "degraded" && data.warnings?.length === 1 &&
@@ -131,7 +137,7 @@ function scannerCheck(data, now) {
       !Array.isArray(data.warnings) || (!continuation && (data.status !== "ok" || data.warnings.length))) {
     return { ...failure("not-ready"), ...state };
   }
-  return { ...ok, ...state, retentionContinuation: continuation };
+  return { ...ok, ...state, preload, retentionContinuation: continuation };
 }
 
 function ingressCheck(data) {
@@ -325,6 +331,10 @@ export async function checkProductionHealth({
     checks.brave = braveCheck(snapshot.data, now);
     checks.historical = historicalCheck(snapshot.data, now);
     checks.v3Corpus = v3Check(snapshot.data.v3Corpus, manifest, now);
+    if (checks.corpus.status === "ok" && ["ok", "stale"].includes(checks.v3Corpus.status) &&
+        checks.corpus.sites < snapshot.data.v3Corpus.siteCount) {
+      checks.corpus = { ...checks.corpus, ...failure("incomplete-seed") };
+    }
   }
   if (sampleReport) {
     // v3Check first validates every ID, exact relative filename, length

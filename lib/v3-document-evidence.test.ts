@@ -259,9 +259,25 @@ test("a settings entry cannot hide an incomplete consent search", async () => {
 });
 
 function policyPage(...reads: Array<() => Promise<{ href: string; text: string }[]>>) {
-  const frames = reads.map(evaluate => ({ evaluate }));
+  const frames = reads.map(read => ({ evaluate: async () => ({ candidates: await read(), incomplete: false }) }));
   return { frames: () => frames, mainFrame: () => frames[0] } as unknown as Pick<Page, "frames" | "mainFrame">;
 }
+
+test("a long catalogue cannot crowd a privacy link out of the footer", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<base href="https://shop.example/">' + '<a href="/sale">Item</a>'.repeat(800) +
+    '<footer><a href="/notice">Privacy Policy</a></footer>');
+  const result = await findPolicyLinkV3(page, "shop.example");
+  assert.equal(result.selected?.url, "https://shop.example/notice");
+  await page.setContent('<base href="https://shop.example/">' + '<a href="/sale">Item</a>'.repeat(10_000) +
+    '<a href="/privacy">Privacy Policy</a>');
+  assert.deepEqual(await findPolicyLinkV3(page, "shop.example"), { selected: null, reason: "policy-probe-error" });
+  await page.setContent('<base href="https://shop.example/">' + '<a href="/sale">Item</a>'.repeat(10_000) +
+    '<footer><a href="/privacy">Privacy Policy</a></footer>');
+  assert.equal((await findPolicyLinkV3(page, "shop.example")).selected?.url, "https://shop.example/privacy");
+});
 
 test("a policy link search that times out stays incomplete even if another frame is empty", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

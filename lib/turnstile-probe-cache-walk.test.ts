@@ -31,7 +31,7 @@ type Step =
   | { kind: "hang"; request: number }
   | { kind: "advance"; to: number };
 
-type Probe = { startedAt: number; settledAt?: number; result?: TurnstileProbeResult; hung?: boolean };
+type Probe = { order: number; startedAt: number; settledAt?: number; result?: TurnstileProbeResult; hung?: boolean };
 type Request = { arrivedAt?: number; probe?: Probe; answer?: TurnstileProbeResult; answeredAt?: number };
 type World = { now: number; requests: Request[]; settles: Probe[]; violations: string[] };
 
@@ -51,13 +51,14 @@ async function replay(
     violations: []
   };
   const resolvers = new Map<number, (result: TurnstileProbeResult) => void>();
+  let sequence = 0;
   let arriving: number | undefined;
   const cache = makeCache({
     now: () => world.now,
     probe: () =>
       new Promise<TurnstileProbeResult>((resolve) => {
         const request = world.requests[arriving!];
-        request.probe = { startedAt: world.now };
+        request.probe = { order: ++sequence, startedAt: world.now };
         resolvers.set(arriving!, resolve);
       })
   });
@@ -97,8 +98,9 @@ async function replay(
 type Snapshot = { counted: number; usable: Probe | undefined; fresh: boolean };
 
 function snapshot(world: World): Snapshot {
-  const last = world.settles.at(-1);
-  const counted = world.requests.filter((request) => request.probe && request.probe.settledAt === undefined).length;
+  const last = world.settles.reduce<Probe | undefined>((best, p) => best && best.order > p.order ? best : p, undefined);
+  const counted = world.requests.filter((request) => request.probe && request.probe.settledAt === undefined &&
+    request.probe.startedAt + PROBE_BOUND_MS >= world.now).length;
   const age = last ? world.now - last.settledAt! : Infinity;
   const fresh = last !== undefined && age < holdOf(last.result!);
   const usable = last && age <= holdOf(last.result!) + PROBE_BOUND_MS ? last : undefined;
@@ -112,6 +114,9 @@ function checkArrival(world: World, index: number, before: Snapshot) {
     if (request.answer === undefined) {
       world.violations.push(`OwnIO: request ${index} started no probe and is still waiting`);
       return;
+    }
+    if (before.usable && before.usable.result !== request.answer && world.settles.some(p => p.result === request.answer)) {
+      world.violations.push(`Latest: request ${index} read a result older than the newest completed probe`);
     }
     // NoInventedAnswer and BoundedAge: an answer read without a probe of its
     // own is one a probe returned, settled inside that answer's bound.
@@ -132,8 +137,11 @@ function checkArrival(world: World, index: number, before: Snapshot) {
 
 function nextSteps(world: World, steps: readonly Step[], maxAdvances: number): Step[] {
   const out: Step[] = [];
+  // All callers are identical. As in TLC, assign each new one its order
+  // of arrival and still enumerate all probe completion permutations.
+  const next = world.requests.findIndex(request => request.arrivedAt === undefined);
   world.requests.forEach((request, index) => {
-    if (request.arrivedAt === undefined) out.push({ kind: "arrive", request: index });
+    if (index === next) out.push({ kind: "arrive", request: index });
     const probe = request.probe;
     if (probe && probe.settledAt === undefined && !probe.hung) {
       for (const result of RESULTS) out.push({ kind: "settle", request: index, result });
@@ -146,7 +154,12 @@ function nextSteps(world: World, steps: readonly Step[], maxAdvances: number): S
     .filter((probe): probe is Probe => probe !== undefined && probe.settledAt === undefined && !probe.hung);
   const latest = Math.min(...running.map((probe) => probe.startedAt + PROBE_BOUND_MS), Infinity);
   const instants = new Set<number>([world.now + 1]);
-  for (const probe of running) instants.add(probe.startedAt + PROBE_BOUND_MS);
+  for (const { probe } of world.requests) {
+    if (probe && probe.settledAt === undefined) {
+      instants.add(probe.startedAt + PROBE_BOUND_MS);
+      instants.add(probe.startedAt + PROBE_BOUND_MS + 1);
+    }
+  }
   for (const probe of world.settles) {
     const hold = holdOf(probe.result!);
     for (const at of [hold - 1, hold, hold + PROBE_BOUND_MS, hold + PROBE_BOUND_MS + 1]) instants.add(probe.settledAt! + at);
@@ -164,7 +177,7 @@ function key(world: World): string {
     world.requests.map((request) => [
       request.arrivedAt,
       request.answer,
-      request.probe && [request.probe.startedAt, request.probe.settledAt, request.probe.result, request.probe.hung, order.get(request.probe)]
+      request.probe && [request.probe.order, request.probe.startedAt, request.probe.settledAt, request.probe.result, request.probe.hung, order.get(request.probe)]
     ])
   ]);
 }
@@ -242,8 +255,10 @@ function cappedBefore844eddf9(options: {
 test("the walk catches the capped cache 844eddf9 replaced", async () => {
   // A cold isolate's third caller read an "unavailable" no probe returned,
   // and a caller the cap turned away read an answer however old.
+  // A late unavailable result could also replace a newer success and cause
+  // a new probe while that success should have remained fresh.
   const { broken } = await walkTurnstileProbeCache({ requests: 4, maxAdvances: 2, makeCache: cappedBefore844eddf9 });
-  assert.deepEqual(brokenNames(broken), ["BoundedAge", "NoInventedAnswer"]);
+  assert.deepEqual(brokenNames(broken), ["BoundedAge", "CapStep", "Latest", "NoInventedAnswer"]);
 });
 
 function pendingBefore974626e0(options: {
@@ -278,17 +293,19 @@ function uncapped(options: {
   now?: () => number;
 }): { get(secret: string): Promise<TurnstileProbeResult> } {
   const now = options.now ?? Date.now;
-  let settled: { settledAt: number; result: TurnstileProbeResult } | undefined;
+  let sequence = 0;
+  let settled: { ticket: number; settledAt: number; result: TurnstileProbeResult } | undefined;
   return {
     async get() {
       if (settled && now() - settled.settledAt < holdOf(settled.result)) return settled.result;
+      const ticket = ++sequence;
       let result: TurnstileProbeResult;
       try {
         result = await options.probe("secret");
       } catch {
         result = "unavailable";
       }
-      settled = { settledAt: now(), result };
+      if (!settled || ticket > settled.ticket) settled = { ticket, settledAt: now(), result };
       return result;
     }
   };

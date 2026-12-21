@@ -287,10 +287,15 @@ export function network(page: Page, v: Visit, markers: Markers | null) {
     if (item.query) recipient.queryEchoes++;
     if (item.fragment) recipient.fragmentEchoes++;
   }
+  // Receipt of a requestfailed event resolves the pending lifecycle. Keep
+  // the attempt. Only a response can establish a successful request.
+  function failed(r: Request) { pending.delete(r); }
   context.on("request", request);
+  context.on("requestfailed", failed);
   context.on("response", response);
   return () => {
     context.off("request", request);
+    context.off("requestfailed", failed);
     context.off("response", response);
     if (pending.size) v.incompleteNetwork = true;
     v.recipients = [...bySite.values()];

@@ -63,6 +63,8 @@ export type CollectedStorageAndCookiesV3 = {
   storage: StorageRecordV3[];
   storageCoverage: StorageReadCoverageV3;
   fingerprintEvents: RawFingerprintEventV3[];
+  unreadableFingerprintFrames: number;
+  readableDedicatedWorkers: number;
   droppedFingerprintEvents: number;
   omittedCookies: number;
   omittedStorage: number;
@@ -84,6 +86,7 @@ export class CdpSessionCollectorV3 {
   private readonly detached = new AbortController();
   private attachFailureReason: string | null = null;
   private cacheDisableFailed = false;
+  private serviceWorkerDiscoveryFailed = false;
   private currentPhase: ScanPhaseName = "passive-load";
   private documentCommits: number | null = null;
   private storageSnapshotEpoch = 0;
@@ -144,6 +147,10 @@ export class CdpSessionCollectorV3 {
 
   topLevelDocumentStatus(): number | null {
     return this.documentCommits ? this.network.topLevelDocumentStatus() : null;
+  }
+
+  localResponseMarker(): string | null {
+    return this.network.localResponseMarker();
   }
 
   markRouteBlocked(url: string, method?: string): void {
@@ -257,7 +264,8 @@ export class CdpSessionCollectorV3 {
           flatten: true
         })
       ]);
-      const [networkRes, cacheDisableRes, pageRes] = await waitForScanOperationV3(setup, active);
+      const [networkRes, cacheDisableRes, pageRes, , , serviceRes, targetRes] = await waitForScanOperationV3(setup, active);
+      this.serviceWorkerDiscoveryFailed = serviceRes.status === "rejected" || targetRes.status === "rejected";
       active.throwIfAborted();
       if (cacheDisableRes.status === "rejected") {
         this.cacheDisableFailed = true;
@@ -365,6 +373,7 @@ export class CdpSessionCollectorV3 {
     const cookieResponses = this.network.cookieResponseIds(network);
     return {
       network,
+      shieldsMatchHost: this.network.cnameMatcher(sourcePageUrl, unresolved),
       cookieResponses,
       omittedRequests: this.getOmittedRequestCount(),
       beaconInputs: this.network.buildBeaconInputs(unresolved),
@@ -374,6 +383,7 @@ export class CdpSessionCollectorV3 {
       omittedSocketTraffic: this.network.hasOmittedSocketTraffic(),
       omittedActiveInputWsOpenings: this.network.getOmittedActiveInputWsOpeningCount(),
       ...workers,
+      serviceWorkerDiscoveryFailed: this.serviceWorkerDiscoveryFailed,
       dedicatedWorkersObserved: this.getObservedDedicatedWorkerCount(),
       sharedWorkersObserved: this.getObservedSharedWorkerCount(),
       unresolvedServiceInterception: unresolved.size > 0,
@@ -433,6 +443,8 @@ export class CdpSessionCollectorV3 {
       cmpCookiePageHostname,
       storage: reading.storage,
       storageCoverage: reading.storageCoverage,
+      unreadableFingerprintFrames: reading.unreadableFingerprintFrames,
+      readableDedicatedWorkers: this.workers.readableDedicatedWorkers,
       fingerprintEvents,
       droppedFingerprintEvents: frameDrops + workerDrops,
       omittedCookies,

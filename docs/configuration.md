@@ -11,7 +11,14 @@ guides for deployment, testing and release credentials.
 - `POST /api/v3/scan` returns the report in the same request. Set
   `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` on a private scanner, including
   on localhost. The browser origin setting controls cross-origin access.
-  It cannot authenticate a caller.
+  It cannot authenticate a caller. Standalone `POST /api/v3/investigate`
+  always requires a configured scanner token and authenticated caller.
+  The managed Worker uses its own admission checks before forwarding.
+- A v3 share uses `v3/reports/` and an expiry lease under
+  `v3/retention/expiring/`. Permanent sample reports use `v3/corpus/reports/`.
+  Keep `v3/meta/`, `v3/retention/lease-position-v1.json` (a resumable listing
+  position for a local index), and the corpus outside expiring lifecycle
+  rules. The position never authorizes deletion. Keep the bucket private.
 - Choose [report storage and the index](../lib/v3/runtime/store-context.ts)
   separately. R2 can store reports while the index stays in local SQLite.
   Preserve the SQLite volume if the index must survive a replacement.
@@ -22,8 +29,8 @@ guides for deployment, testing and release credentials.
   [provider controls](operations.md#health-checks-and-provider-controls)
   separately for physical deletion of objects.
 - Rows marked legacy describe earlier report formats or retired routes.
-  Some of these settings still affect `/api/health` and the availability
-  of the scan form. Enabling a legacy flag cannot restore a removed route.
+  Use `scansAvailable` and `checks.v3Readiness` for the current scanner.
+  The overall `status` includes legacy maintenance warnings. Enabling a legacy flag cannot restore a removed route.
 
 ## What the Dockerfile bakes in
 
@@ -58,8 +65,11 @@ on port 3000.
 | `SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS` | unset | Node scanner only. Set to `1` only when traffic reaches the app through a trusted proxy that appends the caller's address to `X-Forwarded-For` and blocks direct origin access. The per-client limits then key on the rightmost `X-Forwarded-For` entry and ignore `X-Real-IP`. Unset, every caller shares one bucket. Rate limiting uses in-memory counters per Node process: 20 scan tokens, 120 report reads and 10 PDF renders per client per minute. |
 | `SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN` | `*` | Browser CORS policy for the Node API and Worker. Set the exact UI origin, for example `https://sitebehavior.org`. The default permits any website to read cross-origin API responses. Pair it with authentication on private scanners. |
 | `SITE_BEHAVIOR_LAB_SCANNER_EGRESS` | `this scanner instance` | Public label checked by health and used by legacy reports. Accepted labels are `this scanner instance`, `cloudflare-containers`, `cloudflare-browser-run`, `github-actions-ubuntu`, `docker-smoke` and `test`. Unreviewed values fall back to the generic label and degrade health. The historical r2 collection alias `controlled-self-hosted` also emits the generic label. |
+| `SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN` | `https://scan.sitebehavior.org` | HTTPS origin of the managed deployment’s anonymous egress check. Each staging deployment selects its own origin. No placement observation is inferred on standalone Node. |
 | `SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION` | unset | Set only when the value accurately describes the outbound region. The [region resolver](../lib/scanner-egress.ts) falls back to the complete Cloudflare placement tuple below. A partial tuple without an explicit region degrades health. With no region available, the v3 scanner records `local` in `provenance.egressRegion`. Legacy r2 leaves the region unrecorded and refuses comparison deltas. |
 | `SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX` | unset | Set to `1` to enable the Chromium sandbox for scans and local PDF rendering. Verify that the host supports it and that both can launch. The container runs as a non-root user independently. The scan browser also disables non-proxied WebRTC UDP. |
+| `SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT` | unset | Full git SHA injected into the front Worker by the deploy wrapper. The issuer requires this deployment for an online receipt. |
+| `SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256` | unset | SHA-256 of the CI-attested front Worker module, supplied by the production deploy wrapper for public health verification. |
 | `SITE_BEHAVIOR_LAB_BUILD_COMMIT` | unset | Full lowercase 40-character Git SHA for provenance and health. The deploy wrapper passes the tested commit to the production build. A local v3 scan without a configured commit records `local-dev`. |
 | `SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND` | unset | Set `filesystem` to force local v3 blobs or `r2` to require the complete R2 endpoint, bucket and credential pair. Unset, v3 selects R2 with all four values and filesystem with no values or only a bucket. A partial endpoint or credential configuration fails. Legacy storage defaults to filesystem. |
 | `SITE_BEHAVIOR_LAB_REPORT_STORE_DIR` | `.site-behavior-lab/reports` for legacy storage | Legacy filesystem store. Setting this variable also places local v3 state under its `v3/` subdirectory, including a SQLite index when using R2, unless `SITE_BEHAVIOR_LAB_V3_DATA_DIR` overrides it. |
@@ -80,6 +90,8 @@ on port 3000.
 | `SITE_BEHAVIOR_LAB_STATIC_REPORT_MAX_AGE_DAYS`, `SITE_BEHAVIOR_LAB_STATIC_REPORT_MAX_COUNT`, `SITE_BEHAVIOR_LAB_STATIC_REPORT_KEEP_PER_SITE` | `7`, `1000`, `2` | Corpus tooling only (`npm run reports:prune`), never the scanner. Age and count retention for the committed reports under `public/reports/`, and how many of each site's newest compatible reports are exempt from age pruning. The first two fall back to `SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS` and `SITE_BEHAVIOR_LAB_REPORT_MAX_COUNT` when unset. See [docs/operations.md](operations.md). |
 | `SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE_ARTIFACT_CONTEXT`, `SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE_ARTIFACT_CONTEXT_SHA256` | unset | Release tooling only (the measurement-candidate binding), never the scanner. An absolute directory of prefetched measurement-freeze artifacts and the SHA-256 that binds it; each requires the other. See the measurement-freeze section of `RELEASE.md`. |
 | `SITE_BEHAVIOR_LAB_FV_CATCH_LOG` | unset | Test tooling only, never the scanner. A file path. When set, the bounded-check harness (`lib/finite-check.ts`) appends one JSON line to that file for each variant catch it accepts, and a file that cannot be written fails the test that made the catch. Unset or empty, nothing is written. `npm run release:formal-verification-report` sets it for each suite run it makes and reads the file back; nothing else needs to set it. See [docs/formal-verification.md](formal-verification.md). |
+| `SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS` | `7` | Lifetime of new unlisted v3 shares in whole days from 1 through 7. Existing deadlines stay fixed. |
+| `SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT` | unset | Optional positive integer limiting live and pending v3 shares. A full index refuses new saves. With R2, a cap requires a shared D1 index. |
 | `SITE_BEHAVIOR_LAB_V3_DATA_DIR` | `<SITE_BEHAVIOR_LAB_REPORT_STORE_DIR>/v3` if set, otherwise `.sbl-v3-data` | Writable directory for local SQLite (`v3-index.sqlite`) and filesystem blobs (`blobs/`). The override takes precedence over `SITE_BEHAVIOR_LAB_REPORT_STORE_DIR`. |
 | `SITE_BEHAVIOR_LAB_V3_SEED_DIR` | auto-detected `public/v3` | Directory containing the committed sample manifest and report files. On cold start v3 loads the sample into the index and can read the local files when blobs are missing. Use `none`, `0`, `false` or `off` to disable it. See [startup measurements](corpus-startup.md). |
 | `SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON` | unset | Optional JSON array of HTTPS regional scan-worker endpoints (`region`, `endpointUrl`, `hmacSecret`, optional `timeoutMs`) for HMAC-signed regional dispatch (`us-east`, `eu-central`, `ap-northeast`). When unset, scans run on the default Cloudflare/local container executor. |
@@ -93,11 +105,11 @@ configuration. For the v3 storage and scan settings, use the
 | Variable | Default | Purpose |
 |---|---|---|
 | `SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION` | unset | Legacy producer only. Enabled readback of consent state after a banner click and a post-choice reload attempt. The [v3 scanner](../lib/v3/scanner/run-arm.ts) runs its own consent probe independently of this flag. |
-| `SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS` | unset | Legacy v2/r2 producer gate. The live v3 scan route does not read it. Health still reports `checks.publicR2Reports.status`. An invalid configuration can set `scansAvailable: false` and disable the scan form. This flag is independent of the R2 storage backend. |
+| `SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS` | unset | Legacy v2/r2 producer gate. The live v3 scan route does not read it. Health still reports `checks.publicR2Reports.status`. Misconfiguration can degrade the legacy health indication. With durable jobs off it does not disable v3 scans. This flag is independent of the R2 storage backend. |
 | `SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION` | unset | Legacy producer only. Enabled separate redacted v2/r2 artifacts for operator verification. The v3 API does not publish shadow artifacts. |
 | `SITE_BEHAVIOR_LAB_V2_SHADOW_BACKEND` | `filesystem` | Legacy private artifact store. The Worker selects `r2` under `v2-shadow/`. A separate prefix provides no access control. Verify bucket privacy before handling archived reports. |
 | `SITE_BEHAVIOR_LAB_V2_SHADOW_DIR` | `.site-behavior-lab/v2-shadow` | Local directory for historical v2/r2 shadow artifacts. |
-| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | unset | **No longer read:** the Worker still passes `1` to Node. The retired `POST /api/scan` route returned a job ID for polling. The v3 route answers synchronously. |
+| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | unset | **No longer read:** the Worker omits this flag. The retired `POST /api/scan` route returned a job ID for polling. The v3 route answers synchronously. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:** the [job design](scan-job-model.md) relied on the retired submission and private Node routes. Keep this disabled. Health still checks its prerequisites when requested. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY` | unset | Legacy Worker-only secret. Encrypted active job payloads using a 32-byte key. Keep separate from all other credentials. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS_INTERNAL_TOKEN` | unset | Legacy secret for Worker-to-Node callbacks, independent of the scan access token and job encryption key. |
@@ -108,12 +120,10 @@ configuration. For the v3 storage and scan settings, use the
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_KEY` | unset | Legacy Worker-only encryption key for scheduled rescans. Keep separate from all other credentials. |
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_PREVIOUS_KEY` | unset | Legacy Worker-only decryption key for rotation. |
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_ACCESS_TOKEN` | unset | Legacy second factor for staging watch creation. |
-| `SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS` | `7` | Lifetime of new unlisted v3 shares in whole days from 1 through 7. Existing deadlines stay fixed. |
-| `SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT` | unset | Optional positive integer limiting live and pending v3 shares. A full index refuses new saves. With R2, a cap requires a shared D1 index. |
 | `SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS` | `7` | Legacy retention policy. The code caps the age at seven days to stay below the historical eight-day bucket rule for `reports/`. Inspect effective values in `/api/health` under `checks.reportStore`. This is also the unclamped fallback for static report pruning. |
 | `SITE_BEHAVIOR_LAB_REPORT_MAX_COUNT` | `500` | Legacy retention target. The listing ceiling reserves 64 of 1,000 slots for uncommitted objects, leaving a maximum of 936. This variable also supplies the fallback for static report pruning. |
 | `SITE_BEHAVIOR_LAB_REPORT_MIN_SURVIVAL_MS` | `60000` | Legacy protection against count pruning, capped at two hours. Age expiry still wins. Although the job routes are retired, a requested durable-jobs mode is still reported misconfigured in `/api/health` unless both survival and age limits allow at least 75 minutes. |
-| `SITE_BEHAVIOR_LAB_R2_PREFIX` | unset (bucket root) | Legacy object prefix. The Containers configuration sets `reports/`. The [v3 store](../lib/v3/storage/blob-store.ts) uses separate keys under `v3/reports/`, `v3/pdfs/`, `v3/retention/expiring/` and `v3/meta/` independently of this value. |
+| `SITE_BEHAVIOR_LAB_R2_PREFIX` | unset (bucket root) | Legacy object prefix. The Containers configuration sets `reports/`. The [v3 store](../lib/v3/storage/blob-store.ts) uses its own `v3/` keys, including `v3/pdfs/`, independently of this value. |
 | `SITE_BEHAVIOR_LAB_R2_REQUEST_TIMEOUT_MS` | `10000` | Legacy R2 store. Deadline for each S3 request attempt, capped at two minutes. |
 | `SITE_BEHAVIOR_LAB_REPORT_STORE_OPERATION_TIMEOUT_MS` | `30000` | Legacy report store. Deadline for a save, prune or publication pass, capped at `120000` milliseconds. |
 | `SITE_BEHAVIOR_LAB_DEPLOYMENT_ENVIRONMENT`, `SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULTS`, `SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN`, `SITE_BEHAVIOR_LAB_DURABLE_RESTART_TOKEN` | unset | Staging-only fault injection for the durable replay canaries. The front Worker honours the fault and restart headers only when the environment is exactly `staging`, the coordinator hostname is not the production scanner, the bucket is not the production bucket, durable jobs are enabled, and both tokens are at least 32 characters. The committed production configuration sets none of them, so the headers are inert there. |
@@ -139,8 +149,8 @@ supplied above and computes these additional values for the client bundle.
 | `PORT` | `3000` | Match the server port so the [legacy PDF renderer](../lib/report-pdf.ts) can load the printable page over loopback. The [local v3 renderer](../lib/v3/pdf/browser-rendering-pdf.ts) loads HTML directly. |
 | `NODE_ENV` | set by Next | `production` makes a missing or invalid `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL` fail the build, and makes `/api/health` warn when no build commit is recorded. |
 | `CLOUDFLARE_REGION`, `CLOUDFLARE_LOCATION`, `CLOUDFLARE_COUNTRY_A2` | injected by Cloudflare Containers | The placement tuple the egress region falls back to (see `SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION`). |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, `CLOUDFLARE_D1_API_TOKEN` | unset | Optional Cloudflare D1 HTTP REST credentials for the Site Behavior Lab v3 metadata index. When all three are set (`CLOUDFLARE_API_TOKEN` is accepted as a fallback token), v3 corpus/history/footprint queries persist in Cloudflare D1 across container restarts instead of container-local SQLite. |
-| `CLOUDFLARE_BROWSER_RENDERING_API_TOKEN`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_API_BASE_URL` | unset | Optional Cloudflare Browser Rendering REST credentials for offloading `/api/v3/reports/[id]/pdf` rendering outside the scan container and caching PDFs in R2. |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, `CLOUDFLARE_D1_API_TOKEN` | unset | Optional Cloudflare D1 HTTP REST credentials for the Site Behavior Lab v3 metadata index. When all three are set (only standalone Node accepts `CLOUDFLARE_API_TOKEN` as a fallback), v3 corpus/history/footprint queries persist in Cloudflare D1 across container restarts instead of container-local SQLite. |
+| `CLOUDFLARE_BROWSER_RENDERING_API_TOKEN`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_API_BASE_URL` | unset | Use a dedicated Browser Rendering token for PDF offload. The Worker never forwards the general API token or base URL override. Those two are standalone Node options. Only permanent corpus PDFs can persist in R2. |
 | `CI`, `RUNNER_ENVIRONMENT`, `FEATURED_R2_EGRESS_ATTESTED` | unset | Read only to accept `SITE_BEHAVIOR_LAB_REPORT_ACQUISITION=ci-workflow`. |
 
 The scan browser and the PDF renderer do not inherit the server's environment.

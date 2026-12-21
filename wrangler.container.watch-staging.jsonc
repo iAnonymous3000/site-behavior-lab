@@ -9,7 +9,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "invocation_logs": false }
   },
 
   "secrets": {
@@ -36,6 +37,8 @@
   ],
 
   "vars": {
+    "SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT": "__SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT__",
+    "SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN": "https://scan-watch-staging.sitebehavior.org",
     "SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN": "https://sitebehavior.org",
 
     // This is the exact coexistence condition under test. Do not configure a

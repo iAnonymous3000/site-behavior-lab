@@ -285,7 +285,7 @@ test("both readers bind the digest and deadline, preserving old uncapped leases"
   assert.equal(await loadServableReportV3(ctx, item.reportId, start + day), null);
 });
 
-test("an interrupted recovery write keeps cleanup metadata but neither reader can serve it", async t => {
+test("a definitely pending recovery write rolls back the blob, lease and index", async t => {
   const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
   t.after(ctx.close);
   const item = report(10);
@@ -297,13 +297,44 @@ test("an interrupted recovery write keeps cleanup metadata but neither reader ca
   await assert.rejects(persistFreshReportV3({ ...ctx, blobStore }, item, {
     visibility: "unlisted", expiresAt: deadline
   }), /final write failure/);
-  assert.ok(await ctx.reportIndex.getReportMeta(item.reportId));
+  assert.equal(await ctx.reportIndex.getReportMeta(item.reportId), null);
   assert.equal(await loadServableReportV3(ctx, item.reportId, start), null);
-  await ctx.reportIndex.deleteReportRows(item.reportId);
-  assert.equal(await loadServableReportV3(ctx, item.reportId, start), null);
-  assert.equal(await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, deadline), 1);
+  assert.equal(await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, deadline), 0);
   assert.equal(await ctx.blobStore.getJson(key), null);
   assert.equal(await ctx.blobStore.getJson(reportBlobKeyV3(item.reportId)), null);
+});
+
+test("operator shares become discoverable only after a verified completion", async t => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  for (const [i, outcome] of ["pending", "unknown", "committed"].entries()) {
+    const item = report(40 + i);
+    const key = expiringRetentionBlobKeyV3(item.reportId);
+    const blobStore = {
+      ...ctx.blobStore,
+      async putJson(k: string, value: string) {
+        if (k === key && JSON.parse(value).commit) {
+          assert.equal((await ctx.reportIndex.queryCorpus()).total, 0);
+          assert.equal((await ctx.reportIndex.getSiteHistory(item.canonicalDomain)).length, 0);
+          if (outcome === "pending") throw Error("not stored");
+          await ctx.blobStore.putJson(k, value);
+          throw Error("lost response");
+        }
+        return ctx.blobStore.putJson(k, value);
+      },
+      async getJson(k: string) {
+        if (outcome === "unknown" && k === key) throw Error("offline");
+        return ctx.blobStore.getJson(k);
+      }
+    };
+    const save = persistFreshReportV3({ ...ctx, blobStore }, item, { visibility: "public", expiresAt: deadline });
+    if (outcome === "committed") await save;
+    else await assert.rejects(save, /not stored|lost response/);
+    const expected = outcome === "committed" ? 1 : 0;
+    assert.equal((await ctx.reportIndex.queryCorpus()).total, expected);
+    assert.equal((await ctx.reportIndex.getSiteHistory(item.canonicalDomain)).length, expected);
+    assert.equal(Boolean(await loadServableReportV3(ctx, item.reportId, start)), outcome !== "pending");
+  }
 });
 
 test("a lost recovery acknowledgement needs an exact readback before returning a link", async t => {

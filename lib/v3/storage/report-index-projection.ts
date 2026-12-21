@@ -1,3 +1,4 @@
+import { reportSiteDomainV3 } from "../entity-evidence";
 import { qualifyPageSubjectV3 } from "../page-subject";
 import { isKnownCuratedParentOrgV3 } from "../entity-catalog";
 import { redactUrlV3, reportV3Digest, storedReportV3Digest } from "../redaction";
@@ -10,11 +11,10 @@ import {
   projectedServicesV3,
   type ArmEntityWithOwnershipV3
 } from "../entity-evidence";
+import { filterTrackingCnameCloaksV3 } from "../cname-hosts";
 import {
   countElevatedFingerprintKindsV3,
   DERIVED_COUNTS_VERSION_V3,
-  filterTrackingCnameCloaksV3,
-  inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
@@ -37,7 +37,7 @@ export type ReportIndexWriteV3 = {
 
 /** Use identical lead-visit rows in the live index and static catalog. */
 export function entityFootprintRowsV3(report: ScanReportV3): ArmEntityWithOwnershipV3[] {
-  const { canonicalDomain, leadArm } = report;
+  const { leadArm } = report;
   const legacy = isPreV34ScannerVersionV3(report.provenance.scannerVersion);
   if (!legacy) return indexedServiceRowsV3(report);
   if (leadArm.network.length > 0) {
@@ -45,7 +45,7 @@ export function entityFootprintRowsV3(report: ScanReportV3): ArmEntityWithOwners
       network: leadArm.network,
       catalogDigest: report.provenance.engineVersions.entityCatalogDigest,
       cnameCloaks: leadArm.cnameCloaks,
-      firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: leadArm.finalUrl })
+      firstPartyDomain: reportSiteDomainV3(report, leadArm)
     });
   }
   return leadArm.summary.topEntities.map(ent => ({
@@ -65,10 +65,7 @@ export function prepareIndexedReportWrite(
   const visibility = meta.visibility ?? "public";
   const digest = meta.source === "verified-seed" ? storedReportV3Digest(report) : reportV3Digest(report);
   const canonicalLower = report.canonicalDomain.toLowerCase();
-  const siteDomain = inferFirstPartySiteDomainV3({
-    canonicalDomain: report.canonicalDomain,
-    finalUrl: report.leadArm.finalUrl
-  });
+  const siteDomain = reportSiteDomainV3(report, report.leadArm);
   const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
   const indexedFingerprintKindsCount = olderScanner
     ? 0

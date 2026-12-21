@@ -15,12 +15,50 @@ import {
 import {
   createFsBlobStoreV3, createLayeredBlobStoreV3, createReadOnlySeedBlobStoreV3,
   reportBlobKeyV3, reportDigestBlobKeyV3, SEED_MANIFEST_WATERMARK_BLOB_KEY_V3,
-  seedManifestWatermarkBlobKeyV3, writeSharedSeedWatermarkV3, type BlobStoreV3
+  readSharedSeedWatermarkV3, seedManifestWatermarkBlobKeyV3, writeSharedSeedWatermarkV3, type BlobStoreV3
 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
 const generation = "2026-11-27T00:00:00.000Z";
 const newer = "2026-11-28T00:00:00.000Z";
+
+test("seed freshness crosses 5,000 generations, including ties and a stale compatibility pointer", async () => {
+  const base = Date.parse(generation);
+  const objects = new Map<string, string>();
+  const add = (offset: number, ids: string[]) => {
+    const effectiveAt = new Date(base + offset).toISOString();
+    const key = seedManifestWatermarkBlobKeyV3(effectiveAt, ids);
+    objects.set(key, JSON.stringify({ schemaVersion: 1, effectiveAt, manifestReportIds: ids }));
+    return key;
+  };
+  for (let n = 0; n < 5_001; n++) add(n, []);
+  const keys = [...objects.keys()].sort();
+  const bounds: (string | undefined)[] = [];
+  const store: Pick<BlobStoreV3, "getJson" | "listKeys"> = {
+    getJson: async key => objects.get(key) ?? null,
+    listKeys: async (prefix, { startAfter, limit = 1_000, cursor } = {}) => {
+      bounds.push(startAfter);
+      const matching = keys.filter(k => k.startsWith(prefix) && k > (cursor ?? startAfter ?? ""));
+      const page = matching.slice(0, limit);
+      return { keys: page, cursor: page.length < matching.length ? page.at(-1) : undefined };
+    }
+  };
+  const latest = () => readSharedSeedWatermarkV3(store, { requireComplete: true });
+  const expected = new Date(base + 5_000).toISOString();
+  assert.equal((await latest())?.effectiveAt, expected);
+  assert.equal(bounds.length, 6);
+  bounds.length = 0;
+  objects.set(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, objects.get(keys[4_999])!);
+  assert.equal((await latest())?.effectiveAt, expected);
+  assert.equal(bounds.length, 1);
+  assert.ok(bounds[0] && bounds[0] < keys[4_999] && bounds[0] > keys[4_998]);
+  objects.set(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, objects.get(keys.at(-1)!)!);
+  keys.push(add(5_000, ["20261127-0123456789abcdef"]));
+  keys.sort();
+  assert.deepEqual(await latest(), JSON.parse(objects.get(keys.at(-1)!)!));
+  objects.delete(keys.at(-1)!);
+  await assert.rejects(latest, /could not be verified/);
+});
 
 async function fixture(t: TestContext) {
   const seedDir = await mkdtemp(path.join(tmpdir(), "sbl-seed-freshness-"));

@@ -54,7 +54,7 @@ async function visit(
   const { AdblockEngine } = createRequire(__filename)(
     path.join(process.cwd(), "lib/adblock-wasm/sbl_adblock_wasm.js")
   ) as typeof import("./adblock-wasm/sbl_adblock_wasm");
-  const engine = AdblockEngine.newWithDebug("/fixture-reader.js$script");
+  const engine = AdblockEngine.newWithDebug("/fixture-reader.js$script\n/local-replacement.js$script,redirect=noopjs\n/unsupported-replacement.js$script,redirect=script-fetch.js\n/only-suggest.js$script,redirect-rule=noop.js");
   t.after(() => engine.free());
   const report = await scanSiteV3(
     { url: `http://127.0.0.1:${port}/`, scrollCheck: false, activeInputProbe: false, policyCheck: false, ...options },
@@ -68,6 +68,31 @@ async function visit(
   assert.equal(arm.probes.network.status, "complete");
   return { arm, receipts, report };
 }
+
+test("an inherited srcdoc and the first instruction of a worker contribute independent v3 signals", async t => {
+  const { arm, receipts } = await visit(t, {}, () => `
+    <iframe srcdoc="<script>navigator.userAgentData.getHighEntropyValues(['model']);</script>"></iframe>
+    <script>window.w = new Worker('/first.js')</script>`,
+  path => path === "/first.js" ? { script: `
+    navigator.userAgentData.getHighEntropyValues(["architecture"]);
+    fetch("/worker-alive");
+    self.onmessage = () => {};
+  ` } : undefined);
+  assert.ok(receipts.some(r => r.path === "/worker-alive"));
+  const hints = arm.fingerprinting.find(f => f.kind === "client-hints-high-entropy");
+  assert.deepEqual(hints?.evidence?.requestedHints, ["architecture", "model"]);
+  assert.deepEqual(hints?.realms?.slice().sort(), ["dedicated-worker", "iframe"]);
+  assert.equal(arm.probes.fingerprinting.status, "complete");
+});
+
+test("a dedicated worker that ends before the supplemental read cannot prove a clean visit", async t => {
+  const { arm, receipts } = await visit(t, {}, () => `
+    <script>new Worker('/short.js').onmessage = () => fetch('/worker-finished');</script>`,
+  path => path === "/short.js" ? { script: `postMessage(1); self.close()` } : undefined);
+  assert.ok(receipts.some(r => r.path === "/worker-finished"));
+  assert.equal(arm.probes.fingerprinting.status, "partial");
+  assert.equal(arm.probes.fingerprinting.reason, "worker-fingerprinting-unobserved");
+});
 
 test("POST redirect methods and a one-character near match agree with receiver bytes", async t => {
   const { receipts, arm, report } = await visit(t, { activeInputProbe: true }, port => `
@@ -316,6 +341,29 @@ for (const mode of ["same canvas", "separate canvas", "blocked reader"] as const
     assert.deepEqual(canvas.map(f => f.scriptDomains), mode === "same canvas" ? [["reader.localhost"]] : []);
   });
 }
+
+test("a local replacement can load without delivering the script request or counting a contact", async t => {
+  const { receipts, arm } = await visit(t, { shieldsMode: "standard" },
+    port => `<script src="http://reader.localhost:${port}/local-replacement.js" onload="fetch('/loaded')"></script>
+      <script src="http://reader.localhost:${port}/unsupported-replacement.js" onerror="fetch('/aborted')"></script>
+      <script src="http://reader.localhost:${port}/only-suggest.js"></script>`,
+    url => url.endsWith(".js") ? { script: "fetch('/executed')" } : undefined);
+  const paths = receipts.map(r => r.path);
+  assert.ok(paths.includes("/loaded"));
+  assert.ok(paths.includes("/aborted"));
+  assert.ok(!paths.includes("/local-replacement.js"));
+  assert.ok(!paths.includes("/unsupported-replacement.js"));
+  assert.ok(paths.includes("/only-suggest.js"));
+  assert.equal(paths.filter(p => p === "/executed").length, 1);
+  const local = arm.network.find(row => row.url.endsWith("/local-replacement.js"))!;
+  assert.equal(local.shields.redirect, "noop.js");
+  assert.equal(local.shields.blocked, true);
+  assert.equal(local.status, null);
+  assert.equal(local.protocol, null);
+  assert.equal(local.encodedBytes, 0);
+  assert.deepEqual(local.responseHeaders, {});
+  assert.equal(arm.summary.thirdPartyRequests, 1);
+});
 
 test("a rule match after a redirect only counts as blocked if the receiver saw no script request", async t => {
   const { receipts, arm } = await visit(t, { shieldsMode: "standard" },

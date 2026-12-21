@@ -33,7 +33,7 @@ function describeImpact(simulation: NonNullable<ReturnType<typeof catalogImpactV
   const sites = `Observed on ${qualifier}${impactedSiteCount} of ${corpusSites} indexed sites (${qualifier}${pct}%)`;
   if (totalRequests === null) return `${sites}. Unique request totals are unavailable for this selection.`;
   if (totalRequests === 0) return `${sites} in baseline visits.`;
-  const requests = `${totalRequests.toLocaleString()} baseline requests`;
+  const requests = `${totalRequests.toLocaleString("en-US")} baseline requests`;
   return hasTruncatedDetail
     ? `${sites}, accounting for at least ${requests} across the top ${impactedSites.length} sites shown.`
     : `${sites}, accounting for ${requests} across the indexed corpus.`;
@@ -250,7 +250,7 @@ export function CatalogExplorerV3({
                       <tr key={s.domain}>
                         <td className={styles.mono}>{s.domain}</td>
                         <td>{s.vendors.join(", ")}</td>
-                        <td className={styles.num}>{s.requests === null ? "Unavailable" : s.requests.toLocaleString()}</td>
+                        <td className={styles.num}>{s.requests === null ? "Unavailable" : s.requests.toLocaleString("en-US")}</td>
                         <td>
                           <a href={href} className={styles.link}>{jsonOnly ? "Report JSON" : "Inspect report"}</a>
                         </td>

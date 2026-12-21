@@ -105,9 +105,10 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "navigation-hop-attribution",
     note:
-      "A v3 report records a redirected request as one row that ends at the final address and carries its redirect chain: the addresses it was redirected from, in order, up to 16. The row also carries the identifier of the frame the request came from. What still holds from the entry: recording stops at a fixed request cap, so hops can be missing from a capped visit.",
+      "A v3 report records a redirected request as one row ending at the last recorded address. It includes the earlier addresses in order, up to 20 from scanner 3.29 and 16 in earlier scans. The row can carry the frame identifier. When the request or redirect budget runs out, the visit can be missing hops.",
     evidence: [
-      { file: CDP_NETWORK, text: "if (existing.redirectChain.length < 16) existing.redirectChain.push(existing.rawUrl);" },
+      { file: CDP_NETWORK, text: "existing.redirectChain.length >= 20" },
+      { file: CDP_NETWORK, text: "existing.redirectChain.push(existing.rawUrl);" },
       { file: CDP_NETWORK, text: "redirectChain: [...entry.redirectChain]," },
       { file: CDP_NETWORK, text: "...(frameId ? { frameId } : {})" },
       { file: CDP_NETWORK, text: "export const MAX_V3_REQUESTS = 1_500;" }
@@ -145,7 +146,8 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
       { file: RUN_ARM, text: "if (counts.sharedWorkerCount > 0) return true;" },
       { file: "lib/v3/scanner/background-worker-network.ts", text: "this.count(worker.url(), request.method(), request.url(), -1);" },
       { file: "lib/v3/scanner/background-worker-network.ts", text: "if (!target.enabled || !target.cacheDisabled || !target.bootstrap ||" },
-      { file: RUN_ARM, text: "const unobservedServiceWorkers = serviceWorkers.length;" }
+      { file: RUN_ARM, text: "const unobservedServiceWorkers = Math.max(serviceWorkers.length, captured.serviceWorkerTargetIds.size," },
+      { file: RUN_ARM, text: "dedicated - Math.min(supplementalWorkers.installed, collected.readableDedicatedWorkers)" }
     ]
   },
   {

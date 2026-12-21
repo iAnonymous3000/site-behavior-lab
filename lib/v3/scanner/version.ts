@@ -1,2 +1,2 @@
 // Changes to attribution, page coverage and browser observation affect comparisons.
-export const SCANNER_V3_VERSION = "sbl-v3.28.0";
+export const SCANNER_V3_VERSION = "sbl-v3.29.0";

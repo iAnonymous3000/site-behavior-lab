@@ -1,392 +1,52 @@
-/** Check stored summaries against the observations they describe. */
-import {
-  extractThirdPartyRedirectHopsV3,
-  normalizeFirstPartyRegV3,
-  serviceEvidenceIssueV3,
-  visitFirstPartyV3
-} from "./entity-evidence";
-import { attributeDomainV3, hasEntityCatalogV3, isTrackingCategoryV3 } from "./entity-catalog";
-import { checkedConsentSignalsV3 } from "./probes/consent-probe";
-import {
-  countElevatedFingerprintKindsV3,
-  filterTrackingCnameCloaksV3,
-  hasInconsistentLoadV3,
-  isServerSideTaggingBeaconV3,
-  isPreV34ScannerVersionV3,
-  isPreV36ScannerVersionV3,
-  validateScanReportV3,
-  type NetworkRequestV3,
-  type ScanArmV3,
-  type ScanReportV3
-} from "./schema";
+/** Shared evidence checks for readers, storage, scan responses and the CLI. */
+import { resolveArmComparisonsV3 } from "./scanner/summary";
+import { isPreV31ScannerVersionV3, isPreV34ScannerVersionV3, isTypingTestWithheldV3, validateScanReportV3, type ScanReportV3 } from "./schema";
+import { summaryIssuesV3 } from "./visit-evidence";
+export * from "./visit-evidence";
 
-export const UNCONFIRMED_DELIVERY_NOTE_V3 =
-  "The totals include requests for which delivery to the final server is unconfirmed.";
-
-/** A request can lack a recorded response even if it was sent. On a
- * redirect chain the saved headers can belong to an earlier response. */
-export function hasUnconfirmedDeliveryV3(req: NetworkRequestV3): boolean {
-  return !req.shields.blocked && !req.fromServiceWorker && !req.status &&
-    !req.encodedBytes && (Boolean(req.redirectChain?.length) || Object.keys(req.responseHeaders ?? {}).length === 0);
-}
-
-/** A blocked destination can still have a contacted third-party redirect.
- * A response fulfilled by a service worker is not a server contact. */
-export function contactedRequestV3(req: NetworkRequestV3, firstPartyReg: string | null) {
-  if (req.fromServiceWorker) return null;
-  const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
-  if (req.shields.blocked && redirectHops.length === 0) return null;
-  const finalThirdPartyContact = !req.shields.blocked && req.thirdParty;
-  return { redirectHops, finalThirdPartyContact, thirdParty: finalThirdPartyContact || redirectHops.length > 0 };
-}
-
-/**
- * Recompute contacted network totals from stored request observations using
- * one canonical rule (including contacted third-party redirect hops, excluding
- * blocked and Service-Worker-fulfilled page rows). Used both when building arm
- * summaries and when normalizing temporal diffs over stored request lists so a
- * counting-rule revision never mimics new site behavior.
- */
-export function recomputeContactedNetworkCountsV3(
-  network: readonly NetworkRequestV3[],
-  firstPartyDomain?: string | null
-): { totalRequests: number; thirdPartyRequests: number; thirdPartyDomains: number } {
-  const firstPartyReg = normalizeFirstPartyRegV3(firstPartyDomain, network);
-  const thirdPartyDomains = new Set<string>();
-  let totalRequests = 0;
-  let thirdPartyRequests = 0;
-
-  for (const req of network) {
-    const contact = contactedRequestV3(req, firstPartyReg);
-    if (!contact) continue;
-    totalRequests += 1;
-    for (const hop of contact.redirectHops) {
-      thirdPartyDomains.add(hop.registrableDomain);
-    }
-    if (contact.finalThirdPartyContact) {
-      thirdPartyDomains.add(req.registrableDomain);
-    }
-    if (contact.thirdParty) thirdPartyRequests += 1;
-  }
-  return {
-    totalRequests,
-    thirdPartyRequests,
-    thirdPartyDomains: thirdPartyDomains.size
-  };
-}
-
-function hasTrackingRedirectHopV3(
-  req: NetworkRequestV3,
-  firstPartyReg: string | null,
-  catalogDigest?: string
-): boolean {
-  const hops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
-  for (const hop of hops) {
-    const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain, catalogDigest });
-    if (hopEntity && isTrackingCategoryV3(hopEntity.category)) return true;
-  }
-  return false;
-}
-
-export function isFinalHopTrackingV3(req: NetworkRequestV3): boolean {
-  return !req.fromServiceWorker && !req.shields.blocked && req.thirdParty &&
-    (req.shields.shouldBlockAggressive || Boolean(req.entity && isTrackingCategoryV3(req.entity.category)));
-}
-
-/** A request can contact a tracker before a first-party or blocked final hop. */
-export function isThirdPartyTrackingRequestV3(
-  req: NetworkRequestV3,
-  firstPartyReg?: string | null,
-  catalogDigest?: string
-): boolean {
-  return !req.fromServiceWorker &&
-    (isFinalHopTrackingV3(req) || hasTrackingRedirectHopV3(req, firstPartyReg ?? null, catalogDigest));
-}
-
-/** Count contacted third-party tracking requests, excluding first-party list matches. */
-export function countThirdPartyTrackingRequestsV3(
-  network: readonly NetworkRequestV3[],
-  firstPartyDomain?: string | null,
-  catalogDigest?: string
-): number {
-  const firstPartyReg = normalizeFirstPartyRegV3(firstPartyDomain, network);
-  let trackingRequests = 0;
-  for (const req of network) {
-    if (isThirdPartyTrackingRequestV3(req, firstPartyReg, catalogDigest)) trackingRequests += 1;
-  }
-  return trackingRequests;
-}
-
-// A redirect may have contributed to the original tracking count even
-// when the final request went back to the first party. Only the original
-// catalog can resolve that hop. Keep independently known matches as a floor.
-export function trackingCoverageV3(arm: ScanArmV3, site: string | null, catalogDigest: string) {
-  const probe = arm.probes.adblockLists;
-  if (probe?.status !== "complete" || hasEntityCatalogV3(catalogDigest)) return probe;
-  const uncertain = arm.network.some(req =>
-    !req.fromServiceWorker && !isFinalHopTrackingV3(req) && extractThirdPartyRedirectHopsV3(req, site).length > 0
-  );
-  return uncertain ? { ...probe, status: "partial" as const, reason: "redirect-catalog-unavailable" } : probe;
-}
-
-// Final hops carry the recorded decision. Redirects carry only their URLs,
-// so after a catalog change they can widen the range by at most one per row.
-function trackingCountSupported(report: ScanReportV3, arm: ScanArmV3, site: string): boolean {
-  const count = arm.summary.trackingRequests;
-  if (!Number.isSafeInteger(count)) return false;
-  const catalogDigest = report.provenance.engineVersions.entityCatalogDigest;
-  if (hasEntityCatalogV3(catalogDigest)) {
-    return count === countThirdPartyTrackingRequestsV3(arm.network, site, catalogDigest);
-  }
-  let known = 0;
-  let uncertain = 0;
-  for (const req of arm.network) {
-    if (isFinalHopTrackingV3(req)) known++;
-    else if (!req.fromServiceWorker && extractThirdPartyRedirectHopsV3(req, site).length) uncertain++;
-  }
-  return known <= count && count <= known + uncertain;
-}
-
-type RecordedRows = {
-  [K in "network" | "cookies" | "storage" | "websockets" | "serviceWorkers" | "beacons" | "fingerprinting"]:
-    Readonly<ScanArmV3[K]>;
-} & Pick<ScanArmV3, "keystrokes">;
-
-export function recordedCookieCountsV3(arm: Pick<RecordedRows, "cookies">) {
-  return {
-    cookiesTotal: arm.cookies.length,
-    thirdPartyCookies: arm.cookies.filter(c => c.thirdParty).length,
-    longLivedCookies: arm.cookies.filter(c => c.ttlDays !== null && c.ttlDays > 30).length,
-    partitionedCookies: arm.cookies.filter(c => c.partitionKey !== null).length
-  };
-}
-
-/** Use the stored decisions and observations. Reclassifying a tracker today
- * could rewrite a historical result after a list or catalog update. */
-export function recordedVisitCountsV3(arm: RecordedRows) {
-  let shieldsMatchedRequests = 0;
-  let shieldsBlockedStandard = 0;
-  let shieldsBlockedAggressive = 0;
-  for (const req of arm.network) {
-    if (req.fromServiceWorker) continue;
-    if (req.shields.matched) shieldsMatchedRequests++;
-    if (req.shields.shouldBlockStandard) shieldsBlockedStandard++;
-    if (req.shields.shouldBlockAggressive) shieldsBlockedAggressive++;
-  }
-  return {
-    shieldsMatchedRequests,
-    shieldsBlockedStandard,
-    shieldsBlockedAggressive,
-    ...recordedCookieCountsV3(arm),
-    storageKeysTotal: arm.storage.length,
-    websocketsTotal: arm.websockets.length,
-    serviceWorkersTotal: arm.serviceWorkers.length,
-    beaconPlatforms: new Set(arm.beacons.map(b => b.platform)).size,
-    fingerprintKindsCount: countElevatedFingerprintKindsV3(arm.fingerprinting),
-    keystrokeLeaksCount: arm.keystrokes.leaks.length
-  };
-}
-
-export function recordedNetworkCounts(arm: ScanArmV3, canonicalDomain: string) {
-  return recomputeContactedNetworkCountsV3(arm.network, visitFirstPartyV3(arm, canonicalDomain));
-}
-
-const NETWORK_TOTALS = ["totalRequests", "thirdPartyRequests", "thirdPartyDomains"] as const;
-
-// The collector reclassifies every request against one site on navigation.
-// Use the recorded keys within this visit, never the requested URL or today's
-// domain rules. Redaction can collapse distinct sites to the same placeholder.
-export function networkPartyIssueV3(arm: ScanArmV3): string | null {
-  const usable = (key: string) => key && !key.includes("redacted-sentinel");
-  const first = arm.network.find(req => !req.thirdParty && usable(req.registrableDomain))?.registrableDomain;
-  if (!first) return null;
-  const conflict = arm.network.findIndex(({ registrableDomain: key, thirdParty }) =>
-    usable(key) && thirdParty !== (key !== first));
-  return conflict < 0 ? null : `network[${conflict}].thirdParty conflicts with the recorded first-party site`;
-}
-
-export function validNetworkTotalsV3(arm: ScanArmV3, canonicalDomain: string, legacy: boolean) {
-  // Pre-3.4 reports used another redirect rule and can lack individual rows.
-  if (!legacy && networkPartyIssueV3(arm)) return false;
-  const expected = legacy ? arm.summary : recordedNetworkCounts(arm, canonicalDomain);
-  return NETWORK_TOTALS.every(key => Number.isSafeInteger(arm.summary[key]) &&
-    arm.summary[key] >= 0 && arm.summary[key] === expected[key]);
-}
-
-export function networkSummaryMatchesV3(report: ScanReportV3, arm: ScanArmV3): boolean {
-  return validNetworkTotalsV3(arm, report.canonicalDomain, isPreV34ScannerVersionV3(report.provenance.scannerVersion));
-}
-
-function describeMismatch(visit: string, field: string, reported: number, expected: number) {
-  const label = field === "totalRequests" ? "request total" :
-    field === "thirdPartyRequests" ? "third-party request count" :
-    field === "thirdPartyDomains" ? "third-party domain count" :
-    field.replace(/([A-Z])/g, " $1").toLowerCase();
-  return `The ${label} for ${visit} does not match the recorded observations. The summary says ${reported}, but the evidence supports ${expected}.`;
-}
-
-function cookieEvidenceIssue(arm: ScanArmV3): string | null {
-  // An attempt is a separate observation from the final jar. Check
-  // references inside this visit only. Do not turn one into a setter.
-  if (arm.cookies.some(cookie => cookie.observations)) {
-    const rows = new Map<number, NetworkRequestV3 | null>();
-    for (const row of arm.network) rows.set(row.id, rows.has(row.id) ? null : row);
-    const names = new Set<string>();
-    const shared = new Set<string>();
-    const key = (c: ScanArmV3["cookies"][number]) => JSON.stringify([c.domain, c.name]);
-    for (const cookie of arm.cookies) {
-      const k = key(cookie);
-      if (names.has(k)) shared.add(k);
-      names.add(k);
-    }
-    const budget = new Map<number, number>();
-    let scripts = arm.fingerprinting.find(row => row.kind === "document-cookie-writes")?.count ?? 0;
-    const phases = arm.phases.map(p => p.name);
-    for (const [i, cookie] of arm.cookies.entries()) {
-      const observed = cookie.observations;
-      if (!observed) continue;
-      const field = `cookies[${i}].observations`;
-      if (observed.changedIn && (!phases.includes(cookie.phase) || phases.indexOf(observed.changedIn) < phases.indexOf(cookie.phase))) {
-        return `${field} has a change before the first observation or outside the visit`;
-      }
-      if (!observed.scriptAttempt && !observed.responseId) continue;
-      if (cookie.partitionKey !== null || shared.has(key(cookie)) || !/^[a-zA-Z0-9_.-]{1,80}$/.test(cookie.name)) {
-        return `${field} has an ambiguous cookie identity`;
-      }
-      if (observed.scriptAttempt && (cookie.httpOnly || !Number.isSafeInteger(scripts) || --scripts < 0)) {
-        return `${field} lacks a supported script attempt`;
-      }
-      if (observed.responseId) {
-        const row = rows.get(observed.responseId);
-        const count = row?.responseHeaders?.setCookieCount;
-        const used = (budget.get(observed.responseId) ?? 0) + 1;
-        if (!row || row.shields.blocked || row.fromServiceWorker || !Array.isArray(row.redirectChain) || row.redirectChain.length ||
-            !row.status || !Number.isInteger(row.status) || row.status < 100 || row.status > 999 ||
-            row.domain !== cookie.domain || !Number.isSafeInteger(count) || (count ?? 0) < used ||
-            row.responseHeaders.blockedSetCookieCount) return `${field} lacks a matching direct response`;
-        budget.set(observed.responseId, used);
-      }
-    }
-  }
-  if (!arm.cookies.length) return null;
-  // Each jar was classified against one site. The page can navigate between
-  // the snapshot and the reported final URL, so compare only within this jar.
-  const parties = new Map<string, boolean>();
-  const recorded = arm.loadOutcome === "ok" && arm.probes.cookies.status === "complete"
-    ? new Set(arm.phases.map(phase => phase.name)) : null;
-  for (const [i, cookie] of arm.cookies.entries()) {
-    // The final jar is read after input and before policy. CDP can use the
-    // current phase even when the interaction itself was skipped or partial.
-    if (cookie.phase === "policy-check" || (recorded && !recorded.has(cookie.phase))) {
-      return `cookies[${i}].phase must identify a visit phase at or before cookie collection`;
-    }
-    if (cookie.session !== (cookie.ttlDays === null)) {
-      return `cookies[${i}].ttlDays must be null exactly for session cookies`;
-    }
-    // Older scans also recorded script attribution for non-HttpOnly cookies.
-    // Only HttpOnly allowed either writer to attribute the setter to HTTP.
-    if (cookie.httpOnly !== (cookie.setVia === "http")) {
-      return `cookies[${i}].setVia conflicts with the recorded HttpOnly flag`;
-    }
-    const domain = cookie.registrableDomain;
-    if (domain.includes("redacted-sentinel")) continue;
-    if (parties.has(domain) && parties.get(domain) !== cookie.thirdParty) {
-      return `cookies[${i}].thirdParty conflicts with another cookie for the same site`;
-    }
-    parties.set(domain, cookie.thirdParty);
-  }
-  return null;
-}
-
-function consentEvidenceIssue(arm: ScanArmV3): string | null {
-  const { mode, interaction, verification } = arm.consent;
-  const { attempted, clicked, layer, clickedAtMs } = interaction;
-  if (mode !== arm.conditions.consentMode) return "consent.mode";
-  if ((mode === "observe" && attempted) ||
-      (clicked && (!attempted || !(layer === 1 || (mode === "reject-all" && layer === 2)))) ||
-      (!clicked && (layer !== null || clickedAtMs !== undefined)) ||
-      (clickedAtMs !== undefined && (!Number.isFinite(clickedAtMs) || clickedAtMs < 0 || clickedAtMs > arm.durationMs))) {
-    return "consent.interaction";
-  }
-  // A deadline can leave a witnessed click without a completed signal read.
-  // Only replay judgments actually recorded by the scanner.
-  if (verification.consistency === "unavailable") {
-    return verification.reason === "consent-click-time-unavailable" && (!clicked || clickedAtMs !== undefined)
-      ? "consent.verification.reason" : null;
-  }
-  return clicked && clickedAtMs !== undefined &&
-    checkedConsentSignalsV3(mode, verification, clickedAtMs, verification.consistency)
-    ? null : "consent.verification.consistency";
-}
-
-/** No eligible fields is a skipped test, not a completed inspection. */
-export function hasEmptyCompleteTypingV3(arm: ScanArmV3): boolean {
-  return arm.probes.keystrokes.status === "complete" &&
-    (!Number.isSafeInteger(arm.keystrokes.fieldsTyped) || arm.keystrokes.fieldsTyped < 1);
-}
-
-/** Only call on structurally valid reports, before any public projection. */
-export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader" = "field"): string[] {
-  const legacy = isPreV34ScannerVersionV3(report.provenance.scannerVersion);
+/** Omitted comparisons and nulls assert nothing. Ignore retired measurements
+ * that the public reader deliberately withholds for older scanner versions. */
+function comparisonIssues(report: ScanReportV3): string[] {
+  if (!report.comparisons.length) return [];
+  const supported = new Map(resolveArmComparisonsV3(report).map(result => [result.arm.armId, result]));
+  const version = report.provenance.scannerVersion;
   const issues: string[] = [];
-  for (const [i, arm] of [report.leadArm, ...report.comparisonArms].entries()) {
-    const path = i === 0 ? "leadArm" : `comparisonArms[${i - 1}]`;
-    const visit = i === 0 ? "the lead visit" : `comparison visit ${i}`;
-    if (hasInconsistentLoadV3(arm)) issues.push(format === "reader"
-      ? `The page returned HTTP ${arm.httpStatus} during ${visit}, but the visit is marked successful.`
-      : `${path}.loadOutcome cannot be ok with HTTP ${arm.httpStatus}.`);
-    if (legacy) continue;
-    const partyIssue = networkPartyIssueV3(arm);
-    if (partyIssue) issues.push(format === "reader"
-      ? `The first-party and third-party labels for ${visit} conflict with each other.`
-      : `${path}.${partyIssue}.`);
-    // Version 3.6 introduced the current consent evidence rules. Earlier
-    // archives can also report complete typing coverage without a field.
-    if (!isPreV36ScannerVersionV3(report.provenance.scannerVersion)) {
-      const consentIssue = consentEvidenceIssue(arm);
-      if (consentIssue) issues.push(format === "reader"
-        ? `The consent result for ${visit} conflicts with the recorded choice or signals.`
-        : `${path}.${consentIssue} must match the recorded consent choice and signals.`);
-      if (hasEmptyCompleteTypingV3(arm)) {
-        issues.push(format === "reader"
-          ? `The typing test for ${visit} is marked complete without a valid count of tested fields.`
-          : `${path}.keystrokes.fieldsTyped must be a positive integer for a complete typing test.`);
+  for (const [i, row] of report.comparisons.entries()) {
+    const pair = supported.get(row.variantArmId);
+    if (row.baselineArmId !== report.leadArm.armId || !pair?.delta) {
+      issues.push(`comparisons[${i}] is unsupported by the recorded visits`);
+      continue;
+    }
+    const { arm, delta } = pair;
+    for (const field of ["cookiesDelta", "beaconsDelta", "fingerprintKindsDelta", "keystrokeLeaksDelta"] as const) {
+      if (row[field] === delta[field]) continue;
+      if (field === "fingerprintKindsDelta" && isPreV31ScannerVersionV3(version)) continue;
+      if (field === "keystrokeLeaksDelta") {
+        if (isTypingTestWithheldV3(version)) continue;
+        // 3.2 and 3.3 subtracted raw leak counts even for skipped probes.
+        // Check the old arithmetic. Readers still project these to null.
+        const base = report.leadArm;
+        if (isPreV34ScannerVersionV3(version) && delta[field] === null &&
+            base.summary.keystrokeLeaksCount === base.keystrokes.leaks.length &&
+            arm.summary.keystrokeLeaksCount === arm.keystrokes.leaks.length &&
+            row[field] === arm.keystrokes.leaks.length - base.keystrokes.leaks.length) continue;
       }
-    }
-    const cookieIssue = cookieEvidenceIssue(arm);
-    if (cookieIssue) issues.push(format === "reader"
-      ? `The cookie details for ${visit} conflict with the recorded observations.`
-      : `${path}.${cookieIssue}.`);
-    const serviceIssue = serviceEvidenceIssueV3(report, arm);
-    if (serviceIssue) {
-      issues.push(format === "reader"
-        ? `The identified services or their counts for ${visit} do not match the recorded requests and aliases.`
-        : `${path}.${serviceIssue} must match the recorded service evidence.`);
-    }
-    const site = visitFirstPartyV3(arm, report.canonicalDomain);
-    const expected = {
-      ...recomputeContactedNetworkCountsV3(arm.network, site),
-      ...recordedVisitCountsV3(arm),
-      serverSideTaggingEndpoints: arm.beacons.filter(isServerSideTaggingBeaconV3).length,
-      cnameCloaksCount: filterTrackingCnameCloaksV3(arm.cnameCloaks, site).length
-    };
-    for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
-      if (arm.summary[key] !== expected[key]) {
-        issues.push(format === "reader"
-          ? describeMismatch(visit, key, arm.summary[key], expected[key])
-          : `${path}.summary.${key} must match the recorded observations (expected ${expected[key]}).`);
-      }
-    }
-    if (!trackingCountSupported(report, arm, site)) {
-      issues.push(format === "reader"
-        ? `The tracking request count for ${visit} does not match the recorded requests and redirects.`
-        : `${path}.summary.trackingRequests must match the recorded requests and redirects.`);
+      issues.push(`comparisons[${i}].${field} is unsupported by the recorded visits`);
     }
   }
   return issues;
 }
 
+export function reportIssuesAfterSchemaV3(report: ScanReportV3, format: "field" | "reader" = "field"): string[] {
+  const comparisons = comparisonIssues(report);
+  const issues = summaryIssuesV3(report, format);
+  if (comparisons.length) issues.push(...(format === "reader"
+    ? ["The comparison does not match the evidence in the recorded visits."]
+    : comparisons));
+  return issues;
+}
+
 export function validateReportEvidenceV3(value: unknown, format: "field" | "reader" = "field"): string[] {
   const issues = validateScanReportV3(value);
-  return issues.length ? issues : summaryIssuesV3(value as ScanReportV3, format);
+  return issues.length ? issues : reportIssuesAfterSchemaV3(value as ScanReportV3, format);
 }

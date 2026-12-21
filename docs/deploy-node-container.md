@@ -19,7 +19,7 @@ visitor ─▶ Cloudflare (WAF + rate rules + Turnstile + cache)
                  │  proxied DNS, TLS terminated at edge
                  ▼
         Node container  (Next.js + Playwright Chromium)
-          /  (scan UI)   /reports/:id  (report pages)   ← B1 serves these too
+          /  (scan UI)   /v3/reports/:id  (new shares)   ← B1 serves these too
           /api/v3/scan  /api/v3/reports/:id  /api/reports/:id  /api/health
           per-scan connect-time SSRF proxy  ──▶  public internet only
                  │
@@ -29,7 +29,7 @@ visitor ─▶ Cloudflare (WAF + rate rules + Turnstile + cache)
 
 **Generic self-host option, B1, single origin.** The container serves *everything*
 from one origin: the scan UI (`/`), the API (`/api/*`), and report permalinks
-(`/reports/:id`). Visitors hit the Cloudflare-proxied container directly, there is
+(`/v3/reports/:id`). Older links use `/reports/:id`. Visitors hit the Cloudflare-proxied container directly, there is
 no separate site and **no cross-origin (CORS) surface to configure**. Steps 1-4 and
 6 are the B1 launch path. **Reference deployment, B2:** add a separate static
 Cloudflare Pages site as the public UI/gallery whose scan form posts to the
@@ -39,7 +39,10 @@ container via `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE`; that variant is ste
 first (token-gated, no public inbound), publish an operator-run **report corpus**
 (see [deployment-topology.md](deployment-topology.md) P3) so the site is useful with
 zero open-internet abuse surface, and only then decide whether to open
-`POST /api/scan` to the public behind Turnstile + the egress backstop below.
+`POST /api/v3/scan` to the public behind Turnstile and the egress controls
+below. Standalone `POST /api/v3/investigate` requires a configured
+`SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` and operator authentication. Keep
+the Cloudflare Containers egress label reserved for that deployment.
 
 ## 1. Build and run the container
 
@@ -99,12 +102,12 @@ Start from [.env.example](../.env.example). For a public-but-safe deployment:
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_PREVIOUS_KEY` | unset | Optional Worker-only previous watch key for rotation across the bounded 30-day TTL. New writes always use the current key. |
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_ACCESS_TOKEN` | unset | Optional Cloudflare Worker-only staging/operator second factor. Leave it unset for public self-service creation; when configured it is checked before Durable Object/quota work, hides the public creation capability, and never reaches Node. |
 
-`/api/health` reports `degraded` until the store dir and egress label are set
-and either the token is set or `SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS=1`
-declares the scanner open on purpose; drive it from your load balancer and
-alert on `degraded`. A requested
-durable-jobs mode is also unavailable unless encryption, private coordinator auth,
-R2/public-r2 persistence, and scheduled execution are all ready. There is no
+Use `/api/health` to check `scansAvailable` and `checks.v3Readiness`.
+Inspect warnings for missing build, store, network or access settings.
+Legacy retention warnings can coexist with a healthy live store. The
+browser address check must be ready and the v3 store must support the
+configured share policy. See [the operating checks](operations.md#health-checks-and-provider-controls).
+There is no
 async job queue to fall back to: it was retired with `POST /api/scan`.
 Node can report encrypted watches only as `node-ready`, and only the edge may
 promote the effective state to `ready`. Since the private Node routes were
@@ -121,16 +124,13 @@ routes.
    **Cloudflare Tunnel** (`cloudflared`) so it has **no public inbound**, or restrict
    the host firewall to Cloudflare's IP ranges. Do this **before** setting
    `SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1`.
-3. Add **WAF rate-limiting rules** on `POST /api/scan`, this is the atomic abuse
-   control the topology decision relies on: the Node container's own limits are
-   in-memory counters per process, and only the Cloudflare Containers front
-   Worker has an atomic quota. A GPC/Shields comparison is two visits, so
-   budget accordingly.
-4. Optional: enable **Turnstile** at the edge (or keep the in-app token). For an
-   open scanner, Turnstile is the human-verification wall that makes "open" safe
-   to expose. Note Turnstile only gates the browser UI path; a programmatic
-   `POST /api/scan` needs the access token or a per-key quota instead.
-5. Cache the static gallery aggressively; never cache `POST /api/scan` responses.
+3. Apply WAF rate limits to `POST /api/v3/scan` and `POST /api/v3/investigate`.
+   Node keeps counters in memory per process. The managed Worker also charges
+   a shared quota. A comparison or investigation can run multiple visits.
+4. Verify Turnstile at a trusted ingress if opening scan access. A widget alone
+   cannot protect an API. Keep operator tokens out of public browser bundles.
+5. Bypass caches on the two submission routes, their responses, and expiring
+   shares. The public static gallery can be cached separately.
 
 ## 4. Lock down egress (defense in depth)
 
@@ -171,7 +171,7 @@ build SHA matches `HEAD`, because `deployment.json` is exact source provenance.
   #   "singleScan": true,
   #   "gpcComparison": true,
   #   "shieldsComparison": true,
-  #   "consentComparison": true,
+  #   "consentComparison": false,
   #   "savedReports": true,
   #   "scheduledRescans": false,
   #   "savedReportPages": true
@@ -199,9 +199,11 @@ BASE_URL=http://127.0.0.1:3100 npm run test:smoke
 # add SMOKE_SCAN_ACCESS_TOKEN=<token> if the access token is set
 ```
 
+A separate consent comparison is unavailable. The v3 consent probe runs within a visit.
+
 The build refuses to guess the public origin, so it fails without
-`NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL`. `PORT` must match `--port`: the PDF
-renderer opens the server on the loopback port `PORT` names (3000 when unset).
+`NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL`. Match `PORT` and `--port` for
+the legacy loopback renderer. The v3 renderer loads HTML directly.
 
 Then confirm against the live edge: `/api/health` is `ok`, a scan of a known
 tracker-heavy site returns Shields-blocked counts, and a request to a private
@@ -260,9 +262,11 @@ reconciliation contract.
 
 ## 8. When one node is not enough
 
-Single-node filesystem + in-memory queue is fine to launch. Before horizontal
-scaling, use shared durable report storage (R2) and an execution authority that all
-workers share. With the durable flag off, queued/running work remains process-local.
+One Node process coordinates its browser slots and cleanup work. For
+multiple replicas, plan shared object storage, a persistent index and
+coordinated admission and cleanup. Increasing a rollout ceiling alone
+does not share process-local state or recover an ephemeral SQLite index.
+
 The Phase-2 path and the scheduled rescans described next depended on the
 retired `POST /api/scan` route or on the private Node routes removed with it,
 and no longer run. As designed, the gated Cloudflare Containers Phase-2 path
@@ -270,8 +274,8 @@ used the singleton Durable Object for admission, scheduled fenced leases,
 terminal status, and R2 reconciliation; [scan-job-model.md](scan-job-model.md)
 keeps the design.
 
-Encrypted scheduled rescans are also Cloudflare-Containers-only and are activated
-only after durable execution is live and proven. Keep
+The encrypted watch activation sequence belongs to the same retired
+design. Existing withdrawal support remains at the Worker. Keep
 `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=0` on a generic Node host. The complete data,
 rotation, canary, and rollback contract is in
 [encrypted-watches.md](encrypted-watches.md).

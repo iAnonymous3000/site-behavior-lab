@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ACCOUNT_ID, REPOSITORY, assertPublishedImageIdentity, assertRegistryManifest, receiptDifferences } from "./published-container-lib.mjs";
+import { ACCOUNT_ID, IMAGE_REPOSITORY, REPOSITORY, assertPublishedImageIdentity, assertRegistryManifest } from "./published-container-lib.mjs";
 
 const [testedFile, publishedFile] = process.argv.slice(2);
 assert.ok(testedFile && publishedFile && process.argv.length === 4, "Pass tested and published evidence paths");
@@ -12,8 +12,8 @@ assert.equal(process.env.GITHUB_REF, "refs/heads/main");
 assert.ok(["push", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME));
 assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, ACCOUNT_ID);
 assert.ok(process.env.CLOUDFLARE_API_TOKEN, "Configure CLOUDFLARE_CONTAINER_PUBLISH_TOKEN before enabling publication");
-const run = (bin, args, capture = true) => execFileSync(bin, args, {
-  encoding: "utf8", stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
+const run = (bin, args, capture = true, encoding = "utf8") => execFileSync(bin, args, {
+  encoding, stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
   timeout: 600_000, maxBuffer: 4 * 1024 * 1024
 });
 const commit = run("git", ["rev-parse", "HEAD"]).trim();
@@ -26,27 +26,40 @@ assert.equal(tested.source?.commit, commit);
 assert.equal(tested.artifacts?.length, 1);
 const imageId = tested.artifacts[0].imageId;
 assert.match(imageId, /^sha256:[0-9a-f]{64}$/);
-assert.equal(run("docker", ["image", "inspect", "site-behavior-lab:smoke", "--format", "{{.Id}}"] ).trim(), imageId);
+assert.equal(tested.source.tree, run("git", ["rev-parse", "HEAD^{tree}"]).trim());
+const artifact = tested.artifacts[0];
+assert.equal(artifact.sourceCommit, commit);
+assert.equal(artifact.os, "linux");
+assert.equal(artifact.architecture, "amd64");
+assert.deepEqual(artifact.repoDigests, []);
+function inspect(name) {
+  const [image] = JSON.parse(run("docker", ["image", "inspect", name]));
+  assert.equal(image.Id, imageId);
+  assert.equal(image.Os, artifact.os);
+  assert.equal(image.Architecture, artifact.architecture);
+  assert.equal(image.Config.Labels["org.opencontainers.image.revision"], commit);
+  assert.ok(artifact.rootfsLayers.length > 0);
+  assert.deepEqual(image.RootFS.Layers, artifact.rootfsLayers);
+  return image;
+}
+inspect("site-behavior-lab:smoke");
 const tag = `site-behavior-lab-scanner:${commit}-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
 run("docker", ["tag", imageId, tag], false);
 try {
   // Push the already exercised image. There is deliberately no build command.
   run(process.execPath, [path.resolve("node_modules/wrangler/bin/wrangler.js"), "containers", "push", tag,
     "--config", "wrangler.container.jsonc"], false);
-  run(process.execPath, ["scripts/release-evidence.mjs", "--container-image", "site-behavior-lab:smoke",
-    "--output", publishedFile], false);
-  const published = JSON.parse(readFileSync(publishedFile, "utf8"));
-  let reference;
-  try {
-    reference = assertPublishedImageIdentity(published, tested);
-  } catch (error) {
-    // Name what moved before refusing. Every receipt field is public
-    // evidence, so both values may be printed.
-    for (const line of receiptDifferences(published, tested)) console.error(`Receipt difference: ${line}`);
-    throw error;
-  }
-  const manifest = JSON.parse(run("docker", ["manifest", "inspect", "--verbose", reference]));
+  // Runtime probes ran in the unprivileged job. The configuration digest
+  // covers both the image metadata and the ordered uncompressed layers.
+  const published = structuredClone(tested);
+  published.artifacts[0].repoDigests = (inspect(imageId).RepoDigests ?? [])
+    .filter((digest) => digest.startsWith(IMAGE_REPOSITORY + "@"));
+  const reference = assertPublishedImageIdentity(published, tested);
+  // docker manifest inspect --verbose rejects some valid OCI images and
+  // reserializes the output. Verify the actual registry bytes by digest.
+  const manifest = run("docker", ["buildx", "imagetools", "inspect", "--raw", reference], true, null);
   assertRegistryManifest(manifest, reference, imageId);
+  writeFileSync(publishedFile, JSON.stringify(published, null, 2) + "\n", { flag: "wx" });
   console.log(`Published tested image ${reference}; registry manifest addresses tested configuration ${imageId}.`);
 } finally {
   // The ephemeral registry credential must not outlive this step.

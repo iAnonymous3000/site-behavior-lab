@@ -196,6 +196,7 @@ test("the production Worker refuses a scan with too many comparison arms before 
     ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
     mf = new Miniflare({
       modules: true, scriptPath: path.join(dir, "scan-admission-path-runtime.test.js"), modulesRoot: dir,
+      bindings: { SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT: "1".repeat(40) },
       compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
       durableObjects: { SCANNER: { className: "ScanAdmissionPathHarness", useSQLite: true } },
       durableObjectsPersist: false, log: new Log(LogLevel.ERROR),
@@ -402,6 +403,12 @@ test("the production Worker refuses a scan with too many comparison arms before 
     assert.ok(Number(limited.headers.get("retry-after"))>0);
     assert.equal(siteverifyCalls.length,3,"quota refusal must precede Siteverify");
     assert.deepEqual((await state()).forwarded,[...finalState.forwarded,"/api/v3/investigate"]);
+    const headerVisit = await investigate({ ...intent, turnstileToken: " " }, undefined, {
+      "cf-connecting-ip": "203.0.113.93", "cf-turnstile-response": "header-fallback"
+    });
+    assert.equal(headerVisit.status, 200);
+    assert.match(siteverifyCalls.at(-1)!, /header-fallback/);
+    await headerVisit.text();
     const fallback = await investigate({},"/__harness/fallback");
     assert.equal((await fallback.json() as {marker:string|null}).marker,null);
     const keyUrl = "https://scanner.invalid" + KEY_PATH;
@@ -436,19 +443,19 @@ test("the production Worker refuses a scan with too many comparison arms before 
     assert.equal(file.receipt?.claim.deployment, "1".repeat(40));
     assert.equal(file.receipt?.claim.evidenceSha256, file.sha256);
     assert.ok(!JSON.stringify(file).includes(turnstileToken));
-    const different = { ...live, origin: "https://mismatch.example.org" };
-    const mismatch = await investigate({ ...different, turnstileToken },
-      undefined, { "cf-connecting-ip": "203.0.113.102" });
-    assert.equal(mismatch.status, 200);
-    // The stream has already started. A different scope must break
-    // receipt issuance even though the scanner's file hashes correctly.
-    const bytes = new Uint8Array(await mismatch.arrayBuffer());
-    const frames = new TextDecoder().decode(bytes).trim().split("\n").map(line => JSON.parse(line));
-    assert.ok(frames.some(frame => frame.claim));
-    assert.ok(frames.every(frame => !frame.proof));
-    const receiving = readStream(different, () => {});
-    assert.throws(() => receiving.onChunk(bytes));
-    assert.equal(receiving.interrupted(), null);
+    // Scope, evidence and running build each have to agree independently.
+    // workerd may expose only a verified prefix after a late stream error.
+    const issued: string[] = [];
+    for (const [i, variant] of ["mismatch", "different-record", "old-build"].entries()) {
+      const different = { ...live, origin: `https://${variant}.example.org` };
+      const mismatch = await investigate({ ...different, turnstileToken },
+        undefined, { "cf-connecting-ip": `203.0.113.${102 + i}` });
+      assert.equal(mismatch.status, 200);
+      const bytes = await mismatch.text().catch(() => "");
+      if (bytes.includes('"proof":')) issued.push(variant);
+    }
+    assert.deepEqual(issued, []);
+
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });

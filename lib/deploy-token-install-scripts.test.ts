@@ -6,7 +6,7 @@ import test from "node:test";
 /**
  * Two Cloudflare tokens reach CI. The deploy token, held by the two
  * deployers, can deploy the scanner and the site. The publish token, held
- * only by the docker job's publish step, stages the tested image in the
+ * only by the publisher's final step, stages the tested image in the
  * registry and has no Workers Scripts or Pages permission.
  *
  * Neither token may reach a runner where a dependency's install script has
@@ -25,7 +25,7 @@ import test from "node:test";
  *
  * The two deployers each name the GitHub environment `production`, whose
  * branch rule admits only the branch `production`, and no other job names it.
- * The docker job and the job that signs the deployment record name no
+ * The publisher and the job that signs the deployment record name no
  * environment, so the signer's OpenID Connect subject keeps its branch form.
  * An environment is read only in its bare form, `environment: NAME` at job
  * level; any other spelling of the key fails, so none can hide a declaration.
@@ -133,8 +133,8 @@ test("the deploy token is held by exactly the two deployers", () => {
   );
 });
 
-test("the publish token is held by exactly the docker job", () => {
-  assert.deepEqual(publishHolders.map(label).sort(), ["ci.yml docker"], "the publish token is held by exactly the docker job");
+test("the publish token is held by exactly the isolated publish job", () => {
+  assert.deepEqual(publishHolders.map(label).sort(), ["ci.yml publish"], "the publish token is held by exactly the isolated publish job");
 });
 
 test("every workflow names the deploy and publish tokens only inside a job", () => {

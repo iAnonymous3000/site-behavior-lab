@@ -75,6 +75,14 @@ test("an embedded site and a nested same-origin document retain their own storag
   assert.deepEqual(storage.filter(item => item.area === "localStorage" && item.keyOrStore === "repeated")
     .map(item => item.phase).sort(), ["active-input", "passive-load"]);
   assert.doesNotMatch(JSON.stringify(storage), /private-(one|two)|storageKey|\^0http|\^31/);
+  await page.evaluate(() => {
+    localStorage.setItem("eyJ".repeat(10_000), "unread");
+    sessionStorage.setItem("x_".repeat(10_000), "unread");
+  });
+  const limited = await collector.collectStorageCookiesAndTelemetry();
+  assert.equal(limited.omittedStorage, 2);
+  assert.equal(limited.storage.length, storage.length);
+  assert.equal(resolveStorageProbeCoverageV3({ ...limited, deadlineExceeded: false }).status, "partial");
 });
 
 test("an inaccessible embedded target cannot turn a first-party zero into a complete inventory", async () => {

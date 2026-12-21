@@ -12,6 +12,8 @@
  */
 
 import type { Browser, BrowserContext, Page } from "playwright";
+import { MAX_CAPTURE_URL_CHARS, publicRequestMethodV3 } from "../capture-limits";
+import { shieldsReplacementV3 } from "./shields-replacement";
 import { lacksPageContentV3, minimalDocumentIssueV3 } from "../page-subject";
 import { checkAdblockDetailed, mapRequestType } from "../../adblock-engine";
 import {
@@ -47,6 +49,7 @@ import {
 import {
   buildFingerprintInitScriptV3,
   combineFingerprintDetectionsV3,
+  FINGERPRINT_V3_GLOBAL_KEY,
   type ReferenceDetectionRealmsV3
 } from "../probes/fingerprint-probe";
 import {
@@ -229,6 +232,8 @@ export async function readPassivePageV3(
 
 export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResultV3> {
   const startedAt = Date.now();
+  const startTick = performance.now();
+  const elapsed = () => Math.round(performance.now() - startTick);
   const targetParsed = new URL(options.targetUrl);
   let firstPartyHost = targetParsed.hostname.toLowerCase();
   let firstPartyReg = partyKey(firstPartyHost).toLowerCase();
@@ -266,7 +271,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   }
 
   const unstarted = (reason: "arm-deadline-exceeded" | "adblock-engine-unavailable"): RunArmResultV3 => ({
-    arm: buildUnstartedArmV3(options, probes, Math.max(0, Date.now() - startedAt), reason),
+    arm: buildUnstartedArmV3(options, probes, elapsed(), reason),
     sentinelsUsed: []
   });
   if (options.conditions.shieldsMode !== "off" && !options.adblockEngine) {
@@ -339,9 +344,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     });
     const workerNetworkInstaller = new WorkerNetworkCaptureInstallerV3(collector);
     const fingerprintWorkerInstaller = new FingerprintWorkerRealmInstaller(firstPartyReg);
+    const supplementalWorkers = new WorkerTelemetryInstallerV3();
     const workerRealmInstallers: WorkerRealmInstaller[] = [
       workerNetworkInstaller,
-      fingerprintWorkerInstaller
+      fingerprintWorkerInstaller,
+      supplementalWorkers
     ];
     if (typeof options.devtoolsPort === "number" && options.devtoolsPort > 0) {
       try {
@@ -391,27 +398,50 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           }
           let isMainNav = false;
           let isSubFrame = false;
+          let fromVisit = false;
+          let sourceUrl = options.targetUrl;
           try {
             const frame = req.frame();
             const ownerPage = frame.page();
+            fromVisit = ownerPage === page;
             isMainNav = req.resourceType() === "document" && frame === ownerPage.mainFrame();
             isSubFrame = frame !== ownerPage.mainFrame();
+            const source = req.isNavigationRequest() ? frame.parentFrame() ?? frame : frame;
+            sourceUrl = [source.url(), ownerPage.url()].find(value => /^https?:\/\//.test(value)) ?? sourceUrl;
           } catch {
             // Service worker or detached frame requests have no owning frame
+          }
+          if (url.length > MAX_CAPTURE_URL_CHARS) {
+            // CDP records the omission. Do not silently bypass filtering.
+            await route.abort("blockedbyclient");
+            return;
           }
           if (isMainNav) {
             await route.continue();
             return;
           }
-          const sourceUrl = page.url().startsWith("http") ? page.url() : options.targetUrl;
           const adblockType = mapRequestType(req.resourceType(), { subFrame: isSubFrame });
-          const detailed = checkAdblockDetailed(options.adblockEngine, url, sourceUrl, adblockType, req.method());
+          const method = publicRequestMethodV3(req.method());
+          const detailed = checkAdblockDetailed(options.adblockEngine, url, sourceUrl, adblockType, method);
           const block =
             options.conditions.shieldsMode === "standard"
               ? detailed.shouldBlockStandard
               : detailed.shouldBlockAggressive;
           if (block) {
-            activeCollector.markRouteBlocked(url, req.method());
+            const local = shieldsReplacementV3(detailed.redirect, method);
+            if (local) {
+              const marker = fromVisit ? activeCollector.localResponseMarker() : null;
+              if (!fromVisit || marker) {
+                await route.fulfill({
+                  ...local,
+                  headers: { ...local.headers, ...(marker ? { "x-sbl-local-response": marker } : {}) }
+                });
+                return;
+              }
+            }
+            // Fulfillments carry a one-use response marker. A pending abort
+            // for the same URL could mislabel an unrelated network failure.
+            if (fromVisit) activeCollector.markRouteBlocked(url, method);
             await route.abort("blockedbyclient");
             return;
           }
@@ -421,7 +451,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           }
           await route.continue();
         } catch {
-          // Page/context closed mid-route; ignore cleanly to prevent unhandled rejections.
+          // Fail closed on a filter or local response error. The page may
+          // already have closed, in which case aborting can also reject.
+          await route.abort("failed").catch(() => {});
         }
       }));
     }
@@ -492,7 +524,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         incompleteBeaconPayload: captured.incompleteBeaconPayload,
         beacons: evidence.beacons,
         hasUnobservedWorkers,
-        workerChannelUnavailable: workerChannelUnavailable || !serviceWorkerNetworkObserver ||
+        workerChannelUnavailable: workerChannelUnavailable || captured.serviceWorkerDiscoveryFailed || !serviceWorkerNetworkObserver ||
           serviceWorkerNetworkObserver.isChannelLost(),
         unresolvedServiceInterception: captured.unresolvedServiceInterception,
         cacheDisableFailed
@@ -540,7 +572,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       documentsAtDeadline = activeCollector.topLevelDocumentCount();
       if (!phases.length && httpStatus === null && !activeCollector.getRecordedRequestCount() &&
           !documentsAtDeadline) return;
-      const durationMs = Math.max(0, Date.now() - startedAt);
+      const durationMs = elapsed();
       const { phases: records, probes: pending } = interruptArmPhasesV3(phases, probes, phaseStart, durationMs);
       const alreadyCaptured = Boolean(networkWindow);
       const { coverage } = freezeNetwork();
@@ -556,7 +588,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // --- Phase 1: Passive load ---
     if (options.localScriptProbe) await options.localScriptProbe.start(page, stopped.signal);
     stopped.signal.throwIfAborted();
-    const passiveStart = Date.now() - startedAt;
+    const passiveStart = elapsed();
     phaseStart = passiveStart;
     collector.setPhase("passive-load");
     try {
@@ -615,7 +647,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       phases.push({
         name: "passive-load",
         startedAtMs: passiveStart,
-        endedAtMs: Date.now() - startedAt,
+        endedAtMs: elapsed(),
         status: !deadlineExceeded && loadOutcome === "ok" ? "completed" : "partial",
         ...(deadlineExceeded
           ? { reason: "arm-deadline-exceeded" }
@@ -633,7 +665,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       phases.push({
         name: "passive-load",
         startedAtMs: passiveStart,
-        endedAtMs: Date.now() - startedAt,
+        endedAtMs: elapsed(),
         status: "failed",
         reason: loadOutcome
       });
@@ -644,7 +676,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // Start CDP attribution and the deadline checkpoint together. Record
     // completion before the next await, including for a skipped interaction.
     const startPhase = (name: ScanPhaseRecordV3["name"]): InteractionPhaseV3 => {
-      const startedAtMs = Date.now() - startedAt;
+      const startedAtMs = elapsed();
       phaseStart = startedAtMs;
       activeCollector.setPhase(name);
       return {
@@ -654,7 +686,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         get loadOutcome() { return loadOutcome; },
         get deadlineExceeded() { return deadlineExceeded; },
         finish(outcome) {
-          phases.push({ name, startedAtMs, endedAtMs: Date.now() - startedAt, ...outcome });
+          phases.push({ name, startedAtMs, endedAtMs: elapsed(), ...outcome });
           phaseStart = null;
         }
       };
@@ -790,8 +822,16 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       collected.fingerprintEvents,
       realmsByRefKind
     );
-    const unreadWorkerRealms = refFp ? Math.max(0, refFp.attemptedWorkerRealms - refFp.readableWorkerRealms) : 0;
-    const unobservedServiceWorkers = serviceWorkers.length;
+    // A reference snapshot can survive termination even when we couldn't
+    // collect the additional v3 hooks. Do not double count overlapping gaps.
+    const dedicated = Math.max(captured.dedicatedWorkersObserved, dedicatedWorkerWitness.count(), supplementalWorkers.attempted);
+    const shared = Math.max(captured.sharedWorkersObserved, workerRealmSession?.discoveredSharedWorkerCount() ?? 0);
+    const unreadWorkerRealms = Math.max(
+      refFp ? refFp.attemptedWorkerRealms - refFp.readableWorkerRealms : 0,
+      shared + Math.max(0, dedicated - Math.min(supplementalWorkers.installed, collected.readableDedicatedWorkers))
+    );
+    const unobservedServiceWorkers = Math.max(serviceWorkers.length, captured.serviceWorkerTargetIds.size,
+      captured.serviceWorkerLaunches, captured.serviceWorkersObserved);
     let canvasWithheldFrames = 0;
     if (refFp) {
       if (refFp.canvasEvidenceBoundedFrames > 0 && refFp.canvasFontEvidenceBoundedFrames > 0) {
@@ -838,9 +878,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       observerReadReturned: refFp !== null,
       unreadWorkerRealms,
       unobservedServiceWorkers,
-      unreadableFrames: refFp ? Math.max(0, refFp.attemptedFrames - refFp.readableFrames) : 0,
+      unreadableFrames: Math.max(collected.unreadableFingerprintFrames, refFp ? refFp.attemptedFrames - refFp.readableFrames : 0),
       canvasWithheldFrames,
-      workerChannelUnavailable: !workerRealmSession || workerRealmSession.isChannelLost(),
+      workerChannelUnavailable: !workerRealmSession || workerRealmSession.isChannelLost() || captured.serviceWorkerDiscoveryFailed,
       droppedFingerprintEvents: collected.droppedFingerprintEvents,
       deadlineExceeded: deadlineExceededAtObserverRead
     });
@@ -854,10 +894,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       websockets: captured.websockets,
       registrableDomain: partyKey,
       deadlineAtMs: deadlineExceeded ? 0 : armDeadlineAtMs,
-      resolveCnameChain: wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches, stopped.signal),
-      shieldsMatchHost: (targetHost) =>
-        checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
-          .shouldBlockAggressive
+      signal: stopped.signal,
+      resolveCnameChain: wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches),
+      shieldsMatchHost: captured.shieldsMatchHost
     });
     assertNotAborted();
     evidence.cnameCloaks = cnameOutcome.cloaks;
@@ -882,7 +921,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     return measuredResult(
       phases,
       finishProbeCoverageV3(probes, { cacheDisableFailed, deadlineExceeded, loadOutcome }),
-      Math.max(0, Date.now() - startedAt)
+      elapsed()
     );
   };
 
@@ -891,6 +930,30 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     { label: "Service worker observer close", run: () => serviceWorkerNetworkObserver?.close() },
     { label: "CDP collector detach", run: () => collector?.detach() }
   ]);
+}
+
+/** Install the supplemental hooks in the same pause as the reference observer. */
+class WorkerTelemetryInstallerV3 implements WorkerRealmInstaller {
+  readonly workerKinds = ["dedicated"] as const;
+  private readonly ready = new Set<string>();
+  attempted = 0;
+  installed = 0;
+
+  async install(worker: AttachedWorker, channel: DevtoolsChannel) {
+    if (!worker.waitingForDebugger || worker.released) return;
+    const expression = buildFingerprintInitScriptV3("dedicated-worker") +
+      `\nBoolean(globalThis[${JSON.stringify(FINGERPRINT_V3_GLOBAL_KEY)}])`;
+    const reply = await channel.send("Runtime.evaluate", { expression, returnByValue: true }, worker.sessionId);
+    if (!worker.released && !reply.exceptionDetails && (reply.result as { value?: unknown })?.value === true) {
+      this.ready.add(worker.sessionId);
+    }
+  }
+
+  concluded(worker: AttachedWorker) {
+    if (worker.detachedWhilePaused) return;
+    this.attempted++;
+    if (this.ready.delete(worker.sessionId)) this.installed++;
+  }
 }
 
 class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
@@ -1041,17 +1104,15 @@ export async function establishWorkerRealmSessionV3(
 
 function wrapSharedCnameResolver(
   resolver: CnameResolverFnV3 | undefined,
-  sharedCaches: SharedArmCachesV3 | undefined,
-  signal: AbortSignal
+  sharedCaches: SharedArmCachesV3 | undefined
 ): CnameResolverFnV3 {
   return (host: string) => {
-    signal.throwIfAborted();
     const key = host.toLowerCase();
     let promise = sharedCaches?.cnameByHost.get(key);
     if (!promise) {
       promise = (resolver ?? defaultResolveCnameChainV3)(key);
       sharedCaches?.cnameByHost.set(key, promise);
     }
-    return waitForScanOperationV3(promise, signal);
+    return promise;
   };
 }

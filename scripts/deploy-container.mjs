@@ -4,9 +4,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { lstat, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { ACCOUNT_ID, attestationArgs, validatePublishedContainer } from "./published-container-lib.mjs";
+import { ACCOUNT_ID, attestationArgs, validatePublishedContainer, workerModule } from "./published-container-lib.mjs";
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
+const WORKER_PLACEHOLDER = "__SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT__";
 const PLACEHOLDER = "__SITE_BEHAVIOR_LAB_BUILD_COMMIT__";
 const MEASUREMENT_PROOF_PLACEHOLDER =
   "__SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF__";
@@ -138,7 +139,10 @@ async function main() {
     }
   ).trim();
   const source = await readFile(sourcePath, "utf8");
-  let publishedImage;
+  let publishedImage, worker;
+  if (!check && configFilename === DEFAULT_CONFIG_FILENAME && !publishedEvidence) {
+    throw new Error("Production requires --published-evidence and its attested Worker module");
+  }
   if (publishedEvidence) {
     const info = await lstat(publishedEvidence);
     if (!info.isFile() || info.isSymbolicLink() || info.size > 1024 * 1024) {
@@ -147,14 +151,20 @@ async function main() {
     const receiptBytes = await readFile(publishedEvidence);
     const tree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
     publishedImage = validatePublishedContainer(JSON.parse(receiptBytes), { commit, tree, configBytes: source });
+    worker = workerModule(publishedEvidence);
+    if (process.env.EXPECTED_WORKER_SHA256 && process.env.EXPECTED_WORKER_SHA256 !== worker.digest) {
+      throw new Error("The Worker does not match the resolved CI artifact");
+    }
     if (!check) {
       const gh = execFileSync(process.execPath, ["scripts/ensure-gh-attestation-verifier.mjs"], {
         encoding: "utf8", timeout: 120_000
       }).trim();
-      const results = JSON.parse(execFileSync(gh, attestationArgs(publishedEvidence, commit), {
-        encoding: "utf8", timeout: 120_000, maxBuffer: 4 * 1024 * 1024
-      }));
-      if (!Array.isArray(results) || results.length === 0) throw new Error("No verified main-CI attestation");
+      for (const file of [publishedEvidence, worker.file]) {
+        const results = JSON.parse(execFileSync(gh, attestationArgs(file, commit), {
+          encoding: "utf8", timeout: 120_000, maxBuffer: 4 * 1024 * 1024
+        }));
+        if (!Array.isArray(results) || results.length === 0) throw new Error("No verified main-CI attestation");
+      }
       if (!(await readFile(publishedEvidence)).equals(receiptBytes)) throw new Error("Receipt changed during verification");
     }
   }
@@ -172,16 +182,20 @@ async function main() {
 
   let created = false;
   try {
+    if (source.split(WORKER_PLACEHOLDER).length !== 2) throw new Error("Missing or duplicate Worker build binding.");
     let generatedSource = source.replace(PLACEHOLDER, commit)
+      .replace(WORKER_PLACEHOLDER, commit)
       .replace(MEASUREMENT_PROOF_PLACEHOLDER, measurementCandidateProof);
     if (publishedImage) {
       const { parseConfigFileTextToJson } = await import("@typescript/typescript6");
       const parsed = parseConfigFileTextToJson(sourcePath, generatedSource);
       if (parsed.error || parsed.config?.name !== "site-behavior-lab-scanner" ||
-          parsed.config?.containers?.length !== 1 || parsed.config.containers[0].image !== "./Dockerfile") {
+          parsed.config?.main !== "cloudflare/container-worker.ts" || parsed.config?.containers?.length !== 1 || parsed.config.containers[0].image !== "./Dockerfile") {
         throw new Error("Unexpected production container configuration");
       }
       parsed.config.account_id = ACCOUNT_ID;
+      parsed.config.main = worker.file;
+      parsed.config.vars.SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256 = worker.digest;
       parsed.config.containers[0].image = publishedImage;
       delete parsed.config.containers[0].image_vars;
       generatedSource = `${JSON.stringify(parsed.config, null, 2)}\n`;
@@ -206,6 +220,9 @@ async function main() {
       const generated = await readFile(generatedPath, "utf8");
       if (publishedImage) {
         if (JSON.parse(generated).containers[0].image !== publishedImage) throw new Error("Image reference changed");
+        const config = JSON.parse(generated);
+        if (config.main !== worker.file || config.vars.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT !== commit ||
+            config.vars.SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256 !== worker.digest) throw new Error("Worker identity changed");
         console.log(`Published container config pins ${commit} and ${publishedImage}; structural check only.`);
         return;
       }
@@ -236,7 +253,10 @@ async function main() {
       await staging.deployAndVerify(wrangler, generatedPath);
       return;
     }
-    const result = spawnSync(process.execPath, [wrangler, "deploy", "-c", generatedPath], {
+    if (worker && workerModule(publishedEvidence).digest !== worker.digest) {
+      throw new Error("Worker changed during verification");
+    }
+    const result = spawnSync(process.execPath, [wrangler, "deploy", ...(worker ? ["--no-bundle"] : []), "-c", generatedPath], {
       cwd: root,
       env: process.env,
       stdio: "inherit"

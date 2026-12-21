@@ -9,6 +9,7 @@
  */
 
 import { parseStrictJson } from "../../strict-json";
+import { normalizeHttpUrlInput } from "../../url-normalization";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -233,6 +234,10 @@ async function handleScanCommand(
 
   for (let i = 1; i < args.length; i += 1) {
     const flag = args[i];
+    if (["--output", "--save-report", "--diff"].includes(flag) && (!args[i + 1] || args[i + 1].startsWith("-"))) {
+      err(`${flag} requires a value. Prefix a filename beginning with a dash with ./.\n`);
+      return 1;
+    }
     if (flag === "--device" && args[i + 1]) {
       const val = args[++i];
       if (val !== "desktop" && val !== "mobile") {
@@ -325,11 +330,11 @@ async function handleScanCommand(
     return 1;
   }
   if (typingScenario) {
-    if (!activeInputProbe || failOnRules.includes("keystrokes-if-present")) {
+    if (!activeInputProbe || failOnRules.some(rule => rule.toLowerCase() === "keystrokes-if-present")) {
       err("A named typing scenario requires an exercised field.\n");
       return 1;
     }
-    if (!failOnRules.includes("keystrokes")) failOnRules.push("keystrokes");
+    if (!failOnRules.some(rule => rule.toLowerCase() === "keystrokes")) failOnRules.push("keystrokes");
   }
   const invalidFailOnRules = validateFailOnRulesV3(failOnRules);
   if (invalidFailOnRules.length > 0) {
@@ -377,7 +382,8 @@ async function handleScanCommand(
 
   try {
     const baseline = diffBaselinePath ? await loadReportJsonFile(diffBaselinePath) : null;
-    if (mapping && (baseline?.targetUrl !== mapping.baseline || new URL(req.url).href !== mapping.current)) {
+    const requested = mapping && normalizeHttpUrlInput(req.url);
+    if (mapping && (baseline?.targetUrl !== mapping.baseline || !requested?.ok || requested.url.href !== mapping.current)) {
       err("The scan and baseline must match the declared environment mapping before the visit.\n");
       return 1;
     }
@@ -510,7 +516,7 @@ async function handleDiffCommand(
         return 1;
       }
       format = val;
-    } else if (flag === "--output" && args[i + 1]) {
+    } else if (flag === "--output" && args[i + 1] && !args[i + 1].startsWith("-")) {
       outputPath = args[++i];
     } else if (flag === "--map-pages") {
       try {
@@ -626,7 +632,7 @@ async function handleVerifyCommand(
       asJson = true;
     } else if (flag === "--expected-sha256" && args[i + 1]) {
       expectedSha256 = args[++i];
-    } else if (flag === "--manifest" && args[i + 1]) {
+    } else if (flag === "--manifest" && args[i + 1] && !args[i + 1].startsWith("-")) {
       manifestPath = args[++i];
     } else {
       err(`Unknown verify option: ${flag}\n`);

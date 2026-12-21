@@ -16,10 +16,12 @@ const imageId = `sha256:${"3".repeat(64)}`;
 const reference = `${IMAGE_REPOSITORY}@sha256:${"4".repeat(64)}`;
 const configBytes = Buffer.from('{"name":"example"}\n');
 
+const workerBundleSha256 = sha256("export default {};");
+const liveHealth = { deployment: commit, workerDeployment: commit, workerBundleSha256 };
 function rolloutClock() {
   let elapsed = 0;
   return {
-    expectedImage: reference, expectedCommit: commit, timeoutMs: 100, pollMs: 10,
+    expectedImage: reference, expectedCommit: commit, expectedWorkerSha256: workerBundleSha256, timeoutMs: 100, pollMs: 10,
     now: () => elapsed, sleep: async (ms) => { elapsed += ms; }, onPending: () => {},
     advance: (ms) => { elapsed += ms; }
   };
@@ -30,13 +32,13 @@ test("rollout readback waits for delayed provider visibility and then the live r
   let providerReads = 0, healthReads = 0;
   const receipt = await waitForDeployment({ ...clock,
     application: async () => ({ id: "production-app", image: ++providerReads < 3 ? "old-image" : reference }),
-    health: async () => ({ deployment: ++healthReads < 2 ? "old-revision" : commit })
+    health: async () => ({ ...liveHealth, deployment: ++healthReads < 2 ? "old-revision" : commit })
   });
   assert.equal(clock.now(), 30);
   assert.equal(providerReads, 4);
   assert.equal(healthReads, 2);
   assert.deepEqual({ ...receipt, observedAt: undefined }, {
-    observedAt: undefined, sourceCommit: commit, applicationId: "production-app", image: reference
+    observedAt: undefined, sourceCommit: commit, workerBundleSha256, applicationId: "production-app", image: reference
   });
   assert.ok(Number.isFinite(Date.parse(receipt.observedAt)));
 });
@@ -44,7 +46,7 @@ test("rollout readback waits for delayed provider visibility and then the live r
 test("an already matching deployment returns without sleeping", async () => {
   const receipt = await waitForDeployment({ ...rolloutClock(),
     application: async () => ({ id: "production-app", image: reference }),
-    health: async () => ({ deployment: commit }),
+    health: async () => ({ ...liveHealth }),
     sleep: async () => assert.fail("A converged rollout must not wait")
   });
   assert.equal(receipt.sourceCommit, commit);
@@ -55,7 +57,7 @@ test("matching observations from different attempts cannot establish convergence
   const clock = rolloutClock();
   await assert.rejects(waitForDeployment({ ...clock,
     application: async () => ({ id: "production-app", image: ++providerReads === 1 ? reference : "old-image" }),
-    health: async () => ({ deployment: ++healthReads === 1 ? "old-revision" : commit })
+    health: async () => ({ ...liveHealth, deployment: ++healthReads === 1 ? "old-revision" : commit })
   }), /did not converge.*old-image/);
   assert.equal(healthReads, 1);
   assert.equal(clock.now(), 100);
@@ -64,6 +66,9 @@ test("matching observations from different attempts cannot establish convergence
 test("permanent identity mismatches and failed reads fail at the bounded deadline", async () => {
   for (const overrides of [
     { application: async () => ({ image: "wrong-image" }) },
+    { health: async () => ({ deployment: commit }) },
+    { health: async () => ({ ...liveHealth, workerDeployment: "2".repeat(40) }) },
+    { health: async () => ({ ...liveHealth, workerBundleSha256: "2".repeat(64) }) },
     { health: async () => ({ deployment: "wrong-revision" }) },
     { application: async () => { throw new Error("provider unavailable"); } },
     { health: async () => { throw new Error("health unavailable"); } }
@@ -71,7 +76,7 @@ test("permanent identity mismatches and failed reads fail at the bounded deadlin
     const clock = rolloutClock();
     await assert.rejects(waitForDeployment({ ...clock,
       application: async () => ({ id: "production-app", image: reference }),
-      health: async () => ({ deployment: commit }), ...overrides
+      health: async () => ({ ...liveHealth }), ...overrides
     }), /did not converge within 100ms/);
     assert.equal(clock.now(), 100);
   }
@@ -84,7 +89,7 @@ test("transient read errors do not prevent a later matching observation", async 
       if (++reads === 1) throw new Error("provider unavailable");
       return { id: "production-app", image: reference };
     },
-    health: async () => ({ deployment: commit })
+    health: async () => ({ ...liveHealth })
   });
   assert.equal(reads, 2);
   assert.equal(receipt.image, reference);
@@ -98,7 +103,7 @@ test("read time consumes the overall budget and late matching responses are refu
       budgets.push(budget); clock.advance(70);
       return { id: "production-app", image: reference };
     },
-    health: async (budget) => { budgets.push(budget); clock.advance(30); return { deployment: commit }; }
+    health: async (budget) => { budgets.push(budget); clock.advance(30); return { ...liveHealth }; }
   }), /did not converge/);
   assert.deepEqual(budgets, [100, 30]);
   assert.equal(clock.now(), 100);
@@ -116,7 +121,7 @@ test("a deadline crossed before subprocess launch cannot disable its timeout", a
 
 test("live readback rejects failed HTTP status, oversized bodies and duplicate JSON keys", async (t) => {
   const cases = [
-    () => new Response(JSON.stringify({ deployment: commit }), { status: 503 }),
+    () => new Response(JSON.stringify({ ...liveHealth }), { status: 503 }),
     () => new Response(' '.repeat(256 * 1024 + 1)),
     () => new Response(`{"deployment":"old","deployment":"${commit}"}`)
   ];
@@ -131,7 +136,7 @@ test("live readback rejects failed HTTP status, oversized bodies and duplicate J
     assert.equal(options.redirect, "error");
     assert.equal(options.cache, "no-store");
     assert.ok(options.signal instanceof AbortSignal);
-    return new Response(JSON.stringify({ deployment: commit }));
+    return new Response(JSON.stringify({ ...liveHealth }));
   });
   assert.equal((await waitForDeployment({ ...rolloutClock(),
     application: async () => ({ id: "production-app", image: reference })
@@ -139,7 +144,7 @@ test("live readback rejects failed HTTP status, oversized bodies and duplicate J
 });
 
 test("invalid expected deployment identities are refused before provider or network access", async () => {
-  for (const patch of [{ expectedImage: IMAGE_REPOSITORY + ":latest" }, { expectedCommit: "main" }]) {
+  for (const patch of [{ expectedImage: IMAGE_REPOSITORY + ":latest" }, { expectedCommit: "main" }, { expectedWorkerSha256: undefined }]) {
     await assert.rejects(waitForDeployment({ ...rolloutClock(), ...patch,
       application: async () => assert.fail("Must not read provider state")
     }), { name: "AssertionError" });
@@ -167,14 +172,20 @@ test("registry publication preserves every original observation and adds only on
   assert.deepEqual(tested.artifacts[0].repoDigests, []);
 });
 
-test("registry readback must bind the manifest digest to the tested image config, not just a matching tag", () => {
-  const manifest = { Descriptor: { digest: reference.split("@")[1] }, SchemaV2Manifest: {
-    schemaVersion: 2, config: { digest: imageId }, layers: [{ digest: `sha256:${"a".repeat(64)}` }]
-  } };
-  assertRegistryManifest(manifest, reference, imageId);
-  assert.throws(() => assertRegistryManifest(manifest, reference, `sha256:${"b".repeat(64)}`));
-  assert.throws(() => assertRegistryManifest(manifest, reference.replace(/4/g, "c"), imageId));
-  assert.throws(() => assertRegistryManifest({ Descriptor: manifest.Descriptor, manifests: [manifest] }, reference, imageId));
+test("registry readback requires the original bytes and tested configuration for both manifest formats", () => {
+  for (const mediaType of ["application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"]) {
+    const body = { schemaVersion: 2, mediaType, config: { digest: imageId },
+      layers: [{ digest: `sha256:${"a".repeat(64)}`, size: 7 }] };
+    const ref = bytes => `${IMAGE_REPOSITORY}@sha256:${sha256(bytes)}`;
+    const bytes = Buffer.from(JSON.stringify(body));
+    assertRegistryManifest(bytes, ref(bytes), imageId);
+    assert.throws(() => assertRegistryManifest(bytes, ref(bytes), `sha256:${"b".repeat(64)}`));
+    assert.throws(() => assertRegistryManifest(Buffer.concat([bytes, Buffer.from("\n")]), ref(bytes), imageId));
+    for (const change of [{ manifests: [body] }, { mediaType: "unknown" }, { layers: [] }, { layers: [{}] }]) {
+      const other = Buffer.from(JSON.stringify({ ...body, ...change }));
+      assert.throws(() => assertRegistryManifest(other, ref(other), imageId));
+    }
+  }
 });
 
 test("a substituted image, source, layer, runtime, config or extra observation cannot inherit passed checks", () => {
@@ -218,15 +229,14 @@ test("a refused publication names each differing receipt path with both values",
   assert.deepEqual(published.artifacts[0].repoDigests, [reference], "the helper changes neither receipt");
 });
 
-test("the publish script prints the receipt differences and still refuses", () => {
+test("publication inspects the trusted image without running it on the publisher", () => {
   const script = readFileSync("scripts/publish-tested-container.mjs", "utf8");
-  const guarded = /\n  try \{\n    reference = assertPublishedImageIdentity\(published, tested\);\n  \} catch \(error\) \{\n([\s\S]*?)\n  \}\n/.exec(script);
-  assert.ok(guarded, "the publish script prints the receipt differences and still refuses (the call is guarded)");
-  assert.match(guarded[1], /for \(const line of receiptDifferences\(published, tested\)\) console\.error\(/,
-    "the publish script prints the receipt differences and still refuses (it prints)");
-  assert.match(guarded[1], /\n    throw error;$/, "the publish script prints the receipt differences and still refuses (it rethrows)");
-  assert.equal(script.split("assertPublishedImageIdentity(published, tested)").length - 1, 1,
-    "the publish script prints the receipt differences and still refuses (one call)");
+  assert.doesNotMatch(script, /release-evidence\.mjs|"docker", \["(?:run|build|start|exec)"/);
+  for (const identity of ["image.Id", "image.RootFS.Layers", "org.opencontainers.image.revision", "tested.source.tree"]) {
+    assert.ok(script.indexOf(identity) > 0 && script.indexOf(identity) < script.indexOf('"containers", "push"'));
+  }
+  assert.match(script, /"buildx", "imagetools", "inspect", "--raw", reference/);
+  assert.match(script, /assertPublishedImageIdentity\(published, tested\)[\s\S]*assertRegistryManifest\(manifest, reference, imageId\)[\s\S]*writeFileSync\(publishedFile/);
 });
 
 test("mutable tags, wrong account/repository, malformed digests and another platform are refused", () => {
@@ -275,7 +285,7 @@ test("isolated attestation independently executes the exact publication identity
   assert.equal("function assertPublishedImageIdentity" + embedded, assertPublishedImageIdentity.toString());
   const start = ci.indexOf("      - name: Publish the tested production image");
   assert.ok(start > ci.indexOf("      - name: Enforce container security and package-evidence gates"));
-  const publish = ci.slice(start, ci.indexOf("  # This job never", start));
+  const publish = ci.slice(ci.indexOf("\n  publish:"), ci.indexOf("  # This job never", start));
   assert.match(publish, /github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'/);
   assert.match(publish, /github\.ref == 'refs\/heads\/main'/);
   assert.doesNotMatch(publish, /continue-on-error/);
@@ -286,7 +296,11 @@ test("isolated attestation independently executes the exact publication identity
 
 test("deployment verifies signatures before invoking Wrangler and generates only a digest deployment", () => {
   const root = mkdtempSync(path.join(tmpdir(), "sbl-published-deploy-"));
-  const evidenceFile = path.join(tmpdir(), `sbl-published-${path.basename(root)}.json`);
+  const directory = mkdtempSync(path.join(tmpdir(), "sbl-published-artifacts-"));
+  const evidenceFile = path.join(directory, "evidence.json");
+  mkdirSync(path.join(directory, "worker"));
+  const bundle = path.join(directory, "worker", "container-worker.js");
+  writeFileSync(bundle, "export default {};");
   try {
     mkdirSync(path.join(root, "scripts"));
     mkdirSync(path.join(root, "node_modules/wrangler/bin"), { recursive: true });
@@ -301,10 +315,12 @@ test("deployment verifies signatures before invoking Wrangler and generates only
     writeFileSync(path.join(root, "wrangler.container.jsonc"), actualConfig);
     writeFileSync(path.join(root, ".gitignore"), "node_modules/\n*.marker\nwrangler.container.generated.*.jsonc\n");
     const fakeGh = path.join(root, "node_modules/gh");
-    writeFileSync(fakeGh, `#!/usr/bin/env node\nif(process.env.FAIL_ATTESTATION)process.exit(1);console.log('[{}]');\n`, { mode: 0o755 });
+    writeFileSync(fakeGh, `#!/usr/bin/env node\nif(process.env.FAIL_ATTESTATION && process.argv[4].endsWith(process.env.FAIL_ATTESTATION))process.exit(1);
+if(process.env.CHANGE_BUNDLE && process.argv[4].endsWith(".js"))require("node:fs").appendFileSync(process.argv[4]," ");
+console.log('[{}]');\n`, { mode: 0o755 });
     writeFileSync(path.join(root, "scripts/ensure-gh-attestation-verifier.mjs"), `console.log(${JSON.stringify(fakeGh)});\n`);
     writeFileSync(path.join(root, "node_modules/wrangler/bin/wrangler.js"),
-      `const fs=require('node:fs');const config=JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('-c')+1]));fs.writeFileSync('deployed.marker',JSON.stringify(config));\n`);
+      `const fs=require('node:fs');if(!process.argv.includes('--no-bundle'))process.exit(1);const config=JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('-c')+1]));fs.writeFileSync('deployed.marker',JSON.stringify(config));\n`);
     const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", env: {
       ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null"
     } }).trim();
@@ -315,19 +331,26 @@ test("deployment verifies signatures before invoking Wrangler and generates only
     published.artifacts[0].sourceCommit = published.source.commit;
     published.inputs.productionContainerConfig = { path: "wrangler.container.jsonc", bytes: actualConfig.length, sha256: sha256(actualConfig) };
     writeFileSync(evidenceFile, JSON.stringify(published));
-    const execute = (failure) => spawnSync(process.execPath, ["scripts/deploy-container.mjs", "--published-evidence", evidenceFile], {
-      cwd: root, encoding: "utf8", env: { ...process.env, WORKERS_CI_COMMIT_SHA: published.source.commit, FAIL_ATTESTATION: failure ? "1" : "" }
+    const execute = (failure, change = "") => spawnSync(process.execPath, ["scripts/deploy-container.mjs", "--published-evidence", evidenceFile], {
+      cwd: root, encoding: "utf8", env: { ...process.env, WORKERS_CI_COMMIT_SHA: published.source.commit, FAIL_ATTESTATION: failure, CHANGE_BUNDLE: change, EXPECTED_WORKER_SHA256: workerBundleSha256 }
     });
-    const failed = execute(true);
+    const failed = execute(".json");
     assert.notEqual(failed.status, 0);
     assert.ok(!readdirSync(root).includes("deployed.marker"));
-    const passed = execute(false);
+    assert.notEqual(execute(".js").status, 0);
+    assert.notEqual(execute("", "1").status, 0);
+    assert.ok(!readdirSync(root).includes("deployed.marker"));
+    writeFileSync(bundle, "export default {};");
+    const passed = execute("");
     assert.equal(passed.status, 0, passed.stderr);
     const config = JSON.parse(readFileSync(path.join(root, "deployed.marker")));
+    assert.equal(config.main, bundle);
+    assert.equal(config.vars.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT, published.source.commit);
+    assert.equal(config.vars.SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256, workerBundleSha256);
     assert.equal(config.containers[0].image, reference);
     assert.equal(config.containers[0].image_vars, undefined);
     assert.equal(config.containers[0].instance_type, "standard-2");
     assert.equal(config.vars.SITE_BEHAVIOR_LAB_DURABLE_JOBS, "0");
     assert.ok(!readdirSync(root).some((name) => name.startsWith("wrangler.container.generated.")));
-  } finally { rmSync(root, { recursive: true, force: true }); rmSync(evidenceFile, { force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(directory, { recursive: true, force: true }); }
 });

@@ -25,10 +25,10 @@ const POLICY_HOSTING_DOMAINS = new Set([
   "freeprivacypolicy.com"
 ]);
 
-const POLICY_PATH_RE =
+export const POLICY_PATH_RE =
   /\/(?:privacy(?:[-_]?(?:policy|notice|statement|center|centre))?|datenschutz(?:erkl(?:a|ae)rung|hinweise)?|confidentialite|politique[-_]de[-_]confidentialite|privacidad|politica[-_]de[-_]privacidad|privacidade|informativa[-_]privacy|privacybeleid|integritetspolicy|polityka[-_]prywatnosci|privacy-policy)(?:\/|\.[a-z0-9]+)?$/i;
 
-const POLICY_LINK_TEXT_RE =
+export const POLICY_LINK_TEXT_RE =
   /(?:\bprivacy\s*(?:policy|notice|statement)\b|^privacy$|\bdatenschutz(?:erkl[äa]rung|hinweise)?\b|\bpolitique\s+de\s+confidentialit[ée]\b|\bconfidentialit[ée]\b|\bpol[íi]tica\s+de\s+privacidad\b|\baviso\s+de\s+privacidad\b|\binformativa\s+(?:sulla\s+)?privacy\b|\bprivacybeleid\b|\bpol[íi]tica\s+de\s+privacidade\b|\bintegritetspolicy\b|\bpolityka\s+prywatno[śs]ci\b|プライバシーポリシー|個人情報保護方針|隐私政策|隱私權政策|개인정보\s*처리방침)/i;
 
 const MISSING_PAGE = /\b(?:404|not found|page (?:missing|unavailable)|page (?:could not|cannot) be found|page introuvable|seite nicht gefunden|página no encontrada)\b/i;

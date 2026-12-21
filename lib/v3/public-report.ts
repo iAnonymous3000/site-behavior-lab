@@ -13,23 +13,21 @@ import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
 import { trackingCoverageV3 } from "./summary-evidence";
 import { qualifyPageSubjectV3 } from "./page-subject";
 import { resolveBeaconCoverageV3 } from "./count-format";
-import { extractAllArmEntitiesWithOwnershipV3, projectedServicesV3, visitFirstPartyV3 } from "./entity-evidence";
+import { extractAllArmEntitiesWithOwnershipV3, projectedServicesV3, reportSiteDomainV3 } from "./entity-evidence";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
 import {
   buildReportHighlightsV3,
   countThirdPartyTrackingRequestsV3,
   resolveArmComparisonsV3
 } from "./scanner/summary";
+import { filterTrackingCnameCloaksV3 } from "./cname-hosts";
 import {
   beaconEvidenceIssueV3,
   countElevatedFingerprintKindsV3,
-  filterTrackingCnameCloaksV3,
-  inferFirstPartySiteDomainV3,
   isGpcPageReadbackReasonV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
-  isPreV323ScannerVersionV3,
-  isPreV34ScannerVersionV3,
+  withholdConsentVerdictV3,
   isPreV36ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
@@ -102,27 +100,16 @@ function sanitizeSummary(
 /** Arm ids whose label the scanner builds from the consent action (lib/v3/scanner/arm-result.ts). */
 const CONSENT_LABEL_ARM_IDS_V3: ReadonlySet<string> = new Set(["baseline", "consent-accept", "consent-reject"]);
 
-/** Use the same first party for a visit's summary, stage counts and request filters. */
-export function reportSiteDomainV3(
-  report: Pick<ScanReportV3, "canonicalDomain" | "provenance">,
-  arm: ScanArmV3
-): string | null {
-  return isPreV34ScannerVersionV3(report.provenance.scannerVersion)
-    ? inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
-    : visitFirstPartyV3(arm, report.canonicalDomain);
-}
+export { reportSiteDomainV3 } from "./entity-evidence";
 
 function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "display"): ScanArmV3 {
   const { scannerVersion, engineVersions } = report.provenance;
   const olderScanner = isPreV31ScannerVersionV3(scannerVersion);
   // Earlier TCF and OneTrust verdicts cannot be replayed against the
   // corrected rules. The raw vectors and cookie values were never saved.
-  const observed = arm.consent.verification;
-  const hasLegacyVerdict = (state: string) => state !== "unknown" && state !== "unavailable";
-  const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion) ||
-    (view === "display" && isPreV323ScannerVersionV3(scannerVersion) &&
-      ((observed.tcf.present && hasLegacyVerdict(observed.tcf.state)) ||
-        observed.cmpCookies.some(c => c.cmp === "OneTrust" && hasLegacyVerdict(c.state))));
+  const olderConsentVerification = view === "display"
+    ? withholdConsentVerdictV3(scannerVersion, arm.consent.verification)
+    : isPreV32ScannerVersionV3(scannerVersion);
   const typingWithheld = isTypingTestWithheldV3(scannerVersion);
   const siteDomain = reportSiteDomainV3(report, arm);
   const filteredCnameCloaks = filterTrackingCnameCloaksV3(arm.cnameCloaks, siteDomain);

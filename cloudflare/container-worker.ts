@@ -51,7 +51,7 @@ import {
   recordDurablePreparationRefusal as recordDurablePreparationRefusalInStore,
   type DurablePreparationRefused
 } from "../lib/durable-preparation-refusal";
-import { scansAvailableAfterEdgeOverlay } from "../lib/container-health-overlay";
+import { createHealthBurstGuard, scansAvailableAfterEdgeOverlay } from "../lib/container-health-overlay";
 import { forwardContainerResponseWithinDeadline } from "../lib/container-forward-response";
 import { requireContainerR2Bucket } from "../lib/container-r2-bucket";
 import { assertDurableAdmittedAtWithinSkew, DurableAdmittedAtSkewError } from "../lib/durable-admission-clock";
@@ -158,10 +158,10 @@ import {
 import { investigateQuota } from "../lib/v3/online/budget";
 import { EXIT_PATH, exitResponse } from "../lib/v3/online/location";
 import { publicMcp } from "../lib/v3/cases/mcp";
-import { KEY_PATH, scopeDigest, type Claim } from "../lib/v3/online/signature";
+import { KEY_PATH, type Claim } from "../lib/v3/online/signature";
 import { issueAtEnd, publicSigningKey, signStudy } from "./investigation-issuer";
 import {
-  ADMISSION_HEADER, ADMISSION_VERSION, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, LEGACY_VERSION, parseInvestigation
+  ADMISSION_HEADER, ADMISSION_VERSION, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, LEGACY_VERSION, parseInvestigation, type Intent
 } from "../lib/v3/online/protocol";
 import { parseHostedScanPlan } from "../lib/v3/hosted-scan-plan";
 import {
@@ -222,7 +222,7 @@ import {
   assertPublicScanRateLimitCharge,
   chargeDurableScanJobReadRateLimit as chargeDurableScanJobReadRateLimitInStore,
   chargeEncryptedWatchReadRateLimit as chargeEncryptedWatchReadRateLimitInStore,
-  chargePublicIngressPreflightRateLimit as chargePublicIngressPreflightRateLimitInStore,
+  checkPublicIngress,
   chargeReportReadRateLimit as chargeReportReadRateLimitInStore,
   chargePublicScanRateLimit as chargePublicScanRateLimitInStore,
   commitPublicScanRateLimitedOperation,
@@ -304,10 +304,17 @@ type Env = {
   SITE_BEHAVIOR_LAB_CONTAINER_SHARDING?: string;
   SITE_BEHAVIOR_LAB_CONTAINER_SHARD_COUNT?: string;
   SITE_BEHAVIOR_LAB_DEPLOYMENT_ENVIRONMENT?: string;
+  SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT?: string;
+  SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256?: string;
   SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULTS?: string;
   SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN?: string;
   SITE_BEHAVIOR_LAB_REPORT_MIN_SURVIVAL_MS?: string;
   SITE_BEHAVIOR_LAB_REPORT_STORE_OPERATION_TIMEOUT_MS?: string;
+  SITE_BEHAVIOR_LAB_V3_DATA_DIR?: string;
+  SITE_BEHAVIOR_LAB_V3_SEED_DIR?: string;
+  SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION?: string;
+  SITE_BEHAVIOR_LAB_REQUIRE_EGRESS_REGION?: string;
+  SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN?: string;
   SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS?: string;
   SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT?: string;
   // "1" waives the Turnstile requirement for open access (atomic rate limit only).
@@ -533,6 +540,11 @@ export class ScannerContainer extends Container<Env> {
     SITE_BEHAVIOR_LAB_R2_BUCKET: requireContainerR2Bucket(this.env.SITE_BEHAVIOR_LAB_R2_BUCKET),
     SITE_BEHAVIOR_LAB_R2_PREFIX: this.env.SITE_BEHAVIOR_LAB_R2_PREFIX ?? "reports/",
     SITE_BEHAVIOR_LAB_SCANNER_EGRESS: "cloudflare-containers",
+    SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION: this.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION ?? "",
+    SITE_BEHAVIOR_LAB_REQUIRE_EGRESS_REGION: this.env.SITE_BEHAVIOR_LAB_REQUIRE_EGRESS_REGION ?? "",
+    SITE_BEHAVIOR_LAB_V3_DATA_DIR: this.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR ?? "",
+    SITE_BEHAVIOR_LAB_V3_SEED_DIR: this.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR ?? "",
+    SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN: this.env.SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN ?? "",
     // This Worker is the only ingress and rewrites X-Forwarded-For from the trusted
     // cf-connecting-ip on every forward (see forwardToContainer), so the container
     // can key its per-client rate limits on the real caller instead of collapsing
@@ -542,8 +554,6 @@ export class ScannerContainer extends Container<Env> {
     // this scanner (set via `vars` in wrangler.container.jsonc); "*" allows any
     // origin, which is safe here because the scan API uses no cookies.
     SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN: this.env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN ?? "*",
-    // Long Shields scans return 202 + jobId instead of holding the connection.
-    SITE_BEHAVIOR_LAB_ASYNC_SCANS: "1",
     SITE_BEHAVIOR_LAB_DURABLE_JOBS: this.env.SITE_BEHAVIOR_LAB_DURABLE_JOBS ?? "0",
     // Node owns the private fresh-DNS preparation gate and must observe the
     // exact non-secret feature flag. Encryption keys remain Worker-only.
@@ -576,7 +586,8 @@ export class ScannerContainer extends Container<Env> {
     SITE_BEHAVIOR_LAB_R2_ENDPOINT: this.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT ?? "",
     SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID: this.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID ?? "",
     SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY: this.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY ?? "",
-    // Optional v3 D1 HTTP metadata index, Browser Rendering PDFs, and regional workers.
+    // Forward only service-scoped tokens. The deploy token and configurable
+    // developer API endpoint are never inputs to the managed container.
     CLOUDFLARE_ACCOUNT_ID: this.env.CLOUDFLARE_ACCOUNT_ID ?? "",
     CLOUDFLARE_D1_DATABASE_ID: this.env.CLOUDFLARE_D1_DATABASE_ID ?? "",
     CLOUDFLARE_D1_API_TOKEN: this.env.CLOUDFLARE_D1_API_TOKEN ?? "",
@@ -612,7 +623,7 @@ export class ScannerContainer extends Container<Env> {
   }
 
   signInvestigation(input: Claim) {
-    return signStudy(this.ctx.storage, input);
+    return signStudy(this.ctx.storage, input, this.env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT);
   }
 
   chargeAdmissionAttempt(input: { clientHash: string }): PublicScanRateLimitResult {
@@ -908,11 +919,8 @@ export class ScannerContainer extends Container<Env> {
     );
   }
 
-  chargePublicIngressPreflightRateLimit(input: { clientHash: string }): PublicScanRateLimitResult {
-    const now = Date.now();
-    return this.ctx.storage.transactionSync(() =>
-      chargePublicIngressPreflightRateLimitInStore(this.ctx.storage.sql, input.clientHash, now)
-    );
+  publicIngressStatus(input: { clientHash: string; quota: PublicScanRateLimitCharge | null }) {
+    return this.ctx.storage.transactionSync(() => checkPublicIngress(this.ctx.storage.sql, input, Date.now()));
   }
 
   async ensureEncryptedWatchPumpWake(): Promise<boolean> {
@@ -2834,19 +2842,31 @@ export default {
   async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
+    // Decode path segments once and trim trailing slashes so percent-encoded or
+    // trailing-slash variants (e.g. /%61pi/v3/scan or /api/v3/scan/) cannot
+    // bypass Worker edge gates or retirement responses.
+    const decodedPathname = decodeCanonicalPath(url.pathname);
+    if (decodedPathname === null) {
+      return gateErrorResponse(
+        new EdgeScanGateError("Malformed request path.", 400, "request-rejected"),
+        request,
+        env
+      );
+    }
+
     // Node-private execution routes are never public, even if a caller tries to
     // smuggle the internal token header. Coordinator callbacks terminate here
     // and authenticate before any Durable Object mutation.
-    if (isDurableScanJobNodePrivatePath(url.pathname)) {
+    if (isDurableScanJobNodePrivatePath(decodedPathname)) {
       return privateRouteNotFound();
     }
-    const coordinatorPath = parseDurableScanJobCoordinatorPath(url.pathname);
+    const coordinatorPath = parseDurableScanJobCoordinatorPath(decodedPathname);
     if (coordinatorPath) {
       return handleDurableScanJobCoordinatorRequest(request, env, coordinatorPath);
     }
     if (
-      url.pathname === DURABLE_SCAN_JOB_COORDINATOR_PATH_PREFIX ||
-      url.pathname.startsWith(`${DURABLE_SCAN_JOB_COORDINATOR_PATH_PREFIX}/`)
+      decodedPathname === DURABLE_SCAN_JOB_COORDINATOR_PATH_PREFIX ||
+      decodedPathname.startsWith(`${DURABLE_SCAN_JOB_COORDINATOR_PATH_PREFIX}/`)
     ) {
       return privateRouteNotFound();
     }
@@ -2866,15 +2886,15 @@ export default {
       }
     }
 
-    if (url.pathname === EXIT_PATH) return exitResponse(request, request.cf);
+    if (decodedPathname === EXIT_PATH) return exitResponse(request, request.cf);
 
     // The public evidence catalogue never needs a scanner or a Durable
     // Object. Also terminate unsupported methods and subpaths at the edge.
-    if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) return publicMcp(request);
+    if (decodedPathname === "/mcp" || decodedPathname.startsWith("/mcp/")) return publicMcp(request);
 
     // One constant public key per deployment environment. There is no
     // lookup by report, URL, request id, digest or visitor identity.
-    if (url.pathname === KEY_PATH) {
+    if (decodedPathname === KEY_PATH) {
       if (url.search || !["GET", "HEAD"].includes(request.method)) return privateRouteNotFound();
       try {
         const key = await investigationKeyDocument(env.SCANNER);
@@ -2893,14 +2913,14 @@ export default {
     // always returned. Any other unserved path is forwarded and comes back as
     // the container's not-found page; a request for this one never reaches
     // or wakes the container.
-    if (url.pathname === "/api/metrics") {
+    if (decodedPathname === "/api/metrics") {
       return new Response(null, {
         status: 404,
         headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }
       });
     }
 
-    const encryptedWatchPath = parseEncryptedWatchPublicPath(url.pathname);
+    const encryptedWatchPath = parseEncryptedWatchPublicPath(decodedPathname);
     if (encryptedWatchPath) {
       if (url.search) {
         if (
@@ -2934,7 +2954,7 @@ export default {
     // container's own scan form (which has no Turnstile site key for this host
     // and so cannot scan). /api/*, /reports/:id, /_next/* and the rest still
     // serve from the container, so shared report links keep working.
-    if (request.method === "GET" && url.pathname === "/") {
+    if (request.method === "GET" && decodedPathname === "/") {
       const frontDoor = frontDoorOrigin(env);
       if (frontDoor) {
         return Response.redirect(frontDoor, 302);
@@ -2944,9 +2964,8 @@ export default {
     // This separately tests the visitor-facing edge dependencies without a
     // solved CAPTCHA, a monitor bypass, a scan submission, or quota consumption.
     // It is intentionally not folded into the operator synthetic's result.
-    if (request.method === "GET" && url.pathname === "/api/health/public-ingress" && !url.search) {
-      const refused = await chargePublicIngressPreflight(request, env);
-      if (refused) return refused;
+    if (decodedPathname === "/api/health/public-ingress") {
+      if (request.method !== "GET" || url.search) return privateRouteNotFound();
       return publicIngressPreflightResponse(request, env);
     }
 
@@ -2954,20 +2973,14 @@ export default {
     // the front Worker's open-access/Turnstile config, so overlay the edge gate's
     // own view onto its response, otherwise the UI never shows the Turnstile
     // widget the gate then requires, and every public scan 400s.
-    if (request.method === "GET" && url.pathname === "/api/health") {
-      return handleContainerHealthRequest(request, env);
-    }
-
-    // Decode path segments once and trim trailing slashes so percent-encoded or
-    // trailing-slash variants (e.g. /%61pi/v3/scan or /api/v3/scan/) cannot
-    // bypass Worker edge gates or retirement responses.
-    const decodedPathname = decodeCanonicalPath(url.pathname);
-    if (decodedPathname === null) {
-      return gateErrorResponse(
-        new EdgeScanGateError("Malformed request path.", 400, "request-rejected"),
-        request,
-        env
-      );
+    if (decodedPathname === "/api/health" && (request.method === "GET" || request.method === "HEAD")) {
+      const refusal = healthBurstGuard(request, env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN);
+      if (refusal) return refusal;
+      url.pathname = decodedPathname;
+      const read = new Request(url.href, { method: "GET", headers: request.headers, signal: request.signal });
+      const response = await handleContainerHealthRequest(read, env);
+      if (request.method === "GET") return response;
+      return new Response(null, { status: response.status, headers: response.headers });
     }
 
     // Legacy v1/v2 live scan routes are retired at the edge without waking the
@@ -3047,6 +3060,9 @@ export default {
           );
         }
         if (investigation && url.search) throw new EdgeScanGateError("Do not include query parameters.", 400);
+        if (investigation && !/^[0-9a-f]{40}$/.test(env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT ?? "")) {
+          return containerUnavailableResponse(request, env);
+        }
         await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal);
       } catch (error) {
         return gateErrorResponse(error, request, env);
@@ -3054,12 +3070,12 @@ export default {
       const forwardedHeaders = scanForwardHeaders(request.headers);
       const forwardedUrl = new URL(request.url);
       forwardedUrl.pathname = investigation ? INVESTIGATION_PATH : "/api/v3/scan";
-      let admitted: { scope: string | null } | undefined;
+      let admitted: { scope: Intent | null } | undefined;
       if (investigation) {
         // Only the bounded intent goes to Node. A challenge belongs at the edge.
         const plan = parseInvestigation(body);
         if (!plan.ok) return gateErrorResponse(new EdgeScanGateError(plan.message, plan.status), request, env);
-        admitted = { scope: plan.intent.version !== LEGACY_VERSION ? scopeDigest(plan.intent) : null };
+        admitted = { scope: plan.intent.version !== LEGACY_VERSION ? plan.intent : null };
         body = JSON.stringify(plan.intent);
         forwardedHeaders.delete("cf-turnstile-response");
         forwardedHeaders.delete("content-length");
@@ -3901,7 +3917,7 @@ async function forwardToContainer(
   request: Request,
   env: Env,
   trustedInternalToken?: string,
-  investigationAdmitted?: { scope: string | null }
+  investigationAdmitted?: { scope: Intent | null }
 ): Promise<Response> {
   // The container keys its per-client rate limits on the rightmost
   // X-Forwarded-For entry (SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1). This Worker
@@ -3957,16 +3973,15 @@ async function forwardToContainer(
   }
   if (trustedInternalToken) headers.set(DURABLE_SCAN_JOB_INTERNAL_HEADER, trustedInternalToken);
 
-  // One warm singleton instance keeps the scanner's in-memory async job queue
-  // coherent (a client polls /api/scans/:id on the same instance). Shard on a
-  // key here once a single instance is not enough.
+  // The active scanner uses one default instance and one local browser pool.
   try {
     return await forwardContainerResponseWithinDeadline(
       (signal) =>
         getContainer(env.SCANNER).fetch(
           new Request(request, { headers, signal })
         ).then(response => investigationAdmitted?.scope ?
-          issueAtEnd(response, investigationAdmitted.scope, claim => getContainer(env.SCANNER).signInvestigation(claim)) : response),
+          issueAtEnd(response, investigationAdmitted.scope, env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT,
+            claim => getContainer(env.SCANNER).signInvestigation(claim)) : response),
       { signal: request.signal, ...(investigationAdmitted ? { timeoutMs: FORWARD_MS } : {}) }
     );
   } catch (error) {
@@ -3999,26 +4014,6 @@ function frontDoorOrigin(env: Env): string | null {
   }
 }
 
-/**
- * Charge one ingress preflight to its client (lib/public-scan-rate-limit-store.ts,
- * per client only). A refusal is the gate's ordinary 429 with Retry-After.
- * When the charge itself cannot be taken, the preflight is answered anyway:
- * its own quota peek reads the same store and reports it unavailable, so the
- * answer stays true without a second refusal sentence for the same fault.
- */
-async function chargePublicIngressPreflight(request: Request, env: Env): Promise<Response | null> {
-  let charge: PublicScanRateLimitResult;
-  try {
-    const clientHash = await publicClientHash(request.headers);
-    charge = await getContainer(env.SCANNER).chargePublicIngressPreflightRateLimit({ clientHash });
-  } catch (error) {
-    console.error("Could not charge the public ingress preflight.", error);
-    return null;
-  }
-  const refusal = publicIngressPreflightRefusal(charge);
-  return refusal ? gateErrorResponse(refusal, request, env) : null;
-}
-
 async function publicIngressPreflightResponse(request: Request, env: Env): Promise<Response> {
   const gate = publicScanGateStatus({
     accessToken: env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN,
@@ -4031,14 +4026,11 @@ async function publicIngressPreflightResponse(request: Request, env: Env): Promi
     turnstileSecret: env.TURNSTILE_SECRET_KEY,
     acceptNoTurnstileRisk: env.SITE_BEHAVIOR_LAB_ACCEPT_NO_TURNSTILE_RISK
   });
-  const turnstileConfiguration = gate.turnstile
-    ? await turnstileConfigurationProbes.get(env.TURNSTILE_SECRET_KEY?.trim() ?? "")
-    : "misconfigured";
-
-  let quotaReadiness: "ready" | "unavailable" = "unavailable";
-  if (gate.openAccess) {
-    try {
-      const quota = await getContainer(env.SCANNER).peekPublicScanRateLimit({
+  let quotaReadiness: "ready" | "unavailable";
+  try {
+    const { charge, quotaReady } = await getContainer(env.SCANNER).publicIngressStatus({
+      clientHash: await publicClientHash(request.headers),
+      quota: gate.openAccess ? {
         scope: "public",
         clientHash: PUBLIC_INGRESS_PREFLIGHT_CLIENT_HASH,
         cost: 1,
@@ -4050,12 +4042,17 @@ async function publicIngressPreflightResponse(request: Request, env: Env): Promi
           env.SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_DAY,
           DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_DAY
         )
-      });
-      quotaReadiness = quota.allowed ? "ready" : "unavailable";
-    } catch {
-      quotaReadiness = "unavailable";
-    }
+      } : null
+    });
+    const refusal = publicIngressPreflightRefusal(charge);
+    if (refusal) return gateErrorResponse(refusal, request, env);
+    quotaReadiness = quotaReady ? "ready" : "unavailable";
+  } catch {
+    return containerUnavailableResponse(request, env);
   }
+  const turnstileConfiguration = gate.turnstile
+    ? await turnstileConfigurationProbes.get(env.TURNSTILE_SECRET_KEY?.trim() ?? "")
+    : "misconfigured";
 
   const ready =
     gate.authenticated === false &&
@@ -4092,6 +4089,8 @@ async function publicIngressPreflightResponse(request: Request, env: Env): Promi
   });
 }
 
+
+const healthBurstGuard = createHealthBurstGuard();
 
 async function handleContainerHealthRequest(request: Request, env: Env): Promise<Response> {
   try {
@@ -4226,6 +4225,14 @@ async function patchHealthResponse(response: Response, env: Env, signal?: AbortS
           DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_DAY
         )
       };
+  if (health.scansAvailable !== true && health.checks && typeof health.checks === "object") {
+    health.checks = { ...health.checks, v3Readiness: "unavailable" };
+  }
+  // Never forward claims about the edge executable from the scanner.
+  const revision = env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT;
+  const bundle = env.SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256;
+  health.workerDeployment = revision && /^[0-9a-f]{40}$/.test(revision) ? revision : null;
+  health.workerBundleSha256 = bundle && /^[0-9a-f]{64}$/.test(bundle) ? bundle : null;
   const body = JSON.stringify(health);
 
   // Preserve the container's headers (CORS, content-type); drop the now-stale length.
@@ -4633,8 +4640,8 @@ async function gateScanRequest(
   };
   const secret = env.TURNSTILE_SECRET_KEY?.trim();
   if (secret) {
-    const token =
-      typeof payload.turnstileToken === "string" ? payload.turnstileToken : request.headers.get("cf-turnstile-response") || "";
+    const bodyToken = typeof payload.turnstileToken === "string" ? payload.turnstileToken.trim() : "";
+    const token = bodyToken || request.headers.get("cf-turnstile-response")?.trim() || "";
     // Leave a one-use challenge intact when quota is already exhausted.
     // A concurrent request can still win, so the final charge remains atomic.
     if (token) {

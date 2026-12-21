@@ -761,10 +761,10 @@ following refer to one reviewed commit:
 2. Fresh npm, RustSec, Trivy filesystem, and smoke-tested-image gates;
    dependency installation; app and Cloudflare typechecks; unit tests;
    production build; static build/smoke; Chromium smoke; and Docker public-R2
-   smoke are green for that SHA. The exact-SHA attestation job is green, all
-   three bundles are preserved, and the two evidence manifests plus the
-   canonical container package-inventory subject pass an
-   independent GitHub readback for that repository. See
+   smoke are green for that SHA. The image publisher and exact-SHA
+   attestation jobs must pass. Preserve and verify the evidence manifests,
+   package inventory, Worker module, published image reference, split
+   build records and formal-verification evidence. See
    [`docs/supply-chain-assurance.md`](docs/supply-chain-assurance.md) for the
    exact claims and remaining external gates.
 3. The changelog records the declared release in its dated section.
@@ -796,16 +796,17 @@ these exact identities converge:
 | GitHub source | `origin/main` and remote `main` |
 | promoted source | remote `production` and successful CI SHA |
 | deployment control | verified Cloudflare trigger or exact manual deploy receipt |
-| scanner runtime | `/api/health` full deployment SHA and ready posture |
+| scanner runtime | `/api/health` container and Worker commits, tested Worker SHA-256 and ready posture |
 | Pages runtime | `/deployment.json` full deployment SHA |
-| CI artifacts | static evidence, container evidence plus canonical package inventory, and all three attestation bundles named for that SHA |
+| CI artifacts | attested export, image and package evidence, Worker module and published digest from the selected main run |
 | live operations | canonical Production Health success for that SHA |
 
-A deploy operation may report success before either origin converges. Wait for
-both live receipts. The CI container image receipt describes the image CI
-tested; the Cloudflare dashboard/build configuration or exact manual deploy
-receipt must establish how the live artifact was produced. Live health proves
-source identity, not byte-for-byte image parity.
+Wait for both deployment records and a subsequent production health
+sample. `scripts/verify-release-production.mjs` checks the readbacks,
+identity and chronology. Schema 3 release receipts include the immutable
+container reference and Worker SHA-256 in `production`. Preserve earlier
+receipts exactly as issued. The health response alone cannot establish
+which bytes the provider ran.
 
 The policy must remain `development` while branch governance allows unreviewed
 or unchecked advancement, or while the Cloudflare deployment path is not

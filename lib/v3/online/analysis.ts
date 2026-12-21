@@ -241,9 +241,9 @@ function dataNotes(file: Case, rows: Sample[]) {
     .filter(r => viewed(r) && response(r)).flatMap(r => r.fields)));
   const matched = qualifying(home, (_, r) => viewed(r) && !!r.client && r.client === r.wire?.ga);
   const signals = unique(ordinary.filter(s => s.usable).flatMap(s => s.visit!.fingerprint?.signals ?? []));
-  const cross = home.map(s => [s, ordinary.find(other => other.profile === s.profile && other.step.page === 2)] as const);
-  const joined = count(home, (v, s) => {
-    const other = cross.find(([a]) => a === s)?.[1];
+  const related = new Map(ordinary.filter(s => s.step.page === 2).map(s => [s.profile, s]));
+  const joined = count(home.filter(s => related.has(s.profile)), (v, s) => {
+    const other = related.get(s.profile);
     if (!other?.usable || !other.visit) return null;
     const comparable = (page: Visit) => page.observed.requests.filter(r => viewed(r) && response(r) && r.client !== null);
     const first = comparable(v);

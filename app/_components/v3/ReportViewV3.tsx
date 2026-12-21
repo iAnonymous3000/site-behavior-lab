@@ -12,7 +12,7 @@ import {
   describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3,
   FINGERPRINT_COUNT_SCOPE_V3, policyExcerptsV3
 } from "@/lib/v3/report-evidence";
-import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence } from "@/lib/v3/findings";
+import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence, visitFindings, printedFindings } from "@/lib/v3/findings";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
 import { redactUrlV3, storedReportV3Digest } from "@/lib/v3/redaction";
 import {
@@ -34,15 +34,13 @@ import { planV3ReportDownload, reportSiteDomainV3, toPublicScanReportV3 } from "
 import {
   buildReportHighlightsV3,
   extractThirdPartyRedirectHopsV3,
-  formatArmProbeCountV3,
-  isPartialNetworkCoverageV3,
-  isVisitMeasuredV3
+  formatArmProbeCountV3
 } from "@/lib/v3/scanner/summary";
+import { filterTrackingCnameCloaksV3 } from "@/lib/v3/cname-hosts";
 import {
   beaconDisplayNamesV3,
   beaconEndpointModeLabelV3,
   countElevatedFingerprintKindsV3,
-  filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
   formatProbeNameV3,
   formatProbeReasonV3,
@@ -76,36 +74,6 @@ function storageMeasurement(row: ScanArmV3["storage"][number], legacy: boolean):
   return `${row.valueBytes} ${unit}${row.valueBytes === 1 ? "" : "s"}`;
 }
 
-// Use the same findings as the print view. Lead with a recording failure or
-// coverage limit before an observation, even on reports with older findings.
-function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlightV3[]) {
-  const network = arm.probes.network;
-  const incomplete = network.status === "complete" && Boolean(network.omittedCount || network.reason);
-  const skipped = network.status === "skipped";
-  const visible = highlights.filter(({ id }) => {
-    if (skipped) return ["older-scanner-withheld", "visit-incomplete", "shields-unavailable"].includes(id);
-    return !incomplete || (id !== "minimal-footprint" && id !== "third-party-footprint");
-  });
-  const failure = visible.find(({ id }) =>
-    id === "visit-incomplete" || id === "shields-unavailable" || id === "network-unavailable"
-  );
-  if (!failure && (skipped || incomplete)) {
-    return {
-      title: skipped ? "The network check did not run." : "The request record is incomplete.",
-      detail: skipped
-        ? "This visit cannot tell us which other sites the page contacted."
-        : "The request counts are lower bounds. Other connections may have gone unrecorded.",
-      remaining: visible
-    };
-  }
-  const lead = failure ?? visible.find(({ id }) => id !== "older-scanner-withheld") ?? visible[0];
-  return {
-    title: lead?.title ?? "This visit produced no summary finding.",
-    detail: lead?.detail ?? "Check which measurements were available before interpreting the evidence.",
-    explainContacts: lead?.id === "third-party-footprint",
-    remaining: visible.filter((item) => item !== lead)
-  };
-}
 
 // The server makes every scroll region reachable before hydration. Once layout
 // is known, remove redundant tab stops and track changes in both widths.
@@ -252,7 +220,7 @@ export function ReportViewV3({
     [activeArmIndex, activeArm, report, catalogDigest]
   );
   const findings = visitFindings(activeArm, computedHighlights);
-  const minimalFootprint = computedHighlights.find(item => item.id === "minimal-footprint");
+  const minimalFootprint = findings.visible.find(item => item.id === "minimal-footprint");
   const typing = typingEvidenceV3(activeArm);
   const unknownZero = !armCountDisplayV3(activeArm, "keystrokes").label && typing.exercised && typing.observed === null;
   const typingCount = unknownZero ? "Unknown" : formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
@@ -413,7 +381,7 @@ export function ReportViewV3({
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
   function openLocalPrintView(autoPrint: boolean) {
@@ -1501,7 +1469,7 @@ export function ReportViewV3({
                           {ws.framesSent} / {ws.framesReceived}
                         </td>
                         <td className={styles.num}>
-                          {ws.bytesSent.toLocaleString()} / {ws.bytesReceived.toLocaleString()} B
+                          {ws.bytesSent.toLocaleString("en-US")} / {ws.bytesReceived.toLocaleString("en-US")} B
                         </td>
                       </tr>
                     ))}
@@ -1891,7 +1859,7 @@ const LOCAL_PRINT_LIMITS = "This visit describes one browser session. Missing ob
 export function renderLocalSummaryHtmlV3(
   report: ScanReportV3,
   arm: ScanArmV3,
-  highlights: readonly { title: string; detail: string }[]
+  highlights: readonly ReportHighlightV3[]
 ): string {
   const display = toPublicScanReportV3(report, "display");
   const comparison = describeVisitComparisonsV3(display);
@@ -1918,16 +1886,9 @@ export function renderLocalSummaryHtmlV3(
   const totalRequestsText = formatArmProbeCountV3(arm, "network", arm.summary.totalRequests);
   const cookiesText = formatArmProbeCountV3(arm, "cookies", arm.summary.cookiesTotal);
   const entitiesText = formatArmProbeCountV3(arm, "network", arm.summary.distinctEntities);
-  const highlightItems = highlights.length
-    ? highlights
-        .map(
-          (h) =>
-            `<li><strong>${escapeLocalHtml(h.title)}</strong><div>${escapeLocalHtml(h.detail)}</div></li>`
-        )
-        .join("")
-    : isVisitMeasuredV3(arm) && !isPartialNetworkCoverageV3(arm)
-      ? "<li>No elevated behavioral signals observed during this visit.</li>"
-      : "<li>No additional highlight items were generated for this visit; inspect the load outcome and check coverage above.</li>";
+  const highlightItems = printedFindings(arm, highlights)
+    .map((h) => `<li><strong>${escapeLocalHtml(h.title)}</strong><div>${escapeLocalHtml(h.detail)}</div></li>`)
+    .join("");
   return `<!doctype html>
 <html lang="en">
 <head>

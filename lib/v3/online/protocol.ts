@@ -8,8 +8,10 @@ export const INVESTIGATION_PATH = "/api/v3/investigate";
 export const LEGACY_VERSION = "sbl-online/1";
 export const SECOND_VERSION = "sbl-online/2";
 export const THIRD_VERSION = "sbl-online/3";
-export const ONLINE_VERSION = "sbl-online/4";
-export const hasReview = (version: string) => version === THIRD_VERSION || version === ONLINE_VERSION;
+export const FOURTH_VERSION = "sbl-online/4";
+export const ONLINE_VERSION = "sbl-online/5";
+export const hasLocation = (version: string) => version === FOURTH_VERSION || version === ONLINE_VERSION;
+export const hasReview = (version: string) => version === THIRD_VERSION || hasLocation(version);
 // The ingress marker versions edge admission, independently of the study.
 export const ADMISSION_VERSION = "sbl-online/1";
 export const ADMISSION_HEADER = "x-sbl-investigation-admitted";
@@ -57,8 +59,8 @@ const fields = {
   choices: bool, markers: bool
 };
 const legacy = object({ version: oneOf(LEGACY_VERSION), ...fields });
-const current = object({ version: oneOf(SECOND_VERSION, THIRD_VERSION, ONLINE_VERSION), ...fields, repeat: bool });
-const american = object({ version: oneOf(ONLINE_VERSION), ...fields, repeat: bool, requireUS: fields.authorized });
+const current = object({ version: oneOf(SECOND_VERSION, THIRD_VERSION, FOURTH_VERSION, ONLINE_VERSION), ...fields, repeat: bool });
+const american = object({ version: oneOf(FOURTH_VERSION, ONLINE_VERSION), ...fields, repeat: bool, requireUS: fields.authorized });
 export type Intent = ReturnType<typeof legacy> | ReturnType<typeof current> | ReturnType<typeof american>;
 export function readIntent(input: unknown): Intent {
   if (input && typeof input === "object" && "version" in input && input.version === LEGACY_VERSION) return legacy(input);

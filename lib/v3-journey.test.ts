@@ -20,6 +20,26 @@ const settings = () => parsePlan(JSON.parse(readFileSync("docs/experiments/mozil
 const signal = new AbortController().signal;
 const hex = (s:string) => createHash("sha256").update(s).digest("hex");
 
+test("a later page failure cannot erase the earlier cross-page comparison", () => {
+  const file = study();
+  file.pageCount = 3;
+  file.variants = ["default"];
+  const page = file.profiles[0].visits[2];
+  const item = (pageNumber: number) => ({
+    ...page, page: pageNumber,
+    requests: [{ ...page.requests[0], destination: "example.org", kind: "ga4" as const, events: ["page_view" as const],
+      delivery: "response" as const, status: 200, client: 1 }]
+  });
+  file.profiles = [{ variant: "default", round: 1, visits: [item(1), item(2), { ...item(3), gaps: ["navigation"] }] }];
+  const check = journeyFindings(file).checks.find(c => c.key === "cross-page")!;
+  assert.ok(check.records.length > 0);
+  assert.ok(check.records.every(r => r.result && r.path.endsWith("/visits/1")));
+  file.profiles[0].visits.reverse();
+  const reversed = journeyFindings(file).checks.find(c => c.key === "cross-page")!;
+  assert.equal(reversed.records[0].result, null, "an earlier gap still withholds the comparison");
+  assert.ok(reversed.records[0].path.endsWith("/visits/2"));
+});
+
 test("a recipe has fixed denominators and reversed page and condition order, with no implicit interaction", () => {
   const p = settings();
   const runs = design(p.variants,p.rounds,p.pages.length);
@@ -151,6 +171,9 @@ test("reduce fields in memory, reject duplicate identity and preflight matches a
   assert.equal(row.fragmentMarker,false);
   assert.deepEqual(row.fields,["page-location","page-title"]);
   assert.doesNotMatch(JSON.stringify([row,wire,a]),/997766|privateMarker|queryMarker":"/);
+  const repeated = reduceRequest({ method: "GET", url: url.replace("dl=", "dl=&dl=") }, 1, 0, false,
+    "example.org", a, p.settings, { query: "queryMarker", fragment: "fragmentMarker" })!;
+  assert.ok(repeated.queryMarker && repeated.fields.includes("page-location"));
   const ambiguous=read("POST","cid=333.888&en=scroll")!;
   assert.equal(ambiguous.complete,false);
   assert.equal(ambiguous.client,null);

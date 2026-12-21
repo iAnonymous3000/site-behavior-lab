@@ -10,7 +10,7 @@ function stopped(intent) {
   const visit = {
     ...(intent.version !== "sbl-online/1" ? { detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
       choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false,
-      ...(["sbl-online/3", "sbl-online/4"].includes(intent.version) ? { review: { ...(intent.version === "sbl-online/4" ? { contexts: null } : {}), linkedFrom: null, date: null, names: [], links: [], flows: [], limited: false, incompleteFields: false, writer: null } } : {}) } } : {}),
+      ...(["sbl-online/3", "sbl-online/4", "sbl-online/5"].includes(intent.version) ? { review: { ...(["sbl-online/4", "sbl-online/5"].includes(intent.version) ? { contexts: null } : {}), linkedFrom: null, date: null, names: [], links: [], flows: [], limited: false, incompleteFields: false, writer: null } } : {}) } } : {}),
     document: "entry", control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false,
     before: null, after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
     incompleteLinks: false, attributionLinks: null, externalAttributionLinks: null,
@@ -22,7 +22,7 @@ function stopped(intent) {
     }
   };
   return {
-    ...(intent.version === "sbl-online/4" ? { location: { placement: null, before: null, after: null } } : {}),
+    ...(["sbl-online/4", "sbl-online/5"].includes(intent.version) ? { location: { placement: null, before: null, after: null } } : {}),
     intent, origin: intent.origin, startedAt: "2026-12-01T00:00:00.000Z", chromium: "150.0.0.0", elapsed: 65,
     discovery: [{ path: "/", visit }], related: null, profiles: [], stop: "entry-unavailable"
   };
@@ -374,6 +374,13 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await open(Buffer.from(JSON.stringify(invalid)));
     await page.getByText(/Could not open this file/).waitFor();
     assert.equal(await report.count(), 0);
+    // A missing browser capability cannot turn a signed file into an
+    // unsigned one or send a private study to the scanner for verification.
+    await page.evaluate(() => { Object.defineProperty(crypto, "subtle", { value: undefined, configurable: true }); });
+    await open(data);
+    await page.getByText(/This browser cannot verify signed evidence here/).waitFor();
+    assert.equal(await report.count(), 0);
+    await page.evaluate(() => { Reflect.deleteProperty(crypto, "subtle"); });
     assert.equal(starts, before);
     assert.deepEqual(requests, []);
     assert.deepEqual(external, []);

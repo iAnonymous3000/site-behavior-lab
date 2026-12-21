@@ -81,8 +81,13 @@ function examine(command: { extended: boolean; url: string; action: Action; prev
     const group = Array.from(el.form.elements).filter((r): r is HTMLInputElement =>
       r instanceof HTMLInputElement && r.type === "radio" && r.name === el.name && r !== el);
     if (group.length !== 1 || !/^(?:yes|on|true|1|granted|accept)$/i.test(group[0].value)) continue;
-    const description = (el.id + " " + el.name + " " + (el.closest("fieldset")?.querySelector("legend")?.textContent ?? ""))
-      .replace(/[_-]/g, " ");
+    const legend = el.closest("fieldset")?.querySelector("legend")?.textContent?.trim();
+    if (!legend) continue;
+    const description = (el.name + " " + legend).replace(/[_-]/g, " ");
+    // Answering "No" to a negative question can opt the visitor in.
+    if (/\b(?:opt\s*out|not|no|never|stop|disable\w*|reject\w*|deny|decline\w*|withdraw\w*|refuse\w*|block\w*|without|off|disallow\w*|object|prevent\w*|avoid\w*)\b|n['’]t\b/i.test(description)) {
+      return { ...none, kind: "unsupported", success };
+    }
     const a = /\b(?:analytics|statistics|measurement)\b/i.test(description);
     const p = /\b(?:preferences?|personalization|functional)\b/i.test(description);
     if (a !== p) fields.push({ input: el, label, type: a ? "analytics" : "preference" });

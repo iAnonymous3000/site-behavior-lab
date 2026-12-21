@@ -31,8 +31,8 @@ const RSA_EXPONENT_65537 = "AQAB";
  */
 export const KEY_SET_TRUST_MS = 5 * 60_000;
 /**
- * After any fetch finishes, a miss waits this long to fetch again, so a stream of
- * unknown key ids, or an outage, costs one fetch per interval. Misses that arrive
+ * Successful lookups throttle unknown ids for this long. While no key set is
+ * usable, failed attempts back off from one second to this cap. Misses that arrive
  * before a fetch has finished each fetch: see AccessKeySet.
  */
 export const KEY_SET_REFETCH_INTERVAL_MS = 30_000;
@@ -187,6 +187,8 @@ export class AccessKeySet {
   /** When the fetch behind `keys` began, so a slow fetch earns no extra trust. */
   private keysFetchStartedAt: number | null = null;
   private lastFetchFinishedAt: number | null = null;
+  private failedRefreshes = 0;
+  private newestCompletion = 0;
   private fetchesStarted = 0;
   private newestFetchApplied = 0;
 
@@ -202,7 +204,10 @@ export class AccessKeySet {
     const trusted = isWithin(this.keysFetchStartedAt, now, KEY_SET_TRUST_MS);
     const known = trusted ? this.keys.get(keyId) : undefined;
     if (known !== undefined) return known;
-    if (isWithin(this.lastFetchFinishedAt, now, KEY_SET_REFETCH_INTERVAL_MS)) return trusted ? "unknown-key" : "keys-unavailable";
+    const cooldown = !trusted && this.failedRefreshes > 0
+      ? Math.min(KEY_SET_REFETCH_INTERVAL_MS, 1000 * 2 ** (this.failedRefreshes - 1))
+      : KEY_SET_REFETCH_INTERVAL_MS;
+    if (isWithin(this.lastFetchFinishedAt, now, cooldown)) return trusted ? "unknown-key" : "keys-unavailable";
     return this.fetchThenLookUp(keyId);
   }
 
@@ -212,7 +217,11 @@ export class AccessKeySet {
     const sequence = this.fetchesStarted;
     const fetched = await this.fetchKeys();
     const finishedAt = this.now();
-    this.lastFetchFinishedAt = finishedAt;
+    if (sequence > this.newestCompletion) {
+      this.newestCompletion = sequence;
+      this.lastFetchFinishedAt = finishedAt;
+      this.failedRefreshes = fetched === null ? Math.min(6, this.failedRefreshes + 1) : 0;
+    }
     if (fetched !== null && sequence > this.newestFetchApplied) {
       this.newestFetchApplied = sequence;
       this.keys = fetched;

@@ -354,7 +354,7 @@ test("due driver reuse kicks the existing alarm instead of postponing it", () =>
 test("Worker keeps the durable coordinator and pump separate from public scan submission", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
   assert.match(source, /assertDurableAdmissionCommitActive\(commitNotAfter, now\)/);
-  assert.match(source, /isDurableScanJobNodePrivatePath\(url\.pathname\)/);
+  assert.match(source, /isDurableScanJobNodePrivatePath\(decodedPathname\)/);
   assert.match(source, /stripDurableScanJobInternalHeaders\(request\.headers\)/);
   assert.match(
     source,
@@ -453,7 +453,7 @@ test("public v3 scans charge up front and only watch creation defers the charge"
 
   assert.equal(source.match(/\bawait gateScanRequest\(/g)?.length, 2, "recheck every submission path");
   const charged = requireIndex(fetchHandler, 'await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal)');
-  const admitted = requireIndex(fetchHandler, "admitted = { scope: plan.intent.version !== LEGACY_VERSION ? scopeDigest(plan.intent) : null }");
+  const admitted = requireIndex(fetchHandler, "admitted = { scope: plan.intent.version !== LEGACY_VERSION ? plan.intent : null }");
   const forward = requireIndex(fetchHandler, "return forwardToContainer(forwarded, env, undefined, admitted)");
   assert.ok(charged < admitted && admitted < forward,
     "v3 must gate the submission before binding the admitted investigation scope and forwarding");
@@ -672,7 +672,7 @@ test("Worker health performs the edge key upgrade and fail-closed downgrade", as
   const fetchHandler = sliceBetween(source, "export default", "type DurableScanJobConfig", "source");
   assert.ok(
     requireIndex(fetchHandler, "durableReplayFaultIngressIntent(env)", "fetchHandler") <
-      requireIndex(fetchHandler, 'url.pathname === "/api/health"', "fetchHandler"),
+      requireIndex(fetchHandler, 'decodedPathname === "/api/health"', "fetchHandler"),
     "the staging whole-origin token gate must run before health can touch the container"
   );
   assert.match(

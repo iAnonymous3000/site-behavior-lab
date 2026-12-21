@@ -8,7 +8,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "invocation_logs": false }
   },
 
   // Document the complete staging-only secret contract for tooling and local
@@ -38,6 +39,8 @@
   ],
 
   "vars": {
+    "SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT": "__SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT__",
+    "SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN": "https://scan-staging.sitebehavior.org",
     "SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN": "https://sitebehavior.org",
 
     // The staging scan-access-token secret is mandatory. Public access and its

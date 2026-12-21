@@ -54,6 +54,7 @@ export type ScanRuntimeHealth = {
   scansAvailable?: boolean;
   warnings?: string[];
   checks?: {
+    v3Readiness?: "ready" | "degraded" | "unavailable";
     adblock?: {
       active?: boolean;
       engine?: "loaded" | "unavailable";
@@ -341,6 +342,8 @@ function isChecks(value: unknown): value is NonNullable<ScanRuntimeHealth["check
       return false;
     }
   }
+  if (value.v3Readiness !== undefined && value.v3Readiness !== "ready" &&
+      value.v3Readiness !== "degraded" && value.v3Readiness !== "unavailable") return false;
   if (value.v3ReportStore !== undefined) {
     if (!isRecord(value.v3ReportStore)) return false;
     if (typeof value.v3ReportStore.healthy !== "boolean" || typeof value.v3ReportStore.schemaReady !== "boolean") {

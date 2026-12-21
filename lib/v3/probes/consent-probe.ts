@@ -13,6 +13,7 @@ import {
   tcfReadIsSettledAndApplies
 } from "../../consent-verification";
 import { isThirdParty } from "../../domain-utils";
+import { cookieBotFieldsV3 } from "../consent-cookie";
 import type {
   ConsentBannerAuditV3,
   ConsentModeV3,
@@ -514,9 +515,13 @@ function consentVerdictV3(
   }
   for (const signal of googleConsentMode) {
     if (!settledSignalV3(signal, clickedAtMs, settleMs)) continue;
-    if (signal.adStorage === "granted" && signal.analyticsStorage === "granted") signals.push("granted");
-    else if (signal.adStorage === "denied" && signal.analyticsStorage === "denied") signals.push("denied");
-    else if (signal.adStorage !== "unknown" || signal.analyticsStorage !== "unknown") signals.push("mixed");
+    const states = [signal.adStorage, signal.analyticsStorage];
+    if (signal.adUserData !== undefined || signal.adPersonalization !== undefined) {
+      states.push(signal.adUserData ?? "unknown", signal.adPersonalization ?? "unknown");
+    }
+    if (states.every(state => state === "granted")) signals.push("granted");
+    else if (states.every(state => state === "denied")) signals.push("denied");
+    else if (states.some(state => state !== "unknown")) signals.push("mixed");
   }
   const expected = mode === "accept-all" ? "granted" : "denied";
   if (signals.includes(expected === "granted" ? "denied" : "granted")) return "contradicted";
@@ -589,19 +594,21 @@ export function evaluateConsentVerificationV3(input: {
   for (const cookie of siteCookies) {
     if (cookie.name === "OptanonConsent") {
       const params = decodeSafe(cookie.value).split("&").filter(p => p.trim().startsWith("groups="));
-      const parsed = params.length === 1 ? onetrustObservedState(cookie.value) : { parsed: false as const };
+      const counts = new URLSearchParams(decodeSafe(cookie.value)).getAll("interactionCount");
+      const hasDefault = counts.length > 1 || (counts.length === 1 && !/^[1-9]\d{0,8}$/.test(counts[0]));
+      const parsed = params.length === 1 && !hasDefault ? onetrustObservedState(cookie.value) : { parsed: false as const };
       cmpCookies.push({
         cmp: "OneTrust", cookieName: ONETRUST_CONSENT_COOKIE,
         state: parsed.parsed ? asConsentSignal(parsed.observed) : "unknown"
       });
     } else if (cookie.name === "CookieConsent") {
-      const val = decodeSafe(cookie.value);
-      const marketing = /marketing:(true|false)/i.exec(val)?.[1]?.toLowerCase();
-      const stats = /statistics:(true|false)/i.exec(val)?.[1]?.toLowerCase();
+      const fields = cookieBotFieldsV3(decodeSafe(cookie.value));
+      const flags = [fields?.get("marketing"), fields?.get("statistics")];
+      if (fields?.has("preferences")) flags.push(fields.get("preferences"));
       let state: ConsentSignalStateV3 = "unknown";
-      if (marketing === "true" && stats === "true") state = "granted";
-      else if (marketing === "false" && stats === "false") state = "denied";
-      else if (marketing || stats) state = "mixed";
+      if (flags.every(value => value === "true")) state = "granted";
+      else if (flags.every(value => value === "false")) state = "denied";
+      else if (flags.some(value => value !== undefined)) state = "mixed";
       cmpCookies.push({ cmp: "Cookiebot", cookieName: "CookieConsent", state });
     } else if (cookie.name === "didomi_token") {
       cmpCookies.push({ cmp: "Didomi", cookieName: "didomi_token", state: "unknown" });

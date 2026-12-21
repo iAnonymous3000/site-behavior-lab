@@ -2,8 +2,8 @@
 
 This register lists what the bounded formal verification suites hold, each in
 one form: for all inputs in a domain D, under bounds B and axioms A, code F
-satisfies property P, checked by test T, whose name is in its file at commit C
-and not at C's first parent. Each row is a statement about this repository's
+satisfies property P, checked by test T in the stated source revision.
+Each row is a statement about this repository's
 own code over a closed, finite domain, and says nothing of what a browser, a
 page or a network hands that code.
 
@@ -14,16 +14,11 @@ about a Rust function for every value of a type. The unit suite runs neither
 tool. Each such row says where the tool runs, what the unit suite holds in its
 place, and what the tool was trusted for.
 
-The [active suites](#files) include the investigation workspace, the
-address kernel and v3 comparisons. Use of `lib/finite-check.ts` alone does
-not put a test in this register. Review each claim against its suite and
-the code the suite exercises.
-
-Commit `2bffb6d1` removed `lib/formal-verification-register.test.ts`.
-That guard compared register entries with source text and Git history.
-The [release gate](#release-status) now checks the signed execution report
-for the 13 required suites. Matching these entries to the tests and reviewing
-the scope of each claim are manual tasks.
+The [release gate](#release-status) requires all 17 suites. The
+[execution scopes](#files) distinguish live scanner checks from tests of
+archived formats, the inactive workspace and test infrastructure. The
+register guard and release producer check file and test names. Reviewing
+the scope, assumptions and correctness of each claim still requires a person.
 
 ## What a row says
 
@@ -40,7 +35,7 @@ Each claim row has these fields, in this order:
 - **Tests:** T, each test the row rests on, by its file and its exact name as the source spells it, template placeholders included. A row with a Checked by field may state none, with the reason; no other row may.
 - **Variants:** the tests that hold the check to broken variants of the code: a family of templated tests by the start of their names, or a test by its exact name, or none with the reason.
 - **Members:** the entries of a cited family's table that this row rests on, where the family holds members for other rows too. This field is optional.
-- **Commit:** C, a full commit id, an ancestor of the checked-out commit and a commit object, in whose tree each cited test and family is present, and in whose first parent none is.
+- **Commit:** The introduction commit for older rows or the execution report's source for current claims.
 
 A family is cited whole, and a row rests only on the members caught by a
 property it states. A family matches only templated test names; a variant test
@@ -82,10 +77,10 @@ from claims about actual browser behavior.
 
 ## What the commit means
 
-The Commit field identifies an ancestor containing the cited tests whose
-first parent had none of them. It records the introduction of those tests
-on that line of development. A test may have changed since then. Read each
-row against the source revision containing the register. The signed
+A historical Commit field records when a group of tests first appeared.
+The original source-and-history guard was removed in `2bffb6d1`. The
+current guard checks the checked-out files without requiring parent objects.
+Read every row against the revision containing the register. The signed
 execution report binds the tested source to a release candidate.
 
 `npm run test:unit` runs the library suites. `npm run test:investigation:all`
@@ -99,7 +94,9 @@ names it, with a `requiredSuites` entry for each test file a row of this
 register cites, and `scripts/v1-release-contract.mjs` pins the same entries, so
 a manifest that drops the gate, changes its kind, drops an entry or asks an
 entry for less is refused. The live producer also refuses a missing profile.
-Checking citations against the current suites remains a review task.
+The producer matches each quoted test to a passing result from its file.
+A template or family must have at least one passing expansion. This does
+not test whether every intended family member still exists.
 
 `npm run release:formal-verification-report` runs each of those files again,
 alone, and writes an execution report for the commit it ran at. For each file
@@ -142,8 +139,7 @@ the outcomes are likewise the producer's own statement of its run: the
 signature attributes that statement to a CI run at the commit, and checks
 nothing else of it. The report names no method, which is a statement of a row
 and nothing a run can observe. The gate checks execution of the required
-files. Reviewers must compare individual test names and the scope of the
-claims here with the source. A signed report adds nothing to the domain,
+files. Reviewers must compare the scope of the claims here with the source. A signed report adds nothing to the domain,
 bounds or assumptions of a row.
 
 The gate's execution report runs the unit suite's files. It runs neither TLC
@@ -169,20 +165,23 @@ release looks for those runs at the release's commit.
 The finite-check harness is `lib/finite-check.ts`, with its own test
 `lib/finite-check.test.ts`. Its catch log, which the Release status section
 describes, has a test of its own outside this register's rows,
-`lib/finite-check-catch-log.test.ts`. The 13 active required suites are
-`lib/fv-producer-identity.test.ts`, `lib/fv-coverage-loss.test.ts`,
-`lib/fv-warning-fragments.test.ts`, `lib/fv-ipv4-classifier.test.ts`,
-`lib/fv-report-consistency.test.ts`, `lib/fv-v3-comparisons.test.ts`,
-`lib/address-kernel.test.ts`,
-`lib/finite-check.test.ts`, `investigation/test/case-exploration.test.ts`,
-`investigation/test/evidence-model.test.ts`, `investigation/test/purge.test.ts`,
-`investigation/test/readings.test.ts`, and
-`scripts/tla-case-machine-conformance.test.mjs`. The case exploration's walks
+`lib/finite-check-catch-log.test.ts`. The release producer prints separate totals by
+`executionScopes` in `RELEASE_READINESS.json`. The signed file retains the
+individual suite records and the same version 2 encoding.
+
+| Scope | Files | Subject |
+| --- | ---: | --- |
+| Production | 7 | Address kernel and IPv4 classifier, v3 comparisons, online investigations, expiring shares and two edge probe cache suites |
+| Workspace | 5 | Case exploration, evidence, readings, purge and case model conformance in the inactive workspace |
+| Legacy | 4 | Producer identity, coverage loss, warning fragments and older report consistency |
+| Harness | 1 | The finite-check infrastructure |
+
+The case exploration's walks
 and checks are in `investigation/test/case-exploration-walk.ts`, run in worker
 threads by `investigation/test/case-exploration-worker.ts`, with a planted
 fault for its self-tests in `investigation/test/case-exploration-plant-worker.ts`.
 
-The active TLA+ specification is under `specs/case-machine`. Its conformance
+The workspace TLA+ specification is under `specs/case-machine`. Its conformance
 suite is `scripts/tla-case-machine-conformance.test.mjs`, which reads the
 committed export `specs/case-machine/conformance.json`. The trust kernel is
 under `tools/trust-kernel`. `scripts/trust-kernel-verus.mjs` runs Verus on it,
@@ -191,6 +190,71 @@ and the unit suite's test of the module the scanner loads is
 v1/v2 live-scan producers—ephemeral scroll-check, connection-inspection,
 initiator-claims, and legacy worker-hold suites—were retired when `POST /api/scan`
 was replaced by `POST /api/v3/scan`.)
+
+## Production investigation, storage and admission
+
+### ON1–ON5. Planning, reporting and receipt eligibility
+
+- **Property:** Plans respect mode and visit ceilings. The first unresolved or inconsistent pair controls diagnostics. The entry page's GPC follow-up does not change another page's denominator. Gaps constrain visitor advice. Reduced output excludes the fixture's identifying values. Only a complete stream matching the approved scope, evidence and deployment is eligible for issuance.
+- **Code:** `schedule`, `collection`, `comparison`, `visitorFinding`, `portable`, `portableMarkdown` and `readForIssuance` under `lib/v3`.
+- **Domain:** Synthetic plans and signal pairs, notices with and without a GPC promise, fixed identifying strings and a four-line completed stream.
+- **Bounds:** 3,840 plan combinations, all five outcomes across six primary profiles (15,625 combinations), 80 advice and disclosure cases, and seven independent stream changes in every combination at three chunk widths (384 cases).
+- **Axioms:** Discovery and capture supply the fixture fields. The expected deployment and admitted intent come from the trusted caller.
+- **Method:** `exhaustive` within each table, `sampled` for values inside a field.
+- **Not claimed:** Actual website behavior, universal redaction, key custody or correctness of any model's interpretation.
+- **Tests:**
+  - `lib/fv-online.test.ts`: "ON1: discovery, repetition, permission and follow-up combinations fit the public ceiling"
+  - `lib/fv-online.test.ts`: "ON2: every one of 15,625 primary response patterns agrees with diagnostic selection and coverage"
+  - `lib/fv-online.test.ts`: "ON3 and ON4: withhold unsafe advice and identifying material across the 80 notice and signal-gap cases"
+  - `lib/fv-online.test.ts`: "ON5: only the original study can reach issuance in 384 scope, content and framing cases"
+- **Variants:**
+  - `lib/fv-online.test.ts`: "ON5 catches a reader that trusts the upstream evidence digest"
+  - `lib/fv-online.test.ts`: "ON1 catches lost diagnostic capacity accounting"
+  - `lib/fv-online.test.ts`: "ON2 catches a lost earlier-page gap"
+  - `lib/fv-online.test.ts`: "ON3 catches pooling the related page with a homepage-only third trial"
+  - `lib/fv-online.test.ts`: "ON4 catches disclosing study details in reduced output"
+- **Commit:** Execution report source.
+
+### SH1–SH3. Expiring shares
+
+- **Property:** Listings refer to readable public shares. Recovery without an index requires the completion record. Links close at their deadline. One healthy sweep removes expired objects and index state in the one-report fixture.
+- **Code:** `persistFreshReportV3`, `loadServableReportV3` and the SQLite index and retention path under `lib/v3/storage`.
+- **Domain:** Public or unlisted, capped or uncapped, success or failure before or after each write, with independent failure of row and object compensation.
+- **Bounds:** 132 traces, one writer, one report, a cold reader, and reads one millisecond before, exactly at and one millisecond after expiry.
+- **Axioms:** Atomic individual writes with no delayed effects, an in-memory object store, real SQLite, a healthy cleanup pass.
+- **Method:** `exhaustive` within the trace generator.
+- **Not claimed:** Concurrent writers, live D1 or R2 behavior, network timing or a guaranteed deletion interval.
+- **Tests:**
+  - `lib/fv-share-lifecycle.test.ts`: "SH1 to SH3: 132 save, acknowledgement, rollback, index loss and expiry traces"
+- **Variants:**
+  - `lib/fv-share-lifecycle.test.ts`: "SH1 catches publication before completion"
+- **Commit:** Execution report source.
+
+### TP. Probe ownership, freshness and fallback
+
+- **Property:** A caller owns its in-flight probe. Reuse respects age and start order. Cancellation cannot reserve capacity beyond the deadline. Overflow uses a bounded settled answer where one exists.
+- **Code:** `lib/turnstile-probe-cache.ts`. The separate model is `specs/turnstile-probe-cache/TurnstileProbeCache.tla`.
+- **Domain:** Arrival, settlement, a lost response and clock advances between hold and deadline regions. Additional examples cover a second secret and rejections.
+- **Bounds:** Four requests and at most two clock advances in the implementation walk. The [model](../specs/turnstile-probe-cache/README.md) uses four requests and ticks 0 to 7 with scaled holds.
+- **Axioms:** One isolate and one secret per walk, controlled monotonic clock, two result classes, no real network.
+- **Method:** `bounded` for the schedule walk and `sampled` for examples.
+- **Not claimed:** TLC execution by the test report, model equivalence, provider availability or an isolate-wide limit on cold probes.
+- **Tests:**
+  - `lib/turnstile-probe-cache-walk.test.ts`: "every schedule of four requests against the real cache keeps the specification's properties"
+  - `lib/turnstile-probe-cache.test.ts`: "a request never receives another request's probe while it is still in flight"
+  - `lib/turnstile-probe-cache.test.ts`: "older probes still answer their own callers but cannot overwrite newer results"
+  - `lib/turnstile-probe-cache.test.ts`: "rejected probes have short holds and cancelled requests release capacity by their deadline"
+  - `lib/turnstile-probe-cache.test.ts`: "a settled result is reused for a minute and then probed again"
+  - `lib/turnstile-probe-cache.test.ts`: "an unavailable result is retried after seconds, not held for a minute"
+  - `lib/turnstile-probe-cache.test.ts`: "a cold isolate with three or more concurrent callers gives every caller a real probe answer"
+  - `lib/turnstile-probe-cache.test.ts`: "with a settled answer, no more than two probes run at once and an overflow caller reads it"
+  - `lib/turnstile-probe-cache.test.ts`: "an overflow caller never receives an answer older than the hold time plus one probe deadline"
+  - `lib/turnstile-probe-cache.test.ts`: "a result for one secret is never reused for another"
+- **Variants:**
+  - `lib/turnstile-probe-cache-walk.test.ts`: "the walk catches the capped cache 844eddf9 replaced"
+  - `lib/turnstile-probe-cache-walk.test.ts`: "the walk catches the pending-promise cache 974626e0 replaced"
+  - `lib/turnstile-probe-cache-walk.test.ts`: "the walk catches the cache with its cap removed"
+- **Commit:** Execution report source.
 
 ## Claims from F1: producer identity, coverage loss and request accounting
 

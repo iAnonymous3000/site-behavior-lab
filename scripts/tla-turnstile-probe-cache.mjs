@@ -15,15 +15,16 @@ import { join } from "node:path";
 import { ROOT, option, pinnedTools, runTlc } from "./tla-tools-lib.mjs";
 
 const SPEC_DIR = join(ROOT, "specs", "turnstile-probe-cache");
-const PROPERTIES = ["OwnIO", "NoInventedAnswer", "BoundedAge", "CounterTrue", "CapStep"];
+const PROPERTIES = ["OwnIO", "NoInventedAnswer", "BoundedAge", "Latest", "CounterTrue", "CapStep"];
 
 /** [form, whether a cancelled request's finally runs, the properties TLC must find broken, why]. */
 const EXPECTED = [
-  ["current", true, [], "createTurnstileProbeCache since 844eddf9"],
-  ["capped", true, ["NoInventedAnswer", "BoundedAge"], "fb617874, fixed by 844eddf9: a cold isolate's third caller read an unavailable no probe returned; an overflow caller read an answer however old"],
+  ["current", true, [], "ordered responses and expiring reservations"],
+  ["capped", true, ["NoInventedAnswer", "BoundedAge", "Latest"], "fb617874, fixed by 844eddf9: a cold isolate's third caller read an unavailable no probe returned; an overflow caller read an answer however old"],
   ["pending", true, ["OwnIO", "BoundedAge"], "3b093595, fixed by 974626e0: a request awaited another request's probe; an unavailable stood for the whole minute"],
   ["uncapped", true, ["CapStep"], "seeded fault: the current form without its cap"],
-  ["current", false, ["CounterTrue"], "the current form if a cancelled request's finally never runs: the counter keeps the dead probe"]
+  ["late", false, ["Latest", "CounterTrue"], "844eddf9 with an abandoned request"],
+  ["current", false, [], "reservation expiry when finally never runs"]
 ];
 
 const { jar, java } = pinnedTools();

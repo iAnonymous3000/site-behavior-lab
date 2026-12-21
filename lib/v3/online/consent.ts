@@ -1,5 +1,6 @@
 import { parseStrictJson } from "../../strict-json";
 import { isRecord } from "../../guards";
+import { cookieBotFieldsV3 } from "../consent-cookie";
 import { choiceSaved, type Snapshot } from "../journey/evidence";
 import type { Variant } from "../journey/plan";
 import type { Source } from "./record";
@@ -24,7 +25,7 @@ function cookieYes(input: string): State | null {
   return { analytics: allowed, preference: null, optOut: null, source: "cookieyes" };
 }
 
-function decodePreference({ name, value }: Pair, extended: boolean, dismissed: boolean): State | null {
+function decodePreference({ name, value }: Pair, extended: boolean, dismissed: boolean, closed: boolean): State | null {
   if (value.length > 4096 || name.length > 128) return null;
   const k = name.toLowerCase();
   let v: string;
@@ -45,8 +46,10 @@ function decodePreference({ name, value }: Pair, extended: boolean, dismissed: b
     // A numbered group does not establish its purpose. Only a dedicated
     // reject-all trial can use an all-but-C0001-off transition. Never
     // translate a group number to analytics or a wire-level refusal.
-    const groups = new URLSearchParams(value).getAll("groups");
-    if (groups.length !== 1) return null;
+    const params = new URLSearchParams(value);
+    const groups = params.getAll("groups");
+    const counts = params.getAll("interactionCount");
+    if (groups.length !== 1 || !closed || counts.length !== 1 || !/^[1-9]\d{0,8}$/.test(counts[0])) return null;
     const pairs = groups[0].split(",");
     if (!pairs.includes("C0001:1") || !pairs.some(p => /^C\d{4}:0$/.test(p)) ||
       new Set(pairs).size !== pairs.length ||
@@ -54,17 +57,12 @@ function decodePreference({ name, value }: Pair, extended: boolean, dismissed: b
     return { analytics: null, preference: null, optOut: null, source: "onetrust" };
   }
   if (k === "cookieconsent" && /^\{[^{}]{1,4094}\}$/.test(v) && !v.includes('"')) {
-    // This is a restricted object-literal format. A substring in a stamp
-    // or a duplicate key cannot establish a choice. Never evaluate it.
-    const properties = new Map<string, string>();
-    for (const entry of v.slice(1, -1).split(",")) {
-      const pair = /^([a-zA-Z][\w-]{0,63}):\s*(true|false|\d{1,18}|'[^'\\\r\n,]{0,512}')$/.exec(entry.trim());
-      if (!pair || properties.has(pair[1])) return null;
-      properties.set(pair[1], pair[2]);
-    }
+    const properties = cookieBotFieldsV3(v);
+    if (!properties?.has("stamp")) return null;
     const value = properties.get("statistics");
     if (properties.get("necessary") !== "true" || (value !== "true" && value !== "false")) return null;
-    return { analytics: value === "true", preference: null, optOut: null, source: "cookiebot" };
+    const pref = properties.get("preferences");
+    return { analytics: value === "true", preference: pref === "true" ? true : pref === "false" ? false : null, optOut: null, source: "cookiebot" };
   }
   if (!/(?:consent|cookie[._-]?(?:settings|prefs?|preferences)|privacy)/.test(k) || !v.startsWith("{")) return null;
   try {
@@ -89,8 +87,11 @@ export function readPreference(items: (Pair & { expires?: number; secure?: boole
   if (items.length > 256) return unknown;
   const banners = items.filter(item => item.name === "cmplz_banner-status");
   const dismissed = banners.length === 1 && banners[0].value === "dismissed";
+  const closures = items.filter(item => item.name === "OptanonAlertBoxClosed");
+  const closed = closures.length === 1 && closures[0].value.length <= 64 &&
+    /^\d{4}-\d{2}-\d{2}T/.test(closures[0].value) && Number.isFinite(Date.parse(closures[0].value));
   const candidates = items.flatMap(item => {
-    const state = decodePreference(item, extended, dismissed);
+    const state = decodePreference(item, extended, dismissed, closed);
     return state && (telemetry ? state.optOut !== null : state.analytics !== null || state.preference !== null || state.source === "onetrust")
       ? [{ item, state }] : [];
   });

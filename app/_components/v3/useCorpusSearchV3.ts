@@ -109,10 +109,12 @@ export function useCorpusSearchV3(
   const [result, setResult] = useState<{ request: Request; page: Outcome } | null>(
     initialItems ? { request, page: { items: initialItems, total: initialItems.length } } : null
   );
-  const [stats, setStats] = useState(initialStats);
+  const [stats, setStats] = useState(() => summaryStats(initialStats));
   const [revision, setRevision] = useState(0);
+  const [initialRequest] = useState(initialItems ? request : null);
 
   useEffect(() => {
+    if (!revision && summaryStats(initialStats)) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function loadStats() {
@@ -121,9 +123,10 @@ export function useCorpusSearchV3(
     }
     void loadStats();
     return () => controller.abort();
-  }, [revision]);
+  }, [revision, initialStats]);
 
   useEffect(() => {
+    if (request === initialRequest) return;
     const controller = new AbortController();
     async function load() {
       const page = await loadPage(request, controller.signal);
@@ -137,7 +140,7 @@ export function useCorpusSearchV3(
       clearTimeout(timer);
       controller.abort();
     };
-  }, [request, debounceMs]);
+  }, [request, debounceMs, initialRequest]);
 
   // A new filter hides stale rows immediately. Only pagination (including a
   // failed page fetch) may keep displaying the previous page of this query.

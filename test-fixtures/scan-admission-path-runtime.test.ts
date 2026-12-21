@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import worker, { ScannerContainer } from "../cloudflare/container-worker";
-import { ADMISSION_HEADER, INVESTIGATION_PATH, hasReview, LEGACY_VERSION, ONLINE_VERSION, readIntent } from "../lib/v3/online/protocol";
+import { ADMISSION_HEADER, INVESTIGATION_PATH, hasReview, LEGACY_VERSION, hasLocation, readIntent } from "../lib/v3/online/protocol";
 import { type Claim } from "../lib/v3/online/signature";
 import { blankVisit } from "../lib/v3/online/record";
 import { seal } from "../lib/v3/online/evidence";
@@ -8,7 +8,7 @@ import { investigationStream } from "../lib/v3/online/stream";
 import { makeCapture } from "../lib/v3/online/receipt";
 import { chargeAdmissionAttempt } from "../lib/admission-attempt-limit";
 import {
-  chargePublicIngressPreflightRateLimit,
+  checkPublicIngress,
   chargePublicScanRateLimit,
   peekPublicScanRateLimit,
   type PublicScanRateLimitCharge
@@ -36,13 +36,26 @@ export class ScanAdmissionPathHarness extends DurableObject {
 
   // The ingress preflight's per-client charge and its non-consuming quota
   // peek, on the same real store.
-  chargePublicIngressPreflightRateLimit({ clientHash }: { clientHash: string }) {
-    return this.ctx.storage.transactionSync(() =>
-      chargePublicIngressPreflightRateLimit(this.ctx.storage.sql, clientHash, Date.now())
-    );
+  private preflights = 0;
+  private peeks = 0;
+  private failIngress = false;
+
+  ingressState(failNext: boolean) {
+    this.failIngress = failNext;
+    return { preflights: this.preflights, peeks: this.peeks };
+  }
+
+  publicIngressStatus(input: { clientHash: string; quota: PublicScanRateLimitCharge | null }) {
+    this.preflights++;
+    if (this.failIngress) {
+      this.failIngress = false;
+      throw new Error("Fixture ledger is unavailable");
+    }
+    return this.ctx.storage.transactionSync(() => checkPublicIngress(this.ctx.storage.sql, input, Date.now()));
   }
 
   peekPublicScanRateLimit(input: PublicScanRateLimitCharge) {
+    this.peeks++;
     return this.ctx.storage.transactionSync(() =>
       peekPublicScanRateLimit(this.ctx.storage.sql, input, Date.now())
     );
@@ -69,6 +82,12 @@ export class ScanAdmissionPathHarness extends DurableObject {
       realIp: request.headers.get("x-real-ip")
     });
     const route = new URL(request.url).pathname;
+    if (route === "/api/health") {
+      return Response.json({
+        ok: true, status: "ok", scansAvailable: true, checks: { v3Readiness: "ready" }, capabilities: {}, warnings: [],
+        workerDeployment: "b".repeat(40), workerBundleSha256: "c".repeat(64)
+      });
+    }
     if (route === INVESTIGATION_PATH && request.method === "POST") {
       const intent = readIntent(await request.clone().json());
       if (intent.version !== LEGACY_VERSION) {
@@ -77,15 +96,15 @@ export class ScanAdmissionPathHarness extends DurableObject {
         const returned = intent.origin === "https://mismatch.example.org" ? { ...intent, markers: !intent.markers } : intent;
         return investigationStream(returned, request.signal, async (input, _, announce, record) => {
           const step = { phase: "discovery", document: "entry", variant: "default", role: "page", round: 1, number: 1 } as const;
-          const visit = blankVisit("entry", { page: 1, role: "page" }, true, hasReview(intent.version), intent.version === ONLINE_VERSION);
+          const visit = blankVisit("entry", { page: 1, role: "page" }, true, hasReview(intent.version), hasLocation(intent.version));
           visit.observed.gaps.push("navigation");
           const file = seal({ intent: input, startedAt: new Date().toISOString(), chromium: "150.0.0.0",
-            ...(input.version === ONLINE_VERSION ? { location: { placement: null, before: null, after: null } } : {}),
+            ...(hasLocation(input.version) ? { location: { placement: null, before: null, after: null } } : {}),
             elapsed: 90, origin: input.origin, discovery: [{ path: "/", visit }], profiles: [], related: null, stop: "entry-unavailable" });
           announce(step);
           record(step, makeCapture(file.evidence, step));
-          return file;
-        }, () => {}, "1".repeat(40));
+          return input.origin === "https://different-record.example.org" ? { ...file, sha256: "0".repeat(64) } : file;
+        }, () => {}, intent.origin === "https://old-build.example.org" ? "2".repeat(40) : "1".repeat(40));
       }
     }
     if (route === INVESTIGATION_PATH || route === "/__harness/fallback") {
@@ -130,6 +149,10 @@ const HARNESS_OPERATOR_KEY = "harness-operator-key-0123456789abcdef";
 export default {
   async fetch(incoming: Request, env: Record<string, unknown>, ctx: ExecutionContext) {
     const scanner = env.SCANNER as DurableObjectNamespace<ScanAdmissionPathHarness>;
+    if (new URL(incoming.url).pathname === "/__harness/ingress") {
+      const stub = scanner.get(scanner.idFromName("cf-singleton-container"));
+      return Response.json(await stub.ingressState(incoming.method === "POST"));
+    }
     if (new URL(incoming.url).pathname === "/__harness/state") {
       // getContainer's default instance name.
       return Response.json(await scanner.get(scanner.idFromName("cf-singleton-container")).harnessState());
@@ -142,6 +165,8 @@ export default {
     const request = new Request(incoming, { headers });
     return worker.fetch(request, {
       SCANNER: env.SCANNER,
+      SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT: env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT,
+      SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256: env.SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256,
       SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN: "https://sitebehavior.org",
       SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS: "1",
       SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE: "6",

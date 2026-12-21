@@ -9,7 +9,7 @@ import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
 import { fourthKinds, newKinds, subjectMatches } from "./notice";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
 import { readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
@@ -179,7 +179,7 @@ export function readCase(value: unknown) {
   distinct([...file.discovery.map(d => d.path), ...(file.related ? [file.related] : [])]);
   const detailed = file.intent.version !== LEGACY_VERSION;
   const reviewed = hasReview(file.intent.version);
-  const extended = file.intent.version === ONLINE_VERSION;
+  const extended = hasLocation(file.intent.version);
   const located = extended && file.stop !== "interrupted";
   check(!!file.location === located);
   if (located && requiresUS(file.intent)) check(file.location?.placement === "US" && file.location.before?.country === "US");

@@ -14,6 +14,7 @@
  * this schema.
  */
 
+
 export const SCAN_REPORT_V3_SCHEMA_VERSION = 3 as const;
 
 export type ScanDeviceV3 = "desktop" | "mobile";
@@ -380,6 +381,14 @@ export function isPreV311ScannerVersionV3(scannerVersion: string | undefined | n
   return isScannerVersionBeforeV3(scannerVersion, 11);
 }
 
+export function withholdConsentVerdictV3(version: string, observed: ConsentVerificationV3): boolean {
+  if (isPreV32ScannerVersionV3(version)) return true;
+  const verdict = (state: string) => state !== "unknown" && state !== "unavailable";
+  return isPreV323ScannerVersionV3(version) &&
+    ((observed.tcf.present && verdict(observed.tcf.state)) ||
+      observed.cmpCookies.some(c => c.cmp === "OneTrust" && verdict(c.state)));
+}
+
 export function isPreV323ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
   return isScannerVersionBeforeV3(scannerVersion, 23);
 }
@@ -707,66 +716,6 @@ export type CnameCloakV3 = {
   shieldsMatched: boolean;
   requestCount: number;
 };
-
-function normalizeCnameHostV3(host: string): string {
-  return host.trim().toLowerCase().replace(/^\.+|\.+$/g, "");
-}
-
-/**
- * Derive the first-party site domain (without leading `www.`) for apex/`www.`
- * CNAME exclusion from a report's canonical domain or final URL.
- */
-export function inferFirstPartySiteDomainV3(input: {
-  canonicalDomain?: string | null;
-  finalUrl?: string | null;
-}): string | null {
-  if (input.canonicalDomain) {
-    const d = normalizeCnameHostV3(input.canonicalDomain);
-    if (d) return d.startsWith("www.") ? d.slice(4) : d;
-  }
-  if (input.finalUrl) {
-    try {
-      const host = normalizeCnameHostV3(new URL(input.finalUrl).hostname);
-      if (host) return host.startsWith("www.") ? host.slice(4) : host;
-    } catch {}
-  }
-  return null;
-}
-
-/**
- * Shared apex and exact `www.<site>` host exclusion rule used by both the CNAME
- * probe and all summary/render/export consumers.
- */
-export function isExcludedCnameHostV3(host: string, firstPartyDomain?: string | null): boolean {
-  const normalized = normalizeCnameHostV3(host);
-  if (!normalized) return true;
-  if (!firstPartyDomain) return false;
-  const site = normalizeCnameHostV3(firstPartyDomain);
-  if (!site) return false;
-  const bareSite = site.startsWith("www.") ? site.slice(4) : site;
-  return normalized === bareSite || normalized === `www.${bareSite}`;
-}
-
-/**
- * Shared CNAME tracking classification: exclude the site apex and exact
- * `www.<site>`, and keep only rows whose target is a tracking category or
- * matched Brave Shields filter lists.
- */
-export function isTrackingCnameCloakV3(
-  cloak: Pick<CnameCloakV3, "host" | "entity" | "shieldsMatched">,
-  firstPartyDomain?: string | null
-): boolean {
-  if (isExcludedCnameHostV3(cloak.host, firstPartyDomain)) return false;
-  return isTrackingServiceCategoryV3(cloak.entity.category) || Boolean(cloak.shieldsMatched);
-}
-
-/** Filter CNAME rows through the single shared tracking and apex/`www.` rule. */
-export function filterTrackingCnameCloaksV3(
-  cloaks: readonly CnameCloakV3[],
-  firstPartyDomain?: string | null
-): CnameCloakV3[] {
-  return cloaks.filter((cloak) => isTrackingCnameCloakV3(cloak, firstPartyDomain));
-}
 
 const FINGERPRINT_SIGNAL_KINDS_V3 = [
   "canvas",
@@ -1170,6 +1119,9 @@ const VALID_PHASE_NAMES_V3 = new Set<string>([
 ]);
 
 const VALID_PHASE_STATUSES_V3 = new Set<string>(["completed", "skipped", "partial", "failed"]);
+const VALID_TYPING_TRANSPORTS = new Set<string>([
+  "http-url", "http-body", "http-body-gzip", "beacon", "websocket", "websocket-url"
+] satisfies KeystrokeTransportV3[]);
 
 function validCookiePartitionKey(value: unknown): boolean {
   // Redaction can withhold the site. Never reconstruct it from a later URL.
@@ -1735,14 +1687,15 @@ function validateArm(
         if (
           !isPlainObjectV3(leak) ||
           typeof leak.domain !== "string" ||
-          typeof leak.transport !== "string" ||
+          !VALID_TYPING_TRANSPORTS.has(leak.transport) ||
           typeof leak.encoding !== "string" ||
-          typeof leak.phase !== "string"
+          !VALID_PHASE_NAMES_V3.has(leak.phase)
         ) {
           issues.push(`${prefix}.keystrokes.leaks[${i}] must include domain, transport, encoding, and phase`);
         } else if (leak.additionalMatches !== undefined && (
           !Array.isArray(leak.additionalMatches) || leak.additionalMatches.some(match =>
-            !isPlainObjectV3(match) || typeof match.transport !== "string" || typeof match.encoding !== "string"
+            !isPlainObjectV3(match) || typeof match.transport !== "string" || !VALID_TYPING_TRANSPORTS.has(match.transport) ||
+            typeof match.encoding !== "string"
           )
         )) {
           issues.push(`${prefix}.keystrokes.leaks[${i}].additionalMatches must contain transport and encoding pairs`);

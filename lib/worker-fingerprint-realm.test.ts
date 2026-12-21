@@ -1465,6 +1465,10 @@ function collectWorkerSnapshot(snapshot: string) {
 type WorkerFixtureRoutes = {
   page: string;
   scripts?: Record<string, string>;
+  /** Deliver this worker's script body in a later network turn than its headers. */
+  streamedScript?: string;
+  /** Optional fixture action after sending the document to Chromium. */
+  afterPageSent?: () => void;
   /** Serve the page and its scripts cross-origin isolated, so SharedArrayBuffer exists. */
   crossOriginIsolated?: boolean;
 };
@@ -1490,6 +1494,11 @@ async function startWorkerFixture(
     const script = current.scripts?.[url.pathname];
     if (script !== undefined) {
       response.writeHead(200, { "content-type": "text/javascript", ...isolation });
+      if (url.pathname === current.streamedScript) {
+        response.flushHeaders();
+        setTimeout(() => response.end(script), 100);
+        return;
+      }
       response.end(script);
       return;
     }
@@ -1500,6 +1509,7 @@ async function startWorkerFixture(
     }
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", ...isolation });
     response.end(current.page);
+    current.afterPageSent?.();
   });
   return { origin: `http://127.0.0.1:${port}`, done };
 }
@@ -2541,6 +2551,10 @@ function sharedWorkersOf(harness: PausedWorkerHarness): readonly AttachedSharedW
   return harness.sharedVisit.workers();
 }
 
+function sharedWorkerConcluded(worker: AttachedSharedWorker): boolean {
+  return worker.hold === "released" || worker.hold === "late" || worker.detached;
+}
+
 /**
  * The attacher races the automation layer for each shared worker: its hold
  * at the main script races the layer's own release of the worker, and a
@@ -2880,6 +2894,11 @@ test("real Chromium: installing the observer at the main-script pause of shared 
       new SharedWorker("/nested.js", { name: "nestedtry" }).port.start();
       new SharedWorker("/close.js", { name: "closefirst" }).port.start();
     </script>`,
+    // A burst of entirely local responses can let every script beat the
+    // breakpoint. Give one real worker a streamed HTTP response so the
+    // installer also exercises its positive path. All other shapes still
+    // race at full speed, including the worker that closes immediately.
+    streamedScript: "/classic.js",
     scripts
   });
   const harness = await openPausedWorkerHarness(t, { sharedWorkers: true });
@@ -2889,8 +2908,7 @@ test("real Chromium: installing the observer at the main-script pause of shared 
   // Every attached worker has concluded: released, late, or gone. A worker
   // never held (one that ended before its hold could land) is in no install
   // bucket, so waiting for no held worker alone could read the counts early.
-  const concluded = (worker: AttachedSharedWorker) => worker.hold === "released" || worker.hold === "late" || worker.detached;
-  await waitFor(() => sharedWorkersOf(harness).every(concluded), 5_000);
+  await waitFor(() => sharedWorkersOf(harness).every(sharedWorkerConcluded), 5_000);
   const workers = sharedWorkersOf(harness);
   // Each worker's hold, on every run: the hold races the automation layer's
   // own release of the worker, at a rate CI runners do not share with a
@@ -2906,7 +2924,7 @@ test("real Chromium: installing the observer at the main-script pause of shared 
 
   assert.equal(harness.crashed(), false, "installing the observer at a shared worker's pause crashed the renderer");
   assert.equal(await pageStillAnswers(harness.page), true, "the measured page must survive every paused install");
-  assert.equal(workers.every(concluded), true, `every attached shared worker concludes: ${JSON.stringify(holds)}`);
+  assert.equal(workers.every(sharedWorkerConcluded), true, `every attached shared worker concludes: ${JSON.stringify(holds)}`);
   const released = workers.filter((worker) => worker.hold === "released");
   const late = workers.filter((worker) => worker.hold === "late");
   // The hold is a race the scanner can lose: a worker it loses is late, gets
@@ -3350,6 +3368,7 @@ test("real Chromium: two concurrent visits each hold and read only their own sha
     page: `<!doctype html><title>concurrent shared workers</title><script>
       new SharedWorker("/shared.js", { name: "w" + location.search.slice(1) }).port.start();
     </script>`,
+    streamedScript: "/shared.js",
     scripts: { "/shared.js": `${SHARED_FINGERPRINT_SOURCE} ${SHARED_BEACON_SOURCE}` }
   });
   await untilSharedWorkerRaceWon(t, async () => {
@@ -3368,8 +3387,11 @@ test("real Chromium: two concurrent visits each hold and read only their own sha
       second.page.goto(`${origin}/?b`, { timeout: 10_000 }),
       thirdPage.goto(`${origin}/?c`, { timeout: 10_000 })
     ]);
-    await waitFor(() => done.length >= 3, 15_000);
-    const foreign = attacher.foreignDetachesForTests().filter((detach) => detach.browserContextId !== null);
+    // Beacons and attacher records arrive through different channels.
+    const detaches = () => attacher.foreignDetachesForTests().filter((detach) => detach.browserContextId !== null);
+    await waitFor(() => done.length >= 3 && detaches().length > 0 &&
+      [first, second].every(visit => sharedWorkersOf(visit).some(sharedWorkerConcluded)), 15_000);
+    const foreign = detaches();
     assert.equal(foreign.length, 1, "the unregistered context's worker was detached, and no other");
     assert.ok(foreign[0].detachSentAfterMs < 50, `the detach went out ${foreign[0].detachSentAfterMs} ms after the attach`);
     let held = true;
@@ -3406,7 +3428,14 @@ test("real Chromium: two concurrent visits each hold and read only their own sha
  * document of its origin leaves an unscoped, unread realm, not zero.
  */
 test("real Chromium: a shared worker is credited only to the main document current at its creation, of its own origin, and otherwise unscoped", { timeout: 60_000 }, async (t) => {
+  let busy = false;
   const frameServer = await startWorkerFixture(t, {
+    afterPageSent() {
+      // Blob scripts have no network response to stage. After a lost race,
+      // exercise the attacher's dedicated thread while Playwright's loop is
+      // occupied. Chromium and the attacher keep running independently.
+      if (busy) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120);
+    },
     page: `<!doctype html><title>frame</title><script>
       const source = ${JSON.stringify(`${SHARED_FINGERPRINT_SOURCE} ${SHARED_BEACON_SOURCE}`)};
       new SharedWorker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })), { name: "framed" }).port.start();
@@ -3428,17 +3457,19 @@ test("real Chromium: a shared worker is credited only to the main document curre
             new SharedWorker("/shared.js", { name: "replaced" }).port.start();
           }
         </script>`,
+    streamedScript: "/shared.js",
     scripts: { "/shared.js": `${SHARED_FINGERPRINT_SOURCE} ${SHARED_BEACON_SOURCE}` }
   }));
 
   // The ownership rule applies to workers that were held and read; a lost
   // hold is unread before ownership is asked.
-  await untilSharedWorkerRaceWon(t, async () => {
+  await untilSharedWorkerRaceWon(t, async tryNumber => {
+    busy = tryNumber > 1;
     frameServer.done.length = 0;
     const framed = await openPausedWorkerHarness(t, { sharedWorkers: true });
     await framed.page.goto(`${origin}/?frame`, { timeout: 10_000 });
     await waitFor(() => frameServer.done.length >= 1 && sharedWorkersOf(framed).length >= 2, 10_000);
-    await waitFor(() => sharedWorkersOf(framed).every((worker) => worker.hold === "released" || worker.hold === "late" || worker.detached), 5_000);
+    await waitFor(() => sharedWorkersOf(framed).every(sharedWorkerConcluded), 5_000);
     const framedReadout = await readWorkerRealms(framed, 1_000);
     if (!sharedWorkersHeld(framed, sharedWorkersOf(framed))) {
       assert.ok(framedReadout.diagnostics.sharedWorkers.attachedLate >= 1, JSON.stringify(framedReadout.diagnostics.sharedWorkers));
@@ -3451,6 +3482,10 @@ test("real Chromium: a shared worker is credited only to the main document curre
       [0, 2],
       JSON.stringify(framedReadout.diagnostics.sharedWorkers)
     );
+    for (const worker of sharedWorkersOf(framed)) {
+      assert.equal(worker.creationDocument?.securityOrigin, origin, "the attacher saw the actual main document");
+      assert.equal(new URL(worker.url).origin, `http://localhost:${framePort}`, "the blob belongs to the iframe");
+    }
     const framedCollection = await collectFingerprintObservationsWithCoverage([], framedReadout);
     assert.deepEqual(
       [framedCollection.attemptedWorkerRealms, framedCollection.readableWorkerRealms],

@@ -36,8 +36,9 @@ async function scan(report: ScanReportV3, ...flags: string[]) {
 
 test("scan gates the lead by default and identifies a comparison-only transmission with --scope all", async () => {
   const { report, gpc } = visits();
+  gpc.network[1].phase = "active-input";
   gpc.keystrokes.leaks.push({
-    domain: "shop.example", registrableDomain: "shop.example", thirdParty: false,
+    domain: "www.google-analytics.com", registrableDomain: "google-analytics.com", thirdParty: true,
     phase: "active-input", transport: "http-body", encoding: "plain"
   });
   gpc.summary = buildArmSummaryV3(gpc);

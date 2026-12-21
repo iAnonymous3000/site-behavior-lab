@@ -11,5 +11,8 @@ publish = false
 crate-type = ["cdylib"]
 path = "src/lib.rs"
 
+[features]
+differential = []
+
 [dependencies]
 sbl-trust-kernel = { path = "../kernel" }

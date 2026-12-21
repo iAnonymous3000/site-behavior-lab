@@ -27,6 +27,7 @@ export async function journeyCommand(args: string[], out: Writer, err: Writer) {
     const urls: string[] = [];
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
+      if (arg === "--plan" || arg === "--output") check(args[i + 1] && !args[i + 1].startsWith("-"));
       if (arg === "--plan" && !plan) plan = await loadPlan(args[++i]);
       else if (arg === "--allow-choices" && !allow) allow = true;
       else if (arg === "--output" && !destination) destination = args[++i];

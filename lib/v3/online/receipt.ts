@@ -2,7 +2,7 @@ import { check, number, object, optional, text } from "../journey/shape";
 import { checkedPath } from "./discovery";
 import { digest, seal } from "./evidence";
 import { readLocation } from "./location";
-import { ONLINE_VERSION, readOrigin, type Intent } from "./protocol";
+import { hasLocation, readOrigin, type Intent } from "./protocol";
 import { readVisit, stopReason, type Case, type Progress } from "./record";
 
 const checksum = text(/^[a-f0-9]{64}$/);
@@ -70,7 +70,7 @@ export class ReceiptReader {
   }
 
   finish(input: unknown) {
-    const { end } = this.intent.version === ONLINE_VERSION ? finalLocated(input) : final(input);
+    const { end } = hasLocation(this.intent.version) ? finalLocated(input) : final(input);
     const file = this.evidence;
     check(file && file.elapsed <= end.elapsed && (!file.profiles.length || file.related === end.related));
     check(end.stop !== "interrupted");

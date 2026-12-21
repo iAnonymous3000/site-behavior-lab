@@ -1,5 +1,5 @@
 import dns from "node:dns/promises";
-import { isPublicIpAddressCompared } from "./address-kernel-comparison";
+import { addressComparison, isPublicIpAddressCompared } from "./address-kernel-comparison";
 import { isIpAddress, normalizeHostname } from "./ip-safety";
 import { PublicScanError } from "./public-errors";
 import { normalizeHttpUrlInput } from "./url-normalization";
@@ -152,7 +152,7 @@ export async function assertPublicHttpUrl(
   const publicOnly = addresses.every(({ address }) => isPublicIpAddressCompared(address, "url-resolved-addresses"));
 
   if (!publicOnly) {
-    throw new PublicScanError("Local and private network targets are blocked.", 400, "private-target");
+    throw addressRefusal();
   }
 }
 
@@ -184,6 +184,12 @@ function publicUrlDnsAbortGate(
   };
 }
 
+function addressRefusal(): PublicScanError {
+  return addressComparison.available()
+    ? new PublicScanError("Local and private network targets are blocked.", 400, "private-target")
+    : new PublicScanError("The scanner could not verify public addresses. Try again shortly.", 503);
+}
+
 export function assertPublicHttpUrlShape(url: URL): void {
   const hostname = normalizeHostname(url.hostname);
   if (
@@ -197,7 +203,7 @@ export function assertPublicHttpUrlShape(url: URL): void {
   }
 
   if (isIpAddress(hostname) && !isPublicIpAddressCompared(hostname, "url-address-literal")) {
-    throw new PublicScanError("Local and private network targets are blocked.", 400, "private-target");
+    throw addressRefusal();
   }
 
   assertStandardHttpPort(url);

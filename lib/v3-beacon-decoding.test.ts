@@ -11,6 +11,20 @@ import { resolveNetworkCoverageV3 } from "./v3/scanner/probe-coverage";
 import type { BeaconEventSummaryV3, ProbeCoverageV3 } from "./v3/schema";
 import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 
+test("an opaque Meta or Adobe POST preserves query evidence but cannot rule out fields in the body", () => {
+  for (const url of ["https://www.facebook.com/tr/?id=123&ev=Purchase&ud[em]=fixture",
+    "https://shop.example/b/ss/rsid/1/JS-2.22.0/s1?email=fixture"]) {
+    const base = { url, method: "POST", phase: "passive-load" as const, thirdParty: true };
+    for (const postData of ['{"field":"a=b"}', "unparsed", "field=%zz"]) {
+      const [row] = summarizeBeaconEventsV3([{ ...base, postData }]);
+      assert.equal(row.complete, false);
+      assert.ok(row.identifierCategories.length);
+      if (url.includes("/b/ss/")) assert.deepEqual(row.events, []);
+    }
+    assert.equal(summarizeBeaconEventsV3([{ ...base, postData: "ev=Lead" }])[0].complete, true);
+  }
+});
+
 const email = "fixture@example.invalid";
 const message = JSON.stringify({ event: "Page View", properties: { email } });
 const data = Buffer.from(message).toString("base64");

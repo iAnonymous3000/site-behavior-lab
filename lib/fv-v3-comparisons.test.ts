@@ -58,7 +58,8 @@ function arm(name: Visit, variant: boolean): ScanArmV3 {
   for (const entity of [...plan.hosts, ...Array<string>(plan.blocked).fill("Blocked")]) {
     const domain = entity.toLowerCase() + ".example";
     network.push({
-      ...remote, id: network.length + 1, url: "https://" + domain + "/", domain, registrableDomain: domain,
+      ...remote, id: network.length + 1, phase: network.length - plan.own < plan.leaks ? "active-input" : "passive-load",
+      url: "https://" + domain + "/", domain, registrableDomain: domain,
       entity: { ...remote.entity, entity, matchedDomain: domain },
       shields: { ...remote.shields, blocked: entity === "Blocked" }
     });
@@ -70,7 +71,7 @@ function arm(name: Visit, variant: boolean): ScanArmV3 {
     cookies: Array.from({ length: plan.cookies }, (_, i) => ({ ...template.cookies[0], name: "cookie" + i })),
     beacons: plan.platforms.map((platform, i) => ({
       platform, product: platform, format: "test", endpointHost: plan.hosts[i].toLowerCase() + ".example",
-      firstPartyEndpoint: false, serverSideTagging: false, phases: ["passive-load"], events: [], scrollDepths: [],
+      firstPartyEndpoint: false, serverSideTagging: false, phases: [i < plan.leaks ? "active-input" : "passive-load"], events: [], scrollDepths: [],
       consentModeSignals: [], identifierCategories: [], requests: 1, complete: true
     })),
     fingerprinting: [{
@@ -78,8 +79,9 @@ function arm(name: Visit, variant: boolean): ScanArmV3 {
     }],
     keystrokes: {
       ...template.keystrokes,
-      leaks: Array.from({ length: plan.leaks }, () => ({
-        domain: "shop.example", registrableDomain: "shop.example", thirdParty: false,
+      leaks: Array.from({ length: plan.leaks }, (_, i) => ({
+        domain: plan.hosts[i].toLowerCase() + ".example", registrableDomain: plan.hosts[i].toLowerCase() + ".example",
+        thirdParty: true,
         transport: "http-body", encoding: "plain", phase: "active-input"
       }))
     }
@@ -128,7 +130,8 @@ function checkOffline(
 ) {
   const result = verify(JSON.stringify(report));
   holds("offline-comparison-verdict", result.ok === valid &&
-    (valid || (result.issues.length > 0 && result.issues.every((issue) => issue.startsWith(issuePrefix)))),
+    // Some mutations contradict a visit as well as its comparison. Require the specific diagnosis.
+    (valid || result.issues.some((issue) => issue.startsWith(issuePrefix))),
     () => ({ input, valid, issues: result.issues }));
 }
 
@@ -492,7 +495,8 @@ test("V3C catches a variant: publishes unverified rows", async () => {
 
 test("V3C catches a variant: accepts contradictory rows offline", async () => {
   const { verifyReportV3Json: verify } = loadVariant<typeof import("./v3/cli/formatters")>(require.resolve("./v3/cli/formatters"), [
-    { find: "issues.push(...comparisonIssues(parsed));", replace: "" }
+    { find: "issues.push(...(0, summary_evidence_1.reportIssuesAfterSchemaV3)(parsed));",
+      replace: 'issues.push(...(0, summary_evidence_1.reportIssuesAfterSchemaV3)(parsed).filter(issue => !issue.startsWith("comparisons[")));' }
   ]);
   await assertCaughtBy("accepts contradictory rows offline", "offline-comparison-verdict", () => mutations(undefined, verify));
 });

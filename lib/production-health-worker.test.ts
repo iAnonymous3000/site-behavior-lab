@@ -155,9 +155,12 @@ function fixture() {
   const runs = { total_count: 2, workflow_runs: [delivery(1, 95, true), delivery(2, 52, false)] };
   const health = {
     ok: true, status: "ok", scansAvailable: true, authenticated: false, storage: "r2", deployment: commit,
+    workerDeployment: commit, workerBundleSha256: "e".repeat(64),
     warnings: [], openAccess: true, turnstile: true, timestamp: ago(0), marker,
     capabilities: { savedReports: true },
     checks: {
+      addressKernel: "ready",
+      chromiumPreload: { version: "159.0.8154.6", estimatedCutoff: ago(-30 * 1440), estimatedDaysRemaining: 30 },
       v3ReportStore: {
         healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "d1-http", maxAgeDays: 7, maxCount: null
       }
@@ -237,9 +240,16 @@ test("only refused GitHub reads can wait for grace, and a log never reports reco
   const commit = health.deployment;
   for (const deployment of ["a".repeat(40), ""]) {
     health.deployment = deployment;
-    await tick(publicationFailure);
+    health.workerDeployment = deployment;
+    await tick(deployment ? publicationFailure : { ...publicationFailure, HC_SERVICE: "/fail" });
   }
   health.deployment = commit;
+  health.workerDeployment = "d".repeat(40);
+  // Both public revisions agree on the container, but its edge disagrees.
+  // The missing GitHub read can wait. The service must fail immediately.
+  await tick({ ...wait, HC_SERVICE: "/fail" });
+  assert.equal(JSON.parse(messages.get(url("HC_SERVICE", "/fail"))!).issues.scanner.reason, "worker-identity");
+  health.workerDeployment = commit;
   for (const key of [pages, snapshot, manifest]) {
     statuses.set(key, 403);
     await tick(key === pages ? { ...publicationFailure, HC_SERVICE: "/fail" } : publicationFailure);
