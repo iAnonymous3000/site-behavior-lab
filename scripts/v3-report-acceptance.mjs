@@ -183,12 +183,21 @@ export async function assertEarlyEvidenceTabs(browser, url) {
   }
 }
 
-async function openReport(page, baseUrl, file, id) {
+async function selectReport(page, baseUrl, file) {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.getByText("Open report files, PageGraph captures, or comparison tools", { exact: true }).click();
   await page.locator("label.file-button", { hasText: "Open report file" }).first()
     .locator('input[type="file"]').setInputFiles(file);
-  await page.getByRole("button", { name: "Visit Scope & Provenance" }).click();
+  const scope = page.getByRole("button", { name: "Visit Scope & Provenance" });
+  const error = page.getByRole("alert").filter({ hasText: "This report could not be opened." });
+  await scope.or(error).first().waitFor({ state: "visible" });
+  return { scope, error };
+}
+
+async function openReport(page, baseUrl, file, id) {
+  const { scope, error } = await selectReport(page, baseUrl, file);
+  assert.equal(await error.isVisible(), false, "the reader rejected a supported comparison");
+  await scope.click();
   const report = page.locator("#report");
   await report.getByText(`Report ID: ${id}`, { exact: false }).first().waitFor();
   checkMeaning(await report.innerText(), id, "browser");
@@ -234,7 +243,21 @@ export async function assertV3ReportAcceptance(browser, baseUrl) {
     await writeFile(unsupported, JSON.stringify(report));
     context = await browser.newContext({ acceptDownloads: true });
     const page = await context.newPage();
-    await openReport(page, baseUrl, unsupported, id);
+    // An explicit zero contradicts the partial cookie probe. Both readers
+    // must reject it before any projection can silently repair the claim.
+    const { error, scope } = await selectReport(page, baseUrl, unsupported);
+    assert.equal(await error.isVisible(), true, "the reader accepted an unsupported zero");
+    assert.match(await error.innerText(), /The comparison does not match the evidence in the recorded visits/);
+    assert.equal(await scope.count(), 0);
+    assert.equal(await page.locator('[data-report-v3="true"]').count(), 0);
+
+    // Change only the unsupported claim. Keep the real request and domain
+    // counts, and exercise the browser's own projection on download.
+    const supported = structuredClone(report);
+    supported.comparisons[0].cookiesDelta = null;
+    const input = path.join(dir, "supported.json");
+    await writeFile(input, JSON.stringify(supported));
+    await openReport(page, baseUrl, input, id);
     await openV3Exports(page);
     const pending = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download JSON", exact: true }).click();
