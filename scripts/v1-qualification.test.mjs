@@ -43,9 +43,13 @@ test("self-consistent GPC claims cannot replace server and realm evidence", () =
   const report = pair("gpc"); report.variant.conditions.gpc = true;
   const oracle = ["baseline", "variant"].flatMap((arm) => [
     ...events(arm, "gpc-intervention").map((e) => ({ ...e, secGpc: arm === "variant" ? "1" : null })),
-    { arm, path: "/realm", realmGpc: arm === "variant" ? "true" : "undefined", secGpc: arm === "variant" ? "1" : null }
+    { arm, path: "/realm", realmGpc: arm === "variant" ? "true" : "false", secGpc: arm === "variant" ? "1" : null }
   ]);
   assert.deepEqual(referenceProblems("gpc-intervention", report, oracle), []);
+  for (const realmGpc of ["undefined", "true", null]) {
+    const contradictory = [...oracle, { arm: "baseline", path: "/realm", realmGpc, secGpc: null }];
+    assert.ok(referenceProblems("gpc-intervention", report, contradictory).some((p) => p.includes("realm GPC")));
+  }
   oracle.at(-1).realmGpc = "false";
   assert.ok(referenceProblems("gpc-intervention", report, oracle).some((p) => p.includes("realm GPC")));
   assert.ok(referenceProblems("gpc-intervention", report, []).length);

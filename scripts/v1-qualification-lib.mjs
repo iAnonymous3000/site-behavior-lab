@@ -88,7 +88,8 @@ export function referenceProblems(id, report, events) {
     }
     if (id === "gpc-intervention") {
       const expected = arm === "variant";
-      require(observed.some((event) => event.path === "/realm" && event.realmGpc === (expected ? "true" : "undefined")), `${arm}: page realm GPC disagrees with requested treatment`);
+      const realms = observed.filter((event) => event.path === "/realm");
+      require(realms.length > 0 && realms.every((event) => event.realmGpc === (expected ? "true" : "false")), `${arm}: page realm GPC disagrees with requested treatment`);
       require(observed.filter((event) => event.path !== "/input").every((event) => event.secGpc === (expected ? "1" : null)), `${arm}: server-observed Sec-GPC disagrees with treatment`);
       require(run?.conditions?.gpc === expected, `${arm}: recorded GPC condition contradicts the oracle`);
     }

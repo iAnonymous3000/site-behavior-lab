@@ -223,7 +223,7 @@ test("the baseline arm's workers observe no GPC signal", { timeout: 40_000 }, as
   for (const beacon of beacons) {
     assert.equal(
       beacon.gpc,
-      "undefined",
+      "false",
       `baseline ${beacon.name} worker must observe no signal: the intervention is GPC-arm-only`
     );
     assert.equal(
@@ -294,7 +294,7 @@ test("the baseline arm holds every dedicated worker in the same channel and inst
   assert.deepEqual(channel.fingerprintInstallDiagnostics(), { installedWorkerCount: 6, installFailedWorkerCount: 0 });
   assert.deepEqual(beacons.map((beacon) => beacon.name).sort(), MATRIX_WORKER_NAMES);
   for (const beacon of beacons) {
-    assert.equal(beacon.gpc, "undefined", `baseline ${beacon.name} worker must observe no signal`);
+    assert.equal(beacon.gpc, "false", `baseline ${beacon.name} worker must observe no signal`);
     assert.equal(beacon.fp, "true", `baseline ${beacon.name} worker must start with the fingerprint observer in place`);
   }
   assert.equal(result.warnings.includes(GPC_WORKER_CAPTURE_LOSS_WARNING), false);
@@ -321,7 +321,7 @@ test("a worker the GPC arm cannot attest runs untouched and is disclosed as exac
   // reports no signal, and the run says so instead of silently passing it.
   const shared = beacons.find((beacon) => beacon.name === "shared");
   assert.notEqual(shared, undefined, "the shared worker must run; unverifiable is not blocked");
-  assert.equal(shared?.gpc, "undefined");
+  assert.equal(shared?.gpc, "false");
   assert.equal(result.warnings.includes(GPC_WORKER_CAPTURE_LOSS_WARNING), true);
   const losses = nullDetailDroppedRequestLoss(measurement!.measurement.qualityFacts.captureLoss);
   assert.deepEqual(
@@ -473,7 +473,7 @@ test("a nested worker's attach cannot stand in for a page worker the dropped cha
   assert.deepEqual(
     beacons.map((beacon) => [beacon.name, beacon.gpc]).sort(),
     [
-      ["late", "undefined"],
+      ["late", "false"],
       ["nestedchild", "true"],
       ["nestedparent", "true"]
     ],
@@ -505,7 +505,7 @@ test("a worker built through the native constructor cannot stand in for a page w
     beacons.map((beacon) => [beacon.name, beacon.gpc]).sort(),
     [
       ["bypass", "true"],
-      ["late", "undefined"],
+      ["late", "false"],
       ["wrapped", "true"]
     ],
     "the two early workers carry the signal; the late one ran without it"

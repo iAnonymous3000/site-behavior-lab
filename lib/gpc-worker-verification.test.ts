@@ -605,10 +605,18 @@ test("real Chromium: all six worker shapes attest and observe GPC while an unatt
   for (const beacon of beacons.filter((entry) => entry.startsWith("untouched-"))) {
     assert.match(
       beacon,
-      /gpc=undefined/,
+      /[?&]gpc=false(?:&|$)/,
       `an unattached page in the same browser must stay untouched: ${beacon}`
     );
   }
+  // Chromium 161 exposes a native false getter even without our installer.
+  // Reading false alone cannot distinguish it from a page-level override.
+  const control = await untouchedPage.evaluate(() => {
+    const d = Object.getOwnPropertyDescriptor(Navigator.prototype, "globalPrivacyControl");
+    return ["globalPrivacyControl" in navigator, (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl,
+      Object.hasOwn(navigator, "globalPrivacyControl"), typeof d?.get, d?.configurable];
+  });
+  assert.deepEqual(control, [true, false, false, "function", true]);
   const verification = diagnostics();
   assert.equal(verification.attachedDedicatedWorkerCount, 6);
   assert.equal(verification.verifiedWorkerCount, 6);

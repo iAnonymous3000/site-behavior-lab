@@ -279,7 +279,11 @@ distinguishes a failed load from a measurement that did not run.
 - **Policy.** Only the lead visit attempts a separate read of a linked
   policy page. Those requests are outside the main counts. Missing links,
   incomplete text and context outside a quoted passage limit the result.
-- **Global Privacy Control.** When requested, the scanner sets the
+- **Global Privacy Control.** In a fresh control profile, Chromium 159 left
+  the JavaScript property absent. Chromium 161 exposed a getter returning
+  `false` in the page, frame and worker controls. Neither sent a GPC header.
+  A site checking only for property presence can behave differently across
+  these browser versions. When requested, the scanner sets the
   `Sec-GPC` header and attempts to expose `navigator.globalPrivacyControl`
   to page scripts. A GPC comparison requires the expected navigation
   header state for both visits. From `sbl-v3.6.0` the scanner also reads

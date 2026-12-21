@@ -42,6 +42,14 @@ The compatibility tests preserve the timeout on a blocked worker and reject
 a response from another session. The v3 scanner still reports gaps when
 it cannot observe a worker.
 
+In a separate loopback control, the unmodified page, iframe, classic,
+module, shared and service workers all changed from an absent GPC property
+on 159 to a native getter returning `false` on 161. Neither control sent a
+`Sec-GPC` header. A site that checks for API presence alone could react
+differently. The qualification tests require the new off state and still
+check the opt-in signal and received headers independently. Keep reports
+from the two browser versions in separate measurement cohorts.
+
 ## Controlled comparison
 
 Five deterministic loopback fixtures run three times each in forward order
