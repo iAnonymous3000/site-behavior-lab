@@ -306,7 +306,8 @@ function firstSnapshot(installer: FingerprintWorkerRealmInstaller, sessionId: st
 
 test("only this session's interrupt reply can establish a late worker ahead of the queued debugger enable", async (t) => {
   const { browser, attacher } = await scriptedAttacher(t, (frame, scripted) => {
-    if (frame.method === "Debugger.enable" || frame.method === "Debugger.setInstrumentationBreakpoint") return "never";
+    if (frame.method === "Debugger.enable" || frame.method === "Debugger.setInstrumentationBreakpoint" ||
+        frame.method === "Debugger.disable") return "never";
     if (frame.method === "Debugger.setBreakpointByUrl") {
       if (frame.sessionId === "ordinary") return { debuggerDisabled: true };
       scripted.disabled(frame, frame.sessionId === "early" ? "early" : "other");
@@ -324,6 +325,9 @@ test("only this session's interrupt reply can establish a late worker ahead of t
   browser.answer(browser.frame("early", "Debugger.enable"), {});
   browser.answer(browser.frame("early", "Debugger.setInstrumentationBreakpoint"), { breakpointId: "late" });
   await visit.channel.send("Debugger.getScriptSource", { scriptId: "0" }, "early");
+  assert.equal(workerOf(visit, "early").lateDisableAcknowledged, undefined);
+  browser.answer(browser.frame("early", "Debugger.disable"), {});
+  await until(() => workerOf(visit, "early").lateDisableAcknowledged === true);
   assert.equal(workerOf(visit, "early").lateReason, "ran-before-breakpoint");
   assert.deepEqual(changes.filter((change) => change.startsWith("early:")), ["early:attached", "early:late"]);
   assert.equal(browser.commands("early").filter((name) => name === "Debugger.disable").length, 1);

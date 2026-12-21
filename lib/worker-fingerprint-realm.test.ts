@@ -3202,8 +3202,11 @@ async function reachedMidScript(
   });
   await waitFor(() => done.length >= 1, 10_000);
   if (verdict === "reached") {
-    // An interrupt can run ahead of the queued enable and disable. Check
-    // again after the main task has yielded, as well as during the spin.
+    // The beacon can arrive before Chromium processes the queued enable
+    // and disable. Require the disable's own answer, then independently
+    // check inactivity again. The first, mid-spin bound is unchanged.
+    await waitFor(() => workerNow()?.lateDisableAcknowledged !== undefined, 5_000);
+    assert.equal(workerNow()?.lateDisableAcknowledged, true, "the queued disable never succeeded");
     assert.ok(harness.sharedVisit);
     assert.deepEqual(await harness.sharedVisit.channel.send("Debugger.getScriptSource", { scriptId: "0" }, worker.sessionId), { debuggerDisabled: true });
   }

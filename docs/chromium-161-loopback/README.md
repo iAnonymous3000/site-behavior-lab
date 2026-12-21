@@ -1,8 +1,8 @@
 # Chromium 161 qualification
 
 The prior build is [0ce2096a](https://github.com/iAnonymous3000/site-behavior-lab/commit/0ce2096a6f2ff3ea41c8697b0f21faf50d785d38).
-The candidate is the commit introducing this record. The comparison files
-record the full Git revisions, browser versions and individual counts.
+Use the upgrade commit submitted to main as the candidate. Each comparison
+records both full Git revisions, browser versions and individual counts.
 
 ## Decision on December 21, 2026
 
@@ -92,7 +92,7 @@ and install the matching browser with `npx playwright install chromium`.
 Run these commands in a clean environment without deployment credentials.
 
 ```sh
-DRIVER="$CANDIDATE/docs/toolchain-epoch-chromium-161"
+DRIVER="$CANDIDATE/docs/chromium-161-loopback"
 cd "$BASE"
 node node_modules/typescript/bin/tsc -p tsconfig.test.json
 node "$DRIVER/controlled.mjs" forward "$EVIDENCE/159.json"

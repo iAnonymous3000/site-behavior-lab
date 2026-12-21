@@ -45,7 +45,7 @@ npm run test:smoke:static
 
 ### Browser qualification
 
-The [Chromium 161 record](./toolchain-epoch-chromium-161/README.md)
+The [Chromium 161 record](./chromium-161-loopback/README.md)
 documents a one-time owner exception and its controlled comparison. It
 does not change the panel or the normal procedure below.
 
@@ -63,7 +63,9 @@ same session's disabled-debugger error and discards any other response.
 This preserves the 500 ms bound for a worker in `Atomics.wait`. If the
 script query on attachment overtakes debugger enable, count a missed hold
 and queue disable immediately. A disabled debugger during the spin cannot
-prove completion of the queued commands. Recheck after the worker yields.
+prove completion of the queued commands. Require the disable command's
+own acknowledgment before rechecking inactivity after the worker yields.
+A beacon from the worker can arrive before those commands execute.
 The v3 scanner retains its separate limitations on worker observation.
 
 Run `scan-browser-hsts-preload`, `scanner-worker-fingerprint` and

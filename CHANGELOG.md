@@ -107,7 +107,7 @@ API, and a release tag never declares one.
 
 - The scanner uses Chromium 161.0.8219.4 with Playwright 1.66.1 and Node
   26.15.1. Older reports keep their original measurement identities.
-  The [qualification record](docs/toolchain-epoch-chromium-161/README.md)
+  The [qualification record](docs/chromium-161-loopback/README.md)
   describes the controlled comparison and one-time staging exception.
 
 - Scanner `sbl-v3.29.0` attributes filtering to the initiating document,

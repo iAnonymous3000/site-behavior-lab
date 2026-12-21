@@ -210,6 +210,9 @@ export type AttachedSharedWorker = AttachedWorker & {
   readonly holdMs: number | null;
   /** The debugger was turned off when it was let run after its hold. */
   readonly debuggerOffAtRelease: boolean | null;
+  /** A late worker can answer an interrupt before the queued enable and
+   * disable execute. Set only when the disable itself settles. */
+  readonly lateDisableAcknowledged?: boolean;
 };
 
 export type SharedWorkerChange = "attached" | "held" | "installed" | "late" | "released" | "detached";
@@ -360,11 +363,19 @@ export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: Attac
     );
   };
 
+  const disableLate = (worker: HeldWorker): void => {
+    void turnDebuggerOff(worker).then(ok => {
+      if (workers.get(worker.sessionId) === worker) {
+        post({ type: "lateDisable", contextId: worker.contextId, sessionId: worker.sessionId, ok });
+      }
+    });
+  };
+
   const markLate = (worker: HeldWorker, reason: string, debuggerOn: boolean): void => {
     if (worker.hold !== "pending") return;
     worker.hold = "late";
     post({ type: "late", contextId: worker.contextId, sessionId: worker.sessionId, reason });
-    if (debuggerOn) void turnDebuggerOff(worker);
+    if (debuggerOn) disableLate(worker);
   };
 
   // A script that existed before the breakpoint was set runs unpaused. The
@@ -410,7 +421,7 @@ export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: Attac
     if (worker.watchdog !== null) clearTimeout(worker.watchdog);
     worker.watchdog = null;
     post({ type: "late", contextId: worker.contextId, sessionId: worker.sessionId, reason: "resumed-while-held" });
-    void turnDebuggerOff(worker);
+    disableLate(worker);
   };
 
   const holdAtMainScript = (worker: HeldWorker, pausedAt: number): void => {
@@ -1364,6 +1375,9 @@ export class SharedWorkerVisitChannel {
             ? message.reason
             : "other-pause";
         this.announce(worker, "late", null);
+        return;
+      case "lateDisable":
+        if (worker.hold === "late") worker.lateDisableAcknowledged = message.ok === true;
         return;
       case "released":
         worker.hold = "released";
