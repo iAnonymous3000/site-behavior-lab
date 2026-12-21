@@ -9,7 +9,7 @@
 
 // The v3 scanner also records these two versions in provenance.engineVersions.
 export const NODE_ADBLOCK_ENGINE_VERSION = "adblock-rust-0.13.7";
-export const NODE_PLAYWRIGHT_VERSION = "1.65.1";
+export const NODE_PLAYWRIGHT_VERSION = "1.66.1";
 export const NODE_SHIELDS_REQUEST_CONTEXT_VERSION = `shields-request-context-v2-${NODE_ADBLOCK_ENGINE_VERSION}-request-method-v1`;
 // fingerprint-surface-v2 (node-detectors-v11) names the surface the
 // fingerprint observer reads: OffscreenCanvas 2D work in the page, and canvas,

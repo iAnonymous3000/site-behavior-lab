@@ -705,6 +705,15 @@ export const NODE_R2_CURRENT_ADBLOCK_IDENTITY = Object.freeze({
   engineVersion: NODE_ADBLOCK_ENGINE_VERSION
 } satisfies NonNullable<Toolchain["adblock"]>);
 
+/** Exact copy from 0ce2096a, independent of all future list refreshes. */
+export const HISTORICAL_R2_LISTS_2026_12_17_ADBLOCK_0_13_7_IDENTITY = Object.freeze({
+  source: "Brave default ad-block lists",
+  lists: 31,
+  fetchedAt: "2026-12-17T18:23:56.931Z",
+  manifestDigest: "4e4618b4ee17ffb11d128f704541da5e3274a23dadb0e9a8c54b39295736efef",
+  engineVersion: "adblock-rust-0.13.7"
+} satisfies NonNullable<Toolchain["adblock"]>);
+
 /** Frozen copy of the list snapshot published by the closing v4 detector epoch. */
 export const HISTORICAL_R2_LISTS_2026_08_15_ADBLOCK_IDENTITY = Object.freeze({
   source: "Brave default ad-block lists",
@@ -2247,24 +2256,23 @@ function nodeTuple(
   });
 }
 
-// The 2027-02 toolchain moves adblock-rust, tldts and the policy detector
-// together. The December 17 refresh changes only the list identity.
+// The Chromium 161 epoch changes the browser component only.
 const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
-  String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V35_METHODOLOGY ||
-  String(NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION) !== HISTORICAL_NODE_V35_NORMALIZATION ||
-  canonicalJson(ACTIVE_NODE_FIELDS) !== canonicalJson(HISTORICAL_NODE_V27_FIELDS);
+  String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V36_METHODOLOGY ||
+  String(NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION) !== HISTORICAL_NODE_V36_NORMALIZATION ||
+  canonicalJson(ACTIVE_NODE_FIELDS) !== canonicalJson(HISTORICAL_NODE_V28_FIELDS);
 
 const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT
   ? Object.freeze([
       nodeTuple(
-        "node-v36-toolchain-2027-02-active-lists-2026-12-17",
+        "node-v37-chromium-161-active-lists-2026-12-17",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
         NODE_R2_CURRENT_ADBLOCK_IDENTITY
       ),
       nodeTuple(
-        "node-v36-toolchain-2027-02-active-no-adblock",
+        "node-v37-chromium-161-active-no-adblock",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
@@ -2962,6 +2970,14 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
   nodeTuple("node-v36-toolchain-2027-02-active-lists-2026-12-12",
     HISTORICAL_NODE_V36_NORMALIZATION, HISTORICAL_NODE_V36_METHODOLOGY,
     HISTORICAL_NODE_V28_FIELDS, HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_7_IDENTITY
+  ),
+  nodeTuple("node-v36-toolchain-2027-02-active-lists-2026-12-17",
+    HISTORICAL_NODE_V36_NORMALIZATION, HISTORICAL_NODE_V36_METHODOLOGY,
+    HISTORICAL_NODE_V28_FIELDS, HISTORICAL_R2_LISTS_2026_12_17_ADBLOCK_0_13_7_IDENTITY
+  ),
+  nodeTuple("node-v36-toolchain-2027-02-active-no-adblock",
+    HISTORICAL_NODE_V36_NORMALIZATION, HISTORICAL_NODE_V36_METHODOLOGY,
+    HISTORICAL_NODE_V28_FIELDS, null
   ),
   ...ACTIVE_NODE_TUPLES
 ]);

@@ -73,12 +73,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.15.0"
+          test "$(node --version)" = "v26.15.1"
           test "$(npm --version)" = "11.21.3"
 
       # The files this run rebuilds are the files the contract binds.

@@ -45,43 +45,39 @@ npm run test:smoke:static
 
 ### Browser qualification
 
-Playwright 1.66.0 with Chromium 160.0.8195.19 failed three real worker
-tests on macOS and Linux arm64 on December 12, 2026. A worker blocked
-in `Atomics.wait` exceeded the 500 ms readout bound. Both shared-worker
-cases reported the debugger check only after the main script finished.
-Changing only the browser back to Chromium 159.0.8154.6 restored all three
-checks. Keep Playwright 1.65.1 and its matching base together for now.
+The [Chromium 161 record](./toolchain-epoch-chromium-161/README.md)
+documents a one-time owner exception and its controlled comparison. It
+does not change the panel or the normal procedure below.
 
-[Chromium 160](https://github.com/chromium/chromium/blob/160.0.8195.19/third_party/blink/renderer/core/inspector/devtools_session.cc#L47-L72)
-limits which commands can interrupt a running worker. The list omits
-`Runtime.getIsolateId`, `Debugger.enable` and `Debugger.disable`.
-The scanner relies on the order of worker messages and command replies.
-A delayed reply cannot establish when the debugger was disabled.
+Playwright 1.66.0 and 1.66.1 first failed the same three worker tests.
+Under the original implementation on December 21, 2026, the three-file
+panel passed 87 of 87 checks on Chromium 159 and 84 of 87 on 161 on macOS
+arm64. The failures were a blocked dedicated worker and two shared workers
+reached during a busy script. All three browsers applied HSTS preloads.
 
-Before adopting another browser, run the full
-`lib/worker-fingerprint-realm.test.ts` suite on the target platforms.
-Verify both the ordering of queued emissions and the readout of a blocked
-worker, plus the debugger bounds for ordinary and self-named shared
-workers. Keep the drift check reporting newer Playwright releases.
+[Chromium 161's worker dispatch list](https://github.com/chromium/chromium/blob/161.0.8219.4/third_party/blink/renderer/core/inspector/devtools_session.cc#L47-L73)
+allows a debugger source query to interrupt a busy script. It omits
+`Runtime.getIsolateId`, `Debugger.enable` and `Debugger.disable`. The
+compatibility scanner uses a fixed invalid script ID. It accepts only the
+same session's disabled-debugger error and discards any other response.
+This preserves the 500 ms bound for a worker in `Atomics.wait`. If the
+script query on attachment overtakes debugger enable, count a missed hold
+and queue disable immediately. A disabled debugger during the spin cannot
+prove completion of the queued commands. Recheck after the worker yields.
+The v3 scanner retains its separate limitations on worker observation.
 
-The December 21 macOS check used the same 87 cases from
-`scan-browser-hsts-preload`, `scanner-worker-fingerprint` and
-`worker-fingerprint-realm`. Keep these checks in place for the next candidate.
+Run `scan-browser-hsts-preload`, `scanner-worker-fingerprint` and
+`worker-fingerprint-realm` sequentially on the target platforms. Verify
+message ordering, the blocked-worker readout, and the 250 ms bound on
+both plain and self-named busy shared workers on native platforms. Keep
+the translation diagnostics separate. A browser that passes the preload
+check alone is insufficient.
 
-| Playwright | Chromium | Cases passed | Result |
-| --- | --- | --- | --- |
-| 1.65.1 | 159.0.8154.6 | 87 of 87 | Pinned |
-| 1.66.0 | 160.0.8195.19 | 84 of 87 | All three worker failures reproduced |
-| 1.66.1 | 161.0.8219.4 | 84 of 87 | The same three failures reproduced |
-
-All three builds applied the preload list in the real navigation test.
-An additional shared-worker concurrency failure in an initial run on 161
-did not recur when running the full panel sequentially. Recheck it during
-qualification. The [build record](../scripts/chromium-build-times.json)
-for 159 gives an estimated cutoff of January 20, 2027 at 21:11:54 UTC.
-The tag time is a proxy for the actual build time. Qualify a replacement
-before the monitor starts warning at 14 days remaining. It reports a
-failure at three days remaining.
+The [build record](../scripts/chromium-build-times.json) estimates the
+Chromium 161.0.8219.4 cutoff at February 23, 2027 at 13:09:42 UTC, using
+the December 15 tag commit as a proxy for the build time. Chromium
+159.0.8154.6 had an estimated cutoff of January 20, 2027 at 21:11:54 UTC.
+The monitor warns at 14 days remaining and fails at three days.
 
 ### Rebuild the ad-block engine
 
@@ -158,7 +154,7 @@ stale package ledger.
 1. Build the `linux/amd64` image from the clean commit before the ledger
    sync. For a local OS-only inventory you can build a smaller image. Keep
    the complete `playwright-base`, `runner-base` and `runner` stages, including
-   the NodeSource upgrade, labels, environment and purge step. Omit the
+   the Node executable checks, labels, environment and purge step. Omit the
    `COPY --from=build` lines and create `/app/.next` before `chown`.
 2. Scan the image with Trivy v0.77.0 using the CI license scanner, OS
    package types and every package. The inventory producer rejects non-OS
@@ -168,23 +164,22 @@ stale package ledger.
    a row by hand or from `dpkg-query`. CI repeats the inventory on the exact
    deployable image and compares it with the committed ledger.
 
-### NodeSource and Ubuntu packages
+### Node and Ubuntu packages
 
-The pinned Playwright image includes Node 26.13.1. To take the
-[Node 26.15.0 security fixes](https://nodejs.org/en/blog/release/v26.15.0)
-without changing the measured browser, `playwright-base` upgrades the
-existing NodeSource package before running Node. Each architecture has its
-own SHA-256 pin. On December 12, 2026 the amd64 and arm64 packages both
-matched their signed indexes and contained npm 11.21.3. The runner removes
-global package managers after the upgrade.
+The digest-pinned Playwright 1.66.1 image includes Node 26.15.1 and
+npm 11.21.3. The base stage checks the selected Node executable against
+the SHA-256 of `bin/node` from the matching [official Node archive](https://nodejs.org/dist/v26.15.1/).
+For both Linux x64 and arm64, verify the archive against the published
+checksums first, then compare the executable with the one in the image
+before accepting a new digest. Keep the Node, npm and installed browser
+version checks. There is no additional Node package download in this
+image. The runner removes global package managers.
 
-To renew the pins, verify the NodeSource
-[InRelease signature](https://deb.nodesource.com/node_26.x/dists/nodistro/InRelease)
-against the reviewed signing key (`6F71F525282841EEDAF851B42F59B5F99B1BE0B4`).
-Check the SHA-256 of each `main/binary-<arch>/Packages` index against the
-signed release, then each downloaded package against its index. Keep the
-versioned HTTPS URL and digest checks before `dpkg`. Remove the upgrade
-when a qualified Playwright base provides the required Node and npm versions.
+The 1.66.1 base no longer includes the four Python 3.12 packages that
+the earlier runner upgraded. The runner checks their absence and verifies
+66 exact versions. Regenerate the package ledger from the inspected
+Linux amd64 image. An inventory match says which packages are present.
+It does not establish completion of their license reviews.
 
 The two apt steps install `unzip` in `deps` and upgrade pinned packages in
 `runner-base`. Both read Ubuntu's archive from a single fixed
@@ -197,7 +192,7 @@ Before either step runs, `playwright-base` checks that `apt` and
 That permits bounded `Acquire::Retries=3`. Hosted CI caches `runner-base`
 under `scanner-runner-base-amd64-v2` and `deps` under `scanner-amd64-v2`.
 
-Move the Ubuntu snapshot time when the base digest or an Ubuntu package pin changes. Leave it fixed for a NodeSource-only update. Choose it by these rules:
+Move the Ubuntu snapshot time when the base digest or an Ubuntu package pin changes. Leave it fixed for a Node-only update. Choose it by these rules:
 
 - It is a UTC time in the past, written `YYYYMMDDTHHMMSSZ`. Use 00:00:00 of the day the epoch's base digest or pin is verified, and keep the same time wherever the Dockerfile names the snapshot.
 - It is not earlier than the base image was created, so no package the base ships is newer than the snapshot lists.

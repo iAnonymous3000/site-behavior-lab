@@ -683,7 +683,7 @@ fails unless:
 - package, lockfile, and release-policy versions agree, and the citation
   names the most recent receipted release (the declared version itself once
   its receipt is archived) with that receipt's recorded date;
-- the evidence builder runs on exactly Node 26.15.0 with npm 11.21.3;
+- the evidence builder runs on exactly Node 26.15.1 with npm 11.21.3;
 - the development status still has no tag, stable-API, or npm-publication
   claim; and
 - each recorded artifact independently identifies that exact source commit.
@@ -693,7 +693,7 @@ Given the same source and artifact bytes, it serializes identically. Static
 evidence lists every output file with its byte length and SHA-256 and validates
 `deployment.json`. Container evidence records the exact local image ID, rootfs
 layer IDs, OCI source/revision labels, architecture, size, embedded runtime
-build commit, the independently executed Node 26.15.0 version, and the asserted
+build commit, the independently executed Node 26.15.1 version, and the asserted
 absence of any package manager in the runtime image (the runner stage strips
 the base's global npm/yarn/corepack). The probes use the exact image ID with
 pulling and networking disabled, a read-only root filesystem, every capability
@@ -917,7 +917,7 @@ a later candidate and must be refreshed before any readiness claim:
   release-control gaps even though the observed production SHA converged.
 
 The digest-pinned Playwright base supplies the measured browser. The build
-verifies and upgrades its NodeSource package to Node 26.15.0 with npm 11.21.3
+checks the architecture-specific binary for Node 26.15.1 with npm 11.21.3
 before installing dependencies. The repository, Actions and image builds use
 the same versions. The runtime stage removes global package managers. The
 release-evidence probes check the Node version and absence of npm on the

@@ -642,6 +642,7 @@ export async function devtoolsBrowserWebSocketUrl(
 }
 
 type PendingCommand = {
+  disabledCheck?: string;
   resolve: (result: Record<string, unknown>) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -722,7 +723,18 @@ export async function openDevtoolsBrowserChannel(
       const command = pending.get(id)!;
       pending.delete(id);
       clearTimeout(command.timer);
-      const error = parsed.error as { message?: unknown } | undefined;
+      const error = parsed.error as { code?: unknown; message?: unknown } | undefined;
+      if (command.disabledCheck !== undefined) {
+        // Only this worker can acknowledge this read. A protocol routing error,
+        // a lost connection and an enabled debugger all leave it unread.
+        if (parsed.sessionId === command.disabledCheck && !("result" in parsed) &&
+            error?.code === -32000 && error.message === "Debugger agent is not enabled") {
+          command.resolve({ debuggerDisabled: true });
+        } else {
+          command.reject(new Error("The worker did not confirm an inactive debugger."));
+        }
+        return;
+      }
       if (error) {
         command.reject(new Error(typeof error.message === "string" ? error.message : "DevTools command failed."));
       } else {
@@ -766,7 +778,8 @@ export async function openDevtoolsBrowserChannel(
         const timer = setTimeout(() => {
           if (pending.delete(id)) reject(new Error(`DevTools command timed out: ${method}`));
         }, commandTimeoutMs);
-        pending.set(id, { resolve, reject, timer });
+        const disabledCheck = method === "Debugger.getScriptSource" && params?.scriptId === "0" && sessionId ? sessionId : undefined;
+        pending.set(id, { resolve, reject, timer, disabledCheck });
         socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
       });
     },

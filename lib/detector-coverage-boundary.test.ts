@@ -651,7 +651,9 @@ test("the limitations and methodology pages say which shared workers the scanner
     new RegExp(`\\bOne whose breakpoint the browser refuses, or leaves unanswered for the bound on a command, ${commandBoundMs / 1000} seconds, with no pause by then, is not held\\b`)
   );
   assert.match(limitations, /\bOne that answers its breakpoint and not the question behind it waits with the debugger on up to the same bound\b/);
-  assert.equal((attacher.match(/markLate\(worker, /g) ?? []).length, 4, "every late classification is one the pages account for");
+  assert.match(attacher, /if \(answer === disabledReply && workers\.get\(sessionId\) === worker\) \{\s+markLate\(worker, "ran-before-breakpoint", true\)/);
+  assert.match(limitations, /An exact disabled-debugger reply on that session also counts as a missed hold/);
+  assert.equal((attacher.match(/markLate\(worker, /g) ?? []).length, 5, "every late classification is one the pages account for");
   // The GPC installer names dedicated workers as its only kind.
   const gpc = readFileSync(path.join(root, "lib", "gpc-worker-verification.ts"), "utf8");
   assert.match(gpc, /workerKinds[^;\n]*\["dedicated"\]/);

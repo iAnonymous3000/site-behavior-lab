@@ -4,45 +4,25 @@ ARG SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF=""
 # Keep one literal, immutable external base so Docker Dependabot can update it.
 # lib/toolchain-provenance.test.ts ties this tag to package.json and requires
 # the digest, preventing the runtime image from drifting behind the scanner.
-FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 AS playwright-base
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS playwright-base
 
-# Upgrade the base's NodeSource package before running Node in any stage.
-# Keep the measured browser fixed. Both package hashes come from the signed
-# NodeSource 26.x indexes (docs/toolchain-epoch.md). Retire this step when a
-# qualified browser base supplies the required Node and npm versions.
-#
-# Production launches the headless shell in this base's own /ms-playwright:
-# the runner stage below is FROM playwright-base and copies only /app from the
-# build, so the deps stage's `npx playwright install chromium` never reaches
-# it (and keeps a revision folder the base already completed). That folder
-# must hold the build playwright-core's browsers.json names, the one CI and
-# local tests install, so this stage requires exactly one headless shell in
-# that revision's folder, at that exact Chrome for Testing version, before
-# either stage builds on it. A base rebuilt with a newer patch under the same
-# revision fails here. lib/toolchain-provenance.test.ts ties the revision and
-# version to browsers.json.
-#
-# Verify apt and libapt-pkg6.0t64 before the first apt download. The Node
-# upgrade uses no apt index. Only the package for this architecture with
-# the exact digest below may reach dpkg.
-RUN test "$(dpkg-query -W -f='${Version}' nodejs)" = "26.13.1-1nodesource1" \
-  && arch=$(dpkg --print-architecture) \
+# Match the official per-architecture Node archive before running Node.
+# Keep the browser, runner and test lanes on the same Chromium revision.
+# The base supplies both, with no bootstrap download or package replacement.
+RUN arch=$(dpkg --print-architecture) \
   && case "$arch" in \
-       amd64) sha=5f68232f2f7bd82952211c8f2a7acabf983a8b288a42935eaa201d254e336855 ;; \
-       arm64) sha=7dfc7e786dcc92d59889339e77560a0be3ac8f53335a2df7e7b043d6be75c641 ;; \
+       amd64) sha=6ed25b3b5f44fc7cc4802bd4e71535b0a55a0b693f4d60c7f134b0ee06042a33 ;; \
+       arm64) sha=62ef2e996f2243b00e542354359321a1fad6325906847ae49f6df1db3c2b5f5b ;; \
        *) exit 1 ;; \
      esac \
-  && curl --proto '=https' --fail --silent --show-error --location --retry 3 --max-time 120 \
-       "https://deb.nodesource.com/node_26.x/pool/main/n/nodejs/nodejs_26.15.0-1nodesource1_${arch}.deb" -o /tmp/nodejs.deb \
-  && printf '%s  /tmp/nodejs.deb\n' "$sha" | sha256sum -c - \
-  && dpkg -i /tmp/nodejs.deb \
-  && rm /tmp/nodejs.deb \
-  && test "$(node --version)" = "v26.15.0" \
+  && test "$(command -v node)" = /usr/local/bin/node \
+  && printf '%s  /usr/local/bin/node\n' "$sha" | sha256sum -c - \
+  && test "$(node --version)" = "v26.15.1" \
   && test "$(npm --version)" = "11.21.3" \
-  && set -- /ms-playwright/chromium_headless_shell-1255/*/chrome-headless-shell \
+  && set -- /ms-playwright/chromium_headless_shell-1260/*/chrome-headless-shell \
   && test "$#" -eq 1 \
   && test -x "$1" \
-  && test "$("$1" --version)" = "Google Chrome for Testing 159.0.8154.6" \
+  && test "$("$1" --version)" = "Google Chrome for Testing 161.0.8219.4" \
   && test "$(dpkg-query -W -f='${db:Status-Status}' apt)" = installed \
   && v=$(dpkg-query -W -f='${Version}' apt) \
   && dpkg --compare-versions "$v" ge 2.8.4ubuntu0.1 \
@@ -68,7 +48,7 @@ FROM playwright-base AS deps
 # fails the step. The https source both deps and runner read is Ubuntu's
 # snapshot of its archive at one fixed time, which also makes the unzip this
 # stage installs the same in every build.
-RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261217T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
+RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261221T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
   && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
   && apt-get -o Acquire::Retries=3 install -y --no-install-recommends unzip \
@@ -161,7 +141,7 @@ FROM playwright-base AS runner-base
 # after the purge. A second architecture would add a second dpkg-query row.
 # Keep independent minimum checks for the original high-severity fixes and
 # for packages the base already provides. Both apt steps verify their origin.
-RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261217T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
+RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261221T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
   && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
   && set -- \
@@ -172,8 +152,8 @@ RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261217T000000
     login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 \
     bsdutils=1:2.39.3-9ubuntu6.7 gcc-14-base=14.2.0-4ubuntu2~24.04.2 \
     git=1:2.43.0-1ubuntu7.5 git-man=1:2.43.0-1ubuntu7.5 \
-    gstreamer1.0-plugins-base=1.24.2-1ubuntu0.8 \
-    gstreamer1.0-plugins-good=1.24.2-1ubuntu1.10 krb5-locales=1.20.1-6ubuntu2.12 \
+    gstreamer1.0-plugins-base=1.24.2-1ubuntu0.9 \
+    gstreamer1.0-plugins-good=1.24.2-1ubuntu1.11 krb5-locales=1.20.1-6ubuntu2.12 \
     libasound2-data=1.2.11-1ubuntu0.6 libasound2t64=1.2.11-1ubuntu0.6 \
     libatomic1=14.2.0-4ubuntu2~24.04.2 libblkid1=2.39.3-9ubuntu6.7 \
     libcups2t64=2.4.7-1.2ubuntu7.17 libdw1t64=0.190-1.1ubuntu0.2 \
@@ -181,15 +161,15 @@ RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261217T000000
     libexpat1=2.6.1-2ubuntu0.9 libfdisk1=2.39.3-9ubuntu6.7 \
     libgcc-s1=14.2.0-4ubuntu2~24.04.2 libgfortran5=14.2.0-4ubuntu2~24.04.2 \
     libgomp1=14.2.0-4ubuntu2~24.04.2 libgssapi-krb5-2=1.20.1-6ubuntu2.12 \
-    libgstreamer-gl1.0-0=1.24.2-1ubuntu0.8 \
-    libgstreamer-plugins-base1.0-0=1.24.2-1ubuntu0.8 \
-    libgstreamer-plugins-good1.0-0=1.24.2-1ubuntu1.10 \
-    libgstreamer1.0-0=1.24.2-1ubuntu0.2 libharfbuzz-icu0=8.3.0-2ubuntu0.1 \
+    libgstreamer-gl1.0-0=1.24.2-1ubuntu0.9 \
+    libgstreamer-plugins-base1.0-0=1.24.2-1ubuntu0.9 \
+    libgstreamer-plugins-good1.0-0=1.24.2-1ubuntu1.11 \
+    libgstreamer1.0-0=1.24.2-1ubuntu0.3 libharfbuzz-icu0=8.3.0-2ubuntu0.1 \
     libharfbuzz0b=8.3.0-2ubuntu0.1 libicu74=74.2-1ubuntu3.3 \
     libk5crypto3=1.20.1-6ubuntu2.12 libkrb5-3=1.20.1-6ubuntu2.12 \
     libkrb5support0=1.20.1-6ubuntu2.12 libmount1=2.39.3-9ubuntu6.7 \
-    libopenjp2-7=2.5.0-2ubuntu0.6 libpython3.12-minimal=3.12.3-1ubuntu0.18 \
-    libpython3.12-stdlib=3.12.3-1ubuntu0.18 libsasl2-2=2.1.28+dfsg1-5ubuntu3.2 \
+    libopenjp2-7=2.5.0-2ubuntu0.6 \
+    libsasl2-2=2.1.28+dfsg1-5ubuntu3.2 \
     libsasl2-modules=2.1.28+dfsg1-5ubuntu3.2 \
     libsasl2-modules-db=2.1.28+dfsg1-5ubuntu3.2 libslang2=2.3.3-3ubuntu0.1 \
     libsmartcols1=2.39.3-9ubuntu6.7 libsndfile1=1.2.2-1ubuntu5.24.04.3 \
@@ -199,8 +179,8 @@ RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261217T000000
     libtiff6=4.5.1+git230720-4ubuntu2.7 libuuid1=2.39.3-9ubuntu6.7 \
     libxi6=2:1.8.1-1ubuntu0.2 libxrender1=1:0.9.10-1.1ubuntu0.1 \
     libzstd1=1.5.5+dfsg2-2ubuntu0.1 mount=2.39.3-9ubuntu6.7 \
-    openssl=3.0.13-0ubuntu3.18 python3.12=3.12.3-1ubuntu0.18 \
-    python3.12-minimal=3.12.3-1ubuntu0.18 tar=1.35+dfsg-3ubuntu0.5 \
+    openssl=3.0.13-0ubuntu3.18 \
+    tar=1.35+dfsg-3ubuntu0.5 \
     util-linux=2.39.3-9ubuntu6.7 zstd=1.5.5+dfsg2-2ubuntu0.1 \
   && apt-get -o Acquire::Retries=3 install -y --no-install-recommends --only-upgrade "$@" \
   && ls /var/lib/apt/lists | grep -q '^snapshot\.ubuntu\.com_ubuntu_[0-9TZ]*_dists_noble-security_InRelease$' \
@@ -211,6 +191,8 @@ RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261217T000000
   && rm -rf /usr/lib/node_modules /usr/local/lib/node_modules \
   && rm -f /usr/bin/npm /usr/bin/npx /usr/bin/corepack /usr/bin/yarn /usr/bin/yarnpkg \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+  && packages=$(dpkg-query -W -f='${Package}\n') \
+  && ! printf '%s\n' "$packages" | grep -Eq '^(lib)?python3[.]12(-minimal|-stdlib)?$' \
   && ! command -v npm && ! command -v npx && ! command -v yarn && ! command -v corepack \
   && for pin in "$@"; do \
        installed=$(dpkg-query -W -f='${db:Status-Status}=${Version}' "${pin%%=*}") || exit 1; \

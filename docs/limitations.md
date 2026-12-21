@@ -143,7 +143,7 @@ distinguishes a failed load from a measurement that did not run.
   database names and Cache Storage names across frames, omitting values.
   Database and cache names are read only at the end, in the default bucket.
   Earlier visits can miss stores in embedded frames. From `sbl-v3.23.0`,
-  the scanner removes [Playwright's partitioning override](https://github.com/microsoft/playwright/blob/v1.65.1/packages/playwright-core/src/server/chromium/chromiumSwitches.ts)
+  the scanner removes [Playwright's partitioning override](https://github.com/microsoft/playwright/blob/v1.66.1/packages/playwright-core/src/server/chromium/chromiumSwitches.ts)
   on its own browser. It resolves the [Chromium storage key](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/Storage.pdl)
   on each frame's browser connection and reads each partition once.
   The same origin and name can occur in multiple partitions. Their
@@ -444,6 +444,16 @@ local runs). Each is counted as a worker the observer could not read. A
 shared worker already running when the attacher reached it is sent nothing,
 the debugger included.
 
+A busy worker can answer the script query before its queued debugger
+enable. An exact disabled-debugger reply on that session also counts as a
+missed hold. The attacher immediately queues a disable after the enable.
+An inactive debugger during the script does not prove those queued commands
+have finished. The controlled check repeats the read after the script yields.
+The readout requests no live script ID, accepts only the expected protocol
+error and retains no source. A timeout or an unexpected reply cannot establish
+coverage. This is the compatibility scanner. The v3 scanner still reports a
+shared worker that it cannot instrument as a coverage gap.
+
 A shared worker whose main script names itself with a `sourceURL` comment is
 not read. Its script is parsed, and pauses, under the name the comment gives
 and not at the worker's own address, so the attacher takes the worker's first
@@ -524,7 +534,7 @@ The historical scanner used Brave's open-source
 with a snapshot of the `default_enabled` lists from Brave's filter catalog.
 Use the report's own engine, Playwright and list versions when interpreting
 a match. The Node compatibility code in this checkout uses the base
-`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`.
+`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`.
 The r2 producer adds the phase-kernel, boundary-state, consent,
 resource-budget, proxy-traffic, service-worker-block,
 detector-accountability, ServiceRole-taxonomy, GPC worker-application,

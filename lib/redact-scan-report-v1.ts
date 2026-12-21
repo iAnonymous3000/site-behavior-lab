@@ -961,6 +961,8 @@ function previousNodeScannerDisclosure(
  * outgoing identity here.
  */
 const HISTORICAL_NODE_SCANNER_METHODOLOGIES: readonly string[] = Object.freeze([
+  // Retain the exact pre-Chromium 161 disclosure, including downloaded reports.
+  "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2",
   // The 2027-02 toolchain epoch retires the exact disclosure shared by
   // 169 committed v1 reports at 4dc3831c.
   "shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2",

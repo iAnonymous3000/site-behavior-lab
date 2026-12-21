@@ -68,7 +68,7 @@ checks the reduced observations from 90 visits offline with Node alone.
 The [replication guide](docs/experiments/README.md) covers testing other
 sites and the limits of local multi-page experiments.
 
-**From a clone**, use Node.js 26.15.0 and npm 11.21.3. Start with a published
+**From a clone**, use Node.js 26.15.1 and npm 11.21.3. Start with a published
 example. These commands install dependencies, verify a report against the
 manifest and print a summary without visiting the target.
 
@@ -304,7 +304,7 @@ Git history and earlier release archives keep the original bytes.
 
 ## Run it locally
 
-Use Node.js 26.15.0 and npm 11.21.3. After the [quick start](#quick-start),
+Use Node.js 26.15.1 and npm 11.21.3. After the [quick start](#quick-start),
 set `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` in your environment to a private
 access key and run `npm run dev`. Open <http://127.0.0.1:3000> and enter the
 key when prompted. With no key and the default cross-origin settings, other
@@ -621,7 +621,7 @@ Chromium and Playwright versions, the `adblock` engine version, the digest of
 the filter-list snapshot (`filterListsDigest`) and the digest of the v3 entity
 catalog in `lib/v3/entity-catalog.ts` (`entityCatalogDigest`), with the egress
 region, locale and timezone of the visit. This checkout pins Playwright
-1.65.1 with Chromium 159.0.8154.6 and Brave's `adblock` 0.13.7. Use the
+1.66.1 with Chromium 161.0.8219.4 and Brave's `adblock` 0.13.7. Use the
 versions in each report when comparing visits across builds.
 
 <details>
@@ -629,7 +629,7 @@ versions in each report when comparing visits across builds.
 
 Each r2 report records its own instrument. The Node compatibility code in this
 checkout uses the base methodology
-`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`.
+`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`.
 The r2 producer extends the base with the phase-kernel, boundary-state,
 consent, resource-budget, proxy-traffic, service-worker-block,
 detector-accountability, service-role-taxonomy, GPC worker-application,

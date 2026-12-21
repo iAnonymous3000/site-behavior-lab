@@ -22,7 +22,7 @@ const OCI_LICENSES = "org.opencontainers.image.licenses";
 const RELEASE_POLICY_SCHEMA_VERSION = 2;
 const RELEASE_DATE_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 export { RELEASE_VERSION_PATTERN };
-const REQUIRED_NODE = "26.15.0";
+const REQUIRED_NODE = "26.15.1";
 const REQUIRED_NPM = "11.21.3";
 const REQUIRED_PACKAGE_MANAGER = `npm@${REQUIRED_NPM}`;
 const DOCKER_TIMEOUT_MS = 30_000;

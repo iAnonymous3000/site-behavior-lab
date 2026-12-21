@@ -377,11 +377,19 @@ test("a reviewed superseded methodology survives the toolchain move that retired
   // Both engines used Playwright 1.65.1. Only the reviewed combinations survive.
   const archivedMethodology =
     "shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2";
-  const archived = current.replace(NODE_SCANNER_METHODOLOGY_VERSION, archivedMethodology);
+  const prior = current.replace(`Playwright ${NODE_PLAYWRIGHT_VERSION}`, "Playwright 1.65.1");
+  const archived = prior.replace(NODE_SCANNER_METHODOLOGY_VERSION, archivedMethodology);
+  const chromium159 = prior.replace(NODE_SCANNER_METHODOLOGY_VERSION,
+    "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2");
+  assert.notEqual(chromium159, current);
+  report.conditions.scannerDisclosure = chromium159;
+  assert.equal(redactScanResultV1(report).report.conditions.scannerDisclosure, chromium159);
   assert.notEqual(archived, current);
   report.conditions.scannerDisclosure = archived;
   assert.equal(redactScanResultV1(report).report.conditions.scannerDisclosure, archived);
   for (const mixed of [
+    prior,
+    chromium159.replace("Playwright 1.65.1", "Playwright 1.66.1"),
     archived.replace("Playwright 1.65.1", "Playwright 1.66.0"),
     archived.replace("adblock-rust-0.13.5", "adblock-rust-0.13.6")
   ]) {

@@ -149,7 +149,7 @@ const DEFAULT_REGISTER_TIMEOUT_MS = 5_000;
  */
 export const MAX_FOREIGN_DETACH_RECORDS = 64;
 /** The only command the main thread may send to a shared worker: the readout's barrier. */
-const MAIN_THREAD_COMMANDS: readonly string[] = ["Runtime.getIsolateId"];
+const MAIN_THREAD_COMMANDS: readonly string[] = ["Debugger.getScriptSource"];
 
 /** One command the thread sends in a worker's main-script pause, in list order. */
 export type SharedWorkerInstallCommand = Readonly<{ method: string; params: Record<string, unknown> }>;
@@ -239,7 +239,12 @@ type AttacherThreadData = {
  */
 export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: AttacherThreadData): void {
   type Answer = Record<string, unknown>;
+  // Only the transport can produce this identity. An ordinary result with
+  // the same shape cannot attest to the state of the debugger.
+  const disabledReply = Object.freeze({ debuggerDisabled: true });
   type PendingCommand = {
+    method: string;
+    sessionId?: string;
     resolve: (answer: Answer) => void;
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
@@ -314,7 +319,7 @@ export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: Attac
       const timer = setTimeout(() => {
         if (pending.delete(id)) reject(new Error(`DevTools command timed out: ${method}`));
       }, data.commandTimeoutMs);
-      pending.set(id, { resolve, reject, timer });
+      pending.set(id, { resolve, reject, timer, sessionId, method });
       socket.send(JSON.stringify(sessionId === undefined ? { id, method, params } : { id, method, params, sessionId }));
     });
 
@@ -547,7 +552,16 @@ export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: Attac
         probeIfParsed(worker);
       };
       send("Debugger.setBreakpointByUrl", { urlRegex: ".*", lineNumber: 0, condition: "false" }, sessionId).then(
-        (answer) => asked(answer),
+        (answer) => {
+          // Chromium 160+ can interrupt a running script for this question
+          // before the queued enable and instrumentation commands execute.
+          // No hold can be credited. Queue disable behind those commands now.
+          if (answer === disabledReply && workers.get(sessionId) === worker) {
+            markLate(worker, "ran-before-breakpoint", true);
+          } else {
+            asked(answer);
+          }
+        },
         // Refused, or unanswered at the command's bound.
         () => asked(null)
       );
@@ -715,7 +729,13 @@ export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: Attac
       pending.delete(parsed.id);
       clearTimeout(command.timer);
       const failure = parsed.error as Answer | undefined;
-      if (failure) {
+      const disabled = command.sessionId && command.sessionId === parsed.sessionId &&
+        !("result" in parsed) && failure?.code === -32000 && failure.message === "Debugger agent is not enabled";
+      if (disabled && (command.method === "Debugger.getScriptSource" || command.method === "Debugger.setBreakpointByUrl")) {
+        command.resolve(disabledReply);
+      } else if (command.method === "Debugger.getScriptSource") {
+        command.reject(new Error("The worker did not confirm an inactive debugger."));
+      } else if (failure) {
         command.reject(new Error(typeof failure.message === "string" ? failure.message : "DevTools command failed."));
       } else {
         command.resolve((parsed.result as Answer | undefined) ?? {});
@@ -822,11 +842,13 @@ export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: Attac
       const sessionId = typeof message.sessionId === "string" ? message.sessionId : "";
       const worker = workers.get(sessionId);
       const method = typeof message.method === "string" ? message.method : "";
-      if (!worker || worker.contextId !== contextId || method !== "Runtime.getIsolateId") {
+      if (!worker || worker.contextId !== contextId || method !== "Debugger.getScriptSource") {
         post({ type: "reply", requestId, error: "Not a command this visit may send to this worker." });
         return;
       }
-      send(method, {}, sessionId).then(
+      // Do not forward caller parameters or return a script. The only
+      // accepted response is this worker's own disabled-debugger reply.
+      send(method, { scriptId: "0" }, sessionId).then(
         (result) => post({ type: "reply", requestId, result }),
         (error: unknown) => post({ type: "reply", requestId, error: errorText(error) })
       );

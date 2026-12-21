@@ -1,5 +1,5 @@
 /**
- * Playwright 1.65.1 passes its disabled features in one argument. Restore
+ * Playwright 1.66.1 passes its disabled features in one argument. Restore
  * Chromium's storage partitioning without touching any other default.
  * The browser fixture verifies both the effective switch and a nested
  * first-party frame separated from its top-level store by another site.

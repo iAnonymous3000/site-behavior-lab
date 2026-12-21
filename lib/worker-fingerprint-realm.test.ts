@@ -207,11 +207,11 @@ test("the installer adds the sink and evaluates the one expression before each r
   for (const sessionId of Object.keys(answers)) {
     const commands = commandsFor(scripted.sent, sessionId);
     assert.deepEqual(
-      commands.filter((method) => method !== "Runtime.getIsolateId"),
+      commands.filter((method) => method !== "Debugger.getScriptSource"),
       ["Target.setAutoAttach", "Runtime.addBinding", `Runtime.evaluate ${expression}`, "Runtime.runIfWaitingForDebugger"]
     );
     // The worker's one vouch for its owner read, whenever that answers.
-    assert.equal(commands.filter((method) => method === "Runtime.getIsolateId").length, 1);
+    assert.equal(commands.filter((method) => method === "Debugger.getScriptSource").length, 1);
     const binding = scripted.sent.find((command) => command.sessionId === sessionId && command.method === "Runtime.addBinding");
     assert.deepEqual(binding?.params, { name: installer.sinkName });
   }
@@ -312,8 +312,8 @@ async function scriptedWorkerRealms(
       const tree = frameTree();
       return tree instanceof Error ? tree : { frameTree: tree };
     }
-    if (command.method === "Runtime.getIsolateId") {
-      if (sentBeforeReadout === null || !options.barrier) return { id: `isolate-${command.sessionId}` };
+    if (command.method === "Debugger.getScriptSource") {
+      if (sentBeforeReadout === null || !options.barrier) return { debuggerDisabled: true };
       return options.barrier(command.sessionId!);
     }
     if (command.method === "Runtime.evaluate") {
@@ -385,7 +385,7 @@ function heldBarriers() {
   return {
     barrier: (sessionId: string) =>
       new Promise<Record<string, unknown>>((resolve) => {
-        answers.set(sessionId, () => resolve({ id: `isolate-${sessionId}` }));
+        answers.set(sessionId, () => resolve({ debuggerDisabled: true }));
       }),
     answer(sessionId: string) {
       const answer = answers.get(sessionId);
@@ -411,7 +411,7 @@ test("readout: a running worker is read at its last word when its barrier answer
   }
   const pending = realms.readout(2, 2_000);
   assert.deepEqual(
-    realms.readoutCommands("Runtime.getIsolateId"),
+    realms.readoutCommands("Debugger.getScriptSource"),
     ["w1", "w2"],
     "each running worker gets one barrier on its own session"
   );
@@ -631,7 +631,7 @@ test("readout: a worker already running when it attached gets nothing installed 
   // with a replaced document; nothing is evaluated in it.
   assert.deepEqual(
     commandsFor(realms.scripted.sent, "running").filter(
-      (method) => method !== "Target.setAutoAttach" && method !== "Runtime.getIsolateId"
+      (method) => method !== "Target.setAutoAttach" && method !== "Debugger.getScriptSource"
     ),
     ["Runtime.runIfWaitingForDebugger"]
   );
@@ -651,7 +651,7 @@ test("readout: a worker that has gone is read only while its owner document is c
   realms.setFrameTree(() => ({ frame: { id: "main-frame", loaderId: "loader-2" } }));
   assert.deepEqual(readoutTerms(await realms.readout(2)), { snapshots: [], unread: 0, terms: { ownerReplaced: 2 } });
   // A worker gone at the call can emit nothing more: it gets no barrier.
-  assert.deepEqual(realms.readoutCommands("Runtime.getIsolateId"), []);
+  assert.deepEqual(realms.readoutCommands("Debugger.getScriptSource"), []);
   realms.setFrameTree(() => ({ frame: { id: "main-frame", loaderId: "loader-1" } }));
   assert.deepEqual(readoutTerms(await realms.readout(2)), {
     snapshots: [READ_SNAPSHOT, READ_SNAPSHOT],
@@ -845,12 +845,12 @@ test("an owner answer counts only when the worker vouches for it after it arrive
       scripted.emit(emission(installer, command.sessionId!, 1, "closed", READ_SNAPSHOT));
       return { result: { type: "boolean", value: true } };
     }
-    if (command.method === "Runtime.getIsolateId") {
+    if (command.method === "Debugger.getScriptSource") {
       // The readout's own barrier answers at once; the vouch is up to the test.
-      if (readingOut) return { id: "isolate" };
+      if (readingOut) return { debuggerDisabled: true };
       if (command.sessionId === "errors") return new Error("Internal error");
       if (command.sessionId === "goes-while-asked") return new Promise(() => undefined);
-      return new Promise((resolve) => vouches.set(command.sessionId!, () => resolve({ id: "isolate" })));
+      return new Promise((resolve) => vouches.set(command.sessionId!, () => resolve({ debuggerDisabled: true })));
     }
     return {};
   });
@@ -869,7 +869,7 @@ test("an owner answer counts only when the worker vouches for it after it arrive
   vouches.get("vouched")!();
   await new Promise((resolve) => setImmediate(resolve));
   // The worker gone before the answer arrived gets no vouch to send.
-  assert.equal(commandsFor(scripted.sent, "gone-first").includes("Runtime.getIsolateId"), false);
+  assert.equal(commandsFor(scripted.sent, "gone-first").includes("Debugger.getScriptSource"), false);
 
   readingOut = true;
   const pending = installer.readout({ session, witness: witnessOf(workers.length), settleMs: 100 });
@@ -3046,20 +3046,12 @@ test("real Chromium: a shared worker the attacher reaches only after it started 
  *
  * THE DEBUGGER'S TIME ON. docs/limitations.md and the methodology page say a
  * worker reached late runs with the debugger on "for a few milliseconds". The
- * test times it: from the main thread's hearing of the attach, plus the
- * attacher's delay, to the answer of a barrier sent when the main thread
- * hears "late". The thread sends the debugger off in the step that posts
- * "late", and a worker answers its session's commands in order, so the
- * barrier's answer is behind the disable. The figure is long by the delay
- * timer's lateness and the barrier's own round trip, and can be short by the
- * port's latency for one message. The barrier is not a debugger command (a
- * visit may send a shared worker only the one it sends), so its answer does
- * not show by itself that a disable went ahead of it: the scripted tests of
- * the thread hold that the disable is sent in the step that posts "late"
- * (lib/shared-worker-attacher.test.ts), and here the script ends its spin on
- * a `debugger;` statement. With the debugger off the statement does nothing.
- * With a debugger left on it stops the worker for good, the script's beacon
- * never comes, and the try fails on that, not as a lost one.
+ * test checks the worker's own disabled-debugger response during the
+ * spin and repeats the check after its beacon. On Chromium 160+ an
+ * interrupt can be answered before a queued enable, so the first reply
+ * alone cannot establish that the later disable also completed. A
+ * debugger left on at the end of the spin would also pause at the
+ * debugger statement before that beacon.
  *
  * DEBUGGER_ON_BOUND_MS is 250. Measured on one machine under load (macOS
  * arm64, Chromium 156 and 158, 400 visits, design note of 2026-11-10), the
@@ -3116,8 +3108,8 @@ async function reachWhileItsScriptRuns(t: TestContext, name: string, script: str
     if (change === "attached" && heard.attachedAt === null) heard.attachedAt = performance.now();
     if (change !== "late" || heard.lateAt !== null) return;
     heard.lateAt = performance.now();
-    // Behind the thread's disable on the worker's own session.
-    void visit.channel.send("Runtime.getIsolateId", {}, worker.sessionId).then(
+    // Read the debugger state directly, even while the script is busy.
+    void visit.channel.send("Debugger.getScriptSource", { scriptId: "0" }, worker.sessionId).then(
       () => {
         heard.debuggerOffBy = performance.now();
         heard.beaconsAtDebuggerOff = done.length;
@@ -3132,7 +3124,7 @@ async function reachWhileItsScriptRuns(t: TestContext, name: string, script: str
 type MidScriptFacts = {
   readonly hold: AttachedSharedWorker["hold"];
   readonly lateReason: SharedWorkerLateReason | null;
-  /** From the breakpoint step to the answer of the barrier behind the disable; null if that barrier was never answered. */
+  /** Time to observing an inactive debugger during the spin. A second check follows the script. */
   readonly debuggerOnMs: number | null;
   readonly beaconsAtDebuggerOff: number | null;
   readonly holdsTheBound: boolean;
@@ -3192,7 +3184,7 @@ async function reachedMidScript(
 ): Promise<{ won: boolean; measured: string }> {
   const { harness, done, heard } = await reachWhileItsScriptRuns(t, name, script);
   const workerNow = (): AttachedSharedWorker | undefined => sharedWorkersOf(harness)[0];
-  // Its fate: late, with the barrier behind the disable answered; or held, its script not yet started; or its script over.
+  // Wait for the debugger state, a hold or the end of the script.
   await waitFor(() => heard.debuggerOffBy !== null || workerNow()?.hold === "held" || workerNow()?.hold === "released" || done.length >= 1, 15_000);
   // A hold ends released, or late if another client broke it.
   if (workerNow()?.hold === "held") await waitFor(() => workerNow()?.hold !== "held", 10_000);
@@ -3209,6 +3201,12 @@ async function reachedMidScript(
     translated: options.translation.translated
   });
   await waitFor(() => done.length >= 1, 10_000);
+  if (verdict === "reached") {
+    // An interrupt can run ahead of the queued enable and disable. Check
+    // again after the main task has yielded, as well as during the spin.
+    assert.ok(harness.sharedVisit);
+    assert.deepEqual(await harness.sharedVisit.channel.send("Debugger.getScriptSource", { scriptId: "0" }, worker.sessionId), { debuggerDisabled: true });
+  }
   if (worker.hold === "released") {
     // The race was not reached: the script had not started when the breakpoint went in, and the observer preceded it.
     assert.deepEqual(done, [`${name}/true/undefined`], "a worker held at its main script ran with its observer in place");

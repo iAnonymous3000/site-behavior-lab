@@ -76,13 +76,13 @@ jobs:
       - name: Use the exact Node toolchain
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
           package-manager-cache: false
 
       - name: Compile the shared canonical evidence serializer
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.15.0"
+          test "$(node --version)" = "v26.15.1"
           test "$(npm --version)" = "11.21.3"
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/typescript/bin/tsc -p tsconfig.schema.json
@@ -204,7 +204,7 @@ jobs:
       - name: Use the exact Node toolchain
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
           package-manager-cache: false
 
       - name: Compile the shared canonical evidence serializer
@@ -217,7 +217,7 @@ jobs:
           [[ "$ARCHIVE_ID" =~ ^[1-9][0-9]*$ && "$BUNDLE_ID" =~ ^[1-9][0-9]*$ ]]
           [[ "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
           test "$RELATIVE_PATH" = "research/hosted-evidence/staging-teardown-epoch/$RECEIPT_SHA256"
-          test "$(node --version)" = "v26.15.0"
+          test "$(node --version)" = "v26.15.1"
           test "$(npm --version)" = "11.21.3"
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/typescript/bin/tsc -p tsconfig.schema.json

@@ -13,7 +13,7 @@ explains the differences from the locally planned studies below.
 
 ## Verify the example without visiting Mozilla
 
-With Node 26.15.0 in this checkout, run the standalone check. It requires
+With Node 26.15.1 in this checkout, run the standalone check. It requires
 no installed project dependencies.
 
 ```sh

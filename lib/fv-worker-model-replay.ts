@@ -200,7 +200,7 @@ function portNameOf(post: string): string {
 const questionIdOf = (sessionId: string | undefined): string => `ask-${String(sessionId)}`;
 
 /** Commands in the words a label uses. One word stands for what the thread sends in one breath, and only for all of it. */
-function sendsOf(frames: readonly Frame[], barriers: ReadonlySet<number>): string[] {
+function sendsOf(frames: readonly Frame[]): string[] {
   const words: string[] = [];
   for (let index = 0; index < frames.length; index += 1) {
     const frame = frames[index];
@@ -236,7 +236,10 @@ function sendsOf(frames: readonly Frame[], barriers: ReadonlySet<number>): strin
         words.push(`${w}:off`);
         break;
       case "Runtime.getIsolateId":
-        words.push(`${w}:${barriers.has(frame.id) ? "barrier" : "probe"}`);
+        words.push(`${w}:probe`);
+        break;
+      case "Debugger.getScriptSource":
+        words.push(`${w}:barrier`);
         break;
       default:
         words.push(`${w}:${frame.method}`);
@@ -275,7 +278,6 @@ export class ThreadSide {
   private socket: { onopen: (() => void) | null; onmessage: ((message: { data: string }) => void) | null; onclose: (() => void) | null; readyState: number };
   private readonly frames: Frame[] = [];
   private unseenFrames: Frame[] = [];
-  private readonly barriers = new Set<number>();
   private readonly holdBounds = new Map<number, Timer | null>();
   private readonly attachedAt = new Map<number, number>();
   /** How many steps of a trace had what came out of them compared. */
@@ -403,7 +405,9 @@ export class ThreadSide {
     const frame = this.frames.find((candidate) => candidate.sessionId === sessionId && candidate.method === method && !candidate.answered);
     if (!frame) return;
     frame.answered = true;
-    this.deliver({ id: frame.id, result });
+    this.deliver(frame.method === "Debugger.getScriptSource"
+      ? { id: frame.id, sessionId: frame.sessionId, error: { code: -32000, message: "Debugger agent is not enabled" } }
+      : { id: frame.id, result });
   }
 
   private lastFrame(sessionId: string, method: string, which: (frame: Frame) => boolean = () => true): Frame | undefined {
@@ -434,7 +438,7 @@ export class ThreadSide {
       this.socket.onclose?.();
     } else if (kind === "hold-bound") this.clock.fire(this.holdBounds.get(w));
     else if (kind === "off-bound") this.clock.fire(this.lastFrame(sessionId, "Debugger.disable")?.timer);
-    else if (kind === "barrier-bound") this.clock.fire(this.lastFrame(sessionId, "Runtime.getIsolateId")?.timer);
+    else if (kind === "barrier-bound") this.clock.fire(this.lastFrame(sessionId, "Debugger.getScriptSource")?.timer);
     else if (kind === "thread-gets-barrier") this.transport.postMessage(this.requestFor(w));
     else if (kind === "hears") this.hears(w, what, detail);
     else throw new Error(`No such thread step: ${name}`);
@@ -442,7 +446,7 @@ export class ThreadSide {
 
   private barrierRequest(w: number): Record<string, unknown> {
     this.nextRequest += 1;
-    return { type: "send", requestId: this.nextRequest, contextId: CONTEXT, method: "Runtime.getIsolateId", sessionId: sessionOf(w) };
+    return { type: "send", requestId: this.nextRequest, contextId: CONTEXT, method: "Debugger.getScriptSource", sessionId: sessionOf(w) };
   }
 
   /** The barrier's request for this worker: the main thread's own if it sent one, else a stand-in's. */
@@ -529,11 +533,10 @@ export class ThreadSide {
         this.answer(this.lastFrame(sessionId, "Debugger.disable"), {});
         return;
       case "probe-answer":
-        // The probe and a barrier ask the same thing, so a probe's answer is to the thread's own question, never to a barrier.
-        this.answer(this.lastFrame(sessionId, "Runtime.getIsolateId", (frame) => !this.barriers.has(frame.id)), { id: "isolate" });
+        this.answer(this.lastFrame(sessionId, "Runtime.getIsolateId"), { id: "isolate" });
         return;
       case "barrier-answer":
-        this.answer(this.lastFrame(sessionId, "Runtime.getIsolateId"), { id: "isolate" });
+        this.answer(this.lastFrame(sessionId, "Debugger.getScriptSource"), {});
         return;
       case "detach":
         this.clock.now = (this.attachedAt.get(w) ?? this.clock.now) + (detail === "quick" ? QUICK_LIFE_MS : LONG_LIFE_MS);
@@ -549,14 +552,13 @@ export class ThreadSide {
     const name = step.name.replace(/:@\d+$/, "");
     this.act(name);
     await this.clock.quiet();
-    if (name.startsWith("thread-gets-barrier")) for (const frame of this.unseenFrames) if (frame.method === "Runtime.getIsolateId") this.barriers.add(frame.id);
     this.checkOutput(name, step.posts, step.sends, input);
   }
 
   private checkOutput(name: string, wantPosts: readonly string[], wantSends: readonly string[], input: () => unknown): void {
     const posts = this.unseenPosts.map((message) => this.wordOf(message));
     this.unseenPosts = [];
-    const sends = sendsOf(this.unseenFrames, this.barriers);
+    const sends = sendsOf(this.unseenFrames);
     const wrong = this.unseenFrames.find((frame) => !paramsAreRight(frame, this.binding));
     this.unseenFrames = [];
     this.compared += 1;
@@ -600,9 +602,9 @@ export class ThreadSide {
       case "off-answer":
         return wentOut("Debugger.disable");
       case "probe-answer":
-        return wentOut("Runtime.getIsolateId", (frame) => !this.barriers.has(frame.id));
-      case "barrier-answer":
         return wentOut("Runtime.getIsolateId");
+      case "barrier-answer":
+        return wentOut("Debugger.getScriptSource");
       default:
         return wentOut("Debugger.enable");
     }
@@ -645,9 +647,8 @@ export class ThreadSide {
   async barrierRoundTrip(w: number, input: () => unknown): Promise<void> {
     this.transport.postMessage(this.requestFor(w));
     await this.clock.quiet();
-    for (const frame of this.unseenFrames) if (frame.method === "Runtime.getIsolateId") this.barriers.add(frame.id);
     this.checkOutput("barrier-round-trip", [], [`${w}:barrier`], input);
-    this.answer(this.lastFrame(sessionOf(w), "Runtime.getIsolateId"), { id: "isolate" });
+    this.answer(this.lastFrame(sessionOf(w), "Debugger.getScriptSource"), {});
     await this.clock.quiet();
     this.checkOutput("barrier-round-trip", [`${w}:reply:ok`], [], input);
   }
@@ -717,7 +718,7 @@ function reportFor(name: string, requestFor: (w: number) => number, binding: { s
     case "event-closed":
       return event(3, "closed");
     case "reply-ok":
-      return { type: "reply", requestId: requestFor(w), result: { id: "isolate" } };
+      return { type: "reply", requestId: requestFor(w), result: { debuggerDisabled: true } };
     case "reply-error":
       return { type: "reply", requestId: requestFor(w), error: "Not a command this visit may send to this worker." };
     case "lost":
@@ -1069,7 +1070,7 @@ export class DedicatedReplay {
         if (method === "Target.attachToTarget") return Promise.resolve({ sessionId: "page-on-channel" });
         if (method === "Page.getFrameTree") return Promise.resolve({ frameTree: { frame: { id: "main-frame", loaderId: "loader-1", securityOrigin: "http://site.test" }, childFrames: [{ frame: { id: "owner-frame", loaderId: "owner-loader" } }] } });
         if (method === "Runtime.runIfWaitingForDebugger" || sessionId === "page-on-channel") return Promise.resolve({});
-        if (method === "Runtime.getIsolateId" && !this.frozen) return Promise.resolve({});
+        if (method === "Debugger.getScriptSource" && !this.frozen) return Promise.resolve({});
         return new Promise((resolve, reject) => this.held.push({ method, sessionId, resolve, reject }));
       },
       onEvent: (handler) => void this.handlers.push(handler),
@@ -1123,7 +1124,7 @@ export class DedicatedReplay {
         this.clock.fire(this.pauseBound);
         break;
       case "barrier-answered":
-        this.answer("Runtime.getIsolateId", {});
+        this.answer("Debugger.getScriptSource", {});
         break;
       case "channel-closes":
         this.closed = true;

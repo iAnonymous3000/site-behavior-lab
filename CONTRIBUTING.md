@@ -23,7 +23,7 @@ recordings are accurate.
 
 ## Development
 
-Use Node.js 26.15.0 and npm 11.21.3 as pinned in [package.json](package.json).
+Use Node.js 26.15.1 and npm 11.21.3 as pinned in [package.json](package.json).
 Install dependencies with `npm ci` and the browser with
 `npx playwright install chromium`. Do not use `npm install` or `npm audit fix`
 for setup. They can rewrite the pinned package-manager field in the lockfile

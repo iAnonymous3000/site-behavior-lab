@@ -109,9 +109,11 @@ export const MAX_WORKER_SNAPSHOT_PAYLOAD_CHARS = 16_384;
 export const WORKER_REALM_READOUT_SETTLE_MS = 500;
 
 /**
- * The readout's barrier on a running worker's session. Chromium answers it on
- * the worker's own thread, by interrupt, so between two statements even in
- * the middle of a long task or a blocking wait on shared memory, and the
+ * The readout's barrier on a running worker's session. Chromium 160 stopped
+ * interrupting a busy worker for Runtime.getIsolateId. A read-only query for
+ * script 0 still reaches the worker thread during a blocking wait. No script
+ * is needed or retained. Only the exact reply that the debugger is disabled
+ * on this session counts. An unexpected success also fails the read. The
  * answer leaves the worker behind every emission the realm made before it. It
  * runs none of the page's code. `Runtime.evaluate` would not do: it waits for
  * the worker's current task to end, and for a blocking wait to return, so
@@ -127,7 +129,7 @@ export const WORKER_REALM_READOUT_SETTLE_MS = 500;
  * (`readOwner`), for the same reasons: it runs nothing of the page's, and a
  * busy worker answers it at once.
  */
-const READOUT_BARRIER_METHOD = "Runtime.getIsolateId";
+const READOUT_BARRIER_METHOD = "Debugger.getScriptSource";
 
 /**
  * The exact expression evaluated inside a paused worker: the observer's own
@@ -859,7 +861,7 @@ export class FingerprintWorkerRealmInstaller implements WorkerRealmInstaller {
     // An error while the worker is still attached answers nothing: the slot
     // waits for the worker's detach, the channel's loss, or the bound.
     record.channel
-      ?.send(READOUT_BARRIER_METHOD, {}, worker.sessionId)
+      ?.send(READOUT_BARRIER_METHOD, { scriptId: "0" }, worker.sessionId)
       .then(answer, () => {
         if (worker.detached) answer();
       });
@@ -1073,7 +1075,7 @@ export class FingerprintWorkerRealmInstaller implements WorkerRealmInstaller {
       // A detach cancels the vouch: the browser answers nothing more on the
       // session of a worker that has gone.
       const vouched = await Promise.race([
-        channel.send(READOUT_BARRIER_METHOD, {}, worker.sessionId).then(() => true),
+        channel.send(READOUT_BARRIER_METHOD, { scriptId: "0" }, worker.sessionId).then(() => true),
         record.gone.then(() => false)
       ]);
       return vouched ? { frameId: worker.ownerFrameId, loaderId } : "unknown";

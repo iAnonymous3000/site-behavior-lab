@@ -94,11 +94,20 @@ class ScriptedBrowser {
   /** @internal */
   received(frame: Frame): void {
     this.sent.push(frame);
+    if (frame.method === "Debugger.getScriptSource") {
+      assert.deepEqual(frame.params, { scriptId: "0" });
+      this.disabled(frame);
+      return;
+    }
     const answer = this.respond(frame, this);
     if (answer === "never") return;
     this.deliverFrame(
       answer instanceof Error ? { id: frame.id, error: { message: answer.message } } : { id: frame.id, result: answer }
     );
+  }
+
+  disabled(frame: Frame, sessionId = frame.sessionId): void {
+    this.deliverFrame({ id: frame.id, sessionId, error: { code: -32000, message: "Debugger agent is not enabled" } });
   }
 
   emit(method: string, params: Record<string, unknown>, sessionId?: string): void {
@@ -294,6 +303,31 @@ function firstSnapshot(installer: FingerprintWorkerRealmInstaller, sessionId: st
     sessionId
   );
 }
+
+test("only this session's interrupt reply can establish a late worker ahead of the queued debugger enable", async (t) => {
+  const { browser, attacher } = await scriptedAttacher(t, (frame, scripted) => {
+    if (frame.method === "Debugger.enable" || frame.method === "Debugger.setInstrumentationBreakpoint") return "never";
+    if (frame.method === "Debugger.setBreakpointByUrl") {
+      if (frame.sessionId === "ordinary") return { debuggerDisabled: true };
+      scripted.disabled(frame, frame.sessionId === "early" ? "early" : "other");
+      return "never";
+    }
+    return defaultAnswer(frame);
+  });
+  const { visit, changes } = await registerVisit(attacher, new FingerprintWorkerRealmInstaller("127.0.0.1"));
+  for (const id of ["wrong", "ordinary", "early"]) sharedAttach(browser, id);
+  await until(() => holdOf(visit, "early") === "late" && browser.commands("early").includes("Debugger.disable"));
+  for (const id of ["wrong", "ordinary"]) {
+    assert.equal(holdOf(visit, id), "pending");
+    assert.equal(browser.commands(id).includes("Debugger.disable"), false);
+  }
+  browser.answer(browser.frame("early", "Debugger.enable"), {});
+  browser.answer(browser.frame("early", "Debugger.setInstrumentationBreakpoint"), { breakpointId: "late" });
+  await visit.channel.send("Debugger.getScriptSource", { scriptId: "0" }, "early");
+  assert.equal(workerOf(visit, "early").lateReason, "ran-before-breakpoint");
+  assert.deepEqual(changes.filter((change) => change.startsWith("early:")), ["early:attached", "early:late"]);
+  assert.equal(browser.commands("early").filter((name) => name === "Debugger.disable").length, 1);
+});
 
 test("the attach step sets the breakpoint, asks which scripts exist, then releases the start-up hold, on the worker's own session, takes the question away when it answers, and sends nothing else before a pause", async (t) => {
   const { browser, attacher } = await scriptedAttacher(t);
@@ -1290,10 +1324,10 @@ test("the main thread may send only the barrier, and only to its own context's w
   sharedAttach(browser, "a-1", { contextId: "context-a" });
   sharedAttach(browser, "b-1", { contextId: "context-b" });
   await until(() => first.workers().length === 1 && second.workers().length === 1);
-  assert.deepEqual(await first.channel.send("Runtime.getIsolateId", {}, "a-1"), { id: "isolate-a-1" });
-  await assert.rejects(first.channel.send("Runtime.getIsolateId", {}, "b-1"), /Not a command this visit may send/);
+  assert.deepEqual(await first.channel.send("Debugger.getScriptSource", {}, "a-1"), { debuggerDisabled: true });
+  await assert.rejects(first.channel.send("Debugger.getScriptSource", {}, "b-1"), /Not a command this visit may send/);
   await assert.rejects(first.channel.send("Runtime.evaluate", { expression: "1" }, "a-1"), /is not sent to a shared worker/);
-  assert.equal(browser.commands("b-1").includes("Runtime.getIsolateId"), false);
+  assert.equal(browser.commands("b-1").includes("Debugger.getScriptSource"), false);
 });
 
 test("unregistering a visit detaches its workers and its page session, and its context's later workers are another's", async (t) => {

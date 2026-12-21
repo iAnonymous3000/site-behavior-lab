@@ -23,7 +23,7 @@ type PackageLock = {
 
 const ROOT = process.cwd();
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
-const REQUIRED_NODE = "26.15.0";
+const REQUIRED_NODE = "26.15.1";
 const REQUIRED_NPM = "11.21.3";
 
 function source(relativePath: string): string {
@@ -72,12 +72,12 @@ test("repository and non-CI workflows use one exact Node and npm toolchain", () 
     setupNodeJobs += setupCount;
 
     assert.equal(
-      (workflow.match(/^\s*node-version:\s*26\.15\.0\s*$/gm) ?? []).length,
+      (workflow.match(/^\s*node-version:\s*26\.15\.1\s*$/gm) ?? []).length,
       setupCount,
       `${name} must pin every setup-node input to Node ${REQUIRED_NODE}`
     );
     assert.equal(
-      (workflow.match(/^\s*test "\$\(node --version\)" = "v26\.15\.0"\s*$/gm) ?? []).length,
+      (workflow.match(/^\s*test "\$\(node --version\)" = "v26\.15\.1"\s*$/gm) ?? []).length,
       setupCount,
       `${name} must verify the exact Node runtime before install`
     );
@@ -146,7 +146,7 @@ test("Playwright package, lockfile, installation, and container base use one exa
     /&& test "\$\(node --version\)" = "v(\d+\.\d+\.\d+)" \\\n\s+&& test "\$\(npm --version\)" = "(\d+\.\d+\.\d+)"/.exec(
       dockerfile
     );
-  assert.ok(runtimePin, "Dockerfile must verify Node and npm after upgrading the base's NodeSource package");
+  assert.ok(runtimePin, "Dockerfile must verify Node and npm after matching the official Node executable");
   assert.deepEqual(runtimePin.slice(1), [REQUIRED_NODE, REQUIRED_NPM]);
 
   // The runner stage must strip every global package manager (the base's npm
@@ -230,7 +230,8 @@ test("the runner stage fails the build unless every advisory-named package is at
     assert.ok(!pinned.has(match[1]), "each package must be pinned once");
     pinned.set(match[1], match[2]);
   }
-  assert.equal(pinned.size, 70);
+  assert.equal(pinned.size, 66);
+  assert.ok(runnerStage.includes("packages=$(dpkg-query -W -f='${Package}\\n') \\\n  && ! printf '%s\\n' \"$packages\" | grep -Eq '^(lib)?python3[.]12(-minimal|-stdlib)?$'"));
   for (const [name, version] of criticalPins) assert.equal(pinned.get(name), version, name);
   for (const name of fixedInBase.keys()) {
     assert.ok(!pinned.has(name), `${name} is pinned and also listed as fixed in the base`);
@@ -397,24 +398,19 @@ test("every step that runs apt-get update reads Ubuntu's archive at one fixed pa
     assert.equal(second, first + 1, `and unless no index came from another ubuntu.com host: ${where}`);
     assert.ok(cleared > second, `both checks must read the indexes before the step removes them: ${where}`);
   }
-  // The one non-apt download is the checksum-pinned NodeSource upgrade in
-  // the base. Check the entire chain before exempting it from the .deb ban.
   const others = instructions.filter((instruction) => !apt.includes(instruction)).join("\n").replace(/ \\\n +/g, " ");
-  const upgrade = [
-    "&& arch=$(dpkg --print-architecture)",
+  assert.doesNotMatch(others, /sources\.list|ubuntu\.com|dpkg -i|\.deb\b|deb\.nodesource\.com/);
+  const check = [
+    "RUN arch=$(dpkg --print-architecture)",
     '&& case "$arch" in',
-    "amd64) sha=5f68232f2f7bd82952211c8f2a7acabf983a8b288a42935eaa201d254e336855 ;;",
-    "arm64) sha=7dfc7e786dcc92d59889339e77560a0be3ac8f53335a2df7e7b043d6be75c641 ;;",
+    "amd64) sha=6ed25b3b5f44fc7cc4802bd4e71535b0a55a0b693f4d60c7f134b0ee06042a33 ;;",
+    "arm64) sha=62ef2e996f2243b00e542354359321a1fad6325906847ae49f6df1db3c2b5f5b ;;",
     "*) exit 1 ;; esac",
-    "&& curl --proto '=https' --fail --silent --show-error --location --retry 3 --max-time 120",
-    '"https://deb.nodesource.com/node_26.x/pool/main/n/nodejs/nodejs_' + REQUIRED_NODE + '-1nodesource1_${arch}.deb" -o /tmp/nodejs.deb',
-    "&& printf '%s  /tmp/nodejs.deb\\n' \"$sha\" | sha256sum -c -",
-    "&& dpkg -i /tmp/nodejs.deb",
-    "&& rm /tmp/nodejs.deb",
+    '&& test "$(command -v node)" = /usr/local/bin/node',
+    "&& printf '%s  /usr/local/bin/node\\n' \"$sha\" | sha256sum -c -",
     '&& test "$(node --version)"'
   ].join(" ");
-  assert.ok(others.includes(upgrade), "verify NodeSource bytes before install, then probe the runtime");
-  assert.doesNotMatch(others.replace(upgrade, ""), /sources\.list|ubuntu\.com|dpkg -i|\.deb\b|deb\.nodesource\.com/);
+  assert.ok(others.includes(check), "check the Node executable against the upstream archive before running it");
   assert.doesNotMatch(apt.join("\n"), /dpkg -i|\.deb\b/);
 });
 
@@ -488,7 +484,7 @@ test("the container base's bundled scan browser is the one the installed playwri
     { revision: shell.revision, version: shell.browserVersion }
   );
   assert.equal(dockerfile.split("/chrome-headless-shell").length - 1, 1, "only the base stage names the headless shell");
-  // The Node upgrade, runtime checks and browser check share one step.
+  // The Node digest, runtime checks and browser check share one step.
   // Extra assertion-only steps can create duplicate empty rootfs layers.
   const baseSteps = baseStage.split("\n").filter((line) => /^(RUN|COPY|ADD|WORKDIR)\b/.test(line));
   assert.deepEqual(

@@ -19,7 +19,7 @@ package set with every row `unreviewed`, not a release requirement.
 ## Enforced CI checks
 
 Production promotion requires the `Supply-chain Security` and Docker jobs.
-CI uses Node 26.15.0 and npm 11.21.3.
+CI uses Node 26.15.1 and npm 11.21.3.
 
 - The npm check contacts the live registry and audits the root lockfile at
   every severity. The investigation fixtures have separate locks.
@@ -62,12 +62,11 @@ published after that failure. A separate job with no checkout can rerun that
 same CI run up to twice within 20 hours of its creation. Each attempt must
 pass the full scan, attestation and promotion checks.
 
-The [Node security release](https://nodejs.org/en/blog/release/v26.15.0)
-applies to the image as well as the build host. The Dockerfile checks the
-original NodeSource package in the pinned Playwright base, verifies the
-replacement by architecture and SHA-256, and installs it before running
-Node. It then checks Node 26.15.0, npm 11.21.3 and the unchanged Chromium
-revision. The runtime stage removes global package managers and the
+The Playwright image includes [Node 26.15.1](https://nodejs.org/en/blog/release/v26.15.1).
+Before executing Node, the Dockerfile verifies the path and SHA-256 of the
+binary against the official archive for the target architecture. It also
+checks Node, npm 11.21.3 and the bundled Chromium headless shell.
+The runtime stage removes global package managers and the
 WebKit-only GStreamer "bad" plugins. Release evidence runs the inspected
 image by ID with `--pull=never`, networking disabled, a read-only root
 filesystem, all capabilities dropped and no new privileges. It checks the

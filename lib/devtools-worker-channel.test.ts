@@ -525,6 +525,44 @@ test("real Chromium: installers run in order inside each worker's one pause, bef
   });
 });
 
+test("a worker read requires the disabled debugger reply on the same session and command", async (t) => {
+  const original = globalThis.WebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  let response: Record<string, unknown> | null = null;
+  class TestSocket {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() { queueMicrotask(() => this.onopen?.()); }
+    send(line: string) {
+      const { id, method, sessionId, params } = JSON.parse(line);
+      assert.equal(method, "Debugger.getScriptSource");
+      assert.deepEqual(params, { scriptId: "0" });
+      if (response) this.onmessage?.({ data: JSON.stringify({ id, sessionId, ...response }) });
+    }
+    close() {}
+  }
+  globalThis.WebSocket = TestSocket as unknown as typeof WebSocket;
+  const session = await openDevtoolsBrowserChannel("ws://fixture.invalid/", { commandTimeoutMs: 25 });
+  const read = () => session.send("Debugger.getScriptSource", { scriptId: "0" }, "one");
+  const error = { code: -32000, message: "Debugger agent is not enabled" };
+  for (const invalid of [
+    { sessionId: "another", error }, { error: { ...error, code: -32601 } },
+    { error: { ...error, message: "Session closed" } }, { result: { debuggerDisabled: true } },
+    { result: {}, error }, { id: 0, error }, null
+  ]) {
+    response = invalid;
+    await assert.rejects(read(), /did not confirm|timed out/);
+  }
+  response = { error };
+  assert.deepEqual(await read(), { debuggerDisabled: true });
+  response = null;
+  const unanswered = read();
+  session.close();
+  await assert.rejects(unanswered, /closed/);
+});
+
 test("a connect that times out closes the socket it gave up on", async (t) => {
   // A loopback listener that accepts the TCP connection and never answers the
   // WebSocket upgrade, so the channel's socket stays CONNECTING until the
