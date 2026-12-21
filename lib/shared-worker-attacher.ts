@@ -357,25 +357,25 @@ export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: Attac
     if (worker.breakpointId !== null) {
       send("Debugger.removeBreakpoint", { breakpointId: worker.breakpointId }, worker.sessionId).catch(() => undefined);
     }
-    return send("Debugger.disable", {}, worker.sessionId).then(
+    const result = send("Debugger.disable", {}, worker.sessionId).then(
       () => true,
       () => false
     );
-  };
-
-  const disableLate = (worker: HeldWorker): void => {
-    void turnDebuggerOff(worker).then(ok => {
-      if (workers.get(worker.sessionId) === worker) {
-        post({ type: "lateDisable", contextId: worker.contextId, sessionId: worker.sessionId, ok });
-      }
-    });
+    if (worker.hold === "late") {
+      void result.then(ok => {
+        if (workers.get(worker.sessionId) === worker) {
+          post({ type: "lateDisable", contextId: worker.contextId, sessionId: worker.sessionId, ok });
+        }
+      });
+    }
+    return result;
   };
 
   const markLate = (worker: HeldWorker, reason: string, debuggerOn: boolean): void => {
     if (worker.hold !== "pending") return;
     worker.hold = "late";
     post({ type: "late", contextId: worker.contextId, sessionId: worker.sessionId, reason });
-    if (debuggerOn) disableLate(worker);
+    if (debuggerOn) void turnDebuggerOff(worker);
   };
 
   // A script that existed before the breakpoint was set runs unpaused. The
@@ -421,7 +421,7 @@ export function sharedWorkerAttacherThread(port: AttacherThreadPort, data: Attac
     if (worker.watchdog !== null) clearTimeout(worker.watchdog);
     worker.watchdog = null;
     post({ type: "late", contextId: worker.contextId, sessionId: worker.sessionId, reason: "resumed-while-held" });
-    disableLate(worker);
+    void turnDebuggerOff(worker);
   };
 
   const holdAtMainScript = (worker: HeldWorker, pausedAt: number): void => {
