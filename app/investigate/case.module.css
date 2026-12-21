@@ -112,9 +112,10 @@
   margin: 0;
   padding: 2px;
 }
-.compact { display: none; }
+/* Override the desk’s general label layout at every width. */
+.columns .compact { display: none; }
 @media (max-width: 760px) {
-  .compact { display: grid; gap: 8px; margin-bottom: 18px; font-weight: 600; }
+  .columns .compact { display: grid; gap: 8px; margin-bottom: 18px; font-weight: 600; }
   .compact select {
     min-width: 0;
     width: 100%;
@@ -128,4 +129,4 @@
   }
   .compact + .navigator { display: none; }
 }
-@media print { .compact, .resultHeader button, .searchLabel button { display: none; } }
+@media print { .columns .compact, .resultHeader button, .searchLabel button { display: none; } }

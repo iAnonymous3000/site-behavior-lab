@@ -60,6 +60,10 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await page.getByText("Verify the original file", {exact:true}).click();
     await open("Check saved copy", Buffer.from("changed"));
     await page.getByText(/Digest mismatch. Check the file/).waitFor();
+    const questionList = page.getByRole("navigation", { name: "Questions about cdc.gov" });
+    const questionPicker = page.getByRole("combobox", { name: "Choose a question" });
+    assert.equal(await questionList.count(), 1);
+    assert.equal(await questionPicker.count(), 0, "Hide the narrow-screen picker alongside the desktop list");
     await button("Was there a collection request before the scroll?").click();
     await page.getByText(/3,530 ms before/).waitFor();
     await page.getByText("Inspect 3 source rows", { exact: true }).click();
@@ -79,6 +83,13 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     }
     await page.setViewportSize({ width: 320, height: 740 });
     await checkWidth();
+    assert.equal(await questionList.count(), 0);
+    assert.equal(await questionPicker.count(), 1);
+    assert.equal(await questionPicker.inputValue(), "1", "Keep the chosen question across layout changes");
+    await checkAccessibility(page, "mobile question picker and federal request in dark mode");
+    await page.emulateMedia({ colorScheme: "light" });
+    await checkAccessibility(page, "mobile question picker and federal request in light mode");
+    await page.emulateMedia({ colorScheme: "dark" });
     if (current.reports.some(row => row.reportId === "20261219-288d3c6905aa34c76cc717c3a49e0a2f")) {
       await search.fill("bbc.com");
       await search.press("Enter");
@@ -91,7 +102,7 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     if (current.reports.some(row => row.reportId === "20261219-dbda4331497899cc9de96dee66309062")) {
       await page.getByText(/Network capture was partial because one or more background workers/).waitFor();
     }
-    await page.getByRole("combobox", {name:"Choose a question"}).selectOption("1");
+    await questionPicker.selectOption("1");
     await page.getByText(/No. The network recording was partial/).waitFor();
     await checkWidth();
     await page.setViewportSize({ width: 1280, height: 920 });
