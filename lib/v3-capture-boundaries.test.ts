@@ -92,6 +92,7 @@ test("CNAME attribution checks each observed hop using its own method and docume
   request("a", "https://pixel.shop.example/after", true);
   request("b", "https://pixel.shop.example/blocked");
   collector.markRouteBlocked("https://pixel.shop.example/blocked", "GET");
+  cdp.emit("Network.loadingFailed", { requestId: "b", errorText: "net::ERR_BLOCKED_BY_CLIENT" });
   cdp.emit("Network.requestWillBeSent", {
     requestId: "c", documentURL: "https://except.example/", type: "Image",
     request: { url: "https://pixel.shop.example/image", method: "GET" }
@@ -181,4 +182,86 @@ test("redirect limits withhold completeness for both recorded hops and decoded t
   assert.equal(collector.hasIncompleteBeaconPayload(), true);
   request("0", "https://tracker.example/21", true);
   assert.equal(collector.getOmittedRequestCount(), 1);
+});
+
+test("subdocument matching uses the committed parent at navigation time and keeps it across redirects", async () => {
+  const { cdp, collector, queries } = await fixture();
+  const document = (frameId: string, requestId: string, documentURL: string, redirect = false) =>
+    cdp.emit("Network.requestWillBeSent", {
+      requestId, frameId, documentURL, type: "Document", ...(frameId !== "child" ? { initiator: { type: "parser" } } : {}), request: { url: documentURL, method: "GET" },
+      ...(redirect ? { redirectResponse: { status: 302, url: "https://outer.example/ad" } } : {})
+    });
+  const commit = (id: string, url: string, parentId?: string) =>
+    cdp.emit("Page.frameNavigated", { frame: { id, parentId, url, loaderId: id + "-loader", securityOrigin: new URL(url).origin } });
+  document("main", "m", "https://shop.example/");
+  commit("main", "https://shop.example/");
+  cdp.emit("Page.frameAttached", { frameId: "outer", parentFrameId: "main" });
+  document("outer", "o", "https://outer.example/start");
+  commit("outer", "https://outer.example/start", "main");
+  cdp.emit("Page.frameAttached", { frameId: "child", parentFrameId: "outer" });
+  document("child", "c", "https://outer.example/ad");
+  document("child", "c", "https://landing.example/end", true);
+  commit("child", "https://landing.example/end", "outer");
+  cdp.emit("Network.requestWillBeSent", {
+    requestId: "in-frame", frameId: "child", documentURL: "https://landing.example/end",
+    type: "Image", request: { url: "https://assets.example/img", method: "GET" }
+  });
+  cdp.emit("Page.frameDetached", { frameId: "outer", reason: "remove" });
+  queries.length = 0;
+  collector.buildNetworkRequests("https://shop.example/");
+  assert.deepEqual(queries.filter(q => q[2] === "subdocument"), [
+    ["https://outer.example/start", "https://shop.example/", "subdocument", "GET"],
+    ["https://landing.example/end", "https://outer.example/start", "subdocument", "GET"]
+  ]);
+  assert.equal(queries.find(q => q[0] === "https://assets.example/img")?.[1], "https://landing.example/end");
+});
+
+test("one-use Shields evidence stays with its URL, method and worker or page, even when the route precedes CDP", async () => {
+  const { cdp, collector } = await fixture();
+  const url = "https://static.example/item";
+  const worker = (name: string, id: string, extra: Record<string, unknown>) =>
+    collector.handleWorkerNetworkEvent("sw", "service", "Network." + name, { requestId: id, ...extra });
+  const request = { url, method: "GET" };
+  const abort = { errorText: "net::ERR_BLOCKED_BY_CLIENT.Inspector", blockedReason: "inspector" };
+  const marker = collector.localResponseMarker(url, "GET", true);
+  assert.ok(marker);
+  const response = { status: 200, headers: { "x-sbl-local-response": marker } };
+  cdp.emit("Network.requestWillBeSent", { requestId: "same", request, type: "Fetch" });
+  collector.markRouteBlocked(url, "GET", true);
+  cdp.emit("Network.responseReceived", { requestId: "same", response });
+  worker("requestWillBeSent", "dns", { request, type: "Fetch" });
+  worker("loadingFailed", "dns", { errorText: "net::ERR_NAME_NOT_RESOLVED" });
+  worker("requestWillBeSent", "same", { request, type: "Fetch" });
+  worker("loadingFailed", "same", abort);
+  for (const [id, req] of [
+    ["other", { ...request, url: url + "-other" }], ["post", { ...request, method: "POST" }],
+    ["intended", request], ["reused", request]
+  ] as const) {
+    worker("requestWillBeSent", id, { request: req, type: "Fetch" });
+    worker("responseReceived", id, { response });
+  }
+  const rows = collector.buildNetworkRequests("https://shop.example/");
+  assert.deepEqual(rows.map(r => [r.status, r.shields.blocked]), [
+    [200, false], [null, true], [200, false], [200, false], [null, true], [200, false]
+  ]);
+  assert.equal(JSON.stringify(rows).includes(marker), false);
+});
+
+test("a pending request cannot spend same-URL route evidence before the actual abort", async () => {
+  for (const failure of ["net::ERR_NAME_NOT_RESOLVED", "net::ERR_CONNECTION_REFUSED"]) {
+    const { cdp, collector, request, results } = await fixture();
+    const url = "https://cdn.example/shared";
+    request("first", url);
+    // The route for the second request can beat its own CDP notification.
+    collector.markRouteBlocked(url, "GET");
+    cdp.emit("Network.loadingFailed", { requestId: "first", errorText: failure });
+    assert.equal(collector.snapshotNetworkEvidence("https://shop.example/", false).unresolvedRoute, true);
+    request("second", url);
+    cdp.emit("Network.loadingFailed", { requestId: "second", errorText: "net::ERR_BLOCKED_BY_CLIENT" });
+    assert.equal(collector.snapshotNetworkEvidence("https://shop.example/", false).unresolvedRoute, false);
+    request("third", url);
+    cdp.emit("Network.responseReceived", { requestId: "third", response: { status: 200, headers: {} } });
+    assert.deepEqual(results().map(row => [row.id, row.status, row.shields.blocked]),
+      [[2, null, true], [3, 200, false]], failure);
+  }
 });

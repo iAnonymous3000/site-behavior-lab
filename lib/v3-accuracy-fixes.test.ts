@@ -963,7 +963,8 @@ test("Shields marks blocked only when stopped, excludes blocked rows from contac
     type: "Script",
     timestamp: 2
   });
-  collector.markRouteBlocked("https://connect.facebook.net/en_US/fbevents.js");
+  collector.markRouteBlocked("https://connect.facebook.net/en_US/fbevents.js", "GET");
+  fakeHandlers.get("Network.loadingFailed")!({ requestId: "r-stopped", errorText: "net::ERR_BLOCKED_BY_CLIENT" });
   const built = collector.buildNetworkRequests("https://shop.example/");
   const unblockedRow = built.find((r) => r.domain === "www.google-analytics.com");
   const stoppedRow = built.find((r) => r.domain === "connect.facebook.net");

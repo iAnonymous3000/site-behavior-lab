@@ -228,7 +228,7 @@ test("F24: the required app join job requires action-smoke to succeed and fails 
     .map((line) => (line.startsWith("          ") ? line.slice(10) : line))
     .join("\n");
 
-  const runGate = (actionSmokeResult: string) =>
+  const runGate = (actionSmokeResult: string, workerResult = "success") =>
     spawnSync("bash", ["-c", script], {
       encoding: "utf8",
       env: {
@@ -238,12 +238,14 @@ test("F24: the required app join job requires action-smoke to succeed and fails 
         BUILD_RESULT: "success",
         FORMAL_VERIFICATION_RESULT: "success",
         IMAGE_TEST_RESULT: "success",
+        WORKER_RESULT: workerResult,
         ACTION_SMOKE_RESULT: actionSmokeResult
       }
     });
 
   assert.equal(runGate("success").status, 0, "all-success dependencies must pass the app join gate");
   for (const badOutcome of ["failure", "skipped", "cancelled", ""]) {
+    assert.equal(runGate("success", badOutcome).status, 1, `Worker outcome ${JSON.stringify(badOutcome)} must fail the app join gate`);
     const res = runGate(badOutcome);
     assert.equal(res.status, 1, `action-smoke outcome ${JSON.stringify(badOutcome)} must fail the app join gate`);
     assert.match(res.stdout, /composite Action smoke:/, "failure log must report the action-smoke outcome");

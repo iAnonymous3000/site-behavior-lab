@@ -14,7 +14,7 @@ import {
   chargePublicScanRateLimit,
   chargeDurableScanJobReadRateLimit,
   chargeEncryptedWatchReadRateLimit,
-  chargePublicIngressPreflightRateLimit,
+  checkPublicIngress,
   chargeReportReadRateLimit,
   chargeScanAdmissionRecoveryRateLimit,
   commitPublicScanRateLimitedOperation,
@@ -560,30 +560,55 @@ function authenticatedRateLimitRows(
     }));
 }
 
-test("the ingress preflight takes one charge per request, per client", () => {
-  withDatabase((_database, sql) => {
-    const now = 60_001;
-    for (let attempt = 0; attempt < PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE; attempt += 1) {
-      assert.deepEqual(chargePublicIngressPreflightRateLimit(sql, clientHashFor(1), now), { allowed: true });
-    }
-    assert.deepEqual(
-      chargePublicIngressPreflightRateLimit(sql, clientHashFor(1), now),
-      { allowed: false, retryAfterSeconds: 60 },
-      "the request past the per-client ceiling is refused with the window's wait"
-    );
-    assert.deepEqual(chargePublicIngressPreflightRateLimit(sql, clientHashFor(2), now), { allowed: true }, "another client is not charged for it");
-    assert.deepEqual(chargePublicIngressPreflightRateLimit(sql, clientHashFor(1), 120_000), { allowed: true }, "the next window starts afresh");
+function preflightStore(sql: DurableScanJobStoreSql) {
+  return { sql, transactionSync: <T>(run: () => T) => run() };
+}
+
+async function chargePublicIngressPreflightRateLimit(sql: DurableScanJobStoreSql, clientHash: string, now: number) {
+  return (await checkPublicIngress(preflightStore(sql), { clientHash, quota: null }, () => now)).charge;
+}
+
+test("preflight cannot charge stale windows or admit twice during an asynchronous digest", async () => {
+  await withDatabase(async (database, sql) => {
+    const store = preflightStore(sql);
+    const times = [119_999, 120_000, 120_001, 120_002];
+    const input = { clientHash: CLIENT_HASH, quota: null };
+    assert.ok((await checkPublicIngress(store, input, () => times.shift()!)).charge.allowed);
+    const charges = await Promise.all(Array.from({ length: 64 }, () => checkPublicIngress(store, input, () => 120_003)));
+    assert.equal(charges.filter(c => c.charge.allowed).length, PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE - 1);
+    const rows = rateLimitRows(database);
+    assert.equal(rows.length, 1);
+    assert.ok(rows[0].bucket.startsWith("public-ingress-preflight/2/"));
+    let time = 120_004;
+    await assert.rejects(checkPublicIngress(store, input, () => time += 60_000), /Unstable/);
+    assert.deepEqual(rateLimitRows(database), rows);
   });
 });
 
-test("the ingress preflight charges no world bucket, so many addresses cannot refuse the monitor", () => {
+test("the ingress preflight takes one charge per request, per client", async () => {
+  await withDatabase(async (_database, sql) => {
+    const now = 60_001;
+    for (let attempt = 0; attempt < PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE; attempt += 1) {
+      assert.deepEqual(await chargePublicIngressPreflightRateLimit(sql, clientHashFor(1), now), { allowed: true });
+    }
+    assert.deepEqual(
+      await chargePublicIngressPreflightRateLimit(sql, clientHashFor(1), now),
+      { allowed: false, retryAfterSeconds: 60 },
+      "the request past the per-client ceiling is refused with the window's wait"
+    );
+    assert.deepEqual(await chargePublicIngressPreflightRateLimit(sql, clientHashFor(2), now), { allowed: true }, "another client is not charged for it");
+    assert.deepEqual(await chargePublicIngressPreflightRateLimit(sql, clientHashFor(1), 120_000), { allowed: true }, "the next window starts afresh");
+  });
+});
+
+test("the ingress preflight charges no world bucket across many addresses", async () => {
   // A world bucket on the monitor's own route would let a client with many
   // addresses spend it, refuse Production Health's preflight and file a false
-  // alarm. Every client is held to its own ceiling and nothing else.
-  withDatabase((database, sql) => {
+  // alarm. Distinct clients still share a bounded bucket prefix.
+  await withDatabase(async (database, sql) => {
     const now = 60_001;
     for (let client = 0; client < 5_000; client += 1) {
-      assert.deepEqual(chargePublicIngressPreflightRateLimit(sql, clientHashFor(client).slice(-2) + clientHashFor(client).slice(0, -2), now), { allowed: true }, `client ${client}`);
+      assert.deepEqual(await chargePublicIngressPreflightRateLimit(sql, clientHashFor(client).slice(-2) + clientHashFor(client).slice(0, -2), now), { allowed: true }, `client ${client}`);
     }
     const buckets = database.prepare("SELECT bucket FROM public_scan_rate_limits").all() as Array<{ bucket: string }>;
     assert.equal(
@@ -594,16 +619,54 @@ test("the ingress preflight charges no world bucket, so many addresses cannot re
   });
 });
 
-test("preflight row pressure stays local to its prefix without evicting active quotas", () => {
-  withDatabase((database, sql) => {
+test("ingress buckets are private to one store and minute, persist across calls and preserve an active legacy quota", async () => {
+  const keys: string[] = [];
+  for (let i = 0; i < 2; i++) await withDatabase(async (database, sql) => {
+    const charge = (now: number) => chargePublicIngressPreflightRateLimit(sql, CLIENT_HASH, now);
+    assert.ok((await charge(60_001)).allowed);
+    const key = rateLimitRows(database)[0].bucket;
+    assert.ok(!key.includes(CLIENT_HASH));
+    assert.match(key, /^public-ingress-preflight\/1\/[0-9a-f]{64}$/);
+    assert.ok((await chargePublicIngressPreflightRateLimit({ ...sql }, CLIENT_HASH, 60_002)).allowed);
+    assert.deepEqual(rateLimitRows(database), [{ bucket: key, used: 2 }]);
+    assert.ok((await charge(120_000)).allowed);
+    assert.notEqual(rateLimitRows(database)[0].bucket.slice(-64), key.slice(-64));
+    keys.push(key);
+  });
+  assert.notEqual(keys[0], keys[1]);
+  await withDatabase(async (database, sql) => {
+    // An older Worker already charged the full current window.
+    chargeDurableScanJobReadRateLimit(sql, CLIENT_HASH, 60_000);
+    const legacy = "public-ingress-preflight/1/" + CLIENT_HASH;
+    database.prepare("INSERT INTO public_scan_rate_limits VALUES (?, ?, 120000)").run(
+      legacy, PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE
+    );
+    assert.equal((await chargePublicIngressPreflightRateLimit(sql, CLIENT_HASH, 60_002)).allowed, false);
+    assert.ok((await chargePublicIngressPreflightRateLimit(sql, CLIENT_HASH, 120_000)).allowed);
+    assert.ok(!rateLimitRows(database).some(row => row.bucket.includes(CLIENT_HASH)));
+  });
+});
+
+test("preflight row pressure stays local to its prefix without evicting active quotas", async () => {
+  await withDatabase(async (database, sql) => {
     const charge = (id: number, time = 60_001) => chargePublicIngressPreflightRateLimit(sql, clientHashFor(id), time);
-    for (let i = 0; i < 64; i++) assert.ok(charge(i).allowed);
-    for (let i = 64; i < 256; i++) assert.equal(charge(i).allowed, false);
+    assert.ok((await charge(0)).allowed);
+    const existing = rateLimitRows(database)[0].bucket;
+    const prefix = existing.slice(0, -62);
+    // Fill a synthetic prefix with rows without depending on key selection.
+    const insert = database.prepare("INSERT INTO public_scan_rate_limits VALUES (?, 1, 120000)");
+    for (let i = 0; i < 63; i++) insert.run(prefix + i.toString(16).padStart(62, "0"));
+    for (let i = 1; i < PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE; i++) assert.ok((await charge(0)).allowed);
+    assert.equal((await charge(0)).allowed, false);
+    assert.equal(database.prepare("SELECT used FROM public_scan_rate_limits WHERE bucket = ?").get(existing)?.used, 30);
+    // Emulate a different new client at this prefix. Full prefixes cannot
+    // evict previously charged rows or create a 65th row.
+    database.prepare("UPDATE public_scan_rate_limits SET bucket = ? WHERE bucket = ?")
+      .run(prefix + "f".repeat(62), existing);
+    assert.equal((await charge(0)).allowed, false);
     assert.equal(database.prepare("SELECT count(*) AS n FROM public_scan_rate_limits").get()?.n, 64);
-    for (let i = 1; i < PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE; i++) assert.ok(charge(0).allowed);
-    assert.equal(charge(0).allowed, false);
-    assert.ok(chargePublicIngressPreflightRateLimit(sql, "f".repeat(64), 60_001).allowed);
-    assert.ok(charge(64, 120_000).allowed);
+    assert.ok((await Promise.all(Array.from({ length: 8 }, (_, i) => charge(i + 1)))).some(x => x.allowed));
+    assert.ok((await charge(0, 120_000)).allowed);
   });
 });
 
@@ -611,7 +674,8 @@ function clientHashFor(index: number): string {
   return index.toString(16).padStart(64, "0");
 }
 
-function withDatabase(callback: (database: DatabaseSync, sql: DurableScanJobStoreSql) => void): void {
+function withDatabase(callback: (database: DatabaseSync, sql: DurableScanJobStoreSql) => void | Promise<void>) {
+  let deferred = false;
   const database = new DatabaseSync(":memory:");
   try {
     const sql: DurableScanJobStoreSql = {
@@ -631,9 +695,13 @@ function withDatabase(callback: (database: DatabaseSync, sql: DurableScanJobStor
         return { toArray: () => rows };
       }
     };
-    callback(database, sql);
+    const result = callback(database, sql);
+    if (result) {
+      deferred = true;
+      return result.finally(() => database.close());
+    }
   } finally {
-    database.close();
+    if (!deferred) database.close();
   }
 }
 
@@ -694,5 +762,18 @@ test("an ordinary scan and an investigation cannot overspend their shared client
     assert.equal(db.prepare("SELECT count(*) AS n FROM investigation_runs").get()?.n,0);
     assert.ok(investigateQuota(sql,input,now+60_000,true).allowed);
     assert.equal(peekPublicScanRateLimit(sql,input,now+60_000).allowed,false);
+  });
+});
+
+test("invalid preflight identities and clocks cannot initialize storage", async () => {
+  await withDatabase(async (_database, sql) => {
+    const store = preflightStore(sql);
+    let writes = 0;
+    store.transactionSync = () => { writes++; throw Error("unexpected storage access"); };
+    for (const clientHash of [CLIENT_HASH.toUpperCase(), [CLIENT_HASH] as unknown as string, "", "bad"]) {
+      await assert.rejects(checkPublicIngress(store, { clientHash, quota: null }), /Invalid .*client hash/);
+    }
+    await assert.rejects(checkPublicIngress(store, { clientHash: CLIENT_HASH, quota: null }, () => -1), /Invalid .*timestamp/);
+    assert.equal(writes, 0);
   });
 });

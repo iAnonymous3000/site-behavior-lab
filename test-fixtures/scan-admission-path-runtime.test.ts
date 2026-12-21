@@ -51,7 +51,7 @@ export class ScanAdmissionPathHarness extends DurableObject {
       this.failIngress = false;
       throw new Error("Fixture ledger is unavailable");
     }
-    return this.ctx.storage.transactionSync(() => checkPublicIngress(this.ctx.storage.sql, input, Date.now()));
+    return checkPublicIngress(this.ctx.storage, input);
   }
 
   peekPublicScanRateLimit(input: PublicScanRateLimitCharge) {

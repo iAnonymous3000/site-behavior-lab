@@ -1,4 +1,5 @@
 import { assertSafeReportIdV3, deleteCachedReportPdfsV3, type BlobStoreV3 } from "./blob-store";
+import { PDF_RENDERER_VERSIONS_EVER_USED_V3 } from "../pdf-renderer-version";
 
 type PdfStore = Pick<BlobStoreV3, "delete" | "listKeys">;
 const prefix = "v3/pdfs/";
@@ -32,18 +33,51 @@ async function inventory(store: PdfStore) {
   return null;
 }
 
-export function createPdfCleanupV3(store: PdfStore) {
+// A failed shared listing says nothing about the current row. A retry
+// consumes the same pass budget as the first request.
+export class PdfInventoryUnavailable extends Error {}
+
+async function readInventory(store: PdfStore) {
+  try { return await inventory(store); }
+  catch {
+    try { return await inventory(store); }
+    catch { throw new PdfInventoryUnavailable("PDF inventory unavailable"); }
+  }
+}
+
+export function createPdfCleanupV3(store: PdfStore, mode: "expired" | "seed" = "expired") {
   let snapshot: ReturnType<typeof inventory> | undefined;
-  return async (reportId: string, reportDigest?: string) => {
+  return async (reportId: string, reportDigest?: string): Promise<boolean> => {
     assertSafeReportIdV3(reportId);
-    const files = await (snapshot ??= inventory(store));
-    if (!files) return deleteCachedReportPdfsV3(store, reportId, { reportDigest });
-    const keys = [...files.get(reportId) ?? []];
+    const attempt = snapshot ??= readInventory(store);
+    const files = await attempt.catch(error => {
+      if (attempt === snapshot) snapshot = undefined;
+      throw error;
+    });
+    if (!files) {
+      await deleteCachedReportPdfsV3(store, reportId, { reportDigest });
+      return false;
+    }
+    const found = new Set(files.get(reportId));
+    if (mode === "seed" && store.listKeys) {
+      // Only permanent corpus reports can acquire a new PDF during the
+      // pass. During rollout either of the last two renderers can write.
+      for (const version of PDF_RENDERER_VERSIONS_EVER_USED_V3.slice(-2)) {
+        const stem = prefix + version + "/" + reportId + "-";
+        const listed = await store.listKeys(stem, { limit: pageLimit });
+        if (listed.cursor || listed.keys.length > pageLimit) throw Error("Incomplete seed PDF list");
+        for (const key of listed.keys) {
+          if (key.startsWith(stem) && /^[a-f0-9]{64}\.pdf$/.test(key.slice(stem.length))) found.add(key);
+        }
+      }
+    }
+    const keys = [...found];
     for (let i = 0; i < keys.length; i += 4) {
       // Drain the entire batch before yielding control to the next report.
       const results = await Promise.allSettled(keys.slice(i, i + 4).map(key => store.delete(key)));
       const failed = results.find(r => r.status === "rejected");
       if (failed) throw failed.reason;
     }
+    return keys.length > 0;
   };
 }

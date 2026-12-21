@@ -171,7 +171,12 @@ export function checkedVisit(input: unknown, site: string, mode: Variant, step: 
 }
 
 export function readCase(value: unknown) {
-  const file = readRaw(value);
+  return verifyCase(readRaw(value));
+}
+
+/** For closed study shapes only. Issuance and portable evidence must
+ * enforce the same cross-visit rules, including the adaptive schedule. */
+export function verifyCase(file: Case) {
   check(allowedLanding(file.intent.origin, file.origin));
   check(new Date(file.startedAt).toISOString() === file.startedAt);
   const host = new URL(file.origin).hostname;
@@ -212,17 +217,18 @@ export function readCase(value: unknown) {
   let total = file.discovery.length;
   for (const [i, profile] of file.profiles.entries()) {
     const trial = design[i];
+    const { visits } = profile;
     check(trial.variant === profile.variant && trial.round === profile.round);
     const partial = i === file.profiles.length - 1 && file.stop !== "complete";
-    check(partial ? profile.visits.length <= trial.visits.length : profile.visits.length === trial.visits.length);
-    total += profile.visits.length;
-    for (const [j, v] of profile.visits.entries()) {
+    check(partial ? visits.length <= trial.visits.length : visits.length === trial.visits.length);
+    total += visits.length;
+    for (const [j, v] of visits.entries()) {
       const step = trial.visits[j];
       check(step.document === v.document && v.notice === null && !v.detail?.routedFrom && !!v.detail === detailed &&
         !!v.detail?.review === reviewed && !v.detail?.review?.linkedFrom);
       if ((step.role === "reopened" || step.role === "opt-out-reopened" || step.role === "page") &&
         (savesSettings(trial.variant) || trial.variant === "telemetry-off") && !v.observed.gaps.length) {
-        const decision = profile.visits.find(s => s.observed.confirmed !== null);
+        const decision = visits.find(s => s.observed.confirmed !== null);
         if (decision) check(v.readback === decision.readback);
       }
       check((v.detail?.review?.contexts !== undefined) === extended);

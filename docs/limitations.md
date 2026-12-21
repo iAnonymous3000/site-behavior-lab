@@ -273,8 +273,16 @@ distinguishes a failed load from a measurement that did not run.
   selects a consent option. In controlled tests, TCF interpretation needs
   matching consent and legitimate-interest vectors for multiple purposes.
   Publisher restrictions limit what can be inferred. OneTrust uses
-  site-specific group IDs. The reader withholds older judgments derived
-  from those signals because the original raw values are unavailable.
+  site-specific group IDs. From `sbl-v3.30.0`, OneTrust needs a positive
+  interaction count, distinct groups and one applicable banner-closure
+  timestamp. Cookiebot needs a saved stamp and explicit marketing and
+  statistics flags for a verdict. Either state could have predated the
+  click. Ambiguous scope, changes between cookie reads and an overflow of
+  the separate 500-cookie consent limit prevent a cookie verdict.
+  The reader withholds earlier judgments when the original observations
+  cannot establish those conditions. It still checks a stored file against
+  its writer's rules, including earlier two-permission Google readings
+  and typing counts on visits that would now lack coverage.
   A matching signal cannot establish compliance.
 - **Policy.** Only the lead visit attempts a separate read of a linked
   policy page. Those requests are outside the main counts. Missing links,
@@ -349,12 +357,20 @@ available. It excludes the iOS- and Android-specific lists and keeps the
 snapshot's default cookie-notice and mobile-app promotion network rules.
 It can satisfy selected GET and HEAD redirects
 with [inert local resources](../lib/v3/scanner/shields-replacement.ts).
-That response does not count as a contact. The simulation never runs
+From `sbl-v3.30.0`, the scanner matches a local response to the specific
+visit and handles service workers and frames whose page has gone away.
+Unresolved route outcomes limit coverage. In `sbl-v3.29.0` a local
+response could look like a remote contact, a block could disappear or
+a frame navigation could be evaluated against its own address. Repeat
+those measurements before relying on the counts. The simulation never runs
 replacement scripts supplied by a list. A blocked request with no
 supported replacement is aborted.
 
 CNAME checks use the observed request window, DNS results and applicable
-document exceptions. They can identify matching aliases after collection.
+document exceptions. The simulation applies a wildcard such as
+`google.*` only at a recognized ICANN suffix. A tenant of a private
+hosting suffix does not inherit that exception. These checks can identify
+matching aliases after collection.
 They cannot undo contact or demonstrate that a particular Brave version
 would have stopped it. Capture gaps, unobserved workers and truncated
 network evidence limit negative findings. Compare reports within the

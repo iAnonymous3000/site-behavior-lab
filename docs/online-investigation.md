@@ -67,6 +67,16 @@ study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
 with a different key, so check the key independently.
 
+New hosted runs allow up to 8 MiB for the signed file and 1 MiB per
+streamed frame. The scanner reserves space for framing and the receipt.
+If a visit cannot fit, it records a coverage gap and stops with
+`evidence-limit`. A lost or rejected stream has no verified terminal
+record. Previously saved files keep their original format and limits.
+
+A failed marker-bearing request can leave the browser without confirming
+delivery. New captures count the attempt and withhold a negative finding
+when that uncertainty remains. Earlier files may lack the failed attempt.
+
 The Worker verifies the final evidence digest, the admitted scope and the
 deployment revision before signing. It cannot certify what the browser or
 a remote server really did. Identify the evidence by its recorded digest,
@@ -242,6 +252,11 @@ their page-label comparison and cannot establish a verified scanner region.
   with a dismissed banner are supported alongside the earlier signals.
   These checks cover particular cookie formats. A click or vanished dialog
   alone is insufficient. Ambiguity or a lost state withholds the comparison.
+  Page-level cookie checks use the document URL and top-level site. For
+  partitioned cookies, the browser must also confirm that the cookie has
+  no cross-site ancestor. Storage totals cover the whole visit context.
+  Earlier files retain their saved readings. They lack the raw cookie
+  scope needed to apply this check retrospectively.
 - The browser reduces GA4 fields, supported analytics and advertising
   formats, selected attribution and payment activity, storage counts,
   tag commands and frame-level behavior. A catalog label is an attribution

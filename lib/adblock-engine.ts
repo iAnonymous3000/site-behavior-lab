@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { getDomainWithoutSuffix } from "tldts";
+import { parse as parseDomain } from "tldts";
 import contract from "../tools/adblock-wasm/reproducibility-contract.json";
 import lists from "./adblock-wasm/brave-default-filters.meta.json";
 import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
@@ -179,7 +179,10 @@ function cnameExceptions(rules: string) {
     const host = URL.parse(documentUrl)?.hostname.toLowerCase().replace(/\.$/, "");
     if (!host) return false;
     for (const exception of hosts) if (host === exception || host.endsWith(`.${exception}`)) return true;
-    return entities.has(getDomainWithoutSuffix(host, { allowPrivateDomains: true }) ?? "");
+    // Restrict the entity shorthand to recognized registry suffixes.
+    // A user-controlled name under a hosting service is not the entity.
+    const domain = parseDomain(host, { allowPrivateDomains: true });
+    return domain.isIcann === true && !domain.isPrivate && entities.has(domain.domainWithoutSuffix ?? "");
   };
 }
 
@@ -206,7 +209,13 @@ const ENGINE = Symbol.for(`sbl.adblock.desktop.v1.${lists.rulesDigest}.${contrac
 const processCache = globalThis as typeof globalThis & { [ENGINE]?: Promise<AdblockEngineLike | null> };
 
 export function getAdblockEngine(): Promise<AdblockEngineLike | null> {
-  return processCache[ENGINE] ??= Promise.resolve().then(loadDesktopEngine);
+  // A failed load denies this attempt. Recheck the pins on a later call,
+  // still sharing the same load among concurrent callers.
+  return processCache[ENGINE] ??= Promise.resolve().then(() => {
+    const engine = loadDesktopEngine();
+    if (!engine) delete processCache[ENGINE];
+    return engine;
+  });
 }
 
 export function getDetailedAdblockEngine(): Promise<AdblockEngineLike | null> {

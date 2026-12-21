@@ -182,6 +182,7 @@ node --permission --allow-fs-read="$root/bin" --allow-fs-read="$root/lib" \
   --allow-fs-read="$root/.sbl-cli" --allow-fs-read="$root/node_modules" \
   --allow-fs-read="$root/tsconfig.json" --allow-fs-read="$root/tsconfig.test.json" \
   --allow-fs-read="$root/tsconfig.cli.json" --allow-fs-read="$root/package-lock.json" \
+  --allow-fs-read="$root/tools/adblock-wasm/reproducibility-contract.json" \
   --allow-fs-read="$root/package.json" --allow-fs-read="$study" \
   "$root/bin/sbl.mjs" evidence-mcp "$study"
 ```

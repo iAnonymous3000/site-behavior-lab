@@ -84,12 +84,15 @@ function examine(command: { extended: boolean; url: string; action: Action; prev
     const legend = el.closest("fieldset")?.querySelector("legend")?.textContent?.trim();
     if (!legend) continue;
     const description = (el.name + " " + legend).replace(/[_-]/g, " ");
+    const a = /\b(?:analytics|statistics|measurement)\b/i.test(description);
+    const p = /\b(?:preferences?|personalization|functional)\b/i.test(description);
+    // Ignore unrelated groups. Any extra controls in the chosen form still
+    // invalidate the entire form in the exact membership check below.
+    if (!a && !p) continue;
     // Answering "No" to a negative question can opt the visitor in.
     if (/\b(?:opt\s*out|not|no|never|stop|disable\w*|reject\w*|deny|decline\w*|withdraw\w*|refuse\w*|block\w*|without|off|disallow\w*|object|prevent\w*|avoid\w*)\b|n['’]t\b/i.test(description)) {
       return { ...none, kind: "unsupported", success };
     }
-    const a = /\b(?:analytics|statistics|measurement)\b/i.test(description);
-    const p = /\b(?:preferences?|personalization|functional)\b/i.test(description);
     if (a !== p) fields.push({ input: el, label, type: a ? "analytics" : "preference" });
   }
   const analytics = fields.filter(f => f.type === "analytics");

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium, type BrowserContext } from "playwright";
 import { browserProcessEnvironment } from "./browser-process-env";
+import { partitionedStorageProfileV3 } from "./v3/scanner/chromium-profile";
 import { decline, inspectControls } from "./v3/online/controls";
 import { blankVisit } from "./v3/online/record";
 import { snapshot } from "./v3/online/capture";
@@ -14,6 +15,8 @@ const form = '<form><fieldset><legend>Analytics</legend><input type=radio name=a
   '<input type=radio name=analytics id=no value=no><label for=no>Off</label></fieldset>' +
   '<button type=submit>Save changes</button></form>';
 
+const unrelated = form.replaceAll("analytics", "email").replace("Analytics", "Opt out of emails?")
+  .replace("id=yes", "id=mailYes").replace("id=no", "id=mailNo").replace("for=no", "for=mailNo");
 const wrapped = form.replace('<input type=radio name=analytics id=no value=no><label for=no>Off',
   '<label for=no><input type=radio name=analytics id=no value=no>I do not agree');
 async function fixture(context: BrowserContext, body: string | (() => string)) {
@@ -29,7 +32,7 @@ async function fixture(context: BrowserContext, body: string | (() => string)) {
 }
 
 test("online activation is limited to one clear negative control and cannot credit a disappearing banner alone", { timeout: 30000 }, async t => {
-  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment() });
+  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(), ...partitionedStorageProfileV3() });
   t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: "block" });
   const aliases = new ProfileAliases();
@@ -54,6 +57,9 @@ test("online activation is limited to one clear negative control and cannot cred
     [wrapped, "radio"], [wrapped.replace("I do not agree", '<input type=hidden>I do not agree'), "none"],
     [wrapped.replace("id=no", "id=no aria-label=Accept"), "none"],
     [wrapped.replace("I do not agree", '<a href="/checkout">I do not agree</a>'), "none"],
+    [banner + unrelated, "reject-all"],
+    [unrelated + form, "radio"],
+    [form.replace("</form>", unrelated.slice(6, unrelated.indexOf("<button")) + "</form>"), "unsupported"],
     [form, "radio"], [form.replace("<form>", "<form action=/purchase>"), "unsupported"],
     [form.replace("Analytics", "Opt out of analytics?"), "unsupported"],
     [form.replace("Analytics", "Do not allow analytics?"), "unsupported"],
@@ -103,4 +109,35 @@ test("online activation is limited to one clear negative control and cannot cred
   await changed.locator("#no").evaluate(el => el.textContent = "Accept all");
   await assert.rejects(inspectControls(changed, url, "refuse", original));
   assert.deepEqual(await changed.evaluate("window.activated"), []);
+});
+
+test("online consent is confined to the document's top-level partition", { timeout: 20_000 }, async t => {
+  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(), ...partitionedStorageProfileV3() });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const aliases = new ProfileAliases();
+  t.after(() => aliases.dispose());
+  const page = await fixture(context, banner);
+  const controls = await inspectControls(page, url);
+  const read = async () => (await snapshot(page, controls, aliases, false)).state;
+  for (const partitionKey of ["https://unrelated.test", "https://example.org"]) {
+    // Playwright's addCookies creates a partition with a cross-site ancestor.
+    const scope = { domain: "example.org", path: "/", secure: true, partitionKey };
+    await context.addCookies([
+      { name: "analytics_consent", value: "denied", ...scope },
+      { name: "_ga", value: "GA1.2.12345.98765", ...scope }
+    ]);
+    assert.equal(await page.evaluate(() => document.cookie), "");
+    const state = await read();
+    assert.equal(state.analytics, null);
+    assert.equal(state.gaPresent, false);
+    assert.equal(state.ga, null);
+  }
+  await page.evaluate(() => { document.cookie = "analytics_consent=granted; Secure; Path=/; Partitioned"; });
+  assert.equal(await page.evaluate(() => document.cookie), "analytics_consent=granted");
+  assert.equal((await read()).analytics, true);
+  await page.evaluate(() => { document.cookie = "_ga=GA1.2.12345.98765; Secure; Path=/; Partitioned"; });
+  assert.equal((await read()).gaPresent, true);
+  await page.evaluate(() => { document.cookie = "analytics_consent=denied; Secure; Path=/"; });
+  assert.equal((await read()).analytics, null, "two applicable copies are ambiguous");
 });

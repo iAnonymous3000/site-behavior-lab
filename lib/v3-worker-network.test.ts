@@ -104,3 +104,57 @@ test("concurrent Chromium visits keep service and shared worker observations in 
     }
   });
 });
+
+test("a local Shields response and an aborted fetch in a Service Worker are blocked, only the control is contacted", async t => {
+  const hits: string[] = [];
+  const server = http.createServer((req, res) => {
+    hits.push(req.url ?? "");
+    res.setHeader("Cache-Control", "no-store");
+    if (req.url === "/") {
+      res.setHeader("Content-Type", "text/html");
+      res.end('<!doctype html><link rel="icon" href="data:,"><h1>Control</h1><script>navigator.serviceWorker.register("/sw.js")</script>');
+    } else if (req.url === "/sw.js") {
+      res.setHeader("Content-Type", "application/javascript");
+      res.end(`self.addEventListener("install", e => e.waitUntil((async () => {
+        const stub = await fetch("/stub");
+        const aborted = await fetch("/abort").then(() => false, () => true);
+        if (stub.status === 200 && await stub.text() === "{}" && aborted) await fetch("/control");
+      })()));`);
+    } else {
+      res.end("reached server");
+    }
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const { port } = server.address() as { port: number };
+  const { leadArm } = await scanSiteV3(
+    { url: `http://127.0.0.1:${port}/`, shieldsMode: "standard", scrollCheck: false, activeInputProbe: false, policyCheck: false },
+    {
+      allowLoopbackFixture: true, passiveDwellMs: 1_200, disableBrowserRetry: true,
+      adblockEngine: {
+        check: () => false, checkWithMethod: () => false,
+        checkDetailed(url) {
+          const path = new URL(url).pathname;
+          const blocked = path === "/stub" || path === "/abort";
+          return JSON.stringify({ shouldBlockStandard: blocked, shouldBlockAggressive: blocked,
+            matched: blocked, redirect: path === "/stub" ? "noop.json" : null });
+        }
+      },
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.deepEqual(hits, ["/", "/sw.js", "/control"]);
+  const seen = leadArm.network.filter(r => r.initiator?.workerType === "service");
+  // The worker observer can attach after the bootstrap response.
+  assert.equal(seen.find(row => new URL(row.url).pathname === "/sw.js")?.shields.blocked, false);
+  assert.deepEqual(seen.filter(r => new URL(r.url).pathname !== "/sw.js")
+    .map(r => [new URL(r.url).pathname, r.status, r.shields.blocked]), [
+    ["/stub", null, true], ["/abort", null, true], ["/control", 200, false]
+  ]);
+  assert.equal(leadArm.summary.totalRequests, hits.length);
+  assert.doesNotMatch(JSON.stringify(leadArm), /x-sbl-local-response/i);
+});

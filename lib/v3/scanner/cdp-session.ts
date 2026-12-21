@@ -149,12 +149,14 @@ export class CdpSessionCollectorV3 {
     return this.documentCommits ? this.network.topLevelDocumentStatus() : null;
   }
 
-  localResponseMarker(): string | null {
-    return this.network.localResponseMarker();
+  localResponseMarker(url: string, method: string, service: boolean): string | null {
+    return this.network.localResponseMarker(url, method, service);
   }
 
-  markRouteBlocked(url: string, method?: string): void {
-    this.network.markRouteBlocked(url, method);
+  noteRouteGap() { this.network.noteRouteGap(); }
+
+  markRouteBlocked(url: string, method: string, service = false): void {
+    this.network.markRouteBlocked(url, method, service);
   }
 
   /**
@@ -387,6 +389,7 @@ export class CdpSessionCollectorV3 {
       dedicatedWorkersObserved: this.getObservedDedicatedWorkerCount(),
       sharedWorkersObserved: this.getObservedSharedWorkerCount(),
       unresolvedServiceInterception: unresolved.size > 0,
+      unresolvedRoute: this.network.hasUnresolvedRoute(),
       cacheDisableFailed: this.getCacheDisableFailed(),
       keystrokeCandidates: includeTyping ? this.network.buildKeystrokeCandidates(unresolved) : [],
       omittedActiveInputWs: this.getOmittedActiveInputWsFrameCount(),

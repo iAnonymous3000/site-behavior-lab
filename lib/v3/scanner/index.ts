@@ -1,4 +1,4 @@
-import { launchWithinCapacity } from "../../chromium-capacity";
+import { BROWSER_LAUNCH_TIMEOUT_MS, launchWithinCapacity } from "../../chromium-capacity";
 /**
  * Top-level Site Behavior Lab v3 scanner orchestrator.
  *
@@ -171,7 +171,7 @@ function launchSharedBrowser(): Promise<Browser> {
     shutdown.throwIfAborted();
     const storage = partitionedStorageProfileV3();
     const browser = await launchWithinCapacity(() => chromium.launch({
-      headless: true,
+      headless: true, timeout: BROWSER_LAUNCH_TIMEOUT_MS,
       ignoreDefaultArgs: storage.ignoreDefaultArgs,
       chromiumSandbox: chromiumSandboxEnabled(),
       env: browserProcessEnvironment(),

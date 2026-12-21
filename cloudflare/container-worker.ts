@@ -921,7 +921,7 @@ export class ScannerContainer extends Container<Env> {
   }
 
   publicIngressStatus(input: { clientHash: string; quota: PublicScanRateLimitCharge | null }) {
-    return this.ctx.storage.transactionSync(() => checkPublicIngress(this.ctx.storage.sql, input, Date.now()));
+    return checkPublicIngress(this.ctx.storage, input);
   }
 
   async ensureEncryptedWatchPumpWake(): Promise<boolean> {

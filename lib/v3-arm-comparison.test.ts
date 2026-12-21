@@ -579,3 +579,107 @@ test("historical final-hop comparisons survive reopening, current ones require r
   assert.deepEqual(toPublicScanReportV3(stored).comparisons, []);
   assert.equal(verifyReportV3Json(JSON.stringify(stored)).ok, false);
 });
+
+test("3.6 to 3.28 archives replay the two storage permissions without endorsing a conflicting four-signal verdict", () => {
+  for (const version of ["sbl-v3.6.0", "sbl-v3.22.0", "sbl-v3.28.1"]) {
+    const report = makeLegacyStoredReportV3();
+    report.provenance.scannerVersion = version;
+    const [arm] = report.comparisonArms;
+    turnOffGpc(arm);
+    recordChoice(arm, "reject-all");
+    const evidence = arm.consent.verification;
+    evidence.tcf = { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" };
+    evidence.googleConsentMode = [{
+      adStorage: "denied", analyticsStorage: "denied", adUserData: "granted", adPersonalization: "denied", startedAtMs: 1700
+    }];
+    report.comparisons[0].axis = "consent-reject";
+    const raw = JSON.stringify(report);
+    assert.deepEqual(validateReportEvidenceV3(report), [], version);
+    assert.ok(verifyReportV3Json(raw).ok, version);
+    const view = toPublicScanReportV3(report, "display");
+    assert.equal(view.comparisons.length, 0);
+    assert.equal(view.comparisonArms[0].consent.verification.consistency, "unavailable");
+    assert.equal(resolveArmComparisonsV3(report)[0].delta, null);
+    assert.equal(JSON.stringify(report), raw);
+
+    evidence.googleConsentMode[0].startedAtMs = 1301;
+    assert.match(validateReportEvidenceV3(report).join(), /consent.verification.consistency/);
+    evidence.googleConsentMode[0].startedAtMs = 1700;
+    report.comparisons[0].requestsDelta++;
+    assert.match(validateReportEvidenceV3(report).join(), /comparisons/);
+    report.comparisons[0].requestsDelta--;
+    report.provenance.scannerVersion = "sbl-v3.29.0";
+    assert.match(validateReportEvidenceV3(report).join(), /consent.verification.consistency/);
+    evidence.googleConsentMode[0].adUserData = "denied";
+    assert.deepEqual(validateReportEvidenceV3(report), []);
+    assert.equal(resolveArmComparisonsV3(report)[0].delta?.axis, "consent-reject");
+  }
+});
+
+test("3.4 to 3.28 typing deltas require the original probes and arithmetic, then project to unknown on missing coverage", () => {
+  for (const version of ["sbl-v3.4.0", "sbl-v3.6.0", "sbl-v3.28.0"]) {
+    const report = makeLegacyStoredReportV3();
+    report.provenance.scannerVersion = version;
+    const arm = report.comparisonArms[0];
+    const delta = report.comparisons[0];
+    arm.probes.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: 1 };
+    delta.keystrokeLeaksDelta = 0;
+    const raw = JSON.stringify(report);
+    assert.deepEqual(validateReportEvidenceV3(report), [], version);
+    assert.ok(verifyReportV3Json(raw).ok);
+    assert.equal(toPublicScanReportV3(report).comparisons[0].keystrokeLeaksDelta, null);
+    assert.equal(resolveArmComparisonsV3(report)[0].delta?.keystrokeLeaksDelta, null);
+    assert.equal(JSON.stringify(report), raw);
+    delta.keystrokeLeaksDelta = 1;
+    assert.match(validateReportEvidenceV3(report).join(), /keystrokeLeaksDelta/);
+    delta.keystrokeLeaksDelta = 0;
+    arm.probes.keystrokes = { status: "partial", reason: "input-readback-failed" };
+    assert.match(validateReportEvidenceV3(report).join(), /keystrokeLeaksDelta/);
+    arm.probes.keystrokes = { status: "complete" };
+    report.provenance.scannerVersion = "sbl-v3.29.0";
+    assert.match(validateReportEvidenceV3(report).join(), /keystrokeLeaksDelta/);
+    delta.keystrokeLeaksDelta = null;
+    assert.deepEqual(validateReportEvidenceV3(report), []);
+  }
+});
+
+test("archived cookie-only decisions stay verifiable without presenting a fresh verdict or comparison", () => {
+  for (const [cmp, cookieName] of [["OneTrust", "OptanonConsent"], ["Cookiebot", "CookieConsent"]]) {
+    const report = makeLegacyStoredReportV3();
+    report.provenance.scannerVersion = "sbl-v3.29.0";
+    report.comparisons[0].axis = "consent-reject";
+    const [arm] = report.comparisonArms;
+    turnOffGpc(arm);
+    recordChoice(arm, "reject-all");
+    const evidence = arm.consent.verification;
+    evidence.tcf = { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" };
+    evidence.googleConsentMode = [];
+    evidence.cmpCookies = [{ cmp, cookieName, state: "denied" }];
+    const wire = JSON.stringify(report);
+    assert.deepEqual(validateReportEvidenceV3(report), []);
+    assert.ok(verifyReportV3Json(wire).ok);
+    assert.equal(resolveArmComparisonsV3(report)[0].delta, null);
+    const view = toPublicScanReportV3(report, "display");
+    assert.equal(view.comparisons.length, 0);
+    assert.equal(view.comparisonArms[0].consent.verification.consistency, "unavailable");
+    assert.equal(view.comparisonArms[0].consent.interaction.clicked, true);
+    assert.equal(JSON.stringify(report), wire);
+    report.provenance.scannerVersion = "sbl-v3.30.0";
+    assert.deepEqual(validateReportEvidenceV3(report), []);
+    assert.equal(resolveArmComparisonsV3(report)[0].delta?.axis, "consent-reject");
+    assert.equal(toPublicScanReportV3(report, "display").comparisonArms[0].consent.verification.consistency, "verified");
+  }
+});
+
+test("invalid signal and cookie array members cannot enter historical replay", () => {
+  const report = makeLegacyStoredReportV3();
+  report.provenance.scannerVersion = "sbl-v3.28.0";
+  for (const field of ["googleConsentMode", "cmpCookies"] as const) {
+    for (const bad of [null, 1, [], {}, { adStorage: "granted", analyticsStorage: "denied", adUserData: 1 }]) {
+      const copy = structuredClone(report);
+      Object.assign(copy.leadArm.consent.verification, { [field]: [bad] });
+      assert.ok(validateReportEvidenceV3(copy).some(issue => issue.includes(field)));
+      assert.equal(verifyReportV3Json(JSON.stringify(copy)).ok, false);
+    }
+  }
+});

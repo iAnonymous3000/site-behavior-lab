@@ -398,18 +398,29 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           }
           let isMainNav = false;
           let isSubFrame = false;
-          let fromVisit = false;
-          let sourceUrl = options.targetUrl;
-          try {
-            const frame = req.frame();
-            const ownerPage = frame.page();
-            fromVisit = ownerPage === page;
-            isMainNav = req.resourceType() === "document" && frame === ownerPage.mainFrame();
-            isSubFrame = frame !== ownerPage.mainFrame();
-            const source = req.isNavigationRequest() ? frame.parentFrame() ?? frame : frame;
-            sourceUrl = [source.url(), ownerPage.url()].find(value => /^https?:\/\//.test(value)) ?? sourceUrl;
-          } catch {
-            // Service worker or detached frame requests have no owning frame
+          const service = req.serviceWorker();
+          // Service Worker traffic is observed by the context's worker
+          // session. Its requests have no Frame. Keep policy pages out of
+          // the visit even when another frame requests the same URL.
+          let fromVisit = Boolean(service);
+          let sourceUrl = service?.url() || options.targetUrl;
+          let unknownOwner = false;
+          if (!service) {
+            try {
+              const frame = req.frame();
+              const ownerPage = frame.page();
+              fromVisit = ownerPage === page;
+              isMainNav = req.resourceType() === "document" && frame === ownerPage.mainFrame();
+              isSubFrame = frame !== ownerPage.mainFrame();
+              const source = req.isNavigationRequest() ? frame.parentFrame() ?? frame : frame;
+              sourceUrl = [source.url(), ownerPage.url()].find(value => /^https?:\/\//.test(value)) ?? sourceUrl;
+            } catch {
+              // An early navigation may have no frame yet. Do not turn an
+              // ambiguous local response into an apparent network contact.
+              const pages = context.pages();
+              fromVisit = pages.length === 1 && pages[0] === page;
+              unknownOwner = !fromVisit;
+            }
           }
           if (url.length > MAX_CAPTURE_URL_CHARS) {
             // CDP records the omission. Do not silently bypass filtering.
@@ -428,9 +439,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
               ? detailed.shouldBlockStandard
               : detailed.shouldBlockAggressive;
           if (block) {
+            if (unknownOwner) {
+              activeCollector.noteRouteGap();
+              await route.abort("blockedbyclient");
+              return;
+            }
             const local = shieldsReplacementV3(detailed.redirect, method);
             if (local) {
-              const marker = fromVisit ? activeCollector.localResponseMarker() : null;
+              const marker = fromVisit ? activeCollector.localResponseMarker(url, method, Boolean(service)) : null;
               if (!fromVisit || marker) {
                 await route.fulfill({
                   ...local,
@@ -441,7 +457,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
             }
             // Fulfillments carry a one-use response marker. A pending abort
             // for the same URL could mislabel an unrelated network failure.
-            if (fromVisit) activeCollector.markRouteBlocked(url, method);
+            if (fromVisit) activeCollector.markRouteBlocked(url, method, Boolean(service));
             await route.abort("blockedbyclient");
             return;
           }
@@ -451,6 +467,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           }
           await route.continue();
         } catch {
+          activeCollector.noteRouteGap();
           // Fail closed on a filter or local response error. The page may
           // already have closed, in which case aborting can also reject.
           await route.abort("failed").catch(() => {});
@@ -527,6 +544,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         workerChannelUnavailable: workerChannelUnavailable || captured.serviceWorkerDiscoveryFailed || !serviceWorkerNetworkObserver ||
           serviceWorkerNetworkObserver.isChannelLost(),
         unresolvedServiceInterception: captured.unresolvedServiceInterception,
+        unresolvedRoute: captured.unresolvedRoute,
         cacheDisableFailed
       };
       return { captured, documents, coverage };

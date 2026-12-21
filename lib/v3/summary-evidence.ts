@@ -1,15 +1,22 @@
 /** Shared evidence checks for readers, storage, scan responses and the CLI. */
-import { resolveArmComparisonsV3 } from "./scanner/summary";
-import { isPreV31ScannerVersionV3, isPreV34ScannerVersionV3, isTypingTestWithheldV3, validateScanReportV3, type ScanReportV3 } from "./schema";
-import { summaryIssuesV3 } from "./visit-evidence";
+import { isCompleteProbeV3, resolveArmComparisonsV3 } from "./scanner/summary";
+import {
+  haveComparableTypingCountsV3, isPreV31ScannerVersionV3, isPreV34ScannerVersionV3,
+  isPreV329ScannerVersionV3, isTypingTestWithheldV3, validateScanReportV3, type ScanReportV3
+} from "./schema";
+import { consentReplayArmV3, summaryIssuesV3 } from "./visit-evidence";
 export * from "./visit-evidence";
 
 /** Omitted comparisons and nulls assert nothing. Ignore retired measurements
  * that the public reader deliberately withholds for older scanner versions. */
 function comparisonIssues(report: ScanReportV3): string[] {
   if (!report.comparisons.length) return [];
-  const supported = new Map(resolveArmComparisonsV3(report).map(result => [result.arm.armId, result]));
   const version = report.provenance.scannerVersion;
+  const replay = {
+    ...report, leadArm: consentReplayArmV3(report.leadArm, version),
+    comparisonArms: report.comparisonArms.map(arm => consentReplayArmV3(arm, version))
+  };
+  const supported = new Map(resolveArmComparisonsV3(replay, "validate-stored").map(result => [result.arm.armId, result]));
   const issues: string[] = [];
   for (const [i, row] of report.comparisons.entries()) {
     const pair = supported.get(row.variantArmId);
@@ -26,7 +33,14 @@ function comparisonIssues(report: ScanReportV3): string[] {
         // 3.2 and 3.3 subtracted raw leak counts even for skipped probes.
         // Check the old arithmetic. Readers still project these to null.
         const base = report.leadArm;
-        if (isPreV34ScannerVersionV3(version) && delta[field] === null &&
+        // From 3.4 through 3.28, both visits also had to exercise a
+        // field with complete network and typing probes. A websocket
+        // gap can invalidate today's comparison without corrupting the file.
+        const supportedThen = isPreV34ScannerVersionV3(version) ||
+          (isPreV329ScannerVersionV3(version) && haveComparableTypingCountsV3(base.keystrokes, arm.keystrokes) &&
+            [base, arm].every(a => isCompleteProbeV3(a.probes.network) && isCompleteProbeV3(a.probes.keystrokes) &&
+              a.conditions.activeInputProbe && Number.isSafeInteger(a.keystrokes.fieldsTyped) && a.keystrokes.fieldsTyped > 0));
+        if (supportedThen && delta[field] === null &&
             base.summary.keystrokeLeaksCount === base.keystrokes.leaks.length &&
             arm.summary.keystrokeLeaksCount === arm.keystrokes.leaks.length &&
             row[field] === arm.keystrokes.leaks.length - base.keystrokes.leaks.length) continue;

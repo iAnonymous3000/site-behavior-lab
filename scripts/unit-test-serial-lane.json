@@ -8,6 +8,7 @@
   "lib/cname-uncloaking.test.ts": "asserts elapsed time under 1000 ms",
   "lib/consent-interaction.test.ts": "launches Chromium and bounds elapsed time between 300 and 1500 ms",
   "lib/consent-verification.test.ts": "launches Chromium and bounds elapsed time between 75 and 1500 ms",
+  "lib/container-continuity.test.ts": "runs two isolated workerd storage namespaces under a 60 s test timeout",
   "lib/container-forward-response.test.ts": "asserts elapsed time under 1000 ms three times",
   "lib/controlled-publication-receipt.test.ts": "recompiles dist/schema in place under a 60 s compile timeout, which other tests read",
   "lib/deploy-container-script.test.ts": "runs the staging deployer with a Wrangler CLI fixture and a bounded secret readback",

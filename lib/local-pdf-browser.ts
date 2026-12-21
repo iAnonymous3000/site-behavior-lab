@@ -1,12 +1,13 @@
-import { chromium, type Browser } from "playwright";
+import { chromium, errors, type Browser } from "playwright";
 import { browserProcessEnvironment } from "./browser-process-env";
-import { launchWithinCapacity } from "./chromium-capacity";
+import { BROWSER_LAUNCH_TIMEOUT_MS, launchWithinCapacity } from "./chromium-capacity";
 import { chromiumSandboxEnabled } from "./chromium-sandbox";
 import { MAX_CONCURRENT_REPORT_PDF_RENDERS } from "./scan-limits";
-import { withScannerOperationDeadline } from "./scanner-resource-lifecycle";
+import { PublicScanError } from "./public-errors";
+import { ReportPdfUnavailableError } from "./report-pdf-unavailable";
+export { ReportPdfUnavailableError } from "./report-pdf-unavailable";
 import { waitForScanOperationV3 } from "./v3/scanner/wait-for-operation";
 
-const LAUNCH_TIMEOUT_MS = 30_000;
 const IDLE_SHUTDOWN_MS = 60_000;
 
 /**
@@ -56,15 +57,6 @@ const host = globalThis as typeof globalThis & { [key]?: PdfPool };
 const pool: PdfPool = host[key] ??= {
   launchPromise: null, launchedBrowser: null, idleTimer: null, active: 0
 };
-
-export class ReportPdfUnavailableError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 503) {
-    super(message);
-    this.name = "ReportPdfUnavailableError";
-    this.status = status;
-  }
-}
 
 /**
  * Seed and read the memoized renderer, for tests only.
@@ -120,33 +112,46 @@ export function discardPdfBrowser(browser?: RenderBrowser): void {
   void pending?.then(b => b.close()).catch(() => {});
 }
 
+function yieldIfIdle(browser: Browser) {
+  if (pool.active !== 0 || browser !== pool.launchedBrowser) return null;
+  // Stop reusing it synchronously, before another request can reserve it.
+  if (pool.idleTimer) clearTimeout(pool.idleTimer);
+  pool.idleTimer = null;
+  pool.launchedBrowser = null;
+  pool.launchPromise = null;
+  return browser.close();
+}
+
 export async function browserForRendering(signal?: AbortSignal): Promise<RenderBrowser> {
   signal?.throwIfAborted();
   if (!pool.launchPromise) {
-    const pending = withScannerOperationDeadline<Browser>(
-      () => launchWithinCapacity(() => chromium.launch({
-        headless: true,
-        timeout: LAUNCH_TIMEOUT_MS,
-        chromiumSandbox: chromiumSandboxEnabled(),
-        args: ["--disable-background-networking", "--disable-sync", "--metrics-recording-only"],
-        env: browserProcessEnvironment()
-      })),
-      {
-        label: "Report PDF browser launch",
-        timeoutMs: LAUNCH_TIMEOUT_MS,
-        createTimeoutError: () => new ReportPdfUnavailableError("The PDF renderer could not start in time.", 503),
-        onLateSuccess: browser => browser.close()
+    const pending = launchWithinCapacity(() => chromium.launch({
+      headless: true,
+      timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+      chromiumSandbox: chromiumSandboxEnabled(),
+      args: ["--disable-background-networking", "--disable-sync", "--metrics-recording-only"],
+      env: browserProcessEnvironment()
+    }), yieldIfIdle).catch(error => {
+      if (error instanceof errors.TimeoutError || (error instanceof PublicScanError && error.status === 503)) {
+        throw new ReportPdfUnavailableError("The PDF renderer could not start in time.");
       }
-    ).then(browser => {
+      throw error;
+    }).then(browser => {
       // A cancelled caller may have discarded this launch before it settled.
       if (pool.launchPromise === pending) {
         pool.launchedBrowser = browser;
-        browser.once("disconnected", () => {
+        const disconnected = () => {
           if (pool.launchedBrowser === browser) {
             pool.launchPromise = null;
             pool.launchedBrowser = null;
           }
-        });
+        };
+        browser.once("disconnected", disconnected);
+        // The disconnect may precede registration of the listener.
+        if (!browser.isConnected()) {
+          disconnected();
+          throw new ReportPdfUnavailableError("The PDF renderer stopped during startup.");
+        }
       }
       return browser;
     });

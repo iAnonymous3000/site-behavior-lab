@@ -13,7 +13,7 @@ import {
   tcfReadIsSettledAndApplies
 } from "../../consent-verification";
 import { isThirdParty } from "../../domain-utils";
-import { cookieBotFieldsV3 } from "../consent-cookie";
+import { cookieBotFieldsV3, ONE_TRUST_CLOSED, oneTrustGroupsV3, validOneTrustClosureV3 } from "../consent-cookie";
 import type {
   ConsentBannerAuditV3,
   ConsentModeV3,
@@ -468,6 +468,7 @@ export const CONSENT_POST_CLICK_SETTLE_MS = 300;
 /** CMP cookie names read transiently for consent verification. */
 export const CMP_COOKIE_NAMES_V3: ReadonlySet<string> = new Set([
   ONETRUST_CONSENT_COOKIE,
+  ONE_TRUST_CLOSED,
   COOKIEBOT_CONSENT_COOKIE,
   "didomi_token",
   "euconsent-v2"
@@ -591,24 +592,24 @@ export function evaluateConsentVerificationV3(input: {
     }
   }
   const cmpCookies: ConsentVerificationV3["cmpCookies"] = [];
+  const closed = validOneTrustClosureV3(siteCookies.find(cookie => cookie.name === ONE_TRUST_CLOSED)?.value);
   for (const cookie of siteCookies) {
     if (cookie.name === "OptanonConsent") {
-      const params = decodeSafe(cookie.value).split("&").filter(p => p.trim().startsWith("groups="));
-      const counts = new URLSearchParams(decodeSafe(cookie.value)).getAll("interactionCount");
-      const hasDefault = counts.length > 1 || (counts.length === 1 && !/^[1-9]\d{0,8}$/.test(counts[0]));
-      const parsed = params.length === 1 && !hasDefault ? onetrustObservedState(cookie.value) : { parsed: false as const };
+      const groups = oneTrustGroupsV3(cookie.value, closed);
+      // Only the validated ASCII pairs reach the legacy classifier.
+      const parsed = groups ? onetrustObservedState("groups=" + groups.join(",")) : { parsed: false as const };
       cmpCookies.push({
         cmp: "OneTrust", cookieName: ONETRUST_CONSENT_COOKIE,
         state: parsed.parsed ? asConsentSignal(parsed.observed) : "unknown"
       });
     } else if (cookie.name === "CookieConsent") {
-      const fields = cookieBotFieldsV3(decodeSafe(cookie.value));
+      const fields = cookieBotFieldsV3(decodeCookieValue(cookie.value));
       const flags = [fields?.get("marketing"), fields?.get("statistics")];
       if (fields?.has("preferences")) flags.push(fields.get("preferences"));
       let state: ConsentSignalStateV3 = "unknown";
       if (flags.every(value => value === "true")) state = "granted";
       else if (flags.every(value => value === "false")) state = "denied";
-      else if (flags.some(value => value !== undefined)) state = "mixed";
+      else if (flags.every(value => value !== undefined)) state = "mixed";
       cmpCookies.push({ cmp: "Cookiebot", cookieName: "CookieConsent", state });
     } else if (cookie.name === "didomi_token") {
       cmpCookies.push({ cmp: "Didomi", cookieName: "didomi_token", state: "unknown" });
@@ -708,10 +709,8 @@ export function detectCmpFromDomainsAndCookies(
   return null;
 }
 
-function decodeSafe(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
+function decodeCookieValue(value: string): string {
+  if (value.length > 4096) return "";
+  try { return decodeURIComponent(value); }
+  catch { return ""; }
 }

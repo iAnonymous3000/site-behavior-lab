@@ -47,9 +47,10 @@ export function createTurnstileProbeCache(options: {
   return {
     async get(secret) {
       const started = now();
+      // Wall time can step backwards. Insertion order alone cannot
+      // tell us whether a later ticket has already expired.
       for (const [ticket, expires] of reservations) {
-        if (expires >= started) break;
-        reservations.delete(ticket);
+        if (expires < started) reservations.delete(ticket);
       }
       const known = settled?.secret === secret ? settled : undefined;
       const age = known && started >= known.settledAt ? started - known.settledAt : Infinity;

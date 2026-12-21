@@ -34,6 +34,7 @@ type NetworkCoverageInput = {
   hasUnobservedWorkers: boolean;
   workerChannelUnavailable: boolean;
   unresolvedServiceInterception?: boolean;
+  unresolvedRoute?: boolean;
   fieldsTyped: number;
 };
 
@@ -47,6 +48,7 @@ function networkGap(current: ProbeCoverageV3, input: NetworkCoverageInput): stri
   if (input.omittedRequests > 0) return "request-cap-reached";
   if (current.status !== "complete") return;
   if (input.cacheDisableFailed) return "cache-disable-failed";
+  if (input.unresolvedRoute) return "route-outcome-unresolved";
   return workerGap(input) ?? (input.unresolvedServiceInterception ? "service-worker-response-unresolved" : undefined);
 }
 

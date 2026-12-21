@@ -1,11 +1,13 @@
 import type { Page } from "playwright";
 import { setTimeout as wait } from "node:timers/promises";
+import { topPageCookiesV3 } from "../cookie-scope";
 import { check } from "./shape";
 import { choiceSaved, type Observation, type Snapshot } from "./evidence";
 import { pathFor, type JourneyPlan, type Variant } from "./plan";
 import { preference, type ProfileAliases } from "./reduce";
 
 export async function browserState(page: Page, plan: Pick<JourneyPlan, "settings" | "optOut">, aliases: ProfileAliases): Promise<Snapshot> {
+  const url = page.url();
   const control = plan.settings;
   const state = await page.evaluate(config => {
     // Read only allowlisted commands. Page-side state is self-reported and
@@ -41,7 +43,7 @@ export async function browserState(page: Page, plan: Pick<JourneyPlan, "settings
     };
   }, control);
   const context = page.context();
-  const jar = await context.cookies([page.url()]);
+  const jar = await topPageCookiesV3(context, url);
   const pick = (name?: string) => {
     const matches = jar.filter(c => c.name === name);
     return matches.length === 1 ? matches[0] : null;
@@ -54,6 +56,7 @@ export async function browserState(page: Page, plan: Pick<JourneyPlan, "settings
   const optOut = pick(plan.optOut?.cookie)?.value;
   const stripeDomainCookie = (await context.cookies(["https://m.stripe.com/"])).some(c =>
     c.name === "m" && /(^|\.)stripe\.com$/.test(c.domain));
+  check(page.url() === url);
   return {
     ...state, analytics: preference(raw,control?.analyticsKey), preference: preference(raw,control?.preferenceKey),
     ga: aliases.ga(pick("_ga")?.value ?? null), gaPresent: jar.some(c => c.name === "_ga"),

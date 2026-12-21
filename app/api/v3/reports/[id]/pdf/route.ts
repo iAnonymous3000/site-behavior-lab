@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { ReportPdfUnavailableError } from "@/lib/report-pdf-unavailable";
 import { toPublicError } from "@/lib/public-errors";
 import {
   assertReportPdfRateLimit,
@@ -120,11 +121,11 @@ async function handleReportPdfV3(
         { status: 499, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
       );
     }
-    if (error instanceof Error && (/No PDF renderer configured/i.test(error.message) || /renderer busy/i.test(error.message))) {
+    if (error instanceof ReportPdfUnavailableError && error.status === 503) {
       return NextResponse.json(
         {
           ok: false,
-          error: "PDF renderer is temporarily busy; retry shortly or append ?format=html for printable HTML."
+          error: "The PDF renderer is temporarily unavailable. Retry shortly or append ?format=html for printable HTML."
         },
         {
           status: 503,

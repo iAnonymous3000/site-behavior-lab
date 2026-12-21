@@ -1,4 +1,4 @@
-import { createPdfCleanupV3 } from "./pdf-cleanup";
+import { createPdfCleanupV3, PdfInventoryUnavailable } from "./pdf-cleanup";
 import { parseStrictJson } from "../../strict-json";
 import { sha256Hex } from "../../sha256";
 import { canonicalReportExpiryV3, parseReportExpiryMsV3 } from "../report-expiry";
@@ -296,26 +296,54 @@ export class ReportIndexRetention {
           remaining = 0;
           return;
         }
-        lastAttempted = row.report_id;
         remaining--;
         try {
           await deleteBlobs(row.report_id, row.r2_key, row.report_digest);
           removed += await this.deleteExpiredReportRows(row.report_id, row.visibility, row.expires_at, now);
-        } catch {
+        } catch (error) {
           if (!pass.limited) pass.failed = true;
-          // Advance past a broken object so it cannot hide later expirations.
+          if (error instanceof PdfInventoryUnavailable) {
+            progress.indexedAfter = lastAttempted;
+            remaining = 0;
+            return;
+          }
+          // Advance past a single broken object so it cannot hide later expirations.
         }
+        lastAttempted = row.report_id;
       }
     };
 
-    const deleteUnindexed = async (reportId: string, requireReport: boolean) => {
+    // Row-only expiry retained the ID, not necessarily the original key.
+    // A missing legacy object does not rule out a digest-qualified share
+    // or a PDF. Never enumerate the permanent corpus namespace.
+    const deleteTombstone = async (reportId: string) => {
       const key = reportBlobKeyV3(reportId);
-      // The lease supplies the deadline. Inventory identifies even the PDFs
-      // of a damaged report. A permanent tombstone needs a positive read.
-      if (requireReport && await blobStore.getJson!(key) === null) return;
+      const legacy = await blobStore.getJson!(key) !== null;
+      const prefix = SHARE_REPORT_PREFIX_V3 + reportId + ".";
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      let found = false;
+      do {
+        const page = await blobStore.listKeys!(prefix, { cursor, limit: LEASE_PAGE_SIZE });
+        if (page.keys.length > LEASE_PAGE_SIZE) throw Error("Oversized report inventory");
+        for (const name of page.keys) {
+          if (name !== key && name.startsWith(prefix) && isValidReportBlobKeyForIdV3(reportId, name)) {
+            await blobStore.delete(name);
+            found = true;
+          }
+        }
+        if (!page.cursor) break;
+        cursor = boundedCursor(page.cursor);
+        if (!cursor || seen.has(cursor) || !page.keys.length) throw Error("Incomplete report inventory");
+        seen.add(cursor);
+      } while (true);
+      const pdfs = await removePdfs(reportId);
+      if (legacy) await blobStore.delete(key);
+      if (legacy || found || pdfs) {
+        await blobStore.delete(expiringRetentionBlobKeyV3(reportId));
+        removed++;
+      }
       remaining--;
-      await deleteBlobs(reportId, key);
-      removed++;
     };
 
     const leases = async () => {
@@ -381,8 +409,16 @@ export class ReportIndexRetention {
             }
             const deadline = parseReportExpiryMsV3(lease.expiresAt);
             if (!Number.isFinite(deadline) || deadline > nowMs) continue;
-            await deleteUnindexed(reportId, false);
-          } catch {
+            remaining--;
+            await deleteBlobs(reportId, reportBlobKeyV3(reportId));
+            removed++;
+          } catch (error) {
+            if (error instanceof PdfInventoryUnavailable) {
+              if (!pass.limited) pass.failed = true;
+              progress.leases = { cursor, resumeAt: sha256Hex(leaseKey) };
+              remaining = 0;
+              return;
+            }
             if (!pass.limited) pass.failed = true;
             // Never discard the lease before all corresponding blobs are gone.
           }
@@ -406,20 +442,27 @@ export class ReportIndexRetention {
         [progress.tombstoneAfter ?? "", now, LEASE_PAGE_SIZE + 1]
       );
       const cleaned: typeof rows = [];
+      let previous = progress.tombstoneAfter;
       progress.tombstoneAfter = undefined;
       for (let i = 0; i < rows.length; i++) {
         if (pass.stop()) remaining = 0;
         if (!remaining || i === LEASE_PAGE_SIZE) {
-          progress.tombstoneAfter = rows[i - 1]?.report_id;
+          progress.tombstoneAfter = previous;
           break;
         }
         try {
-          await deleteUnindexed(rows[i].report_id, true);
+          await deleteTombstone(rows[i].report_id);
           cleaned.push(rows[i]);
-        } catch {
+        } catch (error) {
           if (!pass.limited) pass.failed = true;
+          if (error instanceof PdfInventoryUnavailable) {
+            progress.tombstoneAfter = previous;
+            remaining = 0;
+            break;
+          }
           // The permanent tombstone also keeps seed fallback closed.
         }
+        previous = rows[i].report_id;
       }
       // A missing object or a successful deletion is terminal for this exact
       // expiry. Keep the tombstone itself, which still forbids seed fallback.

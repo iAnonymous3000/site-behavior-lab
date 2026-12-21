@@ -84,3 +84,32 @@ export function policyFile(text = adsPromise, related: string | null = null) {
   f.profiles = schedule(f).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => reviewVisit(s, t.variant)) }));
   return f;
 }
+
+export function declineCase() {
+  const f = base();
+  f.discovery[0].visit.control = "reject-all";
+  f.profiles = schedule(f).map(t => ({
+    variant: t.variant, round: t.round, visits: t.visits.map(s => {
+      const v = clean(s, t.variant);
+      if (t.variant === "gpc-analytics-off") v.observed.gpc = true;
+      if (s.role === "settings") {
+        v.control = "reject-all";
+        v.observed.choice = 6200;
+        v.observed.confirmed = 6500;
+        v.observed.scroll = 12600;
+        v.observed.duration = 20000;
+        pixel(v, "example.net");
+      }
+      if (s.role === "settings" || s.role === "reopened") {
+        v.afterChoice = v.readback = "explicit";
+        v.observed.after!.analytics = false;
+        if (s.role === "reopened") {
+          v.beforeChoice = "explicit";
+          v.observed.before!.analytics = false;
+        }
+      }
+      return v;
+    })
+  }));
+  return f;
+}

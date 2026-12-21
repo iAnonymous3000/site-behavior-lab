@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { currentSeedGenerationV3 } from "./v3/runtime/seed-freshness";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { serializePublicSeedReportV3, storedReportV3Digest } from "./v3/redaction";
 import {
@@ -21,6 +22,56 @@ import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
 const generation = "2026-11-27T00:00:00.000Z";
 const newer = "2026-11-28T00:00:00.000Z";
+
+test("arrivals during a lookup share a fresh subsequent read, including across a withdrawal", async () => {
+  const held = Promise.withResolvers<string>();
+  const started = Promise.withResolvers<void>();
+  const old = JSON.stringify({ schemaVersion: 1, effectiveAt: generation, manifestReportIds: ["20261127-0123456789abcdef"] });
+  const withdrawn = JSON.stringify({ schemaVersion: 1, effectiveAt: newer, manifestReportIds: [] });
+  let reads = 0;
+  const store = { async getJson() {
+    if (++reads === 1) {
+      started.resolve();
+      return held.promise;
+    }
+    if (reads === 3) throw new Error("unavailable");
+    return withdrawn;
+  } };
+  const before = currentSeedGenerationV3(store);
+  await started.promise;
+  const first = currentSeedGenerationV3(store);
+  assert.notEqual(first, before);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const later = currentSeedGenerationV3(store);
+  assert.equal(first, later);
+  held.resolve(old);
+  assert.equal((await before)?.effectiveAt, generation);
+  assert.deepEqual((await later)?.manifestReportIds, []);
+  assert.equal(reads, 2);
+  await assert.rejects(currentSeedGenerationV3(store), /unavailable/);
+  assert.equal((await currentSeedGenerationV3(store))?.effectiveAt, newer);
+  assert.equal(reads, 4);
+});
+
+test("a stalled seed read does not prevent a fresh lookup and cannot replace its result", async () => {
+  const held = Promise.withResolvers<null>();
+  const started = Promise.withResolvers<void>();
+  let reads = 0;
+  const store = { async getJson() {
+    if (++reads === 1) {
+      started.resolve();
+      return held.promise;
+    }
+    return JSON.stringify({ schemaVersion: 1, effectiveAt: newer, manifestReportIds: [] });
+  } };
+  const first = currentSeedGenerationV3(store);
+  await started.promise;
+  assert.equal((await currentSeedGenerationV3(store))?.effectiveAt, newer);
+  held.resolve(null);
+  assert.equal(await first, null);
+  assert.equal((await currentSeedGenerationV3(store))?.effectiveAt, newer);
+  assert.equal(reads, 3);
+});
 
 test("seed freshness crosses 5,000 generations, including ties and a stale compatibility pointer", async () => {
   const base = Date.parse(generation);

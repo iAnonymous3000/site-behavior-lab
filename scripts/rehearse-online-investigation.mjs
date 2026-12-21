@@ -23,6 +23,7 @@ const { readStream } = load("v3/online/client");
 const { ONLINE_VERSION } = load("v3/online/protocol");
 const { startPublicScanProxy } = load("public-scan-proxy");
 const { buildArmContextOptionsV3 } = load("v3/scanner/run-arm");
+const { partitionedStorageProfileV3 } = load("v3/scanner/chromium-profile");
 const { sendsDnt, sendsGpc } = load("v3/journey/plan");
 const { browserProcessEnvironment } = load("browser-process-env");
 const directory = await mkdtemp(join(tmpdir(), "sbl-investigation-"));
@@ -241,8 +242,11 @@ try {
   const cert = new X509Certificate(await readFile(join(directory, "cert.pem")));
   const spki = cert.publicKey.export({ type: "spki", format: "der" });
   const pin = createHash("sha256").update(spki).digest("base64");
+  const storage = partitionedStorageProfileV3();
   browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(),
-    args: ["--ignore-certificate-errors-spki-list=" + pin] });
+    ignoreDefaultArgs: storage.ignoreDefaultArgs,
+    args: [...storage.args, "--disable-background-networking", "--disable-sync", "--metrics-recording-only",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--ignore-certificate-errors-spki-list=" + pin] });
   const driver = {
     chromium: browser.version(), limits: () => () => null,
     fresh: mode => browser.newContext({

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { CDPSession } from "playwright";
 import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../../adblock-engine";
 import { partyKey } from "../../domain-utils";
@@ -134,6 +134,7 @@ type MutableRequest = {
   id: number;
   /** The document which issued this request, transient and never exported. */
   sourceUrl?: string;
+  subFrame: boolean;
   cdpRequestId: string;
   phase: ScanPhaseName;
   rawUrl: string;
@@ -227,7 +228,8 @@ export class CdpNetworkV3 {
   private readonly maxRequests: number;
   private cdpClockOriginSec: number | null = null;
   private mainFrameId: string | null = null;
-  private readonly documents = new Map<string, { loaderId: string; origin: string }>();
+  private readonly documents = new Map<string, { loaderId: string; origin: string; url: string }>();
+  private readonly parents = new Map<string, string>();
   private serviceObserved = false;
   private committedLoaderId: string | null = null;
   private readonly documentStatuses = new Map<string, number>();
@@ -245,14 +247,14 @@ export class CdpNetworkV3 {
   private incompleteRedirectBeacon = false;
   private readonly requestsByCdpId = new Map<string, MutableRequest>();
   private readonly earlyExtraInfo = new Map<string, EarlyExtraInfo>();
-  private readonly requestsByUrl = new Map<string, MutableRequest[]>();
   private readonly orderedRequests: MutableRequest[] = [];
   // Temporary, bounded name index. No header line, value or unmatched
   // name survives the visit. Never join by URL or across redirect hops.
   private readonly cookieResponses = new Map<number, CookieDecision>();
   private cookieNameBudget = 1_500;
-  private readonly pendingRouteBlocks: Array<{ url: string; method?: string }> = [];
-  private readonly localResponses = new Set<string>();
+  private readonly pendingRouteBlocks = new Map<string, number>();
+  private readonly localResponses = new Map<string, string>();
+  private routeGap = false;
   private readonly websocketsById = new Map<string, MutableWebSocket>();
   private readonly wsKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
   private readonly wsActiveInputKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
@@ -325,36 +327,35 @@ export class CdpNetworkV3 {
     return Math.max(0, Math.round((ts - this.cdpClockOriginSec) * 1000));
   }
 
-  // A local replacement produces a real CDP response event. Correlate it
-  // with a one-use opaque marker, even when routing ran before the page's
-  // CDP session recorded the request. Never send the marker upstream.
-  localResponseMarker(): string | null {
+  // A route may run before CDP observes its request. Keep bounded,
+  // visit-local keys instead of retaining copies of arbitrary URLs.
+  private routeKey(url: string, method: string, service: boolean) {
+    return (service ? "sw:" : "page:") + method + ":" + createHash("sha256").update(url).digest("hex");
+  }
+
+  localResponseMarker(url: string, method: string, service: boolean): string | null {
     if (this.localResponses.size >= this.maxRequests || this.signal.aborted) return null;
     const id = randomUUID();
-    this.localResponses.add(id);
+    this.localResponses.set(id, this.routeKey(url, method, service));
     return id;
   }
 
-  markRouteBlocked(url: string, method?: string): void {
-    if (this.signal.aborted || url.length > MAX_CAPTURE_URL_CHARS) return;
-    const normalizedMethod = method ? publicRequestMethodV3(method) : undefined;
-    const matched = this.requestsByUrl.get(url);
-    if (matched) {
-      // Mark ONLY a single in-flight/uncompleted request matching this URL
-      // (preferring matching HTTP method when provided) so completed HTTP 200
-      // responses sharing the URL are never retroactively marked blocked.
-      for (let i = matched.length - 1; i >= 0; i -= 1) {
-        const req = matched[i];
-        if (req.completed || req.status !== null || req.blockedByRoute) continue;
-        if (normalizedMethod && req.method !== normalizedMethod) continue;
-        req.blockedByRoute = true;
-        req.preconnectionFailed = false;
-        return;
-      }
+  // An outstanding same-URL request may be unrelated. Only an actual
+  // browser abort can consume a block, even if CDP has only seen one row.
+  markRouteBlocked(url: string, method: string, service = false): void {
+    if (this.signal.aborted) return;
+    if (url.length > MAX_CAPTURE_URL_CHARS || this.pendingRouteBlocks.size >= this.maxRequests) {
+      this.routeGap = true;
+      return;
     }
-    if (this.pendingRouteBlocks.length < 512) {
-      this.pendingRouteBlocks.push({ url, ...(normalizedMethod ? { method: normalizedMethod } : {}) });
-    }
+    const key = this.routeKey(url, publicRequestMethodV3(method), service);
+    this.pendingRouteBlocks.set(key, (this.pendingRouteBlocks.get(key) ?? 0) + 1);
+  }
+
+  noteRouteGap() { this.routeGap = true; }
+
+  hasUnresolvedRoute() {
+    return this.routeGap || this.pendingRouteBlocks.size > 0 || this.localResponses.size > 0;
   }
 
   getOmittedRequestCount(): number {
@@ -447,17 +448,32 @@ export class CdpNetworkV3 {
   }
 
   bindEvents(cdp: CDPSession, isCurrent: () => boolean): void {
+    const rememberParent = (id: string, parent?: string) => {
+      this.parents.delete(id);
+      if (parent && parent !== id && this.parents.size < this.maxRequests) this.parents.set(id, parent);
+    };
+    cdp.on("Page.frameAttached", ({ frameId, parentFrameId }) => {
+      if (isCurrent()) rememberParent(frameId, parentFrameId);
+    });
     cdp.on("Page.frameNavigated", ({ frame }) => {
       if (!isCurrent()) return;
       this.documents.delete(frame.id);
+      rememberParent(frame.id, frame.parentId);
       const origin = httpOrigin(frame.securityOrigin);
       if (frame.id && frame.loaderId && origin && !frame.unreachableUrl &&
           origin === httpOrigin(frame.url) && this.documents.size < this.maxRequests) {
-        this.documents.set(frame.id, { loaderId: frame.loaderId, origin });
+        this.documents.set(frame.id, { loaderId: frame.loaderId, origin, url: frame.url.length <= 8_192 ? frame.url : origin });
       }
     });
-    cdp.on("Page.frameDetached", ({ frameId }) => {
-      if (isCurrent()) this.documents.delete(frameId);
+    cdp.on("Page.navigatedWithinDocument", ({ frameId, url }) => {
+      if (!isCurrent()) return;
+      const doc = this.documents.get(frameId);
+      if (doc && httpOrigin(url) === doc.origin) doc.url = url.length <= 8_192 ? url : doc.origin;
+    });
+    cdp.on("Page.frameDetached", ({ frameId, reason }) => {
+      if (!isCurrent()) return;
+      this.documents.delete(frameId);
+      if (reason !== "swap") this.parents.delete(frameId);
     });
     cdp.on("Network.requestWillBeSent", (params) => {
       if (!isCurrent()) return;
@@ -516,15 +532,6 @@ export class CdpNetworkV3 {
       const ws = this.websocketsById.get(id);
       if (ws) ws.closedAtMs = Math.max(0, Date.now() - this.startedAtEpochMs);
     });
-  }
-
-  private indexRequestByUrl(url: string, record: MutableRequest): void {
-    const existing = this.requestsByUrl.get(url);
-    if (existing) {
-      if (existing.length < 32) existing.push(record);
-    } else {
-      this.requestsByUrl.set(url, [record]);
-    }
   }
 
   /** A request body clipped for transient inspection, or null once the visit's budget for bodies is spent. */
@@ -605,7 +612,6 @@ export class CdpNetworkV3 {
         // A Service Worker locally synthesized this redirect; the named hop
         // never received an upstream HTTP request on this page session.
         existing.rawUrl = rawUrl;
-        this.indexRequestByUrl(rawUrl, existing);
         const host = safeHostname(rawUrl);
         if (host) {
           existing.domain = host;
@@ -679,7 +685,6 @@ export class CdpNetworkV3 {
       existing.rolledBackKeystrokeHop = false;
       existing.rolledBackBeaconHop = false;
       existing.rawUrl = rawUrl;
-      this.indexRequestByUrl(rawUrl, existing);
       const host = safeHostname(rawUrl);
       if (host) {
         existing.domain = host;
@@ -708,9 +713,18 @@ export class CdpNetworkV3 {
     const headers = normalizeHeaderMap(req?.headers);
     const frameId = typeof params.frameId === "string" ? params.frameId : undefined;
     const resourceType = normalizeCdpResourceType(typeof params.type === "string" ? params.type : "other");
-    if (!this.mainFrameId && resourceType === "document" && frameId) {
+    const parent = frameId && this.parents.get(frameId);
+    if (!this.mainFrameId && resourceType === "document" && frameId && !parent && !workerType) {
       this.mainFrameId = frameId;
     }
+    // For a navigation CDP's documentURL is the destination. Freeze the
+    // parent's committed document now, before the frame can redirect,
+    // navigate again or detach. A missing initiator stack is immaterial.
+    const subFrame = !workerType && Boolean(parent || (frameId && this.mainFrameId && frameId !== this.mainFrameId));
+    const sourceUrl = subFrame && resourceType === "document"
+      ? (parent && this.documents.get(parent)?.url) || (this.mainFrameId && this.documents.get(this.mainFrameId)?.url) || undefined
+      : typeof params.documentURL === "string" && params.documentURL.length <= 8_192 &&
+        httpOrigin(params.documentURL) ? params.documentURL : undefined;
 
     const cdpTimestamp =
       typeof params.timestamp === "number" && Number.isFinite(params.timestamp) && params.timestamp > 0
@@ -724,8 +738,7 @@ export class CdpNetworkV3 {
     this.earlyExtraInfo.delete(requestId);
     const record: MutableRequest = {
       id: this.nextRequestSeq++,
-      sourceUrl: typeof params.documentURL === "string" && params.documentURL.length <= 8_192 &&
-        httpOrigin(params.documentURL) ? params.documentURL : undefined,
+      sourceUrl, subFrame,
       cdpRequestId: requestId,
       phase: this.phase(),
       rawUrl,
@@ -771,7 +784,6 @@ export class CdpNetworkV3 {
 
     if (early?.responseExtraInfoCount === 1 && early.cookies) this.cookieResponses.set(record.id, early.cookies);
     this.requestsByCdpId.set(requestId, record);
-    this.indexRequestByUrl(rawUrl, record);
     this.orderedRequests.push(record);
   }
 
@@ -822,7 +834,10 @@ export class CdpNetworkV3 {
     const resp = params.response as Record<string, unknown> | undefined;
     if (!resp) return;
     const headers = normalizeHeaderMap(resp.headers);
-    if (this.localResponses.delete(headers["x-sbl-local-response"])) {
+    const marker = headers["x-sbl-local-response"];
+    const local = this.localResponses.get(marker);
+    if (local && local === this.routeKey(entry.rawUrl, entry.method, entry.initiator?.workerType === "service")) {
+      this.localResponses.delete(marker);
       entry.blockedByRoute = true;
       entry.completed = true;
       entry.preconnectionFailed = false;
@@ -923,15 +938,14 @@ export class CdpNetworkV3 {
     else if (blockedReason) entry.failedReason = `blocked:${blockedReason}`;
     if (entry.completed || entry.status !== null) return;
 
-    if (this.shieldsMode !== "off" && !entry.blockedByRoute) {
-      let idx = this.pendingRouteBlocks.findIndex(
-        (pending) => pending.url === entry.rawUrl && (!pending.method || pending.method === entry.method)
-      );
-      if (idx < 0) {
-        idx = this.pendingRouteBlocks.findIndex((pending) => pending.url === entry.rawUrl && !pending.method);
-      }
-      if (idx >= 0) {
-        this.pendingRouteBlocks.splice(idx, 1);
+    const routeAbort = errorText === "net::ERR_BLOCKED_BY_CLIENT" ||
+      (errorText === "net::ERR_BLOCKED_BY_CLIENT.Inspector" && blockedReason === "inspector");
+    if (this.shieldsMode !== "off" && !entry.blockedByRoute && routeAbort) {
+      const key = this.routeKey(entry.rawUrl, entry.method, entry.initiator?.workerType === "service");
+      const count = this.pendingRouteBlocks.get(key);
+      if (count) {
+        if (count === 1) this.pendingRouteBlocks.delete(key);
+        else this.pendingRouteBlocks.set(key, count - 1);
         entry.blockedByRoute = true;
         entry.preconnectionFailed = false;
         return;
@@ -1125,7 +1139,7 @@ export class CdpNetworkV3 {
       if (!entry || entry.fromServiceWorker) continue;
       const source = entry.sourceUrl ?? sourcePageUrl;
       if (engine.skipCnameForDocument?.(source)) continue;
-      const subFrame = Boolean(this.mainFrameId && entry.initiator?.frameId && entry.initiator.frameId !== this.mainFrameId);
+      const { subFrame } = entry;
       const type = mapRequestType(entry.resourceType, { subFrame });
       for (const [i, url] of entry.redirectChain.entries()) {
         const host = safeHostname(url);
@@ -1157,7 +1171,7 @@ export class CdpNetworkV3 {
     return this.orderedRequests
       .flatMap(entry => this.visibleRequest(entry, unresolved))
       .map((entry) => {
-      const subFrame = Boolean(this.mainFrameId && entry.initiator?.frameId && entry.initiator.frameId !== this.mainFrameId);
+      const { subFrame } = entry;
       const adblockType = mapRequestType(entry.resourceType, { subFrame });
       const shieldsResult = checkAdblockDetailed(
         this.adblockEngine,

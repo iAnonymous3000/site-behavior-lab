@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { symlinkSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -20,7 +20,9 @@ const dockerStart = workflow.indexOf("\n  docker:");
 const attestStart = workflow.indexOf("\n  attest:");
 const promoteStart = workflow.indexOf("\n  promote:");
 const supplyChainJob = workflow.slice(supplyChainStart, appStart);
-const typecheckJob = workflow.slice(typecheckStart, testsStart);
+const workerStart = workflow.indexOf("\n  worker:");
+const typecheckJob = workflow.slice(typecheckStart, workerStart);
+const workerJob = workflow.slice(workerStart, testsStart);
 const testsJob = workflow.slice(testsStart, formalVerificationStart);
 const formalVerificationJob = workflow.slice(formalVerificationStart, pagesStart);
 const pagesJob = workflow.slice(pagesStart, smokeStart);
@@ -45,8 +47,47 @@ test("only an isolated runner publishes after every review gate and attests the 
     assert.match(job, /cache-to: \$\{\{ github\.event_name != 'pull_request'/);
     assert.doesNotMatch(job, /cache-to: type=gha/);
   }
-  assert.match(typecheckJob, /node scripts\/build-worker-bundle\.mjs[\s\S]*tested-worker-\$\{\{ github\.sha \}\}/);
+  assert.ok(typecheckStart < workerStart && workerStart < testsStart);
+  assert.doesNotMatch(typecheckJob, /build-worker-bundle|tested-worker-/);
+  assert.match(workerJob, /permissions:\n      contents: read\n/);
+  assert.match(workerJob, /persist-credentials: false/);
+  assert.match(workerJob, /package-manager-cache: false/);
+  assert.doesNotMatch(workerJob, /cache: npm|actions\/cache|npm run\b|secrets\.|continue-on-error|: write/);
+  assert.match(workerJob, /npm ci --ignore-scripts --no-audit --no-fund/);
+  assert.match(workerJob, /sha256: \$\{\{ steps\.bundle\.outputs\.sha256 \}\}/);
+  assert.match(workerJob, /node scripts\/build-worker-bundle\.mjs[\s\S]*tested-worker-\$\{\{ github\.sha \}\}/);
   assert.match(attestJob, /tested-worker-\$\{\{ github\.sha \}\}[\s\S]*subject-path: .*worker\/container-worker\.js\n/);
+});
+
+test("the independent signer verifies the one downloaded regular Worker file against the tested digest", t => {
+  assert.match(attestJob, /EXPECTED_WORKER_SHA256: \$\{\{ needs\.worker\.outputs\.sha256 \}\}\n/);
+  const match = /node --input-type=module <<'WORKER'\n([\s\S]+?)\n          WORKER\n/.exec(attestJob);
+  assert.ok(match && match.index < attestJob.indexOf("id: attest_worker"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "sbl-worker-subject-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const subject = path.join(dir, "container-worker.js");
+  const sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  const verify = (digest = sha) => spawnSyncBounded(process.execPath, ["--input-type=module", "-e", match[1]], {
+    encoding: "utf8", env: { ...process.env, WORKER_PATH: subject, EXPECTED_WORKER_SHA256: digest }
+  }).status;
+  assert.notEqual(verify(), 0);
+  writeFileSync(subject, "abc");
+  assert.equal(verify(), 0);
+  for (const other of ["", "bad", "0".repeat(64)]) assert.notEqual(verify(other), 0);
+  writeFileSync(subject, "abd");
+  assert.notEqual(verify(), 0);
+  writeFileSync(subject, "abc");
+  const extra = path.join(dir, "other");
+  writeFileSync(extra, "abc");
+  assert.notEqual(verify(), 0);
+  rmSync(extra);
+  rmSync(subject);
+  const otherDir = mkdtempSync(path.join(os.tmpdir(), "sbl-worker-copy-"));
+  t.after(() => rmSync(otherDir, { recursive: true, force: true }));
+  const copy = path.join(otherDir, "copy.js");
+  writeFileSync(copy, "abc");
+  symlinkSync(copy, subject);
+  assert.notEqual(verify(), 0);
 });
 
 test("supply-chain CI uses a read-only job and blocks production promotion", () => {
@@ -75,7 +116,7 @@ test("provenance attestation is isolated, immutable, and limited to exact eviden
   assert.ok(dockerStart < attestStart && attestStart < promoteStart);
   assert.match(
     attestJob,
-    /needs:\n\s+- supply-chain\n\s+- app\n\s+- docker\n\s+- smoke\n\s+- image-tests\n\s+- publish\n\s+if:/
+    /needs:\n\s+- supply-chain\n\s+- app\n\s+- docker\n\s+- smoke\n\s+- image-tests\n\s+- publish\n\s+- worker\n\s+if:/
   );
   assert.match(
     attestJob,
@@ -167,7 +208,9 @@ test("a job of its own writes the formal verification report for its exact commi
   assert.equal(workflow.split("npm run release:formal-verification-report").length - 1, 1, "the report is written in one place");
   assert.equal(workflow.split("\n          name: exact-sha-formal-verification-report-${{ github.sha }}\n").length - 1, 2, "one upload and one download name the report");
   const join = workflow.slice(appStart, typecheckStart);
-  assert.match(join, /\n    needs:\n      - typecheck\n      - tests\n      - pages\n      - formal-verification\n      - image-tests\n      - action-smoke\n/);
+  assert.match(join, /\n    needs:\n      - typecheck\n      - tests\n      - pages\n      - formal-verification\n      - image-tests\n      - action-smoke\n      - worker\n/);
+  assert.match(join, /WORKER_RESULT: \$\{\{ needs\.worker\.result \}\}\n/);
+  assert.match(join, /"\$WORKER_RESULT" != "success"/);
   assert.match(join, /FORMAL_VERIFICATION_RESULT: \$\{\{ needs\.formal-verification\.result \}\}\n/);
   assert.match(join, /"\$FORMAL_VERIFICATION_RESULT" != "success"/);
   assert.match(join, /IMAGE_TEST_RESULT: \$\{\{ needs\.image-tests\.result \}\}\n/);
@@ -663,7 +706,7 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
 
 test("every CI Node job verifies the exact reviewed Node and npm runtime", () => {
   const setupCount = (workflow.match(/uses: actions\/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce/g) ?? []).length;
-  assert.equal(setupCount, 9);
+  assert.equal(setupCount, 10);
   assert.equal((workflow.match(/node-version: 26\.15\.1/g) ?? []).length, setupCount);
   assert.equal((workflow.match(/test "\$\(node --version\)" = "v26\.15\.1"/g) ?? []).length, setupCount);
   assert.equal((workflow.match(/test "\$\(npm --version\)" = "11\.21\.3"/g) ?? []).length, setupCount);

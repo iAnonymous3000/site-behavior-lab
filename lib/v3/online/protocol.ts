@@ -26,6 +26,9 @@ export const RUN_MS = 12 * 60_000;
 export const FORWARD_MS = RUN_MS + 60_000;
 export const CLIENT_MS = FORWARD_MS + 30_000;
 export const FILE_BYTES = 8 * 1024 * 1024;
+// A single capture is bounded separately so a malformed upstream line
+// cannot consume the entire study budget before the edge validates it.
+export const ISSUER_FRAME_BYTES = 1024 * 1024;
 export const STREAM_BYTES = FILE_BYTES + 128 * 1024;
 export const INVESTIGATION_COST = 3;
 export const INVESTIGATION_LIMITS = { clientDay: 4, worldDay: 32, clientMinutes: 10 } as const;

@@ -382,11 +382,18 @@ export function isPreV311ScannerVersionV3(scannerVersion: string | undefined | n
 }
 
 export function withholdConsentVerdictV3(version: string, observed: ConsentVerificationV3): boolean {
-  if (isPreV32ScannerVersionV3(version)) return true;
+  if (isPreV32ScannerVersionV3(version) ||
+      !validModeSignalsV3(observed.googleConsentMode) || !validCmpCookiesV3(observed.cmpCookies)) return true;
+  if (isPreV329ScannerVersionV3(version) && observed.googleConsentMode.some(signal =>
+    (signal.adUserData !== undefined || signal.adPersonalization !== undefined) &&
+    (signal.adStorage !== signal.analyticsStorage || signal.adStorage !== signal.adUserData ||
+      signal.adStorage !== signal.adPersonalization))) return true;
   const verdict = (state: string) => state !== "unknown" && state !== "unavailable";
-  return isPreV323ScannerVersionV3(version) &&
-    ((observed.tcf.present && verdict(observed.tcf.state)) ||
-      observed.cmpCookies.some(c => c.cmp === "OneTrust" && verdict(c.state)));
+  // Prior writers did not establish a corresponding choice for these
+  // cookies. Their saved state alone cannot establish it retrospectively.
+  if (isScannerVersionBeforeV3(version, 30) && observed.cmpCookies.some(c =>
+      (c.cmp === "OneTrust" || c.cmp === "Cookiebot") && verdict(c.state))) return true;
+  return isPreV323ScannerVersionV3(version) && observed.tcf.present && verdict(observed.tcf.state);
 }
 
 export function isPreV323ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
@@ -400,6 +407,12 @@ export function isPreV327ScannerVersionV3(scannerVersion: string | undefined | n
 
 export function isPreV328ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
   return isScannerVersionBeforeV3(scannerVersion, 28);
+}
+
+/** 3.29 added the two GCM v2 permissions to consent decisions and
+ * required full typing coverage for a transmission difference. */
+export function isPreV329ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 29);
 }
 
 export function completedPhaseV3(arm: Pick<ScanArmV3, "phases">, name: ScanPhaseName): boolean {
@@ -509,6 +522,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "probe-disabled": "this check was disabled for this visit",
   "request-cap-reached": "the per-visit request recording limit was reached",
   "worker-requests-unobserved": "one or more background workers ran outside network capture",
+  "route-outcome-unresolved": "the browser could not confirm a filtering decision against the recorded request",
   "service-worker-response-unresolved": "the browser could not confirm whether a service worker handled a page request locally",
   "worker-fingerprinting-unobserved": "one or more background workers could not be inspected for fingerprinting",
   "worker-channel-unavailable": "the scanner could not watch background workers for the whole visit, so worker activity may be missing",
@@ -1146,6 +1160,23 @@ const VALID_CONSENT_SIGNAL_STATES_V3 = new Set<string>([
   "unavailable"
 ]);
 
+function validModeSignalsV3(value: unknown): boolean {
+  const allowed = (s: unknown) => s === "granted" || s === "denied" || s === "unknown";
+  return Array.isArray(value) && value.every(s => isPlainObjectV3(s) &&
+    allowed(s.adStorage) && allowed(s.analyticsStorage) &&
+    (s.adUserData === undefined || allowed(s.adUserData)) &&
+    (s.adPersonalization === undefined || allowed(s.adPersonalization)) &&
+    (s.gcs === undefined || typeof s.gcs === "string") &&
+    (s.phase === undefined || (typeof s.phase === "string" && VALID_PHASE_NAMES_V3.has(s.phase))) &&
+    (s.startedAtMs === undefined || Number.isFinite(s.startedAtMs)));
+}
+
+function validCmpCookiesV3(value: unknown): boolean {
+  return Array.isArray(value) && value.every(c => isPlainObjectV3(c) &&
+    typeof c.cmp === "string" && c.cmp.length > 0 && typeof c.cookieName === "string" && c.cookieName.length > 0 &&
+    typeof c.state === "string" && VALID_CONSENT_SIGNAL_STATES_V3.has(c.state));
+}
+
 const VALID_CONSENT_CONSISTENCY_V3 = new Set<string>([
   "verified",
   "contradicted",
@@ -1773,11 +1804,11 @@ function validateArm(
       if (!isPlainObjectV3(ver.usp) || typeof ver.usp.present !== "boolean") {
         issues.push(`${prefix}.consent.verification.usp must be an object with boolean present`);
       }
-      if (!Array.isArray(ver.googleConsentMode)) {
-        issues.push(`${prefix}.consent.verification.googleConsentMode must be an array`);
+      if (!validModeSignalsV3(ver.googleConsentMode)) {
+        issues.push(`${prefix}.consent.verification.googleConsentMode must be an array of valid signals`);
       }
-      if (!Array.isArray(ver.cmpCookies)) {
-        issues.push(`${prefix}.consent.verification.cmpCookies must be an array`);
+      if (!validCmpCookiesV3(ver.cmpCookies)) {
+        issues.push(`${prefix}.consent.verification.cmpCookies must be an array of valid cookie states`);
       }
       if (typeof ver.consistency !== "string" || !VALID_CONSENT_CONSISTENCY_V3.has(ver.consistency)) {
         issues.push(`${prefix}.consent.verification.consistency must be verified, contradicted, inconclusive, or unavailable`);

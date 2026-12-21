@@ -393,6 +393,11 @@ test("the diff API and both CLI JSON paths suppress every directional value for 
       stdout: () => assert.fail("conflicting references"), stderr: s => stderr += s
     }), 1);
     assert.match(stderr, /only once/);
+    stderr = "";
+    assert.equal(await runSblCli(["verify", files[0], flag, "--json"], {
+      stdout: () => assert.fail("missing option value"), stderr: s => stderr += s
+    }), 1);
+    assert.ok(stderr.includes("Unknown verify option: " + flag), stderr);
   }
   const diff = await cli(["diff", ...files, "--format", "json"]);
   assert.equal(diff.comparability.status, "insufficient-evidence");

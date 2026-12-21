@@ -71,6 +71,22 @@ function launcherCopy(t: import("node:test").TestContext) {
   return { project, script, launch, builds };
 }
 
+test("the documented read-only grants let a prepared CLI start without a compiler or write access", t => {
+  const { project, script, launch, builds } = launcherCopy(t);
+  assert.equal(launch().status, 0);
+  const instructions = readFileSync("docs/private-evidence.md", "utf8");
+  const command = instructions.split("node --permission ")[1].split('  "$root/bin/sbl.mjs"')[0];
+  const grants = Array.from(command.matchAll(/--allow-fs-read="\$root\/([^"]+)"/g), ([, file]) =>
+    "--allow-fs-read=" + path.join(project, file));
+  const run = (options: string[]) => spawnSyncBounded(process.execPath, ["--permission", ...options, script, "--help"],
+    { cwd: project, encoding: "utf8" });
+  const result = run(grants);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "--help\n");
+  assert.notEqual(run(grants.filter(option => !option.endsWith("reproducibility-contract.json"))).status, 0);
+  assert.equal(builds(), 1);
+});
+
 test("the launcher follows checkout contents including JSON, config and older timestamps", t => {
   const { project, launch, builds } = launcherCopy(t);
   assert.equal(launch().stdout, "--help\n");

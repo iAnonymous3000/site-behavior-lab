@@ -105,6 +105,16 @@ API, and a release tag never declares one.
 
 ### Changed
 
+- Scanner `sbl-v3.30.0` checks frame navigations against the parent
+  document and distinguishes service-worker blocks and local responses
+  from remote contacts. The scanner, online investigations and local
+  journeys restrict consent readings to the top page’s cookie partition.
+  Renderer `v22` refreshes previously cached PDFs while preserving the
+  recorded files.
+- The hosted issuer validates one bounded frame at a time and releases
+  the terminal record only after checking the complete stream and
+  signing it. The public readiness quota now uses a private per-store
+  key and minute-specific groups.
 - The scanner uses Chromium 161.0.8219.4 with Playwright 1.66.1 and Node
   26.15.1. Older reports keep their original measurement identities.
   The [qualification record](docs/chromium-161-loopback/README.md)
@@ -187,6 +197,12 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Earlier reports reopen under the rules that produced their consent and
+  typing summaries. The reader withholds conclusions that depend on
+  missing evidence. Failed marker-bearing requests limit negative results.
+- PDF capacity failures return a retryable response. Idle renderers yield
+  to scans. Interrupted index cleanup retains its recovery record, and a
+  failed inventory no longer skips a batch of expired reports.
 - Expiring public shares stay out of search until completion. Cleanup
   shares one bounded object inventory across a pass. Health exposes
   cleanup failures and the estimated browser preload window.

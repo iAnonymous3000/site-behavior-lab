@@ -386,6 +386,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "calibration/pixel-events-pilot-2026-07-28/study.json": "study keyed by frame.json case ids",
   "test-fixtures/admission-attempt-runtime.test.ts": "runtime test; synthetic hosts",
   "test-fixtures/consent-journey.json": "synthetic consent rehearsal on the loopback receiver only",
+  "test-fixtures/container-continuity.test.ts": "local storage test with synthetic hosts and no outbound requests",
   "test-fixtures/durable-scan-job-runtime.test.ts": "runtime test; synthetic hosts",
   "test-fixtures/encrypted-watch-flag-runtime.test.ts": "runtime test; synthetic hosts",
   "test-fixtures/report-read-edge-runtime.test.ts": "runtime test; synthetic hosts",

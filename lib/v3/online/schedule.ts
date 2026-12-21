@@ -173,10 +173,10 @@ export function schedule(input: Inputs & Partial<Pick<Case, "profiles">>): Trial
   if (used + 2 > visitCeiling(intent.choices, intent.markers)) return plan;
   const trials = new Map<Variant, ("matched" | "quiet" | "unknown")[]>();
   for (const [i, p] of plan.entries()) {
-    const profile = profiles[i];
-    if (profile.visits.length !== p.visits.length) return plan;
+    const { visits } = profiles[i];
+    if (visits.length !== p.visits.length) return plan;
     let previousGap = false;
-    for (const [j, v] of profile.visits.entries()) {
+    for (const [j, v] of visits.entries()) {
       const o = v.observed;
       if (o.status !== 200 || o.gaps.some(g => !["signal", "missing-headers", "decoding", "requests"].includes(g))) return plan;
       previousGap ||= o.gaps.length > 0;

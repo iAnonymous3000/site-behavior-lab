@@ -150,7 +150,7 @@ export async function runSeedHydration(
   seedDir: string,
   primaryBlobStore?: SeedPrimaryStore
 ): Promise<SeedCounts & { complete: boolean }> {
-  const removePdfs = primaryBlobStore && createPdfCleanupV3(primaryBlobStore);
+  const removePdfs = primaryBlobStore && createPdfCleanupV3(primaryBlobStore, "seed");
   const manifest = await readSeedManifestV3(seedDir);
   if (!manifest || manifest.reports.length === 0) {
     return { hydrated: 0, skipped: 0, rejected: 0, complete: manifest !== null };
@@ -528,6 +528,7 @@ export async function runSeedHydration(
     }
   }
 
+  let retirementFailed = false;
   // Retire superseded committed seed rows (no longer in manifest.json, no newer
   // than this manifest, and backed by no JSON blob in primary storage). Guarded
   // on hydrated + skipped > 0 so a broken manifest never wipes live rows, and
@@ -551,12 +552,14 @@ export async function runSeedHydration(
         if (await hasPrimaryReportBlobV3(primaryBlobStore, reportId, state.r2Key)) {
           continue;
         }
-        const retired = await reportIndex.retireSupersededSeedRowIfCurrent(reportId, effectiveManifestIso);
-        if (retired && !(await isSupersededByNewerManifest())) {
-          await removePdfs?.(reportId, state.reportDigest);
-        }
+        // Keep the row as a retry pointer until its cache cleanup
+        // succeeds. The guarded retirement still checks the generation.
+        await removePdfs?.(reportId, state.reportDigest);
+        if (await isSupersededByNewerManifest()) return superseded();
+        await reportIndex.retireSupersededSeedRowIfCurrent(reportId, effectiveManifestIso);
       } catch {
-        // Transient storage/index failure: leave the row intact for retry.
+        // Retry the row without delaying the shared withdrawal watermark.
+        retirementFailed = true;
       }
     }
   }
@@ -586,5 +589,5 @@ export async function runSeedHydration(
     }
   }
 
-  return { hydrated, skipped, rejected, complete: rejected === 0 };
+  return { hydrated, skipped, rejected, complete: rejected === 0 && !retirementFailed };
 }

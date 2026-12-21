@@ -231,8 +231,15 @@ export async function persistFreshReportV3(
         if (!isPendingReportDigestV3(row.reportDigest)) throw error;
       }
     }
+    let rowsDeleted = r2Key === null;
     if (r2Key !== null) {
-      await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
+      try {
+        await stores.reportIndex.deleteReportRows(report.reportId);
+        rowsDeleted = true;
+      } catch {
+        // A transactionless reservation may still count against capacity.
+        // Its pending lease is how a later pass discovers the fenced row.
+      }
     }
     let reportDeleted = !saveAttempted;
     if (saveAttempted) {
@@ -243,9 +250,8 @@ export async function persistFreshReportV3(
         reportDeleted = false;
       }
     }
-    // Keep the retention lease whenever report JSON deletion failed so a
-    // subsequent post-expiry cleanup removes every remaining object.
-    if (wroteLease && reportDeleted) {
+    // A missing JSON blob alone cannot establish that rollback finished.
+    if (wroteLease && reportDeleted && rowsDeleted) {
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
     throw error;

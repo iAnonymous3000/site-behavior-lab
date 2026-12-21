@@ -1,4 +1,4 @@
-import { intent, step, clean, base, pixel, asCurrent, adsPromise, policyFile } from "./v3-online-fixtures";
+import { intent, step, clean, base, pixel, asCurrent, adsPromise, policyFile, declineCase } from "./v3-online-fixtures";
 import { EventEmitter } from "node:events";
 import { network as observeNetwork } from "./v3/online/capture";
 import assert from "node:assert/strict";
@@ -39,7 +39,7 @@ import { compareStudies } from "./v3/cases/retest";
 import { studyAssets } from "./v3/mozilla-study";
 import { checkExit, LocationUnavailable } from "./v3/online/check-exit";
 import { exitResponse, EXIT_COUNTRY, EXIT_HEADER, EXIT_PATH, EXIT_STATE, stableExit } from "./v3/online/location";
-import { LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, THIRD_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
+import { ISSUER_FRAME_BYTES, LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, THIRD_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
 import { makeCapture, extendChain } from "./v3/online/receipt";
 import { blankVisit, type Case, type Progress } from "./v3/online/record";
 import { schedule } from "./v3/online/schedule";
@@ -510,35 +510,6 @@ test("a cookie pledge is compared with first-document storage, never an inherite
   assert.equal(q().review, true);
 });
 
-function declineCase() {
-  const f = base();
-  f.discovery[0].visit.control = "reject-all";
-  f.profiles = schedule(f).map(t => ({
-    variant: t.variant, round: t.round, visits: t.visits.map(s => {
-      const v = clean(s, t.variant);
-      if (t.variant === "gpc-analytics-off") v.observed.gpc = true;
-      if (s.role === "settings") {
-        v.control = "reject-all";
-        v.observed.choice = 6200;
-        v.observed.confirmed = 6500;
-        v.observed.scroll = 12600;
-        v.observed.duration = 20000;
-        pixel(v, "example.net");
-      }
-      if (s.role === "settings" || s.role === "reopened") {
-        v.afterChoice = v.readback = "explicit";
-        v.observed.after!.analytics = false;
-        if (s.role === "reopened") {
-          v.beforeChoice = "explicit";
-          v.observed.before!.analytics = false;
-        }
-      }
-      return v;
-    })
-  }));
-  return f;
-}
-
 test("a quiet scroll cannot hide an earlier post-confirmation event or an uncertain reopening", () => {
   const f = declineCase();
   const get = () => analyze(seal(f));
@@ -893,6 +864,70 @@ test("offline signature verification binds the deployment and exact scope, inclu
   assert.throws(() => makeClaim(seal({ ...file, stop: "interrupted" }), bundle.receipt.claim.deployment));
   delete file.discovery[0].visit.detail;
   assert.throws(() => seal(file));
+});
+
+test("the edge checks the portable digest, schedule and visit meanings before forwarding terminal bytes", async () => {
+  const file = asCurrent(measured());
+  const deployment = "a".repeat(40);
+  const encoder = new TextEncoder();
+  const wire = async () => {
+    // Construct a fresh chain and matching claim even for the invalid cases.
+    const stream = investigationStream(file.intent, signal, async (_, __, update, record) => {
+      const { origin, startedAt, chromium, elapsed, related } = file;
+      const metadata = { origin, startedAt, chromium, elapsed };
+      update(discovery);
+      record(discovery, { ...metadata, path: "/", related: null, visit: file.discovery[0].visit });
+      let number = 1;
+      for (const { round, variant, visits } of file.profiles) {
+        for (const visit of visits) {
+          const step: Progress = {
+            phase: "experiment", round, variant, number: ++number, document: visit.document, role: visit.observed.role
+          };
+          update(step);
+          record(step, { ...metadata, related, path: null, visit });
+        }
+      }
+      return { evidence: file, sha256: studyDigest(file) };
+    }, () => {}, deployment);
+    return stream.text();
+  };
+  const packet = await wire();
+  const terminal = packet.indexOf('{"end":');
+  assert.ok(terminal > 0);
+  for (const width of [1, 73, packet.length]) {
+    const reader = readForIssuance(file.intent, deployment);
+    const bytes = encoder.encode(packet);
+    const frames: Uint8Array[] = [];
+    for (let i = 0; i < bytes.length; i += width) reader.onChunk(bytes.subarray(i, i + width), line => frames.push(line));
+    assert.equal(Buffer.concat(frames).toString(), packet);
+    assert.deepEqual(reader.verifiedClaim()?.claim, makeClaim(seal(file), deployment));
+    reader.discard();
+    assert.throws(() => reader.verifiedClaim());
+  }
+  const mismatch = readForIssuance(file.intent, "b".repeat(40));
+  const forwarded: Uint8Array[] = [];
+  const receive = (line: Uint8Array) => forwarded.push(line);
+  mismatch.onChunk(encoder.encode(packet.slice(0, -1)), receive);
+  assert.throws(() => mismatch.onChunk(Uint8Array.of(10), receive));
+  assert.equal(Buffer.concat(forwarded).toString(), packet.slice(0, terminal));
+  assert.throws(() => mismatch.verifiedClaim());
+  const oversized = readForIssuance(file.intent, deployment);
+  oversized.onChunk(new Uint8Array(ISSUER_FRAME_BYTES));
+  assert.throws(() => oversized.onChunk(Uint8Array.of(32)));
+  assert.throws(() => oversized.verifiedClaim());
+
+  const invalid = async () => {
+    const body = encoder.encode(await wire());
+    const attempt = readForIssuance(file.intent, deployment);
+    assert.throws(() => attempt.onChunk(body));
+    assert.throws(() => attempt.verifiedClaim());
+  };
+  const original = file.profiles[0].round;
+  file.profiles[0].round = 3;
+  await invalid();
+  file.profiles[0].round = original;
+  file.profiles[0].visits[0].observed.requestsSeen = 0;
+  await invalid();
 });
 
 test("a hosted stream cannot drop its proof, change it or silently fall back to a standalone checksum", async t => {
@@ -1865,4 +1900,30 @@ test("a compatible request after a saved refusal stays visible in the timeline, 
   assert.equal(stages.find(s => s.ms === 13000)?.ref.flows?.[0].route, "matomo-record");
   const counts = report.notes.find(n => n.key === "post")!;
   assert.match(counts.answer, /scroll at least six seconds after confirmation · 1\/2.*choice saved · 1\/2/);
+});
+
+test("a failed request carrying a query or fragment marker cannot establish a clean negative", () => {
+  const markers = { query: "sbl-query", fragment: "sbl-fragment" };
+  for (const key of ["query", "fragment"] as const) {
+    for (const outcome of ["abort", "service-worker", "denied", "ok"]) {
+      const v = clean(step("entry"));
+      const context = new EventEmitter();
+      const finish = observeNetwork({ context: () => context } as unknown as import("playwright").Page, v, markers);
+      const request = {
+        url: () => "https://pixel.example.net/x" + (key === "query" ? "?value=" + markers.query : ""),
+        method: () => "POST", resourceType: () => "fetch", isNavigationRequest: () => false,
+        postDataBuffer: () => key === "fragment" ? Buffer.from(markers.fragment) : null
+      };
+      context.emit("request", request);
+      if (outcome === "abort") context.emit("requestfailed", request);
+      else context.emit("response", {
+        request: () => request, fromServiceWorker: () => outcome === "service-worker", status: () => outcome === "denied" ? 403 : 204
+      });
+      finish();
+      assert.equal(v.recipients[0].attempts, 1);
+      assert.equal(v.recipients[0][key === "query" ? "queryEchoes" : "fragmentEchoes"], Number(outcome === "ok"));
+      assert.equal(v.incompleteNetwork, outcome !== "ok", outcome);
+      assert.doesNotMatch(JSON.stringify(v), /sbl-query|sbl-fragment/);
+    }
+  }
 });

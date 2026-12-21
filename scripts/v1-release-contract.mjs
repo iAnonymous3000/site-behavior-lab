@@ -51,14 +51,14 @@ export const V1_REQUIRED_SUITES = Object.freeze([
   { id: "lib/finite-check.test.ts", minimumTests: 9, minimumVariants: 1 },
   { id: "lib/fv-coverage-loss.test.ts", minimumTests: 26, minimumVariants: 19 },
   { id: "lib/fv-ipv4-classifier.test.ts", minimumTests: 125, minimumVariants: 113 },
-  { id: "lib/fv-online.test.ts", minimumTests: 9, minimumVariants: 5 },
+  { id: "lib/fv-online.test.ts", minimumTests: 16, minimumVariants: 9 },
   { id: "lib/fv-producer-identity.test.ts", minimumTests: 38, minimumVariants: 29 },
   { id: "lib/fv-report-consistency.test.ts", minimumTests: 20, minimumVariants: 11 },
-  { id: "lib/fv-share-lifecycle.test.ts", minimumTests: 2, minimumVariants: 1 },
+  { id: "lib/fv-share-lifecycle.test.ts", minimumTests: 5, minimumVariants: 3 },
   { id: "lib/fv-v3-comparisons.test.ts", minimumTests: 17, minimumVariants: 10 },
   { id: "lib/fv-warning-fragments.test.ts", minimumTests: 22, minimumVariants: 15 },
   { id: "lib/turnstile-probe-cache-walk.test.ts", minimumTests: 4, minimumVariants: 0 },
-  { id: "lib/turnstile-probe-cache.test.ts", minimumTests: 9, minimumVariants: 0 },
+  { id: "lib/turnstile-probe-cache.test.ts", minimumTests: 11, minimumVariants: 0 },
   { id: "scripts/tla-case-machine-conformance.test.mjs", minimumTests: 30, minimumVariants: 0 }
 ].map((entry) => Object.freeze(entry)));
 // A new file needs an explicit classification. Historical and workspace

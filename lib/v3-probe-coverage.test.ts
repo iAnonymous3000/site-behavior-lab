@@ -67,6 +67,7 @@ test("worker and cache gaps reach only dependent probes, in precedence order", (
     [{ hasUnobservedWorkers: true }, "worker-requests-unobserved", "worker-requests-unobserved"],
     [{ workerChannelUnavailable: true, hasUnobservedWorkers: true }, "worker-requests-unobserved", "worker-requests-unobserved"],
     [{ hasUnobservedWorkers: true, cacheDisableFailed: true }, "cache-disable-failed", "worker-requests-unobserved"],
+    [{ unresolvedRoute: true }, "route-outcome-unresolved", undefined],
     [{ unresolvedServiceInterception: true }, "service-worker-response-unresolved", undefined],
     [{ cacheDisableFailed: true }, "cache-disable-failed", undefined]
   ] as const) {

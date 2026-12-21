@@ -277,8 +277,8 @@
         },
         {
           "id": "lib/fv-online.test.ts",
-          "minimumTests": 9,
-          "minimumVariants": 5
+          "minimumTests": 16,
+          "minimumVariants": 9
         },
         {
           "id": "lib/fv-producer-identity.test.ts",
@@ -292,8 +292,8 @@
         },
         {
           "id": "lib/fv-share-lifecycle.test.ts",
-          "minimumTests": 2,
-          "minimumVariants": 1
+          "minimumTests": 5,
+          "minimumVariants": 3
         },
         {
           "id": "lib/fv-v3-comparisons.test.ts",
@@ -312,7 +312,7 @@
         },
         {
           "id": "lib/turnstile-probe-cache.test.ts",
-          "minimumTests": 9,
+          "minimumTests": 11,
           "minimumVariants": 0
         },
         {

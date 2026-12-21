@@ -11,8 +11,14 @@ import {
 // the DO, import non-extractably for use, never export through RPC or logs.
 const SLOT = "sbl/investigations/receipt-signer/p256/v1";
 type Material = { pkcs8: ArrayBuffer; publicKey: string };
+// Only the singleton key slot and its atomic initialization are needed.
+// Keep the same adapter usable in isolated receipt interoperability tests.
+type SigningStorage = {
+  kv: { get<T>(key: string): T | undefined; put(key: string, value: Material): void };
+  transactionSync<T>(fn: () => T): T;
+};
 
-async function keys(storage: DurableObjectStorage) {
+async function keys(storage: SigningStorage) {
   const found = storage.kv.get<Material>(SLOT);
   if (found !== undefined) return found;
   const pair = await crypto.subtle.generateKey(KEY_ALGORITHM, true, ["sign", "verify"]) as CryptoKeyPair;
@@ -30,12 +36,12 @@ async function keys(storage: DurableObjectStorage) {
   });
 }
 
-export async function publicSigningKey(storage: DurableObjectStorage) {
+export async function publicSigningKey(storage: SigningStorage) {
   const { publicKey } = await keys(storage);
   return { algorithm: "ECDSA-P256-SHA256", publicKey, sha256: keyFingerprint(publicKey) };
 }
 
-export async function signStudy(storage: DurableObjectStorage, value: Claim, deployment: string | undefined): Promise<Proof> {
+export async function signStudy(storage: SigningStorage, value: Claim, deployment: string | undefined): Promise<Proof> {
   const claim = readClaim(value);
   check(claim.deployment === deployment);
   const age = Date.now() - Date.parse(claim.startedAt);
@@ -53,42 +59,60 @@ export function issueAtEnd(response: Response, intent: Intent, deployment: strin
   sign: (claim: Claim) => Promise<Proof>) {
   if (response.status !== 200) return response;
   const encoding = response.headers.get("content-encoding");
-  if (!deployment || !response.body || response.headers.get("content-type")?.split(";")[0] !== "application/x-ndjson" ||
+  if (!deployment || !/^[0-9a-f]{40}$/.test(deployment) || !response.body || response.headers.get("content-type")?.split(";")[0] !== "application/x-ndjson" ||
       (encoding && encoding.toLowerCase() !== "identity")) {
     void response.body?.cancel().catch(() => {});
     throw new Error("Expected a verifiable investigation stream.");
   }
-  const input = response.body.getReader();
   const frames = readForIssuance(intent, deployment);
+  const input = response.body.getReader();
   let cancelled = false;
+  let terminal: Uint8Array | undefined;
   const headers = new Headers(response.headers);
   headers.delete("content-length");
   headers.delete("etag");
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
-        const data = await input.read();
-        if (cancelled) return;
-        if (!data.done) {
-          frames.onChunk(data.value);
-          controller.enqueue(data.value);
-          return;
+        for (;;) {
+          const data = await input.read();
+          if (cancelled) return;
+          if (data.done) break;
+          let forwarded = false;
+          frames.onChunk(data.value, (frame, final) => {
+            if (final) {
+              terminal = frame;
+              return;
+            }
+            controller.enqueue(frame);
+            forwarded = true;
+          });
+          if (forwarded) return;
         }
         const verified = frames.verifiedClaim();
         if (verified) {
+          // Fixed-width public point and signature. Reserve space before
+          // contacting the signer, including the line terminator.
+          const required = '{"proof":{"publicKey":"","signature":""}}\n'.length + 130 + 128;
+          check(terminal && verified.remaining >= required);
           const proof = readProof(await sign(verified.claim));
           const bytes = new TextEncoder().encode(JSON.stringify({ proof }) + "\n");
-          check(bytes.byteLength <= verified.remaining);
-          if (!cancelled) controller.enqueue(bytes);
+          check(bytes.byteLength === required);
+          if (!cancelled) {
+            controller.enqueue(terminal);
+            controller.enqueue(bytes);
+          }
         }
         if (!cancelled) controller.close();
       } catch {
+        frames.discard();
         void input.cancel().catch(() => {});
         if (!cancelled) controller.error(new Error("The investigation receipt could not be completed."));
       }
     },
     cancel() {
       cancelled = true;
+      frames.discard();
       void input.cancel().catch(() => {});
     }
   });

@@ -78,23 +78,30 @@ export type Visit = ReturnType<typeof legacyVisit> & { detail?: Detail };
 export function readVisit(input: unknown): Visit {
   return input && typeof input === "object" && Object.hasOwn(input, "detail") ? currentVisit(input) : legacyVisit(input);
 }
-const discovery = object({ path: checkedPath, visit: readVisit });
-export type Discovery = ReturnType<typeof discovery>;
-const profile = object({ variant, round: number(1, 3), visits: list(readVisit, 5, 1) });
-export type Profile = ReturnType<typeof profile>;
 export const stopReason = oneOf("complete", "entry-unavailable", "challenge", "time", "traffic", "evidence-limit", "browser", "interrupted");
-const study = {
-  intent: readIntent, origin: readOrigin, startedAt: text(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
-  chromium: text(/^\d{1,4}(\.\d{1,6}){3}$/), elapsed: number(0, 900_000),
-  discovery: list(discovery, 7, 1), related: optional(checkedPath),
-  profiles: list(profile, VISIT_LIMIT), stop: stopReason
-};
-const plainStudy = object(study);
-const locatedStudy = object({ ...study, location: readLocation });
-export type Case = ReturnType<typeof plainStudy> & { location?: LocationProof };
-export function readRaw(value: unknown): Case {
-  return value && typeof value === "object" && Object.hasOwn(value, "location") ? locatedStudy(value) : plainStudy(value);
+
+// Wire readers decode each visit in full. An issuer that already decoded
+// and stored each visit still needs every envelope and collection bound.
+export function studyShape<T>(visit: (value: unknown) => T) {
+  const discovery = object({ path: checkedPath, visit });
+  const profile = object({ variant, round: number(1, 3), visits: list(visit, 5, 1) });
+  const study = {
+    intent: readIntent, origin: readOrigin, startedAt: text(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+    chromium: text(/^\d{1,4}(\.\d{1,6}){3}$/), elapsed: number(0, 900_000),
+    discovery: list(discovery, 7, 1), related: optional(checkedPath),
+    profiles: list(profile, VISIT_LIMIT), stop: stopReason
+  };
+  const plain = object(study);
+  const located = object({ ...study, location: readLocation });
+  return (value: unknown): ReturnType<typeof plain> & { location?: LocationProof } =>
+    value && typeof value === "object" && Object.hasOwn(value, "location") ? located(value) : plain(value);
 }
+
+export const readRaw = studyShape(readVisit);
+export type Study<T> = ReturnType<ReturnType<typeof studyShape<T>>>;
+export type Case = Study<Visit>;
+export type Discovery = Case["discovery"][number];
+export type Profile = Case["profiles"][number];
 
 export const progress = object({
   phase: oneOf("discovery", "experiment"), document: purpose, role, variant,

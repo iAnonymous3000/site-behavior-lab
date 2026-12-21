@@ -1,6 +1,6 @@
 import { parseStrictJson } from "../../strict-json";
 import { isRecord } from "../../guards";
-import { cookieBotFieldsV3 } from "../consent-cookie";
+import { cookieBotFieldsV3, ONE_TRUST_CLOSED, oneTrustGroupsV3, validOneTrustClosureV3 } from "../consent-cookie";
 import { choiceSaved, type Snapshot } from "../journey/evidence";
 import type { Variant } from "../journey/plan";
 import type { Source } from "./record";
@@ -46,21 +46,16 @@ function decodePreference({ name, value }: Pair, extended: boolean, dismissed: b
     // A numbered group does not establish its purpose. Only a dedicated
     // reject-all trial can use an all-but-C0001-off transition. Never
     // translate a group number to analytics or a wire-level refusal.
-    const params = new URLSearchParams(value);
-    const groups = params.getAll("groups");
-    const counts = params.getAll("interactionCount");
-    if (groups.length !== 1 || !closed || counts.length !== 1 || !/^[1-9]\d{0,8}$/.test(counts[0])) return null;
-    const pairs = groups[0].split(",");
-    if (!pairs.includes("C0001:1") || !pairs.some(p => /^C\d{4}:0$/.test(p)) ||
-      new Set(pairs).size !== pairs.length ||
+    const pairs = oneTrustGroupsV3(value, closed);
+    if (!pairs?.includes("C0001:1") ||
       !pairs.every(p => p === "C0001:1" || /^C(?!0001)\d{4}:0$/.test(p))) return null;
     return { analytics: null, preference: null, optOut: null, source: "onetrust" };
   }
   if (k === "cookieconsent" && /^\{[^{}]{1,4094}\}$/.test(v) && !v.includes('"')) {
     const properties = cookieBotFieldsV3(v);
-    if (!properties?.has("stamp")) return null;
+    if (!properties) return null;
     const value = properties.get("statistics");
-    if (properties.get("necessary") !== "true" || (value !== "true" && value !== "false")) return null;
+    if (value === undefined) return null;
     const pref = properties.get("preferences");
     return { analytics: value === "true", preference: pref === "true" ? true : pref === "false" ? false : null, optOut: null, source: "cookiebot" };
   }
@@ -87,9 +82,8 @@ export function readPreference(items: (Pair & { expires?: number; secure?: boole
   if (items.length > 256) return unknown;
   const banners = items.filter(item => item.name === "cmplz_banner-status");
   const dismissed = banners.length === 1 && banners[0].value === "dismissed";
-  const closures = items.filter(item => item.name === "OptanonAlertBoxClosed");
-  const closed = closures.length === 1 && closures[0].value.length <= 64 &&
-    /^\d{4}-\d{2}-\d{2}T/.test(closures[0].value) && Number.isFinite(Date.parse(closures[0].value));
+  const closures = items.filter(item => item.name === ONE_TRUST_CLOSED);
+  const closed = closures.length === 1 && validOneTrustClosureV3(closures[0].value);
   const candidates = items.flatMap(item => {
     const state = decodePreference(item, extended, dismissed, closed);
     return state && (telemetry ? state.optOut !== null : state.analytics !== null || state.preference !== null || state.source === "onetrust")

@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertCaughtBy, holds, loadVariant } from "./finite-check";
-import { adsPromise, asCurrent, base, clean, pixel, policyFile, step } from "./v3-online-fixtures";
+import { adsPromise, asCurrent, base, clean, declineCase, pixel, policyFile, step } from "./v3-online-fixtures";
 import { portable, portableMarkdown } from "./v3/cases/portable";
 import { PURPOSES } from "./v3/online/discovery";
-import { readForIssuance } from "./v3/online/frames";
+import { issueAtEnd, publicSigningKey, signStudy } from "../cloudflare/investigation-issuer";
+import { makeClaim, verifySignature } from "./v3/online/signature";
+import { readForIssuance, readStream } from "./v3/online/frames";
 import { makeCapture } from "./v3/online/receipt";
 import { investigationStream } from "./v3/online/stream";
 
 import { seal } from "./v3/online/evidence";
 import { collection, comparison, samples } from "./v3/online/observations";
 import { visitorFinding } from "./v3/online/outcomes";
-import { ONLINE_VERSION } from "./v3/online/protocol";
+import { ONLINE_VERSION, STREAM_BYTES } from "./v3/online/protocol";
 import type { Case } from "./v3/online/record";
 import { schedule } from "./v3/online/schedule";
 
@@ -54,6 +56,21 @@ function plans(run: typeof schedule) {
           holds(budget, plan.filter(t => t.variant === "markers").length === Number(markers), describe);
           holds(budget, mode !== "observe" || plan.every(p =>
             ["default", "gpc", "dnt", "gpc-header", "dnt-header", "markers"].includes(p.variant)), describe);
+          // A complete prefix with one inconclusive GPC trial exercises
+          // the separate, post-primary allocation in the current protocol.
+          if (!signal) {
+            f.profiles = plan.map(p => ({ variant: p.variant, round: p.round, visits: p.visits.map(s => clean(s, p.variant)) }));
+            const gpc = f.profiles.find(p => p.variant === "gpc")?.visits.find(v => v.document === "entry");
+            assert.ok(gpc);
+            gpc.incompleteNetwork = true;
+            const final = run(f);
+            const limit = mode === "observe" ? markers ? 27 : 25 : 52;
+            const tail = final.slice(plan.length);
+            holds(budget, tail.length === (total + 2 <= limit ? 2 : 0) &&
+              tail.every(p => !!p.diagnostic && p.round === 3 && p.visits.length === 1) &&
+              total + tail.length <= limit, describe);
+            assert.deepEqual(final.slice(0, plan.length), plan);
+          }
           peak = Math.max(peak, total);
           cases++;
         }
@@ -217,4 +234,182 @@ test("ON4 catches disclosing study details in reduced output", async () => {
   const { portable: broken } = loadVariant<typeof import("./v3/cases/portable")>(require.resolve("./v3/cases/portable"),
     [{ find: 'const include = disclosure === "cited";', replace: "const include = true;" }]);
   await assertCaughtBy("cited material in a reduced file", disclosure, () => precommitted(visitorFinding, broken));
+});
+
+test("ON1 catches overrunning the ceiling after completing the primary trials", async () => {
+  const { schedule: broken } = loadVariant<typeof import("./v3/online/schedule")>(require.resolve("./v3/online/schedule"),
+    [{ find: "if (used + 2 >", replace: "if (false && used + 2 >" }]);
+  await assertCaughtBy("add an unbudgeted post-primary pair", budget, () => plans(broken));
+});
+
+const veto = "ON6: refusal advice cannot ignore a switch from denied to granted";
+function advice(choose: typeof visitorFinding) {
+  let count = 0;
+  for (const key of ["ads", "adData", "personalization"] as const)
+    for (const moment of ["confirmed", "after", "reopened"] as const)
+      for (const changed of bit) for (const round of [1, 2]) {
+        const f = asCurrent(declineCase());
+        for (const p of f.profiles) {
+          if (["default", "gpc", "gpc-analytics-off"].includes(p.variant)) pixel(p.visits.at(-1)!, "example.net");
+          if (p.variant !== "analytics-off" || p.round !== round) continue;
+          const settings = p.visits.find(v => v.observed.role === "settings")!;
+          const reopened = p.visits.find(v => v.observed.role === "reopened")!;
+          settings.observed.before!.mode[key] = false;
+          const at = moment === "confirmed" ? settings.detail!.confirmedMode :
+            moment === "after" ? settings.observed.after!.mode : reopened.observed.before!.mode;
+          at![key] = changed;
+        }
+        const all = samples(f).filter(s => !s.diagnostic);
+        const pick = choose(f, all, comparison(f, all));
+        holds(veto, !!pick?.answer.includes("use the refusal control") === !changed,
+          () => ({ key, moment, round, changed, answer: pick?.answer }));
+        count++;
+      }
+  return count;
+}
+
+test("ON6: recommendation safety at confirmation, after the action and on reopening in 36 cases", () => {
+  assert.equal(advice(visitorFinding), 36);
+});
+
+test("ON6 catches advice that ignores an advertising permission change", async () => {
+  const { visitorFinding: broken } = loadVariant<typeof import("./v3/online/outcomes")>(require.resolve("./v3/online/outcomes"),
+    [{ find: "if (changed.some(s => names.some", replace: "if (false && changed.some(s => names.some" }]);
+  await assertCaughtBy("ignore a switch to granted", veto, () => advice(broken));
+});
+
+const deployed = "1".repeat(40);
+const otherBuild = "2".repeat(40);
+function localIssuer() {
+  const records = new Map<string, unknown>();
+  return {
+    kv: {
+      get<T>(key: string) { return records.get(key) as T | undefined; },
+      put(key: string, value: unknown) { records.set(key, value); }
+    },
+    transactionSync<T>(fn: () => T) { return fn(); }
+  };
+}
+
+async function signedPair(project: typeof portable) {
+  const store = localIssuer();
+  const key = await publicSigningKey(store);
+  const studies = await Promise.all([0, 1].map(async i => {
+    const file = policyFile(i ? quiet : adsPromise, "/study-info");
+    file.startedAt = new Date(Date.now() - 60_000 * (2 - i)).toISOString();
+    file.intent.requestId = (i ? "a" : "b").repeat(32);
+    if (i === 1) for (const p of file.profiles) if (p.variant === "default") {
+      pixel(p.visits.find(v => v.document === "entry")!, "example.net");
+    }
+    const bundle = seal(file);
+    const claim = makeClaim(bundle, deployed);
+    const proof = await signStudy(store, claim, deployed);
+    const receipt = { claim, proof };
+    assert.equal(await verifySignature(receipt), key.sha256);
+    return { bundle: { ...bundle, receipt }, sha256: (i ? "c" : "d").repeat(64) };
+  }));
+  const text = JSON.stringify(studies);
+  const cited = portable(studies, "cited");
+  assert.ok(cited.studies.every(s => s.source?.keySha256 === key.sha256 && s.source.deployment === deployed));
+  const reduced = project(studies, "reduced");
+  const rendered = JSON.stringify(reduced) + portableMarkdown(reduced);
+  holds(disclosure, reduced.comparisons.length === 1 &&
+    reduced.comparisons[0].locations === null && !reduced.comparisons[0].notices.length &&
+    reduced.studies.every(s => !s.source && !s.originalSha256) &&
+    !/example\.(?:org|net)|\/study-info|\/privacy|[a-f0-9]{32}|third-party conversion|retain analytics data|\d{4}-\d\d-\d\dT/i.test(rendered),
+    () => ({ studies: reduced.studies.length, pairs: reduced.comparisons.length }));
+  assert.equal(JSON.stringify(studies), text);
+}
+
+test("ON4: reduced comparisons of two signed studies retain no citation, location or receipt identifiers", async () => {
+  await signedPair(portable);
+});
+
+test("ON4 catches a comparison disclosing locations even with redacted studies", async () => {
+  const { portable: broken } = loadVariant<typeof import("./v3/cases/portable")>(require.resolve("./v3/cases/portable"),
+    [{ find: "locations: included ? comparison.locations : null", replace: "locations: comparison.locations" }]);
+  await assertCaughtBy("disclose comparison locations", disclosure, () => signedPair(broken));
+});
+
+const signRule = "ON7: the signer accepts only the active deployment";
+async function signerScope(sign: typeof signStudy) {
+  const file = asCurrent(base());
+  file.stop = "time";
+  file.startedAt = new Date().toISOString();
+  const claim = makeClaim(seal(file), deployed);
+  const store = localIssuer();
+  const active = await sign(store, claim, deployed);
+  assert.equal(await verifySignature({ claim, proof: active }), (await publicSigningKey(store)).sha256);
+  for (const build of [otherBuild, undefined]) {
+    const accepted = await sign(store, claim, build).then(() => true, () => false);
+    holds(signRule, !accepted, () => ({ build }));
+  }
+}
+
+test("ON7: the production stream issues exactly one verifiable proof only on a clean, bounded end", async () => {
+  await signerScope(signStudy);
+  const store = localIssuer();
+  const file = asCurrent(base());
+  file.intent.choices = file.intent.markers = false;
+  file.profiles = schedule(file).map(p => ({
+    variant: p.variant, round: p.round, visits: p.visits.map(s => clean(s, p.variant))
+  }));
+  asCurrent(file);
+  file.startedAt = new Date().toISOString();
+  const bundle = seal(file);
+  const step = { phase: "discovery", document: "entry", role: "page", variant: "default", round: 1, number: 1 } as const;
+  const wire = await investigationStream(file.intent, new AbortController().signal, async (_, __, update, record) => {
+    update(step);
+    record(step, makeCapture(file, step));
+    let number = 1;
+    const { origin, startedAt, elapsed, chromium, related } = file;
+    for (const trial of file.profiles) for (const visit of trial.visits) {
+      const progress = { phase: "experiment" as const, document: visit.document, role: visit.observed.role,
+        variant: trial.variant, round: trial.round, number: ++number };
+      update(progress);
+      record(progress, { origin, startedAt, elapsed, chromium, related, path: null, visit });
+    }
+    return bundle;
+  }, () => {}, deployed).text();
+  const encode = (s: string) => new TextEncoder().encode(s);
+  assert.ok(wire.includes(deployed));
+  const original = encode(wire);
+  const finalAt = wire.indexOf('{"end":');
+  assert.ok(finalAt > 0);
+  const complete = new Response(original, { headers: { "content-type": "application/x-ndjson" } });
+  let calls = 0;
+  const issue = (input: Response) => issueAtEnd(input, file.intent, deployed, claim => {
+    calls++;
+    return signStudy(store, claim, deployed);
+  });
+  const bytes = new Uint8Array(await issue(complete).arrayBuffer());
+  assert.equal(calls, 1);
+  assert.deepEqual(bytes.slice(0, original.length), original);
+  const checked = readStream(file.intent, () => {});
+  checked.onChunk(bytes);
+  const reread = checked.finish(bytes);
+  assert.equal(reread.sha256, bundle.sha256);
+  assert.ok(reread.receipt);
+  assert.equal(await verifySignature(reread.receipt), (await publicSigningKey(store)).sha256);
+  // Valid JSON whitespace fills the input byte allowance while leaving
+  // insufficient space for a proof. Every line is within its own cap.
+  const lines = wire.trimEnd().split("\n");
+  const extra = STREAM_BYTES - original.byteLength;
+  const full = lines.map((line, i) =>
+    line + " ".repeat(Math.floor(extra / lines.length) + Number(i < extra % lines.length)) + "\n").join("");
+  const receiver = readForIssuance(file.intent, deployed);
+  receiver.onChunk(encode(full));
+  assert.equal(receiver.verifiedClaim()?.remaining, 0);
+  for (const input of [wire.slice(0, -1), wire + "\n", wire.replace(deployed, otherBuild), wire.slice(0, finalAt), full]) {
+    const response = new Response(encode(input), { headers: { "content-type": "application/x-ndjson" } });
+    await assert.rejects(issue(response).arrayBuffer(), /receipt could not be completed/);
+    assert.equal(calls, 1);
+  }
+});
+
+test("ON7 catches signing for another deployment", async () => {
+  const { signStudy: broken } = loadVariant<typeof import("../cloudflare/investigation-issuer")>(
+    require.resolve("../cloudflare/investigation-issuer"),
+    [{ find: "claim.deployment === deployment", replace: "true" }]);
+  await assertCaughtBy("accept the other build at signing", signRule, () => signerScope(broken));
 });

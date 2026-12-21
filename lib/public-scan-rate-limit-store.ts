@@ -85,7 +85,7 @@ export function chargeScanAdmissionRecoveryRateLimit(
   clientHash: string,
   now: number
 ): PublicScanRateLimitResult {
-  if (!/^[a-f0-9]{64}$/.test(clientHash)) {
+  if (typeof clientHash !== "string" || !/^[a-f0-9]{64}$/.test(clientHash)) {
     throw new Error("Invalid scan-admission recovery client hash.");
   }
   if (!Number.isSafeInteger(now) || now < 0) {
@@ -182,7 +182,7 @@ export function chargeEncryptedWatchReadRateLimit(
  * its own minute window. What the route can cost Siteverify is bounded
  * separately, by the probe cache (lib/turnstile-probe-cache.ts).
  */
-export function chargePublicIngressPreflightRateLimit(
+function chargePublicIngressPreflightRateLimit(
   sql: DurableScanJobStoreSql,
   clientHash: string,
   now: number
@@ -193,7 +193,7 @@ export function chargePublicIngressPreflightRateLimit(
     perClient: PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE,
     now
   });
-  // The primary key is namespace/window/hex SHA-256. Bound live rows to
+  // The primary key is namespace/window/64 hex characters. Bound live rows to
   // 256 prefixes × 64 clients. An exhausted prefix cannot reset a charged
   // client or spend another prefix's allowance. Read at most 64 index entries.
   const prefix = clientWindow.bucket.slice(0, -62);
@@ -206,14 +206,37 @@ export function chargePublicIngressPreflightRateLimit(
   return evaluateFixedWindows(sql, [clientWindow], now, true, 1);
 }
 
-/** Call inside one transaction. A refused preflight never performs the peek. */
-export function checkPublicIngress(
-  sql: DurableScanJobStoreSql,
+type PreflightStorage = {
+  sql: DurableScanJobStoreSql;
+  transactionSync<T>(operation: () => T): T;
+};
+
+/** Keep the private bucket derivation outside the admission transaction.
+ * Only the one synchronous charge and peek can affect admission. If the
+ * minute changes while Web Crypto runs, start once more in the new minute. */
+export async function checkPublicIngress(
+  storage: PreflightStorage,
   input: { clientHash: string; quota: PublicScanRateLimitCharge | null },
-  now: number
+  clock: () => number = Date.now
 ) {
-  const charge = chargePublicIngressPreflightRateLimit(sql, input.clientHash, now);
-  return { charge, quotaReady: charge.allowed && !!input.quota && peekPublicScanRateLimit(sql, input.quota, now).allowed };
+  const { clientHash } = input;
+  if (typeof clientHash !== "string" || !/^[a-f0-9]{64}$/.test(clientHash)) throw new Error("Invalid public read-rate-limit client hash.");
+  const sql = storage.sql;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const start = clock();
+    if (!Number.isSafeInteger(start) || start < 0) throw new Error("Invalid public read-rate-limit timestamp.");
+    const windowId = Math.floor(start / 60_000);
+    const key = storage.transactionSync(() => preflightKey(sql, windowId));
+    const identity = windowId === key.legacy_window ? clientHash :
+      await preflightIdentity(key.secret, windowId, clientHash);
+    const now = clock();
+    if (Math.floor(now / 60_000) !== windowId) continue;
+    return storage.transactionSync(() => {
+      const charge = chargePublicIngressPreflightRateLimit(sql, identity, now);
+      return { charge, quotaReady: charge.allowed && !!input.quota && peekPublicScanRateLimit(sql, input.quota, now).allowed };
+    });
+  }
+  throw new Error("Unstable public preflight clock.");
 }
 
 /**
@@ -549,7 +572,7 @@ function minuteReadWindows(
     now: number;
   }>
 ): { clientWindow: FixedWindow; windowId: number; expiresAt: number; retryAfterSeconds: number } {
-  if (!/^[a-f0-9]{64}$/.test(input.clientHash)) {
+  if (typeof input.clientHash !== "string" || !/^[a-f0-9]{64}$/.test(input.clientHash)) {
     throw new Error("Invalid public read-rate-limit client hash.");
   }
   if (!Number.isSafeInteger(input.now) || input.now < 0) {
@@ -572,6 +595,41 @@ function minuteReadWindows(
     expiresAt,
     retryAfterSeconds
   };
+}
+
+// Initialize once in the singleton store. An upgrade may finish one
+// already charged legacy window. No other window may use a public prefix.
+function preflightKey(sql: DurableScanJobStoreSql, windowId: number) {
+  ensurePublicScanRateLimitStore(sql);
+  sql.exec(`CREATE TABLE IF NOT EXISTS ingress_bucket_key (
+    id INTEGER PRIMARY KEY CHECK (id = 1), secret BLOB NOT NULL CHECK (length(secret) = 32),
+    legacy_window INTEGER NOT NULL CHECK (legacy_window >= -1)
+  )`);
+  let [key] = sql.exec<{ secret: ArrayBuffer; legacy_window: number }>(
+    "SELECT secret, legacy_window FROM ingress_bucket_key WHERE id = 1"
+  ).toArray();
+  if (!key) {
+    // Finish a minute already charged by the previous release without
+    // admitting a second allowance or doubling the row budget.
+    const prefix = `public-ingress-preflight/${windowId}/`;
+    const legacy = sql.exec(
+      "SELECT 1 FROM public_scan_rate_limits WHERE bucket >= ? AND bucket < ? LIMIT 1",
+      prefix, prefix + "g"
+    ).toArray().length > 0;
+    key = {
+      secret: crypto.getRandomValues(new Uint8Array(32)).buffer,
+      legacy_window: legacy ? windowId : -1
+    };
+    sql.exec("INSERT INTO ingress_bucket_key (id, secret, legacy_window) VALUES (1, ?, ?)", key.secret, key.legacy_window);
+  }
+  return key;
+}
+
+async function preflightIdentity(secret: ArrayBuffer, windowId: number, clientHash: string) {
+  const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = new TextEncoder().encode(`preflight/${windowId}/${clientHash}`);
+  const tag = await crypto.subtle.sign("HMAC", key, bytes);
+  return Array.from(new Uint8Array(tag), b => b.toString(16).padStart(2, "0")).join("");
 }
 
 function ensurePublicScanRateLimitStore(sql: DurableScanJobStoreSql): void {
@@ -643,7 +701,7 @@ export function assertPublicScanRateLimitCharge(input: PublicScanRateLimitCharge
   if (input.scope !== "public" && input.scope !== "authenticated") {
     throw new Error("Invalid public-scan rate-limit scope.");
   }
-  if (!/^[a-f0-9]{64}$/.test(input.clientHash)) {
+  if (typeof input.clientHash !== "string" || !/^[a-f0-9]{64}$/.test(input.clientHash)) {
     throw new Error("Invalid public-scan client hash.");
   }
   if (input.cost !== 1 && input.cost !== 2 && input.cost !== 3) {

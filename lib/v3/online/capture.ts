@@ -3,6 +3,7 @@ import { isThirdParty, partyKey, partyRegistrableDomain } from "../../domain-uti
 import { collectFingerprintObservationsWithCoverage } from "../../fingerprint-observer";
 import { classifyPageSubject } from "../../bot-wall-classifier";
 import { isPolicyDestinationV3 } from "../probes/policy-probe";
+import { topPageCookiesV3 } from "../cookie-scope";
 import { browserState } from "../journey/browser-state";
 import { MAX_REQUESTS, reducedHost, type Gap } from "../journey/evidence";
 import type { Markers, ProfileAliases } from "../journey/reduce";
@@ -173,8 +174,10 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
 }
 
 export async function snapshot(page: Page, controls: Controls, aliases: ProfileAliases, telemetry: boolean, extended = true) {
+  const url = page.url();
   const state = await browserState(page, { settings: fieldMap(controls), optOut: null }, aliases);
-  const jar = await page.context().cookies([page.url()]);
+  const jar = await topPageCookiesV3(page.context(), url);
+  check(page.url() === url);
   const choice = readPreference(jar, false, extended);
   const optOut = readPreference(jar, true);
   state.analytics = choice.state.analytics;
@@ -277,7 +280,10 @@ export function network(page: Page, v: Visit, markers: Markers | null) {
     const item = pending.get(r);
     if (!item) return;
     pending.delete(r);
-    if (reply.fromServiceWorker() || reply.status() < 200 || reply.status() >= 300) return;
+    if (reply.fromServiceWorker() || reply.status() < 200 || reply.status() >= 300) {
+      if (item.query || item.fragment) v.incompleteNetwork = true;
+      return;
+    }
     const { recipient } = item;
     recipient.responses++;
     recipient.firstResponse ??= Math.floor(performance.now() - start);
@@ -287,9 +293,13 @@ export function network(page: Page, v: Visit, markers: Markers | null) {
     if (item.query) recipient.queryEchoes++;
     if (item.fragment) recipient.fragmentEchoes++;
   }
-  // Receipt of a requestfailed event resolves the pending lifecycle. Keep
-  // the attempt. Only a response can establish a successful request.
-  function failed(r: Request) { pending.delete(r); }
+  // A settled failure counts as an attempt. If it carried a marker we
+  // cannot infer absence of delivery (e.g. a CORS error after transmission).
+  function failed(r: Request) {
+    const item = pending.get(r);
+    if (item?.query || item?.fragment) v.incompleteNetwork = true;
+    pending.delete(r);
+  }
   context.on("request", request);
   context.on("requestfailed", failed);
   context.on("response", response);

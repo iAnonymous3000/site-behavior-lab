@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { TURNSTILE_CONFIGURATION_PROBE_TIMEOUT_MS } from "./edge-scan-gate";
 import {
@@ -7,6 +9,43 @@ import {
   createTurnstileProbeCache,
   type TurnstileProbeResult
 } from "./turnstile-probe-cache";
+
+test("the reviewed cache, model and TLC runner match the documented inputs", () => {
+  const read = (path: string) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+  const pins = read("specs/turnstile-probe-cache/README.md").split("\n");
+  for (const file of [
+    "lib/turnstile-probe-cache.ts",
+    "specs/turnstile-probe-cache/TurnstileProbeCache.tla",
+    "specs/turnstile-probe-cache/current.cfg",
+    "scripts/tla-turnstile-probe-cache.mjs",
+    "scripts/tla-tools-lib.mjs"
+  ]) {
+    const digest = createHash("sha256").update(read(file)).digest("hex");
+    assert.deepEqual(pins.filter(line => line.endsWith("  " + file)), [digest + "  " + file]);
+  }
+  assert.equal(TURNSTILE_CONFIGURATION_PROBE_TIMEOUT_MS, 5000);
+  const worker = read("cloudflare/container-worker.ts");
+  assert.ok(worker.includes("const turnstileConfigurationProbes = createTurnstileProbeCache({\n  probe: (secret) => probeTurnstileConfiguration({ secret })\n});"));
+  assert.ok(worker.includes('const turnstileConfiguration = gate.turnstile\n    ? await turnstileConfigurationProbes.get(env.TURNSTILE_SECRET_KEY?.trim() ?? "")\n    : "misconfigured";'));
+});
+
+test("a clock step back cannot leave expired tickets behind a later deadline", async () => {
+  const { probe, pending, calls } = manualProbe();
+  let clock = 0;
+  const cache = createTurnstileProbeCache({ probe, now: () => clock });
+  const first = cache.get("current");
+  pending[0]("verified");
+  await first;
+  clock = TURNSTILE_PROBE_SETTLED_TTL_MS;
+  void cache.get("other");
+  clock -= TURNSTILE_CONFIGURATION_PROBE_TIMEOUT_MS;
+  void cache.get("other");
+  clock = TURNSTILE_PROBE_SETTLED_TTL_MS + 1;
+  const fresh = cache.get("current");
+  assert.equal(calls(), 4);
+  pending[3]("misconfigured");
+  assert.equal(await fresh, "misconfigured");
+});
 
 /** A probe whose answers the test settles by hand, counting every call. */
 function manualProbe() {

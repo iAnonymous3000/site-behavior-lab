@@ -15,6 +15,9 @@ import {
   reportBlobKeyV3 as report,
   type BlobStoreV3
 } from "./v3/storage/blob-store";
+import { createPdfCleanupV3 } from "./v3/storage/pdf-cleanup";
+import { PDF_RENDERER_VERSIONS_EVER_USED_V3 } from "./v3/pdf-renderer-version";
+import { pdfBlobKeyV3 } from "./v3/storage/blob-store";
 import { RetentionPassV3 } from "./v3/storage/report-index-retention";
 import { D1ReportIndexStoreV3, openNodeSqliteReportIndex, type SqlExecutorV3 } from "./v3/storage/report-index";
 
@@ -466,4 +469,114 @@ test("an invalid hint has no authority, empty pages advance, and repeated cursor
   assert.equal(await coldPass(bucket), 1);
   assert.deepEqual(seen, [undefined, "same"]);
   assert.ok(data.has(report(id(2))));
+});
+
+test("a failed PDF inventory recovers within the pass without skipping healthy reports", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  const { data, share, blobs } = memoryBucket();
+  for (let n = 1; n <= 8; n++) {
+    share(n);
+    await store.indexReport(makeSyntheticReportV3({ reportId: id(n) }), {
+      r2Key: report(id(n)), visibility: "unlisted", expiresAt: now
+    });
+  }
+  const list = blobs.listKeys;
+  let scans = 0;
+  blobs.listKeys = async (prefix, options) => {
+    if (prefix === "v3/pdfs/" && ++scans === 1) throw new Error("temporary listing failure");
+    return list(prefix, options);
+  };
+  assert.equal(await store.pruneExpiredReports(blobs, now, 5), 5);
+  assert.equal(scans, 2);
+  assert.ok(data.has(report(id(6))) && !data.has(pdf(id(1))));
+  assert.equal(await store.pruneExpiredReports(blobs, now), 3);
+});
+
+test("repeated PDF inventory errors leave the indexed cursor before the first unprocessed row", async t => {
+  const { db, sqlite } = transactionless(t);
+  const store = new D1ReportIndexStoreV3(db);
+  await store.init();
+  const { blobs, share } = memoryBucket();
+  for (const n of [1, 2, 3]) {
+    share(n);
+    await store.indexReport(makeSyntheticReportV3({ reportId: id(n) }), {
+      r2Key: report(id(n)), visibility: "unlisted", expiresAt: now
+    });
+  }
+  const list = blobs.listKeys;
+  blobs.listKeys = async () => { throw Error("outage"); };
+  const pass = new RetentionPassV3();
+  assert.equal(await store.pruneExpiredReports(blobs, now, 2, pass), 0);
+  assert.equal(pass.failed, true);
+  assert.equal(pass.operations, 2);
+  const row = sqlite.prepare("SELECT value FROM index_meta WHERE key = 'retention_sweep_v1'").get();
+  assert.equal(JSON.parse(String(row?.value ?? "{}")).indexedAfter, undefined);
+  blobs.listKeys = list;
+  assert.equal(await store.pruneExpiredReports(blobs, now, 2), 2);
+  assert.equal(await store.getReportMeta(id(1)), null);
+});
+
+test("a tombstone removes digest-only expiring bytes and PDFs before it is marked clean", async t => {
+  const { db, sqlite } = transactionless(t);
+  const store = new D1ReportIndexStoreV3(db);
+  await store.init();
+  const { blobs, data, broken } = memoryBucket(1);
+  const reportId = id(1);
+  const stem = "v3/reports/" + reportId + ".";
+  const exact = stem + "a".repeat(64) + ".json";
+  const permanent = "v3/corpus/reports/" + reportId + "." + "b".repeat(64) + ".json";
+  const sibling = report(reportId + "a");
+  const foreign = stem + "unexpected.json";
+  for (const key of [exact, permanent, sibling, foreign, pdf(reportId)]) data.set(key, "fixture");
+  await store.indexReport(makeSyntheticReportV3({ reportId }), {
+    r2Key: exact, visibility: "corpus", expiresAt: now
+  });
+  await store.deleteExpiredRows(now);
+  const stamp = () => sqlite.prepare("SELECT blob_cleaned_at FROM expired_corpus_reports WHERE report_id=?").get(reportId)?.blob_cleaned_at;
+  broken.add(exact);
+  assert.equal(await store.pruneExpiredReports(blobs, now), 0);
+  assert.equal(stamp(), null);
+  broken.clear();
+  assert.equal(await store.pruneExpiredReports(blobs, later), 1);
+  assert.equal(stamp(), later);
+  assert.ok(!data.has(exact) && !data.has(pdf(reportId)));
+  for (const key of [permanent, sibling, foreign]) assert.ok(data.has(key));
+});
+
+test("a pass stopped before its first tombstone cannot rewind the stored cursor", async t => {
+  const { db, sqlite } = transactionless(t);
+  const store = new D1ReportIndexStoreV3(db);
+  await store.init();
+  const { blobs } = memoryBucket();
+  sqlite.prepare("INSERT INTO index_meta(key,value) VALUES(?,?)").run("retention_sweep_v1",
+    JSON.stringify({ start: "tombstones", tombstoneAfter: id(8) }));
+  sqlite.prepare("INSERT INTO expired_corpus_reports(report_id,expires_at) VALUES(?,?)").run(id(9), now);
+  const pass = new RetentionPassV3(AbortSignal.abort());
+  assert.equal(await store.pruneExpiredReports(blobs, now, 1, pass), 0);
+  const row = sqlite.prepare("SELECT value FROM index_meta WHERE key = 'retention_sweep_v1'").get();
+  assert.equal(JSON.parse(String(row?.value)).tombstoneAfter, id(8));
+});
+
+test("a seed pass recovers from an unavailable inventory and sees a newly cached PDF for a later seed", async () => {
+  const { blobs, data } = memoryBucket();
+  const list = blobs.listKeys;
+  let failures = 2;
+  blobs.listKeys = async (prefix, options) => {
+    if (prefix === "v3/pdfs/" && failures-- > 0) throw Error("unavailable");
+    return list(prefix, options);
+  };
+  const clean = createPdfCleanupV3(blobs, "seed");
+  await assert.rejects(clean(id(1)), /inventory unavailable/);
+  data.set(pdf(id(2)), "old");
+  await clean(id(2));
+  const added = pdfBlobKeyV3(id(3), undefined, undefined, "a".repeat(64));
+  const other = pdfBlobKeyV3(id(3) + "b", undefined, undefined, "a".repeat(64));
+  data.set(added, "late");
+  const previous = PDF_RENDERER_VERSIONS_EVER_USED_V3.at(-2);
+  assert.ok(previous);
+  data.set(pdfBlobKeyV3(id(3), undefined, previous, "c".repeat(64)), "late from previous renderer");
+  data.set(other, "sibling");
+  await clean(id(3));
+  assert.deepEqual([...data.keys()], [other]);
 });

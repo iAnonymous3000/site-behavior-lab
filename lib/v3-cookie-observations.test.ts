@@ -8,7 +8,7 @@ import { sha256Hex } from "./sha256";
 import { verifyReportV3Json } from "./v3/cli/formatters";
 import { redactScanReportV3 } from "./v3/redaction";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
-import { CdpCookiesV3 } from "./v3/scanner/cdp-cookies";
+import { CdpCookiesV3, MAX_V3_COOKIES } from "./v3/scanner/cdp-cookies";
 import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 import type { CookieRecordV3, ScanPhaseName } from "./v3/schema";
 
@@ -148,4 +148,55 @@ test("document attempts disclose only currently readable token names and preserv
   assert.equal(writes.length, 4);
   assert.deepEqual(writes.map(e => e.detail?.cookieName), ["alpha", undefined, undefined, undefined]);
   assert.doesNotMatch(JSON.stringify(result.snapshot), /valueMarker|discarded|notHere|converted/);
+});
+
+test("a changed, disappeared or truncated consent cookie cannot turn conflicting evidence into one decision", async () => {
+  const cookie = { name: "CookieConsent", domain: "shop.example", path: "/", secure: true,
+    value: "{stamp:'private',necessary:true,marketing:false,statistics:false}", httpOnly: false, expires: -1 };
+  const second = { ...cookie, domain: ".shop.example", value: cookie.value.replaceAll("false", "true") };
+  const read = (applicable: typeof cookie[], jar: typeof cookie[]) =>
+    new CdpCookiesV3({
+      context: { cookies: async (url?: string) => url ? applicable : jar } as unknown as BrowserContext,
+      page: { url: () => "https://shop.example/" } as Page, firstPartyReg: "shop.example", currentPhase: "passive-load"
+    }).collect();
+  const stable = await read([cookie], [cookie]);
+  assert.equal(stable.cmpCookiePageHostname, "shop.example");
+  assert.equal(stable.rawCmpCookies[0].appliesToPage, true);
+  const others = Array.from({ length: MAX_V3_COOKIES - 1 }, (_, i) => ({ ...cookie, domain: "vendor" + i + ".example" }));
+  for (const result of [
+    await read([cookie, second], [cookie, ...others, second]),
+    await read([cookie, second], [cookie]),
+    await read([cookie], [{ ...cookie, value: second.value }]),
+    await read([cookie], [{ ...cookie, secure: false }])
+  ]) {
+    assert.equal(result.cmpCookiePageHostname, null);
+    assert.equal(result.cookieReadSucceeded, true);
+    assert.ok(result.rawCmpCookies.length <= MAX_V3_COOKIES);
+    assert.doesNotMatch(JSON.stringify(result.cookies), /private|marketing/);
+  }
+});
+
+test("a newly applicable sibling, navigation or lost page invalidates just the consent sample", async () => {
+  const cookie = { name: "CookieConsent", domain: "shop.example", path: "/", secure: true,
+    value: "{stamp:'private',necessary:true,marketing:false,statistics:false}", httpOnly: false, expires: -1 };
+  const other = { ...cookie, domain: ".shop.example", value: cookie.value.replaceAll("false", "true") };
+  for (const change of ["sibling", "navigation", "lost page", "other path"]) {
+    let readJar = false;
+    const page = { url: () => {
+      if (readJar && change === "lost page") throw Error("page gone");
+      return readJar && change === "navigation" ? "https://shop.example/other" : "https://shop.example/";
+    } } as Page;
+    const context = { cookies: async (url?: string) => {
+      if (url) return readJar && change === "sibling" ? [cookie, other] : [cookie];
+      readJar = true;
+      return [cookie, change === "other path" ? { ...other, path: "/private" } : other];
+    } } as unknown as BrowserContext;
+    const result = await new CdpCookiesV3({
+      context, page, firstPartyReg: "shop.example", currentPhase: "passive-load"
+    }).collect();
+    assert.equal(result.cookieReadSucceeded, true);
+    assert.equal(result.cookies.length, 2);
+    assert.equal(result.cmpCookiePageHostname, change === "other path" ? "shop.example" : null, change);
+    assert.doesNotMatch(JSON.stringify(result.cookies), /private'|marketing/);
+  }
 });

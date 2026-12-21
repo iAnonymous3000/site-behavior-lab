@@ -12,6 +12,8 @@ const verify = (apis: RawConsentApisSnapshotV3, value?: string) => evaluateConse
   mode: "reject-all", clicked: true, clickedAtMs: 1, googleConsentMode: [], apis,
   rawCmpCookies: value ? [{
     name: "OptanonConsent", value, domain: "site.example", path: "/", appliesToPage: true
+  }, {
+    name: "OptanonAlertBoxClosed", value: "2026-05-16T08:00:00.000Z", domain: "site.example", path: "/", appliesToPage: true
   }] : [],
   pageHostname: "site.example"
 });
@@ -53,8 +55,8 @@ test("consent defaults, optional categories and conflicting v2 signals do not ve
     pageHostname: "site.example"
   });
   assert.equal(state("{stamp:'-1',marketing:false,statistics:false}").consistency, "inconclusive");
-  assert.equal(state("{stamp:'ok',marketing:false,statistics:false,preferences:true}").consistency, "inconclusive");
-  assert.equal(state("{stamp:'ok',marketing:false,statistics:false,preferences:false}").consistency, "verified");
+  assert.equal(state("{stamp:'ok',necessary:true,marketing:false,statistics:false,preferences:true}").consistency, "inconclusive");
+  assert.equal(state("{stamp:'ok',necessary:true,marketing:false,statistics:false,preferences:false}").consistency, "verified");
   assert.equal(verify(emptyConsentApisV3(), "groups=base:1,ads:0&interactionCount=0").consistency, "inconclusive");
   for (const flag of ["adPersonalization", "adUserData"]) {
     const result = evaluateConsentVerificationV3({
@@ -72,7 +74,7 @@ test("custom OneTrust IDs, repeated IDs and ambiguous active groups never get C0
     ["base:1", "unknown"], ["X:1,Y:1,Z:0", "unknown"], ["X:1,X:0", "unknown"],
     ["base:1,bad", "unknown"], ["base:1,ads:0&groups=base:1,ads:1", "unknown"]
   ]) {
-    const value = encodeURIComponent("groups=" + groups);
+    const value = "groups=" + encodeURIComponent(groups) + "&interactionCount=1";
     const result = verify(emptyConsentApisV3(), value);
     assert.equal(result.cmpCookies[0].state, expected);
     const reference = onetrustObservedState(value);
@@ -148,11 +150,42 @@ test("pre-3.23 consent verdicts are withheld without rewriting the recorded sign
   const arm = report.leadArm;
   arm.conditions.consentMode = arm.consent.mode = "reject-all";
   arm.consent.interaction = { attempted: true, clicked: true, layer: 1, clickedAtMs: 1 };
-  arm.consent.verification = verify(emptyConsentApisV3(), "groups=base:1,ads:0");
+  arm.consent.verification = verify(emptyConsentApisV3(), "groups=base:1,ads:0&interactionCount=1");
   assert.equal(toPublicScanReportV3(report).leadArm.consent.verification.consistency, "verified");
   const view = toPublicScanReportV3(report, "display").leadArm.consent;
   assert.equal(view.verification.reason, "recorded-by-older-scanner");
   assert.equal(view.verification.consistency, "unavailable");
   assert.equal(view.interaction.clicked, true);
   assert.equal(arm.consent.verification.consistency, "verified");
+});
+
+test("only a single active decision can qualify a consent cookie, never embedded parameters or defaults", () => {
+  const closed = { name: "OptanonAlertBoxClosed", value: "2026-05-16T08:00:00.000Z" };
+  const value = "groups=C0001%3A1%2CC0002%3A0";
+  const active = { name: "OptanonConsent", value: value + "&interactionCount=1" };
+  const state = (...items: { name: string; value: string }[]) => evaluateConsentVerificationV3({
+    mode: "reject-all", clicked: true, clickedAtMs: 1, googleConsentMode: [], apis: emptyConsentApisV3(),
+    rawCmpCookies: items.map(cookie => ({ ...cookie, domain: "site.example", path: "/", appliesToPage: true })),
+    pageHostname: "site.example"
+  });
+  assert.equal(state(active, closed).consistency, "verified");
+  for (const cookies of [
+    [active], [active, closed, closed], [closed, { ...active, value }],
+    [active, { ...closed, value: "invalid" }],
+    [closed, { ...active, value: active.value + "&other=%ZZ" }],
+    [closed, { ...active, value: value + "&interactionCount=%2531" }],
+    [closed, { ...active, value: value + "&embedded=a%26interactionCount%3D1" }],
+    [closed, { ...active, value: value + "&interactionCount=1&interactionCount=2" }],
+    [closed, { ...active, value: "nested=" + encodeURIComponent(active.value) }],
+    [closed, { ...active, value: value + "&%67roups=C0001:1&interactionCount=1" }]
+  ]) assert.equal(state(...cookies).consistency, "inconclusive");
+  const bot = (value: string) => state({ name: "CookieConsent", value });
+  for (const raw of ["{marketing:false,statistics:false}", "{stamp:'-1',marketing:false,statistics:false}",
+    "{stamp:'%ZZ',necessary:true,marketing:false,statistics:false}",
+    "{stamp:'valid',preferences:false}", "{stamp:'valid',necessary:false,marketing:false,statistics:false}"]) {
+    assert.equal(bot(raw).cmpCookies[0].state, "unknown", raw);
+  }
+  assert.equal(bot("{stamp:'valid',necessary:true,marketing:false,statistics:false}").consistency, "verified");
+  assert.equal(bot("{stamp:'valid',necessary:true,marketing:true,statistics:false}").cmpCookies[0].state, "mixed");
+  assert.doesNotMatch(JSON.stringify(state(active, closed)), /C0001|AlertBox|interactionCount|2026-05/);
 });

@@ -129,7 +129,10 @@ test("missing bodies affect only inspectable requests, active typing and eligibl
   for (const cause of ["blocked", "service-worker", "dns"]) {
     const local = capture();
     local.post();
-    if (cause === "blocked") local.collector.markRouteBlocked(target, "POST");
+    if (cause === "blocked") {
+      local.collector.markRouteBlocked(target, "POST");
+      local.send("Network.loadingFailed", { requestId: "post", errorText: "net::ERR_BLOCKED_BY_CLIENT" });
+    }
     if (cause === "service-worker") local.send("Network.responseReceived", {
       requestId: "post", response: { status: 200, fromServiceWorker: true }
     });

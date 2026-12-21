@@ -1,9 +1,9 @@
 import { check, number, object, optional, text } from "../journey/shape";
 import { checkedPath } from "./discovery";
-import { digest, seal } from "./evidence";
+import { digest, type Bundle } from "./evidence";
 import { readLocation } from "./location";
 import { hasLocation, readOrigin, type Intent } from "./protocol";
-import { readVisit, stopReason, type Case, type Progress } from "./record";
+import { readVisit, stopReason, type Case, type Progress, type Study, type Visit } from "./record";
 
 const checksum = text(/^[a-f0-9]{64}$/);
 const elapsed = number(0, 900_000);
@@ -35,11 +35,15 @@ export function extendChain(previous: string, step: Progress, capture: Capture) 
 /** Each complete visit contributes just once to the wire. On interruption
  * only the verified prefix can be shown. It receives a different digest
  * and a distinct stop reason even if the very last frame was the only loss. */
-export class ReceiptReader {
+export class ReceiptReader<T> {
   private chain: string;
-  private evidence: Case | null = null;
+  private evidence: Study<T> | null = null;
   private completed = 0;
-  constructor(private readonly intent: Intent) { this.chain = digest(intent); }
+  constructor(
+    private readonly intent: Intent,
+    private readonly keep: (visit: Visit) => T,
+    private readonly seal: (file: Study<T>) => Bundle
+  ) { this.chain = digest(intent); }
 
   add(input: unknown, step: Progress) {
     const { capture: c, chain } = record(input);
@@ -54,15 +58,16 @@ export class ReceiptReader {
     }
     const file = this.evidence;
     check(file.origin === c.origin && file.startedAt === c.startedAt && file.chromium === c.chromium && c.elapsed >= file.elapsed);
+    const visit = this.keep(c.visit);
     if (step.phase === "discovery") {
       check(c.path && !file.profiles.length && step.round === 1 && step.variant === "default" && c.related === null);
-      file.discovery.push({ path: c.path, visit: c.visit });
+      file.discovery.push({ path: c.path, visit });
     } else {
       check(c.path === null && (!file.profiles.length || file.related === c.related));
       file.related = c.related;
       const last = file.profiles.at(-1);
-      if (last && last.round === step.round && last.variant === step.variant) last.visits.push(c.visit);
-      else file.profiles.push({ variant: step.variant, round: step.round, visits: [c.visit] });
+      if (last && last.round === step.round && last.variant === step.variant) last.visits.push(visit);
+      else file.profiles.push({ variant: step.variant, round: step.round, visits: [visit] });
     }
     file.elapsed = c.elapsed;
     this.chain = chain;
@@ -75,12 +80,14 @@ export class ReceiptReader {
     check(file && file.elapsed <= end.elapsed && (!file.profiles.length || file.related === end.related));
     check(end.stop !== "interrupted");
     const { sha256, ...rest } = end;
-    const verified = seal({ ...file, ...rest });
+    const verified = this.seal({ ...file, ...rest });
     check(verified.sha256 === sha256);
     return verified;
   }
 
+  discard() { this.evidence = null; }
+
   partial() {
-    return this.evidence ? seal(this.evidence) : null;
+    return this.evidence ? this.seal(this.evidence) : null;
   }
 }

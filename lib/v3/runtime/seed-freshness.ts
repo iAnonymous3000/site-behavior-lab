@@ -12,19 +12,38 @@ import type { D1ReportIndexStoreV3 } from "../storage/report-index";
 import { resolveManifestEffectiveTimeMsV3 } from "./seed-corpus";
 
 type GenerationSource = Pick<BlobStoreV3, "getJson" | "listKeys">;
-const pending = new WeakMap<GenerationSource, Promise<SharedSeedManifestWatermarkV3 | null>>();
+type Batch = { queued: boolean; result: Promise<SharedSeedManifestWatermarkV3 | null> };
+const pending = new WeakMap<GenerationSource, Batch>();
+const MAX_BATCH_WAIT_MS = 100;
 
-// Coalesce callers until the read begins. A request arriving after the
-// lookup starts might follow a withdrawal and must get a fresh lookup.
-function currentGeneration(store: GenerationSource) {
-  const queued = pending.get(store);
-  if (queued) return queued;
-  const result = new Promise<void>(resolve => setImmediate(resolve)).then(() => {
-    pending.delete(store);
-    return readSharedSeedWatermarkV3(store, { requireComplete: true });
+// A withdrawal may have happened since an in-flight read began. Collect
+// later callers for the next read instead. Bound the extra queue time so
+// even a stalled lookup cannot block later generations.
+export function currentSeedGenerationV3(store: GenerationSource) {
+  const prior = pending.get(store);
+  if (prior?.queued) return prior.result;
+  const ready = new Promise<void>(resolve => {
+    if (!prior) {
+      setImmediate(resolve);
+      return;
+    }
+    const timer = setTimeout(resolve, MAX_BATCH_WAIT_MS);
+    const start = () => { clearTimeout(timer); resolve(); };
+    void prior.result.then(start, start);
   });
-  pending.set(store, result);
-  return result;
+  const batch: Batch = {
+    queued: true,
+    result: ready.then(async () => {
+      batch.queued = false;
+      try {
+        return await readSharedSeedWatermarkV3(store, { requireComplete: true });
+      } finally {
+        if (pending.get(store) === batch) pending.delete(store);
+      }
+    })
+  };
+  pending.set(store, batch);
+  return batch.result;
 }
 
 /** Verify the generation on each read, even when the local file digest matches. */
@@ -70,7 +89,7 @@ export async function inspectLocalSeedManifestFreshnessV3(
   let indexWatermarkIso: string | null = null;
   try {
     if (sources.blobStore) {
-      sharedWatermark = await currentGeneration(sources.blobStore);
+      sharedWatermark = await currentSeedGenerationV3(sources.blobStore);
     }
     if (typeof sources.reportIndex?.getSeedManifestWatermark === "function") {
       indexWatermarkIso = await sources.reportIndex.getSeedManifestWatermark();

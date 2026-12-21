@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { Browser } from "playwright";
+import { chromium, type Browser } from "playwright";
 import { launchWithinCapacity } from "./chromium-capacity";
-import { reservePdfRender } from "./local-pdf-browser";
+import { browserForRendering, discardPdfBrowser, memoizedRenderBrowserForTests, reservePdfRender } from "./local-pdf-browser";
 import { renderReportPdf } from "./report-pdf";
 import { renderHtmlToPdfLocallyV3 } from "./v3/pdf/browser-rendering-pdf";
 import { getV3RuntimeContext, resetV3RuntimeContextForTests } from "./v3/runtime/store-context";
@@ -69,4 +69,95 @@ test("independently loaded route modules open one index and one maintenance owne
   const env = { SITE_BEHAVIOR_LAB_V3_DATA_DIR: dir, SITE_BEHAVIOR_LAB_V3_SEED_DIR: "none" };
   const [a, b] = await Promise.all([getV3RuntimeContext(env), other.getV3RuntimeContext(env)]);
   assert.equal(a, b);
+});
+
+function fakeBrowser() {
+  let connected = true;
+  const emitter = new EventEmitter();
+  let closes = 0;
+  const browser = Object.assign(emitter, {
+    isConnected: () => connected,
+    close: async () => {
+      closes++;
+      connected = false;
+      emitter.emit("disconnected");
+    }
+  }) as unknown as Browser;
+  return { browser, closes: () => closes };
+}
+
+test("only an idle PDF browser can yield a slot and its replacement must wait for disconnection", async t => {
+  const pdf = fakeBrowser();
+  const peers = [fakeBrowser(), fakeBrowser(), fakeBrowser()];
+  const close = pdf.browser.close.bind(pdf.browser);
+  const closing = Promise.withResolvers<void>();
+  const permit = Promise.withResolvers<void>();
+  t.mock.method(pdf.browser, "close", async () => {
+    closing.resolve();
+    await permit.promise;
+    await close();
+  });
+  t.mock.method(chromium, "launch", async () => pdf.browser);
+  const release = reservePdfRender();
+  t.after(async () => {
+    release();
+    permit.resolve();
+    discardPdfBrowser();
+    await close();
+    await Promise.all(peers.map(p => p.browser.close()));
+  });
+  assert.equal(await browserForRendering(), pdf.browser);
+  for (const p of peers.slice(0, 2)) await launchWithinCapacity(async () => p.browser);
+  let launched = 0;
+  const third = () => launchWithinCapacity(async () => { launched++; return peers[2].browser; });
+  await assert.rejects(third(), { status: 503 });
+  assert.equal(memoizedRenderBrowserForTests(), pdf.browser);
+  release();
+  const acquired = third();
+  await Promise.race([closing.promise, acquired]);
+  assert.equal(launched, 0);
+  assert.equal(memoizedRenderBrowserForTests(), null);
+  await assert.rejects(third(), { status: 503 });
+  permit.resolve();
+  assert.equal(await acquired, peers[2].browser);
+  assert.equal(launched, 1);
+  assert.equal(pdf.closes(), 1);
+});
+
+test("a disconnected launch is never memoized for PDF reuse", async t => {
+  const stale = fakeBrowser();
+  await stale.browser.close();
+  const next = fakeBrowser();
+  let calls = 0;
+  t.mock.method(chromium, "launch", async () => (++calls === 1 ? stale : next).browser);
+  t.after(() => discardPdfBrowser());
+  await assert.rejects(browserForRendering(), { status: 503 });
+  assert.equal(memoizedRenderBrowserForTests(), null);
+  assert.equal(await browserForRendering(), next.browser);
+  assert.equal(calls, 2);
+});
+
+test("stalled launches release reservations and late successes close without releasing a replacement", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = Array.from({ length: 3 }, () => Promise.withResolvers<Browser>());
+  const attempts = pending.map(p => launchWithinCapacity(() => p.promise));
+  const settled = Promise.allSettled(attempts);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(31_000);
+  await new Promise(resolve => setImmediate(resolve));
+  const late = pending.map(() => fakeBrowser());
+  const fresh = pending.map(() => fakeBrowser());
+  t.after(async () => {
+    pending.forEach((p, i) => p.resolve(late[i].browser));
+    await settled;
+    await Promise.all([...late, ...fresh].map(p => p.browser.close()));
+  });
+  for (const p of fresh) await launchWithinCapacity(async () => p.browser);
+  pending.forEach((p, i) => p.resolve(late[i].browser));
+  for (const result of await settled) {
+    assert.ok(result.status === "rejected" && result.reason.status === 503);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(late.map(b => b.closes()), [1, 1, 1]);
+  await assert.rejects(launchWithinCapacity(async () => fakeBrowser().browser), { status: 503 });
 });

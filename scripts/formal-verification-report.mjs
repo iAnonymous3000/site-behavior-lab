@@ -221,7 +221,9 @@ export function checkRegister(root, required, report, markdown = readFileSync(pa
   const sources = new Map(required.map(({ id }) => [id, readFileSync(path.join(root, id), "utf8")]));
   const cited = new Set();
   for (const line of markdown.split(/\r?\n/)) {
-    if (!/^  - `[^`]*\.test\./.test(line)) continue;
+    // A title without its suite used to disappear from the ledger. Refuse
+    // unqualified or misindented test bullets, including mutation variants.
+    if (!/^\s*-\s+(?:"|`[^`]*\.test\.)/.test(line)) continue;
     const match = /^  - `([^`]+)`: (names beginning )?(["`])(.+)\3$/.exec(line);
     if (!match) {
       problems.push(`Malformed citation: ${line}`);

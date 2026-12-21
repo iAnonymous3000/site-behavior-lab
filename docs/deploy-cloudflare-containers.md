@@ -10,10 +10,17 @@ The configuration examples further down are for isolated self-hosts.
 Check [Containers pricing](https://developers.cloudflare.com/containers/pricing/)
 when budgeting for compute and egress.
 
+Before changing the container scheduler, follow the
+[state continuity rehearsal](./container-scheduling-migration.md). The
+existing Durable Object owns the signing key, quotas and withdrawal state.
+
 ## Production deployment from the tested image
 
 Main CI builds and tests the scanner image, exports the Pages site, and
-bundles the Worker once. A separate publisher job receives the tested image
+bundles the Worker in its own clean job with lifecycle scripts and
+dependency cache restoration disabled. The signer checks that the
+download contains just the expected regular file and matches the
+tested SHA-256 before attesting it. A separate publisher job receives the tested image
 after the build, smoke and supply-chain checks. It checks the image ID,
 revision, tree and layers, publishes it, and records its immutable registry
 digest. Keep the registry credential in that job. The publisher has no
@@ -500,6 +507,14 @@ response explicitly records that no CAPTCHA was solved, no visitor scan was
 submitted, no quota was consumed, and the monitor bypass was not used. This is
 stronger than configuration-only health, but it is not an end-to-end visitor
 scan; keep the manual browser challenge check in the go-live runbook.
+
+The public readiness check bounds each minute to 256 groups of 64 clients.
+The quota Durable Object assigns a client to a group using HMAC-SHA-256
+over the minute and the client hash. The random key stays in its SQLite
+store. A full group can still deny an unrelated client for that minute.
+The first upgrade finishes an already charged minute under the old rule.
+Keep this storage through a migration. Deleting it also discards active
+charges. The receipt issuer uses a separate signing key.
 
 The reference deployment has this lane active. For a fresh deployment or a
 credential rotation, configure one new random value in both control planes only

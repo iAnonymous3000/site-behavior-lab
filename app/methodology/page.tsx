@@ -528,7 +528,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             Google Consent Mode messages. A matching signal could already have been the default.
             The totals include activity before the click. Public visits observe controls without selecting them.
             Detection is heuristic and covers a limited set of languages. The reader withholds earlier
-            TCF and OneTrust judgments when it cannot reconstruct their inputs.
+            TCF, OneTrust and Cookiebot judgments when it cannot reconstruct their inputs.
+            From <code>sbl-v3.30.0</code>, a OneTrust reading needs an interaction count and a
+            matching site&apos;s banner closure. Cookiebot needs a saved choice with explicit
+            marketing and statistics settings. Cookie values stay out of the report.
           </li>
           <li>
             <strong>Privacy-policy cross-check.</strong> The scanner looks for short, direct statements
@@ -730,8 +733,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           the main page navigation.
         </p>
         <p>
-          From <code>sbl-v3.29.0</code>, filtering uses the requesting frame or its parent for a
-          frame navigation when that address is available. If a rule blocks a request, the
+          From <code>sbl-v3.30.0</code>, the scanner checks a frame navigation against its parent
+          document when available. In <code>sbl-v3.29.0</code>, the frame could appear to request
+          itself, and a service worker could make a local replacement look like a remote response.
+          Rerun the visit before relying on those counts. If a rule blocks a request, the
           scanner can supply an inert local replacement, such as a transparent image. A page
           can load that image without contacting the blocked server. Unsupported replacements
           leave the request blocked. The simulation skips iOS- and Android-specific sources.

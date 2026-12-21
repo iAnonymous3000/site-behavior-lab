@@ -19,7 +19,7 @@ import type { Controls } from "./controls";
 import { linkedKinds, chooseDocument, type Link, type Purpose } from "./discovery";
 import { makeCapture, type Capture } from "./receipt";
 import { seal } from "./evidence";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, hasLocation, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, ISSUER_FRAME_BYTES, hasReview, LEGACY_VERSION, hasLocation, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
 import { blankVisit, type Case, type Profile, type Progress, type Visit } from "./record";
 import { repeats } from "./protocol";
 import { schedule, usable, type Trial } from "./schedule";
@@ -54,7 +54,8 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
   function admit(visit: Visit, limit: "loss" | "exhausted" | null) {
     if (limit) mark(visit, "proxy");
     const next = new TextEncoder().encode(JSON.stringify(visit)).length;
-    if (bytes + next > FILE_BYTES - 65536) {
+    // Reserve room for the bounded capture envelope (origin and paths).
+    if (next > ISSUER_FRAME_BYTES - 65536 || bytes + next > FILE_BYTES - 65536) {
       record.stop = "evidence-limit";
       const omitted = blankVisit(visit.document, { role: visit.observed.role, page: visit.observed.page }, detailed, reviewed, extended);
       mark(omitted, "limit");

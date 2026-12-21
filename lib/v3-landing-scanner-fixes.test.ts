@@ -633,15 +633,15 @@ async function serveCookieFixtureV3(t: { after: (fn: () => Promise<void>) => voi
   return addr.port;
 }
 
-const ONETRUST_GRANTED = "groups%3DC0001%3A1%2CC0002%3A1%2CC0004%3A1";
-const ONETRUST_DENIED = "groups%3DC0001%3A1%2CC0002%3A0%2CC0004%3A0";
+const ONETRUST_GRANTED = "groups=C0001%3A1%2CC0002%3A1%2CC0004%3A1&interactionCount=1";
+const ONETRUST_DENIED = "groups=C0001%3A1%2CC0002%3A0%2CC0004%3A0&interactionCount=1";
 
 test("consent cookies count only when they apply to the page, belong to the scanned site and are the one applicable copy", async (t) => {
   const port = await serveCookieFixtureV3(t, {
     "/shop/": `<!doctype html><html><body><main><h1>Shop</h1><p>Shop page for the consent cookie rule.</p></main>
       <script>
         // A first-party Cookiebot cookie scoped to another path of the site.
-        document.cookie = "CookieConsent=" + encodeURIComponent("{marketing:true,statistics:true}") + "; path=/other";
+        document.cookie = "CookieConsent=" + encodeURIComponent("{stamp:'saved',necessary:true,marketing:true,statistics:true}") + "; path=/other";
         // Exactly one applicable first-party Didomi cookie (the control).
         document.cookie = "didomi_token=abc; path=/";
       </script>
@@ -655,7 +655,8 @@ test("consent cookies count only when they apply to the page, belong to the scan
       <script>
         document.cookie = "OptanonConsent=${ONETRUST_GRANTED}; path=/";
         document.cookie = "OptanonConsent=${ONETRUST_DENIED}; path=/twin";
-        document.cookie = "CookieConsent=" + encodeURIComponent("{marketing:false,statistics:false}") + "; path=/";
+        document.cookie = "OptanonAlertBoxClosed=2026-05-16T08:00:00.000Z; path=/";
+        document.cookie = "CookieConsent=" + encodeURIComponent("{stamp:'saved',necessary:true,marketing:false,statistics:false}") + "; path=/";
       </script>
     </body></html>`
   });
@@ -690,7 +691,7 @@ test("consent verification applies the older party, applicability and single-cop
     gpp: { present: false, applicableSections: [], gppStringPresent: false },
     usp: { present: false, uspString: null }
   };
-  const granted = "groups=C0001:1,C0002:1,C0004:1";
+  const granted = "groups=C0001:1,C0002:1,C0004:1&interactionCount=1";
   const cookie = (overrides: Partial<RawCmpCookieV3>): RawCmpCookieV3 => ({
     name: "OptanonConsent",
     value: granted,
@@ -711,7 +712,10 @@ test("consent verification applies the older party, applicability and single-cop
     });
 
   // One applicable first-party copy speaks for the page.
-  const single = verify([cookie({})]);
+  const closed = cookie({ name: "OptanonAlertBoxClosed", value: "2026-05-16T08:00:00.000Z" });
+  assert.equal(verify([cookie({}), { ...closed, appliesToPage: false }]).consistency, "inconclusive");
+  assert.equal(verify([cookie({}), { ...closed, domain: "vendor.example" }]).consistency, "inconclusive");
+  const single = verify([cookie({}), closed]);
   assert.deepEqual(single.cmpCookies, [{ cmp: "OneTrust", cookieName: "OptanonConsent", state: "granted" }]);
   assert.equal(single.consistency, "contradicted");
 
@@ -729,7 +733,7 @@ test("consent verification applies the older party, applicability and single-cop
   }
 
   // Cookiebot's CookieConsent follows the same rule.
-  const cookiebotValue = encodeURIComponent("{marketing:true,statistics:true}");
+  const cookiebotValue = encodeURIComponent("{stamp:'saved',necessary:true,marketing:true,statistics:true}");
   assert.deepEqual(verify([cookie({ name: "CookieConsent", value: cookiebotValue })]).cmpCookies, [
     { cmp: "Cookiebot", cookieName: "CookieConsent", state: "granted" }
   ]);

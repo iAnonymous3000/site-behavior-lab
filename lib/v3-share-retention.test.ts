@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import type { ReactElement } from "react";
+import { ReportPdfUnavailableError } from "./local-pdf-browser";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxElement } from "./v3-test-render";
 import {
@@ -534,3 +535,48 @@ for (const side of ["previous", "current"] as const) {
     assert.deepEqual(await expired.json(), { ok: false, error: "One or both reports were not found." });
   });
 }
+
+test("failed index rollback retains the only recovery lease even when the JSON delete succeeded", async t => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  const item = report(2);
+  t.mock.method(ctx.reportIndex, "indexReport", async () => { throw Error("lost write reply"); });
+  t.mock.method(ctx.reportIndex, "deleteReportRows", async () => { throw Error("rollback unavailable"); });
+  await assert.rejects(persistFreshReportV3(ctx, item, {
+    visibility: "unlisted", maxCount: 1, expiresAt: deadline
+  }), /lost write reply/);
+  assert.equal(await ctx.blobStore.getJson(reportBlobKeyV3(item.reportId)), null);
+  const raw = await ctx.blobStore.getJson(expiringRetentionBlobKeyV3(item.reportId));
+  assert.ok(raw);
+  assert.deepEqual(JSON.parse(raw), { version: 2, reportId: item.reportId, expiresAt: deadline, requiresIndex: true });
+  assert.equal(await loadServableReportV3(ctx, item.reportId, start), null);
+  await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, deadline);
+  assert.equal(await ctx.blobStore.getJson(expiringRetentionBlobKeyV3(item.reportId)), null);
+});
+
+test("the v3 PDF endpoint returns a bounded retry for renderer overload and timeout only", async () => {
+  const item = report(1);
+  const params = { params: Promise.resolve({ id: item.reportId }) };
+  const errors = [
+    new ReportPdfUnavailableError("The report renderer is busy. Print the page from your browser, or retry shortly."),
+    new ReportPdfUnavailableError("The PDF renderer could not start in time."),
+    new ReportPdfUnavailableError("unrelated failure with private diagnostic", 500),
+    new Error("unrelated failure with private diagnostic")
+  ];
+  let index = 0;
+  const route = loadTsxModule<ReportRoute>("app/api/v3/reports/[id]/pdf/route.ts", {
+    "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() {}, assertReportPdfRateLimit() {} },
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ({}),
+      loadServableReportV3: async () => ({ report: item, visibility: "unlisted", expiresAt: null })
+    },
+    "@/lib/v3/pdf/browser-rendering-pdf": { async renderReportV3Pdf() { throw errors[index]; } }
+  });
+  for (; index < errors.length; index++) {
+    const response = await route.GET(new Request("https://example.test/api/v3/reports/" + item.reportId + "/pdf"), params);
+    assert.equal(response.status, index < 2 ? 503 : 500);
+    assert.equal(response.headers.get("retry-after"), index < 2 ? "10" : null);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.doesNotMatch(await response.text(), /private diagnostic/);
+  }
+});

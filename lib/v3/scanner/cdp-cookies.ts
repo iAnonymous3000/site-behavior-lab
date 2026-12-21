@@ -1,6 +1,7 @@
 import type { Cookie } from "playwright";
 import { sha256Hex } from "../../sha256";
-import { partyKey, partyRegistrableDomain } from "../../domain-utils";
+import { partyKey } from "../../domain-utils";
+import { crossSiteAncestor, topPageCookiesV3 } from "../cookie-scope";
 import { attributeDomainV3 } from "../entity-catalog";
 import { CMP_COOKIE_NAMES_V3, type RawCmpCookieV3 } from "../probes/consent-probe";
 import type { CookieRecordV3, ScanPhaseName } from "../schema";
@@ -14,12 +15,6 @@ type CookieSample = { first: ScanPhaseName; digest: string; changed?: ScanPhaseN
 // Chromium can keep a partitioned cookie and an ordinary cookie with the
 // same domain, path and name. The leading dot distinguishes a domain cookie
 // from a host-only cookie. Neither the value nor a change of value is an ID.
-function crossSiteAncestor(cookie: Cookie) {
-  // Chromium supplies this partition bit through Playwright. If it is
-  // absent, a partitioned cookie cannot prove consent on the top page.
-  return "_crHasCrossSiteAncestor" in cookie ? cookie._crHasCrossSiteAncestor : undefined;
-}
-
 function cookieKey(cookie: Cookie): string {
   return JSON.stringify([
     cookie.domain.toLowerCase(), cookie.path, cookie.name,
@@ -75,24 +70,26 @@ export class CdpCookiesV3 {
     // Playwright checks domain, path and secure scope for a URL, but can
     // include cookies from other top-level sites. Check the partition too.
     let cmpCookiePageHostname: string | null = null;
-    const applicableCmpCookieKeys = new Set<string>();
-    try {
+    let selectedUrl: string | undefined;
+    let applicable = new Map<string, Cookie>();
+    const readScope = async (url: string) => {
       signal?.throwIfAborted();
-      const pageUrl = new URL(this.source.page.url());
-      if (pageUrl.protocol === "http:" || pageUrl.protocol === "https:") {
-        const applicable = await waitForScanOperationV3(this.source.context.cookies(pageUrl.toString()), signal);
-        const site = partyRegistrableDomain(pageUrl.hostname) ?? pageUrl.hostname;
-        const topLevelSite = `${pageUrl.protocol}//${site}`;
-        for (const c of applicable) {
-          if (!CMP_COOKIE_NAMES_V3.has(c.name)) continue;
-          if (c.partitionKey && (c.partitionKey !== topLevelSite || crossSiteAncestor(c) !== false)) continue;
-          applicableCmpCookieKeys.add(cookieKey(c));
-        }
-        cmpCookiePageHostname = pageUrl.hostname;
+      const copy = new Map<string, Cookie>();
+      const scoped = await waitForScanOperationV3(topPageCookiesV3(this.source.context, url), signal);
+      for (const cookie of scoped) {
+        if (!CMP_COOKIE_NAMES_V3.has(cookie.name)) continue;
+        const key = cookieKey(cookie);
+        if (copy.has(key) || copy.size >= MAX_V3_COOKIES) throw Error("Ambiguous consent cookie scope");
+        copy.set(key, cookie);
       }
+      return copy;
+    };
+    try {
+      selectedUrl = this.source.page.url();
+      applicable = await readScope(selectedUrl);
+      cmpCookiePageHostname = new URL(selectedUrl).hostname;
     } catch {
       cmpCookiePageHostname = null;
-      applicableCmpCookieKeys.clear();
     }
 
     let jar: Cookie[];
@@ -105,20 +102,51 @@ export class CdpCookiesV3 {
 
     // A consent cookie can fall beyond the stored slice. Scan the full
     // jar for these cookies and bound the transient set separately.
+    const remaining = new Map(applicable);
     for (const raw of jar) {
-      if (rawCmpCookies.length >= MAX_V3_COOKIES) break;
       const { name, domain, path, value } = raw;
       if (!name || !domain) continue;
       if (CMP_COOKIE_NAMES_V3.has(name) && typeof raw.value === "string") {
+        // A changed or missing applicable copy must not make its sibling
+        // look unique. Compare only in memory, across these two reads.
+        if (rawCmpCookies.length >= MAX_V3_COOKIES) {
+          cmpCookiePageHostname = null;
+          break;
+        }
+        const key = cookieKey(raw);
+        const selected = remaining.get(key);
+        if (selected && (selected.value !== value || selected.secure !== raw.secure)) cmpCookiePageHostname = null;
+        remaining.delete(key);
         rawCmpCookies.push({
           name,
           value,
           domain,
           path,
-          appliesToPage: applicableCmpCookieKeys.has(cookieKey(raw))
+          appliesToPage: selected !== undefined
         });
       }
     }
+
+    if (remaining.size) cmpCookiePageHostname = null;
+    if (cmpCookiePageHostname && selectedUrl) {
+      try {
+        // An extra copy in the full jar may be on another path, or it
+        // may have appeared since the scoped read. Ask the browser again
+        // only when that distinction could change a positive reading.
+        if (applicable.size && rawCmpCookies.some(cookie => !cookie.appliesToPage)) {
+          const after = await readScope(selectedUrl);
+          if (after.size !== applicable.size) cmpCookiePageHostname = null;
+          for (const [key, cookie] of applicable) {
+            const current = after.get(key);
+            if (!current || cookie.value !== current.value || cookie.secure !== current.secure) cmpCookiePageHostname = null;
+          }
+        }
+        if (selectedUrl !== this.source.page.url()) cmpCookiePageHostname = null;
+      } catch {
+        cmpCookiePageHostname = null;
+      }
+    }
+    if (!cmpCookiePageHostname) rawCmpCookies.length = 0;
 
     const omittedCookies = Math.max(0, jar.length - MAX_V3_COOKIES);
     for (const raw of jar.slice(0, MAX_V3_COOKIES)) {

@@ -169,6 +169,25 @@ test("isolated adblock loads require the pinned glue, WASM and decoded rules", t
   };
   for (const name of assets) copyFileSync(path.join("lib/adblock-wasm", name), path.join(folder, name));
   assert.equal(load(), "available");
+  const recovery = spawnSyncBounded(process.execPath, ["-e", `
+    const fs = require("node:fs");
+    const file = "lib/adblock-wasm/sbl_adblock_wasm.js";
+    const original = fs.readFileSync(file);
+    const api = require(process.argv[1]);
+    const assert = require("node:assert/strict");
+    (async () => {
+      fs.writeFileSync(file, "");
+      const failed = api.getAdblockEngine();
+      assert.equal(failed, api.getDetailedAdblockEngine());
+      assert.equal(await failed, null);
+      fs.writeFileSync(file, original);
+      const again = api.getAdblockEngine();
+      assert.equal(again, api.getDetailedAdblockEngine());
+      assert.ok(await again);
+      assert.equal(again, api.getAdblockEngine());
+    })();
+  `, require.resolve("./adblock-engine")], { cwd, encoding: "utf8" });
+  assert.equal(recovery.status, 0, recovery.stderr);
   for (const name of assets) {
     const target = path.join(folder, name);
     const bytes = readFileSync(target);
@@ -190,6 +209,9 @@ test("the desktop simulation uses one detailed ruleset and skips mobile-only lis
   assert.doesNotMatch(ios.filterList ?? "", /brave-ios-specific/);
   const exceptions = detailed as { skipCnameForDocument?: (url: string) => boolean };
   assert.equal(exceptions.skipCnameForDocument?.("https://www.google.co.uk/"), true);
+  for (const host of ["google.github.io", "www.google.blogspot.com", "google.invalid", "google.example"]) {
+    assert.equal(exceptions.skipCnameForDocument?.("https://" + host + "/"), false, host);
+  }
   assert.equal(exceptions.skipCnameForDocument?.("https://www.google.example.com/"), false);
   assert.equal(exceptions.skipCnameForDocument?.("https://media.crackle.com/"), true);
   assert.equal(exceptions.skipCnameForDocument?.("https://notcrackle.com/"), false);

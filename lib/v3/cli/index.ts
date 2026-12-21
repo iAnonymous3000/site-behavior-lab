@@ -630,7 +630,7 @@ async function handleVerifyCommand(
     }
     if (flag === "--json") {
       asJson = true;
-    } else if (flag === "--expected-sha256" && args[i + 1]) {
+    } else if (flag === "--expected-sha256" && args[i + 1] && !args[i + 1].startsWith("-")) {
       expectedSha256 = args[++i];
     } else if (flag === "--manifest" && args[i + 1] && !args[i + 1].startsWith("-")) {
       manifestPath = args[++i];

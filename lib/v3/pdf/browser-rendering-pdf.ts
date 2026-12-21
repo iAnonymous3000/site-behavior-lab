@@ -6,6 +6,7 @@
  * are cached by renderer version, report ID and digest.
  */
 
+import { ReportPdfUnavailableError } from "../../report-pdf-unavailable";
 import { REPORT_PDF_MAX_BYTES } from "../../report-pdf-limits";
 import { readUpstreamV3 } from "../runtime/upstream-response";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
@@ -426,7 +427,7 @@ async function renderPdf(
     return { pdf, source: "local-fallback" };
   }
 
-  throw new Error("No PDF renderer configured (configure Cloudflare Browser Rendering or localHtmlToPdf fallback)");
+  throw new ReportPdfUnavailableError("No PDF renderer configured (configure Cloudflare Browser Rendering or localHtmlToPdf fallback)");
 }
 
 /** An abort ends only this caller's wait for a shared lookup or render. */

@@ -451,7 +451,14 @@ test("the production Worker refuses a scan with too many comparison arms before 
       const mismatch = await investigate({ ...different, turnstileToken },
         undefined, { "cf-connecting-ip": `203.0.113.${102 + i}` });
       assert.equal(mismatch.status, 200);
-      const bytes = await mismatch.text().catch(() => "");
+      let bytes = "";
+      const input = mismatch.body!.getReader();
+      for (;;) {
+        const frame = await input.read().catch(() => null);
+        if (!frame || frame.done) break;
+        bytes += new TextDecoder().decode(frame.value);
+      }
+      assert.doesNotMatch(bytes, /"end":|"claim":/, variant);
       if (bytes.includes('"proof":')) issued.push(variant);
     }
     assert.deepEqual(issued, []);

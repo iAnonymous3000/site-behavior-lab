@@ -15,6 +15,7 @@ import {
   isServerSideTaggingBeaconV3,
   isPreV34ScannerVersionV3,
   isPreV36ScannerVersionV3,
+  isPreV329ScannerVersionV3,
   type NetworkRequestV3,
   type ScanArmV3,
   type ScanReportV3
@@ -298,6 +299,18 @@ function cookieEvidenceIssue(arm: ScanArmV3): string | null {
   return null;
 }
 
+/** Only for replaying what a stored writer asserted. Neither display nor
+ * new comparisons can use a legacy verdict to discount a v2 permission. */
+export function consentReplayArmV3(arm: ScanArmV3, version: string): ScanArmV3 {
+  const { consent } = arm;
+  const { verification } = consent;
+  if (isPreV36ScannerVersionV3(version) || !isPreV329ScannerVersionV3(version) ||
+      !Array.isArray(verification.googleConsentMode) || verification.googleConsentMode.some(s => !s) ||
+      !verification.googleConsentMode.some(s => s.adUserData !== undefined || s.adPersonalization !== undefined)) return arm;
+  const googleConsentMode = verification.googleConsentMode.map(({ adUserData, adPersonalization, ...recorded }) => recorded);
+  return { ...arm, consent: { ...consent, verification: { ...verification, googleConsentMode } } };
+}
+
 function consentEvidenceIssue(arm: ScanArmV3): string | null {
   const { mode, interaction, verification } = arm.consent;
   const { attempted, clicked, layer, clickedAtMs } = interaction;
@@ -411,7 +424,7 @@ export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader"
     // Version 3.6 introduced the current consent evidence rules. Earlier
     // archives can also report complete typing coverage without a field.
     if (!isPreV36ScannerVersionV3(report.provenance.scannerVersion)) {
-      const consentIssue = consentEvidenceIssue(arm);
+      const consentIssue = consentEvidenceIssue(consentReplayArmV3(arm, report.provenance.scannerVersion));
       if (consentIssue) issues.push(format === "reader"
         ? `The consent result for ${visit} conflicts with the recorded choice or signals.`
         : `${path}.${consentIssue} must match the recorded consent choice and signals.`);

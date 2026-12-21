@@ -193,12 +193,12 @@ was replaced by `POST /api/v3/scan`.)
 
 ## Production investigation, storage and admission
 
-### ON1–ON5. Planning, reporting and receipt eligibility
+### ON1–ON7. Planning, reporting and receipt eligibility
 
-- **Property:** Plans respect mode and visit ceilings. The first unresolved or inconsistent pair controls diagnostics. The entry page's GPC follow-up does not change another page's denominator. Gaps constrain visitor advice. Reduced output excludes the fixture's identifying values. Only a complete stream matching the approved scope, evidence and deployment is eligible for issuance.
-- **Code:** `schedule`, `collection`, `comparison`, `visitorFinding`, `portable`, `portableMarkdown` and `readForIssuance` under `lib/v3`.
-- **Domain:** Synthetic plans and signal pairs, notices with and without a GPC promise, fixed identifying strings and a four-line completed stream.
-- **Bounds:** 3,840 plan combinations, all five outcomes across six primary profiles (15,625 combinations), 80 advice and disclosure cases, and seven independent stream changes in every combination at three chunk widths (384 cases).
+- **Property:** Plans respect mode and visit ceilings. The first unresolved or inconsistent pair controls diagnostics. The entry page's GPC follow-up does not change another page's denominator. Gaps constrain visitor advice. Reduced output excludes the fixture's identifying values across studies. An advertising command that changes from denied to granted vetoes advice to repeat the action. Only a complete stream matching the approved scope, evidence and deployment is eligible for issuance.
+- **Code:** `schedule`, `collection`, `comparison`, `visitorFinding`, `portable`, `portableMarkdown` and `readForIssuance` under `lib/v3`, plus `issueAtEnd` and `signStudy` in `cloudflare/investigation-issuer.ts`.
+- **Domain:** Synthetic plans and signal pairs, notices with and without a GPC promise, fixed identifying strings, a four-line completed stream and a multi-visit recording. The local key store is temporary.
+- **Bounds:** 3,840 plan combinations, all five outcomes across six primary profiles (15,625 combinations), 80 advice and disclosure cases, and seven independent stream changes in every combination at three chunk widths (384 cases). The ceiling checks also supply an unresolved GPC result after each of 1,280 primary plans without a follow-up promise. Additional controls cover 36 combinations of three advertising fields, three observations, two rounds and two outcomes, a signed two-study comparison, wrong and absent deployments, a valid stream and five rejected streams.
 - **Axioms:** Discovery and capture supply the fixture fields. The expected deployment and admitted intent come from the trusted caller.
 - **Method:** `exhaustive` within each table, `sampled` for values inside a field.
 - **Not claimed:** Actual website behavior, universal redaction, key custody or correctness of any model's interpretation.
@@ -207,34 +207,44 @@ was replaced by `POST /api/v3/scan`.)
   - `lib/fv-online.test.ts`: "ON2: every one of 15,625 primary response patterns agrees with diagnostic selection and coverage"
   - `lib/fv-online.test.ts`: "ON3 and ON4: withhold unsafe advice and identifying material across the 80 notice and signal-gap cases"
   - `lib/fv-online.test.ts`: "ON5: only the original study can reach issuance in 384 scope, content and framing cases"
+  - `lib/fv-online.test.ts`: "ON6: recommendation safety at confirmation, after the action and on reopening in 36 cases"
+  - `lib/fv-online.test.ts`: "ON4: reduced comparisons of two signed studies retain no citation, location or receipt identifiers"
+  - `lib/fv-online.test.ts`: "ON7: the production stream issues exactly one verifiable proof only on a clean, bounded end"
 - **Variants:**
   - `lib/fv-online.test.ts`: "ON5 catches a reader that trusts the upstream evidence digest"
   - `lib/fv-online.test.ts`: "ON1 catches lost diagnostic capacity accounting"
   - `lib/fv-online.test.ts`: "ON2 catches a lost earlier-page gap"
   - `lib/fv-online.test.ts`: "ON3 catches pooling the related page with a homepage-only third trial"
   - `lib/fv-online.test.ts`: "ON4 catches disclosing study details in reduced output"
+  - `lib/fv-online.test.ts`: "ON1 catches overrunning the ceiling after completing the primary trials"
+  - `lib/fv-online.test.ts`: "ON6 catches advice that ignores an advertising permission change"
+  - `lib/fv-online.test.ts`: "ON4 catches a comparison disclosing locations even with redacted studies"
+  - `lib/fv-online.test.ts`: "ON7 catches signing for another deployment"
 - **Commit:** Execution report source.
 
-### SH1–SH3. Expiring shares
+### SH1–SH5. Expiring shares
 
-- **Property:** Listings refer to readable public shares. Recovery without an index requires the completion record. Links close at their deadline. One healthy sweep removes expired objects and index state in the one-report fixture.
+- **Property:** Listings refer to readable public shares. Recovery without an index requires the completion record. Links close at their deadline. One healthy sweep removes expired objects and index state in the one-report fixture. A failed rollback cannot discard the lease for an abandoned reservation. Cleanup may reclaim a stale reservation but must preserve a concurrent commit.
 - **Code:** `persistFreshReportV3`, `loadServableReportV3` and the SQLite index and retention path under `lib/v3/storage`.
 - **Domain:** Public or unlisted, capped or uncapped, success or failure before or after each write, with independent failure of row and object compensation.
-- **Bounds:** 132 traces, one writer, one report, a cold reader, and reads one millisecond before, exactly at and one millisecond after expiry.
+- **Bounds:** 132 traces with one writer, one report, a cold reader, and reads one millisecond before, exactly at and one millisecond after expiry. Another 20 transactionless schedules cross two visibility settings and two capacity settings with five outcomes. They include a writer completing during the cleanup claim, retirement before commit, an interrupted retirement and a lost insert acknowledgement with failed compensation, with or without loss of the body delete. The grace period is checked just before and at one hour.
 - **Axioms:** Atomic individual writes with no delayed effects, an in-memory object store, real SQLite, a healthy cleanup pass.
-- **Method:** `exhaustive` within the trace generator.
-- **Not claimed:** Concurrent writers, live D1 or R2 behavior, network timing or a guaranteed deletion interval.
+- **Method:** `exhaustive` within each trace generator. The transactionless executor uses SQLite with the production D1 statements and no transaction wrapping.
+- **Not claimed:** Every possible interleaving, multiple concurrent writers, live D1 or R2 behavior, network timing or a guaranteed deletion interval.
 - **Tests:**
   - `lib/fv-share-lifecycle.test.ts`: "SH1 to SH3: 132 save, acknowledgement, rollback, index loss and expiry traces"
+  - `lib/fv-share-lifecycle.test.ts`: "SH4 and SH5: 20 transactionless save, commit, retirement and lost acknowledgement schedules"
 - **Variants:**
   - `lib/fv-share-lifecycle.test.ts`: "SH1 catches publication before completion"
+  - `lib/fv-share-lifecycle.test.ts`: "SH4 catches a cleanup that retires a winning commit"
+  - `lib/fv-share-lifecycle.test.ts`: "SH5 catches deletion of a recovery lease when index compensation failed"
 - **Commit:** Execution report source.
 
 ### TP. Probe ownership, freshness and fallback
 
 - **Property:** A caller owns its in-flight probe. Reuse respects age and start order. Cancellation cannot reserve capacity beyond the deadline. Overflow uses a bounded settled answer where one exists.
 - **Code:** `lib/turnstile-probe-cache.ts`. The separate model is `specs/turnstile-probe-cache/TurnstileProbeCache.tla`.
-- **Domain:** Arrival, settlement, a lost response and clock advances between hold and deadline regions. Additional examples cover a second secret and rejections.
+- **Domain:** Arrival, settlement, a lost response and clock advances between hold and deadline regions. Additional examples cover a second secret, rejections and a wall-clock step back. The model and schedule walk use forward time only.
 - **Bounds:** Four requests and at most two clock advances in the implementation walk. The [model](../specs/turnstile-probe-cache/README.md) uses four requests and ticks 0 to 7 with scaled holds.
 - **Axioms:** One isolate and one secret per walk, controlled monotonic clock, two result classes, no real network.
 - **Method:** `bounded` for the schedule walk and `sampled` for examples.
@@ -242,6 +252,8 @@ was replaced by `POST /api/v3/scan`.)
 - **Tests:**
   - `lib/turnstile-probe-cache-walk.test.ts`: "every schedule of four requests against the real cache keeps the specification's properties"
   - `lib/turnstile-probe-cache.test.ts`: "a request never receives another request's probe while it is still in flight"
+  - `lib/turnstile-probe-cache.test.ts`: "the reviewed cache, model and TLC runner match the documented inputs"
+  - `lib/turnstile-probe-cache.test.ts`: "a clock step back cannot leave expired tickets behind a later deadline"
   - `lib/turnstile-probe-cache.test.ts`: "older probes still answer their own callers but cannot overwrite newer results"
   - `lib/turnstile-probe-cache.test.ts`: "rejected probes have short holds and cancelled requests release capacity by their deadline"
   - `lib/turnstile-probe-cache.test.ts`: "a settled result is reused for a minute and then probed again"
@@ -819,13 +831,13 @@ The single-comparison checks below use GPC. The [shared-control checks](#v3c-m-t
   - `lib/fv-v3-comparisons.test.ts`: "V3C: either visit losing a family withholds only that delta, including zero"
   - `lib/fv-v3-comparisons.test.ts`: "V3C: public projection and offline verification distinguish missing and contradictory claims"
   - `lib/fv-v3-comparisons.test.ts`: "V3C: historical withholding preserves supported measurements"
-- **Variants:** In `lib/fv-v3-comparisons.test.ts`
-  - "V3C catches a variant: adds request counts"
-  - "V3C catches a variant: counts matches as blocks"
-  - "V3C catches a variant: reports zero after cookie loss"
-  - "V3C catches a variant: hides genuine zero cookie changes"
-  - "V3C catches a variant: publishes unverified rows"
-  - "V3C catches a variant: accepts contradictory rows offline"
+- **Variants:**
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: adds request counts"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: counts matches as blocks"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: reports zero after cookie loss"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: hides genuine zero cookie changes"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: publishes unverified rows"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: accepts contradictory rows offline"
 - **Commit:** `bfad58b19105e3789433fcbd5c2da261801aa178`
 
 ### V3C-M. Two interventions with a shared control
@@ -841,11 +853,11 @@ The single-comparison checks below use GPC. The [shared-control checks](#v3c-m-t
   - `lib/fv-v3-comparisons.test.ts`: "V3C: named interventions reject a wrong label or mixed conditions only on the affected visit"
   - `lib/fv-v3-comparisons.test.ts`: "V3C: shared and visit-specific family losses preserve each sibling's measured zeros"
   - `lib/fv-v3-comparisons.test.ts`: "V3C: redacted multi-visit downloads reopen with exactly the supported comparisons"
-- **Variants:** In `lib/fv-v3-comparisons.test.ts`
-  - "V3C catches a variant: accepts a device change as part of an intervention"
-  - "V3C catches a variant: reorders rows by visit"
-  - "V3C catches a variant: shares one visit's cookie claim with its sibling"
-  - "V3C catches a variant: exports a withheld measurement as zero"
+- **Variants:**
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: accepts a device change as part of an intervention"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: reorders rows by visit"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: shares one visit's cookie claim with its sibling"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C catches a variant: exports a withheld measurement as zero"
 - **Commit:** `46aad71727afaa2710d31d2828e1c60103303ef5`
 
 ## Claims from the TLA+ specification

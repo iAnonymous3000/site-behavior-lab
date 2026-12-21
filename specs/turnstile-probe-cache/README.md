@@ -59,17 +59,29 @@ node scripts/tla-turnstile-probe-cache.mjs --jar tla2tools.jar [--java /path/to/
 ```
 
 It runs TLC once per form and property (36 runs) and fails unless every
-answer is the table's. The clean runs reach 1 to 13 million distinct states
-each.
+answer is the table's. In the December 21, 2026 local run, all 36 answers matched. Each
+`current` run reached 889,793 or 915,244 distinct states. Both cancellation
+models passed their six checks. These counts refer to the finite model.
 
 ## Keeping it in step
 
-It describes `createTurnstileProbeCache` and its three constants in
-`lib/turnstile-probe-cache.ts`, `TURNSTILE_CONFIGURATION_PROBE_TIMEOUT_MS` in
-`lib/edge-scan-gate.ts`, and `turnstileConfigurationProbes` with its caller
-`publicIngressPreflightResponse` in `cloudflare/container-worker.ts`, as they
-stand at `dae3e75a6c68eb48d61dc7eac311bdf5ac8a41df`. A change to any of them
-changes the `current` branch of `Arrive` or `Settle` and, if a past form's
-breaks change, `EXPECTED` in `scripts/tla-turnstile-probe-cache.mjs` and the
-table above. Move that commit forward only after checking that the
-specification says what the code does at the new one.
+The model assumes time only advances. When the wall clock steps back,
+the implementation checks every reservation deadline and declines a cached
+answer with a negative age. One separate regression covers the out-of-order
+deadlines. TLC does not test that clock jump.
+
+The unit tests check these SHA-256 pins from the repository root (UTF-8
+with LF line endings). They also check the five-second probe timeout and
+the cache setup and call in `cloudflare/container-worker.ts`. A pin checks
+source identity only. Review the model against the implementation, run
+the implementation walk and repeat the command above before updating
+these lines. A change in expected outcomes also requires reviewing the
+table and the runner's `EXPECTED` array.
+
+```text
+3427d610660a30455c4895185c7ec0c418ee71f886ffd4423fe461ae95278ccd  lib/turnstile-probe-cache.ts
+e328da39445061e7285b016cd4a8ece3e7aa9de8c24e1bf260f5253a2e9c6124  specs/turnstile-probe-cache/TurnstileProbeCache.tla
+5691b1f67c035affa35626a68d119cd8a3f6ad78179ac8839644b78c322b5d00  specs/turnstile-probe-cache/current.cfg
+ea464e09736c9b261f4ccf4c659f02800dc7e420a7bc83cfc355bf5106a32a5d  scripts/tla-turnstile-probe-cache.mjs
+c858c384124d90cf73f71d9ab1bb114e77de75d3258a48faf309639b2f8d590d  scripts/tla-tools-lib.mjs
+```

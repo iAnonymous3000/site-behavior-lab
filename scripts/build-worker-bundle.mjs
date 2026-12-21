@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseConfigFileTextToJson } from "@typescript/typescript6";
 
@@ -52,4 +52,6 @@ const moduleFile = form.get(entry);
 assert.ok(moduleFile instanceof File && moduleFile.size === expectedBytes);
 const sent = Buffer.from(await moduleFile.bytes());
 assert.ok(sent.equals(readFileSync(bundle)), "Deployment changed the tested Worker bytes");
-console.log("Verified scanner Worker SHA-256 " + createHash("sha256").update(sent).digest("hex"));
+const sha256 = createHash("sha256").update(sent).digest("hex");
+if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `sha256=${sha256}\n`);
+console.log("Verified scanner Worker SHA-256 " + sha256);

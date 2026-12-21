@@ -20,7 +20,7 @@ test("every required suite has current citations and exactly one reviewed execut
   assert.equal(scopes.harness.length, 1);
   scopes.production.push(scopes.workspace.pop());
   assert.match(v1ProfileProblems(manifest).join("\n"), /execution scopes/);
-  for (const text of ["ON1: discovery", "specs/turnstile-probe-cache/TurnstileProbeCache.tla", "EB1 catches a variant"]) {
+  for (const text of ["ON1: discovery", "specs/turnstile-probe-cache/TurnstileProbeCache.tla", "EB1 catches a variant", "V3C catches a variant"]) {
     const stale = register.replaceAll(text, "retired citation");
     assert.ok(checkRegister(root, required, null, stale).length, text);
   }
@@ -37,4 +37,20 @@ test("the producer checks the named file, outcome and expanded family in the run
   assert.match(check(id, "skipped").join(" "), /No passing test/);
   assert.match(check("lib/finite-check.test.ts", "passed").join(" "), /No passing test/);
   assert.match(check(id, "passed", name + " extended").join(" "), /No passing test/);
+});
+
+test("all ten comparison variants require exact passing results and unqualified titles are errors", () => {
+  const id = "lib/fv-v3-comparisons.test.ts";
+  const excerpt = register.split("\n").filter(line => line.includes("V3C catches a variant:") ||
+    line.includes("specs/turnstile-probe-cache/TurnstileProbeCache.tla")).join("\n");
+  const tests = Array.from(excerpt.matchAll(/"(V3C catches a variant: [^"]+)"/g), ([, name]) => ({ name, outcome: "passed" }));
+  assert.equal(tests.length, 10);
+  const check = (text = excerpt) => checkRegister(root, [{ id }], { suites: [{ id, tests }] }, text);
+  assert.deepEqual(check(), []);
+  for (const variant of tests) {
+    variant.outcome = "skipped";
+    assert.deepEqual(check(), ["No passing test for " + id + ": " + variant.name]);
+    variant.outcome = "passed";
+  }
+  assert.match(check(excerpt.replace("`" + id + "`: ", "")).join("\n"), /Malformed citation/);
 });

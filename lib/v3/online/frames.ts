@@ -1,8 +1,9 @@
 import { isRecord } from "../../guards";
 import { parseStrictJson } from "../../strict-json";
 import { check, object, oneOf } from "../journey/shape";
-import type { Bundle } from "./evidence";
-import { STREAM_BYTES, requestId, type Intent } from "./protocol";
+import { seal, type Bundle } from "./evidence";
+import { issuerReader } from "./issuance";
+import { ISSUER_FRAME_BYTES, STREAM_BYTES, requestId, type Intent } from "./protocol";
 import { ReceiptReader } from "./receipt";
 import { progress, type Progress } from "./record";
 import { checkClaim, readClaim, readProof, type Claim } from "./signature";
@@ -17,9 +18,11 @@ const signature = object({ proof: readProof });
 
 /** Parse each frame once. A broken connection can leave a verified prefix.
  * Invalid evidence, an explicit failure or a wrong final receipt never can. */
-function frames(intent: Intent, onUpdate: (p: Progress) => void, deployment?: string) {
-  const issuing = deployment !== undefined;
-  const reader = new ReceiptReader(intent);
+function frames(intent: Intent, onUpdate: (p: Progress) => void,
+  issuer?: { deployment: string }) {
+  const issuing = !!issuer;
+  const reader = issuer ? issuerReader(intent) : new ReceiptReader(intent, visit => visit, seal);
+  const limit = issuing ? ISSUER_FRAME_BYTES : STREAM_BYTES;
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   // A server can split a single line into arbitrarily small reads. Keep
   // only that line in a growing buffer, never one allocation per read.
@@ -27,8 +30,9 @@ function frames(intent: Intent, onUpdate: (p: Progress) => void, deployment?: st
   let used = 0;
   function append(bytes: Uint8Array) {
     const end = used + bytes.byteLength;
+    check(end <= limit);
     if (end > buffer.byteLength) {
-      const next = new Uint8Array(Math.min(STREAM_BYTES, Math.max(end, buffer.byteLength * 2)));
+      const next = new Uint8Array(Math.min(limit, Math.max(end, buffer.byteLength * 2)));
       next.set(buffer.subarray(0, used));
       buffer = next;
     }
@@ -54,7 +58,7 @@ function frames(intent: Intent, onUpdate: (p: Progress) => void, deployment?: st
       return;
     }
     if (!raw && started) return;
-    const item = parseStrictJson(raw, STREAM_BYTES);
+    const item = parseStrictJson(raw, limit);
     check(isRecord(item));
     if (!started) {
       check(begin(item).begin === intent.requestId);
@@ -62,6 +66,7 @@ function frames(intent: Intent, onUpdate: (p: Progress) => void, deployment?: st
     } else if (Object.hasOwn(item, "error")) {
       refusal(item);
       if (issuing) {
+        reader.discard();
         refused = true;
         return;
       }
@@ -83,16 +88,21 @@ function frames(intent: Intent, onUpdate: (p: Progress) => void, deployment?: st
       check(!pending);
       if (Object.hasOwn(item, "claim")) {
         const { end, claim } = announcement(item);
+        check(!issuer || claim.deployment === issuer.deployment);
         complete = reader.finish({ end });
         checkClaim(complete, claim);
         pendingClaim = claim;
+        if (issuing) {
+          reader.discard();
+          complete = null;
+        }
       } else {
         check(!issuing);
         complete = reader.finish(item);
       }
     }
   }
-  function onChunk(chunk: Uint8Array) {
+  function onChunk(chunk: Uint8Array, forward?: (validated: Uint8Array, terminal: boolean) => void) {
     try {
       total += chunk.byteLength;
       check(!failed && total <= STREAM_BYTES);
@@ -100,12 +110,21 @@ function frames(intent: Intent, onUpdate: (p: Progress) => void, deployment?: st
       for (let i = chunk.indexOf(10); i >= 0; i = chunk.indexOf(10, start)) {
         append(chunk.subarray(start, i));
         line(decoder.decode(buffer.subarray(0, used)));
+        // A terminal can span arbitrary reads. Never forward its prefix
+        // before checking the complete claim and deployment.
+        if (forward) {
+          const frame = new Uint8Array(used + 1);
+          frame.set(buffer.subarray(0, used));
+          frame[used] = 10;
+          forward(frame, issuing && pendingClaim !== null);
+        }
         used = 0;
         start = i + 1;
       }
       if (chunk.length > start) append(chunk.subarray(start));
     } catch (error) {
       failed = true;
+      reader.discard();
       throw error;
     }
   }
@@ -123,6 +142,7 @@ function frames(intent: Intent, onUpdate: (p: Progress) => void, deployment?: st
       return complete;
     } catch (error) {
       failed = true;
+      reader.discard();
       throw error;
     }
   }
@@ -133,16 +153,15 @@ function frames(intent: Intent, onUpdate: (p: Progress) => void, deployment?: st
   function verifiedClaim() {
     check(issuing && !failed && used === 0);
     if (refused) return null;
-    check(complete && pendingClaim && !pending);
-    check(pendingClaim.deployment === deployment);
+    check(pendingClaim && !pending && pendingClaim.deployment === issuer?.deployment);
     return { claim: pendingClaim, remaining: STREAM_BYTES - total };
   }
-  return { onChunk, finish, interrupted, verifiedClaim };
+  return { onChunk, finish, interrupted, verifiedClaim, discard: () => { failed = true; reader.discard(); } };
 }
 
 export function readStream(intent: Intent, onUpdate: (p: Progress) => void) {
   const { onChunk, finish, interrupted } = frames(intent, onUpdate);
-  return { onChunk, finish, interrupted };
+  return { onChunk: (chunk: Uint8Array) => onChunk(chunk), finish, interrupted };
 }
 
 /** Bind the terminal claim to the checked capture chain and the complete
@@ -150,6 +169,6 @@ export function readStream(intent: Intent, onUpdate: (p: Progress) => void) {
  * Never accept a proof from upstream or sign an interrupted prefix. */
 export function readForIssuance(intent: Intent, deployment: string) {
   check(/^[0-9a-f]{40}$/.test(deployment));
-  const { onChunk, verifiedClaim } = frames(intent, () => {}, deployment);
-  return { onChunk, verifiedClaim };
+  const { onChunk, verifiedClaim, discard } = frames(intent, () => {}, { deployment });
+  return { onChunk, verifiedClaim, discard };
 }
