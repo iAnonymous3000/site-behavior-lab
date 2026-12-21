@@ -3,6 +3,29 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { createHealthBurstGuard, scansAvailableAfterEdgeOverlay } from "./container-health-overlay";
+import { containerEgressOverride, resolveScannerEgressRegion, SCANNER_EGRESS_REGION_ENV } from "./scanner-egress";
+
+test("the Worker leaves Cloudflare placement available unless a region was explicitly set", async () => {
+  const worker = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
+  assert.match(worker, /\.\.\.containerEgressOverride\(this\.env\.SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION\)/);
+  assert.doesNotMatch(worker, /SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION\s*:/);
+  const placement = { CLOUDFLARE_REGION: "wnam", CLOUDFLARE_LOCATION: "Los Angeles", CLOUDFLARE_COUNTRY_A2: "us" };
+  const unset = containerEgressOverride(undefined);
+  assert.equal(Object.hasOwn(unset, SCANNER_EGRESS_REGION_ENV), false);
+  assert.deepEqual(resolveScannerEgressRegion({ ...unset, ...placement }), {
+    status: "configured", value: "wnam/Los Angeles/US", source: "cloudflare-placement"
+  });
+  assert.deepEqual(resolveScannerEgressRegion(unset), { status: "unrecorded" });
+  assert.deepEqual(resolveScannerEgressRegion({ ...unset, CLOUDFLARE_REGION: "wnam" }), { status: "misconfigured" });
+  assert.deepEqual(resolveScannerEgressRegion({ ...containerEgressOverride("us-west"), ...placement }), {
+    status: "configured", value: "us-west", source: "explicit"
+  });
+  for (const value of ["", "  ", "unknown"]) {
+    assert.deepEqual(resolveScannerEgressRegion({ ...containerEgressOverride(value), ...placement }), {
+      status: "misconfigured"
+    });
+  }
+});
 
 test("health bursts use a bounded local window without charging the admission store", () => {
   const guard = createHealthBurstGuard();

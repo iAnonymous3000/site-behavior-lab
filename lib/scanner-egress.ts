@@ -73,6 +73,13 @@ export function scannerEgressRegion(env: NodeJS.ProcessEnv = process.env): strin
   return resolution.status === "configured" ? resolution.value : undefined;
 }
 
+// The platform supplies placement inside the container, after the Worker
+// builds its environment. An absent override must stay absent. An explicitly
+// blank or invalid value must still reach the resolver and fail validation.
+export function containerEgressOverride(region: string | undefined): Record<string, string> {
+  return region === undefined ? {} : { [SCANNER_EGRESS_REGION_ENV]: region };
+}
+
 /**
  * Resolve egress metadata without ever emitting a value that the Node r2
  * builder would reject. A Cloudflare placement is useful as a comparison axis

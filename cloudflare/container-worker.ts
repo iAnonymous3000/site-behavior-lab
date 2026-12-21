@@ -54,6 +54,7 @@ import {
 import { createHealthBurstGuard, scansAvailableAfterEdgeOverlay } from "../lib/container-health-overlay";
 import { forwardContainerResponseWithinDeadline } from "../lib/container-forward-response";
 import { requireContainerR2Bucket } from "../lib/container-r2-bucket";
+import { containerEgressOverride } from "../lib/scanner-egress";
 import { assertDurableAdmittedAtWithinSkew, DurableAdmittedAtSkewError } from "../lib/durable-admission-clock";
 import { publicErrorBody, publicErrorHeaders, toPublicError } from "../lib/public-errors";
 import { createTurnstileProbeCache } from "../lib/turnstile-probe-cache";
@@ -540,7 +541,7 @@ export class ScannerContainer extends Container<Env> {
     SITE_BEHAVIOR_LAB_R2_BUCKET: requireContainerR2Bucket(this.env.SITE_BEHAVIOR_LAB_R2_BUCKET),
     SITE_BEHAVIOR_LAB_R2_PREFIX: this.env.SITE_BEHAVIOR_LAB_R2_PREFIX ?? "reports/",
     SITE_BEHAVIOR_LAB_SCANNER_EGRESS: "cloudflare-containers",
-    SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION: this.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION ?? "",
+    ...containerEgressOverride(this.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION),
     SITE_BEHAVIOR_LAB_REQUIRE_EGRESS_REGION: this.env.SITE_BEHAVIOR_LAB_REQUIRE_EGRESS_REGION ?? "",
     SITE_BEHAVIOR_LAB_V3_DATA_DIR: this.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR ?? "",
     SITE_BEHAVIOR_LAB_V3_SEED_DIR: this.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR ?? "",
