@@ -16,7 +16,7 @@ import { checkExit } from "./check-exit";
 import type { LocationProof } from "./location";
 import { mark } from "./capture";
 import type { Controls } from "./controls";
-import { linkedKinds, chooseDocument, type Link, type Purpose } from "./discovery";
+import { linkedKinds, chooseDocument, directoryNotice, type Link, type Purpose } from "./discovery";
 import { makeCapture, type Capture } from "./receipt";
 import { seal } from "./evidence";
 import { FILE_BYTES, ISSUER_FRAME_BYTES, hasReview, LEGACY_VERSION, hasLocation, readIntent, RUN_MS, VISIT_LIMIT, type Intent } from "./protocol";
@@ -141,7 +141,10 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
       const linkedCookie = reviewed && role === "settings" && record.origin.startsWith("https://") &&
         record.discovery.some(({ visit }) => visit.notice?.identified && usable(visit) &&
           visit.detail?.review?.links.includes("cookie-notice"));
-      const target = chooseDocument(record.origin, candidates, role, visited, linkedCookie ? 5 : 1);
+      const directory = role === "web-notice" && record.discovery.some(({ visit }) =>
+        visit.document === "notice" && usable(visit) && visit.notice?.identified === false);
+      const target = chooseDocument(record.origin, candidates, role, visited, linkedCookie ? 5 : 1) ??
+        (directory ? directoryNotice(record.origin, links.get("notice") ?? [], visited) : null);
       if (!target) continue;
       visited.add(target.path);
       await discover(role, target.path);

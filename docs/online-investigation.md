@@ -118,7 +118,7 @@ correct, or what a recipient did with the data.
 
 | Step | What the browser checks |
 |---|---|
-| Discovery | Start at the domain root. Allow a canonical www or HTTPS landing. Select ordinary same-origin public links for a privacy notice, a website-specific notice, settings, a possible opt-out and one other content page. A ranking rule chooses among candidates. |
+| Discovery | Start at the domain root. Allow a canonical www or HTTPS landing. Select ordinary same-origin public links for a privacy notice, a website-specific notice, settings, a possible opt-out and one other content page. A ranking rule chooses among candidates. If the first candidate is a directory and no website-specific notice was selected, exactly one eligible, explicitly labeled policy destination from that directory can fill the existing website notice slot. |
 | Linked notices | An identified notice can supply one vendor list and one cookie document on the same HTTPS origin, subject to the discovery limit. The browser reads those documents without clicking their controls. External lists and skipped documents remain open questions. |
 | Baseline | Start signed out with empty storage. Read the page after six seconds, scroll in four steps, check the bottom and allow another observation window. The second page shares the profile. |
 | Signals | Repeat with simulated [Global Privacy Control](https://www.w3.org/TR/gpc/) and [Do Not Track](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/DNT). Check both the outgoing document header and JavaScript property. Reverse trial and page order on the second round. A separate diagnostic pair sends just the headers if space allows. DNT is a historical diagnostic. |
@@ -267,12 +267,15 @@ their page-label comparison and cannot establish a verified scanner region.
 - A missing response, incomplete decoding or unverified signal can remove
   a trial from the denominator. A gap can also withhold later comparisons
   in the same profile. A missing request cannot prove the site never sends
-  that data. Repeated profiles are browser contexts, not independent people.
+  that data. Each repeat uses a fresh browser context. A site may still
+  link visits through a shared public IP address or rate-limit later visits.
 - Compare the form defaults, cookie state, advertising commands at
   confirmation and at the later sample, and state on reopening. Earlier
   files only have the later sample. A granted command cannot establish
   ad delivery. For ordinary document requests, an earlier `_ga` match
-  requires the same identifier alias in the outgoing header. Stripe
+  requires the same identifier alias in the outgoing header. A GA4
+  page-view comparison with an unreadable, missing or ambiguous cookie
+  ID is inconclusive. Only readable pairs enter the match rate. Stripe
   checks report cookie names only. Expiry estimates describe remaining
   browser lifetimes. The Secure flag does not establish server use.
 - The browser can report the top synchronous script frame of a successful
@@ -311,6 +314,10 @@ Compare the proposed promise with the right observation.
   specific phrase “Microsoft Clarity”. Ambiguous matches alone count
   toward neither the named nor the unmatched list. This rule covers
   selected terms. Ordinary language can still resemble a product name.
+  The notice must identify itself in its title or first visible, unlinked
+  main heading. A directory is a lead. An unverified website notice leaves the name
+  check incomplete even if the general policy was readable. A linked
+  vendor list alone cannot establish which privacy notice applies.
   A topic hit, brand mention or missing match cannot prove that a service
   is in use, absent or undisclosed. Inspect the source, including exclusions.
 - **Browser check.** For a Do Not Track script clause, compare fresh
@@ -360,14 +367,24 @@ identifiers and marker values. Review downloads before sharing.
 | Evidence | 8 MiB final file. Each issuer frame is bounded at 1 MiB, including space reserved for metadata. Up to 1,500 requests examined and 192 selected timeline rows per document. |
 | Admission | Three shared scan tokens on the public path plus a separate allowance of four starts per client per rolling day, at least ten minutes apart, and 32 starts per rolling day overall. Other limits can also apply. |
 | Concurrency | One long investigation per scanner process, sharing its two browser slots with ordinary scans. |
-| Retention | The additional allowance stores only a client hash and admission time. Expired rows are pruned on the next check. The scanner’s Durable Object stores a dedicated signing key, with no case index or report copy for receipts. Normal service logs and other quotas still apply. |
+| Retention | The additional allowance stores a client hash and admission time under a random internal row number. It stores no domain or study ID. Expired rows are pruned on the next check. The scanner’s Durable Object stores a dedicated signing key, with no case index or report copy for receipts. Normal service logs and other quotas still apply. |
 
-The limit applies to starts, including interrupted investigations. Canceling
-signals cleanup. While the tab stays open it can preserve visits whose
+Starts include interrupted investigations. If the scanner confirms that
+it refused a start before work began because no slot was available, the
+edge reverses that admission and its shared scan cost in one transaction.
+The separate attempt limit still applies. A lost confirmation, failed
+reversal or an ordinary service error can still consume the allowance.
+Retry guidance does not start another investigation automatically.
+
+Canceling signals cleanup. While the tab stays open it can preserve visits whose
 receipts already arrived and verified. An interrupted report is marked
 partial and has a new digest calculated in the tab. Missing or damaged
 evidence cannot yield a verified final report. Leaving the page clears
 the stream. If the connection drops, some visits may have run.
+The page requests a browser warning while work is running and until you
+request the evidence download. Some browsers skip the warning. Saving the
+summary alone leaves the evidence unsaved. Check that the evidence file
+opens before closing the tab. The site does not auto-save it.
 A per-run resource limit cannot guarantee an account-wide billing ceiling.
 
 ## Implementation and verification
@@ -414,6 +431,7 @@ node scripts/rehearse-online-investigation.mjs
 node scripts/rehearse-online-investigation.mjs standard-repeat.json --repeat
 node scripts/rehearse-online-investigation.mjs banner.json --banner
 node scripts/rehearse-online-investigation.mjs contexts.json --contexts
+node scripts/rehearse-online-investigation.mjs directory.json --directory
 node scripts/rehearse-online-investigation.mjs matched.json --notice
 node scripts/rehearse-online-investigation.mjs continued.json --continued
 node scripts/rehearse-online-investigation.mjs events.json --events-only

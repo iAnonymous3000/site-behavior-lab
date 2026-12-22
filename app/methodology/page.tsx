@@ -304,8 +304,11 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <li>
             <strong>Policy check.</strong> On the lead visit only, and unless the scan turned this step off, the
             scanner looks for a privacy-policy link among the links of the page and its frames, opens that address
-            in a separate page of the same browser context for up to 10 seconds, and reads up to 250,000 characters
-            of its text. The request log, cookies, and storage are read before the policy page opens, so the policy
+            in a separate page of the same browser context with a 10-second navigation limit, and reads up to
+            250,000 characters. From <code>sbl-v3.31.0</code>, it allows up to four more seconds to check
+            that the address and text stay the same for 750 milliseconds, or 1.5 seconds for text under
+            3,000 characters. A script can still change the page later.
+            The request log, cookies, and storage are read before the policy page opens, so the policy
             page&apos;s own traffic is in none of them.
           </li>
         </ol>
@@ -346,7 +349,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             to run, and the report lists each registration&apos;s scope, script address and state.
             From <code>sbl-v3.16.0</code>, the scanner checks that it saw each service worker load its script
             and that its request log agrees with the browser&apos;s. If those checks fail, request coverage
-            stays partial. The scanner starts watching shared workers after they appear, so it can miss
+            stays partial. From <code>sbl-v3.31.0</code>, the scanner checks the requesting document
+            against observed registration scopes. A response marked as handled by a service worker can
+            remain unattributed when the scope is missing or more than one worker could match.
+            The scanner starts watching shared workers after they appear, so it can miss
             early traffic. Shared workers always make request and WebSocket coverage partial.
             Fingerprinting coverage is assessed separately.
           </li>
@@ -373,7 +379,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <li>
             <strong>Cookies.</strong> Up to 500 cookies per visit, read from the browser after several phases and
             once more before the policy check. The report records names, domains, paths, flags, lifetimes,
-            partition keys and the first phase in which each cookie appeared. An HTTP source is known only for
+            partition keys and the first phase in which each cookie appeared. A short lifetime can round
+            to zero days even when the cookie has an explicit expiry. An HTTP source is known only for
             HttpOnly cookies. A script can try to write a cookie without changing it. The same name can also
             occur on several domains, paths or partitions, so a name match cannot identify the setter.
             From <code>sbl-v3.9.0</code>, each visit reads its own cookie jar and tracks the first
@@ -415,11 +422,14 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <li>
             <strong>Analytics and advertising beacons.</strong> Requests in recognized protocols, including GA4,
             Google Ads, Meta, TikTok, X, Adobe, LinkedIn, Snap, Pinterest, Microsoft UET, Reddit, Segment,
-            Amplitude, Mixpanel, PostHog, Microsoft Clarity, and Cloudflare Zaraz, are decoded. Eight of them (GA4,
+            Amplitude, Mixpanel, PostHog, Microsoft Clarity, and Cloudflare Zaraz, are identified. Eight of them (GA4,
             Meta, TikTok, Adobe, Segment, Amplitude, PostHog, and Cloudflare Zaraz) are recognized by the shape of
             the request, so they are also decoded when sent to a first-party host. For those requests, a
             pattern match cannot establish which software ran on the server or whether it forwarded any data.
-            The other nine are decoded only at their own service&apos;s hosts.
+            The other nine are recognized only at their own service&apos;s hosts.
+            The scanner recognizes Clarity collection requests but cannot read their opaque payloads.
+            From <code>sbl-v3.31.0</code>, it also checks supported fields in nested Zaraz data.
+            Older Zaraz readings and Clarity messages have incomplete coverage.
             The report keeps standard event names, generalizes custom ones,
             and records whether an identifier field such as email or phone carried a value. It never stores the
             value. A label such as Purchase does not verify a purchase or a successful delivery.
@@ -495,7 +505,12 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             WebSocket frames within the limits above. Request bodies stop being kept once a visit holds 12 MiB of them.
             Chromium can omit a longer body. From <code>sbl-v3.6.0</code>, a known inspection gap in an
             eligible outgoing message during typing marks the test partial. A match in another message
-            remains visible. From <code>sbl-v3.10.0</code>, this includes an outgoing message on a
+            remains visible. From <code>sbl-v3.31.0</code>, a plain HTTP request carrying
+            a test value needs a recorded response to count. Without one, the scanner cannot distinguish
+            a proxy refusal from a server that received the request and closed without replying.
+            An unambiguous response can count even when cross-origin rules prevent the page from reading it.
+            The reader also withholds ambiguous matches in earlier reports.
+            From <code>sbl-v3.10.0</code>, incomplete coverage includes an outgoing message on a
             WebSocket beyond the connection limit, a Base64 message the scanner cannot confirm is
             complete at the inspection limit, and an unreadable body sent to a possible tracking
             alias whose DNS lookup did not finish successfully. Earlier reports could show a
@@ -543,7 +558,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             not identify a service. For example, mentioning Google Fonts does not count as naming Google
             Analytics. When the scanner reads the full text, it keeps all unmatched service names, even
             if the summary only lists a few. A redirect to a page the scanner cannot identify as a privacy
-            policy leaves this check unavailable.
+            policy leaves this check unavailable. A privacy directory, a topic archive or an address
+            alone cannot identify the policy. The title or first visible, unlinked main heading must name it.
+            For reports before <code>sbl-v3.31.0</code>, the reader withholds policy checks
+            based on fewer than 3,000 characters because the page may still have been loading.
           </li>
           <li>
             <strong>Brave Shields evaluation.</strong> When the filter lists are available, the report
@@ -676,8 +694,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
         <p>
           Visits run in groups of up to three at a time. Each visit has separate cookies and storage.
-          They do share the scan&apos;s DNS answers: those used for the CNAME check, and the address the
-          scan&apos;s proxy resolved for each host.
+          They share DNS answers for the CNAME check and the address the scan&apos;s proxy resolved for each host.
+          A site can see the same public IP address on multiple visits and may link them, limit traffic
+          or return different content. Repeat the comparison at another
+          time before attributing a difference to the setting you changed.
         </p>
         <p>
           The scanner tries to disable Chromium&apos;s HTTP cache in page and worker contexts on every visit

@@ -158,3 +158,18 @@ test("a compatible rollout accepts only the precise advertised producer and rece
   }), /Refresh the page/);
   assert.equal(posts, 1, "never resubmit after an old edge refuses the new contract");
 });
+
+test("only a timing mismatch in an otherwise matching live receipt suggests checking the clock", () => {
+  const receipt = fixtureReceiptV3(current(), sent.requestId, now);
+  for (const offset of [-300_000, 300_000]) {
+    const verify = (payload: Record<string, unknown>) =>
+      validateLiveResponseV3(payload, sent, now + offset - 50, now + offset);
+    assert.throws(() => verify(receipt), /did not match.*device.*time.*saved.*new visit.*No links/);
+    for (const altered of [{ requestId: "b".repeat(32) }, { reportDigest: "0".repeat(64) },
+      { issuedAt: "invalid" }, { expiresAt: new Date(now - 1).toISOString() }]) {
+      assert.throws(() => verify({ ...receipt, ...altered }), (e: Error) =>
+        e.message.includes("did not match") && !e.message.includes("device"));
+    }
+  }
+  assert.equal(validateLiveResponseV3(receipt, sent, now + 60_000, now + 60_000).reportId, receipt.reportId);
+});

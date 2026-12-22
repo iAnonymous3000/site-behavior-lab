@@ -146,7 +146,7 @@ function Stored({ report, arm, locate }: { report: ScanReportV3; arm: ScanArmV3;
         <div>Setter {c.setVia === "http" ? "HTTP" : c.setVia === "js" ? "JavaScript" : "unknown"}
           {c.httpOnly && " · HttpOnly"}{c.secure && " · Secure"}
           {c.sameSite && " · SameSite " + label(c.sameSite)}
-          {c.session ? " · Session" : c.ttlDays !== null && " · " + c.ttlDays + " days"}</div>
+          {c.session ? " · Session" : c.ttlDays === 0 ? " · Non-session, rounded to 0 days" : c.ttlDays !== null && " · " + c.ttlDays + " days"}</div>
         {hints?.scriptAttempt && <div>JavaScript attempted a same-name write on this host.</div>}
         {hints?.changedIn && <div>First changed sample · {phaseLabel(hints.changedIn)} (snapshot label).</div>}
         {index >= 0 && <button type="button" onClick={() => locate(index)}>

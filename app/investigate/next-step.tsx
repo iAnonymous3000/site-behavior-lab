@@ -21,7 +21,7 @@ export function NextStep({ lead }: { lead: Lead }) {
       </select>
     </label>
     {audience === "federal" && <p>Confirm the federal agency, its process and any fees first.
-      Request existing records. <a href="https://www.foia.gov/faq.html" rel="noreferrer">Read the FOIA guide</a>.</p>}
+      Request existing records. <a href="https://www.foia.gov/faq.html" target="_blank" rel="noreferrer">Read the FOIA guide (new tab)</a>.</p>}
     {audience === "local" && <p>Check the applicable state or local procedure, recipient and fees. Federal FOIA is a separate process.</p>}
     <pre tabIndex={0} role="region" aria-label="Draft text">{draft}</pre>
     <div className={s.actions}>

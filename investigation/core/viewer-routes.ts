@@ -318,7 +318,7 @@ const HANDLERS: Readonly<Record<RouteName, Handler>> = {
     try {
       for (const name of (await readForm(context.request)).keys()) if (name !== undefined) throw new FormFault("malformed-form", null, 400, "A release takes no field.");
     } catch (error) {
-      if (error instanceof FormFault) return htmlResponse(error.status, createRefusalPage(error.refusal, error.field, error.why));
+      if (error instanceof FormFault) return htmlResponse(error.status, releaseRefusalPage(context.caseId, error.refusal, error.why));
       throw error;
     }
     const answer = await (context.directory as CaseDirectory).release(context.assertion, context.caseId);
@@ -350,7 +350,7 @@ const HANDLERS: Readonly<Record<RouteName, Handler>> = {
     try {
       plan = planOf(await readForm(context.request));
     } catch (error) {
-      if (error instanceof FormFault) return htmlResponse(error.status, createRefusalPage(error.refusal, error.field, error.why));
+      if (error instanceof FormFault) return htmlResponse(error.status, createRefusalPage(error.refusal, error.field, error));
       throw error;
     }
     const answer = await (context.directory as CaseDirectory).create(context.assertion, plan);

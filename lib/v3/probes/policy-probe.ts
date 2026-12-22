@@ -31,17 +31,22 @@ export const POLICY_PATH_RE =
 export const POLICY_LINK_TEXT_RE =
   /(?:\bprivacy\s*(?:policy|notice|statement)\b|^privacy$|\bdatenschutz(?:erkl[äa]rung|hinweise)?\b|\bpolitique\s+de\s+confidentialit[ée]\b|\bconfidentialit[ée]\b|\bpol[íi]tica\s+de\s+privacidad\b|\baviso\s+de\s+privacidad\b|\binformativa\s+(?:sulla\s+)?privacy\b|\bprivacybeleid\b|\bpol[íi]tica\s+de\s+privacidade\b|\bintegritetspolicy\b|\bpolityka\s+prywatno[śs]ci\b|プライバシーポリシー|個人情報保護方針|隐私政策|隱私權政策|개인정보\s*처리방침)/i;
 
+/** Topic archives about privacy are not notices of the site's own practices. */
+export function isPrivacyTopicPathV3(pathname: string) {
+  return /\/(?:issues?|topics?|tags?|categor(?:y|ies))\/privacy(?:\.html?)?\/?$/i.test(pathname);
+}
+
 const MISSING_PAGE = /\b(?:404|not found|page (?:missing|unavailable)|page (?:could not|cannot) be found|page introuvable|seite nicht gefunden|página no encontrada)\b/i;
 
 /** A redirect must establish the policy's identity again on the page actually read. */
 export function isPolicyDestinationV3(
-  selectedUrl: string,
   page: { url: string; title: string; headings: readonly string[]; text: string },
   siteRegistrableDomain: string,
   registrableDomain: (host: string) => string
 ): boolean {
   const landed = new URL(page.url);
   if (landed.protocol !== "http:" && landed.protocol !== "https:") return false;
+  if (isPrivacyTopicPathV3(landed.pathname)) return false;
   const reg = registrableDomain(landed.hostname).toLowerCase();
   if (reg !== siteRegistrableDomain && !POLICY_HOSTING_DOMAINS.has(reg)) return false;
 
@@ -49,13 +54,15 @@ export function isPolicyDestinationV3(
   const labels = [page.title, ...page.headings].map((s) => s.trim().replace(/\s+/g, " "));
   const opening = page.text.trimStart().slice(0, 256).split(/\r?\n/, 1)[0];
   if (labels.some((s) => MISSING_PAGE.test(s)) || MISSING_PAGE.test(opening)) return false;
-  // A changed query can select another document even on the same path.
-  if (selectedUrl === page.url && POLICY_PATH_RE.test(landed.pathname)) return true;
-
-  // A localized or hosted policy can have an opaque path. Its own title or
-  // heading can identify it. A footer link on an unrelated page cannot.
-  return labels.some((s) => POLICY_LINK_TEXT_RE.test(s)) ||
-    (POLICY_PATH_RE.test(landed.pathname) && POLICY_LINK_TEXT_RE.test(opening));
+  // A URL locates a candidate. Its document must identify itself. A plain
+  // "Privacy" heading, a list of notices and a navigation link do not suffice.
+  const directory = /\bprivacy (?:(?:policy|notice|statement) )?(?:cent(?:er|re)|hub|portal|dashboard|choices|preferences|policies|notices|index|directory)\b/i;
+  // The opening text can be a navigation link and later headings can name
+  // other documents. Require the title or first visible, unlinked heading.
+  const primary = labels.slice(0, 2);
+  if (primary.some(s => directory.test(s))) return false;
+  return primary.some(label => !/^privacy$/i.test(label) &&
+    (POLICY_LINK_TEXT_RE.test(label) || /\bprivacy (?:practices|terms)\b/i.test(label)));
 }
 
 // The wire format cannot express conditions, a sale-only promise, or merely
@@ -151,7 +158,7 @@ export function selectPrivacyPolicyUrlV3(
     const reg = registrableDomain(parsed.hostname).toLowerCase();
     const isSameSite = reg === siteReg;
     const isPolicyHost = POLICY_HOSTING_DOMAINS.has(reg);
-    if (!isSameSite && !isPolicyHost) continue;
+    if ((!isSameSite && !isPolicyHost) || isPrivacyTopicPathV3(parsed.pathname)) continue;
 
     let score = 0;
     if (POLICY_PATH_RE.test(parsed.pathname)) score += 60;

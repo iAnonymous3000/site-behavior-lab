@@ -1,5 +1,5 @@
 import type { Variant } from "../journey/plan";
-import { condition, DOCUMENT, type Sample } from "./observations";
+import { condition, DOCUMENT, noticeCoverage, type Sample } from "./observations";
 import { routesIncomplete } from "./collection";
 import { hasReview, repeats } from "./protocol";
 import type { Case } from "./record";
@@ -46,12 +46,13 @@ export function coverage(file: Case, all: Sample[]) {
   const unavailable = (title: string) => add(title, stopped ? "not reached" : truncated ? "untested" : "unsupported",
     stopped ? "The study stopped before coverage could be established." :
     truncated ? "Link discovery was limited. No eligible match in the inspected links." : "No eligible match in the inspected links.", discovery);
-  const notices = discovery.filter(s => s.visit!.notice?.identified);
-  if (!notices.length) unavailable("Privacy notice");
+  const { candidates, identified: notices, incomplete: issues } = noticeCoverage(discovery);
+  if (candidates.length && !notices.length) {
+    add("Privacy notice", "incomplete", "A candidate page was visited but the privacy notice could not be confirmed. Check the original document.", candidates);
+  } else if (!notices.length) unavailable("Privacy notice");
   else {
-    const issues = notices.some(s => !s.usable || s.visit!.notice!.truncated);
     add("Privacy notice", issues ? "incomplete" : "single",
-      notices.length + " identified. " + (issues ? "Check document gaps or truncation." : "Only supported statements can be compared."), notices);
+      notices.length + " identified. " + (issues ? "Check document gaps or truncation." : "Only supported statements can be compared."), issues ? candidates : notices);
   }
   if (hasReview(file.intent.version)) {
     for (const kind of ["vendors", "cookie-notice"] as const) {

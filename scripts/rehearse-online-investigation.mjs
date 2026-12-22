@@ -28,7 +28,8 @@ const { sendsDnt, sendsGpc } = load("v3/journey/plan");
 const { browserProcessEnvironment } = load("browser-process-env");
 const directory = await mkdtemp(join(tmpdir(), "sbl-investigation-"));
 const denied = process.argv[3] === "--denied";
-const quiet = process.argv[3] === "--quiet";
+const directoryCase = process.argv[3] === "--directory";
+const quiet = process.argv[3] === "--quiet" || directoryCase;
 const unconfirmed = process.argv[3] === "--unconfirmed";
 const variable = process.argv[3] === "--variable";
 const contexts = process.argv[3] === "--contexts";
@@ -53,10 +54,19 @@ const intent = {
 const before = "238572.1436613790", after = "124163.1197218190";
 
 function html(path) {
+  if (directoryCase && path === "/") {
+    return '<!doctype html><title>Public information</title><h1>Public information</h1>' +
+      '<p>Read the notices for our services.</p><a href="/privacy">Privacy</a>';
+  }
+  if (directoryCase && path === "/privacy") {
+    return '<!doctype html><title>Privacy Center</title><h1>Privacy Center</h1><p>Choose a service to read its notice.</p>' +
+      '<a href="/legal/privacy-policy"><h2>Privacy policy</h2></a>';
+  }
   if (quiet) return `<!doctype html><title>Public information</title><body style="height:2500px">
-    <h1>Public information</h1><p>Test an empty measurement inventory with a qualified statement.</p>
+    <h1>${path === "/" ? "Public information" : "Website privacy policy"}</h1>
+    <p>Test an empty measurement inventory with a qualified statement.</p>
     ${path === "/" ? '<a href="/legal/privacy-policy">Privacy policy</a>' :
-      '<h2>Website privacy policy</h2><p>For registered users only, we do not use Google Analytics.</p><p>Our services may track some pages.</p>'}
+      '<p>For registered users only, we do not use Google Analytics.</p><p>Our services may track some pages.</p>'}
     </body>`;
   if (variable) {
     const active = phase.variant === "gpc" && phase.round === 1;
@@ -119,7 +129,7 @@ function html(path) {
     }
     </script></body></html>`;
   return `<!doctype html><html lang="en" data-country-code="US" data-needs-consent="False">
-    <title>Independent cookie fixture</title><body style="height:3100px"><h1>Field notes</h1>
+    <title>Independent cookie fixture</title><body style="height:3100px"><h1>${path === paths[1] ? "Privacy policy" : path === paths[4] ? "Website privacy notice" : "Field notes"}</h1>
     <a href="/legal/privacy-policy">Privacy policy</a>
     <a href="/pricing">Plans</a>
     <a href="https://example.net/checkout?device_id=fixture-secret">Checkout</a>
@@ -225,7 +235,7 @@ try {
       }
       if (url.pathname === paths[5]) { res.writeHead(302, { location: "/en-US" + paths[5] }).end(); return; }
       if (url.pathname === "/en-US" + paths[5]) url.pathname = paths[5];
-      if (!paths.includes(url.pathname) && !(variable && url.pathname === "/privacy-and-security") && !(notice && ["/vendors", "/cookies"].includes(url.pathname))) { res.writeHead(404).end(); return; }
+      if (!paths.includes(url.pathname) && !(directoryCase && url.pathname === "/privacy") && !(variable && url.pathname === "/privacy-and-security") && !(notice && ["/vendors", "/cookies"].includes(url.pathname))) { res.writeHead(404).end(); return; }
       res.writeHead(200, { "Content-Type": "text/html;charset=UTF-8", "Cache-Control": "no-store" }).end(html(url.pathname));
     });
   server.listen(0, "127.0.0.1");
@@ -285,7 +295,13 @@ try {
     assert.ok(report.all.every(s => s.usable && !s.visit.recipients.some(r => r.site !== "example.org")));
     assert.ok(report.matrix.find(m => m.mode === "default").metrics.collection.tested === 2);
     assert.equal(report.matrix.find(m => m.mode === "default").metrics.collection.yes, 0);
-    assert.ok(log.every(e => ["/", "/favicon.ico", paths[1]].includes(e.path)));
+    if (directoryCase) {
+      assert.deepEqual(evidence.discovery.map(d => [d.path, d.visit.document, d.visit.notice?.identified ?? false]), [
+        ["/", "entry", false], ["/privacy", "notice", false], [paths[1], "web-notice", true]
+      ]);
+      assert.equal(log.filter(e => e.path === paths[1]).length, 1);
+    }
+    assert.ok(log.every(e => ["/", "/favicon.ico", paths[1], ...(directoryCase ? ["/privacy"] : [])].includes(e.path)));
   } else if (unconfirmed) {
     const report = analyze(result);
     const choices = report.all.filter(s => s.mode === "analytics-off" && s.step.role === "settings");

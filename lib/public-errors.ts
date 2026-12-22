@@ -24,6 +24,18 @@ export class PublicFacingError extends Error {
   }
 }
 
+/** Only constant labels enter operator logs. Never include exception fields. */
+export function operatorFailureKind(error: unknown) {
+  if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+  if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
+  return "unexpected";
+}
+
+export const REPORT_PREPARATION_FAILED =
+  "The visit ran. The scanner could not prepare a verified report. No link was created. Starting again makes a new visit.";
+
+export type ScanStage = "parse" | "rate-limit" | "context" | "scan" | "project" | "persist";
+
 export class PublicScanError extends PublicFacingError {
   constructor(message: string, status = 400, failureCause?: ScanFailureCause, retryAfterSeconds?: number) {
     super(message, status, "PublicScanError", failureCause, retryAfterSeconds);
@@ -43,7 +55,7 @@ export class PublicScanError extends PublicFacingError {
  * scrubbed message already carries its own advice, and classifying an error we
  * could not identify would be the same guess this whole mechanism removed.
  */
-export function toPublicError(error: unknown): {
+export function toPublicError(error: unknown, stage?: ScanStage): {
   message: string;
   status: number;
   cause?: ScanFailureCause;
@@ -62,7 +74,10 @@ export function toPublicError(error: unknown): {
     };
   }
 
-  console.error(error);
+  // Provider and browser errors can contain full URLs, values or private
+  // paths even in their name and code. Log only the caller's fixed stage.
+  if (stage) console.error("[v3/scan] unexpected failure", { stage });
+  else console.error("Unexpected service failure.");
   return { message: "The service could not complete this request. Try again later.", status: 500 };
 }
 

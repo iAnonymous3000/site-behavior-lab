@@ -57,12 +57,13 @@ type FixtureControls = Pick<ScanSiteV3Deps, "adblockEngine" | "maxRequests"> & {
   repetitions?: number;
   documentStatus?: (gpc?: string) => number;
   policyStatus?: 200 | 404;
+  policyHeading?: boolean;
 };
 
 async function visitSeries(
   request: Omit<ScanRequestV3, "url">,
   body: (prefix: string, port: number) => string,
-  { repetitions = 1, documentStatus, policyStatus, ...controls }: FixtureControls = {}
+  { repetitions = 1, documentStatus, policyStatus, policyHeading, ...controls }: FixtureControls = {}
 ) {
   const logs = new Map<string, Receipt[]>();
   const policyReads: Receipt[] = [];
@@ -91,6 +92,7 @@ async function visitSeries(
       res.writeHead(policyStatus, { "Content-Type": "text/html", "Set-Cookie": "policy=seen; Path=/" });
       res.end(`<!doctype html><html lang="en"><head><link rel="icon" href="data:,"></head><body>
         <script>localStorage.setItem("policy", "seen")</script>
+        ${policyHeading ? "<h1>Privacy Policy</h1>" : '<nav><a href="/policy">Privacy Policy</a></nav><h1 hidden>Privacy Policy</h1>'}
         <p>We honor Global Privacy Control (GPC) signals sent by your browser.</p>
         <p>${"The local store retains order details to process purchases and respond to returns. ".repeat(6)}</p>
         </body></html>`);
@@ -298,12 +300,12 @@ function banner(withReject: boolean, evidence: "registered" | "absent" = "regist
     </div>`;
 }
 
-for (const policyStatus of [200, 404] as const) {
-  test(`only the lead reads the policy and its HTTP ${policyStatus} response stays outside the measured visits`, async () => {
+for (const [policyStatus, policyHeading] of [[200, true], [200, false], [404, true]] as const) {
+  test(`only the lead reads the policy and its HTTP ${policyStatus} response stays outside the measured visits (${policyHeading ? "named" : "unnamed"})`, async () => {
     const { arms, receipts, policyReceipts, report } = await visit(
       { comparisons: ["gpc"], policyCheck: true },
       () => '<a href="privacy-policy">Privacy Policy</a>',
-      { policyStatus }
+      { policyStatus, policyHeading }
     );
     assert.deepEqual(receipts.map(paths), [["/", "control.js"], ["/", "control.js"]]);
     const url = new URL("privacy-policy", receipts[0][1].url).href;
@@ -312,12 +314,13 @@ for (const policyStatus of [200, 404] as const) {
       assert.deepEqual(arm.cookies, []);
       assert.deepEqual(arm.storage, []);
     }
-    if (policyStatus === 200) {
+    if (policyStatus === 200 && policyHeading) {
       assert.equal(arms[0].probes.policy.status, "complete");
       assert.equal(arms[0].policy?.url, url);
       assert.ok(arms[0].policy?.claims.some((claim) => claim.kind === "honors-gpc"));
     } else {
-      assert.equal(arms[0].probes.policy.reason, "policy-fetch-failed");
+      assert.equal(arms[0].probes.policy.status, "unavailable");
+      assert.equal(arms[0].probes.policy.reason, policyStatus === 404 ? "policy-fetch-failed" : "policy-destination-unverified");
       assert.equal(arms[0].policy, null);
     }
     assert.equal(arms[1].probes.policy.status, "skipped");

@@ -1,5 +1,5 @@
 import { reportSiteDomainV3 } from "../entity-evidence";
-import { qualifyPageSubjectV3 } from "../page-subject";
+import { qualifyRecordedVisitV3 } from "../page-subject";
 import { isKnownCuratedParentOrgV3 } from "../entity-catalog";
 import { redactUrlV3, reportV3Digest, storedReportV3Digest } from "../redaction";
 import { countProbeStatusV3 } from "../count-format";
@@ -72,11 +72,12 @@ export function prepareIndexedReportWrite(
     : countElevatedFingerprintKindsV3(report.leadArm.fingerprinting);
   // The typing test is withheld before sbl-v3.2.0, when its completeness rule changed.
   const typingWithheld = isTypingTestWithheldV3(report.provenance.scannerVersion);
-  const indexedKeystrokeLeaksCount = typingWithheld ? 0 : s.keystrokeLeaksCount;
+  const view = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion);
+  const indexedKeystrokeLeaksCount = typingWithheld ? 0 : view.summary.keystrokeLeaksCount;
   const indexedKeystrokeFieldsTyped = typingWithheld ? 0 : report.leadArm.keystrokes.fieldsTyped;
   const indexedKeystrokeProbeStatus: ProbeCoverageStatus | null = typingWithheld
     ? null
-    : (countProbeStatusV3(report.leadArm.probes.keystrokes) ?? null);
+    : (countProbeStatusV3(view.probes.keystrokes) ?? null);
   const indexedDerivedCountsVersion = olderScanner ? null : DERIVED_COUNTS_VERSION_V3;
   const indexedTypingCountsVersion = typingWithheld ? null : TYPING_COUNTS_VERSION_V3;
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
@@ -157,7 +158,7 @@ export function prepareIndexedReportWrite(
     visibility,
     egress_region: report.provenance.egressRegion,
     device: report.leadArm.conditions.device,
-    load_outcome: qualifyPageSubjectV3(report.leadArm, report.provenance.scannerVersion).loadOutcome,
+    load_outcome: view.loadOutcome,
     http_status: report.leadArm.httpStatus,
     total_requests: s.totalRequests,
     third_party_requests: s.thirdPartyRequests,

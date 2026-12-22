@@ -9,6 +9,7 @@
     "rootDir": ".",
     "types": ["node"]
   },
+  "files": ["lib/investigation-seam.test.ts"],
   "include": ["lib/**/*.ts"],
   "exclude": [
     "node_modules",

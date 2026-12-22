@@ -5,10 +5,10 @@ import {
   publicErrorBody, publicErrorHeaders, PublicFacingError, PublicScanError, toPublicError
 } from "@/lib/public-errors";
 import {
-  acquireInvestigationSlot, assertRateLimit, clientKeyFromRequest, MAX_BODY_BYTES
+  acquireInvestigationSlot, assertRateLimit, clientKeyFromRequest, MAX_BODY_BYTES, peekRateLimit
 } from "@/lib/scan-limits";
 import {
-  ADMISSION_HEADER, ADMISSION_VERSION, INVESTIGATION_COST, LEGACY_VERSION, parseInvestigation
+  ADMISSION_HEADER, ADMISSION_VERSION, INVESTIGATION_COST, LEGACY_VERSION, parseInvestigation, SLOT_REFUSAL_HEADER
 } from "@/lib/v3/online/protocol";
 import { investigate } from "@/lib/v3/online/run";
 import { investigationStream } from "@/lib/v3/online/stream";
@@ -39,9 +39,21 @@ export async function POST(request: Request) {
     if (!plan.ok) throw new PublicScanError(plan.message, plan.status, plan.cause);
     const deployment = managed && plan.intent.version !== LEGACY_VERSION ? recordedBuildCommit() : undefined;
     if (deployment === null) throw new PublicScanError("Scanner build information unavailable.", 503);
-    assertRateLimit(clientKeyFromRequest(request), Date.now(), INVESTIGATION_COST);
-    release = await acquireInvestigationSlot(request.signal);
+    const client = clientKeyFromRequest(request);
+    peekRateLimit(client, Date.now(), INVESTIGATION_COST);
+    try {
+      release = await acquireInvestigationSlot(request.signal);
+    } catch (error) {
+      // Only this refusal proves no browser work began. Other failures,
+      // including a lost response, must not authorize a quota reversal.
+      if (!(error instanceof PublicScanError) || error.failureCause !== "scanner-busy") throw error;
+      const issue = toPublicError(new PublicScanError(error.message, 503, "scanner-busy", 30));
+      const headers = publicErrorHeaders(issue);
+      if (managed) headers[SLOT_REFUSAL_HEADER] = "scanner-busy";
+      return withScanCors(request, Response.json(publicErrorBody(issue), { status: issue.status, headers }));
+    }
     request.signal.throwIfAborted();
+    assertRateLimit(client, Date.now(), INVESTIGATION_COST);
     return withScanCors(request, investigationStream(plan.intent, request.signal, investigate, release, deployment));
   } catch (error) {
     release?.();

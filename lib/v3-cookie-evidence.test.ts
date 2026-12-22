@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { fixtureReceiptV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { investigationQuestions } from "./v3/investigation-questions";
 import { verifyReportV3Json } from "./v3/cli/formatters";
 import { submitV3RuntimeScan } from "./v3/client-scan";
 import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
@@ -126,4 +127,16 @@ test("browser submission and durable storage reject inconsistent cookies before 
   await assert.rejects(browserRead(report), badCookie);
   await assert.rejects(saveReportV3(blobs, report), badCookie);
   await assert.rejects(loadReportV3(blobs, report.reportId), badCookie);
+});
+
+test("a rounded zero expiry is still non-session evidence, including in a partial capture", () => {
+  const arm = makeSyntheticArmV3();
+  const short = { ...arm.cookies[0], session: false, ttlDays: 0, thirdParty: true };
+  arm.cookies = [short, { ...short, session: true, ttlDays: null }];
+  const answer = () => investigationQuestions(arm, "/leadArm", true).find(q => q.topic === "storage")!.answer;
+  assert.match(answer(), /^1 cookie .*1 third-party cookie/);
+  arm.probes.cookies = { status: "partial", reason: "cookie-cap-reached" };
+  assert.match(answer(), /^At least 1 cookie/);
+  arm.cookies = [];
+  assert.match(answer(), /unknown/);
 });

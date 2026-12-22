@@ -127,7 +127,9 @@ export default function PrivacyPage() {
           the key fingerprint offline.
         </p>
         <p>
-          A separate quota ledger records a client hash and admission time. It checks a rolling 24-hour
+          A separate quota ledger records a client hash and admission time under a random row number
+          so the scanner can reverse an admission if it has no slot. The ledger contains no study ID or
+          tested domain. It checks a rolling 24-hour
           window and prunes older rows on subsequent quota checks. Other service limits and infrastructure
           logs still apply. Closing the tab ends access to the streamed result unless you saved it.
         </p>

@@ -39,13 +39,13 @@ export function examples(report: ScanReportV3, question: VisitQuestion): Example
   }
   if (question.topic === "storage" && !armCountDisplayV3(arm, "cookies").label) {
     return arm.cookies.flatMap((row, i) => {
-      if (row.session || !row.ttlDays || row.ttlDays < 0) return [];
+      if (row.session !== false || row.ttlDays === null || row.ttlDays < 0) return [];
       const label = row.name === "_ga" ? "_ga" : row.name.startsWith("_ga_") ? "_ga_… family" :
         row.name === "_gid" ? "_gid" : row.name === "_fbp" ? "_fbp" : null;
       if (!label) return [];
       return [{ pointer: "/leadArm/cookies/" + i,
-        fact: label + " · " + (row.thirdParty ? "third-party" : "first-party") + " · about " +
-          row.ttlDays + " days remaining in the browser" }];
+        fact: label + " · " + (row.thirdParty ? "third-party" : "first-party") + " · " +
+          (row.ttlDays === 0 ? "non-session, remaining time rounded to 0 days" : "about " + row.ttlDays + " days remaining in the browser") }];
     }).slice(0, 5);
   }
   return [];

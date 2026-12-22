@@ -125,6 +125,12 @@ distinguishes a failed load from a measurement that did not run.
   A logged attempt alone cannot establish a typing leak. An unresolved
   interception still keeps HTTP coverage partial. The scanner withholds
   the uncertain destination and retains any verified earlier redirect.
+  From `sbl-v3.31.0`, the scanner uses the client's address and observed
+  registration scopes to attribute a service worker response. A worker
+  can handle a request to a different host. A missing or ambiguous scope
+  can leave a response unattributed even when Chromium marked it as
+  handled. Earlier per-worker counts can miss or misattribute responses.
+  No count can establish whether the worker contacted a remote server.
   Shared worker traffic
   is recorded only after attachment. Shared workers and missed worker
   sessions keep HTTP and WebSocket coverage partial. A complete network
@@ -137,8 +143,19 @@ distinguishes a failed load from a measurement that did not run.
   Reddit checks read explicitly URL-encoded forms. An undecoded body
   leaves the result partial even when the URL supplies an event or a
   contact field. Older scanners could report complete coverage in this case.
+  From `sbl-v3.31.0`, the scanner checks supported contact fields within
+  nested Zaraz JSON. A contact field in a client object does not establish
+  an event. An unreadable POST body on the collection path leaves coverage
+  incomplete without assigning an event. The scanner recognizes Clarity
+  collection requests without decoding the opaque payload. The reader
+  treats older Zaraz groups and all such Clarity groups as incomplete.
+  An empty identifier list on a partially read message cannot establish
+  absence.
 - **Browser state.** Cookies and storage are snapshots. Values can appear
-  and disappear between reads. A key's phase records when the scanner first
+  and disappear between reads. A cookie with an explicit expiry can have
+  less than half a tenth of a day remaining and round to zero. Its session
+  flag determines whether an expiry was recorded. Browser expiry cannot
+  establish server retention. A key's phase records when the scanner first
   saw it. The page may have written it earlier. The report includes storage keys, IndexedDB
   database names and Cache Storage names across frames, omitting values.
   Database and cache names are read only at the end, in the default bucket.
@@ -246,10 +263,25 @@ distinguishes a failed load from a measurement that did not run.
   scanner could not fully capture can also make beacon coverage partial.
   Starting with `sbl-v3.7.0`, requests, typing evidence, WebSocket messages
   and beacons share one cutoff before DNS enrichment. A later response
-  cannot confirm a dispatch that was uncertain at that cutoff. Comparisons
-  across scanner versions are withheld.
+  cannot confirm a dispatch that was uncertain at that cutoff.
+  From `sbl-v3.31.0`, a match on a plain HTTP request needs a recorded
+  response from that hop. The scanner can read a status from Chromium’s
+  [responseReceivedExtraInfo event](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/Network.pdl#L1641-L1663)
+  when a single response is unambiguous and there is no redirect. This
+  includes responses hidden from the page by cross-origin rules. A status
+  cannot establish that page scripts could read the response. Chromium
+  can report outgoing headers even if the proxy never connects.
+  A server can also receive a request and close
+  without replying. Both can leave an inconclusive result. An earlier
+  redirect with its own reply still counts. Older reports lack a link
+  between a specific request and its typing match, so the reader withholds
+  HTTP matches to a host with an unanswered plain HTTP typing attempt.
+  Comparisons across scanner versions are withheld.
 - **Comparisons.** A visit window runs from initial load through the typing
   phase, excluding separate policy retrieval. The windows can differ.
+  Visits can overlap and appear to come from the same public IP address.
+  The site may link them, throttle requests or change what it returns.
+  Separate browser profiles cannot isolate that effect.
   We require matching recorded final origins and paths, devices, scroll
   and typing settings. Query values, fragments and changes to page content
   cannot be compared. For saved reports check the original targets, final
@@ -287,6 +319,16 @@ distinguishes a failed load from a measurement that did not run.
 - **Policy.** Only the lead visit attempts a separate read of a linked
   policy page. Those requests are outside the main counts. Missing links,
   incomplete text and context outside a quoted passage limit the result.
+  From `sbl-v3.31.0` the title or first visible, unlinked `h1` must identify
+  the policy. This can miss real notices with other layouts. The scanner
+  samples its address and up to 250,000 characters of visible text every
+  250 ms for up to 13 intervals within a four-second evaluation limit.
+  The last sample must show a complete document after three unchanged
+  intervals, or six below 3,000 characters. A later replacement can still
+  escape detection. Earlier reads below 3,000 characters lack this check.
+  The reader withholds those cross-checks. It also excludes recognized
+  topic archives such as `/issues/privacy`. Longer reads can still contain
+  incomplete text. Confirm the applicable notice manually.
 - **Global Privacy Control.** In a fresh control profile, Chromium 159 left
   the JavaScript property absent. Chromium 161 exposed a getter returning
   `false` in the page, frame and worker controls. Neither sent a GPC header.

@@ -1,5 +1,6 @@
 /** Discovery uses rendered anchors only. Never guess a path, follow an
  * arbitrary frame, replay a credential or carry a query into another visit. */
+import { isPrivacyTopicPathV3 } from "../probes/policy-probe";
 import { sameWebsiteName } from "../website-name";
 import { check, oneOf } from "../journey/shape";
 import { readOrigin } from "./protocol";
@@ -58,6 +59,7 @@ export type Link = { href: string; label: string };
 export type Target = { purpose: Purpose; path: string };
 
 function rank(path: string, label: string, role: Purpose) {
+  if ((role === "notice" || role === "web-notice") && isPrivacyTopicPathV3(path)) return 0;
   const slug = decodeURIComponent(path).toLowerCase().replace(/\.(?:html?|php|aspx?)\/?$/, "").replace(/[-_/]/g, " ").trim();
   const l = label.trim().replace(/\s+/g, " ").toLowerCase();
   const settings = /\b(?:cookie|consent|privacy) (?:preferences|settings|controls|choices|options|management|center|centre)$/.test(slug);
@@ -118,4 +120,16 @@ export function chooseDocument(origin: string, links: readonly Link[], role: Pur
     } catch { /* Not a public HTTP document. */ }
   }
   return best;
+}
+
+/** Use the existing website-notice slot for a directory's single explicit
+ * policy link. Preserve the same-origin, public-path and deduplication rules. */
+export function directoryNotice(origin: string, links: readonly Link[], visited: Set<string>): Target | null {
+  const paths = new Set<string>();
+  for (const link of links) {
+    if (!/^(?:our |website )?privacy (?:notice|policy|statement)$/i.test(link.label.trim())) continue;
+    const target = chooseDocument(origin, [link], "notice", visited);
+    if (target) paths.add(target.path);
+  }
+  return paths.size === 1 ? { purpose: "web-notice", path: [...paths][0] } : null;
 }

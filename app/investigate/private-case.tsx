@@ -317,6 +317,7 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
       <History book={book} />
     </fieldset>
     <p className={s.muted}>Up to three chronological studies of the same site and 100 log entries. Retest only with current permission.
+      Automatic comparisons require the same signed scanner revision and matching checks.
       Reopen a saved case from Investigate a website.</p>
   </section>;
 }

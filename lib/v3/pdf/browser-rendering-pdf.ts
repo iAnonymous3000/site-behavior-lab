@@ -102,7 +102,8 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
     .map((b) => {
       const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
       const endpointMode = beaconEndpointModeLabelV3(b);
-      return `<tr><td>${esc(beaconDisplayNamesV3(b).platform)}</td><td>${esc(b.endpointHost)}</td><td>${esc(endpointMode)}</td><td>${esc(b.events.join(", "))}</td><td>${esc(contactIds.join(", ") || "none")}</td></tr>`;
+      const empty = b.complete ? "none" : "Not fully read";
+      return `<tr><td>${esc(beaconDisplayNamesV3(b).platform)}</td><td>${esc(b.endpointHost)}</td><td>${esc(endpointMode)}</td><td>${esc(b.events.join(", ") || empty)}</td><td>${esc(contactIds.join(", ") || empty)}</td></tr>`;
     })
     .join("");
 

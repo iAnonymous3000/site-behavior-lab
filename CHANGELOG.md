@@ -197,6 +197,40 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.31.0` checks the identity and stability of a linked policy,
+  checks nested Zaraz fields, marks opaque Clarity payloads incomplete and
+  attributes service worker responses using the requesting client. Rerun
+  both visits on the same scanner version for a comparison.
+- A plain HTTP typing attempt can reach the scanner’s proxy and stop there.
+  From `sbl-v3.31.0`, a final HTTP destination needs a recorded response
+  before the typing test counts a transmission. Older reports remain
+  verifiable. Readers withhold ambiguous matches at affected hosts. None
+  of the 78 visits in the 26 published v3 reports had such a match.
+- Of 26 published v3 reports, four have short policy reads without a settling
+  check (The Guardian, Healthline, Khan Academy and Project Gutenberg). The
+  reader withholds these cross-checks, including 40 unmatched service names
+  across the first three. One further report (EFF) read a topic page at
+  `/issues/privacy`. The reader withholds that policy check as well.
+  The web report marks empty event and contact-field lists as “Not fully
+  read” in five incomplete GA4 groups across NPR, WebMD and Creative
+  Commons. The PDF lists only the lead visit’s groups, so two rows change
+  there (WebMD and Creative Commons). No published v3 report contained
+  a Clarity or Zaraz group. Recorded reports and their digests remain intact.
+- The investigation desk counts cookies with an explicit expiry even when
+  the lifetime rounds to zero. This affects 128 cookie records in 37 visits
+  across 14 published reports. Coverage limits still apply.
+- Online studies distinguish unverified notices from missing service names
+  and inconclusive cookie matches from mismatches. Watch alerts detect
+  changed tracking delegations and policy names even when totals agree.
+  Retests flag a different scanner build.
+- Online investigations warn before leaving unsaved evidence when the
+  browser allows it. A confirmed refusal for lack of a browser slot can
+  restore the start allowance. The attempt limit stays in force. Scan
+  errors distinguish clock differences and failures after a visit.
+- The private case verifier can explicitly check a mix of signed and unsigned
+  inputs. Workspace recovery distinguishes uncertain writes from confirmed
+  saves. Report cleanup retains malformed reservations for review and
+  reports a failed pass. Routine failure logs omit untrusted error text.
 - Earlier reports reopen under the rules that produced their consent and
   typing summaries. The reader withholds conclusions that depend on
   missing evidence. Failed marker-bearing requests limit negative results.

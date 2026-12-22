@@ -2023,12 +2023,23 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
   const scroll = arm.phases.filter(phase => phase.name === "scroll-interaction");
   const incomplete = unsupported(arm) || arm.loadOutcome !== "ok" || ["document-changed", "document-unverified"].includes(arm.gpcPageReadbackReason) ||
     (arm.conditions.scrollCheck && (scroll.length !== 1 || scroll[0].status !== "completed" || scroll[0].reason));
+  // Recompute the reader correction from the pinned source. A raw
+  // "complete" is insufficient for pre-settling short reads and topics.
+  const withheldPolicy = arm.probes.policy.status === "complete" && arm.policy &&
+    ((Number(/^sbl-v3\.(\d+)\./.exec(scannerVersion)?.[1]) < 31 && arm.policy.textLength < 3000) ||
+      /\/(?:issues?|topics?|tags?|categor(?:y|ies))\/privacy(?:\.html?)?\/?$/i.test(new URL(arm.policy.url).pathname));
+  if (withheldPolicy && (file.visits[0].policy !== null ||
+      !text.includes("| Privacy policy | unavailable | No") ||
+      !row.coverage?.policy?.gaps?.includes("policy-text"))) {
+    fail(`agent summary restores an unsupported policy check for ${reportId}`);
+  }
   for (const name of ["network", "keystrokes", "beacons", "consent", "fingerprinting", "cname", "policy"]) {
     const coverage = row.coverage?.[name];
     const probe = arm.probes[name];
+    const expectedStatus = name === "policy" && withheldPolicy ? "unavailable" : probe.status;
     const needsNetwork = ["keystrokes", "beacons", "cname", "policy"].includes(name);
-    if (coverage?.status !== probe.status || !Array.isArray(coverage.gaps) || coverage.eligible !== (coverage.gaps.length === 0) ||
-        (coverage.eligible && (incomplete || probe.status !== "complete" || probe.reason || probe.omittedCount ||
+    if (coverage?.status !== expectedStatus || !Array.isArray(coverage.gaps) || coverage.eligible !== (coverage.gaps.length === 0) ||
+        (coverage.eligible && (incomplete || expectedStatus !== "complete" || probe.reason || probe.omittedCount ||
           (needsNetwork && !row.coverage.network.eligible)))) {
       fail(`agent summary misstates ${name} coverage for ${reportId}`);
     }

@@ -56,13 +56,15 @@ export function investigationQuestions(arm: ScanArmV3, path: string, eligible: b
   note("consent","What did the consent check establish?",describeConsentEvidenceV3(arm.consent),
     "To test persistence, confirm the saved choice and open a new document in the same profile.",
     ["consent","probes/consent"]);
-  const persisted=arm.cookies.filter(c=>!c.session && typeof c.ttlDays==="number" && c.ttlDays>0);
+  // The scanner rounds to tenths of a day. A short expiry can round
+  // to zero while remaining distinct from a session cookie.
+  const persisted=arm.cookies.filter(c=>c.session===false);
   const stored=count("cookies",persisted.length,"cookie","cookies");
   const other=count("cookies",persisted.filter(c=>c.thirdParty).length,"third-party cookie","third-party cookies");
-  note("storage","Which cookies had a lifetime beyond the session?",
-    stored ? stored+" with a positive lifetime in days. "+
+  note("storage","Which cookies had an explicit expiry?",
+    stored ? stored+" with an explicit expiry. "+
       (other ? other+" in that group." : "The third-party count is unknown.") : "The persistent cookie count is unknown.",
-    "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+    "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
     ["cookies","probes/cookies"]);
   const typing=typingEvidenceV3(arm);
   const matched=typing.observed;

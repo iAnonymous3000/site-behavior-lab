@@ -1,4 +1,5 @@
 import { fetchBytesResponseWithPolicy } from "../../client-fetch-policy";
+import { formatScanRetryWait, MAX_SCAN_RETRY_WAIT_SECONDS } from "../../scan-failure-causes";
 import { scannerSubmission } from "../client-scan";
 import { check } from "../journey/shape";
 import { verifyReceipt, type Bundle } from "./evidence";
@@ -10,11 +11,15 @@ import type { Progress } from "./record";
 export { InvestigationProblem, readStream };
 
 function refused(r: Response) {
-  const reason = r.status === 429 ? "The investigation or scan limit was reached. Try again later."
+  const header = r.headers.get("Retry-After") ?? "";
+  const seconds = /^[0-9]{1,5}$/.test(header) ? Number(header) : 0;
+  const retry = seconds > 0 && seconds <= MAX_SCAN_RETRY_WAIT_SECONDS
+    ? "Try again in about " + formatScanRetryWait(seconds) + "." : "Try again later.";
+  const reason = r.status === 429 ? "The investigation or scan limit was reached. " + retry
     : r.status === 401 ? "Check your scanner access key."
       : r.status === 403 ? "This scanner did not authorize the investigation."
         : r.status === 400 ? "Review the domain and permissions, then repeat the verification check."
-          : r.status === 503 ? "The scanner is busy or unavailable. Try again later."
+          : r.status === 503 ? "The scanner is busy or unavailable. " + retry
             : "The scanner did not return an investigation. Refresh before trying again.";
   return new InvestigationProblem(reason);
 }

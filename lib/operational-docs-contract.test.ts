@@ -1065,7 +1065,9 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
 // pull_request path filters are verified independently in
 // lib/script-test-suite-wiring.test.ts.
 test("the seam setting test runs only in the investigation workflow, as the boundaries doc says", () => {
-  const unitConfig = JSON.parse(source("tsconfig.test.json")) as { exclude?: string[] };
+  const unitConfig = JSON.parse(source("tsconfig.test.json")) as { exclude?: string[]; files?: string[] };
+  assert.ok(unitConfig.files?.includes("lib/investigation-seam.test.ts"), "the required unit suites must exercise the scanner and public readers");
+  assert.ok(!unitConfig.files?.includes("lib/investigation-seam-setting.test.ts"));
   assert.ok((unitConfig.exclude ?? []).includes("lib/investigation-*.test.ts"), "the unit tests now compile the investigation tests: re-check docs/runtime-boundaries.md");
   const investigationConfig = JSON.parse(source("tsconfig.investigation-test.json")) as { include?: string[] };
   assert.ok((investigationConfig.include ?? []).includes("lib/investigation-*.test.ts"), "the investigation build no longer compiles the seam setting test: re-check docs/runtime-boundaries.md");

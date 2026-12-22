@@ -1,7 +1,7 @@
 import { lookupEntityV3 } from "../entity-catalog";
 import { isTrackingServiceCategoryV3 } from "../schema";
 import { ROUTE } from "./flow-findings";
-import { at, type Reference, type Sample } from "./observations";
+import { at, noticeCoverage, type Reference, type Sample } from "./observations";
 import { policyResults } from "./policy-results";
 import { ambiguous } from "./notice-names";
 import { supporting, type Route } from "./review";
@@ -44,7 +44,8 @@ export function disclosures(rows: Sample[], host: string) {
   const linked = (d: Sample) => supporting(d.step.document);
   const required = docs.flatMap(d => d.visit!.detail?.review?.links ?? []);
   const openLinks = required.some(role => !full.some(d => d.step.document === role));
-  const comparable = full.length > 0 && full.length === docs.length && !openLinks &&
+  const primary = full.some(d => !linked(d));
+  const comparable = primary && !noticeCoverage(rows).incomplete && full.length === docs.length && !openLinks &&
     !docs.some(d => d.visit!.incompleteLinks);
   const mentioned = unique(full.flatMap(d => d.visit!.notice!.mentioned ?? []));
   const observationsByName = new Map<string, Observation[]>();

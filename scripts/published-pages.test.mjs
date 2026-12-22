@@ -270,6 +270,7 @@ else if(args[0]==='api') {
 } else if(args[0]==='run' && args[1]==='download') {
  const dir=args[args.indexOf('--dir')+1],name=args[args.indexOf('--name')+1];fs.mkdirSync(dir,{recursive:true});
  if(name.startsWith('exact-sha-'))fs.copyFileSync(path.join(base,'ignored/receipt.json'),path.join(dir,'site-behavior-lab-static-release-evidence.json'));
+ else if(process.env.MISSING_EXPORT==='1')process.exit(1);
  else {fs.cpSync(path.join(base,'ignored/out'),dir,{recursive:true});if(process.env.SUBSTITUTE==='1')fs.writeFileSync(path.join(dir,'index.html'),'substituted');}
 } else process.exit(2);
 `);
@@ -291,7 +292,7 @@ else if(args[0]==='api') {
   a.files = Object.keys(localContents).sort().map(file => ({path:file,bytes:Buffer.byteLength(localContents[file]),sha256:digest(localContents[file])}));
   a.bytes = a.files.reduce((sum,f)=>sum+f.bytes,0); a.manifestSha256=digest(JSON.stringify(a.files));
   await writeFile(path.join(root, "ignored/receipt.json"), JSON.stringify(r));
-  for (const mode of ["signature", "bytes", "valid"]) {
+  for (const mode of ["signature", "missing", "bytes", "valid"]) {
     await writeFile(path.join(root, "ignored/calls"), "");
     const result = spawnSync(process.execPath, ["scripts/deploy-pages.mjs"], { cwd: root, encoding: "utf8", env: {
       ...process.env, PATH: `${path.join(root,"ignored")}${path.delimiter}${process.env.PATH}`,
@@ -299,6 +300,7 @@ else if(args[0]==='api') {
       FIXTURE_ROOT:root, GITHUB_REPOSITORY:"iAnonymous3000/site-behavior-lab", GITHUB_REF:"refs/heads/production",
       GITHUB_EVENT_NAME:"push", GITHUB_SHA:localCommit, RUNNER_TEMP:path.join(root,"ignored"),
       GITHUB_OUTPUT:path.join(root,"ignored/output"), CLOUDFLARE_API_TOKEN:"fixture-only",
+      MISSING_EXPORT:mode==="missing"?"1":"",
       FAIL_SIGNATURE:mode==="signature"?"1":"", SUBSTITUTE:mode==="bytes"?"1":"",
       SITE_BEHAVIOR_LAB_BUILD_COMMIT:"", CF_PAGES_COMMIT_SHA:""
     }});
@@ -309,5 +311,6 @@ else if(args[0]==='api') {
     if(mode==="valid") assert.match(result.stderr,/PROVIDER_BOUNDARY_REACHED/);
     else assert.doesNotMatch(result.stderr,/PROVIDER_BOUNDARY_REACHED/);
     if(mode==="bytes") assert.match(result.stderr,/AssertionError/);
+    if(mode==="missing") assert.match(result.stderr,/CI run 123.*one-day export.*full main CI/);
   }
 });

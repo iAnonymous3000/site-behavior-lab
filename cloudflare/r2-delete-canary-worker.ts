@@ -37,9 +37,7 @@ const worker = {
         deleted: result.deleted
       });
     } catch (error) {
-      // The private Worker log retains bounded operator diagnostics. The
-      // response never reveals object keys, credentials, or bucket contents.
-      console.error("R2 delete canary failed", safeError(error));
+      console.error("R2 delete canary failed", error instanceof AggregateError ? "operation and cleanup" : "operation or cleanup");
       return json({
         ok: false,
         status: "failed",
@@ -85,8 +83,4 @@ function json(
       ...headers
     }
   });
-}
-
-function safeError(error: unknown): string {
-  return error instanceof Error ? error.message.slice(0, 300) : "Unknown failure";
 }

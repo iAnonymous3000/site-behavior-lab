@@ -128,7 +128,8 @@ export function compareStudies(a: Bundle, b: Bundle) {
     };
     const before = document(a), after = document(b);
     if (blocked || !before || !after || before.role !== after.role) return {
-      path, result: "No comparable document", earlierDate: null, laterDate: null, changes: []
+      path, result: before && after ? "Document comparison withheld" : "No comparable document",
+      earlierDate: before?.date ?? null, laterDate: after?.date ?? null, changes: []
     };
     const kinds = new Set([...before.notice.statements, ...after.notice.statements].map(s => s.kind));
     const changes = [...kinds].map(kind => {

@@ -9,7 +9,12 @@ const hash = x => createHash("sha256").update(x).digest("hex");
 const digest = value => hash(JSON.stringify(value, (_, v) =>
   v && typeof v === "object" && !Array.isArray(v) ?
     Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v));
-function check(path, pin, keys) {
+// Only messages constructed here may reach stderr. Parser and assertion
+// failures can include private original bytes or case notes.
+class TrustError extends Error {}
+
+function check(path, pin, keys, mixed) {
+  let signed = 0;
   assert.match(pin, /^[a-f0-9]{64}$/);
   keys.forEach(trustedKey);
   const { data, size } = readDocument(path, 51 * 1024 * 1024 + 512 * 1024);
@@ -65,10 +70,12 @@ function check(path, pin, keys) {
       let signature = "unsigned";
       if (Object.hasOwn(file, "receipt")) {
         const trusted = keys.find(k => k.publicKey === file.receipt.proof.publicKey);
-        assert.ok(trusted);
+        if (!trusted) throw new TrustError(`Study ${studies.size + 1} needs a matching trusted key.`);
         signature = verifyStudy(file, trusted).signature;
+        signed++;
       } else {
-        assert.equal(keys.length, 0);
+        if (keys.length && !mixed) throw new TrustError(
+          `Study ${studies.size + 1} is unsigned. Use --mixed only if you expect both signed and unsigned studies.`);
         assert.deepEqual(Object.keys(file).sort(), ["evidence", "sha256"]);
       }
       records.set(record.study, file.evidence);
@@ -80,17 +87,23 @@ function check(path, pin, keys) {
   assert.equal(schema, edition);
   assert.equal(checkpoint, digest({ schema, interpretation, entries: log.length, latest: previous }));
   assert.equal(pin, checkpoint);
+  if (mixed && (!signed || signed === studies.size)) {
+    throw new TrustError("--mixed requires both signed and unsigned studies and a trusted key for each signer.");
+  }
   return { checkpoint, transfers, snapshots, entries: log.length, studies: [...studies.values()],
-    scope: "Checkpoint and bytes checked. Notes, dates and roles are self-reported. Reopen the case for schema, observation and derivative checks." };
+    scope: "Checkpoint and bytes checked. " + (signed < studies.size ? "Unsigned studies have no verified issuer. " : "") +
+      "Notes, dates and roles are self-reported. Reopen the case for schema, observation and derivative checks." };
 }
 try {
   if (process.argv.length < 4) {
-    console.error("Usage · node scripts/verify-investigation-case.mjs case.json independent-checkpoint [trusted-key.json ...]");
+    console.error("Usage · node scripts/verify-investigation-case.mjs case.json independent-checkpoint [--mixed] [trusted-key.json ...]");
     process.exitCode = 2;
   } else {
-    console.log(JSON.stringify(check(process.argv[2], process.argv[3], process.argv.slice(4).map(p => readDocument(p, 2048).data)), null, 2));
+    const mixed = process.argv[4] === "--mixed";
+    const keys = process.argv.slice(mixed ? 5 : 4).map(p => readDocument(p, 2048).data);
+    console.log(JSON.stringify(check(process.argv[2], process.argv[3], keys, mixed), null, 2));
   }
-} catch {
-  console.error("The case, independent checkpoint or signing keys could not be verified.");
+} catch (error) {
+  console.error(error instanceof TrustError ? error.message : "The case, independent checkpoint or signing keys could not be verified.");
   process.exitCode = 1;
 }

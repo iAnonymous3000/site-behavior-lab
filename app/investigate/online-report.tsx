@@ -279,8 +279,8 @@ function Detail({ record }: { record: Reference }) {
   </>;
 }
 
-export function OnlineReport({ bundle, original, imported = false, children }: {
-  bundle: Bundle; original?: string; imported?: boolean; children?: ReactNode;
+export function OnlineReport({ bundle, original, imported = false, onEvidenceDownload, children }: {
+  bundle: Bundle; original?: string; imported?: boolean; onEvidenceDownload?: () => void; children?: ReactNode;
 }) {
   const raw = useMemo(() => original ?? JSON.stringify(bundle), [bundle, original]);
   const report = useMemo(() => analyze(bundle), [bundle]);
@@ -350,10 +350,13 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
     </nav>
     <div className={c.result}>
       <div className={s.actions}>
-        <button className={c.primary} type="button" onClick={() => downloadText(raw, name + ".json", "application/json")}>Save evidence JSON</button>
+        <button className={c.primary} type="button" onClick={() => {
+          downloadText(raw, name + ".json", "application/json");
+          onEvidenceDownload?.();
+        }}>Save evidence JSON</button>
         <button type="button" onClick={() => downloadText(markdown(bundle, report), name + ".md", "text/markdown")}>Save report</button>
       </div>
-      <p className={s.muted}>Save before leaving. No share link was created. The files contain the site and document paths.</p>
+      <p className={s.muted}>Check that your evidence JSON downloaded before leaving. No share link was created. The files contain the site and document paths.</p>
       <p>{bundle.receipt ? "Signed receipt included. Compare the key below to verify the issuer." :
         "Unsigned evidence. The digest checks integrity only."}</p>
       <EvidenceCopy key={bundle.sha256} studies={[{ raw, bundle }]} />
@@ -399,7 +402,7 @@ export function OnlineReport({ bundle, original, imported = false, children }: {
       {government && <div className={c.finding}>
         <h4>Which public office should I ask?</h4>
         {office ? <p>The federal directory listed <bdi>{office.domain}</bdi> under {office.agency}
-          {" "}on {office.scanned.slice(0, 10)}. <a href={office.source} rel="noreferrer">Directory source</a>.</p> :
+          {" "}on {office.scanned.slice(0, 10)}. <a href={office.source} target="_blank" rel="noreferrer">Directory source (new tab)</a>.</p> :
           <p>The domain suggests a public service. No exact match was found in the local federal directory.</p>}
         <p>{government.limit}</p>
         {office && <p>Directory SHA-256 · <code>{office.sha256}</code></p>}

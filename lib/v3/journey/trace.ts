@@ -133,7 +133,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
         additional.flows.request(n, req, req.url(), req.method(), req.resourceType() === "script", started, payload, !!postData);
       }
       const row = reduceRequest({url:req.url(), method:req.method(), postData:payload, hasPostData:!!postData},
-        n,started,false,first,aliases,settings,markers,additional?.beacon);
+        n,started,false,first,aliases,settings,markers,additional?.beacon,() => gap("decoding"));
       if (!row) return;
       row.owner = worker ? "service-worker" : "frame";
       const headers = req.allHeaders().then(h => reduceHeaders(h,settings,aliases,additional?.refusal)).catch(() => null);
@@ -188,7 +188,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
         additional?.initiators?.request(position, id, request.url, request.method, e.type,
           e.initiator.type === "script" ? e.initiator.stack?.callFrames[0] : undefined);
       }
-      const row = reduceRequest(request,position,time(e.timestamp),top,first,aliases,settings,markers,additional?.beacon);
+      const row = reduceRequest(request,position,time(e.timestamp),top,first,aliases,settings,markers,additional?.beacon,() => gap("decoding"));
       if (row) rows.push({ id, row });
     } catch { gap("decoding"); }
   });

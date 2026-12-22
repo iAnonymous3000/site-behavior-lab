@@ -308,16 +308,40 @@ const METHODOLOGY_FACTS: {
       label: "wait after the typing test"
     },
     {
-      statement: /\bfor up to 10 seconds, and reads up to 250,000 characters\b/,
+      statement: /\ba 10-second navigation limit, and reads up to 250,000 characters\b/,
       file: POLICY_PHASE_FILE,
       text: 'const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });',
       label: "policy page load limit"
     },
     {
-      statement: /\bfor up to 10 seconds, and reads up to 250,000 characters\b/,
+      statement: /\ba 10-second navigation limit, and reads up to 250,000 characters\b/,
       file: POLICY_PHASE_FILE,
       text: "text: fullText.slice(0, 250_000),",
       label: "policy text limit"
+    },
+    {
+      statement: /\ballows up to four more seconds to check\b/,
+      file: POLICY_PHASE_FILE,
+      text: "}, POLICY_SHELL_SUSPECT_MAX_CHARS),\n        4_000,",
+      label: "policy evaluation deadline"
+    },
+    {
+      statement: /\bstay the same for 750 milliseconds, or 1\.5 seconds for text under 3,000 characters\b/,
+      file: POLICY_PHASE_FILE,
+      text: 'stable >= (short ? 6 : 3) && document.readyState === "complete"',
+      label: "policy stability intervals"
+    },
+    {
+      statement: /\bstay the same for 750 milliseconds\b/,
+      file: POLICY_PHASE_FILE,
+      text: "setTimeout(resolve, 250)",
+      label: "policy sample interval"
+    },
+    {
+      statement: /\b1\.5 seconds for text under 3,000 characters\b/,
+      file: "lib/privacy-policy.ts",
+      text: "export const POLICY_SHELL_SUSPECT_MAX_CHARS = 3_000;",
+      label: "short policy threshold"
     },
     { statement: /\bUp to 1,500 requests\b/, file: CDP_NETWORK_FILE, text: "export const MAX_V3_REQUESTS = 1_500;", label: "request cap" },
     { statement: /\bUp to 64 WebSocket connections\b/, file: CDP_NETWORK_FILE, text: "export const MAX_V3_WEBSOCKETS = 64;", label: "WebSocket cap" },
@@ -429,7 +453,7 @@ const METHODOLOGY_FACTS: {
       label: "policy check on comparison visits"
     },
     {
-      statement: /\bThey do share the scan&apos;s DNS answers: those used for the CNAME check, and the address the\s+scan&apos;s proxy resolved for each host\b/,
+      statement: /\bThey share DNS answers for the CNAME check and the address the\s+scan&apos;s proxy resolved for each host\b/,
       file: RUN_ARM_FILE,
       text: "let promise = sharedCaches?.cnameByHost.get(key);",
       label: "CNAME answers shared between visits"
@@ -507,10 +531,10 @@ const METHODOLOGY_FACTS: {
       '(hostMatches(host, "events.redditmedia.com") && /\\/events\\/?$/.test(pathLower))',
       '(hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&'
     ].map((text) => ({
-      statement: /\bThe other nine are decoded only\s+at their own service&apos;s hosts\b/,
+      statement: /\bThe other nine are recognized only\s+at their own service&apos;s hosts\b/,
       file: BEACONS_FILE,
       text,
-      label: "list of beacon protocols decoded only at their own service's hosts"
+      label: "list of beacon protocols recognized only at their own service's hosts"
     })),
     // And the eight recognized by the shape of the request.
     ...[
@@ -586,6 +610,12 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
   // A number one digit longer is not the scanner's number.
   for (const [from, to] of [
     ["up to 20 seconds", "up to 120 seconds"],
+    ["a 10-second navigation limit", "a 12-second navigation limit"],
+    ["up to 250,000 characters", "up to 500,000 characters"],
+    ["four more seconds", "six more seconds"],
+    ["750 milliseconds", "500 milliseconds"],
+    ["1.5 seconds for text under 3,000", "1.5 seconds for text under 2,000"],
+    ["The other nine are recognized only", "The other nine are decoded only"],
     ["deadline of 45 seconds", "deadline of 145 seconds"],
     ["a final check within five seconds", "a final check within fifteen seconds"],
     ["Up to 500 cookies", "Up to 1,500 cookies"],

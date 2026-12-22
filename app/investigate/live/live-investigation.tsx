@@ -16,6 +16,7 @@ import {
 import type { Progress } from "@/lib/v3/online/record";
 import { VisitReviewBoundary } from "../inspector";
 import { OnlineReport } from "../online-report";
+import { useLeaveWarning } from "../use-leave-warning";
 import s from "../investigate.module.css";
 import c from "../online.module.css";
 
@@ -69,7 +70,11 @@ export function LiveInvestigation({ base }: { base: string }) {
   const [running, setRunning] = useState(false);
   const [update, setUpdate] = useState<Progress | null>(null);
   const [bundle, setBundle] = useState<Bundle | null>(null);
+  const [downloadRequested, setDownloadRequested] = useState(false);
+  const unsaved = !!bundle && !downloadRequested;
+  useLeaveWarning(running || unsaved);
   const pending = useRef(false);
+  const message = useRef<HTMLParagraphElement>(null);
   const stop = useRef<AbortController | null>(null);
   const focus = useRef<HTMLHeadingElement>(null);
   const origin = websiteOrigin(target);
@@ -84,6 +89,8 @@ export function LiveInvestigation({ base }: { base: string }) {
   function cancel() {
     operation.cancel();
     pending.current = false;
+    stop.current = null;
+    setDownloadRequested(false);
     requirePermission();
     setRunning(false); setUpdate(null); setKey("");
     setSuggested(null); setRequireUS(false); setBundle(null); setTarget(""); setMarkers(true); setChoices(true); setRepeat(false);
@@ -109,7 +116,8 @@ export function LiveInvestigation({ base }: { base: string }) {
   }, [operation]);
   useEffect(() => {
     if (running || bundle) focus.current?.focus();
-  }, [running, bundle]);
+    else if (error) message.current?.focus();
+  }, [running, bundle, error]);
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!ready || !origin || pending.current || !LIVE_SCAN_ENABLED) return;
@@ -133,15 +141,19 @@ export function LiveInvestigation({ base }: { base: string }) {
 
   return <div className={s.desk}>
     <div className={c.bar}>
-      <a href={base + "/investigate/"}>Investigation desk</a>
-      {bundle && <button type="button" onClick={cancel}>Clear and start over</button>}
+      {running || bundle
+        ? <a href={base + "/investigate/"} target="_blank" rel="noreferrer">Investigation desk (new tab)</a>
+        : <a href={base + "/investigate/"}>Investigation desk</a>}
+      {bundle && <button type="button" onClick={() => {
+        if (!unsaved || window.confirm("Clear this investigation without saving the evidence JSON? The results will be lost.")) cancel();
+      }}>Clear and start over</button>}
     </div>
     <header className={s.intro}>
       <h1 ref={focus} tabIndex={-1} className={bundle ? s.srOnly : undefined}>{bundle ? "Privacy investigation" : running ? "Measuring site behavior" : "Investigate a website online"}</h1>
       {!running && !bundle && <p>Find out what a signed-out visitor sends, which requests continue after a refusal and what changes on a return visit.</p>}
     </header>
     {!LIVE_SCAN_ENABLED ? <p className={s.notice}>Live checks are unavailable on this copy. Open saved evidence at the investigation desk.</p> :
-      bundle ? <VisitReviewBoundary><OnlineReport bundle={bundle}>
+      bundle ? <VisitReviewBoundary><OnlineReport bundle={bundle} onEvidenceDownload={() => setDownloadRequested(true)}>
         <p className={s.notice}>To add notes or compare a retest, save the evidence JSON. Use <strong>Open report</strong> on the{" "}
           <a href={base + "/investigate/"} target="_blank" rel="noreferrer">investigation desk (new tab)</a>.
           It can open your files without loading the live page’s bot check.</p>
@@ -201,7 +213,7 @@ export function LiveInvestigation({ base }: { base: string }) {
                   <label className={c.field}>Access key<input type="password" autoComplete="off" value={key}
                     onChange={e => setKey(e.currentTarget.value)} /></label>
                 </details>}
-                {error && <p className={s.notice} role="alert">{error}</p>}
+                {error && <p ref={message} tabIndex={-1} className={s.notice} role="alert">{error}</p>}
                 <button type="submit" disabled={!ready} className={c.primary}>Start investigation</button>
               </div>
             </form>
@@ -212,6 +224,7 @@ export function LiveInvestigation({ base }: { base: string }) {
               <p><strong>No account or installation.</strong> The browser looks for privacy notices, linked vendor and cookie documents, settings and one other public page. It won’t type into forms or sign in.</p>
               <p><strong>How checks are chosen.</strong> Each main condition runs twice. A stated promise, ad route or field name can prompt an extra comparison. If that pair is unused and primary signal tests disagree or have gaps, the scanner may run two additional observation-only visits within the same limit. The report shows which checks ran.</p>
               <p><strong>Location.</strong> The scanner checks its own network at the start and end. A site may classify the location differently. You cannot select a state.</p>
+              <p><strong>Planning a retest?</strong> Use the same settings. If the scanner revision changes, you can keep both studies, but the case will withhold the comparison.</p>
               <p><strong>Save your evidence.</strong> The report streams to this tab. We don’t create a public link or save the report in our report store.
                 Operational logs and rate-limit records may remain.</p>
               <p className={s.muted}>Up to {INVESTIGATION_LIMITS.clientDay} starts per client in 24 hours, at least {INVESTIGATION_LIMITS.clientMinutes} minutes apart. Shared capacity is limited.</p>

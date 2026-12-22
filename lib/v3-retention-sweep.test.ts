@@ -580,3 +580,38 @@ test("a seed pass recovers from an unavailable inventory and sees a newly cached
   await clean(id(3));
   assert.deepEqual([...data.keys()], [other]);
 });
+
+test("a malformed orphan lease fails maintenance without deleting uncertain evidence or blocking other expiries", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  resetV3ExpiredPruneForTests();
+  t.after(resetV3ExpiredPruneForTests);
+  t.after(close);
+  const { blobs, data, share } = memoryBucket();
+  const ctx = { reportIndex: store, blobStore: blobs } as V3RuntimeContext;
+  share(1);
+  const invalid = [
+    JSON.stringify({ reportId: id(2), expiresAt: now }),
+    JSON.stringify({ reportId: id(1), expiresAt: "not-a-date" }),
+    JSON.stringify({ reportId: id(1), expiresAt: now, version: 2, requiresIndex: false }),
+    JSON.stringify({ reportId: id(1), expiresAt: now, version: 2, commit: "invalid" }),
+    JSON.stringify({ reportId: id(1), expiresAt: now, version: 2, requiresIndex: true, pending: false }),
+    JSON.stringify({ reportId: id(1), expiresAt: now, version: 3, requiresIndex: true }),
+    "null", ""
+  ];
+  const pass = (i: number) => maybePruneExpiredV3Reports(ctx, Date.parse(now) + i * 60_000);
+  for (const [i, raw] of invalid.entries()) {
+    share(i + 2);
+    data.set(lease(id(1)), raw);
+    assert.equal(await pass(i), 1);
+    assert.ok(!data.has(report(id(i + 2))));
+    for (const key of [report, pdf, lease]) assert.ok(data.has(key(id(1))));
+    const status = v3MaintenanceStatus().cleanup;
+    assert.equal(status.lastResult, "failed");
+    assert.equal(status.consecutiveFailures, i + 1);
+    assert.ok(!JSON.stringify(status).includes(id(1)));
+  }
+  data.set(lease(id(1)), JSON.stringify({ reportId: id(1), expiresAt: now, version: 2, requiresIndex: true, pending: true }));
+  assert.equal(await pass(invalid.length), 1);
+  assert.equal(v3MaintenanceStatus().cleanup.consecutiveFailures, 0);
+  for (const key of [report, pdf, lease]) assert.ok(!data.has(key(id(1))));
+});

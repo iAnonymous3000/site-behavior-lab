@@ -5,7 +5,7 @@
 import { isThirdParty } from "../domain-utils";
 import { armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "./count-format";
 import { visitFirstPartyV3 } from "./entity-evidence";
-import { qualifyPageSubjectV3 } from "./page-subject";
+import { qualifyRecordedVisitV3 } from "./page-subject";
 import { resolveArmComparisonsV3 } from "./scanner/summary";
 import { beaconEvidenceIssueV3, completedPhaseV3, getContactIdentifierCategoriesV3, visitEvidenceGapsV3, type ReportHighlightV3, type ScanArmV3, type ScanReportV3 } from "./schema";
 import { investigationQuestions } from "./investigation-questions";
@@ -55,10 +55,11 @@ function measure(value: number, usable: boolean, complete: boolean) {
   return usable && (value > 0 || complete) ? value : null;
 }
 
-function describeArm(report: ScanReportV3, arm: ScanArmV3, i: number) {
+function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
+  const arm = qualifyRecordedVisitV3(recorded, report.provenance.scannerVersion);
   const path = i === 0 ? "/leadArm" : "/comparisonArms/" + (i - 1);
   const site = visitFirstPartyV3(arm, report.canonicalDomain);
-  const eligible = !visitEvidenceGapsV3(qualifyPageSubjectV3(arm, report.provenance.scannerVersion)).length;
+  const eligible = !visitEvidenceGapsV3(arm).length;
   const network = armCountDisplayV3(arm, "network");
   const lists = armCountDisplayV3(arm, "adblockLists");
   const allowed = !armCountDisplayV3(arm, "beacons").label;

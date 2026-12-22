@@ -122,3 +122,40 @@ test("a malformed comparison group cannot use a decoder gap to pass the endpoint
   const findings = reportToSarifV3(report, null, undefined, policy).runs[0].results;
   assert.deepEqual(findings.map(f => [f.ruleId, f.properties?.armId]), [["SBL-INCOMPLETE-SCAN", "second"]]);
 });
+
+test("an unread body cannot clear the contact gate and recognized Zaraz fields never retain values", () => {
+  const fixture = (url: string, postData: string, incompleteBody = false) => {
+    const beacons = summarizeBeaconEventsV3([{ url, method: "POST", postData, incompleteBody,
+      thirdParty: !url.includes("shop.example"), phase: "passive-load" }]);
+    const report = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ beacons }) });
+    assert.equal(beacons.length, 1);
+    assert.doesNotMatch(JSON.stringify(report), /fixture@example|example-event/);
+    return report;
+  };
+  const gate = (r: ReturnType<typeof fixture>) => evaluatePolicyGatesV3(r, null, ["beacon-pii"]).decisions[0].kind;
+  const zaraz = "https://shop.example/cdn-cgi/zaraz/t";
+  const email = fixture(zaraz, JSON.stringify({ client: { __zarazTrack: "example-event", email: "fixture@example.org" } }));
+  assert.deepEqual(email.leadArm.beacons[0].identifierCategories, ["email"]);
+  assert.equal(gate(email), "policy-violation");
+  const fieldOnly = fixture(zaraz, '{"client":{"email":"fixture@example.org"}}');
+  assert.deepEqual(fieldOnly.leadArm.beacons[0].events, []);
+  assert.equal(fieldOnly.leadArm.beacons[0].complete, false);
+  assert.equal(gate(fieldOnly), "policy-violation");
+  assert.equal(gate(fixture(zaraz, '{"system":{},"client":{"email":"fixture@example.org","email":""}}')),
+    "insufficient-evidence");
+  assert.equal(gate(fixture(zaraz, '{"client":{"__zarazTrack":"example-event","fields":[{"phone":"555"}]}}')), "policy-violation");
+  assert.equal(gate(fixture(zaraz, '{"system":{}}', true)), "insufficient-evidence");
+  const clean = fixture(zaraz, '{"system":{}, "client":{"email":"  "}}');
+  assert.equal(gate(clean), "pass");
+  clean.provenance.scannerVersion = "sbl-v3.30.0";
+  assert.equal(gate(clean), "insufficient-evidence");
+  assert.equal(toPublicScanReportV3(clean, "display").leadArm.beacons[0].complete, false);
+  assert.equal(clean.leadArm.beacons[0].complete, true);
+  const clarity = fixture("https://c.clarity.ms/collect", "opaque");
+  assert.equal(gate(clarity), "insufficient-evidence");
+  assert.equal(clarity.leadArm.beacons[0].complete, false);
+  const unread = visit("metrics.shop.example");
+  Object.assign(unread.leadArm.beacons[0], { complete: false, events: [], identifierCategories: [] });
+  const row = renderReportV3PrintHtml(unread).split("<tr>").find(line => line.includes(">metrics.shop.example<"));
+  assert.match(row ?? "", /<td>Not fully read<\/td><td>Not fully read<\/td>/);
+});

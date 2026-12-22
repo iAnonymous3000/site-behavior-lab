@@ -415,6 +415,11 @@ export function isPreV329ScannerVersionV3(scannerVersion: string | undefined | n
   return isScannerVersionBeforeV3(scannerVersion, 29);
 }
 
+/** 3.31 checks policy settling, opaque analytics payloads and plain HTTP typing attempts. */
+export function isPreV331ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 31);
+}
+
 export function completedPhaseV3(arm: Pick<ScanArmV3, "phases">, name: ScanPhaseName): boolean {
   const phases = arm.phases.filter(phase => phase.name === name);
   return phases.length === 1 && phases[0].status === "completed" && phases[0].reason === undefined;
@@ -568,6 +573,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "policy-link-timeout": "the search for a privacy policy link timed out",
   "policy-fetch-failed": "fetching the privacy policy page failed",
   "policy-destination-unverified": "the scanner could not confirm that the page it reached was the site's privacy policy",
+  "policy-coverage-unverified": "the scanner could not establish that the complete policy had loaded",
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
   "policy-text-truncated": "the privacy policy page exceeded the text inspection limit",
   "no-policy-link-found": "no privacy policy link was found on the page",

@@ -48,9 +48,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "0 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "0 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -192,9 +192,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "2 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "2 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -346,9 +346,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "3 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "4 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -482,9 +482,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "0 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "0 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -650,9 +650,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "131 cookies with a positive lifetime in days. 110 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "134 cookies with an explicit expiry. 112 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -829,9 +829,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "At least 54 cookies with a positive lifetime in days. At least 26 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "At least 59 cookies with an explicit expiry. At least 29 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -1006,9 +1006,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "195 cookies with a positive lifetime in days. 173 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "204 cookies with an explicit expiry. 179 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -1192,9 +1192,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "228 cookies with a positive lifetime in days. 211 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "238 cookies with an explicit expiry. 220 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -1378,9 +1378,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "197 cookies with a positive lifetime in days. 175 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "208 cookies with an explicit expiry. 182 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -1555,9 +1555,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "3 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "3 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -1732,9 +1732,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "6 cookies with a positive lifetime in days. 2 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "8 cookies with an explicit expiry. 2 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -1897,9 +1897,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "5 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "9 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -2083,9 +2083,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "4 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "5 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -2267,9 +2267,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "7 cookies with a positive lifetime in days. 4 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "7 cookies with an explicit expiry. 4 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -2457,9 +2457,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "47 cookies with a positive lifetime in days. 26 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "48 cookies with an explicit expiry. 26 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -2659,9 +2659,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "28 cookies with a positive lifetime in days. 3 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "35 cookies with an explicit expiry. 3 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -2851,9 +2851,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "At least 7 cookies with a positive lifetime in days. At least 2 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "At least 11 cookies with an explicit expiry. At least 2 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -3023,9 +3023,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "2 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "2 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -3177,9 +3177,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "0 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "0 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -3327,9 +3327,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "0 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "0 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -3463,9 +3463,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "0 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "0 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -3636,9 +3636,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "3 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "4 cookies with an explicit expiry. 1 third-party cookie in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -3794,9 +3794,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "0 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "0 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -3930,9 +3930,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "1 cookie with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "2 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -4071,9 +4071,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "1 cookie with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "1 cookie with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"
@@ -4212,9 +4212,9 @@
         },
         {
           "topic": "storage",
-          "question": "Which cookies had a lifetime beyond the session?",
-          "answer": "0 cookies with a positive lifetime in days. 0 third-party cookies in that group.",
-          "limit": "Lifetimes are rounded. A stored cookie may never be sent. Browser expiry cannot establish server retention.",
+          "question": "Which cookies had an explicit expiry?",
+          "answer": "0 cookies with an explicit expiry. 0 third-party cookies in that group.",
+          "limit": "Short lifetimes can round to zero days. Expiry does not establish later use or server retention.",
           "evidence": [
             "/leadArm/cookies",
             "/leadArm/probes/cookies"

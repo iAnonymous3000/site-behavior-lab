@@ -1,6 +1,33 @@
 import { countProbeStatusV3 } from "./count-format";
 import { completedPhaseV3, formatProbeReasonV3, visitEvidenceGapsV3, type ScanArmV3 } from "./schema";
 
+/** Chromium can emit request headers before the proxy has even resolved
+ * the target. On plain HTTP it speaks to that proxy directly. Require a
+ * recorded response for the final hop, including an HTTP error response. */
+export function unansweredPlainHttpV3(url: string, status: number | null): boolean {
+  return /^http:/i.test(url) && !(status !== null && status >= 100 && status <= 999);
+}
+
+/** Older reports do not bind a typing finding to one particular request.
+ * When an unanswered HTTP attempt could explain a match, retain the attempt
+ * but withhold that recipient's HTTP matches. Other hosts and sockets stand. */
+export function qualifyLegacyTypingV3(arm: ScanArmV3): ScanArmV3 {
+  if (!arm.keystrokes.leaks.length) return arm;
+  const uncertain = new Set(arm.network.filter(r => r.phase === "active-input" &&
+    !r.shields.blocked && !r.fromServiceWorker && unansweredPlainHttpV3(r.url, r.status)).map(r => r.domain));
+  if (!uncertain.size) return arm;
+  const leaks = arm.keystrokes.leaks.filter(l => l.transport === "websocket" ||
+    l.transport === "websocket-url" || !uncertain.has(l.domain));
+  if (leaks.length === arm.keystrokes.leaks.length) return arm;
+  const probe = arm.probes.keystrokes;
+  return {
+    ...arm, keystrokes: { ...arm.keystrokes, leaks },
+    summary: { ...arm.summary, keystrokeLeaksCount: leaks.length },
+    probes: { ...arm.probes, keystrokes: probe.status === "complete"
+      ? { status: "partial", reason: "typing-dispatch-unconfirmed" } : probe }
+  };
+}
+
 /** Raw events remain usable as lower bounds when a negative statement is unavailable. */
 export function typingEvidenceV3(arm: ScanArmV3) {
   const { fieldsTyped, discovery, leaks } = arm.keystrokes;

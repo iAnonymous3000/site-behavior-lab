@@ -1,6 +1,6 @@
 import { intent, step, clean, base, pixel, asCurrent, adsPromise, policyFile, declineCase } from "./v3-online-fixtures";
 import { EventEmitter } from "node:events";
-import { network as observeNetwork } from "./v3/online/capture";
+import { network as observeNetwork, readPage } from "./v3/online/capture";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
@@ -13,6 +13,7 @@ import { canonicalJsonV3 } from "./v3/canonical-json";
 import { parseHostedScanPlan } from "./v3/hosted-scan-plan";
 import { openInvestigation, openInspectionFile } from "./v3/inspect";
 import type { Variant } from "./v3/journey/plan";
+import { ProfileAliases, reduceHeaders, reduceRequest } from "./v3/journey/reduce";
 import type { JourneyRequest } from "./v3/journey/evidence";
 import Ajv2020 from "ajv/dist/2020";
 import { portable, portableMarkdown } from "./v3/cases/portable";
@@ -25,7 +26,7 @@ import { channelCounts } from "./v3/online/activity";
 import { readForIssuance } from "./v3/online/frames";
 import { requestInvestigation, readStream } from "./v3/online/client";
 import { carriedRefusal, preferenceState, readPreference } from "./v3/online/consent";
-import { allowedLanding, chooseDocument, localeLanding, publicPath, type Purpose } from "./v3/online/discovery";
+import { allowedLanding, chooseDocument, directoryNotice, localeLanding, publicPath, type Purpose } from "./v3/online/discovery";
 import { digest as studyDigest, openBundle, openDownload, readCase, seal } from "./v3/online/evidence";
 import { captureFlows, classifyFields, measurementRoute, routeOf } from "./v3/online/flows";
 import { newReview, type Flow } from "./v3/online/review";
@@ -457,6 +458,18 @@ test("notice matching is suppressed for missing, short, cut-off or unidentified 
   }
   v.notice = inspectNotice(generic, false, true);
   assert.deepEqual(analyze(seal(file)).source.unmatched, ["Google Analytics"]);
+  const web = clean(step("web-notice"));
+  file.discovery.push({ path: "/privacy/websites", visit: web });
+  web.notice = inspectNotice("Select a service", false, false);
+  const unresolved = analyze(openBundle(JSON.stringify(seal(file))));
+  assert.deepEqual(unresolved.source.unmatched, []);
+  assert.equal(unresolved.study.checks.find(c => c.title === "Privacy notice")?.status, "incomplete");
+  web.notice = v.notice;
+  v.notice = inspectNotice("Privacy Center", false, false);
+  const resolved = analyze(openBundle(JSON.stringify(seal(file))));
+  assert.deepEqual(resolved.source.unmatched, ["Google Analytics"]);
+  assert.equal(resolved.study.checks.find(c => c.title === "Privacy notice")?.status, "single");
+  file.discovery.pop();
   v.notice = inspectNotice(generic + "We use Google Analytics.", false, true);
   assert.deepEqual(analyze(seal(file)).source.named, ["Google Analytics"]);
   assert.deepEqual(analyze(seal(file)).source.unmatched, []);
@@ -768,13 +781,13 @@ test("confirmation, later tag changes and quiet recommendations are specific to 
   assert.match(analyze(seal(file)).visitor!.answer, /incomplete/);
 });
 
-function issued(file: Case, pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" })) {
+function issued(file: Case, pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" }), deployment = "1".repeat(40)) {
   const { x, y } = pair.publicKey.export({ format: "jwk" });
   const point = Buffer.concat([Buffer.of(4), Buffer.from(x!, "base64url"), Buffer.from(y!, "base64url")]);
   const publicKey = point.toString("hex");
   const trusted = { algorithm: "ECDSA-P256-SHA256", publicKey, sha256: createHash("sha256").update(point).digest("hex") };
   const bundle = seal(file);
-  const claim = makeClaim(bundle, "1".repeat(40));
+  const claim = makeClaim(bundle, deployment);
   const signature = sign("sha256", Buffer.from(canonicalJsonV3(claim)),
     { key: pair.privateKey, dsaEncoding: "ieee-p1363" }).toString("hex");
   return { trusted, bundle: { ...bundle, receipt: { claim, proof: { publicKey, signature } } } };
@@ -813,6 +826,28 @@ test("an independently supplied trusted key requires every original to be signed
   writeFileSync(broken, "{}");
   assert.equal(verify(signed, pin).status, 0);
   assert.equal(verify(signed, pin, broken).status, 1);
+  assert.match(verify(signed).stderr, /Study 1.*trusted key/);
+  assert.equal(verify(signed, "--mixed", pin).status, 1);
+
+  const later = structuredClone(file);
+  later.startedAt = new Date(Date.parse(file.startedAt) + 86_400_000).toISOString();
+  later.intent.requestId = "b".repeat(32);
+  const mixed = await addStudy(signed, JSON.stringify(seal(later)));
+  writeFileSync(path, encodeCase(mixed));
+  assert.equal((await openCase(encodeCase(mixed))).studies.length, 2);
+  const strict = verify(mixed, pin);
+  assert.equal(strict.status, 1);
+  assert.match(strict.stderr, /Study 2.*unsigned/);
+  assert.doesNotMatch(strict.stderr, /example\.org|scanner\.invalid/);
+  assert.equal(verify(mixed, "--mixed").status, 1);
+  const checked = verify(mixed, "--mixed", pin);
+  assert.equal(checked.status, 0, checked.stderr);
+  const result = JSON.parse(checked.stdout);
+  assert.deepEqual(result.studies.map((s: { signature: string }) => s.signature), ["verified against supplied key", "unsigned"]);
+  assert.match(result.scope, /unsigned/i);
+  assert.equal(verify({ ...mixed, checkpoint: "0".repeat(64) }, "--mixed", pin).status, 1);
+  writeFileSync(pin, JSON.stringify(issued(file).trusted));
+  assert.equal(verify(mixed, "--mixed", pin).status, 1);
 });
 
 test("offline signature verification binds the deployment and exact scope, including the independent CLI", async t => {
@@ -1270,7 +1305,13 @@ test("compare only chronological studies on the same origin, preserving prior ev
   assert.equal(notice.changes[1].later, "/evidence/discovery/1/visit/notice/statements/0");
   assert.match(compareStudies(a, issued(next).bundle).blocked!, /signing key changed/);
   assert.match(compareStudies(a, seal(next)).blocked!, /signed scanner/);
-  assert.equal(compareStudies(a, seal(next)).notices[0].result, "No comparable document");
+  assert.equal(compareStudies(a, seal(next)).notices[0].result, "Document comparison withheld");
+  const otherBuild = issued(changed, pair, "3".repeat(40)).bundle;
+  const withheld = compareStudies(a, otherBuild);
+  assert.match(withheld.blocked!, /revision changed/);
+  assert.equal(withheld.notices[0].result, "Document comparison withheld");
+  assert.equal(withheld.notices[0].laterDate, "updated 2026-01-01");
+  assert.deepEqual(withheld.notices[0].changes, []);
   next.profiles[0].visits[0].observed.region = "CA";
   assert.match(compareStudies(a, issued(next, pair).bundle).paired[0].reason!, /region/);
   next.profiles[0].visits[0].observed.region = "US";
@@ -1926,4 +1967,90 @@ test("a failed request carrying a query or fragment marker cannot establish a cl
       assert.doesNotMatch(JSON.stringify(v), /sbl-query|sbl-fragment/);
     }
   }
+});
+
+test("a privacy directory cannot support unmatched names and can only supply one eligible website notice", async () => {
+  const origin = "https://example.org";
+  const visited = new Set(["/", "/privacy"]);
+  const link = { href: origin + "/legal/privacy-policy", label: "Privacy Policy" };
+  const topic = { href: origin + "/issues/privacy", label: "Privacy" };
+  assert.equal(chooseDocument(origin, [topic], "notice", visited), null);
+  assert.equal(chooseDocument(origin, [topic, link], "notice", visited)?.path, "/legal/privacy-policy");
+  const ignored = ["/privacy", "/account", "/notice?secret=1", "/notice#section"].map(path => ({ ...link, href: origin + path }));
+  ignored.push({ ...link, href: "https://other.example/privacy" });
+  assert.equal(directoryNotice(origin, ignored, visited), null);
+  assert.deepEqual(directoryNotice(origin, [link, link, ...ignored], visited), { path: "/legal/privacy-policy", purpose: "web-notice" });
+  assert.equal(directoryNotice(origin, [link, { ...link, href: origin + "/other-privacy-policy" }], visited), null);
+  for (const directory of [true, false]) {
+    const file = policyFile("Privacy");
+    const visit = file.discovery[1].visit;
+    const title = directory ? "Privacy Center" : "Privacy Policy";
+    const body = directory ? "Select a policy for your product. Privacy policy." : "We store visitor preferences for one day.";
+    await readPage({
+      url: () => origin + "/privacy",
+      evaluate: async () => ({ title, headings: [title], text: body, truncated: false, blocks: [],
+        links: directory ? [link] : [], country: null, gpc: false, dnt: false, needsConsent: null, banner: false, clipped: false })
+    } as unknown as Parameters<typeof readPage>[0], visit, true);
+    for (const p of file.profiles) if (p.variant === "default") {
+      p.visits[0].recipients.push({ site: "google-analytics.com", attempts: 1, responses: 1, scripts: 1, posts: 0,
+        firstResponse: 200, afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
+    }
+    const result = analyze(openBundle(JSON.stringify(seal(file))));
+    assert.equal(visit.notice?.identified, !directory);
+    assert.equal(result.source.unmatched.length, directory ? 0 : 1);
+    if (directory) assert.match(result.source.services[0].answer, /incomplete/);
+  }
+});
+
+test("ambiguous, missing and unreadable cookie IDs stay out of the match denominator after reopening", () => {
+  for (const [cookie,expected] of [
+    ["_ga=GA1.2.1234.5678","2/2"], ["_ga=GA1.2.2345.6789","0/2"],
+    ["_ga=GA1.2.1234.5678; _ga=GA1.1.2345.6789","Unknown · 2 inconclusive"],
+    ["_ga=unreadable","Unknown · 2 inconclusive"], ["","Unknown · 2 inconclusive"]
+  ]) {
+    const f = base();
+    f.profiles = schedule(f).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => clean(s, t.variant)) }));
+    asCurrent(f);
+    for (const p of f.profiles) if (p.variant === "default") {
+      const v = p.visits[0], aliases = new ProfileAliases();
+      const row = reduceRequest({ url: "https://example.org/g/collect?v=2&tid=G-ABCD1234&en=page_view&cid=1234.5678",
+        method: "GET" }, ++v.observed.requestsSeen, 400, false, "example.org", aliases, null, null,
+        (position, format, categories, complete) => v.beacons.push({ position, format: format as typeof v.beacons[number]["format"],
+          categories: [...categories] as typeof v.beacons[number]["categories"], complete }));
+      assert.ok(row);
+      Object.assign(row, { responded: 600, delivery: "response", status: 204, wire: reduceHeaders({ cookie }, null, aliases) });
+      v.observed.requests.push(row);
+      v.recipients.push({ site: "example.org", responses: 1, attempts: 1, firstResponse: 600, scripts: 0, posts: 0,
+        afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
+      aliases.dispose();
+    }
+    const reopened = openBundle(JSON.stringify(seal(f)));
+    const analysis = analyze(reopened);
+    const answer = analysis.notes.find(n => n.key === "payload")!.answer;
+    assert.ok(answer.includes("outgoing _ga cookie · " + expected), answer);
+    assert.ok(markdown(reopened, analysis).includes(answer));
+  }
+});
+
+test("signal descriptions agree with the precommitted third trial", () => {
+  const f = policyFile();
+  for (const p of f.profiles) if (p.variant === "default") pixel(p.visits[0], "facebook.com");
+  const answer = analyze(openBundle(JSON.stringify(seal(f)))).notes.find(n => n.key === "signals-entry")!.answer;
+  assert.match(answer, /Default · 3\/3/);
+  assert.doesNotMatch(answer, /both default visits/);
+});
+
+test("investigation refusals show only bounded retry delays and never resubmit", async t => {
+  let status = 429, wait = "600", requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    return new Response("internal refusal", { status, headers: { "Retry-After": wait } });
+  });
+  const start = () => requestInvestigation(path => "https://scanner.invalid" + path, intent, "", "", signal, () => {});
+  await assert.rejects(start(), /limit was reached.*10 minutes/);
+  status = 503;
+  wait = "1";
+  await assert.rejects(start(), /busy.*1 second\./);
+  for (wait of ["0", "86401", "30.1", "+2", "internal refusal"]) await assert.rejects(start(), /Try again later\.$/);
+  assert.equal(requests, 7);
 });

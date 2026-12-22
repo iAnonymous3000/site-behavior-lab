@@ -12,7 +12,7 @@ import { chromium, type Browser, type BrowserContext } from "playwright";
 import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
 import { toPublicError } from "./public-errors";
 import * as proxyModule from "./public-scan-proxy";
-import { acquireScanSlot, peekRateLimit, RATE_LIMIT_MAX, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
+import { acquireInvestigationSlot, acquireScanSlot, peekRateLimit, RATE_LIMIT_MAX, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
 import { SCANNER_CLEANUP_TIMEOUT_MS } from "./scanner-resource-lifecycle";
 import * as urlSafety from "./url-safety";
 import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
@@ -409,6 +409,30 @@ test("the production Worker refuses a scan with too many comparison arms before 
     assert.equal(headerVisit.status, 200);
     assert.match(siteverifyCalls.at(-1)!, /header-fallback/);
     await headerVisit.text();
+    // A positive refusal before a browser slot is granted can give the
+    // start back. A generic 503, even with a matching body, cannot.
+    const marker = "x-sbl-investigation-refused-before-start";
+    for (const operator of [false, true]) {
+      const extra = {
+        "cf-connecting-ip": operator ? "203.0.113.119" : "203.0.113.118",
+        ...(operator ? { "x-harness-operator-key": "1", authorization: "Bearer " + operatorKey } : {})
+      };
+      const busy = await investigate({ ...intent, origin: "https://occupied.example.org" }, undefined, extra);
+      assert.equal(busy.status, 503);
+      assert.equal(busy.headers.get(marker), null);
+      assert.equal(busy.headers.get("retry-after"), "30");
+      await busy.text();
+      const retry = await investigate(intent, undefined, extra);
+      assert.equal(retry.status, 200, "busy scanner did not consume a start");
+      await retry.text();
+      assert.equal((await investigate(intent, undefined, extra)).status, 429);
+    }
+    const spoof = { "cf-connecting-ip": "203.0.113.120", [marker]: "scanner-busy" };
+    const uncertain = await investigate({ ...intent, origin: "https://uncertain.example.org" }, undefined, spoof);
+    assert.equal(uncertain.status, 503);
+    assert.equal(uncertain.headers.get(marker), null);
+    await uncertain.text();
+    assert.equal((await investigate(intent, undefined, spoof)).status, 429);
     const fallback = await investigate({},"/__harness/fallback");
     assert.equal((await fallback.json() as {marker:string|null}).marker,null);
     const keyUrl = "https://scanner.invalid" + KEY_PATH;
@@ -473,7 +497,8 @@ test("the production Worker refuses a scan with too many comparison arms before 
 // Admission, cancellation and whole-scan deadlines
 // ---------------------------------------------------------------------------
 
-function scanAdmissionFixture(t: TestContext, getV3RuntimeContext: () => Promise<unknown>, save = async () => {}) {
+function scanAdmissionFixture(t: TestContext, getV3RuntimeContext: () => Promise<unknown>, save = async () => {},
+  overrides: Record<string, unknown> = {}) {
   resetScanLimitStateForTests();
   t.after(resetScanLimitStateForTests);
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_750_000_000_000 });
@@ -488,7 +513,8 @@ function scanAdmissionFixture(t: TestContext, getV3RuntimeContext: () => Promise
         visits.push(url);
         return makeSyntheticReportV3({ scannedAt: new Date().toISOString() });
       }
-    }
+    },
+    ...overrides
   });
   const post = (path: string, signal?: AbortSignal) => route.POST(new Request("https://fixture.example/api/v3/scan", {
     method: "POST",
@@ -1654,3 +1680,67 @@ async function openTunnel(proxyServer: string, authority: string): Promise<net.S
   });
   return socket;
 }
+
+test("a projection failure identifies the completed visit, creates no link and logs no exception fields", async t => {
+  const logs: unknown[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => { logs.push(args); });
+  let saves = 0;
+  const { post, visits } = scanAdmissionFixture(t, async () => ({
+    sharePolicy: { maxAgeDays: 7, maxCount: null }, regionalUpstreams: []
+  }), async () => { saves++; }, {
+    "@/lib/v3/public-report": { toPublicScanReportV3() {
+      throw Object.assign(new Error("private-content"), { name: "private-name", code: "private-code" });
+    } }
+  });
+  const response = await post("recorded");
+  assert.equal(response.status, 500);
+  const body = await response.json() as { error: string };
+  assert.match(body.error, /visit ran.*No link.*new visit/i);
+  assert.doesNotMatch(JSON.stringify([body, logs]), /private-/);
+  assert.equal(saves, 0);
+  assert.equal(visits.length, 1);
+  assert.equal(scanLimitStateForTests().activeScans, 0);
+});
+
+test("unexpected setup errors do not leak error names, codes or payloads", async t => {
+  const logs: unknown[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => { logs.push(args); });
+  const { post, visits } = scanAdmissionFixture(t, async () => {
+    throw Object.assign(new Error("private-content"), { name: "private-name", code: "private-code" });
+  });
+  const response = await post("setup");
+  assert.equal(response.status, 500);
+  const body = await response.text();
+  assert.doesNotMatch(JSON.stringify([body, logs]), /private-|visit ran/i);
+  assert.match(JSON.stringify(logs), /context/);
+  assert.deepEqual(visits, []);
+});
+
+test("the managed investigation route proves a slot refusal before consuming local tokens", async t => {
+  resetScanLimitStateForTests();
+  t.after(resetScanLimitStateForTests);
+  const previous = process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS;
+  process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS = "cloudflare-containers";
+  t.after(() => {
+    if (previous === undefined) delete process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS;
+    else process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS = previous;
+  });
+  const release = await acquireInvestigationSlot(new AbortController().signal);
+  t.after(release);
+  const route = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/investigate/route.ts", {
+    "@/lib/access-control": { assertScanAccess() {} },
+    "@/lib/v3/online/run": { investigate() { throw new Error("unexpected visit"); } }
+  });
+  const post = () => route.POST(new Request("https://scanner.invalid/api/v3/investigate", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-sbl-investigation-admitted": "sbl-online/1" },
+    body: JSON.stringify({ origin: "https://example.org", version: "sbl-online/1", requestId: "1".repeat(32),
+      authorized: true, choices: true, markers: true })
+  }));
+  const answer = await post();
+  assert.equal(answer.status, 503);
+  assert.equal((await answer.json() as { cause: string }).cause, "scanner-busy");
+  assert.equal(answer.headers.get("x-sbl-investigation-refused-before-start"), "scanner-busy");
+  assert.equal(answer.headers.get("retry-after"), "30");
+  peekRateLimit("local", Date.now(), RATE_LIMIT_MAX);
+});

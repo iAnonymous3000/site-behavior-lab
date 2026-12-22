@@ -191,6 +191,14 @@ test("ruling 2: the route table is exactly these, served by its own methods, and
   }
 });
 
+test("the case retention indicator limits its claim to the recorded manifest", async () => {
+  const world = await viewerWorld();
+  const page = await (await world.send(CASE)).text();
+  assert.match(page, /Raw tier/);
+  assert.match(page, /manifest/i);
+  assert.match(page, /Uploads.*may remain/);
+});
+
 test("ruling 2: each route answers the owner, reads with 200 and writes with a 303 to what was written", async () => {
   for (const route of READS) {
     const world = await viewerWorld();

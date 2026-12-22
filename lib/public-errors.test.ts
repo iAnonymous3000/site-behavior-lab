@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PublicFacingError, PublicScanError, publicErrorBody, publicErrorHeaders, toPublicError } from "./public-errors";
+import { operatorFailureKind, PublicFacingError, PublicScanError, publicErrorBody, publicErrorHeaders, toPublicError } from "./public-errors";
 import { PublicUrlDnsUnavailableError } from "./url-safety";
 
 test("public-facing errors share one status-carrying base class", () => {
@@ -19,16 +19,11 @@ test("public-facing errors share one status-carrying base class", () => {
   });
 });
 
-test("toPublicError scrubs unexpected errors without blaming the target URL and logs them server-side", () => {
-  // A non-public error can carry internal detail, hostnames, private IPs, file
-  // paths, stack frames. The client response must never echo it; the operator log
-  // must still receive the original. This pins the no-leak guarantee for the
-  // public scanner so a future refactor of toPublicError cannot silently expose
-  // internals.
+test("toPublicError never echoes unexpected error details to the client or operator logs", () => {
   const originalConsoleError = console.error;
   const logged: unknown[] = [];
   console.error = (...args: unknown[]) => {
-    logged.push(args[0]);
+    logged.push(...args);
   };
 
   try {
@@ -41,8 +36,7 @@ test("toPublicError scrubs unexpected errors without blaming the target URL and 
     });
     assert.doesNotMatch(result.message, /ECONNREFUSED|10\.0\.0\.7|internal|db\.ts/);
     assert.doesNotMatch(result.message, /target URL|check.*URL/i);
-    // The original error is preserved for operators, not leaked to the client.
-    assert.deepEqual(logged, [leaky]);
+    assert.deepEqual(logged, ["Unexpected service failure."]);
   } finally {
     console.error = originalConsoleError;
   }
@@ -130,4 +124,11 @@ test("every public error is sent uncached and unsniffed, and gains no other head
     { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
     "a refusal without a wait gains exactly these headers"
   );
+});
+
+test("operator classifications never copy exception fields", () => {
+  const failure = Object.assign(new Error("private-value"), { name: "private-name", code: "private-code" });
+  assert.equal(operatorFailureKind(failure), "unexpected");
+  assert.equal(operatorFailureKind(new DOMException("private", "AbortError")), "cancelled");
+  assert.equal(operatorFailureKind(new DOMException("private", "TimeoutError")), "timeout");
 });

@@ -25,7 +25,7 @@ import {
   type PublicScanProxy
 } from "../../public-scan-proxy";
 import { normalizeHostname } from "../../ip-safety";
-import { PublicScanError } from "../../public-errors";
+import { PublicScanError, REPORT_PREPARATION_FAILED } from "../../public-errors";
 import { scannerEgressRegion } from "../../scanner-egress";
 import { runScannerCleanupWithinDeadline } from "../../scanner-resource-lifecycle";
 import { assertPublicHttpUrl, normalizeUrl } from "../../url-safety";
@@ -312,6 +312,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
   const shutdown = scannerPool.shutdown.signal;
   let proxy: PublicScanProxy | null = null;
   let borrowedBrowser: Browser | undefined;
+  let preparingReport = false;
   scannerPool.active += 1;
   const wholeScanDeadlineMs =
     deps.scanDeadlineMs ?? resolveWholeScanDeadlineMsV3(request.comparisons?.length ?? 0);
@@ -447,6 +448,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     // awaiting context teardown after recording a partial visit.
     assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
 
+    preparingReport = true;
     if (proxy) applyProxyCoverageV3(proxy, armResults.map(({ arm }) => arm));
 
     const [leadResult, ...comparisonResults] = armResults;
@@ -530,6 +532,10 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     // keeps its error.
     if (scanDeadlineController.signal.aborted && !deps.signal?.aborted) {
       throw new PublicScanError(V3_SCAN_TIMEOUT_MESSAGE, 504);
+    }
+    if (preparingReport) {
+      console.error("[v3/scan] report preparation failed after capture");
+      throw new PublicScanError(REPORT_PREPARATION_FAILED, 500);
     }
     throw error;
   } finally {

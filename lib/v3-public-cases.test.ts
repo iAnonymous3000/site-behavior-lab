@@ -68,7 +68,10 @@ test("the browser and worker snapshot agrees with the validated public reports, 
           assert.equal(q.topic, "storage");
           assert.equal(example.pointer, "/leadArm/cookies/" + index);
           const cookie = arm.cookies[index];
-          assert.ok(!cookie.session && cookie.ttlDays && example.fact.includes("about " + cookie.ttlDays + " days"));
+          assert.equal(cookie.session, false);
+          assert.notEqual(cookie.ttlDays, null);
+          assert.ok(example.fact.includes(cookie.ttlDays === 0 ? "non-session, remaining time rounded to 0 days" :
+            "about " + cookie.ttlDays + " days"));
           if (cookie.name.startsWith("_ga_")) assert.ok(!example.fact.includes(cookie.name));
         }
       }

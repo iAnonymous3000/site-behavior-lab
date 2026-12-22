@@ -150,7 +150,7 @@ function signalNotes(matrix: Comparison[]) {
     const both = ordered && every(successes[0]) &&
       checks.slice(0, 2).every(r => !r.metrics.collection.yes);
     const diagnostic = both && checks.length === 4 && checks.slice(2).every(r => every(r.metrics.collection));
-    const prefix = both ? "Recognized analytics or ad responses appeared in both default visits and neither paired-signal condition. " :
+    const prefix = both ? "Recognized analytics or ad responses appeared on every default visit and in neither paired-signal condition. " :
       !ordered ? "Some repeated comparisons are inconclusive. " : "";
     notes.push({
       key: "signals-" + doc, question: "What changed with privacy signals on the " + (doc === "entry" ? "homepage" : "second page") + "?",
@@ -239,7 +239,15 @@ function dataNotes(file: Case, rows: Sample[]) {
   });
   const fields = unique(ordinary.filter(s => s.usable).flatMap(s => s.visit!.observed.requests
     .filter(r => viewed(r) && response(r)).flatMap(r => r.fields)));
-  const matched = qualifying(home, (_, r) => viewed(r) && !!r.client && r.client === r.wire?.ga);
+  // A match is positive evidence even if another row is unreadable.
+  // A mismatch requires a pair of readable IDs on every relevant row.
+  const matched = count(home, v => {
+    const views = v.observed.requests.filter(viewed);
+    const pairs = views.filter(r => response(r) && r.complete && r.client !== null &&
+      r.wire?.gaPresent && r.wire.ga !== null);
+    if (pairs.some(r => r.client === r.wire?.ga)) return true;
+    return !v.incompleteNetwork && pairs.length && pairs.length === views.length ? false : null;
+  });
   const signals = unique(ordinary.filter(s => s.usable).flatMap(s => s.visit!.fingerprint?.signals ?? []));
   const related = new Map(ordinary.filter(s => s.step.page === 2).map(s => [s.profile, s]));
   const joined = count(home.filter(s => related.has(s.profile)), (v, s) => {
@@ -253,10 +261,10 @@ function dataNotes(file: Case, rows: Sample[]) {
   if (pageViews.yes || fields.length) result.push({
     key: "payload", question: "What did the page-view payload expose?",
     answer: "GA4 page view on the homepage · " + ratio(pageViews) + ". Destination · " + (shown(destinations(pageViews)) || "unresolved") +
-      ". Event ID matched the outgoing _ga cookie · " + ratio(matched) + "." +
+      ". Page-view client ID matched the outgoing _ga cookie · " + ratio(matched) + "." +
       (fields.length ? " Fields included " + fields.join(", ").replaceAll("-", " ") + "." : "") +
       (file.related ? " Same event client ID across both pages · " + ratio(joined) + "." : ""),
-    limit: "These are field names and within-profile comparisons. A same-site collection endpoint does not prove that another company received the data.",
+    limit: "The ID check needs readable IDs on the request and outgoing cookie. A same-site collection endpoint does not prove that another company received the data.",
     refs: [...pageViews.refs, ...refs(ordinary.filter(s => s.step.page === 2))]
   });
   const markers = rows.filter(s => s.mode === "markers");

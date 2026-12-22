@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CDPSession } from "playwright";
 import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../../adblock-engine";
 import { partyKey } from "../../domain-utils";
+import { unansweredPlainHttpV3 } from "../typing-evidence";
 import { minimalDocumentIssueV3 } from "../page-subject";
 import { MAX_CAPTURE_URL_CHARS, MAX_TRANSIENT_BODY_CHARS, publicRequestMethodV3 } from "../capture-limits";
 import { attributeDomainV3 } from "../entity-catalog";
@@ -169,12 +170,13 @@ type MutableRequest = {
   clientOrigin: string | null;
   requestExtraInfoCount: number;
   responseExtraInfoCount: number;
+  extraResponseStatus?: number;
   priorExtraInfoPairs: number;
 };
 
 type CookieDecision = { names: string[]; blocked: number };
 type EarlyExtraInfo = Pick<MutableRequest,
-  "requestExtraInfoCount" | "responseExtraInfoCount" | "requestHeaders" | "responseHeaders"
+  "requestExtraInfoCount" | "responseExtraInfoCount" | "extraResponseStatus" | "requestHeaders" | "responseHeaders"
 > & { cookies?: CookieDecision };
 
 function httpOrigin(value: unknown): string | null {
@@ -187,6 +189,16 @@ function httpOrigin(value: unknown): string | null {
 // https://www.w3.org/TR/service-workers/#handle-fetch
 // Never apply this test to navigations or worker-owned requests.
 const documentSubresources = new Set(["Fetch", "XHR", "Script", "Image", "Stylesheet", "Font", "Media", "Ping", "EventSource"]);
+
+// CORS can hide responseReceived even when the receiver answered. CDP
+// reports the wire status in responseReceivedExtraInfo. Only use a single,
+// unambiguous status and never move it between hops sharing a request ID.
+function statusAtSnapshot(entry: MutableRequest): number | null {
+  if (entry.status !== null) return entry.status;
+  if (entry.redirectChain.length || entry.priorExtraInfoPairs || entry.lastRedirectedHop ||
+      entry.responseExtraInfoCount !== 1 || entry.preconnectionFailed || entry.fromServiceWorker) return null;
+  return entry.extraResponseStatus ?? null;
+}
 
 function hasDispatchEvidence(entry: MutableRequest): boolean {
   return entry.completed || entry.status !== null ||
@@ -599,6 +611,10 @@ export class CdpNetworkV3 {
     }
     if (existing && redirectResponse) {
       this.cookieResponses.delete(existing.id);
+      const redirectStatus = existing.status;
+      existing.status = null;
+      existing.completed = false;
+      delete existing.extraResponseStatus;
       // ExtraInfo events share the redirect chain's ID and can arrive late.
       // Reserve the previous hop's pair before judging the new destination.
       if (params.redirectHasExtraInfo !== false) existing.priorExtraInfoPairs++;
@@ -673,7 +689,7 @@ export class CdpNetworkV3 {
         domain: existing.domain,
         registrableDomain: existing.registrableDomain,
         method: existing.method,
-        status: typeof redirectResponse.status === "number" ? redirectResponse.status : existing.status,
+        status: typeof redirectResponse.status === "number" ? redirectResponse.status : redirectStatus,
         protocol: typeof redirectResponse.protocol === "string" ? redirectResponse.protocol : existing.protocol,
         responseHeaders: {
           ...existing.responseHeaders,
@@ -779,6 +795,7 @@ export class CdpNetworkV3 {
       clientOrigin: workerType ? null : this.clientOrigin(params),
       requestExtraInfoCount: early?.requestExtraInfoCount ?? 0,
       responseExtraInfoCount: early?.responseExtraInfoCount ?? 0,
+      extraResponseStatus: early?.extraResponseStatus,
       priorExtraInfoPairs: 0
     };
 
@@ -850,10 +867,13 @@ export class CdpNetworkV3 {
       entry.preconnectionFailed = false;
     }
     if (typeof resp.protocol === "string") entry.protocol = resp.protocol;
-    if (resp.fromServiceWorker === true) {
+    if (resp.fromServiceWorker === true && !entry.fromServiceWorker) {
       this.serviceObserved = true;
       entry.fromServiceWorker = true;
-      this.workers.recordInterception(entry.rawUrl);
+      // A navigation selects a controller for the destination. A subresource
+      // uses the requesting client's controller even across origins.
+      const client = entry.resourceType === "document" ? entry.rawUrl : entry.sourceUrl;
+      if (client) this.workers.recordInterception(client);
     }
     entry.responseHeaders = {
       ...entry.responseHeaders,
@@ -864,6 +884,10 @@ export class CdpNetworkV3 {
   private onResponseExtraInfo(params: Record<string, unknown>): void {
     const entry = this.countExtraInfo(String(params.requestId ?? ""), "responseExtraInfoCount");
     if (!entry) return;
+    const code = params.statusCode;
+    if (typeof code === "number" && Number.isInteger(code) && code >= 100 && code <= 999) {
+      entry.extraResponseStatus = code;
+    }
     if ("id" in entry) this.cookieResponses.delete(entry.id);
     else delete entry.cookies;
     const headers = normalizeHeaderMap(params.headers);
@@ -1194,7 +1218,7 @@ export class CdpNetworkV3 {
         registrableDomain: entry.registrableDomain,
         method: entry.method,
         resourceType: entry.resourceType,
-        status: blocked ? null : entry.status,
+        status: blocked ? null : statusAtSnapshot(entry),
         thirdParty: entry.thirdParty,
         protocol: blocked ? null : entry.protocol,
         encodedBytes: blocked ? 0 : entry.encodedBytes,
@@ -1269,7 +1293,7 @@ export class CdpNetworkV3 {
         thirdParty: entry.thirdParty,
         url: entry.rawUrl,
         body: entry.rawPostData,
-        dispatchUnconfirmed: !hasDispatchEvidence(entry),
+        dispatchUnconfirmed: !hasDispatchEvidence(entry) || unansweredPlainHttpV3(entry.rawUrl, statusAtSnapshot(entry)),
         incompleteBody: entry.incompleteBody,
         contentType: entry.rawContentType,
         contentEncoding: entry.rawContentEncoding,

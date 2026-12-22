@@ -148,6 +148,24 @@ test("join extra headers in either order and discard duplicates, redirects and n
   assert.equal(h.read("other",true),null);
 });
 
+test("undecodable Zaraz candidates leave a gap without inventing events or contact fields", () => {
+  const url = "https://example.org/cdn-cgi/zaraz/t";
+  let gaps = 0;
+  const reduce = (method: string, postData: string) =>
+    reduceRequest({ method, url, postData }, 1, 0, false, "example.org",
+      new ProfileAliases(), settings().settings, null, undefined, () => { gaps++; });
+  assert.equal(reduce("GET", "unrelated"), null);
+  assert.equal(reduce("POST", ""), null);
+  assert.equal(gaps, 0);
+  assert.equal(reduce("POST", '{"client":'), null);
+  assert.equal(reduce("POST", "x".repeat(64_001)), null);
+  assert.equal(gaps, 2);
+  const field = reduce("POST", '{"client":{"email":"fixture@example.org"}}');
+  assert.equal(field?.complete, false);
+  assert.deepEqual(field?.events, []);
+  assert.doesNotMatch(JSON.stringify(field), /fixture@/);
+});
+
 test("reduce fields in memory, reject duplicate identity and preflight matches and keep aliases local",()=>{
   const p=settings(), a=new ProfileAliases(), b=new ProfileAliases();
   const wire=reduceHeaders({Cookie:"_ga=GA1.1.997766.555555; secret=privateMarker"},p.settings,a)!;

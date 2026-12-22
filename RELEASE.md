@@ -1342,25 +1342,26 @@ tags or `production` directly.
 
 ## What may change in a committed report
 
-Two invariants coexist and are easy to conflate; release policy freezes them
-separately:
+Preserve the exact bytes of published reports and their provenance
+sidecars, including reports outside the corrections ledger and published
+v3 seeds. Do not rewrite a report in place, even to widen redaction.
+Preserve the append-only transparency log and corrections ledger.
 
-- **Report identity is frozen.** A committed report is never upgraded across
-  schema generations, and a measurement correction never edits the original:
-  the corrections ledger requires a NEW report id with its own provenance,
-  and the superseded report is pruned or annotated, never rewritten into a
-  different measurement.
-- **Report bytes are not frozen.** A reviewed security remediation (redaction
-  widening, sanitizer fix) may rewrite stored bytes in place, preserving the
-  report id and its meaning, through format-preserving string replacement
-  with a recorded remediation inventory. This is the mechanism behind every
-  historical remediation wave and remains lawful.
-
-A release therefore claims that every committed report's MEASUREMENT is the
-one its id always described, not that its bytes never changed. Anything that
-would change what a report measured requires a new id through the
-corrections ledger; anything that changes only how the same measurement is
-redacted requires a reviewed remediation, never a quiet edit.
+- A corrected measurement receives a new ID and provenance. Follow the
+  [corrections workflow](docs/corrections-ledger.md#review-workflow) to
+  link the original and its replacement. Keep the original pinned.
+- For exposed private data, use private reporting and the documented
+  `privacy-superseded` process. The supported v1 replacement tool creates
+  the sanitized copy under a new ID. In the same reviewed change, remove
+  the original and its sidecar, append the event and verify history.
+  Never put the removed value in the public record. Git history and
+  archived releases may still contain it. If the format or evidence is
+  unsupported, escalate privately without editing published bytes.
+- If a reader correction narrows a class of claims without changing
+  evidence, disclose the number of affected reports in the changelog and
+  explain lasting limits in [limitations](docs/limitations.md). Check
+  [when an event is required](docs/corrections-ledger.md) for disputed
+  claims that still render as stated.
 
 ## Widening what a release may claim
 

@@ -106,6 +106,13 @@ The mark does not survive a caller who removes it on purpose. There are two ways
 2. After a visit that returns, store the use.
 3. Store each beside the scanner's commit.
 
+### Which checks run on every change
+
+The required unit suite includes `lib/investigation-seam.test.ts`. It checks
+hook limits and makes sure public readers, storage, publishing and remediation
+reject private captures, even when the changed file is outside the private
+workspace workflow’s path filters. It also runs with the private suite.
+
 ### What the seam setting tests hold
 
 `lib/investigation-seam-setting.test.ts` sets the seam through the real scanner, in Chromium, on a local fixture server only. It is compiled with the investigation tests (`tsconfig.investigation-test.json`) and run by `npm run test:investigation-seam`, which the Investigation Workspace workflow runs through `npm run test:investigation:all`. That workflow is not a required check. A push or pull request starts it only when it changes a file the workflow's path filter names, including `lib/scanner.ts`, `lib/scroll-check.ts`, and `lib/seam-visit-mark.ts`. Its path filters also include `cloudflare/investigation-*` and `wrangler.*.jsonc`, covering the workspace Worker entry and config without naming either directly. It is not a required suite of the formal-verification gate, and `docs/formal-verification.md` has no row for it. On that fixture it checks five things, by the test names that begin:

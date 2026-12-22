@@ -25,6 +25,7 @@ function commandsReachableFrom(rootScript: string): string[] {
 
 test("test:unit reaches every lib suite directory and its build includes every suite", (t) => {
   const reachable = commandsReachableFrom("test:unit").join("\n");
+  const explicit = (JSON.parse(readFileSync(path.join(root, "tsconfig.test.json"), "utf8")) as { files?: string[] }).files ?? [];
   const directories = new Set<string>();
   const missing: string[] = [];
   // The glob still expands if the compiler silently drops one suite. Check
@@ -34,7 +35,8 @@ test("test:unit reaches every lib suite directory and its build includes every s
   const walk = (relative: string) => {
     for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
       if (entry.isDirectory()) walk(`${relative}/${entry.name}`);
-      else if (entry.name.endsWith(".test.ts") && !entry.name.startsWith("investigation-")) {
+      else if (entry.name.endsWith(".test.ts") &&
+        (!entry.name.startsWith("investigation-") || explicit.includes(`${relative}/${entry.name}`))) {
         directories.add(relative);
         if (outputRoot && !existsSync(path.join(outputRoot, relative, entry.name.replace(/\.ts$/, ".js")))) {
           missing.push(`${relative}/${entry.name}`);

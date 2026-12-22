@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertScanAccess } from "@/lib/access-control";
 import { assertJsonContentType, readRequestBodyWithinLimit, scanTokenCost } from "@/lib/edge-scan-gate";
-import { PublicFacingError, PublicScanError, publicErrorBody, publicErrorHeaders, toPublicError } from "@/lib/public-errors";
+import { PublicFacingError, PublicScanError, publicErrorBody, publicErrorHeaders, REPORT_PREPARATION_FAILED, toPublicError, type ScanStage } from "@/lib/public-errors";
 import {
   acquireScanSlot,
   assertRateLimit,
@@ -51,7 +51,7 @@ async function waitForScanSetup<T>(signal: AbortSignal, start: () => Promise<T>)
 
 async function handleScanV3(request: Request): Promise<Response> {
   let releaseSlot: (() => void) | null = null;
-  let stage: "parse" | "rate-limit" | "context" | "scan" | "persist" = "parse";
+  let stage: ScanStage = "parse";
   try {
     assertScanAccess(request);
     assertJsonContentType(request.headers);
@@ -95,6 +95,7 @@ async function handleScanV3(request: Request): Promise<Response> {
       throw new PublicScanError("The visit ran with a different scanner version. No link was created. Refresh before trying again.", 503);
     }
 
+    stage = "project";
     // Always mint a coordinator-owned reportId for regional-worker results so a
     // remote worker can never overwrite an existing report in R2 or D1.
     const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
@@ -149,19 +150,11 @@ async function handleScanV3(request: Request): Promise<Response> {
         "The visit ran. The scanner could not confirm whether the report was saved. Starting again makes a new visit.",
         500
       );
-    } else if (!(error instanceof PublicFacingError)) {
-      const errObj = error instanceof Error ? error : null;
-      const errCode =
-        error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
-          ? (error as { code: string }).code
-          : undefined;
-      console.error("[v3/scan] unexpected failure", {
-        stage,
-        name: errObj?.name ?? typeof error,
-        ...(errCode ? { code: errCode } : {})
-      });
+    } else if (stage === "project" && !(error instanceof PublicFacingError)) {
+      console.error("[v3/scan] could not prepare report", { stage });
+      error = new PublicScanError(REPORT_PREPARATION_FAILED, 500);
     }
-    const publicError = toPublicError(error);
+    const publicError = toPublicError(error, stage);
     const headers: Record<string, string> = { ...publicErrorHeaders(publicError) };
     if (!headers["Retry-After"]) {
       if (publicError.status === 429) headers["Retry-After"] = "60";

@@ -4,7 +4,7 @@ import { LIVE_RECEIPT_VERSION_V3, supportsLiveReceiptV3 } from "./live-contract"
 import { DEFAULT_V3_REPORT_MAX_AGE_DAYS, latestShareExpiryMsV3 } from "./share-retention";
 import { validateReportEvidenceV3 } from "./summary-evidence";
 import { applyRegionalProfileV3 } from "./visit-plan";
-import { visitMatchIssuesV3 } from "./visit-match";
+import { visitPlanIssuesV3, withinDispatchWindowV3 } from "./visit-match";
 import type { ScanReportV3 } from "./schema";
 import type { buildV3ScanBody } from "./client-urls";
 
@@ -32,17 +32,21 @@ export function validateLiveResponseV3(
     !/^\d{8}-[a-f0-9]{32}$/.test(reportId) || payload.reportId !== reportId ||
     payload.requestId !== sent.requestId || payload.visibility !== "unlisted" ||
     payload.sharePath !== paths.sharePath || payload.apiPath !== paths.apiPath || payload.pdfPath !== paths.pdfPath ||
-    !(issued >= started - 60_000 && issued <= received + 60_000 &&
-      issued >= scannedAt - 60_000 && expiry > issued && expiry > received &&
+    !(issued >= scannedAt - 60_000 && expiry > issued && expiry > received &&
       expiry <= latestShareExpiryMsV3(scannedAt, issued, maxAgeDays)) ||
     (regional ? sent.region === "auto" : payload.backend !== "cloudflare-default") ||
     sent.receiptVersion !== LIVE_RECEIPT_VERSION_V3 || payload.receiptVersion !== sent.receiptVersion ||
     !supportsLiveReceiptV3(sent.expectedScannerVersion) ||
     report.provenance.scannerVersion !== sent.expectedScannerVersion ||
-    visitMatchIssuesV3(report, request, started, received).length ||
+    visitPlanIssuesV3(report, request).length ||
     payload.reportDigest !== liveReportDigestV3(report)
   ) {
     throw new Error("The scanner response did not match this request or its saved report. A report may have been saved. No links were opened.");
+  }
+  // A skewed clock and a stale response can look alike. Keep both checks
+  // mandatory and give clock guidance only after all other bindings pass.
+  if (!withinDispatchWindowV3(scannedAt, started, received) || !withinDispatchWindowV3(issued, started, received)) {
+    throw new Error("The scan time did not match this request. Check your device’s date and time. A report may have been saved. Starting again makes a new visit. No links were opened.");
   }
   return { report, reportId, ...paths, expiresAt: new Date(expiry).toISOString() };
 }

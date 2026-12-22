@@ -1,4 +1,5 @@
 /** Check stored summaries against the observations they describe. */
+import { unansweredPlainHttpV3 } from "./typing-evidence";
 import { partyKey } from "../domain-utils";
 import {
   extractThirdPartyRedirectHopsV3,
@@ -16,6 +17,7 @@ import {
   isPreV34ScannerVersionV3,
   isPreV36ScannerVersionV3,
   isPreV329ScannerVersionV3,
+  isPreV331ScannerVersionV3,
   type NetworkRequestV3,
   type ScanArmV3,
   type ScanReportV3
@@ -340,7 +342,7 @@ export function hasEmptyCompleteTypingV3(arm: ScanArmV3): boolean {
 
 // Redaction removes request values. The remaining evidence can establish
 // that enough requests existed at this host, never recover the deleted bytes.
-function trafficIssue(arm: ScanArmV3, site: string): string | null {
+function trafficIssue(arm: ScanArmV3, site: string, version: string): string | null {
   const typing = arm.keystrokes;
   if (!arm.conditions.activeInputProbe && (typing.fieldsTyped || typing.iframeFieldsTyped || typing.shadowDomFieldsTyped ||
       typing.leaks.length || typing.fieldTypes.length || arm.probes.keystrokes.status === "complete")) {
@@ -352,19 +354,21 @@ function trafficIssue(arm: ScanArmV3, site: string): string | null {
   if (!arm.beacons.length && !typing.leaks.length) return null;
   const preflights = new Map<string, number>();
   const targets = new Map<string, { requests: number; phases: Set<string>; typing: number }>();
-  function add(host: string, thirdParty: boolean, row: NetworkRequestV3) {
+  const legacy = isPreV331ScannerVersionV3(version);
+  const typingEligible = (row: NetworkRequestV3) => legacy || !unansweredPlainHttpV3(row.url, row.status);
+  function add(host: string, thirdParty: boolean, row: NetworkRequestV3, redirect = false) {
     const key = `${thirdParty}:${host}`;
     const data = targets.get(key) ?? { requests: 0, phases: new Set<string>(), typing: 0 };
     data.requests++;
     data.phases.add(row.phase);
-    if (row.phase === "active-input") data.typing++;
+    if (row.phase === "active-input" && (redirect || typingEligible(row))) data.typing++;
     targets.set(key, data);
   }
   for (const row of arm.network) {
     // A refused preflight can itself disclose a query. It cannot support
     // a POST body, an analytics event or a second transmission.
     if (row.method === "OPTIONS") {
-      if (row.phase === "active-input" && !row.shields.blocked && !row.fromServiceWorker) {
+      if (row.phase === "active-input" && !row.shields.blocked && !row.fromServiceWorker && typingEligible(row)) {
         const key = `${row.thirdParty}:${row.domain}`;
         preflights.set(key, (preflights.get(key) ?? 0) + 1);
       }
@@ -374,7 +378,7 @@ function trafficIssue(arm: ScanArmV3, site: string): string | null {
     for (const address of row.redirectChain ?? []) {
       if (typeof address !== "string" || !URL.canParse(address)) continue;
       const url = new URL(address);
-      if (/^https?:$/.test(url.protocol)) add(url.hostname, partyKey(url.hostname) !== site, row);
+      if (/^https?:$/.test(url.protocol)) add(url.hostname, partyKey(url.hostname) !== site, row, true);
     }
   }
   for (const [i, beacon] of arm.beacons.entries()) {
@@ -445,7 +449,7 @@ export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader"
         : `${path}.${serviceIssue} must match the recorded service evidence.`);
     }
     const site = visitFirstPartyV3(arm, report.canonicalDomain);
-    const traffic = trafficIssue(arm, site);
+    const traffic = trafficIssue(arm, site, report.provenance.scannerVersion);
     if (traffic) issues.push(format === "reader"
       ? `The reported activity for ${visit} conflicts with the recorded requests, settings or coverage.`
       : `${path}.${traffic}.`);

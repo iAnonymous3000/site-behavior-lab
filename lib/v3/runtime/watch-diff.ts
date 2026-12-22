@@ -11,7 +11,7 @@
 import { reportSiteDomainV3 } from "../entity-evidence";
 import { hasEntityCatalogV3 } from "../entity-catalog";
 import { visitPairIssuesV3, type PageMappingV3 } from "./visit-pair";
-import { qualifyPageSubjectV3 } from "../page-subject";
+import { qualifyRecordedVisitV3 } from "../page-subject";
 import { resolveBeaconCoverageV3 } from "../count-format";
 import { typingEvidenceV3 } from "../typing-evidence";
 import {
@@ -281,8 +281,8 @@ export function evaluateDiffComparabilityV3(
   current: ScanReportV3,
   mapping?: PageMappingV3
 ): DiffComparabilityV3 {
-  const prevArm = qualifyPageSubjectV3(previous.leadArm, previous.provenance.scannerVersion);
-  const currArm = qualifyPageSubjectV3(current.leadArm, current.provenance.scannerVersion);
+  const prevArm = qualifyRecordedVisitV3(previous.leadArm, previous.provenance.scannerVersion);
+  const currArm = qualifyRecordedVisitV3(current.leadArm, current.provenance.scannerVersion);
   const globalReasons = visitPairIssuesV3(previous, current, mapping);
   const basis = mapping ? "mapped-pages" : "same-page";
   const notes: string[] = [];
@@ -747,12 +747,16 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
   }
 
   if (comparability.families.cname.status === "comparable") {
-    if (currCnameCloaks.length > prevCnameCloaks.length) {
+    const delegation = (c: (typeof currCnameCloaks)[number]) =>
+      JSON.stringify([c.host.toLowerCase(), c.targetDomain.toLowerCase(), c.entity.entity]);
+    const prior = new Set(prevCnameCloaks.map(delegation));
+    const added = currCnameCloaks.filter(c => !prior.has(delegation(c)));
+    if (added.length) {
       regressions.push({
         kind: "new-cname-cloak",
         severity: "high",
-        title: `New first-party subdomains delegated by CNAME to tracking hosts (+${currCnameCloaks.length - prevCnameCloaks.length})`,
-        detail: `First-party subdomains and their tracking hosts: ${currCnameCloaks.map((c) => `${c.host} -> ${c.entity.entity}`).join(", ")}.`
+        title: `Newly observed CNAME tracking delegations (${added.length})`,
+        detail: `${added.map(c => `${c.host} -> ${c.targetDomain} (${c.entity.entity})`).join(", ")}.`
       });
     } else if (currCnameCloaks.length < prevCnameCloaks.length) {
       improvements.push(`First-party CNAME tracking delegations dropped from ${prevCnameCloaks.length} to ${currCnameCloaks.length}.`);
@@ -859,12 +863,16 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
   if (comparability.families.policy.status === "comparable") {
     const prevUnmentioned = previous.leadArm.policy?.unmentionedEntities.length ?? 0;
     const currUnmentioned = current.leadArm.policy?.unmentionedEntities.length ?? 0;
-    if (currUnmentioned > prevUnmentioned) {
+    const prior = new Set(previous.leadArm.policy?.unmentionedEntities);
+    const newlyMissing = (current.leadArm.policy?.unmentionedEntities ?? []).filter(name => !prior.has(name));
+    if (newlyMissing.length) {
       regressions.push({
         kind: "policy-disclosure-regression",
         severity: "medium",
-        title: `More observed tracking names were missing from the policy page the scanner read (${prevUnmentioned} -> ${currUnmentioned})`,
-        detail: `Not found in the page that was read: ${(current.leadArm.policy?.unmentionedEntities ?? []).slice(0, 6).join(", ")}.`
+        title: currUnmentioned > prevUnmentioned
+          ? `More observed tracking names were missing from the policy page the scanner read (${prevUnmentioned} -> ${currUnmentioned})`
+          : "Different observed tracking names were missing from the policy page the scanner read",
+        detail: `Not found in the page that was read: ${newlyMissing.slice(0, 6).join(", ")}.`
       });
     }
   }

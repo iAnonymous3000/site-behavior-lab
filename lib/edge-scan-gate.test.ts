@@ -716,25 +716,20 @@ test("a retry-after window of one second reads as one second", () => {
   assert.equal(formatPublicScanRetryAfter(5400), "2 hours");
 });
 
-test("a Turnstile transport failure answers with a fixed sentence, never the transport error text", async () => {
+test("a Turnstile transport failure keeps the transport error out of responses and logs", async t => {
   const failingFetch = (async () => {
     throw new TypeError("internal error; reference = abc123 upstream 10.0.0.7:8443");
   }) as unknown as typeof fetch;
-  const originalError = console.error;
-  console.error = () => undefined;
-  try {
+  const logged = t.mock.method(console, "error", () => {});
+  for (const fetchImpl of [failingFetch, async () => { throw new DOMException("sensitive-detail", "AbortError"); }]) {
     await assert.rejects(
-      () => assertTurnstileToken({ secret: "k", token: "t", fetchImpl: failingFetch }),
-      (error: unknown) => {
-        assert.ok(error instanceof Error);
-        assert.equal(error.message, "Turnstile verification is unavailable.");
-        assert.equal(error.message.includes("10.0.0.7"), false);
-        return true;
-      }
+      () => assertTurnstileToken({ secret: "k", token: "t", fetchImpl }),
+      (error: unknown) => error instanceof Error && error.message === "Turnstile verification is unavailable."
     );
-  } finally {
-    console.error = originalError;
   }
+  assert.deepEqual(logged.mock.calls.map(c => c.arguments), [
+    ["Turnstile verification transport failed"], ["Turnstile verification transport failed"]
+  ]);
 });
 
 test("scanTokenCost prices v3 visits as 1 plus distinct comparisons with default steps costing nothing", () => {

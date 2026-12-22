@@ -584,10 +584,15 @@ test("the report store refuses a seam visit's result and every copy of one, alon
   const { envelope } = seamEnvelope();
   const clean = cleanEnvelope().result;
   const marked: [string, ScanResult][] = [["the visit's own result", envelope.result], ...COPIES.map(([what, copy]): [string, ScanResult] => [what, copy(envelope.result)])];
+  // A later refusal by the redactor would also throw SeamVisitRefusal.
+  // The store must refuse independently, before preparing a share.
+  const beforeShare = {
+    get shareId(): string { return assert.fail("A private visit reached share preparation."); }
+  };
   for (const [what, result] of marked) {
-    assert.throws(() => prepareScanReportBundle(result), isRefusal, what);
-    assert.throws(() => prepareScanReportBundle(createGpcComparisonReport(result, clean)), isRefusal, `${what}, as the baseline`);
-    assert.throws(() => prepareScanReportBundle(createGpcComparisonReport(clean, result)), isRefusal, `${what}, as the variant`);
+    assert.throws(() => prepareScanReportBundle(result, beforeShare), isRefusal, what);
+    assert.throws(() => prepareScanReportBundle(createGpcComparisonReport(result, clean), beforeShare), isRefusal, `${what}, as the baseline`);
+    assert.throws(() => prepareScanReportBundle(createGpcComparisonReport(clean, result), beforeShare), isRefusal, `${what}, as the variant`);
   }
   // A visit that used no seam is prepared, and its bytes name no seam.
   const prepared = prepareScanReportBundle(clean);

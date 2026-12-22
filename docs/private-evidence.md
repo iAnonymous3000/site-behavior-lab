@@ -52,10 +52,16 @@ Obtain expected values separately from the files under review.
 
 - `--expected-sha256` pins all input bytes, including whitespace and the
   case wrapper when present. `--checkpoint` pins the exact case edition.
-- `--trusted-key` requires all studies to be signed with that key. A case
-  spanning key rotations needs separate trusted keys in the independent
-  case verifier. Omission of the key checks any present signature under its
-  included key. An unsigned recording has no verified issuer.
+- For `sbl findings`, `--trusted-key` requires every study to be signed with
+  that key. Without this option it checks each present signature under the
+  included key. That alone does not identify the issuer.
+- The independent case verifier requires a separate trusted key for every
+  signer. Supply all applicable keys after the checkpoint. By default this
+  requires every original to be signed. Omit the keys for a wholly unsigned
+  case. If you expect both signed and unsigned originals, put `--mixed`
+  between the checkpoint and keys. It requires both kinds, still verifies
+  every signature, and reports each original separately. An unsigned study,
+  including an interrupted recording, has no verified issuer.
 - A signature binds the scanner's claim and the recorded evidence. The
   software producing an interpretation can change. Record its commit and
   save a digest of the derivative for reproducibility.

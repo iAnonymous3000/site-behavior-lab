@@ -83,7 +83,8 @@ function address(host: string, first: string) {
 /** Run the Lab's existing beacon decoders. Extra GA fields are reduced
  * immediately, before the ordinary URL redaction would destroy them. */
 export function reduceRequest(input: RawRequest, position: number, started: number, document: boolean,
-  first: string, aliases: ProfileAliases, settings: Settings, markers: Markers | null, details?: BeaconDetails): JourneyRequest | null {
+  first: string, aliases: ProfileAliases, settings: Settings, markers: Markers | null, details?: BeaconDetails,
+  onUnread?: () => void): JourneyRequest | null {
   const { url, method, postData } = input;
   if (method === "OPTIONS" || !/^https?:\/\//.test(url)) return null;
   if (url.length > 32768) throw new Error("Request limit");
@@ -95,7 +96,7 @@ export function reduceRequest(input: RawRequest, position: number, started: numb
   const body = incompleteBody ? undefined : postData;
   const beacon = document ? null : decodeBeaconRequestV3({
     url, method, postData: body, incompleteBody, thirdParty: !sameSite, phase: "passive-load"
-  });
+  }, onUnread);
   const kind = document ? "document"
     : host === "www.googletagmanager.com" && pathname === "/gtm.js" ? "tag-script"
     : host === "accounts.firefox.com" && pathname === "/metrics-flow" && method === "GET" ? "account-flow"

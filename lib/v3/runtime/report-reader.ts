@@ -1,6 +1,5 @@
 import { sha256Hex } from "../../sha256";
-import { isRecord } from "../../guards";
-import { parseStrictJson } from "../../strict-json";
+import { parseShareLeaseV3, type ShareLeaseV3 } from "../storage/share-lease";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, storedReportV3Digest } from "../redaction";
 import { isReportLiveV3, parseReportExpiryMsV3 } from "../report-expiry";
 import type { ScanReportV3 } from "../schema";
@@ -177,27 +176,15 @@ function shareCommitFromDigest(reportId: string, expiresAt: string, digest: stri
 
 // A pending write is never a receipt. Capped saves require the index,
 // completed uncapped saves bind both readers to the same bytes and time.
-async function readShareLeaseV3(blobStore: BlobStoreV3, reportId: string, nowMs: number) {
+async function readShareLeaseV3(
+  blobStore: BlobStoreV3, reportId: string, nowMs: number
+): Promise<Pick<ShareLeaseV3, "expires" | "requiresIndex" | "commit"> | null> {
   const raw = await blobStore.getJson(expiringRetentionBlobKeyV3(reportId));
   if (raw === null) {
     return reportId.slice(0, 8) < LEASE_REQUIRED_FROM_UTC_DAY ? { expires: Infinity } : null;
   }
-  let lease: unknown;
-  try {
-    lease = parseStrictJson(raw);
-  } catch {
-    return null;
-  }
-  if (!isRecord(lease) || lease.reportId !== reportId || typeof lease.expiresAt !== "string") return null;
-  const expires = parseReportExpiryMsV3(lease.expiresAt);
-  if (!(expires > nowMs)) return null;
-  const size = Object.keys(lease).length;
-  // Original uncapped leases carried only an ID and deadline.
-  if (size === 2) return { expires };
-  if ("pending" in lease || lease.version !== 2 || size !== 4) return null;
-  if (lease.requiresIndex === true) return { expires, requiresIndex: true };
-  if (typeof lease.commit !== "string" || !/^[a-f0-9]{64}$/.test(lease.commit)) return null;
-  return { expires, commit: lease.commit };
+  const lease = parseShareLeaseV3(raw, reportId);
+  return lease && !lease.pending && lease.expires > nowMs ? lease : null;
 }
 
 async function loadUnindexedShareV3(

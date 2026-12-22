@@ -529,7 +529,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       evidence.network = captured.network;
       evidence.websockets = captured.websockets;
       evidence.serviceWorkers = captured.serviceWorkers;
-      evidence.beacons = summarizeBeaconEventsV3(captured.beaconInputs);
+      let incompleteBeaconPayload = captured.incompleteBeaconPayload;
+      evidence.beacons = summarizeBeaconEventsV3(captured.beaconInputs, () => { incompleteBeaconPayload = true; });
       const coverage = {
         omittedRequests: captured.omittedRequests,
         omittedWs: captured.omittedWs,
@@ -538,7 +539,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         omittedActiveInputWs: captured.omittedActiveInputWs,
         omittedUntrackedActiveInputWs: captured.omittedUntrackedActiveInputWs,
         omittedRedirectHops: captured.omittedRedirectHops,
-        incompleteBeaconPayload: captured.incompleteBeaconPayload,
+        incompleteBeaconPayload,
         beacons: evidence.beacons,
         hasUnobservedWorkers,
         workerChannelUnavailable: workerChannelUnavailable || captured.serviceWorkerDiscoveryFailed || !serviceWorkerNetworkObserver ||

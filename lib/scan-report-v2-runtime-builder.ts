@@ -46,12 +46,11 @@ export const UNNAMEABLE_SUBJECT_MESSAGE =
  * suffix on either is refused by the builder after the visit. Before, that
  * was the unexpected branch's cause-less 500. The scan API declares the same
  * cause for a subject the managed reader's redaction would rename (a
- * generalized tenant), which is refused at persistence. Logged as the
- * unexpected branch logged it, so the operator keeps the builder's label.
+ * generalized tenant), which is refused at persistence. Log only the fixed name of the failed check.
  */
 function declaredSubjectRefusal(error: unknown): unknown {
   if (!(error instanceof R2SubjectNotNameableError)) return error;
-  console.error(error);
+  console.error("Report subject could not be named.");
   return new PublicScanError(UNNAMEABLE_SUBJECT_MESSAGE, 400, "unnameable-subject-target");
 }
 

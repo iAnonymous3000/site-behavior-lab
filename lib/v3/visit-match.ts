@@ -23,6 +23,18 @@ export function canonicalVisitDomainV3(finalUrl: string, target: string): string
 export function visitMatchIssuesV3(
   report: ScanReportV3, request: ScanRequestV3, startedMs: number, receivedMs: number
 ): string[] {
+  const issues = visitPlanIssuesV3(report, request);
+  if (!withinDispatchWindowV3(parseReportExpiryMsV3(report.scannedAt), startedMs, receivedMs)) {
+    issues.push("scannedAt falls outside the active dispatch window");
+  }
+  return issues;
+}
+
+export function withinDispatchWindowV3(at: number, startedMs: number, receivedMs: number) {
+  return at >= startedMs - 60_000 && at <= receivedMs + 60_000;
+}
+
+export function visitPlanIssuesV3(report: ScanReportV3, request: ScanRequestV3): string[] {
   const issues: string[] = [];
   const normalized = normalizeHttpUrlInput(request.url);
   if (!normalized.ok || report.targetUrl !== redactUrlV3(normalized.url.href)) issues.push("targetUrl mismatch");
@@ -57,9 +69,5 @@ export function visitMatchIssuesV3(
   if (p.locale !== (request.locale ?? "en-US")) issues.push("locale mismatch");
   if (p.timezone !== (request.timezone ?? "America/New_York")) issues.push("timezone mismatch");
   if (request.acquisition && p.acquisition !== request.acquisition) issues.push("acquisition mismatch");
-  const captured = parseReportExpiryMsV3(report.scannedAt);
-  if (!(captured >= startedMs - 60_000 && captured <= receivedMs + 60_000)) {
-    issues.push("scannedAt falls outside the active dispatch window");
-  }
   return issues;
 }

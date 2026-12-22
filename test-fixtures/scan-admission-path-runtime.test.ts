@@ -65,6 +65,10 @@ export class ScanAdmissionPathHarness extends DurableObject {
     return ScannerContainer.prototype.investigationQuota.call(this as unknown as ScannerContainer, input, consume);
   }
 
+  releaseBusyInvestigation(charge: Parameters<ScannerContainer["releaseBusyInvestigation"]>[0]) {
+    return ScannerContainer.prototype.releaseBusyInvestigation.call(this as unknown as ScannerContainer, charge);
+  }
+
   investigationPublicKey() {
     return ScannerContainer.prototype.investigationPublicKey.call(this as unknown as ScannerContainer);
   }
@@ -90,6 +94,13 @@ export class ScanAdmissionPathHarness extends DurableObject {
     }
     if (route === INVESTIGATION_PATH && request.method === "POST") {
       const intent = readIntent(await request.clone().json());
+      if (intent.origin === "https://occupied.example.org" || intent.origin === "https://uncertain.example.org") {
+        const marker = "x-sbl-investigation-refused-before-start";
+        const headers = new Headers({ "retry-after": "30" });
+        if (intent.origin === "https://occupied.example.org") headers.set(marker, "scanner-busy");
+        else if (request.headers.has(marker)) headers.set(marker, request.headers.get(marker)!);
+        return Response.json({ ok: false, cause: "scanner-busy" }, { status: 503, headers });
+      }
       if (intent.version !== LEGACY_VERSION) {
         // Simulate a container returning an internally consistent study
         // with the wrong scope. Only the edge has the original admission.

@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../../privacy-policy";
 import { partyKey } from "../../domain-utils";
 import { attributeDomainV3, isTrackingCategoryV3 } from "../entity-catalog";
 import { extractThirdPartyRedirectHopsV3 } from "../entity-evidence";
@@ -20,6 +21,7 @@ type PolicyPageV3 = {
   headings: string[];
   text: string;
   truncated: boolean;
+  settled: boolean;
   language: string | null;
 };
 
@@ -96,7 +98,9 @@ export async function runPolicyPhaseV3(phase: InteractionPhaseV3, input: {
       );
       if (!fetched) {
         unavailable("policy-fetch-failed");
-      } else if (!isPolicyDestinationV3(selected.url, fetched, firstPartyReg, partyKey)) {
+      } else if (!fetched.settled) {
+        unavailable("policy-coverage-unverified");
+      } else if (!isPolicyDestinationV3(fetched, firstPartyReg, partyKey)) {
         unavailable("policy-destination-unverified");
       } else {
         policy = analyzePolicyTextV3({
@@ -193,13 +197,36 @@ async function fetchPolicyTextShared(
       signal.throwIfAborted();
       if (!resp?.ok()) return null;
       return await withEvalTimeout(
-        policyPage.evaluate(() => {
-          // Read the URL and document together, including client-side navigation.
-          const fullText = document.body?.innerText || "";
+        policyPage.evaluate(async shortRead => {
+          // Wait inside the existing evaluation budget. A late script can
+          // replace a complete-looking shell after DOMContentLoaded. Compare
+          // text in the page so only the final bounded read crosses CDP.
+          let previous = "";
+          let previousUrl = "";
+          let stable = 0;
+          let settled = false;
+          let fullText = "";
+          for (let sample = 0; sample <= 13; sample++) {
+            if (sample) await new Promise<void>(resolve => setTimeout(resolve, 250));
+            fullText = document.body?.innerText || "";
+            const current = fullText.slice(0, 250_000);
+            const short = current.trim().length < shortRead;
+            stable = current && current === previous && location.href === previousUrl ? stable + 1 : 0;
+            if (stable >= (short ? 6 : 3) && document.readyState === "complete") {
+              settled = true;
+              break;
+            }
+            previous = current;
+            previousUrl = location.href;
+          }
           return {
+            settled,
             url: location.href,
             title: document.title.slice(0, 256),
-            headings: Array.from(document.querySelectorAll("h1")).slice(0, 8).map((h) => h.innerText.slice(0, 256)),
+            headings: Array.from(document.querySelectorAll("h1")).slice(0, 8)
+              .filter(h => !h.closest("a,nav,footer,[role=navigation]") && !h.querySelector("a[href]") &&
+                h.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+              .map(h => h.innerText.slice(0, 256)),
             text: fullText.slice(0, 250_000),
             truncated: fullText.length > 250_000,
             language:
@@ -207,7 +234,7 @@ async function fetchPolicyTextShared(
                 ? document.documentElement.lang.trim().slice(0, 32) || null
                 : null
           };
-        }),
+        }, POLICY_SHELL_SUSPECT_MAX_CHARS),
         4_000,
         null
       );

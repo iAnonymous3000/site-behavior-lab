@@ -88,6 +88,9 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await button(name).click();
     await (await pick).setFiles({ name: "synthetic.json", mimeType: "application/json", buffer });
   };
+  const warnsOnLeave = () => page.evaluate(() =>
+    !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  const focusedError = () => page.waitForFunction(() => document.activeElement?.getAttribute("role") === "alert");
   let continueRequest;
   const slow = new Promise(resolve => { continueRequest = resolve; });
   try {
@@ -116,6 +119,10 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
         if (checks) assert.equal(turnstileToken, "local-only");
         assert.equal(request.headers().cookie, undefined);
         assert.equal(request.headers().referer, undefined);
+        if (mode === "busy") return route.fulfill({ status: 503, headers: {
+          "Access-Control-Allow-Origin": new URL(baseUrl).origin,
+          "Access-Control-Expose-Headers": "Retry-After", "Retry-After": "120"
+        } });
         if (mode === "hold") await slow;
         const content = responseFixture(intent, evidence, issuer);
         return route.fulfill({
@@ -161,6 +168,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     assert.equal(checks, 0);
     assert.ok(await button("Start investigation").isDisabled());
     await width();
+    await page.getByText(/If the scanner revision changes/).waitFor();
     await accessibility(page, "online permissions");
     await capture?.(page, "review");
     const permission = page.getByRole("checkbox", { name: /permission to test/ });
@@ -202,8 +210,19 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await capture?.(page, "report");
     assert.equal(await button("Start a private case").count(), 0, "no private file controls on the bot-check page");
     assert.equal(await page.locator("input[type=file]").count(), 0);
-    const data = await save("Save evidence JSON");
+    assert.ok(await warnsOnLeave());
+    assert.equal(await page.getByRole("link", { name: "Investigation desk (new tab)" }).first().getAttribute("target"), "_blank");
     const note = await save("Save report");
+    assert.ok(await warnsOnLeave(), "the written summary cannot replace the evidence");
+    let protectedReport = false;
+    page.once("dialog", async dialog => {
+      protectedReport = dialog.type() === "confirm" && dialog.message().includes("evidence JSON");
+      await dialog.dismiss();
+    });
+    await button("Clear and start over").click();
+    assert.ok(protectedReport && await report.isVisible());
+    const data = await save("Save evidence JSON");
+    assert.equal(await warnsOnLeave(), false);
     const digest = JSON.parse(data.toString()).sha256;
     assert.ok(note.includes(digest));
     await page.getByText("Check evidence integrity", { exact: true }).click();
@@ -268,13 +287,24 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByRole("checkbox", { name: /permission to test/ }).check();
     await button("Start investigation").click();
     await page.getByText(/evidence could not be verified/).waitFor();
+    await focusedError();
+    assert.equal(await warnsOnLeave(), false);
+    mode = "busy";
+    await permission.check();
+    await button("Start investigation").click();
+    await page.getByText(/busy.*2 minutes/).waitFor();
+    await focusedError();
     assert.equal(await report.count(), 0);
     mode = "hold";
     await page.getByRole("checkbox", { name: /permission to test/ }).check();
     await button("Start investigation").click();
+    await button("Stop investigation").waitFor();
+    assert.ok(await warnsOnLeave());
     await button("Stop investigation").click();
     continueRequest();
     await page.getByText(/requested cancellation/).waitFor();
+    await focusedError();
+    assert.equal(await warnsOnLeave(), false);
     assert.equal(await report.count(), 0);
     const before = starts;
     await page.goto(baseUrl + "/investigate/", { waitUntil: "networkidle" });
@@ -291,6 +321,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     assert.equal(await button("Start a private case").count(), 1, "case controls stay unique after reviewing the evidence");
     await button("Start a private case").click();
     await page.getByRole("heading", { name: /Private case/ }).waitFor();
+    await page.getByText(/Automatic comparisons require the same signed scanner revision/).waitFor();
     await page.getByText("Add a note, source or custody record").click();
     await page.getByLabel("Private entry").fill("Never export this note · hidden-marker");
     assert.ok(await button("Save private case").isDisabled());

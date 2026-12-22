@@ -116,7 +116,12 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
     } catch { /* A rejected signal read is unavailable. */ }
     return {
       title: document.title.slice(0, 512), text: body.slice(0, 120000), truncated, blocks,
-      headings: Array.from(document.querySelectorAll("h1,h2")).slice(0, 8).map(h => (h.textContent ?? "").slice(0, 240)),
+      headings: Array.from(document.querySelectorAll("h1,h2")).slice(0, 8)
+        .filter((h): h is HTMLElement => h instanceof HTMLElement &&
+          !h.closest("a,nav,footer,[role=navigation]") && !h.querySelector("a[href]") &&
+          h.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+        .sort((a, b) => Number(b.tagName === "H1") - Number(a.tagName === "H1"))
+        .map(h => h.innerText.slice(0, 240)),
       country: country && /^[A-Z]{2}$/.test(country) ? country : null, gpc, dnt, banner: visible,
       needsConsent: need === "true" ? true : need === "false" ? false : null, links, clipped
     };
@@ -138,7 +143,7 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
   const host = new URL(page.url()).hostname;
   if (discover) {
     const identified = (visit.document === "notice" || visit.document === "web-notice") ?
-      isPolicyDestinationV3(page.url(), { url: page.url(), title: surface.title, headings: surface.headings, text: surface.text }, partyKey(host), partyKey) :
+      isPolicyDestinationV3({ url: page.url(), title: surface.title, headings: surface.headings, text: surface.text }, partyKey(host), partyKey) :
       !!visit.detail?.review && supportingTitle(visit.document, surface.title, surface.headings);
     if (identified && visit.detail?.review) {
       const origin = new URL(page.url()).origin;

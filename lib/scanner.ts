@@ -109,7 +109,6 @@ import {
   PUBLIC_URL_DNS_TIMEOUT_MS
 } from "./url-safety";
 import { safeParseUrl } from "./report-url";
-import { redactUrlV2 } from "./redaction-v2";
 import { buildScanConditions, buildScanResult } from "./scan-result-builder";
 import { MeasurementKernel, deriveCookieMutations, deriveStorageMutations } from "./measurement-kernel";
 import {
@@ -1249,7 +1248,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       if (!pageCrashed) return;
       // The redacted target only, as for a navigation failure: a raw URL
       // (query string included) must never reach the logs.
-      console.error("Scan page crashed", { target: redactUrlV2(targetUrl.toString()).value });
+      console.error("Scan page crashed");
       throw new PublicScanError(PAGE_CRASHED_MESSAGE, 503);
     };
 
@@ -1767,7 +1766,6 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         // the navigation failed with the error the guard's abort produces.
         if (mainFrameNavigationGuardRefusal !== null && chromiumNetErrorCode(error) === "ERR_FAILED") {
           console.error("Scan navigation failed", {
-            target: redactUrlV2(targetUrl.toString()).value,
             reason: "route guard refused the navigation",
             declaredCause: mainFrameNavigationGuardRefusal.failureCause ?? null
           });
@@ -1786,13 +1784,12 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         // Navigation failures (TLS/HTTP2 errors, connection resets, sites that
         // refuse automated browsers) would otherwise be scrubbed to the opaque
         // "Scan failed. Check the target URL" 500, which reads as an invalid-URL
-        // error. Surface them as an honest load failure. Log a redacted target
-        // plus the failure reason only -- the raw Playwright message embeds the
+        // error. Surface them as an honest load failure. Log only the
+        // failure reason. The raw Playwright message embeds the
         // full URL (query string included), which must never reach the logs.
         const declaredCause =
           failure === "page-load-failed" || failure === "page-is-download" ? failure : null;
         console.error("Scan navigation failed", {
-          target: redactUrlV2(targetUrl.toString()).value,
           reason: navigationFailureReason(error),
           declaredCause
         });

@@ -452,10 +452,11 @@ test("public v3 scans charge up front and only watch creation defers the charge"
   const watch = sliceBetween(source, "async function handleEncryptedWatchCreationWithinDeadline(", "function encryptedWatchAdmissionProofMatches(", "source");
 
   assert.equal(source.match(/\bawait gateScanRequest\(/g)?.length, 2, "recheck every submission path");
-  const charged = requireIndex(fetchHandler, 'await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal)');
-  const admitted = requireIndex(fetchHandler, "admitted = { scope: plan.intent.version !== LEGACY_VERSION ? plan.intent : null }");
+  const gateChecked = requireIndex(fetchHandler, 'await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal)');
+  const charged = requireIndex(fetchHandler, "charge = await checkInvestigationQuota(env, rateLimit, true)");
+  const admitted = requireIndex(fetchHandler, "admitted = { scope: plan.intent.version !== LEGACY_VERSION ? plan.intent : null, charge }");
   const forward = requireIndex(fetchHandler, "return forwardToContainer(forwarded, env, undefined, admitted)");
-  assert.ok(charged < admitted && admitted < forward,
+  assert.ok(gateChecked < charged && charged < admitted && admitted < forward,
     "v3 must gate the submission before binding the admitted investigation scope and forwarding");
   assert.ok(source.includes("issueAtEnd(response, investigationAdmitted.scope,"),
     "the issuer must check the scope recorded at admission");

@@ -26,8 +26,9 @@ import { HSTS_TEST, checkWithoutUnit } from "./check-without-unit.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const runner = path.join(root, "scripts", "unit-test-lanes.mjs");
 const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+const explicitTests = JSON.parse(readFileSync(path.join(root, "tsconfig.test.json"), "utf8")).files ?? [];
 const libTests = readdirSync(path.join(root, "lib"))
-  .filter((name) => name.endsWith(".test.ts") && !name.startsWith("investigation-"))
+  .filter((name) => name.endsWith(".test.ts") && (!name.startsWith("investigation-") || explicitTests.includes(`lib/${name}`)))
   .map((name) => `lib/${name}`)
   .sort();
 // A fixture run of the lanes takes well under a second. A lane that never

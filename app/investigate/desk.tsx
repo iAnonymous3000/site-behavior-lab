@@ -11,6 +11,7 @@ import { SignatureUnavailable } from "@/lib/v3/online/signature";
 import { CASE_LIMIT, openCase, readPrivateFile, type Casebook, type Original } from "@/lib/v3/cases/casebook";
 import { CasePanel, StartCase } from "./private-case";
 import { OnlineReport } from "./online-report";
+import { useLeaveWarning } from "./use-leave-warning";
 import type { CaseRows } from "@/lib/v3/cases/library";
 import { PublicLookup, SiteSearch } from "./site-search";
 import { JourneyReview, PlanBuilder } from "./journey";
@@ -101,15 +102,7 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
     };
   }, [operation, reset]);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useLeaveWarning(dirty);
 
   function clearAll() {
     if (!dirty || window.confirm("Discard the unsaved case changes and clear this tab?")) reset();

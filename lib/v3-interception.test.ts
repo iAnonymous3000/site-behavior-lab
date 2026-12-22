@@ -151,3 +151,49 @@ test("a delayed local service worker response cannot implicate the cross-origin 
   assert.equal(arm.probes.network.status, "partial");
   assert.equal(arm.probes.keystrokes.status, "partial");
 });
+
+test("an activated worker can answer a cross-origin request outside its URL scope", async t => {
+  const hits: string[] = [];
+  const server = http.createServer((req, res) => {
+    const path = req.url;
+    hits.push(path!);
+    if (path === "/app/sw.js") {
+      res.setHeader("Content-Type", "application/javascript");
+      res.end(`
+        self.addEventListener("install", e => e.waitUntil(self.skipWaiting()));
+        self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+        self.addEventListener("fetch", e => {
+          if (new URL(e.request.url).pathname === "/outside") e.respondWith(new Response("local"));
+        });
+      `);
+    } else if (path === "/app/") {
+      res.setHeader("Content-Type", "text/html");
+      res.end(`<!doctype html><link rel="icon" href="data:,"><h1>Local client</h1>
+        <script>
+        navigator.serviceWorker.addEventListener("controllerchange", async () => {
+          await fetch("http://other.localhost:" + location.port + "/outside", {mode:"no-cors"});
+          await fetch("/done");
+        }, {once:true});
+        navigator.serviceWorker.register("/app/sw.js");
+        </script>`);
+    } else res.writeHead(204).end();
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const { port } = server.address() as { port: number };
+  const { leadArm: arm } = await scanSiteV3(
+    { url: `http://site.localhost:${port}/app/`, scrollCheck: false, activeInputProbe: false, policyCheck: false },
+    { allowLoopbackFixture: true, disableBrowserRetry: true, passiveDwellMs: 1500,
+      adblockEngine: { check: () => false, checkWithMethod: () => false },
+      resolveCnameChain: async () => ({ chain: [], terminated: true }) });
+  assert.ok(hits.includes("/done"));
+  assert.ok(!hits.includes("/outside"));
+  const answered = arm.network.filter(row => row.fromServiceWorker);
+  assert.ok(answered.some(row => row.domain === "other.localhost"));
+  assert.equal(arm.serviceWorkers[0].interceptedRequests, answered.length);
+  assert.equal(arm.summary.thirdPartyRequests, 0);
+});

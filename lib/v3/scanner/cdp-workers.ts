@@ -18,7 +18,7 @@ type AttachedWorkerSession = {
 /** Worker instrumentation, service worker registrations and their interception counts. */
 export class CdpWorkersV3 {
   private readonly swScopeByRegistrationId = new Map<string, string>();
-  private readonly serviceWorkers = new Map<string, ServiceWorkerRecordV3>();
+  private readonly serviceWorkers = new Map<string, Omit<ServiceWorkerRecordV3, "scope"> & { registrationId: string }>();
   private readonly attachedWorkers = new Map<string, AttachedWorkerSession>();
   private observedDedicatedWorkerCount = 0;
   private observedSharedWorkerCount = 0;
@@ -105,7 +105,7 @@ export class CdpWorkersV3 {
       const regs = Array.isArray(params.registrations) ? params.registrations : [];
       for (const reg of regs) {
         const rec = reg as unknown as Record<string, unknown>;
-        if (typeof rec.registrationId === "string" && typeof rec.scopeURL === "string") {
+        if (typeof rec.registrationId === "string" && rec.registrationId && typeof rec.scopeURL === "string") {
           this.swScopeByRegistrationId.set(rec.registrationId, rec.scopeURL);
         }
       }
@@ -122,10 +122,11 @@ export class CdpWorkersV3 {
         const host = safeHostname(scriptUrl);
         if (!host) continue;
         const regId = typeof rec.registrationId === "string" ? rec.registrationId : "";
-        const scope = (regId && this.swScopeByRegistrationId.get(regId)) || new URL("./", scriptUrl).toString();
-        const existing = this.serviceWorkers.get(scriptUrl);
-        this.serviceWorkers.set(scriptUrl, {
-          scope,
+        // The same script can be registered for distinct scopes.
+        const key = JSON.stringify([regId, scriptUrl]);
+        const existing = this.serviceWorkers.get(key);
+        this.serviceWorkers.set(key, {
+          registrationId: regId,
           scriptUrl,
           domain: host,
           state: typeof rec.status === "string" ? rec.status : "unknown",
@@ -135,14 +136,26 @@ export class CdpWorkersV3 {
     });
   }
 
-  recordInterception(url: string): void {
-    let bestSw: ServiceWorkerRecordV3 | null = null;
+  recordInterception(client: string): void {
+    // The response flag identifies a worker, not its script. A document
+    // may already be controlled when a narrower scope registers. Keep
+    // ambiguous responses on their network rows without guessing a script.
+    if (!client) return;
+    let match: { interceptedRequests: number } | undefined;
     for (const sw of this.serviceWorkers.values()) {
-      if (url.startsWith(sw.scope)) {
-        if (!bestSw || sw.scope.length > bestSw.scope.length) bestSw = sw;
+      if (sw.state !== "activated") continue;
+      // Version and registration events can arrive in either order. A
+      // script's directory need not match its registered scope.
+      const scope = this.swScopeByRegistrationId.get(sw.registrationId);
+      if (!scope) {
+        if (sw.domain === safeHostname(client)) return;
+        continue;
       }
+      if (!client.startsWith(scope)) continue;
+      if (match) return;
+      match = sw;
     }
-    if (bestSw) bestSw.interceptedRequests += 1;
+    if (match) match.interceptedRequests++;
   }
 
   getObservedWorkerCount(): number {
@@ -167,7 +180,9 @@ export class CdpWorkersV3 {
   }
 
   buildServiceWorkers(): ServiceWorkerRecordV3[] {
-    return [...this.serviceWorkers.values()].map(worker => ({ ...worker }))
+    return [...this.serviceWorkers.values()].map(({ registrationId, ...worker }) => ({
+      ...worker, scope: this.swScopeByRegistrationId.get(registrationId) ?? ""
+    }))
       .sort((a, b) => a.scriptUrl.localeCompare(b.scriptUrl));
   }
 

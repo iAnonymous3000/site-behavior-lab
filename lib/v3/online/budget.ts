@@ -1,18 +1,21 @@
 import type { DurableScanJobStoreSql } from "../../durable-scan-job-store";
 import {
-  assertPublicScanRateLimitCharge, chargePublicScanRateLimit, peekPublicScanRateLimit,
+  assertPublicScanRateLimitCharge, chargePublicScanRateLimit, peekPublicScanRateLimit, undoRefusedInvestigationCost,
   type PublicScanRateLimitCharge, type PublicScanRateLimitResult
 } from "../../public-scan-rate-limit-store";
-import { INVESTIGATION_COST, INVESTIGATION_LIMITS } from "./protocol";
+import { FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_LIMITS } from "./protocol";
 
 const day = 86_400_000;
+
+export type InvestigationCharge = { input: PublicScanRateLimitCharge; chargedAt: number; row: number };
+type InvestigationQuotaResult = PublicScanRateLimitResult & { charge?: InvestigationCharge };
 
 /** One transaction in the existing singleton. Only admitted work creates a
  * bounded row. No domain, URL, request ID, report or challenge is stored. */
 export function investigateQuota(sql: DurableScanJobStoreSql, input: PublicScanRateLimitCharge,
-  now: number, consume: boolean): PublicScanRateLimitResult {
+  now: number, consume: boolean): InvestigationQuotaResult {
   assertPublicScanRateLimitCharge(input);
-  if (input.cost !== INVESTIGATION_COST || !Number.isSafeInteger(now)) throw new Error("Invalid investigation charge.");
+  if (input.cost !== INVESTIGATION_COST || !Number.isSafeInteger(now) || now < 0) throw new Error("Invalid investigation charge.");
   sql.exec("CREATE TABLE IF NOT EXISTS investigation_runs (client_hash TEXT NOT NULL, charged_at INTEGER NOT NULL)");
   sql.exec("DELETE FROM investigation_runs WHERE charged_at <= ?", now - day);
   const rows = sql.exec<{ client_hash: string; charged_at: number }>(
@@ -28,7 +31,29 @@ export function investigateQuota(sql: DurableScanJobStoreSql, input: PublicScanR
   if (until > now) return { allowed: false, retryAfterSeconds: Math.ceil((until - now) / 1000) };
   const decision = (consume ? chargePublicScanRateLimit : peekPublicScanRateLimit)(sql, input, now);
   if (consume && decision.allowed) {
-    sql.exec("INSERT INTO investigation_runs (client_hash, charged_at) VALUES (?, ?)", input.clientHash, now);
+    // Explicit SQLite rowid prevents an old refusal from cancelling a
+    // replacement admission in the same millisecond. It stays inside the
+    // Worker and has no relationship to a visitor's request ID.
+    const row = Number.parseInt(crypto.randomUUID().slice(0, 13).replace("-", ""), 16);
+    sql.exec("INSERT INTO investigation_runs (rowid, client_hash, charged_at) VALUES (?, ?, ?)", row, input.clientHash, now);
+    return { allowed: true, charge: { input, chargedAt: now, row } };
   }
   return decision;
+}
+
+/** Called only on the private slot refusal signal. Same singleton transaction
+ * as the admission check. Keep the separate abuse-attempt charge intact. */
+export function undoBusyInvestigation(sql: DurableScanJobStoreSql, charge: InvestigationCharge, now: number): boolean {
+  const { input, chargedAt, row } = charge;
+  assertPublicScanRateLimitCharge(input);
+  if (input.cost !== INVESTIGATION_COST || !Number.isSafeInteger(row) || !Number.isSafeInteger(chargedAt) ||
+      !Number.isSafeInteger(now) || chargedAt < 0 || now < chargedAt || now - chargedAt > FORWARD_MS) return false;
+  const retained = sql.exec(
+    "SELECT rowid FROM investigation_runs WHERE rowid = ? AND client_hash = ? AND charged_at = ?",
+    row, input.clientHash, chargedAt
+  ).toArray();
+  if (retained.length !== 1) return false;
+  sql.exec("DELETE FROM investigation_runs WHERE rowid = ?", row);
+  undoRefusedInvestigationCost(sql, input, chargedAt);
+  return true;
 }

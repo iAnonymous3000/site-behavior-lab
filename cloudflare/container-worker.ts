@@ -56,7 +56,7 @@ import { forwardContainerResponseWithinDeadline } from "../lib/container-forward
 import { requireContainerR2Bucket } from "../lib/container-r2-bucket";
 import { containerEgressOverride } from "../lib/scanner-egress";
 import { assertDurableAdmittedAtWithinSkew, DurableAdmittedAtSkewError } from "../lib/durable-admission-clock";
-import { publicErrorBody, publicErrorHeaders, toPublicError } from "../lib/public-errors";
+import { operatorFailureKind, publicErrorBody, publicErrorHeaders, toPublicError } from "../lib/public-errors";
 import { createTurnstileProbeCache } from "../lib/turnstile-probe-cache";
 import { publicIngressPreflightRefusal } from "../lib/public-ingress-preflight";
 import {
@@ -156,13 +156,13 @@ import {
   tooManyV3ComparisonsMessage,
   v3MaxComparisons
 } from "../lib/v3/comparison-limits";
-import { investigateQuota } from "../lib/v3/online/budget";
+import { investigateQuota, undoBusyInvestigation, type InvestigationCharge } from "../lib/v3/online/budget";
 import { EXIT_PATH, exitResponse } from "../lib/v3/online/location";
 import { publicMcp } from "../lib/v3/cases/mcp";
 import { KEY_PATH, type Claim } from "../lib/v3/online/signature";
 import { issueAtEnd, publicSigningKey, signStudy } from "./investigation-issuer";
 import {
-  ADMISSION_HEADER, ADMISSION_VERSION, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, LEGACY_VERSION, parseInvestigation, type Intent
+  ADMISSION_HEADER, ADMISSION_VERSION, SLOT_REFUSAL_HEADER, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, LEGACY_VERSION, parseInvestigation, type Intent
 } from "../lib/v3/online/protocol";
 import { parseHostedScanPlan } from "../lib/v3/hosted-scan-plan";
 import {
@@ -614,9 +614,13 @@ export class ScannerContainer extends Container<Env> {
     );
   }
 
-  investigationQuota(input: PublicScanRateLimitCharge, consume: boolean): PublicScanRateLimitResult {
+  investigationQuota(input: PublicScanRateLimitCharge, consume: boolean) {
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => investigateQuota(this.ctx.storage.sql, input, now, consume));
+  }
+
+  releaseBusyInvestigation(charge: InvestigationCharge) {
+    return this.ctx.storage.transactionSync(() => undoBusyInvestigation(this.ctx.storage.sql, charge, Date.now()));
   }
 
   investigationPublicKey() {
@@ -1355,7 +1359,7 @@ export class ScannerContainer extends Container<Env> {
           .catch((error) => {
             // Cancellation correctness comes from the DO transition; local
             // abort delivery only shortens cleanup of fenced execution.
-            console.error("Could not deliver best-effort durable scan-job abort.", error);
+            console.error("Could not deliver best-effort durable scan-job abort.", operatorFailureKind(error));
           })
       );
     }
@@ -1467,7 +1471,7 @@ export class ScannerContainer extends Container<Env> {
     try {
       await this.prearmDurablePumpSuccessor(schedule?.taskId);
     } catch (error) {
-      console.error("Could not create the epoch-owned durable pump successor; using raw fallback.", error);
+      console.error("Could not create the epoch-owned durable pump successor; using raw fallback.", operatorFailureKind(error));
       // Retry through a schema-minimal payload-free row. Its insert and
       // compaction are synchronous; once this returns, an alarm-write failure
       // cannot erase the successor when Containers deletes the invoking row.
@@ -1475,7 +1479,7 @@ export class ScannerContainer extends Container<Env> {
       try {
         await this.scheduleNextAlarm(0);
       } catch (alarmError) {
-        console.error("Could not kick the pre-armed durable pump fallback alarm.", alarmError);
+        console.error("Could not kick the pre-armed durable pump fallback alarm.", operatorFailureKind(alarmError));
       }
     }
     if (!durableScanJobsEnabled(this.env)) {
@@ -1491,7 +1495,7 @@ export class ScannerContainer extends Container<Env> {
       // Configuration changes require a deployment/new instance. Avoid a
       // queued-row one-second alarm loop while the fail-closed health check is
       // telling the operator the feature is unavailable.
-      console.error("Durable scan-job pump is not configured.", error);
+      console.error("Durable scan-job pump is not configured.", operatorFailureKind(error));
       await this.maintainAndParkDisabledDurablePump();
       return;
     }
@@ -1515,7 +1519,7 @@ export class ScannerContainer extends Container<Env> {
         }),
         persistImmediateSuccessor: () => this.ensureDurablePumpFallbackSchedule(),
         onFailure: ({ phase, error }) => {
-          console.error(`Durable scan-job pump isolated a failed ${phase} item.`, error);
+          console.error(`Durable scan-job pump isolated a failed ${phase} item.`, operatorFailureKind(error));
         }
       });
       if (turn.status === "yielded") {
@@ -1529,7 +1533,7 @@ export class ScannerContainer extends Container<Env> {
         );
       }
     } catch (error) {
-      console.error("Durable scan-job pump failed.", error);
+      console.error("Durable scan-job pump failed.", operatorFailureKind(error));
     } finally {
       // Containers consumes one-shot callbacks even on exceptions. Recompute a
       // wake unconditionally so liveness never depends on a poll or request.
@@ -1725,7 +1729,7 @@ export class ScannerContainer extends Container<Env> {
         activations.push({ claim, preparation });
       } catch (error) {
         if (context.signal.aborted) throw durablePumpAbortReason(context.signal);
-        console.error("Could not decrypt an admitted durable scan job; failing the fenced lease.", error);
+        console.error("Could not decrypt an admitted durable scan job; failing the fenced lease.", operatorFailureKind(error));
         try {
           const tokenHash = await hashDurableScanJobLeaseToken(claim.leaseToken);
           throwIfDurablePumpAborted(context.signal);
@@ -1741,7 +1745,7 @@ export class ScannerContainer extends Container<Env> {
           });
         } catch (resolveError) {
           if (context.signal.aborted) throw durablePumpAbortReason(context.signal);
-          console.error("Could not terminalize an invalid durable scan-job payload.", resolveError);
+          console.error("Could not terminalize an invalid durable scan-job payload.", operatorFailureKind(resolveError));
         }
       }
     }
@@ -1788,7 +1792,7 @@ export class ScannerContainer extends Container<Env> {
     } catch (error) {
       // Leave the lease untouched. Its scheduled expiry is the retry fence.
       if (signal?.aborted) return;
-      console.error("Could not activate a durable scan-job lease.", error);
+      console.error("Could not activate a durable scan-job lease.", operatorFailureKind(error));
     }
   }
 
@@ -2302,7 +2306,7 @@ export class ScannerContainer extends Container<Env> {
     try {
       await this.maintainDisabledDurableJobs();
     } catch (error) {
-      console.error("Could not complete disabled durable scan-job maintenance.", error);
+      console.error("Could not complete disabled durable scan-job maintenance.", operatorFailureKind(error));
     } finally {
       await this.parkDisabledDurablePumpWithRetry();
     }
@@ -2316,16 +2320,16 @@ export class ScannerContainer extends Container<Env> {
       // Containers consumes this one-shot callback even when it throws. Retry
       // one failed schedule write before yielding so a transient cannot make
       // retained ciphertext depend on a future public request.
-      console.error("Could not park the durable scan-job pump; retrying once.", error);
+      console.error("Could not park the durable scan-job pump; retrying once.", operatorFailureKind(error));
     }
     try {
       await this.parkDisabledDurablePump();
     } catch (error) {
-      console.error("Could not park the durable scan-job pump after retry.", error);
+      console.error("Could not park the durable scan-job pump after retry.", operatorFailureKind(error));
       try {
         await this.ensureDurablePumpFallbackSchedule();
       } catch (fallbackError) {
-        console.error("Could not persist the durable scan-job fallback wake.", fallbackError);
+        console.error("Could not persist the durable scan-job fallback wake.", operatorFailureKind(fallbackError));
         throw fallbackError;
       }
     }
@@ -2339,18 +2343,18 @@ export class ScannerContainer extends Container<Env> {
       // The invoking one-shot row was consumed at callback entry. Retry before
       // falling back to a raw persisted row so a transient scheduling failure
       // cannot strand accepted ciphertext before the normal pre-claim arm.
-      console.error("Could not re-arm the durable scan-job pump; retrying once.", error);
+      console.error("Could not re-arm the durable scan-job pump; retrying once.", operatorFailureKind(error));
     }
     try {
       await this.scheduleNextDurablePump();
     } catch (error) {
-      console.error("Could not re-arm the durable scan-job pump after retry.", error);
+      console.error("Could not re-arm the durable scan-job pump after retry.", operatorFailureKind(error));
       try {
         await this.ensureDurablePumpFallbackSchedule();
       } catch (fallbackError) {
         // If the alarm write failed after the fallback insert, Containers'
         // post-callback rescan still observes the persisted successor row.
-        console.error("Could not persist the enabled durable scan-job fallback wake.", fallbackError);
+        console.error("Could not persist the enabled durable scan-job fallback wake.", operatorFailureKind(fallbackError));
       }
     }
   }
@@ -2450,7 +2454,7 @@ export class ScannerContainer extends Container<Env> {
         )
         .toArray()[0];
       if (!candidate) throw error;
-      console.error("The durable pump successor alarm write failed; adopting its persisted row.", error);
+      console.error("The durable pump successor alarm write failed; adopting its persisted row.", operatorFailureKind(error));
       return candidate.id;
     }
   }
@@ -2618,7 +2622,7 @@ export class ScannerContainer extends Container<Env> {
       this.scheduleNextDurablePump().catch((error) => {
         // The state transition is already committed and must keep its truthful
         // 2xx/409 result. Existing drivers remain valid when replacement fails.
-        console.error(`Could not re-arm the durable scan-job pump after ${context}.`, error);
+        console.error(`Could not re-arm the durable scan-job pump after ${context}.`, operatorFailureKind(error));
       })
     );
   }
@@ -3048,6 +3052,7 @@ export default {
     if (investigation && !isV3ScanSubmission) return new Response(null, { status: 405, headers: { allow: "POST, OPTIONS" } });
     if (isV3ScanSubmission) {
       let body: string | null;
+      let charge: InvestigationCharge | undefined;
       try {
         body = await readRequestBodyWithinLimit(request, MAX_BODY_BYTES, {
           signal: request.signal,
@@ -3064,19 +3069,23 @@ export default {
         if (investigation && !/^[0-9a-f]{40}$/.test(env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT ?? "")) {
           return containerUnavailableResponse(request, env);
         }
-        await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal);
+        const rateLimit = await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal);
+        if (investigation) {
+          if (!rateLimit) throw new Error("Missing investigation quota.");
+          charge = await checkInvestigationQuota(env, rateLimit, true);
+        }
       } catch (error) {
         return gateErrorResponse(error, request, env);
       }
       const forwardedHeaders = scanForwardHeaders(request.headers);
       const forwardedUrl = new URL(request.url);
       forwardedUrl.pathname = investigation ? INVESTIGATION_PATH : "/api/v3/scan";
-      let admitted: { scope: Intent | null } | undefined;
+      let admitted: { scope: Intent | null; charge?: InvestigationCharge } | undefined;
       if (investigation) {
         // Only the bounded intent goes to Node. A challenge belongs at the edge.
         const plan = parseInvestigation(body);
         if (!plan.ok) return gateErrorResponse(new EdgeScanGateError(plan.message, plan.status), request, env);
-        admitted = { scope: plan.intent.version !== LEGACY_VERSION ? plan.intent : null };
+        admitted = { scope: plan.intent.version !== LEGACY_VERSION ? plan.intent : null, charge };
         body = JSON.stringify(plan.intent);
         forwardedHeaders.delete("cf-turnstile-response");
         forwardedHeaders.delete("content-length");
@@ -3264,7 +3273,7 @@ async function handleEncryptedWatchCreation(request: Request, env: Env): Promise
       );
     }
     if (error instanceof DurableScanJobAdmissionTimeoutError) {
-      console.error("Scheduled-rescan creation exceeded its whole-operation deadline.", error);
+      console.error("Scheduled-rescan creation exceeded its whole-operation deadline.", operatorFailureKind(error));
       return encryptedWatchUnavailableResponse(request, env);
     }
     return gateErrorResponse(error, request, env);
@@ -3791,7 +3800,7 @@ async function handleDurableScanJobCoordinatorRequest(
     }
     return privateControlResponse(204);
   } catch (error) {
-    console.error("Durable scan-job coordinator mutation failed.", error);
+    console.error("Durable scan-job coordinator mutation failed.", operatorFailureKind(error));
     return privateControlResponse(503);
   }
 }
@@ -3918,7 +3927,7 @@ async function forwardToContainer(
   request: Request,
   env: Env,
   trustedInternalToken?: string,
-  investigationAdmitted?: { scope: Intent | null }
+  investigationAdmitted?: { scope: Intent | null; charge?: InvestigationCharge }
 ): Promise<Response> {
   // The container keys its per-client rate limits on the rightmost
   // X-Forwarded-For entry (SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1). This Worker
@@ -3929,6 +3938,7 @@ async function forwardToContainer(
   const headers = stripDurableScanJobInternalHeaders(request.headers);
   // Never trust a visitor's admission marker, even on fallback paths.
   headers.delete(ADMISSION_HEADER);
+  headers.delete(SLOT_REFUSAL_HEADER);
   if (investigationAdmitted) {
     headers.set(ADMISSION_HEADER, ADMISSION_VERSION);
     // The issuer appends one frame to the uncompressed stream. Do not
@@ -3980,13 +3990,27 @@ async function forwardToContainer(
       (signal) =>
         getContainer(env.SCANNER).fetch(
           new Request(request, { headers, signal })
-        ).then(response => investigationAdmitted?.scope ?
-          issueAtEnd(response, investigationAdmitted.scope, env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT,
-            claim => getContainer(env.SCANNER).signInvestigation(claim)) : response),
+        ).then(async response => {
+          if (!investigationAdmitted) return response;
+          if (response.headers.has(SLOT_REFUSAL_HEADER)) {
+            // Never infer a reversal from a status, body, lost reply or
+            // broken stream. Older scanners cannot provide this proof.
+            if (response.status === 503 && response.headers.get(SLOT_REFUSAL_HEADER) === "scanner-busy" &&
+                investigationAdmitted.charge) {
+              await getContainer(env.SCANNER).releaseBusyInvestigation(investigationAdmitted.charge);
+            }
+            const clean = new Response(response.body, response);
+            clean.headers.delete(SLOT_REFUSAL_HEADER);
+            response = clean;
+          }
+          return investigationAdmitted.scope ?
+            issueAtEnd(response, investigationAdmitted.scope, env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT,
+              claim => getContainer(env.SCANNER).signInvestigation(claim)) : response;
+        }),
       { signal: request.signal, ...(investigationAdmitted ? { timeoutMs: FORWARD_MS } : {}) }
     );
   } catch (error) {
-    console.error("Scanner container forwarding failed before a response could be streamed.", error);
+    console.error("Scanner container forwarding failed before a response could be streamed.", operatorFailureKind(error));
     return containerUnavailableResponse(request, env);
   }
 }
@@ -4107,7 +4131,7 @@ async function handleContainerHealthRequest(request: Request, env: Env): Promise
     // and asserted transience the catch never established. Record the cause,
     // and reserve the temporary wording for the deadline this Worker imposes.
     const contract = error instanceof EdgeHealthContractError;
-    console.error("Scanner health overlay failed.", contract ? (error.cause ?? error) : error);
+    console.error("Scanner health overlay failed.", contract ? "health-contract" : operatorFailureKind(error));
     const headers = new Headers(
       scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN)
     );
@@ -4616,10 +4640,7 @@ async function gateScanRequest(
       perMinute: AUTHENTICATED_SCAN_RATE_LIMIT_PER_MINUTE,
       perDay: null
     };
-    if (investigating) {
-      await checkInvestigationQuota(env, rateLimit, true);
-      return null;
-    }
+    if (investigating) return rateLimit;
     await assertScanRateLimitAvailable(rateLimit, env);
     return rateLimit;
   }
@@ -4674,10 +4695,9 @@ async function gateScanRequest(
     return rateLimit;
   }
 
-  if (investigating) {
-    await checkInvestigationQuota(env, rateLimit, true);
-    return null;
-  }
+  // The caller charges the investigation immediately and keeps the
+  // transaction receipt on the Worker until the scanner responds.
+  if (investigating) return rateLimit;
   const charge = await getContainer(env.SCANNER).chargePublicScanRateLimit(rateLimit);
   if (!charge.allowed) {
     throw new EdgeScanGateError(
@@ -4698,6 +4718,7 @@ async function checkInvestigationQuota(env: Env, input: PublicScanRateLimitCharg
       429, "request-limit", result.retryAfterSeconds
     );
   }
+  return result.charge;
 }
 
 // Watch creation checks quota before preparation, then charges it atomically
@@ -4710,7 +4731,7 @@ async function assertScanRateLimitAvailable(
   try {
     decision = await getContainer(env.SCANNER).peekPublicScanRateLimit(rateLimit);
   } catch (error) {
-    console.error("Could not check scan quota.", error);
+    console.error("Could not check scan quota.", operatorFailureKind(error));
     throw new EdgeScanGateError("Scan quota is temporarily unavailable.", 503);
   }
   if (!decision.allowed) {

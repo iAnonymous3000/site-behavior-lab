@@ -64,6 +64,32 @@ Verify provider triggers and both public revisions before and after the push.
 Keep the pause until deployment is authorized for a specific commit. Check
 the current branch tip before resuming.
 
+**Resuming after a pause.** The tested Pages export
+`tested-pages-<sha>` expires after one day. The signed static evidence
+is kept for 90 days and contains no replacement export. The scanner’s
+one-day image archive is used within CI to publish the tested image to
+the registry. The deployment verifies the registry digest separately.
+
+Before resuming, check the [main CI run selected for deployment](../scripts/production-ci-lib.mjs)
+for the authorized SHA. Set `RUN_ID` to that run’s ID and `SHA` to the
+full commit. Look for one unexpired export and enough time to deploy it.
+
+```sh
+gh api --paginate "repos/iAnonymous3000/site-behavior-lab/actions/runs/$RUN_ID/artifacts?per_page=100" \
+  --jq '.artifacts[] | [.name, .expired, .expires_at] | @tsv' | grep -F "tested-pages-$SHA"
+```
+
+If the export is missing or expired, use a **full** main CI run for the
+authorized revision. A fresh dispatch uses the current main tip. Recheck
+the SHA and pause state first. Keep promotion paused if that tip has
+changed or deployment is still on hold. Lifting a pause alone does not
+replay a skipped job. Once authorized, let full CI and the promotion App
+advance the exact revision. If production already points there, use the
+tested deployment workflows after a fresh successful CI run. Verify both
+live revisions and health. Never rebuild Pages during deployment or mix
+attempts. A bound release can require a [new candidate](../RELEASE.md)
+when the export expires.
+
 **Deployment settings.** Verify `SITE_BEHAVIOR_LAB_PREBUILT_PAGES_DEPLOY=1`
 and `SITE_BEHAVIOR_LAB_PREBUILT_CONTAINER_DEPLOY=1`. Keep Cloudflare's own
 automatic production builds off so each surface has one deployment writer.

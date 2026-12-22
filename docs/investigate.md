@@ -81,7 +81,9 @@ a trusted public key file for every signing key in the case.
 node scripts/verify-investigation-case.mjs investigation-case.json "$CHECKPOINT" scanner-key.json
 ```
 
-This command requires the current checkpoint and checks the byte and receipt links. Use the viewer to verify
+This command requires the current checkpoint and checks the byte and receipt links.
+For a case with both signed and unsigned originals, see the
+[verification modes](private-evidence.md). Use the viewer to verify
 the observation schema and reproduce what a redacted copy contains.
 A successful check does not authenticate what a reviewer wrote or
 establish admissibility.

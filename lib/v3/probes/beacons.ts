@@ -41,6 +41,7 @@ import {
 } from "../../pixel-events";
 import { GA4_STANDARD_EVENT_NAMES } from "../../analytics-event-vocabulary";
 import { scrollDepthPercent } from "../../analytics-events";
+import { parseStrictJson } from "../../strict-json";
 import { isRecord } from "../../guards";
 import { multipartBoundary, parseMultipartFormData } from "../../multipart-form-data";
 import {
@@ -224,8 +225,8 @@ export function parseGoogleConsentMode(params: URLSearchParams): GoogleConsentMo
 }
 
 /** Decode a single HTTP request into a structured beacon observation, or null. */
-export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | null {
-  const decoded = decodeRequest(input);
+export function decodeBeaconRequestV3(input: BeaconInputV3, onUnread?: () => void): DecodedBeacon | null {
+  const decoded = decodeRequest(input, onUnread);
   if (!decoded) return null;
   // Apply the same names as the historical reader before grouping by platform.
   // Keep the wire flag for compatibility with stored counts and comparisons.
@@ -264,7 +265,7 @@ function pixelEvents(label: string | null, fallback: string, input: BeaconInputV
   return input.postData || input.incompleteBody ? [] : [fallback];
 }
 
-function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
+function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeacon | null {
   // A preflight repeats the destination URL, including any event parameters.
   // The request log and typing probe still inspect that URL independently.
   if (input.method?.toUpperCase() === "OPTIONS") return null;
@@ -286,10 +287,13 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
   if (
     (pathLower === "/cdn-cgi/zaraz/t" || pathLower === "/cdn-cgi/zaraz/t/") &&
     (input.method === undefined || input.method.toUpperCase() === "POST") &&
-    typeof input.postData === "string" &&
-    input.postData.trim().length > 0
+    (input.incompleteBody || input.postData?.trim())
   ) {
-    return decodeZaraz(host, firstPartyEndpoint, input.postData);
+    // A matching POST with an unreadable body cannot support a negative
+    // field check. The path alone cannot establish an analytics event.
+    const message = input.postData ? decodeZaraz(host, firstPartyEndpoint, input.postData, params) : null;
+    if (!message) onUnread?.();
+    return message;
   }
 
   // 2. GA4 on Google or other hosts
@@ -496,8 +500,9 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
       events: ["session_replay_batch"],
       scrollDepths: [],
       consentModeSignals: [],
-      identifierCategories: [],
-      complete: true
+      // Recognizing the endpoint does not decode the replay body.
+      identifierCategories: extractIdentifiersFromParams(params, PROFILE_KEYS),
+      complete: false
     };
   }
 
@@ -505,11 +510,11 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
 }
 
 /** Aggregate decoded beacons grouped by `(platform, endpointHost)` in deterministic order. */
-export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[]): BeaconEventSummaryV3[] {
+export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[], onUnread?: () => void): BeaconEventSummaryV3[] {
   const groups = new Map<string, BeaconEventSummaryV3>();
 
   for (const input of inputs) {
-    const decoded = decodeBeaconRequestV3(input);
+    const decoded = decodeBeaconRequestV3(input, onUnread);
     if (!decoded) continue;
     const key = `${decoded.platform}|${decoded.endpointHost}`;
     const phaseGcm: GoogleConsentModeSignalV3[] = decoded.consentModeSignals.map((gcm) => ({
@@ -1143,11 +1148,20 @@ function decodePostHog(
 function decodeZaraz(
   host: string,
   firstPartyEndpoint: boolean,
-  postData: string | null | undefined
+  postData: string,
+  params: URLSearchParams
 ): DecodedBeacon | null {
-  const json = safeParseJson(postData);
-  if (!json || typeof json !== "object" || Array.isArray(json)) return null;
-  const rec = json as Record<string, unknown>;
+  if (postData.length > MAX_BEACON_BODY_CHARS) return null;
+  let complete = true;
+  let rec: unknown;
+  try {
+    rec = parseStrictJson(postData);
+  } catch {
+    // Duplicate keys or excessive nesting preclude a negative finding.
+    complete = false;
+    rec = safeParseJson(postData);
+  }
+  if (!isRecord(rec)) return null;
   const events: string[] = [];
   const system = rec.system;
   if (system && typeof system === "object" && !Array.isArray(system)) events.push("page_view");
@@ -1163,7 +1177,31 @@ function decodeZaraz(
       events.push("page_view");
     }
   }
-  if (events.length === 0) return null;
+  if (!events.length && !isRecord(client)) return null;
+  // Inspect named fields only. Nested event properties can be objects
+  // or arrays. Keep categories, never keys, values or custom event names.
+  const ids = new Set(extractIdentifiersFromParams(params, PROFILE_KEYS));
+  const pending: unknown[] = complete ? [rec] : [];
+  while (pending.length) {
+    const value = pending.pop();
+    if (Array.isArray(value)) {
+      for (const item of value) pending.push(item);
+    } else if (isRecord(value)) {
+      for (const [key, field] of Object.entries(value)) {
+        const category = lookupIdentifierKey(key, PROFILE_KEYS);
+        if (category) {
+          for (const item of Array.isArray(field) ? field : [field]) {
+            if (populatedString(item)) ids.add(category);
+            else if (item !== null && typeof item !== "string") complete = false;
+          }
+        }
+        if (typeof field === "object" && field !== null) pending.push(field);
+      }
+    }
+  }
+  // A client object can carry a field even without an event marker. Do
+  // not infer an event from a field or classify an empty envelope.
+  if (!events.length && !ids.size) return null;
   return {
     platform: "Cloudflare Zaraz",
     product: "Zaraz request pattern",
@@ -1174,8 +1212,8 @@ function decodeZaraz(
     events,
     scrollDepths: [],
     consentModeSignals: [],
-    identifierCategories: [],
-    complete: true
+    identifierCategories: [...ids],
+    complete: complete && events.length > 0
   };
 }
 

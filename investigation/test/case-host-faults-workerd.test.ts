@@ -149,6 +149,7 @@ test("a reserved id whose case has no log is released on the owner's command, a 
   const again = await world.send(`/cases/${stranded}/release`, { fields: [] });
   assert.equal(again.status, 422);
   assert.ok(again.body.includes("<code>not-reserved</code>"));
+  assert.doesNotMatch(again.body, /list still holds it/i);
 
   // A case with a log is never released: a whole one, and one whose create stopped after its log began.
   const whole = await world.create();
@@ -159,7 +160,7 @@ test("a reserved id whose case has no log is released on the owner's command, a 
   for (const caseId of [whole, noPlan]) {
     const refused = await world.send(`/cases/${caseId}/release`, { fields: [] });
     assert.equal(refused.status, 422, caseId);
-    assert.ok(refused.body.includes("<code>log-exists</code>. The list still holds it."), caseId);
+    assert.ok(refused.body.includes("<code>log-exists</code>. Check the cases list. A case with a log cannot be released."), caseId);
     assert.deepEqual((await world.direct(CASES_BINDING, caseId, { call: "abandon", caseId, ...owner })).answer, { ok: false, refusal: "log-exists", at: null });
     assert.equal((await world.direct(CASES_BINDING, caseId, { call: "open", caseId, ...owner })).answer.ok, true, caseId);
   }

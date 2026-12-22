@@ -239,7 +239,7 @@ export function casePage(view: CaseView, notice: Notice | null = null, due: read
 <tr><th>Plan</th><td>${machine.planDigest === null ? "not frozen" : html`frozen as ${linkToEvidence(caseId, machine.planDigest)}`}</td></tr>
 <tr><th>Baseline rule</th><td><code>${machine.baselineRule}</code></td></tr>
 <tr><th>Next attempt</th><td><code>${continuation.continuation}</code>${continuation.continuation === "blocked" ? html`, cleanup unresolved for ${continuation.slots.join(", ")}` : ""}</td></tr>
-<tr><th>Raw tier</th><td><code>${retentionOf(machine)}</code></td></tr>
+<tr><th>Raw tier</th><td><code>${retentionOf(machine)}</code>. This covers only the paths in the case’s purge manifest. Uploads that never reached the log may remain in storage.</td></tr>
 </table>`;
 
   const denominator = html`<table><tr>${(Object.keys(counts) as (keyof typeof counts)[]).map((key) => html`<th>${key}</th>`)}</tr><tr>${(Object.keys(counts) as (keyof typeof counts)[]).map((key) => html`<td>${counts[key]}</td>`)}</tr></table>`;
@@ -472,21 +472,23 @@ export function casesPage(cases: readonly ListedCase[], limit: number): string {
   const created = cases.filter((listed) => listed.created);
   const unfinished = cases.filter((listed) => !listed.created);
   const body = html`<h1>Cases</h1><p>Created: ${created.length}. This workspace lists at most ${limit} ids, counting creates that did not finish. The list is the ids this workspace minted for a create. It does not open any case, so it says nothing of what a case's log holds.</p>
-${created.length === 0 ? html`<p class="muted">No case yet.</p>` : listedRows(created)}
-${unfinished.length === 0 ? html`` : html`<h2>Creates that did not finish</h2><p class="flag">Each id below was reserved by a create that was never marked finished. Its case may hold a whole plan, a log and no plan, or nothing. Open it to see which. Each still counts toward the ${limit}. An id whose case has no log at all can be released, which gives its place back: the case is asked first, and one that holds a log, even a log with no plan, refuses and is planned from its own page instead. A released id is never used again.</p>${listedRows(unfinished, true)}`}
+${created.length === 0 ? html`<p class="muted">No case is marked as created.</p>` : listedRows(created)}
+${unfinished.length === 0 ? html`` : html`<h2>Creates that did not finish</h2><p class="flag">Each id below was reserved by a create that was never marked finished. Its case may hold a whole plan, a log and no plan, or nothing. Open it to see which. Each still counts toward the ${limit}. An id whose case has no log at all can be released, which gives its place back: the case is asked first, and one that holds a log, even a log with no plan, refuses and is planned from its own page instead. A released id is never used again. Releasing an id does not delete files uploaded before the log started.</p>${listedRows(unfinished, true)}`}
 <h2>Create a case</h2>${createForm()}`;
   return documentOf("Cases", null, body);
 }
 
 /** A create that was refused, by the refusal's name and place. Nothing the form held is shown. */
-export function createRefusalPage(refusal: string, at: string | null, why: string | null = null): string {
-  const body = html`<h1>That case was not created</h1><p><code>${refusalName(refusal)}</code>${refusalPlace(at)}.${why === null ? "" : ` ${why}`} No case was made, and the list holds no id for it.</p><p>${linkTo(["cases"], "Back to the cases")}</p>`;
-  return documentOf("Case not created", null, body);
+export function createRefusalPage(refusal: string, at: string | null, form?: { why: string | null }): string {
+  const advice = form ? form.why ?? "Check the form and try again." :
+    "Check Cases, including Creates that did not finish, before trying again. An id may still be reserved and a log may already exist.";
+  const body = html`<h1>Case creation did not finish</h1><p><code>${refusalName(refusal)}</code>${refusalPlace(at)}. ${advice}</p><p>${linkTo(["cases"], "Back to the cases")}</p>`;
+  return documentOf("Case creation did not finish", null, body);
 }
 
-/** A release that was refused, by the refusal's name. The id stays listed. */
-export function releaseRefusalPage(caseId: string, refusal: string): string {
-  const body = html`<h1>That id was not released</h1><p><code>${refusalName(refusal)}</code>. The list still holds it. A case that holds a log is not released: open it, and plan it there if it has no plan.</p><p>${linkTo(["cases", caseId], "Open the case")} ${linkTo(["cases"], "Back to the cases")}</p>`;
+/** A failed release says nothing about whether this id is still listed. */
+export function releaseRefusalPage(caseId: string, refusal: string, why: string | null = null): string {
+  const body = html`<h1>That id was not released</h1><p><code>${refusalName(refusal)}</code>. ${why ?? "Check the cases list. A case with a log cannot be released. Open it and plan it there if it has no plan."}</p><p>${linkTo(["cases", caseId], "Open the case")} ${linkTo(["cases"], "Back to the cases")}</p>`;
   return documentOf("Id not released", null, body);
 }
 

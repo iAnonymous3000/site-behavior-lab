@@ -27,6 +27,7 @@
   "lib/git-fixture.test.ts": "commits without disabling Git auto maintenance on purpose, whose detached child can race the teardown",
   "lib/github-cli-verifier.test.ts": "asserts a 1 s settle watchdog",
   "lib/gpc-worker-verification.test.ts": "launches Chromium on a reserved then released port under 10 s timeouts",
+  "lib/investigation-seam.test.ts": "asserts a hook ends between 950 and 10000 ms and bounds cancellation",
   "lib/keystroke-probe-browser.test.ts": "launches Chromium and serializes functions into the page",
   "lib/metrics-path-edge-answer.test.ts": "boots a wrangler bundle in Miniflare under a 45 s test timeout",
   "lib/native-shields-differential.test.ts": "parses a timeoutMs CLI value that the timeout lint cannot tell apart from a live deadline",

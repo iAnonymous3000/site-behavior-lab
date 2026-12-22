@@ -15,8 +15,8 @@ import {
  * signed request. Publishing that text tells an operator nothing the reason
  * token does not, while telling everyone else where the evidence lives.
  *
- * The token is what reaches the wire. The full message stays on the container
- * log, which is where the runbooks already send operators for diagnostics.
+ * Use the same classification for operator logs. Provider messages can carry
+ * private data even when the public response has been scrubbed.
  */
 export type ReportStoreFailureReason =
   | "misconfigured"

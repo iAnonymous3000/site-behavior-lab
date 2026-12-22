@@ -1,3 +1,4 @@
+import { parseShareLeaseV3 } from "./share-lease";
 import { createPdfCleanupV3, PdfInventoryUnavailable } from "./pdf-cleanup";
 import { parseStrictJson } from "../../strict-json";
 import { sha256Hex } from "../../sha256";
@@ -395,20 +396,20 @@ export class ReportIndexRetention {
           }
           try {
             const raw = await blobStore.getJson(leaseKey);
-            if (!raw) continue;
-            const lease = parseStrictJson(raw) as Record<string, unknown>;
-            if (lease?.reportId !== reportId || typeof lease.expiresAt !== "string") continue;
-            if (row) {
-              if (lease.version === 2 && lease.requiresIndex === true && lease.expiresAt === row.expires_at &&
-                  (!("pending" in lease) || lease.pending === true) &&
-                  Object.keys(lease).length === (lease.pending === true ? 5 : 4)) {
-                reservationClaims--;
-                await this.releaseReservation(row);
-              }
+            if (raw === null) continue; // Another sweep can finish after listing.
+            const lease = parseShareLeaseV3(raw, reportId);
+            if (!lease || (row && (!lease.requiresIndex || lease.expiresAt !== row.expires_at))) {
+              // Retain uncertain bytes and keep processing the rest of the
+              // page. The aggregate failure schedules a retry without IDs.
+              pass.failed = true;
               continue;
             }
-            const deadline = parseReportExpiryMsV3(lease.expiresAt);
-            if (!Number.isFinite(deadline) || deadline > nowMs) continue;
+            if (row) {
+              reservationClaims--;
+              await this.releaseReservation(row);
+              continue;
+            }
+            if (lease.expires > nowMs) continue;
             remaining--;
             await deleteBlobs(reportId, reportBlobKeyV3(reportId));
             removed++;

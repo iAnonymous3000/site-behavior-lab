@@ -33,8 +33,12 @@ assert.ok(Array.isArray(signatures) && signatures.length > 0, "No verified main-
 assert.ok((await readFile(evidencePath)).equals(evidenceBytes), "Receipt changed during verification");
 
 const directory = path.join(temporary, "out");
-run("gh", ["run", "download", String(runId), "--repo", REPOSITORY,
-  "--name", `tested-pages-${commit}`, "--dir", directory]);
+try {
+  run("gh", ["run", "download", String(runId), "--repo", REPOSITORY,
+    "--name", `tested-pages-${commit}`, "--dir", directory]);
+} catch {
+  throw new Error(`Could not download tested-pages-${commit} from CI run ${runId}. Check access and the one-day export lifetime. If expired, run full main CI for the authorized revision. See docs/operations.md.`);
+}
 await verifyPagesArtifact(directory, artifact, { commit, cwd });
 
 const projectUrl = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/pages/projects/${PAGES_PROJECT}`;

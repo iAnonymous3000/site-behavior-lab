@@ -10,13 +10,13 @@ import { readPublishedStudy, readPublishedManifest } from "../agent-reports";
 import { visitSentence, type findingsV3 } from "../findings";
 import { cases } from "./questions";
 import type { Earlier } from "./library";
-import { qualifyPageSubjectV3 } from "../page-subject";
+import { qualifyRecordedVisitV3 } from "../page-subject";
 import { formatProbeReasonV3, visitEvidenceGapsV3, type ScanReportV3 } from "../schema";
 
 // A complete request log can still describe an incomplete visit. Keep
 // the probe's own status separate from eligibility to report a total.
 export function baselineCoverage(report: ScanReportV3) {
-  const arm = qualifyPageSubjectV3(report.leadArm, report.provenance.scannerVersion);
+  const arm = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion);
   const network = arm.probes.network;
   const visitGaps = visitEvidenceGapsV3(arm);
   const labels: Record<string, string> = {

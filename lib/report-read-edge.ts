@@ -254,8 +254,8 @@ export async function enforcePublicReportRouteEdge(
     // client keyed on its /64, and never a caller-controlled header.
     const clientHash = await sha256Hex(edgeClientIdentity(request.headers));
     decision = await charge({ clientHash, quota: read.quota });
-  } catch (error) {
-    console.error("Could not charge the public report-read quota.", error);
+  } catch {
+    console.error("Could not charge the public report-read quota.");
     return reportReadGateResponse(503, "Report reads are temporarily unavailable.", 5, corsHeaders);
   }
   if (decision.allowed) return null;

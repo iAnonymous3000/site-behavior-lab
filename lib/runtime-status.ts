@@ -918,13 +918,8 @@ type SafeReportStoreStatus = {
   reason: ReportStoreFailureReason | null;
 };
 
-/**
- * Keep the operator's diagnostics without publishing them: the classified
- * reason goes to the unauthenticated health wire, the original text goes to
- * the container log the runbooks already point operators at.
- */
-function logReportStoreFailure(scope: string, error: unknown): void {
-  console.error(`[report-store] ${scope} failed:`, error);
+function logReportStoreFailure(scope: "backend construction" | "retention health probe", error: unknown): void {
+  console.error(`[report-store] ${scope} failed`, classifyReportStoreFailure(error));
 }
 
 async function safeReportStoreStatus(): Promise<SafeReportStoreStatus> {

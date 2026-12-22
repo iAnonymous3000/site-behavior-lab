@@ -357,21 +357,16 @@ export async function assertTurnstileToken(options: {
       }
     ));
   } catch (error) {
-    // The fetch policy's own timeout, size and JSON errors are fixed
-    // sentences built from the label, and a cancellation carries the caller's
-    // own abort reason; those stay in the answer. Any other failure's message
-    // is transport text that can name an internal host or address, so it goes
-    // to the operator log only.
+    // Only our own bounded fetch-policy errors have fixed, public messages.
+    // A transport or abort reason may include credentials or host details.
     const policyError =
       error instanceof ClientFetchTimeoutError ||
       error instanceof ClientResponseTooLargeError ||
-      error instanceof ClientInvalidJsonError ||
-      (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError"));
-    if (!policyError) console.error("Turnstile verification transport failed", error);
+      error instanceof ClientInvalidJsonError;
+    if (!policyError) console.error("Turnstile verification transport failed");
     throw new EdgeScanGateError(
-      policyError && error.message
-        ? `Turnstile verification is unavailable: ${error.message}`
-        : "Turnstile verification is unavailable.",
+      options.signal?.aborted ? "Turnstile verification stopped because the request ended." :
+        policyError ? `Turnstile verification is unavailable: ${error.message}` : "Turnstile verification is unavailable.",
       503,
       "challenge-required"
     );

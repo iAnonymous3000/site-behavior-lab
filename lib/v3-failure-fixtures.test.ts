@@ -4,10 +4,14 @@ import { test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { evaluateFailOnRulesV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
+import { readPage } from "./v3/online/capture";
+import { blankVisit } from "./v3/online/record";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
 import { prepareConsentControlsInPage } from "./v3/probes/consent-probe";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import * as armRunner from "./v3/scanner/run-arm";
+import * as evidence from "./v3/summary-evidence";
+import { PublicScanError } from "./public-errors";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import {
   applyArmDeadlineSweepV3,
@@ -1061,6 +1065,76 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
   assert.equal(policyPhase?.reason, "arm-deadline-exceeded");
 });
 
+test("a malformed Zaraz POST cannot establish an absence of contact fields", async t => {
+  let posts = 0;
+  const fixture = await startFixtureServer((req, res) => {
+    if (req.method === "POST" && req.url === "/cdn-cgi/zaraz/t") {
+      posts++;
+      res.writeHead(204).end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(`<h1>Store</h1><script>fetch("/cdn-cgi/zaraz/t", {method: "POST", body: '{"client":'});</script>`);
+  });
+  t.after(async () => { await closeSharedBrowserV3(); await fixture.close(); });
+  const report = await scanSiteV3(
+    { url: "http://shop.localhost:" + fixture.port + "/", policyCheck: false, scrollCheck: false, activeInputProbe: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 300 }
+  );
+  assert.equal(posts, 1);
+  assert.deepEqual(report.leadArm.beacons, []);
+  assert.equal(report.leadArm.probes.beacons.reason, "payload-inspection-incomplete");
+  assert.equal(evaluateFailOnRulesV3(report, null, ["beacon-pii"])[0]?.kind, "insufficient-evidence");
+});
+
+test("online notice identity needs a title or an independent visible heading", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await page.goto("https://shop.example/privacy");
+  for (const [label, header, expected] of [
+    ["navigation", '<nav><a href="/elsewhere">Privacy Policy</a></nav><h1>Catalog</h1>', false],
+    ["linked heading", '<h1><a href="/elsewhere">Privacy Policy</a></h1><h2>Catalog</h2>', false],
+    ["hidden heading", '<h1 hidden>Privacy Policy</h1><h2>Catalog</h2>', false],
+    ["secondary heading", '<h1>Catalog</h1><h2>Privacy Policy</h2>', false],
+    ["directory", '<h1>Privacy Center</h1><h2>Privacy Notice</h2>', false],
+    ["notice", '<h1>Privacy Policy</h1>', true],
+    ["title", '<title>Website privacy notice</title><h1>Introduction</h1>', true]
+  ] as const) {
+    await page.setContent(header + "<p>" + "We use order details for fulfillment and refunds. ".repeat(12) + "</p>");
+    const visit = blankVisit("notice", { role: "page", page: 1 }, true);
+    await readPage(page, visit, true);
+    assert.equal(visit.notice?.identified, expected, label);
+  }
+});
+
+test("policy sampling waits for delayed notice text and rejects a privacy center", async t => {
+  let hub = false;
+  const fixture = await startFixtureServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    const intro = "This document covers the processing of personal data for visitors to our website. ".repeat(8);
+    if (req.url === "/") res.end('<h1>Store</h1><a href="/privacy">Privacy policy</a>');
+    else if (req.url === "/privacy") res.end(hub
+      ? '<h1>Privacy center</h1><p>' + intro + '</p><a href="/legal/policy">Privacy policy</a>'
+      : '<h1>Privacy Policy</h1><p>We do not use cookies. ' + intro + '</p>' +
+        '<script>setTimeout(() => document.body.innerHTML = "<h1>Privacy Policy</h1><p>We honor Global Privacy Control. ' +
+        intro + '</p>", 550)</script>');
+    else res.end();
+  });
+  t.after(async () => { await closeSharedBrowserV3(); await fixture.close(); });
+  const scan = () => scanSiteV3(
+    { url: "http://shop.localhost:" + fixture.port + "/", policyCheck: true, scrollCheck: false, activeInputProbe: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 200 }
+  );
+  const settled = (await scan()).leadArm;
+  assert.deepEqual(settled.policy?.claims.map(c => c.kind), ["honors-gpc"]);
+  hub = true;
+  const directory = (await scan()).leadArm;
+  assert.equal(directory.policy, null);
+  assert.equal(directory.probes.policy.reason, "policy-destination-unverified");
+});
+
 test("only an attributable policy destination can provide excerpts and disclosure comparisons", async (t) => {
   let destination = "/legal/notice";
   const fixture = await startFixtureServer((req, res) => {
@@ -1760,3 +1834,20 @@ for (const mode of ["no-op", "one-pixel", "short", "nested"] as const) {
     }
   });
 }
+
+test("post-visit evidence validation failures identify the visit without returning internal details", async t => {
+  let visited = false;
+  const fixture = await startFixtureServer((_req, res) => {
+    visited = true;
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end("<!doctype html><p>Local fixture</p>");
+  });
+  t.after(async () => { await closeSharedBrowserV3(); await fixture.close(); });
+  t.mock.method(evidence, "validateReportEvidenceV3", () => ["sensitive-detail"]);
+  await assert.rejects(scanSiteV3({
+    url: `http://127.0.0.1:${fixture.port}/safety`, scrollCheck: false, activeInputProbe: false, policyCheck: false
+  }, { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: NO_CNAME }), (err: Error) =>
+    err instanceof PublicScanError && err.status === 500 && /visit ran.*No link.*new visit/i.test(err.message) &&
+    !err.message.includes("sensitive-detail"));
+  assert.ok(visited);
+});

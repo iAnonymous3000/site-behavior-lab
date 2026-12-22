@@ -304,6 +304,37 @@ export function commitPublicScanRateLimitedOperation<T>(
   return { status: "committed", value };
 }
 
+function publicScanWindows(input: PublicScanRateLimitCharge, now: number) {
+  return [
+    atomicGlobalRateLimitWindow("public-scan", "minute", 60_000, PUBLIC_SCAN_GLOBAL_RATE_LIMIT_PER_MINUTE, now),
+    atomicGlobalRateLimitWindow("public-scan", "day", 86_400_000, PUBLIC_SCAN_GLOBAL_RATE_LIMIT_PER_DAY, now),
+    atomicRateLimitWindow(input, "minute", 60_000, input.perMinute, now),
+    ...(input.perDay === null
+      ? []
+      : [atomicRateLimitWindow(input, "day", 86_400_000, input.perDay, now)])
+  ];
+}
+
+/** Only for a positively refused investigation. The caller must claim the
+ * original investigation row once, in the very same transaction. Expired
+ * windows may be gone. Never adjust a replacement window or a different cost. */
+export function undoRefusedInvestigationCost(sql: DurableScanJobStoreSql, input: PublicScanRateLimitCharge, chargedAt: number) {
+  if (input.scope === "authenticated") {
+    // Equal-cost events for a client at the same millisecond are equivalent
+    // in the rolling window. Remove exactly one, even on a timestamp tie.
+    sql.exec(`DELETE FROM authenticated_scan_rate_limits WHERE id = (
+      SELECT id FROM authenticated_scan_rate_limits
+      WHERE client_hash = ? AND charged_at = ? AND cost = ? ORDER BY id DESC LIMIT 1
+    )`, input.clientHash, chargedAt, input.cost);
+    return;
+  }
+  for (const { bucket, expiresAt } of publicScanWindows(input, chargedAt)) {
+    sql.exec("UPDATE public_scan_rate_limits SET used = used - ? WHERE bucket = ? AND expires_at = ? AND used >= ?",
+      input.cost, bucket, expiresAt, input.cost);
+    sql.exec("DELETE FROM public_scan_rate_limits WHERE bucket = ? AND expires_at = ? AND used = 0", bucket, expiresAt);
+  }
+}
+
 function evaluatePublicScanRateLimit(
   sql: DurableScanJobStoreSql,
   input: PublicScanRateLimitCharge,
@@ -321,14 +352,7 @@ function evaluatePublicScanRateLimit(
   ensurePublicScanRateLimitStore(sql);
   cleanupExpiredPublicScanRateLimits(sql, now);
 
-  const windows = [
-    atomicGlobalRateLimitWindow("public-scan", "minute", 60_000, PUBLIC_SCAN_GLOBAL_RATE_LIMIT_PER_MINUTE, now),
-    atomicGlobalRateLimitWindow("public-scan", "day", 86_400_000, PUBLIC_SCAN_GLOBAL_RATE_LIMIT_PER_DAY, now),
-    atomicRateLimitWindow(input, "minute", 60_000, input.perMinute, now),
-    ...(input.perDay === null
-      ? []
-      : [atomicRateLimitWindow(input, "day", 86_400_000, input.perDay, now)])
-  ];
+  const windows = publicScanWindows(input, now);
   const exceeded: number[] = [];
   const charges: Array<{ bucket: string; used: number; expiresAt: number }> = [];
 

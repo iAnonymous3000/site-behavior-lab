@@ -6,6 +6,8 @@ import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { redactScanReportV3, reportV3Digest } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import { toPublicScanReportV3 } from "./v3/public-report";
+import { reportToSarifV3 } from "./v3/cli/sarif";
 import { SCANNER_V3_VERSION } from "./v3/scanner/version";
 import { loadReportV3, saveReportV3, type BlobStoreV3 } from "./v3/storage/blob-store";
 import { validateReportEvidenceV3 } from "./v3/summary-evidence";
@@ -22,6 +24,22 @@ test("an HTTP typing report needs an eligible phase, observed host and matching 
   }];
   arm.summary.keystrokeLeaksCount = 1;
   assert.deepEqual(validateReportEvidenceV3(report), []);
+  const plain = structuredClone(report);
+  const pending = plain.leadArm.network[1];
+  pending.url = pending.url.replace(/^https:/, "http:");
+  pending.status = null;
+  assert.match(validateReportEvidenceV3(plain).join(" "), /keystrokes\.leaks/);
+  plain.provenance.scannerVersion = "sbl-v3.30.0";
+  const wire = JSON.stringify(plain);
+  assert.deepEqual(validateReportEvidenceV3(plain), []);
+  assert.ok(verifyReportV3Json(wire).ok);
+  const displayed = toPublicScanReportV3(plain, "display").leadArm;
+  assert.equal(displayed.summary.keystrokeLeaksCount, 0);
+  assert.deepEqual(displayed.keystrokes.leaks, []);
+  assert.equal(displayed.probes.keystrokes.reason, "typing-dispatch-unconfirmed");
+  assert.equal(evaluateFailOnRulesV3(plain, null, ["keystrokes"])[0]?.kind, "insufficient-evidence");
+  assert.ok(!reportToSarifV3(plain).runs[0].results.some(r => r.ruleId === "SBL-KEYSTROKE-EXFIL"));
+  assert.equal(JSON.stringify(plain), wire);
   const leak = arm.keystrokes.leaks[0];
   for (const patch of [
     { transport: "invalid" }, { phase: "other" }, { phase: "passive-load" },
@@ -176,7 +194,7 @@ test("persistence and readback reject a contradictory modern report without rewr
   assert.equal(JSON.stringify(report), original);
 });
 
-const currentMinor = 30;
+const currentMinor = 31;
 for (let minor = 6; minor < currentMinor; minor++) {
   const previous = `sbl-v3.${minor}.0`;
   test(`a change in measurement rules cannot establish a site regression against ${previous}`, () => {

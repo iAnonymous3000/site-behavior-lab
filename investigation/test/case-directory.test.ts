@@ -123,6 +123,7 @@ test("a create the directory refuses answers by the refusal's kind, and shows no
   for (const [answer, status, shows] of [
     [{ ok: false, refusal: "malformed-plan", at: "configuration" }, 422, "<code>malformed-plan</code> at <code>configuration</code>"],
     [{ ok: false, refusal: "index-full", at: null }, 422, "<code>index-full</code>."],
+    [{ ok: false, refusal: "conflict", at: null }, 422, "<code>conflict</code>."],
     [{ ok: false, refusal: "access-refused" }, 401, '{"error":"access-refused"}'],
     [{ ok: false, refusal: "unavailable" }, 503, '{"error":"unavailable"}']
   ] as const) {
@@ -131,6 +132,11 @@ test("a create the directory refuses answers by the refusal's kind, and shows no
     const body = await response.text();
     assert.equal(response.status, status, answer.refusal);
     assert.ok(body.includes(shows), body.slice(0, 400));
+    assert.doesNotMatch(body, /No case was made|list holds no id|case was not created/i);
+    if (answer.refusal === "conflict") {
+      assert.match(body, /Creates that did not finish/);
+      assert.match(body, /log may already exist/);
+    }
     assert.ok(!body.includes("kept as typed") && !body.includes(IDENTITY_ALDER.commit));
   }
   const listRefused = await viewerWorld({ seeded: false, directory: directoryAnswering({ ok: true, caseId: MINTED }, { ok: false, refusal: "access-refused" }).directory });
@@ -395,13 +401,18 @@ test("the release route sends the path's id to the directory, takes no field, an
   const released = await world.post(`/cases/${MINTED}/release`, []);
   assert.deepEqual([released.status, released.headers.get("location")], [303, "/cases"]);
   assert.deepEqual(ok.releases, [MINTED]);
-  assert.equal((await world.post(`/cases/${MINTED}/release`, [["force", "yes"]])).status, 400);
+  const malformed = await world.post(`/cases/${MINTED}/release`, [["force", "yes"]]);
+  assert.equal(malformed.status, 400);
+  const refusal = await malformed.text();
+  assert.match(refusal, /id was not released/);
+  assert.match(refusal, /A release takes no field/);
+  assert.doesNotMatch(refusal, /case was not created|list still holds|list holds no id|force/i);
   assert.equal((await world.post(`/cases/${MINTED}/release`, [], { token: world.serviceToken })).status, 401);
   assert.equal((await world.post(`/cases/${MINTED}/release`, [], { origin: "https://elsewhere.example" })).status, 403);
   assert.equal((await world.send(`/cases/${MINTED}/release`)).status, 405);
   assert.deepEqual(ok.releases, [MINTED]);
   for (const [answer, status, shows] of [
-    [{ ok: false, refusal: "log-exists", at: null }, 422, "<code>log-exists</code>. The list still holds it."],
+    [{ ok: false, refusal: "log-exists", at: null }, 422, "<code>log-exists</code>. Check the cases list."],
     [{ ok: false, refusal: "access-refused" }, 401, '{"error":"access-refused"}'],
     [{ ok: false, refusal: "unavailable" }, 503, '{"error":"unavailable"}']
   ] as const) {

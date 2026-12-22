@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { investigateQuota } from "./v3/online/budget";
+import { investigateQuota, undoBusyInvestigation } from "./v3/online/budget";
 import { INVESTIGATION_LIMITS } from "./v3/online/protocol";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -775,5 +775,53 @@ test("invalid preflight identities and clocks cannot initialize storage", async 
     }
     await assert.rejects(checkPublicIngress(store, { clientHash: CLIENT_HASH, quota: null }, () => -1), /Invalid .*timestamp/);
     assert.equal(writes, 0);
+  });
+});
+
+test("a busy investigation reverses only its own shared tokens and only once, even when a retry has the same timestamp", () => {
+  for (const input of [
+    { scope: "public", clientHash: CLIENT_HASH, cost: 3, perMinute: 6, perDay: 120 },
+    { scope: "authenticated", clientHash: CLIENT_HASH, cost: 3, perMinute: 20, perDay: null }
+  ] as const) withDatabase((db, sql) => {
+    const now = 1_800_000_000_000;
+    const ledger = () => input.scope === "public"
+      ? db.prepare("SELECT used FROM public_scan_rate_limits ORDER BY bucket").all().map(r => r.used)
+      : db.prepare("SELECT cost FROM authenticated_scan_rate_limits ORDER BY id").all().map(r => r.cost);
+    assert.ok(chargePublicScanRateLimit(sql, input, now).allowed);
+    const before = ledger();
+    const { charge } = investigateQuota(sql, input, now, true);
+    assert.ok(charge);
+    const after = ledger();
+    assert.deepEqual(after, input.scope === "public" ? [6, 6, 6, 6] : [3, 3]);
+    assert.equal(undoBusyInvestigation(sql, { ...charge, input: { ...input, clientHash: "f".repeat(64) } }, now), false);
+    assert.equal(undoBusyInvestigation(sql, { ...charge, chargedAt: now - 1 }, now), false);
+    assert.equal(undoBusyInvestigation(sql, charge, now - 1), false);
+    assert.equal(undoBusyInvestigation(sql, charge, now + 86_400_000), false);
+    assert.deepEqual(ledger(), after);
+    db.exec("BEGIN");
+    assert.ok(undoBusyInvestigation(sql, charge, now));
+    assert.deepEqual(ledger(), before);
+    db.exec("ROLLBACK");
+    assert.deepEqual(ledger(), after);
+    assert.ok(undoBusyInvestigation(sql, charge, now));
+    assert.deepEqual(ledger(), before);
+    assert.equal(undoBusyInvestigation(sql, charge, now), false);
+    const replacement = investigateQuota(sql, input, now, true);
+    assert.ok(replacement.allowed);
+    assert.equal(undoBusyInvestigation(sql, charge, now), false);
+    assert.deepEqual(ledger(), after);
+    assert.equal(investigateQuota(sql, input, now, false).allowed, false);
+  });
+});
+
+test("a busy investigation crossing a minute or day boundary cannot credit a later window", () => {
+  for (const boundary of [86_400_000, 86_460_000]) withDatabase((db, sql) => {
+    const input = { scope: "public", clientHash: CLIENT_HASH, cost: 3, perMinute: 6, perDay: 120 } as const;
+    const { charge } = investigateQuota(sql, input, boundary - 1, true);
+    assert.ok(charge);
+    assert.ok(chargePublicScanRateLimit(sql, { ...input, cost: 1 }, boundary).allowed);
+    assert.ok(undoBusyInvestigation(sql, charge, boundary + 1));
+    assert.deepEqual(db.prepare("SELECT used FROM public_scan_rate_limits").all().map(row => row.used), [1, 1, 1, 1]);
+    assert.ok(investigateQuota(sql, input, boundary + 1, false).allowed);
   });
 });

@@ -48,6 +48,7 @@ import {
   INPUT_DISCOVERY_LIMITS,
   isElevatedFingerprintDetectionV3,
   isPreV36ScannerVersionV3,
+  isPreV331ScannerVersionV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   policyNamesMayBeCappedV3,
@@ -1312,6 +1313,7 @@ export function ReportViewV3({
                 <tbody>
                   {activeArm.beacons.map((b, i) => {
                     const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
+                    const empty = b.complete ? "none" : "Not fully read";
                     const names = beaconDisplayNamesV3(b);
                     return (
                       <tr key={`${b.platform}-${b.endpointHost}-${i}`}>
@@ -1330,7 +1332,7 @@ export function ReportViewV3({
                           })()}
                         </td>
                         <td className={styles.mono}>
-                          {b.events.join(", ") || "none"}
+                          {b.events.join(", ") || empty}
                           {b.scrollDepths.length > 0 ? ` (scroll: ${b.scrollDepths.join("%, ")}%)` : ""}
                         </td>
                         <td className={styles.mono}>
@@ -1338,16 +1340,14 @@ export function ReportViewV3({
                             ? b.consentModeSignals
                                 .map((c) => `${c.gcs ?? "gcd"} (ad:${c.adStorage}, an:${c.analyticsStorage})`)
                                 .join("; ")
-                            : "none"}
+                            : empty}
                         </td>
                         <td className={styles.mono}>
                           {contactIds.length > 0 ? (
                             <span className={`${styles.chip} ${styles.chipLoud}`}>
                               {contactIds.join(", ")}
                             </span>
-                          ) : (
-                            "none"
-                          )}
+                          ) : empty}
                         </td>
                         <td className={styles.num}>{b.requests}</td>
                       </tr>
@@ -1390,7 +1390,7 @@ export function ReportViewV3({
                         {c.partitionKey ? ` · Partitioned (${c.partitionKey})` : ""}
                       </td>
                       <td>{c.httpOnly ? "HTTP" : "Unknown"}</td>
-                      <td className={styles.num}>{c.session ? "Session" : c.ttlDays ?? "-"}</td>
+                      <td className={styles.num}>{c.session ? "Session" : c.ttlDays === 0 ? "0 (rounded, non-session)" : c.ttlDays ?? "-"}</td>
                       <td className={styles.mono}>
                         {[c.secure ? "Secure" : "", c.httpOnly ? "HttpOnly" : "", c.sameSite]
                           .filter(Boolean)
@@ -1478,6 +1478,13 @@ export function ReportViewV3({
               </div>
             )}
 
+            {(activeArm.serviceWorkers.length > 0 || activeArm.network.some(row => row.fromServiceWorker)) && (
+              <p>Responses marked as served by a service worker in the recorded rows · {activeArm.network.filter(row => row.fromServiceWorker).length}.
+                {" "}{isPreV331ScannerVersionV3(report.provenance.scannerVersion)
+                  ? "Older per-script counts used the request address and can miss or misattribute responses."
+                  : "Per-script counts use the client’s scope. Responses with missing or ambiguous attribution stay unassigned."}
+              </p>
+            )}
             {activeArm.serviceWorkers.length > 0 && (
               <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Service workers" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
@@ -1490,7 +1497,7 @@ export function ReportViewV3({
                       <th>Scope</th>
                       <th>Script</th>
                       <th>State</th>
-                    <th className={styles.num}>Intercepted requests</th>
+                      <th className={styles.num}>Attributed responses</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1498,7 +1505,7 @@ export function ReportViewV3({
                       <tr key={`sw-${sw.scope}-${sw.scriptUrl}-${idx}`}>
                         <td className={styles.mono}>{sw.domain}</td>
                         <td className={styles.mono} style={{ wordBreak: "break-all" }}>
-                          {sw.scope}
+                          {sw.scope || "Not recorded"}
                         </td>
                         <td className={styles.mono} style={{ wordBreak: "break-all" }}>
                           {sw.scriptUrl}
@@ -1830,6 +1837,9 @@ function formatMissingPolicyNotice(probe: ProbeCoverageV3): string {
   }
   if (probe.reason === "policy-destination-unverified") {
     return "The scanner could not confirm that the page it reached was this site’s privacy policy.";
+  }
+  if (probe.reason === "policy-coverage-unverified") {
+    return "The full policy could not be confirmed. The page may have been a directory or still loading. Check the original policy before drawing conclusions.";
   }
   if (probe.reason === "policy-text-unreadable") {
     return "A privacy policy page was fetched, but readable policy text could not be extracted.";
