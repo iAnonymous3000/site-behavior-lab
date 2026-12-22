@@ -297,14 +297,22 @@ test("restart authorization is an exact run and admission HMAC", async () => {
     ),
     true
   );
-  assert.equal(
-    await verifyDurableRestartControlAuthorization(
-      CONTROL_SECRET,
-      { ...binding, githubRunId: "30653749958" },
-      authorization
-    ),
-    false
-  );
+  // Replay the same valid authorization, changing one valid ID at a time.
+  for (const [field, value] of Object.entries({
+    githubRunId: "30653749958",
+    jobId: "20260801-00000000000000000000000000000002",
+    reportId: "20260801-00000000000000000000000000010002"
+  })) {
+    assert.equal(
+      await verifyDurableRestartControlAuthorization(
+        CONTROL_SECRET,
+        { ...binding, [field]: value },
+        authorization
+      ),
+      false,
+      `restart authorization accepted a different ${field}`
+    );
+  }
   assert.equal(
     await verifyDurableRestartControlAuthorization(
       CONTROL_SECRET,
