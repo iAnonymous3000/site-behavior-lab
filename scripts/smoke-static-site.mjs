@@ -2,7 +2,7 @@
 
 import { createServer } from "node:http";
 import { openV3Exports } from "./v3-report-acceptance.mjs";
-import { checkOnline } from "./smoke-online-investigation.mjs";
+import { checkOnline, watchWebStorage } from "./smoke-online-investigation.mjs";
 import { checkInvestigation, checkPractice, checkPublishedStudy } from "./smoke-investigate.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -3355,6 +3355,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
 
   try {
     const page = await context.newPage();
+    const assertNoWrites = await watchWebStorage(page);
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
     await page.locator(".run-mode-checking").waitFor({ state: "detached" });
 
@@ -3455,6 +3456,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     await page.locator(".error-banner").waitFor({ state: "visible", timeout: 10_000 });
     await expectText(page.locator(".error-banner"), "The scanner only visits public web pages");
 
+    await assertNoWrites();
     pass("homepage live scan submits through /api/v3/scan, renders ReportViewV3 with permalink/copy, and surfaces declared errors");
   } finally {
     holdScan.resolve();

@@ -36,16 +36,11 @@ test("archive reports authenticate exact manifest bytes before they render", () 
   assert.ok(gallery.indexOf("parseDigestBoundReportJson(") < gallery.indexOf("readLoadedReport(payload"));
 });
 
-test("browser file, response, and recovery JSON boundaries reject duplicate keys", () => {
+test("browser file and response JSON boundaries reject duplicate keys", () => {
   assert.match(source("lib/client-fetch-policy.ts"), /parseStrictJson\(text\)/);
   assert.match(source("app/site-behavior-app.tsx"), /parseJsonTextWithPolicy\(contents/);
   assert.match(source("app/_components/static-gallery.tsx"), /parseJsonTextWithPolicy\(contents/);
   assert.match(source("lib/pagegraph-client-import.ts"), /parseJsonTextWithPolicy\(metadataText/);
-
-  const recovery = source("lib/active-scan-session.ts");
-  assert.match(recovery, /ACTIVE_SCAN_SESSION_MAX_STORAGE_BYTES = 2_048/);
-  assert.match(recovery, /parseStrictJson\(raw, ACTIVE_SCAN_SESSION_MAX_STORAGE_BYTES\)/);
-  assert.doesNotMatch(recovery, /JSON\.parse/);
 });
 
 test("mutable report and comparison reads are fenced by latest-operation ownership", () => {

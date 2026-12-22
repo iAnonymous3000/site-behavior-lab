@@ -66,9 +66,24 @@ export function responseFixture(intent, evidence, issuer) {
   return frames.map(item => JSON.stringify(item)).join("\n") + "\n";
 }
 
+// Watch the browser itself so a write cleared before the final assertion
+// still fails the Chromium smoke test. Keep only a count, never keys or values.
+export async function watchWebStorage(page) {
+  const session = await page.context().newCDPSession(page);
+  let writes = 0;
+  session.on("DOMStorage.domStorageItemAdded", () => writes++);
+  session.on("DOMStorage.domStorageItemUpdated", () => writes++);
+  await session.send("DOMStorage.enable");
+  return async () => {
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+    assert.equal(writes, 0, "unexpected Web Storage write during a scan or investigation");
+  };
+}
+
 export async function checkOnline(browser, baseUrl, api, accessibility, evidence, capture) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
   const page = await context.newPage();
+  const assertNoWrites = await watchWebStorage(page);
   const failures = [];
   page.on("pageerror", e => failures.push(e.message));
   page.setDefaultTimeout(12_000);
@@ -321,6 +336,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     assert.equal(await warnsOnLeave(), false);
     assert.equal(await report.count(), 0);
     const before = starts;
+    await assertNoWrites();
     await page.goto(baseUrl + "/investigate/", { waitUntil: "networkidle" });
     const requests = [];
     context.on("request", r => requests.push(r.resourceType()));
@@ -430,7 +446,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     assert.deepEqual(requests, []);
     assert.deepEqual(external, []);
     assert.deepEqual(failures, []);
-    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+    await assertNoWrites();
   } finally {
     continueRequest();
     await context.close();

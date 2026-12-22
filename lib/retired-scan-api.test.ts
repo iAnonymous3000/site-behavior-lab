@@ -62,6 +62,24 @@ function namedOutside(sources: Array<[string, string]>, identifier: string, allo
   return sources.filter(([file, text]) => !allowed.includes(file) && word.test(text)).map(([file]) => file);
 }
 
+// A storage object can be injected, aliased or destructured. Check the method
+// name independently of its receiver. Allow just the one preference write.
+function hasStorageWriter(file: string, text: string): boolean {
+  if (file === "app/_hooks/use-theme-preference.ts") {
+    text = text.replace(/^[ \t]*localStorage\.setItem\("sbl-theme", next\);[ \t]*$/m, "");
+  }
+  return /\bsetItem\b/.test(text);
+}
+
+test("the storage guard catches a renamed recovery writer even beside the theme preference", () => {
+  const file = "app/_hooks/use-theme-preference.ts";
+  const theme = 'localStorage.setItem("sbl-theme", next);';
+  assert.equal(hasStorageWriter(file, theme), false);
+  assert.equal(hasStorageWriter("app/scan.ts", theme), true);
+  assert.equal(hasStorageWriter(file, theme + '\nfunction save(store, data) { store.setItem("other", data); }'), true);
+  assert.equal(hasStorageWriter(file, 'const { setItem: save } = storage;'), true);
+});
+
 /**
  * The text of one function or method, from its header to the next header at
  * the same indent. `indent` is the header's leading spaces.
@@ -104,23 +122,16 @@ test("the text that calls the old job features retired holds only while the code
   const sources = liveSources(["app", "lib", "cloudflare"]);
   assert.ok(sources.length > 100, `only ${sources.length} source files were scanned`);
 
-  // The tab recovery record. app/privacy/page.tsx says a live scan writes none.
-  const session = readFileSync(path.join(root, "lib", "active-scan-session.ts"), "utf8");
-  for (const writer of ["persistActiveScanSession", "persistPendingScanAdmissionSession"]) {
-    assert.ok(session.includes(`export function ${writer}(`), `lib/active-scan-session.ts no longer defines ${writer}; if it was deleted, drop it from this list`);
-    assert.deepEqual(
-      namedOutside(sources, writer, ["lib/active-scan-session.ts"]),
-      [],
-      `${writer} has a live caller again: app/privacy/page.tsx says a live scan writes no recovery record in the tab`
-    );
+  // app/privacy/page.tsx says a live scan writes no recovery record in the tab.
+  for (const retired of [
+    "persistActiveScanSession", "persistPendingScanAdmissionSession",
+    "site-behavior-lab.active-scan.v1", "site-behavior-lab.pending-scan-admission.v1"
+  ]) {
+    const found = sources.filter(([, text]) => text.includes(retired)).map(([file]) => file);
+    assert.deepEqual(found, [], `retired scan recovery identifier reintroduced: ${retired}`);
   }
-
-  // No other live file writes browser session storage, so a recovery record
-  // cannot be written around the two functions above.
-  const sessionWriters = sources
-    .filter(([file, text]) => file !== "lib/active-scan-session.ts" && /sessionStorage\??\.\s*setItem\s*\(/.test(text))
-    .map(([file]) => file);
-  assert.deepEqual(sessionWriters, [], "a live file writes sessionStorage again: app/privacy/page.tsx says a live scan writes no recovery record in the tab");
+  const writers = sources.filter(([file, text]) => hasStorageWriter(file, text)).map(([file]) => file);
+  assert.deepEqual(writers, [], "unexpected Web Storage writer: recheck the live scan privacy promise");
 
   // The browser no longer has a second sender or a job-status client. A
   // retired name must stay absent even as an unreferenced definition.
