@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { pdfFailureHeaders } from "@/lib/report-pdf-limits";
 import { ReportPdfUnavailableError } from "@/lib/report-pdf-unavailable";
 import { toPublicError } from "@/lib/public-errors";
 import {
@@ -45,6 +46,7 @@ async function handleReportPdfV3(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ): Promise<Response> {
+  let loadingReport = false;
   try {
     const clientKey = clientKeyFromRequest(request);
     const url = new URL(request.url);
@@ -61,8 +63,10 @@ async function handleReportPdfV3(
       );
     }
 
+    loadingReport = true;
     const ctx = await getV3RuntimeContext();
     const servable = await loadServableReportV3(ctx, id);
+    loadingReport = false;
     if (!servable || !isReportLiveV3(servable.expiresAt, Date.now())) return reportNotFound();
 
     const { report, visibility, expiresAt } = servable;
@@ -129,12 +133,16 @@ async function handleReportPdfV3(
         },
         {
           status: 503,
-          headers: { "cache-control": "no-store", "retry-after": "10", "x-content-type-options": "nosniff" }
+          headers: {
+            ...pdfFailureHeaders("renderer"),
+            "cache-control": "no-store", "retry-after": "10", "x-content-type-options": "nosniff"
+          }
         }
       );
     }
     const publicError = toPublicError(error);
     const headers: Record<string, string> = {
+      ...(loadingReport && publicError.status === 503 ? pdfFailureHeaders("report-load") : {}),
       "cache-control": "no-store",
       "x-content-type-options": "nosniff"
     };

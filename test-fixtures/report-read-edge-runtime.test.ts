@@ -78,10 +78,19 @@ export class ReportReadEdgeHarness extends DurableObject {
   }
 
   override fetch(request: Request): Response {
-    const path = new URL(request.url).pathname;
+    const { pathname: path, searchParams } = new URL(request.url);
     // The header the container library's fetch reads to choose a port. This
     // stand-in is no Container, so it only records what the Worker sent.
     this.forwarded.push({ method: request.method, path, targetPort: request.headers.get("cf-container-target-port") });
+    if (searchParams.has("fixtureDisconnect")) throw new Error("private forwarding error");
+    if (searchParams.has("fixtureUnavailable")) {
+      const headers = new Headers({ "cache-control": "no-store" });
+      if (searchParams.has("renderer")) {
+        headers.set("x-sbl-pdf-failure-stage", "renderer");
+        headers.set("retry-after", "10");
+      }
+      return Response.json({ ok: false }, { status: 503, headers });
+    }
     // The container holds no job and no report: a status poll falls through to
     // the registry, and a report read answers as Node does for a missing one.
     if (path.startsWith("/api/scans/") || path.startsWith("/api/reports/")) {

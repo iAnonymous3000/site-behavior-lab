@@ -334,9 +334,10 @@ test("the activated production synthetic proves v3 scan execution plus remote re
   assert.match(synthetic, /failed on every candidate target/);
   assert.match(synthetic, /scannedAtMs < submissionStartedAt - clockSkewMs/);
   assert.match(synthetic, /scannedAtMs > Date\.now\(\) \+ clockSkewMs/);
-  assert.match(synthetic, /GET \/api\/v3\/reports\/\$\{reportId\}/);
-  assert.match(synthetic, /GET \/v3\/reports\/\$\{reportId\}/);
-  assert.match(synthetic, /GET \/api\/v3\/reports\/\$\{reportId\}\/pdf/);
+  assert.match(synthetic, /readSaved\(`\/api\/v3\/reports\/\$\{reportId\}`/);
+  assert.match(synthetic, /readSaved\(`\/v3\/reports\/\$\{reportId\}`/);
+  assert.match(synthetic, /readSaved\(`\/api\/v3\/reports\/\$\{reportId\}\/pdf`/);
+  assert.doesNotMatch(synthetic, /(?:label:|fail\()[^\n]*\$\{reportId\}/);
   assert.match(synthetic, /assertReportPdfV3\(pdfBytes, readback\)/);
   assert.match(synthetic, /isDeepStrictEqual\(readback, body\.report\)/);
   assert.match(synthetic, /redirect: "manual"/);
@@ -1172,7 +1173,7 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     .map((line) => line.replace(/^ {10}/, ""))
     .join("\n");
 
-  type ProbeFault = { request: number; mode: "headers" | "body" | "http" | "json" | "network" | "changed" | "prefix" | "wrong-id" | "truncated" };
+  type ProbeFault = { request: number; mode: "headers" | "body" | "http" | "json" | "network" | "changed" | "prefix" | "wrong-id" | "truncated"; stage?: string };
   const report = makeSyntheticReportV3({ reportId: "20261204-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
   const { reportId, canonicalDomain, scannedAt } = report;
   const row = {
@@ -1240,7 +1241,9 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
           if (fault.mode === "prefix") return streamedResponse(Buffer.from("%PDF-"), "application/pdf");
           if (fault.mode === "truncated") return streamedResponse(pdf.subarray(0, -15), "application/pdf");
           if (fault.mode === "wrong-id") return streamedResponse(pdf, "application/pdf");
-          if (fault.mode === "http") return new Response(detail, { status: 503 });
+          if (fault.mode === "http") return new Response(detail, {
+            status: 503, headers: fault.stage ? { "x-sbl-pdf-failure-stage": fault.stage } : {}
+          });
           if (fault.mode === "json") return new Response(detail);
           throw new Error(detail);
         }
@@ -1327,6 +1330,12 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
       `${label} timeout while reading body (headers 51ms), elapsed ${limit}ms, limit ${limit}ms`);
   }
   expectFailure({ request: 3, mode: "http" }, "report JSON returned HTTP 503 after 51ms");
+  for (const stage of ["read-quota", "container-forward", "report-load", "renderer"]) {
+    expectFailure({ request: 4, mode: "http", stage }, `report PDF returned HTTP 503 after 51ms (stage=${stage})`);
+  }
+  for (const stage of [undefined, "renderer, report-load", "private-canary " + reportId]) {
+    expectFailure({ request: 4, mode: "http", stage }, "report PDF returned HTTP 503 after 51ms (stage=unclassified)");
+  }
   expectFailure({ request: 3, mode: "json" }, "report JSON parse failure while reading body (headers 51ms), elapsed 51ms, limit 10000ms");
   expectFailure({ request: 4, mode: "network" }, "report PDF read failed while waiting for headers, elapsed 51ms, limit 45000ms");
   expectFailure({ request: 3, mode: "changed" }, "report JSON did not match the indexed evidence");

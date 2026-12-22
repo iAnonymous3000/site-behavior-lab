@@ -231,13 +231,33 @@ test(
       assert.equal(afterOlder["report-read-global"], 2);
       assert.equal(afterOlder["report-api-read-global"], 161);
 
+      const v3Pdf = `/api/v3/reports/${REPORT_ID}/pdf`;
+      const stage = "x-sbl-pdf-failure-stage";
+      // Only a lost response belongs to the forwarding stage. Preserve a
+      // returned 503, including an unmarked response from an older image.
+      for (const renderer of [true, false]) {
+        const reply = await send("GET", v3Pdf + "?fixtureUnavailable" + (renderer ? "&renderer" : ""),
+          { "cf-connecting-ip": "198.51.100.202" });
+        assert.equal(reply.status, 503);
+        assert.equal(reply.headers.get(stage), renderer ? "renderer" : null);
+        assert.equal(reply.headers.get("retry-after"), renderer ? "10" : null);
+        assert.equal(reply.headers.get("cache-control"), "no-store");
+      }
+      for (const requestPath of [v3Pdf, JSON_PATH]) {
+        const lost = await send("GET", requestPath + "?fixtureDisconnect", { "cf-connecting-ip": "198.51.100.201" });
+        assert.equal(lost.status, 503);
+        assert.equal(lost.headers.get(stage), requestPath === v3Pdf ? "container-forward" : null);
+        assert.doesNotMatch(lost.text, /private forwarding error/);
+      }
+
       // A quota that cannot be charged closes the route. It does not open it.
       await mf.dispatchFetch("https://scanner.invalid/__harness/break-limiter");
       const beforeOutage = (await forwarded()).length;
-      for (const requestPath of [JSON_PATH, PDF_PATH, `/reports/${REPORT_ID}`]) {
+      for (const requestPath of [JSON_PATH, PDF_PATH, v3Pdf, `/reports/${REPORT_ID}`]) {
         const closed = await send("GET", requestPath, { "cf-connecting-ip": "198.51.100.201" });
         assert.equal(closed.status, 503, requestPath);
         assert.equal(closed.headers.get("retry-after"), "5");
+        assert.equal(closed.headers.get(stage), requestPath.endsWith("/pdf") ? "read-quota" : null);
         assert.deepEqual(JSON.parse(closed.text), { ok: false, error: "Report reads are temporarily unavailable." });
       }
       assert.equal((await forwarded()).length, beforeOutage, "an uncharged read must not reach the container");

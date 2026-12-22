@@ -6,6 +6,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import type { ReactElement } from "react";
 import { ReportPdfUnavailableError } from "./local-pdf-browser";
+import { PublicFacingError } from "./public-errors";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxElement } from "./v3-test-render";
 import {
@@ -564,11 +565,15 @@ test("the v3 PDF endpoint returns a bounded retry for renderer overload and time
     new Error("unrelated failure with private diagnostic")
   ];
   let index = 0;
+  let loadFailed = false;
   const route = loadTsxModule<ReportRoute>("app/api/v3/reports/[id]/pdf/route.ts", {
     "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() {}, assertReportPdfRateLimit() {} },
     "@/lib/v3/runtime/store-context": {
       getV3RuntimeContext: async () => ({}),
-      loadServableReportV3: async () => ({ report: item, visibility: "unlisted", expiresAt: null })
+      loadServableReportV3: async () => {
+        if (loadFailed) throw new PublicFacingError("Unable to verify the current report.", 503);
+        return { report: item, visibility: "unlisted", expiresAt: null };
+      }
     },
     "@/lib/v3/pdf/browser-rendering-pdf": { async renderReportV3Pdf() { throw errors[index]; } }
   });
@@ -576,7 +581,14 @@ test("the v3 PDF endpoint returns a bounded retry for renderer overload and time
     const response = await route.GET(new Request("https://example.test/api/v3/reports/" + item.reportId + "/pdf"), params);
     assert.equal(response.status, index < 2 ? 503 : 500);
     assert.equal(response.headers.get("retry-after"), index < 2 ? "10" : null);
+    assert.equal(response.headers.get("x-sbl-pdf-failure-stage"), index < 2 ? "renderer" : null);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.doesNotMatch(await response.text(), /private diagnostic/);
   }
+  loadFailed = true;
+  const unavailable = await route.GET(new Request("https://example.test/api/v3/reports/" + item.reportId + "/pdf"), params);
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get("x-sbl-pdf-failure-stage"), "report-load");
+  assert.equal(unavailable.headers.get("retry-after"), null);
+  assert.equal(unavailable.headers.get("cache-control"), "no-store");
 });

@@ -59,8 +59,10 @@ import { assertDurableAdmittedAtWithinSkew, DurableAdmittedAtSkewError } from ".
 import { operatorFailureKind, publicErrorBody, publicErrorHeaders, toPublicError, VISIT_RETRY_WARNING } from "../lib/public-errors";
 import { createTurnstileProbeCache } from "../lib/turnstile-probe-cache";
 import { publicIngressPreflightRefusal } from "../lib/public-ingress-preflight";
+import { pdfFailureHeaders } from "../lib/report-pdf-limits";
 import {
   enforcePublicReportRouteEdge,
+  parsePublicReportReadPath,
   type PublicReportReadDecision,
   type PublicReportReadQuota
 } from "../lib/report-read-edge";
@@ -4017,6 +4019,7 @@ async function forwardToContainer(
 
 function containerUnavailableResponse(request: Request, env: Env, forwarded = false): Response {
   let error = "The scanner is temporarily unavailable.";
+  const pdf = forwarded && parsePublicReportReadPath(request.method, new URL(request.url).pathname)?.resource === "pdf";
   // A lost reply does not tell us which sites the browser already reached.
   if (forwarded && request.method === "POST") {
     const path = new URL(request.url).pathname;
@@ -4027,6 +4030,7 @@ function containerUnavailableResponse(request: Request, env: Env, forwarded = fa
     status: 503,
     headers: {
       ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
+      ...(pdf ? pdfFailureHeaders("container-forward") : {}),
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store"
     }

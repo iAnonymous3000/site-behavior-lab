@@ -3,6 +3,7 @@ import { scanCorsHeaders } from "./cors";
 import { V3_REPORT_ID_RE } from "./v3/report-id";
 import { isSiteHistoryDomainV3 } from "./v3/schema";
 import { REPORT_ID_PATTERN } from "./report-validation";
+import { pdfFailureHeaders } from "./report-pdf-limits";
 import { sha256Hex } from "./sha256";
 import { decodePathSegment } from "./edge-path-segment";
 
@@ -256,7 +257,10 @@ export async function enforcePublicReportRouteEdge(
     decision = await charge({ clientHash, quota: read.quota });
   } catch {
     console.error("Could not charge the public report-read quota.");
-    return reportReadGateResponse(503, "Report reads are temporarily unavailable.", 5, corsHeaders);
+    return reportReadGateResponse(503, "Report reads are temporarily unavailable.", 5, {
+      ...corsHeaders,
+      ...(read.resource === "pdf" ? pdfFailureHeaders("read-quota") : {})
+    });
   }
   if (decision.allowed) return null;
   return reportReadGateResponse(

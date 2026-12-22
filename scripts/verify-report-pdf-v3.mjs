@@ -1,5 +1,14 @@
-import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
+import { PDF_FAILURE_HEADER, PDF_FAILURE_STAGES, REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
 import { pdfPageCount, pdfText } from "./pdf-text-lib.mjs";
+
+// A proxy or an older deployment can return an unmarked 503. Never echo a
+// header or try to infer a stage from the response text or Retry-After.
+export function pdfFailureDetail(response) {
+  if (response.status !== 503) return "";
+  const value = response.headers.get(PDF_FAILURE_HEADER);
+  const stage = PDF_FAILURE_STAGES.find(candidate => candidate === value);
+  return ` (stage=${stage ?? "unclassified"})`;
+}
 
 /** Check a Chromium v3 export in memory. Never include report contents in diagnostics. */
 export function assertReportPdfV3(bytes, report) {

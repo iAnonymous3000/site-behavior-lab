@@ -111,6 +111,26 @@ the exact acknowledgement body `OK`. Each acknowledgement has a five-second
 deadline. Events more than five minutes late are rejected, and retries are
 disabled.
 
+## Investigate a PDF 503
+
+Check which read failed. The public probe can use a cached PDF. The
+synthetic probe needs a fresh export of an unlisted report. Both fail on
+the first unsuccessful PDF read. Neither resubmits a scan to fix a PDF.
+
+| Stage in the job log | What to check |
+|---|---|
+| `read-quota` | The Worker could not charge the read. Check the quota store. A metered refusal returns 429. |
+| `container-forward` | The Worker could not obtain a response from the container. Check forwarding errors and deployment times. |
+| `report-load` | The service could not load a verified report. Check the report store and publication state. |
+| `renderer` | Check renderer availability, capacity and startup. A cached success does not exercise a new render. |
+| `unclassified` | No recognized stage arrived. Check provider status and deployment events. Leave the cause open without matching evidence. |
+
+The monitor accepts only known values of `x-sbl-pdf-failure-stage`.
+Record the job, attempt, UTC time, status, time to headers and stage.
+Keep unlisted IDs, URLs, raw headers and response bodies out of logs and
+issues. Preserve the failed attempt even when a later check passes. A
+concurrent deployment alone cannot identify the failed operation.
+
 ## Check a publication alert
 
 First compare the Pages and scanner revisions. Check the manifest and

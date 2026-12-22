@@ -763,7 +763,7 @@ jobs:
           const { canonicalJsonV3 } = require("./lib/v3/canonical-json.ts");
           const { REPORT_PDF_MAX_BYTES } = require("./lib/report-pdf-limits.ts");
           const { readResponseBytesWithinLimit, readResponseJsonWithinLimit } = require("./scripts/http-response.mjs");
-          const { assertReportPdfV3 } = require("./scripts/verify-report-pdf-v3.mjs");
+          const { assertReportPdfV3, pdfFailureDetail } = require("./scripts/verify-report-pdf-v3.mjs");
           // Report only fixed operation names and timing. Fetch errors and
           // JSON parser messages can include URLs, report IDs or body text.
           class ProbeError extends Error {}
@@ -778,8 +778,13 @@ jobs:
                 signal
               });
               headersMs = Date.now() - t0;
-              if (resp.status !== 200) throw new ProbeError(`${label} returned HTTP ${resp.status} after ${headersMs}ms`);
+              if (resp.status !== 200) {
+                void resp.body?.cancel().catch(() => {});
+                const detail = pdf ? pdfFailureDetail(resp) : "";
+                throw new ProbeError(`${label} returned HTTP ${resp.status} after ${headersMs}ms${detail}`);
+              }
               if (pdf && resp.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/pdf") {
+                void resp.body?.cancel().catch(() => {});
                 throw new ProbeError("report PDF returned an unexpected content type");
               }
               const data = pdf

@@ -19,7 +19,7 @@ import { PRODUCTION_SYNTHETIC_TARGETS } from "../lib/production-synthetic.ts";
 import { SCANNER_V3_VERSION } from "../lib/v3/scanner/version.ts";
 import { validateScanReportV3 } from "../lib/v3/schema.ts";
 import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "../lib/v3/share-retention.ts";
-import { assertReportPdfV3 } from "./verify-report-pdf-v3.mjs";
+import { assertReportPdfV3, pdfFailureDetail } from "./verify-report-pdf-v3.mjs";
 import {
   readResponseBytesWithinLimit,
   readResponseJsonWithinLimit,
@@ -110,8 +110,18 @@ if (!localFixture && !commitPattern.test(expectedBuild ?? "")) {
   fail("Set EXPECTED_PRODUCTION_SHA to the full production commit before running the synthetic.");
 }
 
+// Network and parser errors may contain the unlisted URL, header values or
+// response text. Only fixed operation names and bounded timings enter CI.
+async function checkedRequest({ label, timeoutMs }, operation) {
+  try {
+    return await withHttpOperationDeadline({ label, timeoutMs }, operation);
+  } catch (error) {
+    fail(error?.name === "TimeoutError" ? `${label} timed out after ${timeoutMs}ms.` : `${label} request or response failed.`);
+  }
+}
+
 async function verifyCrossOriginPreflight() {
-  await withHttpOperationDeadline({ timeoutMs: readTimeoutMs, label: "OPTIONS /api/v3/scan" }, async (signal) => {
+  await checkedRequest({ timeoutMs: readTimeoutMs, label: "OPTIONS /api/v3/scan" }, async (signal) => {
     const response = await fetch(`${baseUrl}/api/v3/scan`, {
       method: "OPTIONS",
       headers: {
@@ -129,7 +139,7 @@ async function verifyCrossOriginPreflight() {
     if (!loopback) {
       const acao = response.headers.get("access-control-allow-origin") || "";
       if (acao !== publicUiOrigin) {
-        fail(`OPTIONS /api/v3/scan returned Access-Control-Allow-Origin=${JSON.stringify(acao)}; expected ${publicUiOrigin}.`);
+        fail("OPTIONS /api/v3/scan did not allow the public UI origin.");
       }
     }
   });
@@ -184,6 +194,29 @@ function assertFreshV3ReportContract(report, submissionStartedAt, targetUrl) {
   return report.reportId;
 }
 
+async function readSaved(path, { label, read, maxBytes, type, timeoutMs = readTimeoutMs }) {
+  return checkedRequest({ label, timeoutMs }, async signal => {
+    const pdf = type === "application/pdf";
+    const started = Date.now();
+    const response = await fetch(baseUrl + path, {
+      headers: pdf ? { accept: type } : undefined,
+      cache: "no-store",
+      redirect: "manual",
+      signal
+    });
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      const detail = pdf ? pdfFailureDetail(response) : "";
+      fail(`${label} returned HTTP ${response.status} after ${Date.now() - started}ms${detail}.`);
+    }
+    if (type && response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== type) {
+      void response.body?.cancel().catch(() => {});
+      fail(`${label} returned an unexpected content type.`);
+    }
+    return read(response, { maxBytes, label });
+  });
+}
+
 async function runV3SyntheticAttempt(targetUrl) {
   const submissionStartedAt = Date.now();
   // Exact fixed harmless synthetic contract from lib/production-synthetic.ts.
@@ -197,7 +230,7 @@ async function runV3SyntheticAttempt(targetUrl) {
     consentMode: "observe"
   };
 
-  const { status, acao, body } = await withHttpOperationDeadline(
+  const { status, acao, body } = await checkedRequest(
     { timeoutMs: scanTimeoutMs, label: "POST /api/v3/scan" },
     async (signal) => {
       const response = await fetch(`${baseUrl}/api/v3/scan`, {
@@ -230,7 +263,7 @@ async function runV3SyntheticAttempt(targetUrl) {
     fail(`POST /api/v3/scan failed (${status}).`);
   }
   if (!loopback && acao !== publicUiOrigin) {
-    fail(`POST /api/v3/scan returned Access-Control-Allow-Origin=${JSON.stringify(acao)}; expected ${publicUiOrigin}.`);
+    fail("POST /api/v3/scan did not allow the public UI origin.");
   }
 
   const reportId = assertFreshV3ReportContract(body.report, submissionStartedAt, targetUrl);
@@ -249,24 +282,9 @@ async function runV3SyntheticAttempt(targetUrl) {
   }
 
   // Persisted JSON readback
-  const readback = await withHttpOperationDeadline(
-    { timeoutMs: readTimeoutMs, label: `GET /api/v3/reports/${reportId}` },
-    async (signal) => {
-      const response = await fetch(`${baseUrl}/api/v3/reports/${reportId}`, {
-        cache: "no-store",
-        redirect: "manual",
-        signal
-      });
-      if (response.status !== 200) {
-        await response.body?.cancel().catch(() => undefined);
-        fail(`GET /api/v3/reports/${reportId} answered ${response.status}; expected 200.`);
-      }
-      return readResponseJsonWithinLimit(response, {
-        maxBytes: jsonResponseMaxBytes,
-        label: `GET /api/v3/reports/${reportId}`
-      });
-    }
-  );
+  const readback = await readSaved(`/api/v3/reports/${reportId}`, {
+    label: "GET saved report JSON", read: readResponseJsonWithinLimit, maxBytes: jsonResponseMaxBytes
+  });
   // Compare parsed JSON, allowing key order to change. A conflicting GET is
   // a persistence failure even if its load outcome would normally allow a retry.
   if (!isDeepStrictEqual(readback, body.report)) {
@@ -274,32 +292,10 @@ async function runV3SyntheticAttempt(targetUrl) {
   }
 
   // SSR HTML report page render
-  const html = await withHttpOperationDeadline(
-    { timeoutMs: readTimeoutMs, label: `GET /v3/reports/${reportId}` },
-    async (signal) => {
-      const response = await fetch(`${baseUrl}/v3/reports/${reportId}`, {
-        cache: "no-store",
-        redirect: "manual",
-        signal
-      });
-      if (response.status !== 200) {
-        await response.body?.cancel().catch(() => undefined);
-        fail(`GET /v3/reports/${reportId} answered ${response.status}; expected 200.`);
-      }
-      const ct = (response.headers.get("content-type") || "").toLowerCase();
-      if (!ct.includes("text/html")) {
-        await response.body?.cancel().catch(() => undefined);
-        fail(`GET /v3/reports/${reportId} returned unexpected content-type ${ct}.`);
-      }
-      return readResponseTextWithinLimit(response, {
-        maxBytes: htmlResponseMaxBytes,
-        label: `GET /v3/reports/${reportId}`
-      });
-    }
-  );
-  if (!html.includes(reportId)) {
-    fail(`GET /v3/reports/${reportId} HTML did not include the saved reportId.`);
-  }
+  const html = await readSaved(`/v3/reports/${reportId}`, {
+    label: "GET saved report HTML", type: "text/html", read: readResponseTextWithinLimit, maxBytes: htmlResponseMaxBytes
+  });
+  if (!html.includes(reportId)) fail("The saved report HTML did not include the expected report ID.");
   // The page must show exactly the deadline returned by the POST.
   const renderedExpiry = /Share link expires\s*<time\s+datetime="([^"]+)"/i.exec(html)?.[1];
   if (renderedExpiry !== body.expiresAt) {
@@ -307,30 +303,10 @@ async function runV3SyntheticAttempt(targetUrl) {
   }
 
   // PDF export readback
-  const pdfBytes = await withHttpOperationDeadline(
-    { timeoutMs: pdfTimeoutMs, label: `GET /api/v3/reports/${reportId}/pdf` },
-    async (signal) => {
-      const response = await fetch(`${baseUrl}/api/v3/reports/${reportId}/pdf`, {
-        headers: { accept: "application/pdf" },
-        cache: "no-store",
-        redirect: "manual",
-        signal
-      });
-      if (response.status !== 200) {
-        await response.body?.cancel().catch(() => undefined);
-        fail(`GET /api/v3/reports/${reportId}/pdf answered ${response.status}; expected 200.`);
-      }
-      const ct = (response.headers.get("content-type") || "").toLowerCase();
-      if (ct.split(";", 1)[0].trim() !== "application/pdf") {
-        await response.body?.cancel().catch(() => undefined);
-        fail(`GET /api/v3/reports/${reportId}/pdf returned unexpected content-type ${ct}.`);
-      }
-      return readResponseBytesWithinLimit(response, {
-        maxBytes: REPORT_PDF_MAX_BYTES,
-        label: `GET /api/v3/reports/${reportId}/pdf`
-      });
-    }
-  );
+  const pdfBytes = await readSaved(`/api/v3/reports/${reportId}/pdf`, {
+    label: "GET saved report PDF", type: "application/pdf", read: readResponseBytesWithinLimit,
+    maxBytes: REPORT_PDF_MAX_BYTES, timeoutMs: pdfTimeoutMs
+  });
   try {
     assertReportPdfV3(pdfBytes, readback);
   } catch {
@@ -338,7 +314,6 @@ async function runV3SyntheticAttempt(targetUrl) {
   }
 
   return {
-    reportId,
     totalRequests: readback.leadArm.summary.totalRequests,
     keystrokeProbeStatus: readback.leadArm.probes.keystrokes.status,
     keystrokeFieldsTyped: readback.leadArm.keystrokes.fieldsTyped,

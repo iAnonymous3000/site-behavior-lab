@@ -416,6 +416,14 @@ async function syntheticMonitorFixture(t: TestContext) {
       return;
     }
     if (req.method === "GET" && req.url === `/api/v3/reports/${report.reportId}`) {
+      if (fault === "unavailable-json") {
+        res.writeHead(503).end(report.reportId);
+        return;
+      }
+      if (fault === "invalid-json") {
+        res.writeHead(200, { "content-type": "application/json" }).end("private-canary " + report.reportId);
+        return;
+      }
       // A different key order is fine. An altered fact, even under the same ID, is not.
       const copy = structuredClone(report);
       if (fault === "changed-row") copy.leadArm.network[0].encodedBytes++;
@@ -426,6 +434,10 @@ async function syntheticMonitorFixture(t: TestContext) {
       return;
     }
     if (req.method === "GET" && req.url === `/v3/reports/${report.reportId}`) {
+      if (fault === "invalid-content-type") {
+        res.writeHead(200, { "content-type": "private-canary/" + report.reportId }).end();
+        return;
+      }
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       let displayed: string | null = expiresAt;
       if (fault === "lost-index" || fault === "split-expiry") displayed = new Date(Date.parse(report.scannedAt) + 7 * 86_400_000).toISOString();
@@ -435,6 +447,16 @@ async function syntheticMonitorFixture(t: TestContext) {
       return;
     }
     if (req.method === "GET" && req.url === `/api/v3/reports/${report.reportId}/pdf`) {
+      if (fault === "busy-pdf" || fault === "unknown-pdf") {
+        res.writeHead(503, {
+          "x-sbl-pdf-failure-stage": fault === "busy-pdf" ? "renderer" : "private-canary-" + report.reportId
+        }).end("private-canary " + report.reportId);
+        return;
+      }
+      if (fault === "oversized-pdf") {
+        res.writeHead(200, { "content-type": "application/pdf", "content-length": 128 * 1024 * 1024 }).end();
+        return;
+      }
       res.writeHead(200, { "content-type": "application/pdf" });
       res.end(fault === "short-pdf" ? "%PDF-" : makeTestPdfV3(
         fault === "other-pdf" ? "20261126-11111111222222223333333344444444" : report.reportId,
@@ -538,6 +560,12 @@ test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistenc
     ["changed-summary", /differs from the fresh scan/],
     ["changed-row", /differs from the fresh scan/],
     ["changed-outcome", /differs from the fresh scan/],
+    ["unavailable-json", /report JSON.*503/],
+    ["invalid-json", /report JSON request or response failed/],
+    ["invalid-content-type", /report HTML.*content.type/],
+    ["busy-pdf", /report PDF.*503.*stage=renderer/],
+    ["unknown-pdf", /report PDF.*503.*stage=unclassified/],
+    ["oversized-pdf", /report PDF request or response failed/],
     ["short-pdf", /exported PDF was unreadable/],
     ["other-pdf", /exported PDF was unreadable/],
     ["other-site", /exported PDF was unreadable/]
@@ -545,7 +573,7 @@ test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistenc
     const bad = await run(fault);
     assert.equal(bad.code, 1, fault);
     assert.match(bad.stderr, error, fault);
-    assert.doesNotMatch(bad.stderr, /unrelated\.example|production-v3-synthetic-test-token/);
+    assert.doesNotMatch(bad.stderr + bad.stdout, /unrelated\.example|production-v3-synthetic-test-token|private-canary|\d{8}-[a-f0-9]{16,64}/);
     assert.equal(submitted.length, 1, `${fault} must fail without a second scan`);
   }
 });
