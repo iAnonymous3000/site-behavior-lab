@@ -1,17 +1,10 @@
 /**
- * The PDF response contract has no imports. The Worker and the production
- * probes must be able to load it without the renderer or its dependencies.
+ * Keep this contract dependency-free. The Worker, storage and production
+ * checks share the renderer's limits without loading Playwright.
  *
- * Two callers need it and only one of them can load lib/report-pdf.ts: the
- * container smoke (scripts/smoke-docker.mjs) reads the response under this
- * bound, and pulling in the renderer would pull in Playwright with it. A second
- * hand-written copy is exactly the "one contract restated in two files" shape
- * this repository keeps finding, so the number lives here and both sides import
- * it.
- *
- * Sized against measurement, not taste: the largest document the committed
- * corpus renders is 1.38 MB, so this is roughly seventeen times the observed
- * worst case. A render above it is REFUSED, never clipped.
+ * The largest PDF in the original sizing sample was 1.38 MB. The 24 MiB
+ * ceiling leaves room for larger reports. Reject an oversized export in
+ * full so readers never receive a truncated document.
  */
 export const REPORT_PDF_MAX_BYTES = 24 * 1024 * 1024;
 
