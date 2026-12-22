@@ -733,8 +733,11 @@ test("worker counts follow the requesting client and withhold ambiguous scopes",
     cdp.emit("Network.responseReceived", { requestId, response: { status: 200, fromServiceWorker: true } });
   }
   const client = "https://shop.example/app/index";
-  cdp.emit("ServiceWorker.workerVersionUpdated", { versions: [
-    { registrationId: "one", status: "activated", scriptURL: "https://shop.example/one.js" }] });
+  function update(versionId: string, status: string) {
+    cdp.emit("ServiceWorker.workerVersionUpdated", { versions: [
+      { registrationId: "one", versionId, status, scriptURL: "https://shop.example/one.js" }] });
+  }
+  update("original", "activated");
   answer("unknown-scope", target, client);
   assert.equal(collector.buildServiceWorkers()[0].scope, "");
   assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 0);
@@ -743,15 +746,27 @@ test("worker counts follow the requesting client and withhold ambiguous scopes",
   assert.equal(collector.buildServiceWorkers()[0].scope, "https://shop.example/app/");
   answer("foreign", target, client);
   assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 1);
+  update("replacement", "installing");
   answer("sibling", firstParty, client);
+  update("replacement", "installed");
   answer("document", client, target, "Document");
   answer("missing", client);
   answer("unrelated", client, firstParty);
   assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 3);
+  assert.equal(collector.buildServiceWorkers()[0].state, "activated");
+  assert.ok(!JSON.stringify(collector.buildServiceWorkers()).includes("original"));
+  update("original", "redundant");
+  assert.equal(collector.buildServiceWorkers()[0].state, "installed");
+  answer("no-controller", target, client);
+  assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 3);
+  update("replacement", "activated");
+  update("original", "redundant");
+  answer("new-controller", target, client);
+  assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 4);
   register("two", "");
   answer("ambiguous", target, client);
-  assert.deepEqual(collector.buildServiceWorkers().map(w => w.interceptedRequests), [3, 0]);
-  assert.equal(collector.buildNetworkRequests(firstParty).filter(r => r.fromServiceWorker).length, 7);
+  assert.deepEqual(collector.buildServiceWorkers().map(w => w.interceptedRequests), [4, 0]);
+  assert.equal(collector.buildNetworkRequests(firstParty).filter(r => r.fromServiceWorker).length, 9);
 });
 
 test("plain HTTP request headers alone cannot prove dispatch past the proxy", () => {

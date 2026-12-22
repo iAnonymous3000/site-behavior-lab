@@ -258,12 +258,13 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
  * replaced rules on reports older than `sbl-v3.1.0` (consent verification and
  * the typing test on reports older than `sbl-v3.2.0`), and replaces all stored
  * `highlights` with freshly computed highlights derived from recorded facts.
- * Use "display" for reader copy. The default preserves the published sample's
- * historical network omission field and its associated JSON highlight.
+ * Use "display" for reader copy. JSON preserves recorded fields while applying
+ * current evidence checks to the highlights. Only the seed serializer needs
+ * to reproduce the original publication rules byte for byte.
  */
-export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "display" = "json"): ScanReportV3 {
+export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "display" | "seed" = "json"): ScanReportV3 {
   const projectArm = (arm: ScanArmV3) => {
-    const projected = sanitizeArm(arm, report, view);
+    const projected = sanitizeArm(arm, report, view === "display" ? "display" : "json");
     return view === "display" ? qualifyRecordedVisitV3(projected, report.provenance.scannerVersion) : projected;
   };
   const leadArm = projectArm(report.leadArm);
@@ -290,9 +291,9 @@ export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "displ
     comparisonArms,
     comparisons,
     highlights: buildReportHighlightsV3(
-      leadArm,
+      view === "json" ? qualifyRecordedVisitV3(leadArm, report.provenance.scannerVersion) : leadArm,
       report.canonicalDomain,
-      view === "json" && report.provenance.acquisition === "ci-corpus" ? report.provenance.scannerVersion : undefined,
+      view === "seed" && report.provenance.acquisition === "ci-corpus" ? report.provenance.scannerVersion : undefined,
       report.provenance.engineVersions.entityCatalogDigest
     ).map((highlight) => ({
       ...highlight,

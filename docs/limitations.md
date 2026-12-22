@@ -130,6 +130,9 @@ distinguishes a failed load from a measurement that did not run.
   can handle a request to a different host. A missing or ambiguous scope
   can leave a response unattributed even when Chromium marked it as
   handled. Earlier per-worker counts can miss or misattribute responses.
+  From `sbl-v3.32.0`, an activated script remains eligible while a new
+  version waits. Version 3.31 could undercount responses during an update.
+  Compare the underlying network rows before interpreting a change.
   No count can establish whether the worker contacted a remote server.
   Shared worker traffic
   is recorded only after attachment. Shared workers and missed worker
@@ -149,6 +152,9 @@ distinguishes a failed load from a measurement that did not run.
   incomplete without assigning an event. The scanner recognizes Clarity
   collection requests without decoding the opaque payload. The reader
   treats older Zaraz groups and all such Clarity groups as incomplete.
+  Before `sbl-v3.31.0` a Zaraz POST could leave no event group at all.
+  The reader flags this gap from the recorded request path without
+  inferring any particular field was sent.
   An empty identifier list on a partially read message cannot establish
   absence.
 - **Browser state.** Cookies and storage are snapshots. Values can appear
@@ -320,15 +326,25 @@ distinguishes a failed load from a measurement that did not run.
   policy page. Those requests are outside the main counts. Missing links,
   incomplete text and context outside a quoted passage limit the result.
   From `sbl-v3.31.0` the title or first visible, unlinked `h1` must identify
-  the policy. This can miss real notices with other layouts. The scanner
+  the policy. The current scanner skips recognized tutorials, templates
+  and lists of notices. These checks can still miss genuine policies or
+  mistake an article for a notice. The scanner
   samples its address and up to 250,000 characters of visible text every
   250 ms for up to 13 intervals within a four-second evaluation limit.
   The last sample must show a complete document after three unchanged
-  intervals, or six below 3,000 characters. A later replacement can still
-  escape detection. Earlier reads below 3,000 characters lack this check.
-  The reader withholds those cross-checks. It also excludes recognized
+  intervals, or six below 3,000 characters. From `sbl-v3.32.0`, a short
+  read must reach the last of the 13 intervals. A refusal on the shared
+  proxy leaves a short read unverified because the scanner cannot assign
+  that refusal to a specific page. A later replacement can still escape
+  detection. The reader withholds short reads from earlier versions,
+  including 3.31, and excludes recognized
   topic archives such as `/issues/privacy`. Longer reads can still contain
   incomplete text. Confirm the applicable notice manually.
+- **CNAME comparisons.** A new first-party alias, target registrable domain
+  (including private suffixes) or identified service can trigger a regression
+  alert. When only the target hostname changes within that domain and
+  service, the comparison lists both names in a note. A hostname change
+  alone cannot establish a change in ownership or data use.
 - **Global Privacy Control.** In a fresh control profile, Chromium 159 left
   the JavaScript property absent. Chromium 161 exposed a getter returning
   `false` in the page, frame and worker controls. Neither sent a GPC header.

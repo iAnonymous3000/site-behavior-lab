@@ -149,7 +149,7 @@ export function inspectNotice(body: string, truncated: boolean, identified = fal
   const statements = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review,
     extra?.detail.review?.contexts !== undefined);
   if (extra) {
-    if (extra.detail.review && !truncated && identified) extra.detail.review.date = statedDate(source);
+    if (extra.detail.review) extra.detail.review.date = identified && !truncated ? statedDate(source) : null;
     extra.detail.disclosures = blocks.length;
     extra.detail.clauses = statements.map(({ kind, quote }) => {
       const block = !rendered.includes(quote) && blocks.find(s => s.includes(quote));

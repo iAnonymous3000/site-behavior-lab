@@ -19,7 +19,8 @@ export function pageName(s: Sample) {
 }
 
 export function incomplete(s: Sample) {
-  return !s.usable || !s.visit || s.visit.incompleteNetwork || routesIncomplete(s.visit);
+  return !s.usable || !s.visit || s.visit.incompleteNetwork || routesIncomplete(s.visit) ||
+    s.visit.beacons.some(b => !b.complete);
 }
 
 function failedDiscovery(s: Sample) {
@@ -40,6 +41,9 @@ export function coverage(file: Case, all: Sample[]) {
   const checks: CoverageCheck[] = [];
   const add = (title: string, status: CheckStatus, reason: string, samples: Sample[]) =>
     checks.push({ title, status, reason, samples });
+  const partial = all.filter(s => s.visit?.beacons.some(b => !b.complete));
+  if (partial.length) add("Beacon fields", "incomplete",
+    "Some fields could not be read. Check each beacon's completeness before interpreting an empty field list.", partial);
   const stopped = file.stop !== "complete";
   const noDesign = !experiments.length;
   const truncated = discovery.some(s => s.visit!.incompleteLinks);

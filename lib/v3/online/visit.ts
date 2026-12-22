@@ -17,13 +17,15 @@ import { captureInitiators } from "./initiators";
 import { mark, network, readFingerprint, readPage, snapshot, storage } from "./capture";
 import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
 import { checkedVisit } from "./evidence";
-import { blankVisit, format, type Visit } from "./record";
+import { blankVisit, format, partialBeaconFields, type Visit } from "./record";
+import { ONLINE_VERSION, type Intent } from "./protocol";
 import type { VisitStep } from "./schedule";
 
 export const close = (resource: { close(): Promise<void> }) =>
   runScannerCleanupWithinDeadline([{ label: "Investigation cleanup", run: () => resource.close() }]);
 
 type Input = {
+  version?: Intent["version"];
   origin: string; step: VisitStep; controls: Controls | null; variant: Variant; discovery: boolean;
   aliases: ProfileAliases; signal: AbortSignal; detailed?: boolean; reviewed?: boolean; extended?: boolean; occupied?: string[]
 };
@@ -58,6 +60,7 @@ async function measure(page: Page, input: Input, result: Result) {
   const trace = await startTrace(page, o, url.hostname, aliases, input.controls ? fieldMap(input.controls) : null,
     markers, g => mark(visit, g), {
     refusal: pairs => carriedRefusal(pairs, !!input.extended),
+    partialFields: input.version === ONLINE_VERSION ? row => partialBeaconFields(visit, row) : undefined,
     initiators: visit.detail && captureInitiators(visit.detail),
     flows: visit.detail?.review && captureFlows(visit.detail.review, discovery || markers ? undefined : url.href),
     beacon(position, name, fields, complete) {
@@ -211,7 +214,7 @@ export async function runVisit(context: BrowserContext, options: Input): Promise
     await waitForScanOperationV3(measure(page, { ...options, signal }, result), signal);
     // Never hand a live observation to a consumer. A late event or a
     // non-cooperative page must not mutate earlier evidence in this case.
-    const visit = checkedVisit(result.visit, new URL(result.origin).hostname, variant, step);
+    const visit = checkedVisit(result.visit, new URL(result.origin).hostname, variant, step, options.version);
     return { ...result, visit };
   } catch {
     const result = empty();

@@ -57,6 +57,7 @@ export function traces(sample: Sample, host: string) {
       owner: r?.owner ?? f?.via?.owner ?? "page", ownerSite: f?.via?.site ?? null,
       gpcHeader: r?.wire?.gpc ?? null, dntHeader: r?.wire?.dnt ?? null, route: f?.route ?? null, format: detail?.b.format ?? null,
       script: f?.script ?? false, fields: unique([...(f?.fields ?? []), ...(detail?.b.categories ?? []), ...(r?.fields ?? [])]),
+      partialFields: detail?.b.complete === false || r?.complete === false,
       pageMatch: f?.pageMatch ?? false, events: r?.events ?? [],
       afterConfirmation: after(o.confirmed), afterScroll: after(o.scroll),
       chain, pointers, usable: sample.usable
@@ -89,8 +90,9 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
   const active = all.filter(s => !!s.visit);
   const effective = active.filter(s => s.profile >= 0 && s.usable);
   const missed = study.untested;
-  const detail = example?.fields.length ? "Field categories included " + example.fields.join(", ") + "." :
-    "No field category was identified for this request.";
+  const detail = example?.fields.length ? "Field categories included " + example.fields.join(", ") + "." +
+    (example.partialFields ? " Some fields could not be read." : "") :
+    example?.partialFields ? "The request fields could not be fully read." : "No field category was identified for this request.";
   const limit = "A field name alone cannot identify the value or a person. This study does not type into forms or test what happens when you type. Other formats and background activity may be missing.";
   const gaps = all.filter(incomplete);
   const discoveries = all.filter(s => s.profile < 0).map(s => s.path);

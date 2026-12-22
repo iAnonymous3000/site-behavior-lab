@@ -70,10 +70,11 @@ export function LiveInvestigation({ base }: { base: string }) {
   const [running, setRunning] = useState(false);
   const [update, setUpdate] = useState<Progress | null>(null);
   const [bundle, setBundle] = useState<Bundle | null>(null);
-  const [downloadRequested, setDownloadRequested] = useState(false);
-  const unsaved = !!bundle && !downloadRequested;
+  const [saveConfirmed, setSaveConfirmed] = useState(false);
+  const unsaved = !!bundle && !saveConfirmed;
   useLeaveWarning(running || unsaved);
   const pending = useRef(false);
+  const website = useRef<HTMLInputElement>(null);
   const message = useRef<HTMLParagraphElement>(null);
   const stop = useRef<AbortController | null>(null);
   const focus = useRef<HTMLHeadingElement>(null);
@@ -90,7 +91,7 @@ export function LiveInvestigation({ base }: { base: string }) {
     operation.cancel();
     pending.current = false;
     stop.current = null;
-    setDownloadRequested(false);
+    setSaveConfirmed(false);
     requirePermission();
     setRunning(false); setUpdate(null); setKey("");
     setSuggested(null); setRequireUS(false); setBundle(null); setTarget(""); setMarkers(true); setChoices(true); setRepeat(false);
@@ -145,7 +146,9 @@ export function LiveInvestigation({ base }: { base: string }) {
         ? <a href={base + "/investigate/"} target="_blank" rel="noreferrer">Investigation desk (new tab)</a>
         : <a href={base + "/investigate/"}>Investigation desk</a>}
       {bundle && <button type="button" onClick={() => {
-        if (!unsaved || window.confirm("Clear this investigation without saving the evidence JSON? The results will be lost.")) cancel();
+        if (unsaved && !window.confirm("Clear this investigation? Any results you haven't saved as evidence JSON will be lost.")) return;
+        flushSync(cancel);
+        website.current?.focus();
       }}>Clear and start over</button>}
     </div>
     <header className={s.intro}>
@@ -153,7 +156,7 @@ export function LiveInvestigation({ base }: { base: string }) {
       {!running && !bundle && <p>Find out what a signed-out visitor sends, which requests continue after a refusal and what changes on a return visit.</p>}
     </header>
     {!LIVE_SCAN_ENABLED ? <p className={s.notice}>Live checks are unavailable on this copy. Open saved evidence at the investigation desk.</p> :
-      bundle ? <VisitReviewBoundary><OnlineReport bundle={bundle} onEvidenceDownload={() => setDownloadRequested(true)}>
+      bundle ? <VisitReviewBoundary><OnlineReport bundle={bundle} onSaveConfirmation={setSaveConfirmed}>
         <p className={s.notice}>To add notes or compare a retest, save the evidence JSON. Use <strong>Open report</strong> on the{" "}
           <a href={base + "/investigate/"} target="_blank" rel="noreferrer">investigation desk (new tab)</a>.
           It can open your files without loading the live page’s bot check.</p>
@@ -167,7 +170,7 @@ export function LiveInvestigation({ base }: { base: string }) {
                 <p>No visits started. Choose the site and checks yourself.</p>
               </div>}
               <label className={c.field} htmlFor="live-domain">Public website
-                <input id="live-domain" type="text" maxLength={512} autoCorrect="off" autoCapitalize="off" inputMode="url"
+                <input ref={website} id="live-domain" type="text" maxLength={512} autoCorrect="off" autoCapitalize="off" inputMode="url"
                   placeholder="example.org" autoComplete="off" aria-invalid={!!target && !origin} value={target} spellCheck={false}
                   onChange={e => { setTarget(e.currentTarget.value); requirePermission(); }} />
               </label>

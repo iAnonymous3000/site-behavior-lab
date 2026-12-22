@@ -356,7 +356,7 @@ const HANDLERS: Readonly<Record<RouteName, Handler>> = {
     const answer = await (context.directory as CaseDirectory).create(context.assertion, plan);
     if (answer.ok) return htmlResponse(303, "", { location: pathOf(["cases", answer.caseId]) });
     if (!("at" in answer)) return answerRefused("", answer);
-    return htmlResponse(422, createRefusalPage(answer.refusal, answer.at));
+    return htmlResponse(answer.refusal === "create-unconfirmed" ? 503 : 422, createRefusalPage(answer.refusal, answer.at));
   },
   case: async (context) => {
     const answer = await context.service.open(context.assertion, context.caseId);

@@ -1,5 +1,5 @@
 import type { Bundle } from "../online/evidence";
-import { at, collection, ratio, repeated, samples, type Metric } from "../online/observations";
+import { at, collection, identifiedNotice, ratio, repeated, samples, type Metric } from "../online/observations";
 import { chooseControls } from "../online/schedule";
 import { routesIncomplete } from "../online/collection";
 import { pageConflict, pointName, stableExit, type ExitPoint } from "../online/location";
@@ -121,13 +121,14 @@ export function compareStudies(a: Bundle, b: Bundle) {
     const document = (study: Bundle) => {
       const index = study.evidence.discovery.findIndex(n => n.path === path);
       const visit = study.evidence.discovery[index]?.visit;
-      if (!visit?.notice?.identified || visit.notice.truncated || visit.observed.gaps.length) return null;
+      if (!visit?.notice?.identified) return null;
       const point = "/evidence/discovery/" + index + "/visit/notice";
       const date = visit.detail?.review?.date;
-      return { role: visit.document, notice: visit.notice, point, date: date ? date.label + " " + date.day : null };
+      const complete = identifiedNotice(study.evidence, visit) && !visit.notice.truncated && !visit.observed.gaps.length;
+      return { role: visit.document, notice: visit.notice, point, complete, date: date ? date.label + " " + date.day : null };
     };
     const before = document(a), after = document(b);
-    if (blocked || !before || !after || before.role !== after.role) return {
+    if (blocked || !before?.complete || !after?.complete || before.role !== after.role) return {
       path, result: before && after ? "Document comparison withheld" : "No comparable document",
       earlierDate: before?.date ?? null, laterDate: after?.date ?? null, changes: []
     };

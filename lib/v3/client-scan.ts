@@ -9,10 +9,13 @@
 
 import {
   CLIENT_FETCH_OPERATION_TIMEOUT_MS,
+  ClientFetchTimeoutError,
   ClientInvalidJsonError,
+  ClientResponseTooLargeError,
   fetchJsonResponseWithPolicy
 } from "../client-fetch-policy";
 import { isRecord } from "../guards";
+import { VISIT_RETRY_WARNING } from "../public-errors";
 import { BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES } from "../report-resource-limits";
 import { ScanRequestError } from "../scan-client-orchestration";
 import { scanResponseDeadlineMsV3 } from "./scan-deadlines";
@@ -48,10 +51,11 @@ export const STOPPED_WAITING_V3 =
   "Stopped waiting. The visit may have run and a report may have been saved. Starting again makes a new visit.";
 
 const REQUEST_MAY_HAVE_ARRIVED =
-  "No usable answer came back from the scanner, which may mean it could not be reached. The request may or may not have been received.";
+  "The scanner did not return an answer. " + VISIT_RETRY_WARNING;
 
 function unreadableScannerAnswer(status: number) {
-  return `The scanner answered HTTP ${status} without a readable reason.`;
+  const reason = `The scanner answered HTTP ${status} without a readable reason.`;
+  return status >= 500 ? reason + " " + VISIT_RETRY_WARNING : reason;
 }
 
 type ScanModeOptions = {
@@ -185,11 +189,19 @@ export async function submitV3Visit(options: SubmissionOptions & {
     );
     payload = result.payload;
   } catch (error) {
+    if (error instanceof TypeError && status && !options.signal?.aborted) {
+      throw new Error("The scanner reply was interrupted. " + VISIT_RETRY_WARNING);
+    }
     if (error instanceof ClientInvalidJsonError && status === 429) {
       throw new ScanRequestError(unreadableScannerAnswer(status), "request-limit");
     }
     if (error instanceof ClientInvalidJsonError && (status < 200 || status >= 300)) {
       throw new Error(unreadableScannerAnswer(status));
+    }
+    // Retain the fetch policy's typed reason. Only this POST can start a
+    // visit. The same timeout on a read or a status check cannot.
+    if (error instanceof ClientFetchTimeoutError || error instanceof ClientResponseTooLargeError || error instanceof ClientInvalidJsonError) {
+      error.message += " " + VISIT_RETRY_WARNING;
     }
     throw error;
   }
@@ -204,7 +216,7 @@ export async function submitV3Visit(options: SubmissionOptions & {
     throw new Error(unreadableScannerAnswer(status));
   }
   if (!isRecord(payload) || payload.ok !== true || !isRecord(payload.report)) {
-    throw new Error("The scanner returned an unexpected v3 scan response.");
+    throw new Error("The scanner returned an unexpected v3 scan response. " + VISIT_RETRY_WARNING);
   }
 
   const received = Date.now();

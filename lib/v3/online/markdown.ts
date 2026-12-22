@@ -78,7 +78,9 @@ export function markdown(bundle: Bundle, result: Analysis) {
   }
   if (result.patterns.length) lines.push("", "## Individual collection channels", "", "Each count uses conclusive visits to a content page.", "");
   for (const pattern of result.patterns) {
-    lines.push("### " + pattern.key, "", "Fields · " + ([...pattern.fields].join(", ") || "None decoded"), "");
+    const fields = [...pattern.fields].join(", ");
+    lines.push("### " + pattern.key, "", "Fields · " + (fields || (pattern.partialFields ? "Not fully read" : "None decoded")) +
+      (fields && pattern.partialFields ? " · partial reading" : ""), "");
     for (const row of result.matrix) lines.push("- " + result.name(row.mode) + " · " + DOCUMENT[row.document] + " · " + ratio(channelCounts(pattern, row)));
     lines.push("");
   }
@@ -139,7 +141,8 @@ export function markdown(bundle: Bundle, result: Analysis) {
     "## Visit index", "", "IDs are comparable only inside one profile. D marks a discovery document. P identifies a profile and visit.", "");
   for (const s of result.all) {
     lines.push("- " + s.id + " · " + (s.profile < 0 ? "Discovery" : result.name(s.mode) + " · round " + s.round) +
-      " · " + s.step.role + " · `" + s.step.path + "` · " + (s.reasons.join(", ") || "visit checks passed") +
+      " · " + s.step.role + " · `" + s.step.path + "` · " + (s.reasons.join(", ") || "visit recorded") +
+      (s.visit?.beacons.some(b => !b.complete) ? " · incomplete beacon fields" : "") +
       (s.visit?.incompleteNetwork ? " · incomplete network inventory" : "") +
       (s.visit && routesIncomplete(s.visit) ? " · incomplete route or request field coverage" : "") +
       (s.visit?.detail?.limitedInitiators ? " · partial initiator coverage" : ""));

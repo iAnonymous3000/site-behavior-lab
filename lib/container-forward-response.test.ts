@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
+import { loadTsxModule } from "./v3-test-render";
+import { ONLINE_VERSION, SLOT_REFUSAL_HEADER } from "./v3/online/protocol";
 import {
   CONTAINER_FORWARD_OPERATION_TIMEOUT_MS,
   ContainerForwardResponseTooLargeError,
@@ -129,6 +131,55 @@ test("the public container ingress applies the whole-operation forwarding bounda
   assert.match(source, /return await forwardContainerResponseWithinDeadline\(/);
   assert.match(source, /\{ signal: request\.signal \}/);
   assert.match(source, /return containerUnavailableResponse\(request, env\)/);
+});
+
+test("a lost container reply warns only after dispatch and cannot reverse an investigation charge", async t => {
+  const log = t.mock.method(console, "error", () => {});
+  const charge = { id: "test-charge" };
+  const released: unknown[] = [];
+  let calls = 0;
+  let busy = false;
+  const container = {
+    chargeAdmissionAttempt: async () => ({ allowed: true }),
+    peekPublicScanRateLimit: async () => ({ allowed: true }),
+    investigationQuota: async () => ({ allowed: true, charge }),
+    releaseBusyInvestigation: async (receipt: unknown) => { released.push(receipt); },
+    fetch: async () => {
+      calls++;
+      if (busy) return new Response(null, { status: 503, headers: { [SLOT_REFUSAL_HEADER]: "scanner-busy" } });
+      throw new Error("private forwarding detail");
+    }
+  };
+  const { default: worker } = loadTsxModule<{ default: { fetch(request: Request, env: object): Promise<Response> } }>(
+    "cloudflare/container-worker.ts", { "@cloudflare/containers": { Container: class {}, getContainer: () => container } }
+  );
+  const send = (path: string, body: unknown) => worker.fetch(new Request("https://scanner.invalid/api/v3/" + path, {
+    method: "POST", body: JSON.stringify(body), headers: {
+      "content-type": "application/json", authorization: "Bearer local-fixture", "cf-connecting-ip": "192.0.2.9"
+    }
+  }), { SCANNER: {}, SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: "local-fixture",
+    SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT: "4".repeat(40), SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN: "https://sitebehavior.org" });
+  const intent = { version: ONLINE_VERSION, origin: "https://example.org", requestId: "1".repeat(32),
+    authorized: true, choices: false, markers: false, repeat: false };
+  const refused = await send("scan", null);
+  assert.equal(refused.status, 400);
+  assert.doesNotMatch(await refused.text(), /visit/);
+  assert.equal(calls, 0);
+  const lost = await send("scan", { url: "https://shop.example/" });
+  assert.equal(lost.status, 503);
+  const message = await lost.text();
+  assert.match(message, /visit may already have run.*new visit/i);
+  assert.doesNotMatch(message, /private forwarding detail/);
+  assert.match(await (await send("investigate", intent)).text(), /visits may already have run/i);
+  assert.equal(calls, 2);
+  assert.deepEqual(released, []);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls.map(call => call.arguments)), /private forwarding detail/);
+  busy = true;
+  const unavailable = await send("investigate", intent);
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.has(SLOT_REFUSAL_HEADER), false);
+  assert.deepEqual(released, [charge]);
+  assert.equal(calls, 3);
 });
 
 test("default container forwarding deadline covers 290s v3 comparison scans without aborting at 180s", async (t) => {

@@ -18,7 +18,10 @@ type AttachedWorkerSession = {
 /** Worker instrumentation, service worker registrations and their interception counts. */
 export class CdpWorkersV3 {
   private readonly swScopeByRegistrationId = new Map<string, string>();
-  private readonly serviceWorkers = new Map<string, Omit<ServiceWorkerRecordV3, "scope"> & { registrationId: string }>();
+  private readonly serviceWorkers = new Map<string, Omit<ServiceWorkerRecordV3, "scope"> & {
+    registrationId: string;
+    versions: Map<string, string>;
+  }>();
   private readonly attachedWorkers = new Map<string, AttachedWorkerSession>();
   private observedDedicatedWorkerCount = 0;
   private observedSharedWorkerCount = 0;
@@ -125,11 +128,20 @@ export class CdpWorkersV3 {
         // The same script can be registered for distinct scopes.
         const key = JSON.stringify([regId, scriptUrl]);
         const existing = this.serviceWorkers.get(key);
+        // A waiting update shares the current controller's registration and
+        // script URL. Only a change to that version can retire the controller.
+        const versions = existing?.versions ?? new Map<string, string>();
+        const id = typeof rec.versionId === "string" ? rec.versionId : "";
+        const status = typeof rec.status === "string" ? rec.status : "unknown";
+        if (status === "redundant") versions.delete(id);
+        else versions.set(id, status);
+        const states = [...versions.values()];
         this.serviceWorkers.set(key, {
           registrationId: regId,
           scriptUrl,
           domain: host,
-          state: typeof rec.status === "string" ? rec.status : "unknown",
+          versions,
+          state: states.includes("activated") ? "activated" : states.at(-1) ?? status,
           interceptedRequests: existing?.interceptedRequests ?? 0
         });
       }
@@ -180,7 +192,7 @@ export class CdpWorkersV3 {
   }
 
   buildServiceWorkers(): ServiceWorkerRecordV3[] {
-    return [...this.serviceWorkers.values()].map(({ registrationId, ...worker }) => ({
+    return [...this.serviceWorkers.values()].map(({ registrationId, versions: _versions, ...worker }) => ({
       ...worker, scope: this.swScopeByRegistrationId.get(registrationId) ?? ""
     }))
       .sort((a, b) => a.scriptUrl.localeCompare(b.scriptUrl));

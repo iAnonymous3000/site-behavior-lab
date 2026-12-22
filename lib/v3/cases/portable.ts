@@ -82,7 +82,9 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
       location: f.location ?? null, government: analysis.government, conditions: { requireUS: requiresUS(f.intent), choices: f.intent.choices, markers: f.intent.markers, repeat: study.repeat }
     } : null,
     questions: questions.map(q => ({ ...q, alternative: alternative(q), ...pointers(q.pointers.length ? q.pointers : ["/evidence/stop"]) })),
-    traces: paths, next: include ? analysis.actions : [],
+    // Findings v1 has a closed trace schema. Report incomplete fields in
+    // checks, with the affected visit IDs, and cite the original beacon row.
+    traces: paths.map(({ partialFields: _, ...trace }) => trace), next: include ? analysis.actions : [],
     statements: include ? source.statements.map(d => ({
       id: "statement-" + d.id, kind: d.kind, quote: d.quote, task: d.task,
       document: d.sample.id, identified: d.identified, review: d.review,
@@ -92,7 +94,7 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
       }))
     })) : [],
     documents: include ? f.discovery.flatMap(({path, visit}, i) => visit.notice ? [{
-      pointer: "/evidence/discovery/" + i + "/visit/notice", path, identified: visit.notice.identified,
+      pointer: "/evidence/discovery/" + i + "/visit/notice", path, identified: !!all[i].visit?.notice?.identified,
       truncated: visit.notice.truncated, sha256: visit.notice.sha256, topics: visit.notice.topics,
       date: visit.detail?.review?.date ?? null
     }] : []) : []

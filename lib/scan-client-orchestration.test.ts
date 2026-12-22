@@ -13,7 +13,7 @@ import { buildV3ScanBody } from "./v3/client-urls";
 const body = buildV3ScanBody({ url: "https://example.com/", device: "desktop", region: "auto", comparisons: [] });
 const options = { body, resolveApiUrl: (path: string) => "https://scanner.example" + path };
 const NO_ANSWER_REQUEST_UNKNOWN =
-  "No usable answer came back from the scanner, which may mean it could not be reached. The request may or may not have been received.";
+  "The scanner did not return an answer. A visit may already have run. Starting again makes a new visit.";
 const UNSENDABLE_KEY = "The access key holds a character a request cannot carry, so nothing was sent. Enter the key again.";
 
 test("scanner health is validated and every unresolved or failed posture stays fail closed", async () => {
@@ -253,10 +253,16 @@ test("the live scan bounds stalled headers, stalled bodies and responses beyond 
   await assert.rejects(submitV3Visit({
     ...options, responseOperationTimeoutMs: 10,
     fetcher: async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array([123])); } }))
-  }), (error: unknown) => error instanceof ClientFetchTimeoutError && error.phase === "operation");
+  }), (error: unknown) => error instanceof ClientFetchTimeoutError && error.phase === "operation" &&
+    /visit may already have run.*new visit/i.test(friendlyScanError(error, true)));
   await assert.rejects(submitV3Visit({
     ...options, fetcher: async () => new Response("{}", { headers: { "content-length": String(BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES + 1) } })
   }), ClientResponseTooLargeError);
+  await assert.rejects(submitV3Visit({
+    ...options, fetcher: async () => new Response(new ReadableStream({ start(controller) {
+      controller.error(new TypeError("private response details"));
+    } }))
+  }), { message: "The scanner reply was interrupted. A visit may already have run. Starting again makes a new visit." });
   await assert.rejects(submitV3Visit({
     ...options, fetcher: async () => new Response('{"ok":true,"ok":false}')
   }), ClientInvalidJsonError);
@@ -269,7 +275,8 @@ test("the current submission distinguishes a lost response, unreadable error and
   for (const status of [400, 503]) {
     await assert.rejects(submitV3Visit({
       ...options, fetcher: async () => new Response("<html></html>", { status })
-    }), { message: `The scanner answered HTTP ${status} without a readable reason.` });
+    }), { message: `The scanner answered HTTP ${status} without a readable reason.` +
+      (status === 503 ? " A visit may already have run. Starting again makes a new visit." : "") });
   }
   for (const accessToken of ["key\u200b", "first\nsecond"]) {
     await assert.rejects(submitV3Visit({

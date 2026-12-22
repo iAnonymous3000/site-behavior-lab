@@ -49,6 +49,7 @@ import {
   isElevatedFingerprintDetectionV3,
   isPreV36ScannerVersionV3,
   isPreV331ScannerVersionV3,
+  isPreV332ScannerVersionV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   policyNamesMayBeCappedV3,
@@ -1482,7 +1483,9 @@ export function ReportViewV3({
               <p>Responses marked as served by a service worker in the recorded rows · {activeArm.network.filter(row => row.fromServiceWorker).length}.
                 {" "}{isPreV331ScannerVersionV3(report.provenance.scannerVersion)
                   ? "Older per-script counts used the request address and can miss or misattribute responses."
-                  : "Per-script counts use the client’s scope. Responses with missing or ambiguous attribution stay unassigned."}
+                  : isPreV332ScannerVersionV3(report.provenance.scannerVersion)
+                    ? "A waiting worker update could hide responses handled by the active script. Check the recorded network rows."
+                    : "Per-script counts use the client’s scope. Responses with missing or ambiguous attribution stay unassigned."}
               </p>
             )}
             {activeArm.serviceWorkers.length > 0 && (

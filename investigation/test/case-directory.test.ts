@@ -89,6 +89,7 @@ test("the list page shows created cases, sets apart a create that did not finish
   assert.equal(response.headers.get("content-security-policy"), `${BASE_POLICY}; style-src '${VIEWER_STYLE_HASH}'`);
   assert.equal(response.headers.get("cache-control"), "no-store");
   const page = await response.text();
+  assert.match(textOf(page), /If you lose the reply.*reload Cases.*before trying again/);
   const [whole, late] = page.split("Creates that did not finish");
   assert.ok(whole.includes(`<a href="/cases/${MINTED}">${MINTED}</a></td><td>2026-11-01T12:00:00.000Z</td>`));
   assert.ok(!whole.includes(OTHER));
@@ -268,7 +269,7 @@ test("a reservation is given back only when the case says no log was started, an
     ["an answer that is no object", json("ok")]
   ] as const) {
     const unknown = hostedWith(() => (answer instanceof Error ? answer : answer.clone()));
-    assert.deepEqual(await unknown.hosted.directory.create("a", PLAN), { ok: false, refusal: "unavailable" }, why);
+    assert.deepEqual(await unknown.hosted.directory.create("a", PLAN), { ok: false, refusal: "create-unconfirmed", at: null }, why);
     assert.deepEqual(order(unknown.indexCalls), [`case-index:reserve:${MINTED}`], why);
   }
 
@@ -278,8 +279,26 @@ test("a reservation is given back only when the case says no log was started, an
     assert.deepEqual(full.caseCalls, []);
   }
   const down = hostedWith(() => json({ ok: true }), () => new Error("the list went away"));
-  assert.deepEqual(await down.hosted.directory.create("a", PLAN), { ok: false, refusal: "unavailable" });
+  assert.deepEqual(await down.hosted.directory.create("a", PLAN), { ok: false, refusal: "create-unconfirmed", at: null });
   assert.deepEqual(down.caseCalls, []);
+});
+
+test("lost reservation and case replies guide the owner to Cases without releasing, replaying or echoing the plan", async () => {
+  for (const afterReserve of [false, true]) {
+    const drop = () => new Error("private backend detail");
+    const { hosted, indexCalls, caseCalls } = hostedWith(drop, afterReserve ? () => json({ ok: true }) : drop);
+    const world = await viewerWorld({ seeded: false, directory: hosted.directory });
+    const response = await world.post("/cases", FIELDS);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const page = await response.text();
+    assert.match(textOf(page).replace(/\s+/g, " "), /could not be confirmed.*Check Cases.*log may already exist/);
+    assert.match(page, /href="\/cases"/);
+    assert.doesNotMatch(page, /private backend detail|kept as typed/);
+    assert.ok(!page.includes(IDENTITY_ALDER.commit) && !page.includes(MINTED));
+    assert.deepEqual(order(indexCalls), [`case-index:reserve:${MINTED}`]);
+    assert.equal(caseCalls.length, Number(afterReserve));
+  }
 });
 
 test("only an id of the minted shape reaches an object, each call to the object of its own name, and an object that does not answer reads as unavailable", async () => {

@@ -80,6 +80,21 @@ test("a DNS coverage gap cannot remove a service from an otherwise valid compari
   assert.match(describeVisitComparisonsV3(report).rows[0].note, /alias check was incomplete/);
 });
 
+test("a tutorial or template is not the site's notice, even after a redirect to a policy path", () => {
+  const url = "https://shop.example/privacy-policy";
+  const genuine = { href: "https://shop.example/legal", text: "Privacy Policy" };
+  const text = "Learn how to write a privacy policy for your business. ".repeat(19);
+  for (const label of ["How to write a privacy policy", "Privacy Policy Examples", "Privacy notice template", "Privacy policy generator"]) {
+    const guide = { href: url, text: label };
+    assert.equal(selectPrivacyPolicyUrlV3([guide, genuine], "shop.example", host => host)?.url, genuine.href);
+    for (const [title, heading] of [[label, "Privacy Policy"], ["Privacy Policy", label]]) {
+      assert.equal(isPolicyDestinationV3({ url, title, headings: [heading], text }, "shop.example", host => host), false);
+    }
+  }
+  assert.equal(isPolicyDestinationV3({ url, title: "Privacy Policy | Example", headings: ["Our privacy policy"],
+    text: "We use cookies. See the examples in our guide." }, "shop.example", host => host), true);
+});
+
 test("a privacy path alone does not identify a notice or an index of notices", () => {
   const url = "https://shop.example/privacy";
   const check = (title: string, text: string) =>
@@ -99,6 +114,17 @@ test("a privacy path alone does not identify a notice or an index of notices", (
   assert.equal(check("Privacy Center", "Choose your privacy policy. ".repeat(30)), false);
   assert.equal(check("Privacy", "Choose a product. ".repeat(60)), false);
   assert.equal(check("Privacy Policy", "We only use cookies with your consent."), true);
+  assert.equal(check("Privacy Policy", "You can choose your location. We only store it with permission."), true);
+  assert.equal(check("Privacy Policy", "Privacy Policy\n…"), false);
+  assert.equal(check("Privacy Policy", "Privacy Policy\nBrief"), false);
+  assert.equal(check("Privacy Policy", "Please select a product to view its policy."), false);
+  assert.equal(check("Privacy Policy", "Privacy Policy\nLoading full document…"), false);
+  assert.equal(check("Privacy Policy", "Select your region\n" + "Read the applicable Privacy Notice\n".repeat(20)), false);
+  assert.equal(check("Privacy Policy", "US Privacy Policy\nEU Privacy Policy\nJapan Privacy Notice"), false);
+  assert.equal(check("Politique de confidentialité", "Nous utilisons des cookies."), true);
+  assert.equal(check("Politique de confidentialitépublique", "Nous utilisons des cookies."), false);
+  assert.equal(check("Privacy & Cookie Policy", "We retain order details."), true);
+  assert.equal(check("Privacy and Cookies Policy", "We retain order details."), true);
   assert.equal(check("Datenschutzerklärung", "Wir verwenden Cookies."), true);
 });
 
@@ -106,6 +132,8 @@ test("older short policy captures stay byte-verifiable without supporting negati
   const original = makeSyntheticReportV3();
   original.provenance.scannerVersion = "sbl-v3.30.0";
   original.leadArm.policy = policy("Privacy notice.", ["Google Analytics"]);
+  original.highlights = toPublicScanReportV3(original, "seed").highlights;
+  assert.ok(original.highlights.some(h => h.category === "policy"));
   const bytes = JSON.stringify(original);
   const display = toPublicScanReportV3(original, "display");
   assert.equal(display.leadArm.policy, null);
@@ -119,7 +147,14 @@ test("older short policy captures stay byte-verifiable without supporting negati
   assert.equal(result.comparability.families.policy.status, "insufficient-evidence");
   assert.equal(result.regressions.some(r => r.kind === "policy-disclosure-regression"), false);
   assert.deepEqual(toPublicScanReportV3(original).leadArm.policy, original.leadArm.policy);
+  assert.equal(toPublicScanReportV3(original).highlights.some(h => h.category === "policy"), false);
+  const downloaded = JSON.parse(serializeV3ReportForDownload(toPublicScanReportV3(original)));
+  assert.deepEqual(downloaded.leadArm.policy, original.leadArm.policy);
+  assert.equal(downloaded.highlights.some((h: { category: string }) => h.category === "policy"), false);
   assert.equal(JSON.stringify(original), bytes);
+  original.provenance.scannerVersion = "sbl-v3.31.0";
+  assert.equal(toPublicScanReportV3(original, "display").leadArm.policy, null);
+  assert.equal(toPublicScanReportV3(original).highlights.some(h => h.category === "policy"), false);
   original.leadArm.policy.textLength = 4500;
   assert.ok(toPublicScanReportV3(original, "display").leadArm.policy);
   original.leadArm.policy.url = "https://shop.example/issues/privacy/";
@@ -148,6 +183,20 @@ test("equal totals cannot hide replacements of a tracking alias or a policy name
   assert.match(alerts().find(r => r.kind === "policy-disclosure-regression")?.detail ?? "", /Criteo/);
   right.leadArm.cnameCloaks[0].host = "ONE.shop.example";
   assert.ok(!alerts().some(r => r.kind === "new-cname-cloak"));
+  left.leadArm.cnameCloaks[0].targetDomain = "a.criteo.com";
+  right.leadArm.cnameCloaks[0].targetDomain = "A.CRITEO.com.";
+  assert.ok(!diffScanReportsV3(left, right).comparability.notes.some(n => n.includes("CNAME target")));
+  right.leadArm.cnameCloaks[0].targetDomain = "b.criteo.com";
+  const rotation = diffScanReportsV3(left, right);
+  assert.ok(!rotation.regressions.some(r => r.kind === "new-cname-cloak"));
+  assert.ok(rotation.comparability.notes.some(n => n.includes("a.criteo.com to b.criteo.com")));
+  right.leadArm.cnameCloaks[0].entity.entity = "Different service";
+  assert.ok(alerts().some(r => r.kind === "new-cname-cloak"));
+  right.leadArm.cnameCloaks[0].entity.entity = left.leadArm.cnameCloaks[0].entity.entity;
+  left.leadArm.cnameCloaks[0].targetDomain = "one.github.io";
+  right.leadArm.cnameCloaks[0].targetDomain = "two.github.io";
+  assert.ok(alerts().some(r => r.kind === "new-cname-cloak"));
+  left.leadArm.cnameCloaks[0].targetDomain = "criteo.com";
   right.leadArm.cnameCloaks[0].targetDomain = "criteo.net";
   const retarget = alerts().find(r => r.kind === "new-cname-cloak")!;
   assert.match(retarget.title, /delegations/i);

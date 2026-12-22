@@ -75,7 +75,8 @@ function Requests({ records, ...props }: Props & { records: Trace[] }) {
       <p>Recorded GPC header · {t.gpcHeader === null ? "Unknown" : t.gpcHeader ? "Present" : "Absent"}.
         {" "}DNT · {t.dntHeader === null ? "Unknown" : t.dntHeader ? "Present" : "Absent"}.</p>
       <p>{t.format ?? (t.route && ROUTE[t.route]) ?? "Selected request"}{t.events.length ? " · " + t.events.join(", ") : ""}</p>
-      <p>{t.fields.length ? "Field categories · " + t.fields.join(", ") : "No supported field category identified."}
+      <p>{t.fields.length ? "Field categories · " + t.fields.join(", ") : !t.partialFields && "No supported field category identified."}
+        {t.partialFields && " Request fields were not fully read."}
         {t.pageMatch && " One field matched the public test page address."}</p>
       {t.chain.length ? <><strong>Caller, then its upstream scripts</strong>
         <ol>{t.chain.map((step, i) => <li key={i}><bdi>{siteLabel(step.site)}</bdi> · script {step.script}

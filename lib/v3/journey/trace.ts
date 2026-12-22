@@ -76,7 +76,8 @@ async function checkPaymentLinks(page: Page, cdp: CDPSession, flow: string | nul
 
 export async function startTrace(page: Page, o: Observation, first: string, aliases: ProfileAliases,
   settings: Settings, markers: Markers | null, gap: (g: Gap) => void,
-  additional?: { flows?: ReturnType<typeof import("../online/flows").captureFlows>; refusal: (pairs: string[]) => boolean | null; beacon: BeaconDetails; initiators?: {
+  additional?: { flows?: ReturnType<typeof import("../online/flows").captureFlows>; refusal: (pairs: string[]) => boolean | null; beacon: BeaconDetails;
+    partialFields?: (row: JourneyRequest) => boolean; initiators?: {
     request: (position: number, id: string, url: string, method: string, resource: string | undefined,
       frame: { scriptId: string; url: string; lineNumber: number; columnNumber: number } | undefined) => void;
     finish: (observation: Observation, success: (id: string) => number | null) => void;
@@ -258,7 +259,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     additional?.flows?.finish(success);
     for (const row of o.requests) {
       if (row.delivery === "unknown") gap("requests");
-      if (!row.complete) gap("decoding");
+      if (!row.complete && !additional?.partialFields?.(row)) gap("decoding");
       if (!row.wire && row.delivery !== "local" && (row.kind === "ga4" || row.kind === "document")) gap("missing-headers");
     }
     if (o.requests.filter(r => r.kind === "document").length !== 1) gap("navigation");

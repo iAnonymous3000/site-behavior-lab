@@ -603,6 +603,28 @@ test("cancelling during a save leaves the slot with persistence until the write 
   assert.equal(scanLimitStateForTests().activeScans, 0);
 });
 
+test("an invalid regional result warns about another visit without leaking the reason or retrying", async t => {
+  const logged: unknown[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => logged.push(args));
+  let sends = 0;
+  const { post, visits } = scanAdmissionFixture(t, async () => ({
+    sharePolicy: { maxAgeDays: 7, maxCount: null }, regionalUpstreams: []
+  }), async () => assert.fail("invalid result persisted"), {
+    "@/lib/v3/runtime/worker-dispatch": { async dispatchScanV3() {
+      sends++;
+      throw new Error("Regional worker returned invalid ScanReportV3: private-reason");
+    } }
+  });
+  const response = await post("regional");
+  assert.equal(response.status, 500);
+  const body = await response.json();
+  assert.match(body.error, /visit may already have run.*new visit/i);
+  assert.doesNotMatch(JSON.stringify([body, logged]), /private-reason/);
+  assert.equal(sends, 1);
+  assert.equal(visits.length, 0);
+  assert.equal(scanLimitStateForTests().activeScans, 0);
+});
+
 test("an unconfirmed save reports the visit and the risk of another without exposing storage details", async (t) => {
   const logs: string[] = [];
   t.mock.method(console, "error", (...args: unknown[]) => {
@@ -707,7 +729,7 @@ test("a scan cut by the whole-scan deadline fails with the timeout, not a generi
   // The deadline aborts every arm, and each then fails with its own error. That
   // error used to reach the route, which answered a generic 500.
   const error = await scanFailure({ scanDeadlineMs: 5, failAfterMs: 50 });
-  assert.deepEqual(toPublicError(error), { message: "Scan timed out before completing.", status: 504 });
+  assert.deepEqual(toPublicError(error), { message: "The scan timed out. A visit may already have run. Starting again makes a new visit.", status: 504 });
 });
 
 test("a failure before the deadline, or after the caller's own abort, keeps its own error", async () => {
@@ -1104,7 +1126,7 @@ test("a shared browser scan deadline interrupts a pending context before a late 
   const launches = await mockSharedLaunch(t, async () => browser);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const scan = assert.rejects(fixtureScan({ scanDeadlineMs: 10 }), (err) => {
-    assert.deepEqual(toPublicError(err), { message: "Scan timed out before completing.", status: 504 });
+    assert.deepEqual(toPublicError(err), { message: "The scan timed out. A visit may already have run. Starting again makes a new visit.", status: 504 });
     return true;
   });
   await started.promise;
@@ -1128,7 +1150,7 @@ test("an expired scan may not relaunch a disconnected browser while its deadline
     }
   }));
   await assert.rejects(fixtureScan({ scanDeadlineMs: 60_000 }), (err) => {
-    assert.deepEqual(toPublicError(err), { message: "Scan timed out before completing.", status: 504 });
+    assert.deepEqual(toPublicError(err), { message: "The scan timed out. A visit may already have run. Starting again makes a new visit.", status: 504 });
     return true;
   });
   assert.equal(launches(), 1);
@@ -1189,7 +1211,7 @@ for (const stop of ["arm deadline", "scan deadline", "caller abort"] as const) {
       assert.deepEqual(leadArm.probes.network, { status: "unavailable", reason: "arm-deadline-exceeded" });
     } else if (stop === "scan deadline") {
       await assert.rejects(scan, (err) => {
-        assert.deepEqual(toPublicError(err), { message: "Scan timed out before completing.", status: 504 });
+        assert.deepEqual(toPublicError(err), { message: "The scan timed out. A visit may already have run. Starting again makes a new visit.", status: 504 });
         return true;
       });
     } else {
@@ -1381,7 +1403,7 @@ test("a whole-scan timeout during context cleanup cannot return a successful par
   const closed = Promise.withResolvers<void>();
   const browser = createMockSharedBrowser({ id: 1, onNewContext: () => pending.promise });
   const scan = assert.rejects(fixtureScan({ browser, armDeadlineMs: 5, scanDeadlineMs: 10 }), (err) => {
-    assert.deepEqual(toPublicError(err), { message: "Scan timed out before completing.", status: 504 });
+    assert.deepEqual(toPublicError(err), { message: "The scan timed out. A visit may already have run. Starting again makes a new visit.", status: 504 });
     return true;
   });
   pending.resolve({

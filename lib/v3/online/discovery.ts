@@ -1,6 +1,6 @@
 /** Discovery uses rendered anchors only. Never guess a path, follow an
  * arbitrary frame, replay a credential or carry a query into another visit. */
-import { isPrivacyTopicPathV3 } from "../probes/policy-probe";
+import { isPolicyGuideV3, isPrivacyTopicPathV3 } from "../probes/policy-probe";
 import { sameWebsiteName } from "../website-name";
 import { check, oneOf } from "../journey/shape";
 import { readOrigin } from "./protocol";
@@ -59,7 +59,7 @@ export type Link = { href: string; label: string };
 export type Target = { purpose: Purpose; path: string };
 
 function rank(path: string, label: string, role: Purpose) {
-  if ((role === "notice" || role === "web-notice") && isPrivacyTopicPathV3(path)) return 0;
+  if ((role === "notice" || role === "web-notice") && (isPrivacyTopicPathV3(path) || isPolicyGuideV3(label))) return 0;
   const slug = decodeURIComponent(path).toLowerCase().replace(/\.(?:html?|php|aspx?)\/?$/, "").replace(/[-_/]/g, " ").trim();
   const l = label.trim().replace(/\s+/g, " ").toLowerCase();
   const settings = /\b(?:cookie|consent|privacy) (?:preferences|settings|controls|choices|options|management|center|centre)$/.test(slug);
@@ -88,7 +88,7 @@ function rank(path: string, label: string, role: Purpose) {
     if (/\b(?:privacy and security|privacy security|privacy practices|privacy policies|privacy act statement|privacy and policies)$/.test(slug)) return 5;
     if (/^(?:policies and notices|privacy (?:&|and) security|notice of privacy practices|privacy rights and policies)$/.test(l)) return 4;
     if (/\b(?:privacy(?: notice| policy| statement)?|datenschutz|confidentialité|privacidad|privacidade|informativa sulla privacy)$/.test(slug)) return 5;
-    if (/\b(?:privacy|datenschutz|politique de confidentialité|privacidad|privacidade|informativa sulla privacy|polityka prywatności)\b/.test(l) ||
+    if (/\b(?:privacy|datenschutz|politique de confidentialit[ée]|privacidad|privacidade|informativa sulla privacy|polityka prywatności)(?![\p{L}\p{N}_])/u.test(l) ||
       /プライバシー|隐私|私隱|개인정보/.test(l)) return 4;
     if (/\bprivacy (?:websites?|sites?)$/.test(slug)) return 4;
   }

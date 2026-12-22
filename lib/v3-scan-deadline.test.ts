@@ -39,7 +39,7 @@ for (const armDeadlineMs of [3, 10, 20]) {
     if (armDeadlineMs < 10) {
       assert.equal(await result, "timeout");
     } else {
-      assert.deepEqual(await result, { status: 504, message: "Scan timed out before completing." });
+      assert.deepEqual(await result, { status: 504, message: "The scan timed out. A visit may already have run. Starting again makes a new visit." });
     }
   });
 }

@@ -8,6 +8,7 @@
  * probe coverage.
  */
 
+import { partyKey } from "../../domain-utils";
 import { reportSiteDomainV3 } from "../entity-evidence";
 import { hasEntityCatalogV3 } from "../entity-catalog";
 import { visitPairIssuesV3, type PageMappingV3 } from "./visit-pair";
@@ -747,9 +748,17 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
   }
 
   if (comparability.families.cname.status === "comparable") {
+    // A target hostname can rotate within the same registrable domain.
+    // Surface the observed change without claiming a new delegation.
     const delegation = (c: (typeof currCnameCloaks)[number]) =>
-      JSON.stringify([c.host.toLowerCase(), c.targetDomain.toLowerCase(), c.entity.entity]);
-    const prior = new Set(prevCnameCloaks.map(delegation));
+      JSON.stringify([c.host.toLowerCase().replace(/\.$/, ""), partyKey(c.targetDomain), c.entity.entity]);
+    const prior = new Map(prevCnameCloaks.map(c => [delegation(c), c.targetDomain]));
+    for (const c of currCnameCloaks) {
+      const previousTarget = prior.get(delegation(c));
+      if (previousTarget && previousTarget.toLowerCase().replace(/\.$/, "") !== c.targetDomain.toLowerCase().replace(/\.$/, "")) {
+        comparability.notes.push(`CNAME target for ${c.host} changed from ${previousTarget} to ${c.targetDomain}. The registrable domain and catalog entity stayed the same.`);
+      }
+    }
     const added = currCnameCloaks.filter(c => !prior.has(delegation(c)));
     if (added.length) {
       regressions.push({

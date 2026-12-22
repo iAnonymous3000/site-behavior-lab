@@ -160,9 +160,10 @@ test("a request without a recorded response counts without implying delivery or 
 
   report.provenance.acquisition = "ci-corpus";
   report.provenance.scannerVersion = "sbl-v3.5.0";
-  const footprint = (view: "json" | "display") =>
+  const footprint = (view: "json" | "display" | "seed") =>
     toPublicScanReportV3(report, view).highlights.find(h => h.id === "third-party-footprint");
-  assert.match(footprint("json")!.title, /Contacted 1 third-party domain/);
+  assert.match(footprint("seed")!.title, /Contacted 1 third-party domain/);
+  assert.match(footprint("json")!.title, /Recorded requests to 1 third-party domain/);
   assert.match(footprint("display")!.title, /Recorded requests to 1 third-party domain/);
 });
 
@@ -312,12 +313,13 @@ test("blocked and locally handled requests stay visible without becoming third-p
     const report = makeSyntheticReportV3({ leadArm });
     report.provenance.scannerVersion = "sbl-v3.5.0";
     report.provenance.acquisition = "ci-corpus";
-    const archived = toPublicScanReportV3(report);
+    const archived = toPublicScanReportV3(report, "seed");
     const html = render(report);
     assert.ok(html.includes(title));
     assert.equal(archived.highlights.find(h => h.id === "minimal-footprint")?.title,
       "No third-party domains contacted during this visit");
-    assert.deepEqual(toPublicScanReportV3(report), archived);
+    assert.equal(toPublicScanReportV3(report).highlights.find(h => h.id === "minimal-footprint")?.title, title);
+    assert.deepEqual(toPublicScanReportV3(report, "seed"), archived);
     assert.equal(leadArm.summary.thirdPartyDomains, 0);
 
     leadArm.probes.network = { status: "partial", reason: "service-worker-response-unresolved" };

@@ -2,7 +2,7 @@ import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../privacy-policy";
 import { isPrivacyTopicPathV3 } from "./probes/policy-probe";
 import { qualifyLegacyTypingV3 } from "./typing-evidence";
 import { resolveBeaconCoverageV3 } from "./count-format";
-import { isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, type ScanArmV3 } from "./schema";
+import { isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, type ScanArmV3 } from "./schema";
 
 type DocumentRow = {
   resourceType: string;
@@ -59,17 +59,25 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string): ScanA
   const arm = old ? qualifyLegacyTypingV3(subject) : subject;
   const topic = arm.policy && URL.canParse(arm.policy.url) && isPrivacyTopicPathV3(new URL(arm.policy.url).pathname);
   const policyGap = topic ? "policy-destination-unverified" :
-    old && arm.policy && arm.policy.textLength < POLICY_SHELL_SUSPECT_MAX_CHARS ? "policy-coverage-unverified" : null;
+    isPreV332ScannerVersionV3(version) && arm.policy && arm.policy.textLength < POLICY_SHELL_SUSPECT_MAX_CHARS
+      ? "policy-coverage-unverified" : null;
   const unread = (b: ScanArmV3["beacons"][number]) =>
     b.complete && (b.format === "clarity-collect" || (old && b.format === "cloudflare-zaraz"));
-  if (!policyGap && !arm.beacons.some(unread)) return arm;
+  // The old decoder could drop a Zaraz client object with no event. Its
+  // request row can establish a possible blind spot, never a field or value.
+  const ungrouped = old && arm.probes.beacons.status === "complete" && arm.network.some(r =>
+    r.method === "POST" && !r.shields.blocked && !r.fromServiceWorker && URL.canParse(r.url) &&
+    /^\/cdn-cgi\/zaraz\/t\/?$/i.test(new URL(r.url).pathname));
+  if (!policyGap && !ungrouped && !arm.beacons.some(unread)) return arm;
   const beacons = arm.beacons.map(b => unread(b) ? { ...b, complete: false } : b);
+  const coverage = resolveBeaconCoverageV3(arm.probes.beacons, beacons);
   return {
     ...arm, beacons,
     policy: policyGap ? null : arm.policy,
     probes: {
       ...arm.probes,
-      beacons: resolveBeaconCoverageV3(arm.probes.beacons, beacons),
+      beacons: ungrouped && coverage.status === "complete"
+        ? { status: "partial", reason: "payload-inspection-incomplete" } : coverage,
       policy: policyGap && arm.probes.policy.status === "complete"
         ? { status: "unavailable", reason: policyGap } : arm.probes.policy
     }

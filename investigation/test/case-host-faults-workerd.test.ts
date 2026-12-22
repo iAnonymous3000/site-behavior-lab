@@ -71,12 +71,17 @@ test("a store that fails between the log's start and the plan leaves a log that 
   await bucket.put(FAULT_KEY, "armed");
   const killed = await world.send("/cases", { fields: CREATE_FIELDS });
   await bucket.delete(FAULT_KEY);
-  assert.deepEqual([killed.status, killed.body], [503, '{"error":"unavailable"}']);
+  assert.equal(killed.status, 503);
+  assert.match(killed.body, /Case creation could not be confirmed/);
+  assert.match(killed.body, /Check Cases, including Creates that did not finish, before trying again/);
+  assert.match(killed.body, /href="\/cases"/);
+  assert.ok(!killed.body.includes(IDENTITY_ALDER.commit) && !killed.body.includes(world.ownerToken));
 
   const listed = await world.listed();
   assert.deepEqual(listed.created, [whole]);
   assert.equal(listed.unfinished.length, 1);
   const [caseId] = listed.unfinished;
+  assert.ok(!killed.body.includes(caseId));
   // The log was started and holds no entry: its head is the genesis head, and no object is an entry.
   const opened = (await world.direct(CASES_BINDING, caseId, { call: "open", assertion: world.ownerToken, caseId })).answer;
   // A log with no plan has no deadline to watch, so nothing is due.

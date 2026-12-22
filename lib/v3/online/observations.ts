@@ -8,6 +8,7 @@ import { CONDITION, response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Purpose } from "./discovery";
 import type { Case, Initiator, Visit } from "./record";
+import { ONLINE_VERSION } from "./protocol";
 import { chooseControls, schedule, type VisitStep } from "./schedule";
 
 export const DOCUMENT: Record<Purpose, string> = {
@@ -48,10 +49,35 @@ export function noticeCoverage(rows: Sample[]) {
   return { candidates, identified, incomplete };
 }
 
+// Earlier primary documents could qualify from their URL alone. Keep their
+// original text, dates and digests available for independent verification.
+export function identifiedNotice(file: Case, visit: Visit) {
+  return !!visit.notice?.identified && (file.intent.version === ONLINE_VERSION ||
+    (visit.document !== "notice" && visit.document !== "web-notice"));
+}
+
+function interpretedVisit(file: Case, visit: Visit): Visit {
+  if (file.intent.version === ONLINE_VERSION) return visit;
+  const notice = visit.notice?.identified && !identifiedNotice(file, visit)
+    ? { ...visit.notice, identified: false, mentioned: null } : visit.notice;
+  // Earlier decoders could call opaque or partially inspected bodies
+  // complete. Keep the response and any observed fields, never infer absence.
+  const partial = new Set(visit.beacons.filter(b => b.complete &&
+    (b.format === "clarity-collect" || b.format === "cloudflare-zaraz")).map(b => b.position));
+  if (!partial.size) return notice === visit.notice ? visit : { ...visit, notice };
+  return {
+    ...visit, notice,
+    beacons: visit.beacons.map(b => partial.has(b.position) ? { ...b, complete: false } : b),
+    observed: { ...visit.observed, requests: visit.observed.requests.map(r =>
+      partial.has(r.position) ? { ...r, complete: false } : r) }
+  };
+}
+
 export function samples(file: Case) {
   const found: Sample[] = file.discovery.map(({ path, visit }, i) => ({
     id: "D" + (i + 1), path: "/evidence/discovery/" + i + "/visit", profile: -i - 1, firstInProfile: true, mode: "default", round: 1,
-    step: { path, document: visit.document, page: 1, role: "page" }, visit,
+    step: { path, document: visit.document, page: 1, role: "page" },
+    visit: interpretedVisit(file, visit),
     usable: !visit.observed.gaps.length, reasons: visit.observed.gaps
   }));
   // An interrupted discovery prefix cannot reveal which additional
@@ -66,7 +92,8 @@ export function samples(file: Case) {
       if (reasons.length) previousGap = true;
       found.push({
         id: "P" + (i + 1) + "." + (j + 1), path: "/evidence/profiles/" + i + "/visits/" + j, profile: i, firstInProfile: j === 0,
-        mode: trial.variant, round: trial.round, diagnostic: trial.diagnostic, step, visit, usable: !reasons.length, reasons
+        mode: trial.variant, round: trial.round, diagnostic: trial.diagnostic, step,
+        visit: visit && interpretedVisit(file, visit), usable: !reasons.length, reasons
       });
     }
   }

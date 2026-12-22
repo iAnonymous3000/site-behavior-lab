@@ -1035,8 +1035,13 @@ test("public scan proxy bounds repeated HTTP transactions independently of page 
   }
   const existing = makeSyntheticArmV3();
   existing.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 3 };
+  existing.probes.policy = { status: "complete" };
+  existing.policy = { url: "https://shop.example/privacy", textLength: 920, language: null,
+    fromIframe: false, claims: [], mentionedEntities: [], unmentionedEntities: ["Google Analytics"] };
   existing.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
   applyProxyCoverageV3(proxy, [existing]);
+  assert.equal(existing.policy, null);
+  assert.deepEqual(existing.probes.policy, { status: "unavailable", reason: "policy-coverage-unverified" });
   assert.deepEqual(existing.probes.network, { status: "partial", reason: "request-cap-reached", omittedCount: 3 });
   assert.deepEqual(existing.probes.keystrokes, { status: "skipped", reason: "probe-disabled" });
 });

@@ -33,6 +33,7 @@ const quiet = process.argv[3] === "--quiet" || directoryCase;
 const unconfirmed = process.argv[3] === "--unconfirmed";
 const variable = process.argv[3] === "--variable";
 const contexts = process.argv[3] === "--contexts";
+const partialFields = process.argv[3] === "--partial-fields";
 const bannerSource = process.argv[3] === "--cookieyes" ? "cookieyes" :
   process.argv[3] === "--complianz" ? "complianz" : "explicit";
 const banner = unconfirmed || process.argv[3] === "--banner" || bannerSource !== "explicit";
@@ -41,12 +42,12 @@ const savedChoice = bannerSource === "cookieyes" ? "cookieyes-consent=consentid:
 const continued = process.argv[3] === "--continued";
 const eventsOnly = process.argv[3] === "--events-only";
 const notice = process.argv[3] === "--notice" || continued || eventsOnly;
-assert.ok(!process.argv[3] || quiet || denied || variable || contexts || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
+assert.ok(!process.argv[3] || quiet || denied || variable || contexts || partialFields || banner || notice || process.argv[3] === "--repeat", "Unknown fixture");
 const repeat = process.argv[3] === "--repeat";
 const paths = ["/", "/legal/privacy-policy", "/legal/cookie-settings", "/pricing", "/privacy/websites", "/privacy/data-preferences"];
 const log = [];
 let phase;
-const observe = notice || contexts || variable || denied || quiet;
+const observe = notice || contexts || partialFields || variable || denied || quiet;
 const intent = {
   origin: "https://example.org", version: ONLINE_VERSION, requestId: "1".repeat(32),
   authorized: true, choices: !observe, markers: !observe, repeat
@@ -54,6 +55,14 @@ const intent = {
 const before = "238572.1436613790", after = "124163.1197218190";
 
 function html(path) {
+  if (partialFields) return `<!doctype html><title>Test site</title><body style="height:2500px">
+    ${path === "/" ? '<h1>Test site</h1><a href="/legal/privacy-policy">Privacy &amp; Cookie Policy</a>' :
+      '<h1>Privacy &amp; Cookie Policy</h1><p>We use analytics to measure visits.</p>'}
+    <script>
+    fetch("/g/collect?v=2&tid=G-TEST&en=page_view");
+    fetch("https://www.clarity.ms/collect",{method:"POST",mode:"no-cors",body:"fixture-secret"});
+    fetch("/cdn-cgi/zaraz/t",{method:"POST",body:JSON.stringify({client:{email:"fixture-secret@example.org"}})});
+    </script></body>`;
   if (directoryCase && path === "/") {
     return '<!doctype html><title>Public information</title><h1>Public information</h1>' +
       '<p>Read the notices for our services.</p><a href="/privacy">Privacy</a>';
@@ -205,6 +214,7 @@ try {
         event: url.searchParams.get("en"), gpc: req.headers["sec-gpc"], dnt: req.headers.dnt
       });
       if (denied) return res.writeHead(429, { "content-type": "text/html" }).end("<title>Too many requests</title>");
+      if (partialFields && ["/collect", "/cdn-cgi/zaraz/t"].includes(url.pathname)) return res.writeHead(204).end();
       if (contexts && url.pathname !== "/") {
         const code = source => res.writeHead(200, { "content-type": "text/javascript" }).end(source);
         if (url.pathname === "/measurement.js") return code(`fetch("/api/event", {method:"POST",
@@ -243,7 +253,7 @@ try {
   proxy = await startPublicScanProxy({
     // These hostnames are protocol labels only. The injected dial always
     // connects to the fixture's 127.0.0.1 TLS socket, including third parties.
-    resolveHost: async hostname => ["example.org", "example.net", "www.facebook.com", "www.googletagmanager.com", "googleads.g.doubleclick.net"].includes(hostname) ? [{ address: "93.184.216.34", family: 4 }] : [],
+    resolveHost: async hostname => ["example.org", "example.net", "www.clarity.ms", "www.facebook.com", "www.googletagmanager.com", "googleads.g.doubleclick.net"].includes(hostname) ? [{ address: "93.184.216.34", family: 4 }] : [],
     connectUpstreamForTests: () => connect(server.address().port, "127.0.0.1")
   });
   // Chromium checks the worker script outside Playwright's per-context
@@ -288,6 +298,27 @@ try {
     assert.equal(log.filter(e => e.path === "/").length, 1);
     assert.equal(evidence.discovery[0].visit.observed.status, 429);
     assert.equal(analyze(result).observed, 1);
+  } else if (partialFields) {
+    const report = analyze(result);
+    assert.ok(report.source.noticeFound);
+    assert.equal(report.all.length, 10);
+    assert.equal(report.all.filter(s => s.diagnostic).length, 0);
+    for (const [i, sample] of report.all.entries()) {
+      const received = log.filter(r => r.phase.number === i + 1);
+      assert.ok(sample.usable, sample.id + " " + sample.reasons.join(","));
+      for (const [path, name] of [["/g/collect", "ga4"], ["/collect", "clarity-collect"], ["/cdn-cgi/zaraz/t", "cloudflare-zaraz"]]) {
+        assert.equal(received.filter(r => r.path === path).length, 1);
+        const beacon = sample.visit.beacons.find(b => b.format === name);
+        const request = sample.visit.observed.requests.find(r => r.position === beacon?.position);
+        assert.equal(request?.status, 204, name);
+        assert.equal(request.delivery, "response");
+        assert.equal(beacon.complete, name === "ga4");
+        assert.equal(request.complete, name === "ga4");
+        if (name === "cloudflare-zaraz") assert.deepEqual(beacon.categories, ["email"]);
+      }
+    }
+    const views = report.matrix.find(m => m.mode === "default").metrics.pageView;
+    assert.deepEqual([views.yes, views.tested, views.planned], [2, 2, 2]);
   } else if (quiet) {
     const report = analyze(result);
     assert.ok(report.source.noticeFound);
@@ -512,6 +543,7 @@ try {
         dnt: requests.filter(e => e.path === "/" && e.dnt === "1").length,
         refused: requests.filter(e => e.path === "/" && e.cookie.includes(savedChoice)).length,
         pageViews: requests.filter(e => e.event === "page_view").length,
+        ...(partialFields ? { clarity: count("/collect"), zaraz: count("/cdn-cgi/zaraz/t") } : {}),
         scrolls: requests.filter(e => e.event === "scroll").length,
         tag: count("/gtag/js"), conversion: count("/pagead/viewthroughconversion/555444333/"), pixel: count("/tr/"),
         page: count("/api/event"), frame: count("/matomo.php"), worker: count("/api/send"), forbidden: count("/forbidden")

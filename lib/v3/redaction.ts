@@ -763,7 +763,7 @@ export function serializePublicSeedReportV3(rawReport: ScanReportV3): {
   // bounded prose. Otherwise a long query can displace the finding on save
   // even though the query is gone when the same report is opened again.
   const redacted = redactScanReportV3({ ...rawReport, highlights: [] });
-  const clean = toPublicScanReportV3(redacted);
+  const clean = toPublicScanReportV3(redacted, "seed");
   clean.highlights = redactHighlights(clean.highlights);
   assertNoUnredactedSecretsV3(clean);
   const schemaIssues = validateScanReportV3(clean);

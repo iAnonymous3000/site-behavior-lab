@@ -109,7 +109,8 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
       </select>
     </label>}
     {pattern && <p>{pattern.thirdParty ? "Third-party" : "Same-site"} destination · {pattern.profiles.size} profiles with a response.
-      {!!pattern.fields.size && " Field categories · " + [...pattern.fields].join(", ")} </p>}
+      {!!pattern.fields.size && " Field categories · " + [...pattern.fields].join(", ")}
+      {pattern.partialFields && " Some fields could not be read."}</p>}
     <div className={s.controlGrid} role="region" tabIndex={0} aria-label="Visits by condition">
       <table>
         <caption>{page === "both" ? "Both pages" : page === "entry" ? "Home" : "Second page"} · Visits with a match</caption>
@@ -179,7 +180,8 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
           {visit.detail?.review?.linkedFrom && <p>Linked from D{visit.detail.review.linkedFrom} on the same origin.</p>}
           {visit.detail?.review?.date && <p>Document marked {visit.detail.review.date.label} {visit.detail.review.date.day}.</p>}
           <p>Topics · {visit.notice.topics.join(", ") || "None recognized"}{visit.notice.truncated && " · Text cut short"}</p>
-          {visit.notice.identified && <p>{visit.notice.mentioned === null ? "Name comparison unavailable" :
+          {visit.notice.identified && <p>{report.all[i].visit?.notice?.identified !== true ? "Earlier study. Verify the notice manually before comparing names." :
+            visit.notice.mentioned === null ? "Name comparison unavailable" :
             "Service names recognized · " + (visit.notice.mentioned.join(", ") || "None")}</p>}
           <span className={s.muted}>Normalized text SHA-256 · <code>{visit.notice.sha256}</code></span>
         </> : <p>Document text unavailable.</p>}
@@ -279,14 +281,15 @@ function Detail({ record }: { record: Reference }) {
   </>;
 }
 
-export function OnlineReport({ bundle, original, imported = false, onEvidenceDownload, children }: {
-  bundle: Bundle; original?: string; imported?: boolean; onEvidenceDownload?: () => void; children?: ReactNode;
+export function OnlineReport({ bundle, original, imported = false, onSaveConfirmation, children }: {
+  bundle: Bundle; original?: string; imported?: boolean; onSaveConfirmation?: (confirmed: boolean) => void; children?: ReactNode;
 }) {
   const raw = useMemo(() => original ?? JSON.stringify(bundle), [bundle, original]);
   const report = useMemo(() => analyze(bundle), [bundle]);
   const file = bundle.evidence;
   const [selected, setSelected] = useState<Reference>(() => report.headline.refs.find(r => r.sample.visit) ?? ref(report.all[0]));
   const [expected, setExpected] = useState("");
+  const [downloadRequested, setDownloadRequested] = useState(false);
   const [last, setLast] = useState<HTMLElement | null>(null);
   const focus = useRef<HTMLHeadingElement>(null);
   const show: Show = (r, trigger) => {
@@ -352,11 +355,15 @@ export function OnlineReport({ bundle, original, imported = false, onEvidenceDow
       <div className={s.actions}>
         <button className={c.primary} type="button" onClick={() => {
           downloadText(raw, name + ".json", "application/json");
-          onEvidenceDownload?.();
+          setDownloadRequested(true);
         }}>Save evidence JSON</button>
         <button type="button" onClick={() => downloadText(markdown(bundle, report), name + ".md", "text/markdown")}>Save report</button>
       </div>
       <p className={s.muted}>Check that your evidence JSON downloaded before leaving. No share link was created. The files contain the site and document paths.</p>
+      {onSaveConfirmation && downloadRequested && <label className={c.saveCheck}>
+        <input type="checkbox" autoComplete="off" onChange={e => onSaveConfirmation(e.currentTarget.checked)} />
+        <span>I checked that the evidence JSON was saved. Turn off the warning when I leave or clear this report.</span>
+      </label>}
       <p>{bundle.receipt ? "Signed receipt included. Compare the key below to verify the issuer." :
         "Unsigned evidence. The digest checks integrity only."}</p>
       <EvidenceCopy key={bundle.sha256} studies={[{ raw, bundle }]} />

@@ -866,6 +866,15 @@ artifacts, and the report must say which evidence was cut.
 
 ### 9.6 Remediation of already-published identifiers
 
+> **Superseded.** This section records a historical migration proposal.
+> Follow the [current release rules](../RELEASE.md#what-may-change-in-a-committed-report)
+> and [corrections workflow](corrections-ledger.md#review-workflow).
+> Preserve published bytes, IDs, sidecars and Git history. Report suspected
+> exposures privately. Corrections receive new IDs.
+
+<details>
+<summary>Original proposal for historical reference</summary>
+
 Forward-only redaction does not fix what is already public. **Audit first**, then
 re-redact in place across the full inventory:
 
@@ -903,6 +912,8 @@ not representable in the frozen public `PrivacyStats.redaction` vocabulary and
 must not be relabeled as one of its seven legacy counters. Static and R2 dry-run
 counts must match their corresponding apply receipts; the final fixed-point check
 must report zero transition counts.
+
+</details>
 
 ### 9.7 Queue payloads (forward constraint on the later milestone)
 

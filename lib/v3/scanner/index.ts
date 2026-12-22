@@ -25,7 +25,8 @@ import {
   type PublicScanProxy
 } from "../../public-scan-proxy";
 import { normalizeHostname } from "../../ip-safety";
-import { PublicScanError, REPORT_PREPARATION_FAILED } from "../../public-errors";
+import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../../privacy-policy";
+import { PublicScanError, REPORT_PREPARATION_FAILED, VISIT_RETRY_WARNING } from "../../public-errors";
 import { scannerEgressRegion } from "../../scanner-egress";
 import { runScannerCleanupWithinDeadline } from "../../scanner-resource-lifecycle";
 import { assertPublicHttpUrl, normalizeUrl } from "../../url-safety";
@@ -82,7 +83,7 @@ export { resolveWholeScanDeadlineMsV3, V3_SINGLE_SCAN_DEADLINE_MS, V3_COMPARISON
  * neither the page nor the scanner, because the deadline can expire in either
  * one's time, so it declares no failure cause either.
  */
-export const V3_SCAN_TIMEOUT_MESSAGE = "Scan timed out before completing.";
+export const V3_SCAN_TIMEOUT_MESSAGE = "The scan timed out. " + VISIT_RETRY_WARNING;
 
 
 const MAX_CONCURRENT_ARMS_PER_SCAN = 3;
@@ -292,7 +293,16 @@ export function applyProxyCoverageV3(
     return;
   }
 
-  for (const { probes } of arms) {
+  for (const arm of arms) {
+    const { probes } = arm;
+    // A refusal on the shared proxy cannot be assigned to a particular
+    // page. A short policy may have lost the request for its actual body.
+    if (arm.policy && arm.policy.textLength < POLICY_SHELL_SUSPECT_MAX_CHARS) {
+      arm.policy = null;
+      if (probes.policy.status === "complete") {
+        probes.policy = { status: "unavailable", reason: "policy-coverage-unverified" };
+      }
+    }
     for (const name of ["network", "beacons", "cname", "keystrokes"] as const) {
       // Leave an existing partial/unavailable reason and its attributable count intact.
       if (probes[name].status === "complete") probes[name] = { status: "partial", reason };

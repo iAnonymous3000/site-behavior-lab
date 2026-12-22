@@ -10,6 +10,14 @@ function source(file: string): string {
   return readFileSync(path.join(root, file), "utf8");
 }
 
+test("the historical redaction proposal cannot be mistaken for active publication instructions", () => {
+  const section = source("docs/scan-report-v2-rfc.md").split("### 9.6 ")[1].split("### 9.7 ")[0];
+  assert.match(section, /Superseded[\s\S]*RELEASE.md#what-may-change-in-a-committed-report[\s\S]*corrections-ledger.md#review-workflow/);
+  assert.match(section, /<details>[\s\S]*re-redact in place[\s\S]*<\/details>/);
+  assert.match(source("RELEASE.md"), /^## What may change in a committed report$/m);
+  assert.match(source("docs/corrections-ledger.md"), /^## Review workflow$/m);
+});
+
 test("operations docs distinguish the active synthetic from the active required delete canary", () => {
   // The README's operating-state paragraphs moved into docs/operations.md on
   // 2026-11-16; the README now points there, so the state is pinned where it

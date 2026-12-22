@@ -130,7 +130,8 @@ function validateVisit(p: Profile, o: Observation, site: string) {
 }
 
 // Validate shared wire evidence independently of the local recipe's schedule.
-export function validateRequestEvidence(o: Observation, site: string, mode: Variant) {
+export function validateRequestEvidence(o: Observation, site: string, mode: Variant,
+  partialFields?: (row: JourneyRequest) => boolean) {
   distinct(o.requests.map(r => r.position));
   check(o.requests.every((r,i) => !i || r.position > o.requests[i-1].position));
   for (const r of o.requests) {
@@ -145,7 +146,7 @@ export function validateRequestEvidence(o: Observation, site: string, mode: Vari
     check(r.fields.every(k => (k==="entrypoint" || k==="campaign") === (r.kind==="account-flow")));
     if (r.queryMarker || r.fragmentMarker) check(r.fields.includes("page-location"));
     if (r.delivery === "unknown") check(r.status === null && r.responded === null);
-    if (!o.gaps.length) check(r.complete && r.delivery !== "unknown" && r.delivery !== "redirected" &&
+    if (!o.gaps.length) check((r.complete || partialFields?.(r)) && r.delivery !== "unknown" && r.delivery !== "redirected" &&
       (r.delivery === "local" || r.wire !== null || (r.kind !== "ga4" && r.kind !== "document")));
     check(r.position <= o.requestsSeen && r.started <= o.duration);
     check(r.responded === null || (r.responded >= r.started && r.responded <= o.duration));

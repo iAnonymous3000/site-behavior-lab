@@ -307,7 +307,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             in a separate page of the same browser context with a 10-second navigation limit, and reads up to
             250,000 characters. From <code>sbl-v3.31.0</code>, it allows up to four more seconds to check
             that the address and text stay the same for 750 milliseconds, or 1.5 seconds for text under
-            3,000 characters. A script can still change the page later.
+            3,000 characters. From <code>sbl-v3.32.0</code>, a short read must also reach the last
+            of 13 sampling intervals. A proxy refusal can leave that check unavailable.
+            A script can still change the page later.
             The request log, cookies, and storage are read before the policy page opens, so the policy
             page&apos;s own traffic is in none of them.
           </li>
@@ -352,6 +354,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             stays partial. From <code>sbl-v3.31.0</code>, the scanner checks the requesting document
             against observed registration scopes. A response marked as handled by a service worker can
             remain unattributed when the scope is missing or more than one worker could match.
+            From <code>sbl-v3.32.0</code>, an active version remains eligible while an update
+            to the same script waits. Earlier counts could miss those responses.
             The scanner starts watching shared workers after they appear, so it can miss
             early traffic. Shared workers always make request and WebSocket coverage partial.
             Fingerprinting coverage is assessed separately.
@@ -429,7 +433,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             The other nine are recognized only at their own service&apos;s hosts.
             The scanner recognizes Clarity collection requests but cannot read their opaque payloads.
             From <code>sbl-v3.31.0</code>, it also checks supported fields in nested Zaraz data.
-            Older Zaraz readings and Clarity messages have incomplete coverage.
+            Older Zaraz readings and Clarity messages have incomplete coverage. An older Zaraz
+            POST can leave a gap even when no event was decoded.
             The report keeps standard event names, generalizes custom ones,
             and records whether an identifier field such as email or phone carried a value. It never stores the
             value. A label such as Purchase does not verify a purchase or a successful delivery.
@@ -560,7 +565,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             if the summary only lists a few. A redirect to a page the scanner cannot identify as a privacy
             policy leaves this check unavailable. A privacy directory, a topic archive or an address
             alone cannot identify the policy. The title or first visible, unlinked main heading must name it.
-            For reports before <code>sbl-v3.31.0</code>, the reader withholds policy checks
+            For reports before <code>sbl-v3.32.0</code>, the reader withholds policy checks
             based on fewer than 3,000 characters because the page may still have been loading.
           </li>
           <li>

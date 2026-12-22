@@ -21,7 +21,7 @@ export function mark(visit: Visit, gap: Gap) {
 const string = (max: number) => (x: unknown) => { check(typeof x === "string" && x.length <= max); return x; };
 const readSurface = object({
   title: string(512), headings: list(string(240), 8), text: string(120000), truncated: bool, country: optional(text(/^[A-Z]{2}$/)),
-  blocks: list(string(120000), 64),
+  blocks: list(string(120000), 64), complete: bool,
   needsConsent: optional(bool), gpc: optional(bool), dnt: optional(bool), banner: bool, clipped: bool,
   links: list(object({ href: string(512), label: string(120) }), 1000)
 });
@@ -115,7 +115,7 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
       if (value === "1" || value === "0" || value == null) dnt = value === "1";
     } catch { /* A rejected signal read is unavailable. */ }
     return {
-      title: document.title.slice(0, 512), text: body.slice(0, 120000), truncated, blocks,
+      title: document.title.slice(0, 512), text: body.slice(0, 120000), truncated, blocks, complete: document.readyState === "complete",
       headings: Array.from(document.querySelectorAll("h1,h2")).slice(0, 8)
         .filter((h): h is HTMLElement => h instanceof HTMLElement &&
           !h.closest("a,nav,footer,[role=navigation]") && !h.querySelector("a[href]") &&
@@ -142,9 +142,9 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
   }
   const host = new URL(page.url()).hostname;
   if (discover) {
-    const identified = (visit.document === "notice" || visit.document === "web-notice") ?
+    const identified = surface.complete && ((visit.document === "notice" || visit.document === "web-notice") ?
       isPolicyDestinationV3({ url: page.url(), title: surface.title, headings: surface.headings, text: surface.text }, partyKey(host), partyKey) :
-      !!visit.detail?.review && supportingTitle(visit.document, surface.title, surface.headings);
+      !!visit.detail?.review && supportingTitle(visit.document, surface.title, surface.headings));
     if (identified && visit.detail?.review) {
       const origin = new URL(page.url()).origin;
       for (const kind of linkedKinds) {

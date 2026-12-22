@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertScanAccess } from "@/lib/access-control";
 import { assertJsonContentType, readRequestBodyWithinLimit, scanTokenCost } from "@/lib/edge-scan-gate";
-import { PublicFacingError, PublicScanError, publicErrorBody, publicErrorHeaders, REPORT_PREPARATION_FAILED, toPublicError, type ScanStage } from "@/lib/public-errors";
+import { PublicFacingError, PublicScanError, publicErrorBody, publicErrorHeaders, REPORT_PREPARATION_FAILED, toPublicError, VISIT_RETRY_WARNING, type ScanStage } from "@/lib/public-errors";
 import {
   acquireScanSlot,
   assertRateLimit,
@@ -135,7 +135,9 @@ async function handleScanV3(request: Request): Promise<Response> {
     );
   } catch (error) {
     if (stage !== "persist" && request.signal.aborted) {
-      error = new PublicScanError("The request ended before the scan finished.", 499);
+      error = new PublicScanError(stage === "scan" || stage === "project"
+        ? "The request ended. " + VISIT_RETRY_WARNING
+        : "The request ended before the scan finished.", 499);
     }
     if (error instanceof V3ShareCapacityError) {
       const message = stage === "persist"

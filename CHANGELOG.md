@@ -197,6 +197,27 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- The investigation desk keeps its leave warning until the investigator
+  confirms the evidence file was saved. Clearing returns keyboard focus
+  to the website field. A lost case-creation reply now directs the
+  investigator to check Cases before trying again.
+- `sbl-v3.32.0` waits through the last sample for short policies, checks
+  for selection pages and proxy refusals, and recognizes more French
+  and combined privacy and cookie titles. It also keeps an active service
+  worker eligible while an update waits. Check version differences when
+  comparing policy coverage or per-script counts.
+- Current JSON, web and print readers withhold unsupported policy
+  highlights and flag older Zaraz requests that could lack a decoded
+  group. The published files remain byte-verifiable. A CNAME target
+  rotation within the same service and registrable domain now appears in
+  comparison notes. A new alias, service or domain still raises an alert.
+- Online studies (`sbl-online/6`) preserve independent observations
+  alongside incomplete Clarity and Zaraz fields. Older notice
+  identifications cannot support new missing-name claims. Retests
+  distinguish an incomplete document from a missing one and keep
+  recorded dates. More scan errors warn when retrying could visit
+  the site again. A matching receipt that appears expired on the
+  device suggests checking the clock and still opens no links.
 - Scanner `sbl-v3.31.0` checks the identity and stability of a linked policy,
   checks nested Zaraz fields, marks opaque Clarity payloads incomplete and
   attributes service worker responses using the requesting client. Rerun

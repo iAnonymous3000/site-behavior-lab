@@ -71,9 +71,9 @@ export function disclosures(rows: Sample[], host: string) {
     if (direct.length) parts.push("Name matched in the notice · " + ids(direct) + ".");
     if (extra.length) parts.push("Name matched in a linked document · " + ids(extra) + ".");
     if (uncertain) parts.push("An ordinary word also matches a catalog alias. Check the context before attributing it to a service.");
-    if (!found.length && !uncertain && topics.length) parts.push("The " + area + " topic appeared in " + ids(topics) +
+    if (comparable && !found.length && !uncertain && topics.length) parts.push("The " + area + " topic appeared in " + ids(topics) +
       ". No matching product name was found in the checked text.");
-    if (!parts.length) parts.push(full.length ? "No matching name in the checked text." : "No usable document for a name check.");
+    if (!parts.length) parts.push(comparable ? "No matching name in the checked text." : "Name comparison withheld.");
     if (!found.length && !comparable) parts.push("Coverage is incomplete. Check the remaining material manually.");
     const checked = found.length && !uncertain ? found : full;
     return {

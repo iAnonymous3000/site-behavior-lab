@@ -16,7 +16,7 @@ import type { Variant } from "./v3/journey/plan";
 import { ProfileAliases, reduceHeaders, reduceRequest } from "./v3/journey/reduce";
 import type { JourneyRequest } from "./v3/journey/evidence";
 import Ajv2020 from "ajv/dist/2020";
-import { portable, portableMarkdown } from "./v3/cases/portable";
+import { portable, portableMarkdown, studyView } from "./v3/cases/portable";
 import { privateService, serve } from "./v3/cli/private-mcp";
 import { MCP_BYTES } from "./v3/cases/mcp-rpc";
 import { findingsCommand } from "./v3/cli/journey";
@@ -444,13 +444,12 @@ test("a lost HTTP body keeps only completed receipts, rejects a bad chain and ne
 });
 
 test("notice matching is suppressed for missing, short, cut-off or unidentified notices", () => {
-  const file = measured();
+  const file = policyFile("Privacy");
   for (const trial of file.profiles.filter(p => p.variant === "default")) trial.visits[0].recipients.push({
     site: "google-analytics.com", attempts: 1, responses: 1, scripts: 1, posts: 0, firstResponse: 300, afterDecision: 0,
     queryEchoes: 0, fragmentEchoes: 0
   });
-  const v = clean(step("notice"));
-  file.discovery.push({ path: "/privacy", visit: v });
+  const v = file.discovery[1].visit;
   const generic = "The full notice covers visitors to this public service. ".repeat(10);
   for (const notice of [null, inspectNotice("Brief", false, true), inspectNotice(generic, true, true), inspectNotice(generic, false, false)]) {
     v.notice = notice;
@@ -458,7 +457,8 @@ test("notice matching is suppressed for missing, short, cut-off or unidentified 
   }
   v.notice = inspectNotice(generic, false, true);
   assert.deepEqual(analyze(seal(file)).source.unmatched, ["Google Analytics"]);
-  const web = clean(step("web-notice"));
+  const web = structuredClone(v);
+  web.document = "web-notice";
   file.discovery.push({ path: "/privacy/websites", visit: web });
   web.notice = inspectNotice("Select a service", false, false);
   const unresolved = analyze(openBundle(JSON.stringify(seal(file))));
@@ -470,9 +470,100 @@ test("notice matching is suppressed for missing, short, cut-off or unidentified 
   assert.deepEqual(resolved.source.unmatched, ["Google Analytics"]);
   assert.equal(resolved.study.checks.find(c => c.title === "Privacy notice")?.status, "single");
   file.discovery.pop();
-  v.notice = inspectNotice(generic + "We use Google Analytics.", false, true);
+  v.notice = inspectNotice(generic + "We use Google Analytics.", false, true,
+    { domain: "example.org", blocks: [], detail: v.detail! });
   assert.deepEqual(analyze(seal(file)).source.named, ["Google Analytics"]);
   assert.deepEqual(analyze(seal(file)).source.unmatched, []);
+});
+
+test("partial Clarity and Zaraz fields retain independent responses, never evidence of absent fields", async () => {
+  for (const format of ["clarity-collect", "cloudflare-zaraz"] as const) {
+    const file = policyFile("We store preferences for one day.", "/about");
+    const defaults = file.profiles.filter(p => p.variant === "default");
+    const attach = (v: Case["discovery"][number]["visit"]) => {
+      pixel(v, format === "clarity-collect" ? "clarity.ms" : "metrics.example");
+      Object.assign(v.observed.requests.at(-1)!, { method: "POST", complete: false });
+      Object.assign(v.beacons.at(-1)!, { format, complete: false, categories: format === "clarity-collect" ? [] : ["email"] });
+    };
+    attach(file.discovery[1].visit);
+    for (const profile of defaults) {
+      const v = profile.visits.find(v => v.document === "entry")!;
+      const o = v.observed;
+      o.requests.push({ ...o.requests[0], position: ++o.requestsSeen, kind: "ga4", events: ["page_view"], status: 204 });
+      v.beacons.push({ position: o.requestsSeen, format: "ga4", complete: true, categories: [] });
+      attach(v);
+    }
+    assert.equal(schedule(file).length, file.profiles.length);
+    const bundle = await openDownload(JSON.stringify(issued(file).bundle));
+    const report = analyze(bundle);
+    const home = report.matrix.find(row => row.document === "entry" && row.mode === "default")!;
+    for (const metric of [home.metrics.collection, home.metrics.pageView]) {
+      assert.deepEqual([metric.yes, metric.tested, metric.planned], [2, 2, 2]);
+    }
+    assert.equal(report.source.noticeFound, true);
+    assert.ok(report.all.filter(s => s.profile >= 0 && s.mode === "default").every(s => s.usable));
+    assert.equal(report.study.gaps, 3);
+    const cited = studyView(bundle, "cited");
+    assert.equal(cited.checks.find(c => c.check === "Beacon fields")?.slots.length, 3);
+    assert.equal(cited.traces.some(t => "partialFields" in t), false);
+    const text = markdown(bundle, report);
+    assert.match(text, format === "clarity-collect" ? /Fields · Not fully read/ : /Fields · email · partial reading/);
+    assert.match(text, /incomplete beacon fields/);
+    const incompatible = structuredClone(file);
+    incompatible.intent = { ...file.intent, version: "sbl-online/5", repeat: false };
+    assert.throws(() => seal(incompatible));
+    const unrelated = structuredClone(file);
+    unrelated.discovery[1].visit.beacons[0].format = "meta-pixel";
+    assert.throws(() => seal(unrelated));
+    const broken = structuredClone(file);
+    broken.discovery[1].visit.observed.requests[0].complete = false;
+    assert.throws(() => seal(broken));
+    file.discovery[1].visit.observed.gaps.push("decoding");
+    assert.equal(analyze(seal(file)).source.noticeFound, false);
+  }
+});
+
+test("a saved notice identified under the earlier rules stays verifiable without new missing-name claims", async () => {
+  const file = policyFile("Privacy Center\nChoose your regional notice.");
+  const home = file.profiles[0].visits[0];
+  home.recipients.push({ site: "google-analytics.com", attempts: 1, responses: 1, scripts: 1, posts: 0,
+    firstResponse: 300, afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
+  file.intent = { ...file.intent, version: "sbl-online/5", repeat: false };
+  const raw = JSON.stringify(issued(file).bundle);
+  const original = await openDownload(raw);
+  const report = analyze(original);
+  assert.equal(original.receipt?.claim.study, "sbl-online/5");
+  assert.equal(original.evidence.discovery[1].visit.notice?.identified, true);
+  assert.equal(report.source.noticeFound, false);
+  assert.equal(studyView(original, "cited").documents[0].identified, false);
+  assert.equal(compareStudies(original, original).notices[0].result, "Document comparison withheld");
+  assert.deepEqual(report.source.unmatched, []);
+  assert.match(report.source.services[0].answer, /withheld/);
+  assert.doesNotMatch(markdown(original, report), /No matching (?:product )?name/i);
+  assert.equal(JSON.stringify(original), raw);
+});
+
+test("an earlier complete flag cannot establish absence in Clarity or Zaraz fields", async () => {
+  for (const format of ["clarity-collect", "cloudflare-zaraz"] as const) {
+    const file = policyFile("We store preferences for one day.");
+    for (const profile of file.profiles) {
+      const home = profile.visits[0];
+      pixel(home, format === "clarity-collect" ? "clarity.ms" : "metrics.example");
+      home.observed.requests.at(-1)!.method = "POST";
+      Object.assign(home.beacons.at(-1)!, { format, categories: [] });
+    }
+    if (format === "clarity-collect") assert.throws(() => seal(file));
+    file.intent = { ...file.intent, version: "sbl-online/5", repeat: false };
+    const raw = JSON.stringify(issued(file).bundle);
+    const original = await openDownload(raw);
+    const report = analyze(original);
+    const sample = report.all.find(s => s.id === "P1.1")!;
+    assert.equal(sample.usable, true);
+    assert.equal(sample.visit?.beacons.at(-1)?.complete, false);
+    assert.equal(sample.visit?.observed.requests.at(-1)?.complete, false);
+    assert.match(markdown(original, report), /Fields · Not fully read/);
+    assert.equal(JSON.stringify(original), raw);
+  }
 });
 
 test("a second vendor cannot hide a repeated change, and a failed response is not a negative control", () => {
@@ -1312,6 +1403,22 @@ test("compare only chronological studies on the same origin, preserving prior ev
   assert.equal(withheld.notices[0].result, "Document comparison withheld");
   assert.equal(withheld.notices[0].laterDate, "updated 2026-01-01");
   assert.deepEqual(withheld.notices[0].changes, []);
+  const incomplete = structuredClone(changed);
+  const partial = incomplete.discovery[1].visit;
+  partial.observed.gaps.push("decoding");
+  const gapped = compareStudies(a, await openDownload(JSON.stringify(issued(incomplete, pair).bundle)));
+  assert.equal(gapped.notices[0].result, "Document comparison withheld");
+  assert.equal(gapped.notices[0].laterDate, "updated 2026-01-01");
+  assert.deepEqual(gapped.notices[0].changes, []);
+  partial.observed.gaps = [];
+  partial.notice = inspectNotice("Updated January 1, 2026", true, true,
+    { domain: "example.org", blocks: [], detail: partial.detail! });
+  const clipped = compareStudies(a, await openDownload(JSON.stringify(issued(incomplete, pair).bundle)));
+  assert.equal(clipped.notices[0].result, "Document comparison withheld");
+  assert.equal(clipped.notices[0].laterDate, null);
+  assert.deepEqual(clipped.notices[0].changes, []);
+  incomplete.discovery.pop();
+  assert.equal(compareStudies(a, issued(incomplete, pair).bundle).notices[0].result, "No comparable document");
   next.profiles[0].visits[0].observed.region = "CA";
   assert.match(compareStudies(a, issued(next, pair).bundle).paired[0].reason!, /region/);
   next.profiles[0].visits[0].observed.region = "US";
@@ -1974,6 +2081,9 @@ test("a privacy directory cannot support unmatched names and can only supply one
   const visited = new Set(["/", "/privacy"]);
   const link = { href: origin + "/legal/privacy-policy", label: "Privacy Policy" };
   const topic = { href: origin + "/issues/privacy", label: "Privacy" };
+  const guide = { href: origin + "/guide/privacy-policy", label: "How to write a privacy policy" };
+  assert.equal(chooseDocument(origin, [guide, link], "notice", visited)?.path, "/legal/privacy-policy");
+  assert.equal(chooseDocument(origin, [{ href: origin + "/topics/privacy-policy", label: "Privacy Policy" }], "notice", visited), null);
   assert.equal(chooseDocument(origin, [topic], "notice", visited), null);
   assert.equal(chooseDocument(origin, [topic, link], "notice", visited)?.path, "/legal/privacy-policy");
   const ignored = ["/privacy", "/account", "/notice?secret=1", "/notice#section"].map(path => ({ ...link, href: origin + path }));
@@ -1981,14 +2091,14 @@ test("a privacy directory cannot support unmatched names and can only supply one
   assert.equal(directoryNotice(origin, ignored, visited), null);
   assert.deepEqual(directoryNotice(origin, [link, link, ...ignored], visited), { path: "/legal/privacy-policy", purpose: "web-notice" });
   assert.equal(directoryNotice(origin, [link, { ...link, href: origin + "/other-privacy-policy" }], visited), null);
-  for (const directory of [true, false]) {
+  for (const [directory, complete] of [[true, true], [false, false], [false, true]]) {
     const file = policyFile("Privacy");
     const visit = file.discovery[1].visit;
     const title = directory ? "Privacy Center" : "Privacy Policy";
     const body = directory ? "Select a policy for your product. Privacy policy." : "We store visitor preferences for one day.";
     await readPage({
       url: () => origin + "/privacy",
-      evaluate: async () => ({ title, headings: [title], text: body, truncated: false, blocks: [],
+      evaluate: async () => ({ title, headings: [title], text: body, complete, truncated: false, blocks: [],
         links: directory ? [link] : [], country: null, gpc: false, dnt: false, needsConsent: null, banner: false, clipped: false })
     } as unknown as Parameters<typeof readPage>[0], visit, true);
     for (const p of file.profiles) if (p.variant === "default") {
@@ -1996,9 +2106,9 @@ test("a privacy directory cannot support unmatched names and can only supply one
         firstResponse: 200, afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
     }
     const result = analyze(openBundle(JSON.stringify(seal(file))));
-    assert.equal(visit.notice?.identified, !directory);
-    assert.equal(result.source.unmatched.length, directory ? 0 : 1);
-    if (directory) assert.match(result.source.services[0].answer, /incomplete/);
+    assert.equal(visit.notice?.identified, complete && !directory);
+    assert.equal(result.source.unmatched.length, complete && !directory ? 1 : 0);
+    if (directory || !complete) assert.match(result.source.services[0].answer, /incomplete/);
   }
 });
 
@@ -2051,6 +2161,8 @@ test("investigation refusals show only bounded retry delays and never resubmit",
   status = 503;
   wait = "1";
   await assert.rejects(start(), /busy.*1 second\./);
+  wait = "";
+  await assert.rejects(start(), /busy.*visits may already have run.*Try again later/);
   for (wait of ["0", "86401", "30.1", "+2", "internal refusal"]) await assert.rejects(start(), /Try again later\.$/);
-  assert.equal(requests, 7);
+  assert.equal(requests, 8);
 });

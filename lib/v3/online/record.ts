@@ -1,5 +1,5 @@
 import { IDENTIFIER_CATEGORIES_V3 } from "../schema";
-import { observation, MAX_REQUESTS, MAX_ROWS, reducedHost, type Observation } from "../journey/evidence";
+import { observation, MAX_REQUESTS, MAX_ROWS, reducedHost, type JourneyRequest, type Observation } from "../journey/evidence";
 import { role, variant } from "../journey/plan";
 import { bool, list, number, object, oneOf, optional, text } from "../journey/shape";
 import { newReview, reviewShape, type Review } from "./review";
@@ -75,6 +75,17 @@ const fields = {
 const legacyVisit = object(fields);
 const currentVisit = object({ ...fields, detail });
 export type Visit = ReturnType<typeof legacyVisit> & { detail?: Detail };
+
+/** A recognized response and an incomplete field read can coexist.
+ * Keep both completeness flags false. Other decoder gaps, ambiguous
+ * delivery and missing headers still invalidate the trial independently. */
+export function partialBeaconFields(visit: Visit, row: JourneyRequest): boolean {
+  if (row.kind !== "other-beacon" || row.complete) return false;
+  const detail = visit.beacons.find(b => b.position === row.position);
+  if (!detail || detail.complete) return false;
+  return (detail.format === "clarity-collect" && row.destination === "clarity.ms") ||
+    (detail.format === "cloudflare-zaraz" && row.method === "POST" && detail.categories.length > 0);
+}
 export function readVisit(input: unknown): Visit {
   return input && typeof input === "object" && Object.hasOwn(input, "detail") ? currentVisit(input) : legacyVisit(input);
 }

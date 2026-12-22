@@ -56,7 +56,7 @@ import { forwardContainerResponseWithinDeadline } from "../lib/container-forward
 import { requireContainerR2Bucket } from "../lib/container-r2-bucket";
 import { containerEgressOverride } from "../lib/scanner-egress";
 import { assertDurableAdmittedAtWithinSkew, DurableAdmittedAtSkewError } from "../lib/durable-admission-clock";
-import { operatorFailureKind, publicErrorBody, publicErrorHeaders, toPublicError } from "../lib/public-errors";
+import { operatorFailureKind, publicErrorBody, publicErrorHeaders, toPublicError, VISIT_RETRY_WARNING } from "../lib/public-errors";
 import { createTurnstileProbeCache } from "../lib/turnstile-probe-cache";
 import { publicIngressPreflightRefusal } from "../lib/public-ingress-preflight";
 import {
@@ -4011,12 +4011,19 @@ async function forwardToContainer(
     );
   } catch (error) {
     console.error("Scanner container forwarding failed before a response could be streamed.", operatorFailureKind(error));
-    return containerUnavailableResponse(request, env);
+    return containerUnavailableResponse(request, env, true);
   }
 }
 
-function containerUnavailableResponse(request: Request, env: Env): Response {
-  return new Response(JSON.stringify({ ok: false, error: "The scanner is temporarily unavailable." }), {
+function containerUnavailableResponse(request: Request, env: Env, forwarded = false): Response {
+  let error = "The scanner is temporarily unavailable.";
+  // A lost reply does not tell us which sites the browser already reached.
+  if (forwarded && request.method === "POST") {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/v3/scan") error += " " + VISIT_RETRY_WARNING;
+    if (path === INVESTIGATION_PATH) error += " Some visits may already have run.";
+  }
+  return new Response(JSON.stringify({ ok: false, error }), {
     status: 503,
     headers: {
       ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),

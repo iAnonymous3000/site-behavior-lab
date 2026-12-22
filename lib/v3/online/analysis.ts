@@ -8,7 +8,7 @@ import { lookupEntityV3 } from "../entity-catalog";
 import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Bundle } from "./evidence";
-import type { Case, Visit } from "./record";
+import { partialBeaconFields, type Case, type Visit } from "./record";
 import { chooseControls } from "./schedule";
 import { disclosures } from "./disclosures";
 import { flowFindings } from "./flow-findings";
@@ -220,7 +220,7 @@ function dataNotes(file: Case, rows: Sample[]) {
     const requests = new Map(sample.visit.observed.requests.map(row => [row.position, row]));
     for (const b of sample.visit.beacons) {
       const r = requests.get(b.position);
-      if (!b.complete || !b.categories.length || !r || !response(r)) continue;
+      if (!b.categories.length || !r || !response(r) || (!b.complete && !partialBeaconFields(sample.visit, r))) continue;
       const key = b.format + " at " + r.destination;
       const entry = sensitive.get(key) ?? { fields: new Set<string>(), refs: [] as Reference[] };
       for (const field of b.categories) entry.fields.add(field.replaceAll("_", " "));

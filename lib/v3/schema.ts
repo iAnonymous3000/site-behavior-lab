@@ -420,6 +420,11 @@ export function isPreV331ScannerVersionV3(scannerVersion: string | undefined | n
   return isScannerVersionBeforeV3(scannerVersion, 31);
 }
 
+/** 3.32 observes short policies for the full sampling window and handles worker updates. */
+export function isPreV332ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 32);
+}
+
 export function completedPhaseV3(arm: Pick<ScanArmV3, "phases">, name: ScanPhaseName): boolean {
   const phases = arm.phases.filter(phase => phase.name === name);
   return phases.length === 1 && phases[0].status === "completed" && phases[0].reason === undefined;

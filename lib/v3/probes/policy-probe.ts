@@ -29,11 +29,18 @@ export const POLICY_PATH_RE =
   /\/(?:privacy(?:[-_]?(?:policy|notice|statement|center|centre))?|datenschutz(?:erkl(?:a|ae)rung|hinweise)?|confidentialite|politique[-_]de[-_]confidentialite|privacidad|politica[-_]de[-_]privacidad|privacidade|informativa[-_]privacy|privacybeleid|integritetspolicy|polityka[-_]prywatnosci|privacy-policy)(?:\/|\.[a-z0-9]+)?$/i;
 
 export const POLICY_LINK_TEXT_RE =
-  /(?:\bprivacy\s*(?:policy|notice|statement)\b|^privacy$|\bdatenschutz(?:erkl[äa]rung|hinweise)?\b|\bpolitique\s+de\s+confidentialit[ée]\b|\bconfidentialit[ée]\b|\bpol[íi]tica\s+de\s+privacidad\b|\baviso\s+de\s+privacidad\b|\binformativa\s+(?:sulla\s+)?privacy\b|\bprivacybeleid\b|\bpol[íi]tica\s+de\s+privacidade\b|\bintegritetspolicy\b|\bpolityka\s+prywatno[śs]ci\b|プライバシーポリシー|個人情報保護方針|隐私政策|隱私權政策|개인정보\s*처리방침)/i;
+  /(?:\bprivacy\s*(?:(?:&|and)\s*cookies?\s+)?(?:policy|notice|statement)\b|^privacy$|\bdatenschutz(?:erkl[äa]rung|hinweise)?\b|\bpolitique\s+de\s+confidentialit[ée](?![\p{L}\p{N}_])|\bconfidentialit[ée](?![\p{L}\p{N}_])|\bpol[íi]tica\s+de\s+privacidad\b|\baviso\s+de\s+privacidad\b|\binformativa\s+(?:sulla\s+)?privacy\b|\bprivacybeleid\b|\bpol[íi]tica\s+de\s+privacidade\b|\bintegritetspolicy\b|\bpolityka\s+prywatno[śs]ci\b|プライバシーポリシー|個人情報保護方針|隐私政策|隱私權政策|개인정보\s*처리방침)/iu;
 
 /** Topic archives about privacy are not notices of the site's own practices. */
 export function isPrivacyTopicPathV3(pathname: string) {
-  return /\/(?:issues?|topics?|tags?|categor(?:y|ies))\/privacy(?:\.html?)?\/?$/i.test(pathname);
+  return /\/(?:issues?|topics?|tags?|categor(?:y|ies))\/privacy(?:[-_](?:policy|notice|statement))?(?:\.html?)?\/?$/i.test(pathname);
+}
+
+/** Use explicit labels on links or on the destination, never mentions in the policy body. */
+export function isPolicyGuideV3(label: string) {
+  const text = label.trim().replace(/\s+/g, " ");
+  return /\bhow to (?:write|draft|create|make) (?:a |your )?privacy (?:policy|notice|statement)\b/i.test(text) ||
+    /\bprivacy (?:policy|notice|statement) (?:templates?|generators?|examples?|tutorials?)\b/i.test(text);
 }
 
 const MISSING_PAGE = /\b(?:404|not found|page (?:missing|unavailable)|page (?:could not|cannot) be found|page introuvable|seite nicht gefunden|página no encontrada)\b/i;
@@ -60,7 +67,21 @@ export function isPolicyDestinationV3(
   // The opening text can be a navigation link and later headings can name
   // other documents. Require the title or first visible, unlinked heading.
   const primary = labels.slice(0, 2);
-  if (primary.some(s => directory.test(s))) return false;
+  if (primary.some(s => directory.test(s) || isPolicyGuideV3(s))) return false;
+  // A generic title can sit above a region picker or a loading shell.
+  // Ignore the title itself and inspect the opening of the rendered body.
+  const lines = page.text.trim().slice(0, 4096).split(/\r?\n/)
+    .map(line => line.trim().replace(/\s+/g, " ")).filter(line => line && !primary.includes(line));
+  // Punctuation and a lone navigation label do not establish a body.
+  // Some supported languages do not use spaces between words.
+  const bodyText = /\p{L}[\s.,:/-]+\p{L}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2}/u;
+  if (!lines.some(line => bodyText.test(line))) return false;
+  const picker = /(?:^|[.!?:]\s+)(?:please )?(?:select|choose|pick)\b.{0,65}\b(?:country|region|location|jurisdiction|state of residence|product|polic(?:y|ies)|notices?)\b/i;
+  if ([...primary, ...lines.slice(0, 4)].some(line => picker.test(line) ||
+    /^(?:please wait|(?:now )?loading\b|redirecting\b|(?:please )?enable javascript\b|coming soon\b)/i.test(line))) return false;
+  // A list of links can be long enough to look like a complete policy.
+  if (lines.length >= 3 && lines.filter(line =>
+    line.length < 120 && /\bprivacy (?:notice|policy|statement)\b/i.test(line)).length > lines.length / 2) return false;
   return primary.some(label => !/^privacy$/i.test(label) &&
     (POLICY_LINK_TEXT_RE.test(label) || /\bprivacy (?:practices|terms)\b/i.test(label)));
 }
@@ -158,7 +179,7 @@ export function selectPrivacyPolicyUrlV3(
     const reg = registrableDomain(parsed.hostname).toLowerCase();
     const isSameSite = reg === siteReg;
     const isPolicyHost = POLICY_HOSTING_DOMAINS.has(reg);
-    if ((!isSameSite && !isPolicyHost) || isPrivacyTopicPathV3(parsed.pathname)) continue;
+    if ((!isSameSite && !isPolicyHost) || isPrivacyTopicPathV3(parsed.pathname) || isPolicyGuideV3(candidate.text)) continue;
 
     let score = 0;
     if (POLICY_PATH_RE.test(parsed.pathname)) score += 60;

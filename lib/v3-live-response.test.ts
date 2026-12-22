@@ -125,7 +125,10 @@ test("a real route response binds only this POST, keeps its nonce out of storage
   assert.equal(JSON.stringify(saved).includes(nonce), false);
   assert.deepEqual(saved.map(r => r.reportId), [result.reportId]);
   assert.equal(result.sharePath, "/v3/reports/" + result.reportId);
-  await assert.rejects(submitV3Visit({ body, resolveApiUrl, fetcher: async () => replay }), /did not match/);
+  await assert.rejects(submitV3Visit({ body, resolveApiUrl, fetcher: async () => replay }), /did not match.*saved.*new visit/);
+  const broken = current();
+  broken.leadArm.httpStatus = 0;
+  assert.throws(() => read(fixtureReceiptV3(broken, sent.requestId, now)), /failed validation.*saved.*new visit.*No links/);
 });
 
 test("a compatible rollout accepts only the precise advertised producer and receipt", async () => {
@@ -161,10 +164,12 @@ test("a compatible rollout accepts only the precise advertised producer and rece
 
 test("only a timing mismatch in an otherwise matching live receipt suggests checking the clock", () => {
   const receipt = fixtureReceiptV3(current(), sent.requestId, now);
-  for (const offset of [-300_000, 300_000]) {
+  for (const offset of [-300_000, 300_000, 8 * 86_400_000]) {
     const verify = (payload: Record<string, unknown>) =>
       validateLiveResponseV3(payload, sent, now + offset - 50, now + offset);
-    assert.throws(() => verify(receipt), /did not match.*device.*time.*saved.*new visit.*No links/);
+    assert.throws(() => verify(receipt), now + offset >= Date.parse(receipt.expiresAt)
+      ? /may have expired.*device.*time.*saved.*new visit.*No links/
+      : /did not match.*device.*time.*saved.*new visit.*No links/);
     for (const altered of [{ requestId: "b".repeat(32) }, { reportDigest: "0".repeat(64) },
       { issuedAt: "invalid" }, { expiresAt: new Date(now - 1).toISOString() }]) {
       assert.throws(() => verify({ ...receipt, ...altered }), (e: Error) =>
@@ -172,4 +177,8 @@ test("only a timing mismatch in an otherwise matching live receipt suggests chec
     }
   }
   assert.equal(validateLiveResponseV3(receipt, sent, now + 60_000, now + 60_000).reportId, receipt.reportId);
+  // Expiry still blocks the link even when issuance is within the clock tolerance.
+  const short = { ...receipt, expiresAt: new Date(now + 1000).toISOString() };
+  assert.equal(validateLiveResponseV3(short, sent, now, now + 999).reportId, receipt.reportId);
+  assert.throws(() => validateLiveResponseV3(short, sent, now, now + 1000), /may have expired.*device.*No links/);
 });

@@ -9,8 +9,8 @@ import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
 import { fourthKinds, newKinds, subjectMatches } from "./notice";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
-import { readRaw, readVisit, type Case, type Visit } from "./record";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
+import { partialBeaconFields, readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
 
@@ -63,11 +63,11 @@ function verifyDetail(visit: Visit) {
   }
 }
 
-export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Step) {
+export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Step, version?: Intent["version"]) {
   const o = visit.observed;
   check(o.role === step.role && o.page === step.page && !o.promises.length);
   distinct(o.gaps);
-  validateRequestEvidence(o, site, mode);
+  validateRequestEvidence(o, site, mode, version === ONLINE_VERSION ? row => partialBeaconFields(visit, row) : undefined);
   verifyDetail(visit);
   validateReview(visit);
   for (const [source, state] of [[visit.beforeChoice, o.before], [visit.afterChoice, o.after]] as const) {
@@ -158,15 +158,16 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
     const row = beacons.get(b.position);
     check(row && ((b.format === "ga4") === (row.kind === "ga4")));
     check(b.complete || !row.complete);
+    if (version === ONLINE_VERSION && b.format === "clarity-collect") check(!b.complete && row.destination === "clarity.ms");
     distinct(b.categories);
     beacons.delete(b.position);
   }
   check(!beacons.size);
 }
 
-export function checkedVisit(input: unknown, site: string, mode: Variant, step: Step) {
+export function checkedVisit(input: unknown, site: string, mode: Variant, step: Step, version?: Intent["version"]) {
   const visit = readVisit(input);
-  verifyVisit(visit, site, mode, step);
+  verifyVisit(visit, site, mode, step, version);
   return visit;
 }
 
@@ -206,7 +207,7 @@ export function verifyCase(file: Case) {
     const index = PURPOSES.indexOf(visit.document);
     check(index > last && index < PURPOSES.indexOf("related"));
     last = index;
-    verifyVisit(visit, host, "default", { page: 1, role: "page" });
+    verifyVisit(visit, host, "default", { page: 1, role: "page" }, file.intent.version);
   }
   const entry = file.discovery[0].visit;
   check(entry.document === "entry");
@@ -232,7 +233,7 @@ export function verifyCase(file: Case) {
         if (decision) check(v.readback === decision.readback);
       }
       check((v.detail?.review?.contexts !== undefined) === extended);
-      verifyVisit(v, host, trial.variant, step);
+      verifyVisit(v, host, trial.variant, step, file.intent.version);
     }
   }
   check(total <= (reviewed ? visitCeiling(file.intent.choices, file.intent.markers) : VISIT_LIMIT));

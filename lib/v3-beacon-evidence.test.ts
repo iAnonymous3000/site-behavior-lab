@@ -123,6 +123,24 @@ test("a malformed comparison group cannot use a decoder gap to pass the endpoint
   assert.deepEqual(findings.map(f => [f.ruleId, f.properties?.armId]), [["SBL-INCOMPLETE-SCAN", "second"]]);
 });
 
+test("a historical Zaraz POST without a group cannot establish the absence of contact fields", () => {
+  const [document, row] = makeSyntheticArmV3().network;
+  const request = { ...row, url: "https://shop.example/cdn-cgi/zaraz/t", domain: "shop.example",
+    registrableDomain: "shop.example", thirdParty: false, entity: null, method: "POST" };
+  const report = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ network: [document, request], beacons: [] }) });
+  report.provenance.scannerVersion = "sbl-v3.30.0";
+  const original = JSON.stringify(report);
+  const display = toPublicScanReportV3(report, "display").leadArm;
+  assert.equal(display.probes.beacons.reason, "payload-inspection-incomplete");
+  assert.deepEqual(display.beacons, []);
+  assert.equal(evaluatePolicyGatesV3(report, null, ["beacon-pii"]).decisions[0].kind, "insufficient-evidence");
+  assert.equal(JSON.stringify(report), original);
+  for (const method of ["GET", "OPTIONS"]) {
+    report.leadArm.network[1].method = method;
+    assert.equal(toPublicScanReportV3(report, "display").leadArm.probes.beacons.status, "complete");
+  }
+});
+
 test("an unread body cannot clear the contact gate and recognized Zaraz fields never retain values", () => {
   const fixture = (url: string, postData: string, incompleteBody = false) => {
     const beacons = summarizeBeaconEventsV3([{ url, method: "POST", postData, incompleteBody,

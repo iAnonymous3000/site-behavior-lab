@@ -61,7 +61,7 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-Hosted `sbl-online/5`, `sbl-online/4`, `sbl-online/3` and `sbl-online/2` studies include a signed receipt when the scanner
+Hosted studies from `sbl-online/2` through `sbl-online/6` include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
@@ -152,7 +152,7 @@ default and that signal, using GPC for inconsistent default results.
 Neither visit changes the original denominator. There is no loop, retry of
 an access denial, or new choice or marker test.
 
-Version 5 counts each planned page in its own condition. A precommitted
+From version 5, the report counts each planned page in its own condition. A precommitted
 third visit counts toward the entry page's total. The related page still
 has two planned trials. Diagnostic visits stay outside those totals.
 Earlier gaps in a profile
@@ -269,6 +269,16 @@ their page-label comparison and cannot establish a verified scanner region.
   in the same profile. A missing request cannot prove the site never sends
   that data. Each repeat uses a fresh browser context. A site may still
   link visits through a shared public IP address or rate-limit later visits.
+- From `sbl-online/6`, an opaque Clarity payload or a partially decoded
+  Zaraz POST with a recognized contact category leaves the fields
+  incomplete. This alone does not disqualify a separately recorded
+  response, invalidate a notice or trigger additional trials. Both the
+  request and its beacon retain their incomplete flags. An empty list
+  cannot establish absence. The findings export lists affected visit IDs
+  under **Beacon fields**. Check the cited rows for individual requests.
+  Earlier files retain their recorded gaps and original trial plans.
+  The viewer treats earlier Clarity and Zaraz field lists as incomplete
+  even if the original decoder marked them complete.
 - Compare the form defaults, cookie state, advertising commands at
   confirmation and at the later sample, and state on reopening. Earlier
   files only have the later sample. A granted command cannot establish
@@ -315,9 +325,16 @@ Compare the proposed promise with the right observation.
   toward neither the named nor the unmatched list. This rule covers
   selected terms. Ordinary language can still resemble a product name.
   The notice must identify itself in its title or first visible, unlinked
-  main heading. A directory is a lead. An unverified website notice leaves the name
+  main heading. The investigator skips recognized tutorials and templates.
+  A directory is a lead. An unverified website notice leaves the name
   check incomplete even if the general policy was readable. A linked
   vendor list alone cannot establish which privacy notice applies.
+  Version 6 also requires the browser to report a complete document at
+  the time of reading. A script can still change its text later. When
+  reopening versions 1 through 5, the viewer treats primary notice
+  identification as unverified because older runs could accept an
+  address alone. The signed file, document digests, quotes and recorded
+  dates remain available. Compare the original notice manually.
   A topic hit, brand mention or missing match cannot prove that a service
   is in use, absent or undisclosed. Inspect the source, including exclusions.
 - **Browser check.** For a Do Not Track script clause, compare fresh
@@ -382,9 +399,10 @@ partial and has a new digest calculated in the tab. Missing or damaged
 evidence cannot yield a verified final report. Leaving the page clears
 the stream. If the connection drops, some visits may have run.
 The page requests a browser warning while work is running and until you
-request the evidence download. Some browsers skip the warning. Saving the
-summary alone leaves the evidence unsaved. Check that the evidence file
-opens before closing the tab. The site does not auto-save it.
+confirm that the evidence JSON was saved. Starting a download cannot tell
+the page whether it succeeded. Check that the file opens before confirming.
+Some browsers skip the warning. Saving the summary alone leaves the evidence
+unsaved. The site does not auto-save it.
 A per-run resource limit cannot guarantee an account-wide billing ceiling.
 
 ## Implementation and verification
@@ -432,10 +450,17 @@ node scripts/rehearse-online-investigation.mjs standard-repeat.json --repeat
 node scripts/rehearse-online-investigation.mjs banner.json --banner
 node scripts/rehearse-online-investigation.mjs contexts.json --contexts
 node scripts/rehearse-online-investigation.mjs directory.json --directory
+SBL_RECEIVER_COUNTS=1 node scripts/rehearse-online-investigation.mjs fields.json --partial-fields
 node scripts/rehearse-online-investigation.mjs matched.json --notice
 node scripts/rehearse-online-investigation.mjs continued.json --continued
 node scripts/rehearse-online-investigation.mjs events.json --events-only
 ```
+
+For the partial-fields fixture, compare each visit with the correspondingly
+numbered row in `fields.json.receiver.json`. Each of the ten rows should
+have one page view, one Clarity request and one Zaraz request. The latter
+two field lists are incomplete. Only the Zaraz email category is visible.
+The receiver saves counts and the study digest, without request bodies.
 
 The nine-visit contexts fixture also runs in the serial browser tests. It
 checks Sec-GPC and DNT at the receiver for the page, cross-site frame and

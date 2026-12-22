@@ -13,7 +13,7 @@ test("long policy links survive saving, public readback and JSON download with o
   const directory = await mkdtemp(join(tmpdir(), "sbl-highlight-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const store = createFsBlobStoreV3(directory);
-  for (const historical of [false, true]) {
+  for (const [historical, textLength] of [[false, 500], [true, 500], [true, 4500]] as const) {
     const report = makeSyntheticReportV3();
     if (historical) {
       report.provenance.scannerVersion = "sbl-v3.0.0";
@@ -22,7 +22,7 @@ test("long policy links survive saving, public readback and JSON download with o
     const url = "https://shop.example/privacy" + "/international-privacy-notices".repeat(historical ? 14 : 11);
     report.leadArm.policy = {
       url: url + "?session=private-query#private-fragment",
-      language: "en", textLength: 500, fromIframe: false,
+      language: "en", textLength, fromIframe: false,
       claims: [], mentionedEntities: [], unmentionedEntities: ["Google Analytics"]
     };
     const projected = toPublicScanReportV3(redactScanReportV3(report));
@@ -33,11 +33,15 @@ test("long policy links survive saving, public readback and JSON download with o
     const reopened = toPublicScanReportV3(stored);
     assert.equal(reopened.leadArm.policy?.url, url);
     const highlight = reopened.highlights.find(h => h.id === "policy-unmentioned-entities");
-    assert.ok(highlight && highlight.detail.length <= 400);
     if (historical) {
       assert.ok(reopened.highlights.some(h => h.id === "older-scanner-withheld"));
       assert.equal(reopened.leadArm.probes.keystrokes.reason, "recorded-by-older-scanner");
+    }
+    if (historical && textLength === 500) {
+      assert.equal(highlight, undefined);
+      assert.equal(toPublicScanReportV3(stored, "display").leadArm.probes.policy.reason, "policy-coverage-unverified");
     } else {
+      assert.ok(highlight && highlight.detail.length <= 400);
       assert.match(highlight.detail, /Google Analytics/);
       assert.match(highlight.detail, /The policy may use a different name or describe a category of services\./);
     }

@@ -1099,6 +1099,10 @@ test("online notice identity needs a title or an independent visible heading", a
     ["hidden heading", '<h1 hidden>Privacy Policy</h1><h2>Catalog</h2>', false],
     ["secondary heading", '<h1>Catalog</h1><h2>Privacy Policy</h2>', false],
     ["directory", '<h1>Privacy Center</h1><h2>Privacy Notice</h2>', false],
+    ["regional index", '<title>Privacy Policy</title><h1>Choose your region</h1>', false],
+    ["placeholder", '<title>Privacy Policy</title><p>Loading…</p>', false],
+    ["French notice", '<h1>Politique de confidentialité</h1>', true],
+    ["combined notice", '<h1>Privacy &amp; Cookie Policy</h1>', true],
     ["notice", '<h1>Privacy Policy</h1>', true],
     ["title", '<title>Website privacy notice</title><h1>Introduction</h1>', true]
   ] as const) {
@@ -1110,7 +1114,7 @@ test("online notice identity needs a title or an independent visible heading", a
 });
 
 test("policy sampling waits for delayed notice text and rejects a privacy center", async t => {
-  let hub = false;
+  let hub = false, delay = 550;
   const fixture = await startFixtureServer((req, res) => {
     res.writeHead(200, { "Content-Type": "text/html" });
     const intro = "This document covers the processing of personal data for visitors to our website. ".repeat(8);
@@ -1119,7 +1123,7 @@ test("policy sampling waits for delayed notice text and rejects a privacy center
       ? '<h1>Privacy center</h1><p>' + intro + '</p><a href="/legal/policy">Privacy policy</a>'
       : '<h1>Privacy Policy</h1><p>We do not use cookies. ' + intro + '</p>' +
         '<script>setTimeout(() => document.body.innerHTML = "<h1>Privacy Policy</h1><p>We honor Global Privacy Control. ' +
-        intro + '</p>", 550)</script>');
+        intro + '</p>", ' + delay + ')</script>');
     else res.end();
   });
   t.after(async () => { await closeSharedBrowserV3(); await fixture.close(); });
@@ -1129,6 +1133,10 @@ test("policy sampling waits for delayed notice text and rejects a privacy center
   );
   const settled = (await scan()).leadArm;
   assert.deepEqual(settled.policy?.claims.map(c => c.kind), ["honors-gpc"]);
+  delay = 2200;
+  const late = (await scan()).leadArm;
+  assert.equal(late.policy, null);
+  assert.equal(late.probes.policy.reason, "policy-coverage-unverified");
   hub = true;
   const directory = (await scan()).leadArm;
   assert.equal(directory.policy, null);

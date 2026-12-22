@@ -4,7 +4,7 @@
 import { sha256BytesHex } from "../../sha256";
 import { canonicalJsonV3 } from "../canonical-json";
 import { check, object, oneOf, text } from "../journey/shape";
-import { FOURTH_VERSION, ONLINE_VERSION, SECOND_VERSION, THIRD_VERSION, type Intent } from "./protocol";
+import { signedVersions, type Intent } from "./protocol";
 import type { Case } from "./record";
 
 export const KEY_PATH = "/.well-known/sitebehavior-investigation-key.json";
@@ -14,7 +14,7 @@ const RECEIPT = "sbl-investigation-receipt/1";
 const hash = text(/^[0-9a-f]{64}$/);
 const point = text(/^04[0-9a-f]{128}$/);
 export const readClaim = object({
-  version: oneOf(RECEIPT), study: oneOf(SECOND_VERSION, THIRD_VERSION, FOURTH_VERSION, ONLINE_VERSION), deployment: text(/^[a-f0-9]{40}$/),
+  version: oneOf(RECEIPT), study: oneOf(...signedVersions), deployment: text(/^[a-f0-9]{40}$/),
   startedAt: text(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/), scopeSha256: hash, evidenceSha256: hash
 });
 export type Claim = ReturnType<typeof readClaim>;

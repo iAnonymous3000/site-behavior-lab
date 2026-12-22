@@ -141,7 +141,7 @@ export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">,
         frame.evaluate(({ path, label }) => {
           const res: { href: string; text: string }[] = [];
           let incomplete = false;
-          const pathMatch = new RegExp(path, "i"), textMatch = new RegExp(label, "i");
+          const pathMatch = new RegExp(path, "i"), textMatch = new RegExp(label, "iu");
           const seen = new Set<string>();
           for (const selector of ["footer a[href], [role=contentinfo] a[href]", "a[href]"]) {
             const links = document.querySelectorAll<HTMLAnchorElement>(selector);
@@ -206,13 +206,16 @@ async function fetchPolicyTextShared(
           let stable = 0;
           let settled = false;
           let fullText = "";
-          for (let sample = 0; sample <= 13; sample++) {
+          const finalSample = 13;
+          for (let sample = 0; sample <= finalSample; sample++) {
             if (sample) await new Promise<void>(resolve => setTimeout(resolve, 250));
             fullText = document.body?.innerText || "";
             const current = fullText.slice(0, 250_000);
             const short = current.trim().length < shortRead;
             stable = current && current === previous && location.href === previousUrl ? stable + 1 : 0;
-            if (stable >= (short ? 6 : 3) && document.readyState === "complete") {
+            // A short shell can stay stable while a deferred body loads.
+            // Use the full sampling window for it even if it settled early.
+            if ((!short || sample === finalSample) && stable >= (short ? 6 : 3) && document.readyState === "complete") {
               settled = true;
               break;
             }

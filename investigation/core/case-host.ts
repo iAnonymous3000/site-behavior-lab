@@ -171,6 +171,9 @@ export type HostedCommands = Readonly<{
 }>;
 
 const UNAVAILABLE: AccessAnswer = Object.freeze({ ok: false, refusal: "unavailable" });
+// An unanswered write can leave a reservation or a log. Keep this separate
+// from an explicit access refusal or unavailable identity service.
+const CREATE_UNCONFIRMED = Object.freeze({ ok: false, refusal: "create-unconfirmed", at: null } as const);
 const NO_LOG: CaseRefusal = Object.freeze({ ok: false, refusal: "head-missing", at: null });
 
 type Call = Readonly<Record<string, unknown>> & Readonly<{ call: string }>;
@@ -682,11 +685,11 @@ export function hostedCasesFrom(env: HostEnv, mint: () => string = mintCaseId): 
       async create(assertion, plan) {
         const caseId = mint();
         const reserved = (await toIndex({ call: "reserve", assertion, caseId })) as IndexAnswer | null;
-        if (reserved === null) return UNAVAILABLE;
+        if (reserved === null) return CREATE_UNCONFIRMED;
         if (!reserved.ok) return reserved;
         const created = (await callObject(cases, caseId, { call: "create", assertion, caseId, plan })) as CaseCreateAnswer | null;
         // No answer: the case may hold a log or not. Its reservation stays, and the list shows it as not finished.
-        if (created === null) return UNAVAILABLE;
+        if (created === null) return CREATE_UNCONFIRMED;
         if (!created.ok) {
           // Given back when the case says no log was started, or refused the assertion, which it does before it writes anything.
           if (!("logStarted" in created) || created.logStarted === false) await toIndex({ call: "release", assertion, caseId });

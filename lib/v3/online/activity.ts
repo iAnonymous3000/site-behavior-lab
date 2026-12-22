@@ -81,6 +81,7 @@ export function requestSummary(row: JourneyRequest) {
 }
 
 type Pattern = {
+  partialFields: boolean;
   key: string; service: string; destination: string; route: boolean; thirdParty: boolean; fields: Set<string>;
   references: Map<string, Reference>; unresolved: Set<string>; profiles: Set<number>; after: Set<number>
 };
@@ -93,7 +94,7 @@ export function channels(file: Case, rows: Sample[]) {
   function channel(service: string, destination: string, route: boolean): Pattern {
     const key = service + " " + destination;
     const item = groups.get(key) ?? {
-      key, service, destination, route, thirdParty: isThirdParty(first, destination),
+      key, service, destination, route, thirdParty: isThirdParty(first, destination), partialFields: false,
       fields: new Set<string>(), references: new Map<string, Reference>(), unresolved: new Set<string>(), profiles: new Set<number>(), after: new Set<number>()
     };
     groups.set(key, item);
@@ -107,6 +108,7 @@ export function channels(file: Case, rows: Sample[]) {
       const r = requests.get(detail.position);
       if (!r) continue;
       const item = channel(detail.format, r.destination, false);
+      if (!detail.complete || !r.complete) item.partialFields = true;
       if (!response(r)) {
         item.unresolved.add(sample.id);
         continue;

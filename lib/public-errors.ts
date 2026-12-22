@@ -33,6 +33,7 @@ export function operatorFailureKind(error: unknown) {
 
 export const REPORT_PREPARATION_FAILED =
   "The visit ran. The scanner could not prepare a verified report. No link was created. Starting again makes a new visit.";
+export const VISIT_RETRY_WARNING = "A visit may already have run. Starting again makes a new visit.";
 
 export type ScanStage = "parse" | "rate-limit" | "context" | "scan" | "project" | "persist";
 
@@ -78,6 +79,7 @@ export function toPublicError(error: unknown, stage?: ScanStage): {
   // paths even in their name and code. Log only the caller's fixed stage.
   if (stage) console.error("[v3/scan] unexpected failure", { stage });
   else console.error("Unexpected service failure.");
+  if (stage === "scan") return { message: "The scanner could not return a verified report. " + VISIT_RETRY_WARNING, status: 500 };
   return { message: "The service could not complete this request. Try again later.", status: 500 };
 }
 

@@ -19,8 +19,8 @@ function refused(r: Response) {
     : r.status === 401 ? "Check your scanner access key."
       : r.status === 403 ? "This scanner did not authorize the investigation."
         : r.status === 400 ? "Review the domain and permissions, then repeat the verification check."
-          : r.status === 503 ? "The scanner is busy or unavailable. " + retry
-            : "The scanner did not return an investigation. Refresh before trying again.";
+          : r.status === 503 ? "The scanner is busy or unavailable. If the reply was lost, some visits may already have run. " + retry
+            : "The scanner did not return an investigation. Some visits may already have run. Refresh before trying again.";
   return new InvestigationProblem(reason);
 }
 

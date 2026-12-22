@@ -474,7 +474,9 @@ export function casesPage(cases: readonly ListedCase[], limit: number): string {
   const body = html`<h1>Cases</h1><p>Created: ${created.length}. This workspace lists at most ${limit} ids, counting creates that did not finish. The list is the ids this workspace minted for a create. It does not open any case, so it says nothing of what a case's log holds.</p>
 ${created.length === 0 ? html`<p class="muted">No case is marked as created.</p>` : listedRows(created)}
 ${unfinished.length === 0 ? html`` : html`<h2>Creates that did not finish</h2><p class="flag">Each id below was reserved by a create that was never marked finished. Its case may hold a whole plan, a log and no plan, or nothing. Open it to see which. Each still counts toward the ${limit}. An id whose case has no log at all can be released, which gives its place back: the case is asked first, and one that holds a log, even a log with no plan, refuses and is planned from its own page instead. A released id is never used again. Releasing an id does not delete files uploaded before the log started.</p>${listedRows(unfinished, true)}`}
-<h2>Create a case</h2>${createForm()}`;
+<h2>Create a case</h2>
+<p>If you lose the reply or see an unavailable message, reload Cases and check both finished and unfinished entries before trying again. A case log may already exist.</p>
+${createForm()}`;
   return documentOf("Cases", null, body);
 }
 
@@ -482,8 +484,9 @@ ${unfinished.length === 0 ? html`` : html`<h2>Creates that did not finish</h2><p
 export function createRefusalPage(refusal: string, at: string | null, form?: { why: string | null }): string {
   const advice = form ? form.why ?? "Check the form and try again." :
     "Check Cases, including Creates that did not finish, before trying again. An id may still be reserved and a log may already exist.";
-  const body = html`<h1>Case creation did not finish</h1><p><code>${refusalName(refusal)}</code>${refusalPlace(at)}. ${advice}</p><p>${linkTo(["cases"], "Back to the cases")}</p>`;
-  return documentOf("Case creation did not finish", null, body);
+  const title = refusal === "create-unconfirmed" ? "Case creation could not be confirmed" : "Case creation did not finish";
+  const body = html`<h1>${title}</h1><p><code>${refusalName(refusal)}</code>${refusalPlace(at)}. ${advice}</p><p>${linkTo(["cases"], "Back to the cases")}</p>`;
+  return documentOf(title, null, body);
 }
 
 /** A failed release says nothing about whether this id is still listed. */
