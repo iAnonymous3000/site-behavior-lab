@@ -40,13 +40,7 @@ export async function DirectoryIndex({ page }: { page: number }) {
           caption="One historical profile per site, sortable by request, tracking-service and cookie counts, and by the date of the latest archived visit."
           rows={sites.map((site) => siteEvidenceRow(pagesBasePath, site))}
           reportCount={entries.length}
-        >
-          <p className={styles.archiveLinks}>
-            Download the historical index as <a href={`${pagesBasePath}/corpus.json`}>JSON</a>
-            {" or "}<a href={`${pagesBasePath}/corpus.csv`}>CSV</a>.{" "}
-            <Link href="/corrections/">Review corrections and disputes</Link>.
-          </p>
-          {categoryPages.length > 0 && (
+          categories={categoryPages.length > 0 && (
             <nav className="category-chips" aria-label="Browse a category">
               {categoryPages.map((category) => (
                 <Link className="category-chip" href={`${category.path}/`} key={category.id}>
@@ -59,6 +53,12 @@ export async function DirectoryIndex({ page }: { page: number }) {
               ))}
             </nav>
           )}
+        >
+          <p className={styles.archiveLinks}>
+            Download the historical index as <a href={`${pagesBasePath}/corpus.json`}>JSON</a>
+            {" or "}<a href={`${pagesBasePath}/corpus.csv`}>CSV</a>.{" "}
+            <Link href="/corrections/">Review corrections and disputes</Link>.
+          </p>
         </DirectoryControls>
 
         {categoryPages.length > 0 && page === 1 && (

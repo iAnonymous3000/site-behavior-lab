@@ -13,6 +13,14 @@
   gap: 0 var(--a-s5);
 }
 
+:global(.da) .categories {
+  margin-top: var(--a-s3);
+}
+
+:global(.da.da.da) .categories > nav {
+  margin-top: var(--a-s2);
+}
+
 :global(.da) .jumps a,
 :global(.da) .backLink,
 :global(.da) .searchForm a {
@@ -167,6 +175,20 @@
   margin: 8px 0 0;
   font: 400 var(--a-t-small) / 1.45 var(--a-sans);
   color: var(--a-slate);
+}
+
+/* Reserve room for the count and pagination notice so a line wrap
+   cannot move a link between touch and click. */
+@media (max-width: 48rem) {
+  :global(.da) .searchForm > p {
+    min-block-size: 2lh;
+  }
+}
+
+@media (max-width: 24rem) {
+  :global(.da) .searchForm > p {
+    min-block-size: 3lh;
+  }
 }
 
 /* The page's closing limit: a limit line under a hairline. */

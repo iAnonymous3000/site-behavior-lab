@@ -1508,9 +1508,34 @@ async function main() {
     // Force the published snapshot even on a build linked to the live
     // scanner. The live index can advance independently of this export.
     const corpusRoute = (url) => url.pathname.endsWith("/api/v3/corpus");
-    await page.route(corpusRoute, (route) => route.fulfill({
-      status: 503, headers: { "access-control-allow-origin": "*" }, json: { ok: false }
-    }));
+    const index = Promise.withResolvers();
+    await page.route(corpusRoute, async (route) => {
+      await index.promise;
+      await route.fulfill({
+        status: 503, headers: { "access-control-allow-origin": "*" }, json: { ok: false }
+      });
+    });
+    // A tap can start on a category and land on an unrelated report if
+    // results arrive between touch and click. Check the original point.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const categoryLinks = page.getByRole("navigation", { name: "Browse a category" }).getByRole("link");
+    let point;
+    try {
+      await page.goto(`${baseUrl}/directory/`, { waitUntil: "domcontentloaded" });
+      await page.evaluate(() => document.fonts.ready);
+      point = await categoryLinks.first().evaluate((link) => {
+        link.scrollIntoView({ block: "center", behavior: "instant" });
+        const box = link.getBoundingClientRect();
+        return [box.left + box.width / 2, box.top + box.height / 2];
+      });
+    } finally {
+      index.resolve();
+    }
+    await page.locator("#deep-signals ol > li").first().waitFor();
+    if (!await categoryLinks.first().evaluate((link, [x, y]) => link.contains(document.elementFromPoint(x, y)), point)) {
+      fail("loading directory reports moved the tapped category out from under the pointer");
+    }
+    pass("loading the directory keeps the original category tap target");
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto(`${baseUrl}/directory/`, { waitUntil: "networkidle" });
     await assertNoHorizontalOverflow(page, "static narrow-mobile directory");
@@ -1590,7 +1615,6 @@ async function main() {
     await assertNoHorizontalOverflow(page, "cleared narrow directory search");
     await assertNoSeriousAxeViolations(page, "narrow directory search");
     pass("directory search matches current reports and historical profiles with distinct, exact links");
-    const categoryLinks = page.getByRole("navigation", { name: "Browse a category" }).getByRole("link");
     await assertMinimumTargetSize(categoryLinks, 34, "narrow category links");
     const categoryLink = categoryLinks.first();
     const firstCategoryPath = await categoryLink.getAttribute("href");

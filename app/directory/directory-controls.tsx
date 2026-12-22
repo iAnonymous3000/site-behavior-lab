@@ -12,11 +12,13 @@ export function DirectoryControls({
   rows,
   caption,
   reportCount,
+  categories,
   children
 }: {
   rows: SiteEvidenceRow[];
   caption: string;
   reportCount: number;
+  categories: ReactNode;
   children: ReactNode;
 }) {
   const [query, setQuery] = useState("");
@@ -69,6 +71,13 @@ export function DirectoryControls({
           <a href="#deep-signals">Current reports</a>
           <a href="#historical-profiles">Historical profiles</a>
         </nav>
+        {/* Keep category links above the list that expands as reports arrive. */}
+        {categories && (
+          <div className={styles.categories}>
+            <p className="eyebrow">Historical profiles by category</p>
+            {categories}
+          </div>
+        )}
       </>
     );
   }
