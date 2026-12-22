@@ -53,10 +53,15 @@ export function DirectoryControls({
               type="search"
               value={query}
             />
-            {exact && (
+            {exact ? (
               <a className={styles.currentLink} href={exact.href}>
                 Current report for {displayHost(exact.domain)}{exact.jsonOnly && " (JSON)"}
               </a>
+            ) : normalizedQuery.includes(".") && (
+              <span className={styles.currentHint}>
+                {loading ? "Checking for an exact match…" : count === null
+                  ? "Current reports unavailable" : "No exact match in loaded reports"}
+              </span>
             )}
             {historical && (
               <a href={historical.profileHref}>Historical profile for {displayHost(historical.domain)}</a>
@@ -64,7 +69,7 @@ export function DirectoryControls({
           </div>
           <p aria-live="polite" id="directory-search-status" role="status">
             {reports}{" · "}{plural(matching, normalizedQuery ? "matching historical profile" : "historical profile")}
-            {more && ". Load more reports to search additional sites."}
+            {more && ". Load more to expand the search."}
           </p>
         </div>
         <nav className={styles.jumps} aria-label="Directory sections">

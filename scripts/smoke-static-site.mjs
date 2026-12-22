@@ -1508,39 +1508,55 @@ async function main() {
     // Force the published snapshot even on a build linked to the live
     // scanner. The live index can advance independently of this export.
     const corpusRoute = (url) => url.pathname.endsWith("/api/v3/corpus");
-    const index = Promise.withResolvers();
-    await page.route(corpusRoute, async (route) => {
-      await index.promise;
-      await route.fulfill({
-        status: 503, headers: { "access-control-allow-origin": "*" }, json: { ok: false }
-      });
-    });
+    await page.route(corpusRoute, (route) => route.fulfill({
+      status: 503, headers: { "access-control-allow-origin": "*" }, json: { ok: false }
+    }));
     // A tap can start on a category and land on an unrelated report if
     // results arrive between touch and click. Check the original point.
     await page.setViewportSize({ width: 390, height: 844 });
     const categoryLinks = page.getByRole("navigation", { name: "Browse a category" }).getByRole("link");
-    let point;
-    try {
-      await page.goto(`${baseUrl}/directory/`, { waitUntil: "domcontentloaded" });
-      await page.evaluate(() => document.fonts.ready);
-      point = await categoryLinks.first().evaluate((link) => {
-        link.scrollIntoView({ block: "center", behavior: "instant" });
-        const box = link.getBoundingClientRect();
-        return [box.left + box.width / 2, box.top + box.height / 2];
-      });
-    } finally {
-      index.resolve();
-    }
-    await page.locator("#deep-signals ol > li").first().waitFor();
-    if (!await categoryLinks.first().evaluate((link, [x, y]) => link.contains(document.elementFromPoint(x, y)), point)) {
-      fail("loading directory reports moved the tapped category out from under the pointer");
+    const search = page.getByRole("searchbox", { name: "Find a site" });
+    const listRoute = (url) => corpusRoute(url) && url.searchParams.has("sort");
+    for (const query of ["", publishedRows[0].canonicalDomain.replace(/^www\./, "")]) {
+      const list = Promise.withResolvers();
+      await page.route(listRoute, async (route) => {
+        await list.promise;
+        // Include the pagination notice and the late exact-match shortcut.
+        await route.fulfill({
+          headers: { "access-control-allow-origin": "*" },
+          json: { ok: true, items: publishedRows.slice(0, 2), total: 3 }
+        });
+      }, { times: 1 });
+      let point;
+      try {
+        await Promise.all([
+          page.waitForRequest((request) => listRoute(new URL(request.url()))),
+          page.goto(`${baseUrl}/directory/`, { waitUntil: "domcontentloaded" })
+        ]);
+        if (query) {
+          await search.fill(query);
+          await search.blur();
+        }
+        await page.evaluate(() => document.fonts.ready);
+        point = await categoryLinks.first().evaluate((link) => {
+          link.scrollIntoView({ block: "center", behavior: "instant" });
+          const box = link.getBoundingClientRect();
+          return [box.left + box.width / 2, box.top + box.height / 2];
+        });
+      } finally {
+        list.resolve();
+      }
+      await page.getByRole("button", { name: /Load more reports/ }).waitFor();
+      if (query) await page.getByRole("search").getByRole("link", { name: /^Current report for / }).waitFor();
+      if (!await categoryLinks.first().evaluate((link, [x, y]) => link.contains(document.elementFromPoint(x, y)), point)) {
+        fail(`loading directory reports moved the tapped category${query ? " during an exact search" : ""}`);
+      }
     }
     pass("loading the directory keeps the original category tap target");
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto(`${baseUrl}/directory/`, { waitUntil: "networkidle" });
     await assertNoHorizontalOverflow(page, "static narrow-mobile directory");
     const directoryUrlBeforeSelection = page.url();
-    const search = page.getByRole("searchbox", { name: "Find a site" });
     const searchBox = await search.boundingBox();
     if (!searchBox || searchBox.height < 44 || searchBox.height > 64 ||
         searchBox.y < 0 || searchBox.y + searchBox.height > page.viewportSize().height) {

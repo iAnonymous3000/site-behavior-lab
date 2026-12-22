@@ -32,10 +32,28 @@
   font: 600 var(--a-t-limit) / 1.4 var(--a-sans);
 }
 
+/* When a domain is already in the field the shortcut may arrive later.
+   Give the lookup message and the link the same space, including in a
+   wrapped row beside an existing historical profile. */
+:global(.da) .searchForm .currentHint,
 :global(.da) .searchForm a.currentLink {
+  display: inline-flex;
+  align-items: center;
+  width: min(100%, 20rem);
+  min-height: 52px;
+}
+
+:global(.da) .searchForm .currentHint {
+  color: var(--a-slate);
+  font: 400 var(--a-t-small) / 1.4 var(--a-sans);
+}
+
+:global(.da) .searchForm a.currentLink {
+  justify-content: center;
+  text-align: center;
   border: 1px solid var(--a-prussian);
   border-radius: 2px;
-  padding: 10px 14px;
+  padding: 0 12px;
   background: var(--a-prussian);
   color: var(--a-on-prussian);
   text-decoration: none;
@@ -209,8 +227,11 @@
     flex-direction: column;
   }
 
+  :global(.da) .searchForm .currentHint,
+  :global(.da) .searchForm a.currentLink,
   :global(.da) .searchForm input {
     flex: none;
+    width: 100%;
     max-width: none;
   }
 }
