@@ -16,7 +16,6 @@
   "lib/durable-replay-smoke-guard.test.ts": "gives a child request a 2000 ms deadline",
   "lib/durable-scan-job-edge-wiring.test.ts": "races millisecond deadlines",
   "lib/durable-scan-job-internal-response.test.ts": "asserts a 250 ms settle watchdog",
-  "lib/durable-scan-job-recovery.test.ts": "races a 10 ms operation timeout",
   "lib/durable-scan-job-registry.test.ts": "asserts elapsed time under 1000 ms",
   "lib/durable-scan-job-runtime-integration.test.ts": "boots a wrangler bundle in Miniflare under a 30 s test timeout",
   "lib/edge-health-response.test.ts": "races a 5 ms edge deadline against stalled responses",

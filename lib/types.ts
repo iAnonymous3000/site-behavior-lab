@@ -502,14 +502,6 @@ export type ComparisonScanResult = {
   share?: ReportShare;
 };
 
-export type ScanJobProgressPhase = "queued" | "waiting" | "launching" | "navigating" | "collecting" | "saving";
-
-export type ScanJobProgress = {
-  phase: ScanJobProgressPhase;
-  completedRuns: number;
-  totalRuns: number;
-};
-
 export type ScanReport = ScanResult | ComparisonScanResult;
 
 export type StaticReportManifestEntry = {
