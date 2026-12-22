@@ -759,14 +759,20 @@ test("worker counts follow the requesting client and withhold ambiguous scopes",
   assert.equal(collector.buildServiceWorkers()[0].state, "installed");
   answer("no-controller", target, client);
   assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 3);
+  // The browser can flag a local answer before the collector has observed
+  // activation. The row survives, but a later activation cannot claim it.
+  update("replacement", "activating");
+  answer("before-activation", target, client);
+  assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 3);
   update("replacement", "activated");
+  assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 3);
   update("original", "redundant");
   answer("new-controller", target, client);
   assert.equal(collector.buildServiceWorkers()[0].interceptedRequests, 4);
   register("two", "");
   answer("ambiguous", target, client);
   assert.deepEqual(collector.buildServiceWorkers().map(w => w.interceptedRequests), [4, 0]);
-  assert.equal(collector.buildNetworkRequests(firstParty).filter(r => r.fromServiceWorker).length, 9);
+  assert.equal(collector.buildNetworkRequests(firstParty).filter(r => r.fromServiceWorker).length, 10);
 });
 
 test("plain HTTP request headers alone cannot prove dispatch past the proxy", () => {

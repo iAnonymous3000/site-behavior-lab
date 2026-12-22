@@ -128,8 +128,12 @@ distinguishes a failed load from a measurement that did not run.
   From `sbl-v3.31.0`, the scanner uses the client's address and observed
   registration scopes to attribute a service worker response. A worker
   can handle a request to a different host. A missing or ambiguous scope
-  can leave a response unattributed even when Chromium marked it as
-  handled. Earlier per-worker counts can miss or misattribute responses.
+  can leave a response unattributed. Chromium can also report a response
+  before the scanner observes the worker's activation. In both cases the
+  network row keeps its service worker flag. A later activation does not
+  assign the earlier response to a script. A count of zero for a script
+  therefore does not rule out a locally handled request.
+  Earlier per-worker counts can miss or misattribute responses.
   From `sbl-v3.32.0`, an activated script remains eligible while a new
   version waits. Version 3.31 could undercount responses during an update.
   Compare the underlying network rows before interpreting a change.

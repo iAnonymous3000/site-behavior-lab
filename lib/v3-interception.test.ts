@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test, type TestContext } from "node:test";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
+import { CdpWorkersV3 } from "./v3/scanner/cdp-workers";
 import { hasUnconfirmedDeliveryV3 } from "./v3/summary-evidence";
 
 type Scenario = "separate-frame" | "before-registration" | "controlled";
@@ -153,6 +154,9 @@ test("a delayed local service worker response cannot implicate the cross-origin 
 });
 
 test("an activated worker can answer a cross-origin request outside its URL scope", async t => {
+  // controllerchange can precede the collector's activation event. Observe the
+  // real collector without changing its events or granting it a controller.
+  const bindings = t.mock.method(CdpWorkersV3.prototype, "bindRegistrationEvents");
   const hits: string[] = [];
   const server = http.createServer((req, res) => {
     const path = req.url;
@@ -166,11 +170,20 @@ test("an activated worker can answer a cross-origin request outside its URL scop
           if (new URL(e.request.url).pathname === "/outside") e.respondWith(new Response("local"));
         });
       `);
+    } else if (path === "/activation-observed") {
+      void t.waitFor(() => {
+        const workers = bindings.mock.calls[0]?.this;
+        assert.ok(workers instanceof CdpWorkersV3);
+        const [worker] = workers.buildServiceWorkers();
+        assert.equal(worker?.scope, `http://site.localhost:${port}/app/`);
+        assert.equal(worker.state, "activated");
+      }).then(() => res.end(), () => res.writeHead(503).end());
     } else if (path === "/app/") {
       res.setHeader("Content-Type", "text/html");
       res.end(`<!doctype html><link rel="icon" href="data:,"><h1>Local client</h1>
         <script>
         navigator.serviceWorker.addEventListener("controllerchange", async () => {
+          if (!(await fetch("/activation-observed")).ok) return;
           await fetch("http://other.localhost:" + location.port + "/outside", {mode:"no-cors"});
           await fetch("/done");
         }, {once:true});
@@ -190,9 +203,11 @@ test("an activated worker can answer a cross-origin request outside its URL scop
     { allowLoopbackFixture: true, disableBrowserRetry: true, passiveDwellMs: 1500,
       adblockEngine: { check: () => false, checkWithMethod: () => false },
       resolveCnameChain: async () => ({ chain: [], terminated: true }) });
-  assert.ok(hits.includes("/done"));
+  assert.ok(hits.includes("/activation-observed"));
+  assert.ok(hits.includes("/done"), "the collector must observe activation before the cross-origin request");
   assert.ok(!hits.includes("/outside"));
   const answered = arm.network.filter(row => row.fromServiceWorker);
+  assert.equal(answered.length, 1);
   assert.ok(answered.some(row => row.domain === "other.localhost"));
   assert.equal(arm.serviceWorkers[0].interceptedRequests, answered.length);
   assert.equal(arm.summary.thirdPartyRequests, 0);
