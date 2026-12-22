@@ -892,22 +892,29 @@ export const ENTITY_NAME_PATTERNS: Readonly<Record<string, readonly RegExp[]>> =
   DoubleVerify: [/\bDouble\s+Verify\b/]
 };
 
+export function policyEntityAliases(entity: string): readonly string[] {
+  return Object.hasOwn(ENTITY_ALIASES, entity) ? ENTITY_ALIASES[entity] : [entity.toLowerCase()];
+}
+
 /** Split observed tracking entities into those the policy names and those it never mentions. */
 export function classifyEntityMentions(
   policyText: string,
   entities: string[]
 ): { mentioned: string[]; unmentioned: string[] } {
-  const lower = policyText.toLowerCase();
+  // The PDF reader separates text items with spaces, and HTML can have
+  // several whitespace characters between two rendered words. Normalize
+  // for alias lookup only. Keep the source for quotes and length checks.
+  const lower = policyText.replace(/\s+/g, " ").toLowerCase();
   const mentioned: string[] = [];
   const unmentioned: string[] = [];
 
   for (const entity of entities) {
-    const aliases = ENTITY_ALIASES[entity] ?? [entity.toLowerCase()];
+    const aliases = policyEntityAliases(entity);
     const found =
       aliases.some((alias) => new RegExp(`\\b${escapeRegExp(alias)}\\b`, "i").test(lower)) ||
       // Case-sensitive patterns run against the original text: they exist for
       // names the lowercased alias pass cannot safely test.
-      (ENTITY_NAME_PATTERNS[entity] ?? []).some((pattern) => pattern.test(policyText));
+      (Object.hasOwn(ENTITY_NAME_PATTERNS, entity) && ENTITY_NAME_PATTERNS[entity].some((pattern) => pattern.test(policyText)));
     (found ? mentioned : unmentioned).push(entity);
   }
 

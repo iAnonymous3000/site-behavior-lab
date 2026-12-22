@@ -51,7 +51,7 @@ import {
 import {
   reviewedOwnershipRelationship
 } from "./reviewed-ownership";
-import { HISTORICAL_MAX_UNMENTIONED_ENTITIES, MAX_POLICY_TEXT_CHARS } from "./privacy-policy";
+import { HISTORICAL_MAX_UNMENTIONED_ENTITIES, MAX_POLICY_TEXT_CHARS, policyEntityAliases } from "./privacy-policy";
 import { runPhaseNotes } from "./report-phase-note";
 import {
   comparisonArmViews,
@@ -375,8 +375,8 @@ const CENSORED_ABSENCE_NOTE = " Evidence collection was cut short, so this cover
  * parent-company names to their catalog entities; @7 keyed the rest by catalog
  * entity and added the trade names these five are usually written under
  * (Segment, Yahoo, Smart AdServer, Rubicon Project, Clarity). A non-match from
- * an older run is unknown for that entity, never an omission. Entities whose
- * catalog name is the common spelling are absent: their old misses stand.
+ * an older run is unknown for that entity. Spacing in multiword aliases
+ * is checked separately, including exact catalog names.
  */
 const POLICY_ALIAS_RELIABLE_FROM: Readonly<Record<string, number>> = {
   "Amazon Ads": 6,
@@ -1210,11 +1210,13 @@ export function buildFindings(
     // Earlier instruments used parent-company keys that did not match the
     // catalog. A historical non-match cannot support an omission accusation.
     const policyDetectorOrdinal = policyCrossCheckOrdinal(run.detectors?.["privacy-policy"]?.version);
-    const unreliablePolicyAliases = Object.keys(POLICY_ALIAS_RELIABLE_FROM).filter(
-      (entity) => policyDetectorOrdinal < POLICY_ALIAS_RELIABLE_FROM[entity]!
-    );
+    // Before @16 a line break or extra space could hide a multiword name.
+    // Stored summaries have no full text to recheck. Keep positive matches.
     const unknownPolicyMentions = trackingNames.filter(entity =>
-      unreliablePolicyAliases.includes(entity) && policyUnmentionedEntityNames.has(entity));
+      policyUnmentionedEntityNames.has(entity) && (
+        policyDetectorOrdinal < (POLICY_ALIAS_RELIABLE_FROM[entity] ?? 0) ||
+        (policyDetectorOrdinal < 16 && policyEntityAliases(entity).some(alias => alias.includes(" ")))
+      ));
     for (const entity of unknownPolicyMentions) policyUnmentionedEntityNames.delete(entity);
     // Silence in a read that may have been cut short supports no omission.
     const cutPolicyMentions =

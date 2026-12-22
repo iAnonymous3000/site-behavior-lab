@@ -167,6 +167,10 @@ test("the obligation contract keeps every accountability registry epoch active",
     {
       detectorRegistryVersion: "node-detectors-v28",
       detectorRegistryDigest: "67e4acc9b9b0d7959ee2307ae9a2e031124f37c812ae35912da62ece4fe7f0a4"
+    },
+    {
+      detectorRegistryVersion: "node-detectors-v29",
+      detectorRegistryDigest: "7b25b603420d82b9baccfda5471a0421449c7cff5b1d02642931575d1bc86a6e"
     }
   ]);
   assert.equal(
@@ -408,7 +412,8 @@ test("each accountability epoch is held to the obligation contract its registry 
       ["node-detectors-v25", "detector-obligations-v3"],
       ["node-detectors-v26", "detector-obligations-v3"],
       ["node-detectors-v27", "detector-obligations-v3"],
-      ["node-detectors-v28", "detector-obligations-v3"]
+      ["node-detectors-v28", "detector-obligations-v3"],
+      ["node-detectors-v29", "detector-obligations-v3"]
     ]
   );
   assert.equal(detectorObligationContractVersion(NODE_V12_EPOCH), "detector-obligations-v2");

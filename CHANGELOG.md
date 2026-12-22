@@ -189,14 +189,19 @@ API, and a release tag never declares one.
 - Updated tldts to 7.6.8 in the scanner and offline investigation
   environment. Historical reports retain their original identities.
   [Worker timing tests](docs/toolchain-epoch.md#browser-qualification)
-  ruled out Playwright 1.66.0. The scanner retains Playwright 1.65.1
-  with Chromium 159.0.8154.6.
-- Updated undici to 8.14.1 for policy PDF requests. The Node calibration
-  scanner records `policy-text-cross-check@15` and `node-detectors-v28`.
+  ruled out Playwright 1.66.0. That update retained Playwright 1.65.1
+  with Chromium 159.0.8154.6 until the Chromium 161 upgrade above.
+- Updated undici to 8.14.1 for policy PDF requests. That update introduced
+  `policy-text-cross-check@15` and `node-detectors-v28` for Node calibration.
   The public v3 scanner uses its own policy detector.
 
 ### Fixed
 
+- Node policy detector `policy-text-cross-check@16` in `node-detectors-v29`
+  recognizes multiword service names separated by PDF text items or HTML
+  whitespace. Older negative results for those names are now shown as
+  unknown. Original report bytes and positive matches are unchanged.
+  Detector findings cannot be compared across this change.
 - The investigation desk keeps its leave warning until the investigator
   confirms the evidence file was saved. Clearing returns keyboard focus
   to the website field. A lost case-creation reply now directs the

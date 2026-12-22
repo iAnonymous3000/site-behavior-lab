@@ -13,7 +13,7 @@ import {
   POLICY_PDF_MEMORY_MONITOR,
   type PolicyPdfParse
 } from "./policy-pdf";
-import { extractPolicyClaims } from "./privacy-policy";
+import { buildPrivacyPolicySummary, extractPolicyClaims } from "./privacy-policy";
 
 // Taken before any test mocks them, so a test can still reach the real ones.
 const ParseThread = workerThreads.Worker;
@@ -27,6 +27,19 @@ test("extractPolicyTextFromPdf reads a bounded text policy", async () => {
 
   assert.ok(extracted?.startsWith("Privacy Policy."));
   assert.ok((extracted?.length ?? 0) >= 500);
+});
+
+test("a PDF font that separates words into text items cannot turn Microsoft Clarity into a missing name", async () => {
+  const text = "Privacy Policy. Google Analytics and Microsoft Clarity. " +
+    "This policy describes how we process personal data. ".repeat(12);
+  // With 11-point Courier, the pinned reader splits this single Tj string into text items.
+  const policyText = await extractPolicyTextFromPdf(pdfWithText(text, "Courier", 11), 10_000);
+  assert.ok(policyText && policyText.replace(/\s+/g, " ").includes("Microsoft Clarity"));
+  const summary = buildPrivacyPolicySummary({
+    url: "https://shop.example/privacy.pdf", policyText, trackingEntities: ["Microsoft Clarity"]
+  });
+  assert.deepEqual(summary?.mentionedEntities, ["Microsoft Clarity"]);
+  assert.deepEqual(summary?.unmentionedEntities, []);
 });
 
 test("extractPolicyTextFromPdf reads a CID-keyed TrebuchetMS with no font program by its Mac glyph order", async () => {
@@ -728,17 +741,17 @@ function pdfWithCidFont(baseFont: string, glyphIds: number[]): Uint8Array {
   return pdfWithObjects(objects);
 }
 
-function pdfWithText(text: string): Uint8Array {
+function pdfWithText(text: string, font = "Helvetica", points = 12): Uint8Array {
   const textCommands = (text.match(/.{1,60}(?:\s|$)/g) ?? [text])
     .map((line) => line.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)"))
     .map((line) => `(${line}) Tj\n0 -14 Td`)
     .join("\n");
-  const content = `BT\n/F1 12 Tf\n72 720 Td\n${textCommands}\nET\n`;
+  const content = `BT\n/F1 ${points} Tf\n72 720 Td\n${textCommands}\nET\n`;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Type /Font /Subtype /Type1 /BaseFont /${font} >>`,
     `<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}endstream`
   ];
   return pdfWithObjects(objects);

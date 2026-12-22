@@ -94,8 +94,10 @@ import type { ScanRunV2R2 } from "./scan-report-v2-r2";
 
 const V35_DECEMBER_LIST_ROW = "node-v35-toolchain-2027-01-active-lists-2026-12-12";
 const V36_DECEMBER_12_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-12-12";
-const CURRENT_NODE_LIST_ROW = "node-v37-chromium-161-active-lists-2026-12-17";
-const CURRENT_NODE_BARE_ROW = "node-v37-chromium-161-active-no-adblock";
+const V37_LIST_ROW = "node-v37-chromium-161-active-lists-2026-12-17";
+const V37_BARE_ROW = "node-v37-chromium-161-active-no-adblock";
+const CURRENT_NODE_LIST_ROW = "node-v38-policy-spacing-active-lists-2026-12-17";
+const CURRENT_NODE_BARE_ROW = "node-v38-policy-spacing-active-no-adblock";
 const V36_DECEMBER_17_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-12-17";
 const V36_BARE_ROW = "node-v36-toolchain-2027-02-active-no-adblock";
 const CURRENT_PAGEGRAPH_ROW = "pagegraph-v4-tldts768-active";
@@ -280,6 +282,8 @@ test("Node producer rows are complete, immutable, and individually replayable", 
       "node-v36-toolchain-2027-02-active-lists-2026-12-12",
       "node-v36-toolchain-2027-02-active-lists-2026-12-17",
       "node-v36-toolchain-2027-02-active-no-adblock",
+      V37_LIST_ROW,
+      V37_BARE_ROW,
       CURRENT_NODE_LIST_ROW,
       CURRENT_NODE_BARE_ROW
   ];
@@ -3786,6 +3790,8 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
     "node-v34-detectors-v27-active-no-adblock"
   ]);
   assert.deepEqual(rowsNaming(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION), [
+    V37_LIST_ROW,
+    V37_BARE_ROW,
     nowLive.id,
     nowLiveBare.id
   ]);
@@ -4571,9 +4577,8 @@ test("the December 17 refresh adds one v36 list identity and preserves all prior
 // Canonical table captured from 0ce2096a before moving any pins.
 test("Chromium 161 preserves every older producer and cannot be compared across the browser change", () => {
   assert.equal(NODE_PLAYWRIGHT_VERSION, "1.66.1");
-  assert.equal(NODE_R2_PRODUCER_TUPLES.length, 113);
   assert.equal(sha256Hex(canonicalJson(NODE_R2_PRODUCER_TUPLES.slice(0, 111))), "2f24cff41c05b7c343b36a8ac6c4b2e16cb5d88a61d4bdf9be90d0e61c3d2259");
-  for (const [beforeId, afterId] of [[V36_DECEMBER_17_LIST_ROW, CURRENT_NODE_LIST_ROW], [V36_BARE_ROW, CURRENT_NODE_BARE_ROW]]) {
+  for (const [beforeId, afterId] of [[V36_DECEMBER_17_LIST_ROW, V37_LIST_ROW], [V36_BARE_ROW, V37_BARE_ROW]]) {
     const before = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === beforeId);
     const after = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === afterId);
     assert.ok(before && after);
@@ -4584,7 +4589,7 @@ test("Chromium 161 preserves every older producer and cannot be compared across 
     assert.ok(after.methodologyVersion.startsWith(`${NODE_SCANNER_METHODOLOGY_VERSION}+`));
     if (before.adblockIdentity) {
       assert.notEqual(before.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
-      assert.equal(after.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+      assert.equal(after.adblockIdentity, HISTORICAL_R2_LISTS_2026_12_17_ADBLOCK_0_13_7_IDENTITY);
     }
     const earlier = runForTuple(before);
     const later = runForTuple(after);
@@ -4598,5 +4603,39 @@ test("Chromium 161 preserves every older producer and cannot be compared across 
       assert.equal(result.eligible, false, family);
       assert.ok(result.reasons.includes("dependency-version-mismatch:environment"), family);
     }
+  }
+});
+
+test("policy whitespace handling changes only the detector identity and withholds comparisons across versions", () => {
+  assert.equal(NODE_R2_PRODUCER_TUPLES.length, 115);
+  assert.equal(sha256Hex(canonicalJson(NODE_R2_PRODUCER_TUPLES.slice(0, 113))), "03316a74ca0b01ab9a5592498cc82898f829ca137e93b39665598d78af2ca95f");
+  for (const [oldId, newId] of [[V37_LIST_ROW, CURRENT_NODE_LIST_ROW], [V37_BARE_ROW, CURRENT_NODE_BARE_ROW]]) {
+    const before = NODE_R2_PRODUCER_TUPLES.find(t => t.id === oldId);
+    const after = NODE_R2_PRODUCER_TUPLES.find(t => t.id === newId);
+    assert.ok(before && after);
+    assert.deepEqual(after, {
+      ...before, id: newId,
+      detectorRegistry: { version: "node-detectors-v29", digest: "7b25b603420d82b9baccfda5471a0421449c7cff5b1d02642931575d1bc86a6e" },
+      detectorVersions: { ...before.detectorVersions, "privacy-policy": "policy-text-cross-check@16" }
+    });
+    if (before.adblockIdentity) assert.equal(after.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+    for (const [row, other] of [[before, after], [after, before]]) {
+      const mixed = runForTuple(row);
+      mixed.detectors["privacy-policy"].version = other.detectorVersions["privacy-policy"];
+      assert.throws(() => assertR2ProducerContract(mixed), R2ProducerContractError);
+    }
+    const earlier = runForTuple(before);
+    const later = runForTuple(after);
+    earlier.runId = "policy-matching-15";
+    later.runId = "policy-matching-16";
+    earlier.startedAt = "2026-12-22T01:00:00.000Z";
+    later.startedAt = "2026-12-22T02:00:00.000Z";
+    for (const run of [earlier, later]) assert.doesNotThrow(() => assertR2ProducerContract(run));
+    const mixed = evaluateComparabilityR2({ kind: "temporal", pairId: "policy-spacing" }, earlier, later);
+    for (const [family, result] of Object.entries(mixed.perMetric)) {
+      assert.equal(result.reasons.includes("dependency-version-mismatch:environment"), false, family);
+      assert.equal(result.reasons.includes("dependency-version-mismatch:privacy-policy"), family === "detector-findings", family);
+    }
+    assert.equal(mixed.perMetric["detector-findings"].eligible, false);
   }
 });

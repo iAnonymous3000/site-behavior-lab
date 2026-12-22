@@ -34,7 +34,9 @@ const reviewedPolicyPdfLibraries: Readonly<Record<string, { "pdfjs-dist": string
   // and changed nothing else the detector does.
   "policy-text-cross-check@14": { "pdfjs-dist": "6.5.438", undici: "8.12.4" },
   // node-detectors-v28 updates the policy PDF transport and keeps the same reader.
-  "policy-text-cross-check@15": { "pdfjs-dist": "6.5.438", undici: "8.14.1" }
+  "policy-text-cross-check@15": { "pdfjs-dist": "6.5.438", undici: "8.14.1" },
+  // @16 changes only the matching of names in extracted text.
+  "policy-text-cross-check@16": { "pdfjs-dist": "6.5.438", undici: "8.14.1" }
 };
 
 test("pdf.js and undici move only with the privacy-policy detector's version", () => {

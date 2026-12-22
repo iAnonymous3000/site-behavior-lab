@@ -2256,23 +2256,24 @@ function nodeTuple(
   });
 }
 
-// The Chromium 161 epoch changes the browser component only.
+// The first Chromium 161 producer still used the v28 alias matcher.
+const HISTORICAL_NODE_V37_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
 const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
-  String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V36_METHODOLOGY ||
+  String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V37_METHODOLOGY ||
   String(NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION) !== HISTORICAL_NODE_V36_NORMALIZATION ||
   canonicalJson(ACTIVE_NODE_FIELDS) !== canonicalJson(HISTORICAL_NODE_V28_FIELDS);
 
 const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT
   ? Object.freeze([
       nodeTuple(
-        "node-v37-chromium-161-active-lists-2026-12-17",
+        "node-v38-policy-spacing-active-lists-2026-12-17",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
         NODE_R2_CURRENT_ADBLOCK_IDENTITY
       ),
       nodeTuple(
-        "node-v37-chromium-161-active-no-adblock",
+        "node-v38-policy-spacing-active-no-adblock",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
@@ -2977,6 +2978,14 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
   ),
   nodeTuple("node-v36-toolchain-2027-02-active-no-adblock",
     HISTORICAL_NODE_V36_NORMALIZATION, HISTORICAL_NODE_V36_METHODOLOGY,
+    HISTORICAL_NODE_V28_FIELDS, null
+  ),
+  nodeTuple("node-v37-chromium-161-active-lists-2026-12-17",
+    HISTORICAL_NODE_V36_NORMALIZATION, HISTORICAL_NODE_V37_METHODOLOGY,
+    HISTORICAL_NODE_V28_FIELDS, HISTORICAL_R2_LISTS_2026_12_17_ADBLOCK_0_13_7_IDENTITY
+  ),
+  nodeTuple("node-v37-chromium-161-active-no-adblock",
+    HISTORICAL_NODE_V36_NORMALIZATION, HISTORICAL_NODE_V37_METHODOLOGY,
     HISTORICAL_NODE_V28_FIELDS, null
   ),
   ...ACTIVE_NODE_TUPLES

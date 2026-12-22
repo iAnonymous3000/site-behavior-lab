@@ -754,6 +754,25 @@ test("entity aliases are keyed by current catalog tracking entities and avoid or
   assert.deepEqual(classifyEntityMentions(prose, [...tracking]).mentioned, []);
 });
 
+test("multiword policy names survive extraction whitespace without joining separate words or changing the recorded length", () => {
+  const text = "We use Microsoft \u00a0 Clarity, The Trade\nDesk and Rubicon\t Project. " +
+    "Our privacy policy describes information handling. ".repeat(12);
+  const summary = buildPrivacyPolicySummary({
+    url: "https://shop.example/privacy",
+    policyText: text,
+    trackingEntities: ["Microsoft Clarity", "The Trade Desk", "Magnite", "DoubleVerify"]
+  });
+  assert.deepEqual(summary?.mentionedEntities, ["Microsoft Clarity", "The Trade Desk", "Magnite"]);
+  assert.deepEqual(summary?.unmentionedEntities, ["DoubleVerify"]);
+  assert.equal(summary?.policyTextLength, text.trim().length);
+  assert.deepEqual(classifyEntityMentions("Partners include x   corp and Verizon\n Media.", [
+    "X", "Yahoo Advertising", "constructor"
+  ]), { mentioned: ["X", "Yahoo Advertising"], unmentioned: ["constructor"] });
+  assert.deepEqual(classifyEntityMentions("For clarity, Microsoft. Clarity matters. Double verify the name.", [
+    "Microsoft Clarity", "DoubleVerify"
+  ]).mentioned, []);
+});
+
 test("every catalog tracking entity is named by its own catalog name", () => {
   // A key replaces the exact-name fallback, so a key whose aliases omit the
   // catalog spelling would stop matching the company's own name.

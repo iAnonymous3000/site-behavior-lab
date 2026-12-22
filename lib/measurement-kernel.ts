@@ -44,7 +44,7 @@ export {
   isDetectorReasonForStatus
 } from "./detector-status-contract";
 
-export const DETECTOR_REGISTRY_VERSION = "node-detectors-v28";
+export const DETECTOR_REGISTRY_VERSION = "node-detectors-v29";
 
 export const DETECTOR_VERSIONS: Readonly<Record<DetectorId, string>> = {
   "fingerprint-heuristics": "fingerprint-observer@15",
@@ -52,7 +52,7 @@ export const DETECTOR_VERSIONS: Readonly<Record<DetectorId, string>> = {
   "cname-uncloaking": "dns-cname-chain@6",
   "pixel-events": "pixel-request-decoder@6",
   "consent-banner": "consent-control-and-state@5",
-  "privacy-policy": "policy-text-cross-check@15"
+  "privacy-policy": "policy-text-cross-check@16"
 };
 
 export const FINGERPRINT_EVENT_APIS = [

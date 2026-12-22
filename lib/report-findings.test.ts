@@ -1378,12 +1378,12 @@ test("list-driven card sentences stay short whatever the lists hold", () => {
     /^Broad mouse, pointer, touch, click, scroll, wheel, selection, visibility, keyboard and input listener coverage was registered during the visit\. It was registered through call chains that included a script served from another registrable domain\./
   );
 
-  // A policy that names none of the longest names; four of them fall under the
-  // historical alias matcher, whose misses are unknown rather than omissions.
-  const reliable = ["The Trade Desk", "Index Exchange", "Crazy Egg", "Lucky Orange", "Quantum Metric"];
-  const unreliable = ["Amazon Ads", "Oracle Advertising", "Yahoo Advertising", "Twilio Segment"];
+  // Keep the longest names in both branches. The old reader cannot assume
+  // the extractor kept each name on one line. @16 handles these spaces.
+  const longest = ["The Trade Desk", "Index Exchange", "Crazy Egg", "Lucky Orange", "Quantum Metric"];
+  const other = ["Amazon Ads", "Oracle Advertising", "Yahoo Advertising", "Twilio Segment"];
   const unnamed = makeResult({
-    domains: [...reliable, ...unreliable].map((name, index) =>
+    domains: [...longest, ...other].map((name, index) =>
       makeTrackerDomain(`vendor${index}.example`, 20 - index, name, "advertising")
     )
   });
@@ -1391,16 +1391,23 @@ test("list-driven card sentences stay short whatever the lists hold", () => {
     url: "https://example.com/privacy",
     claims: [],
     mentionedEntities: [],
-    unmentionedEntities: [...reliable, ...unreliable],
+    unmentionedEntities: [...longest, ...other],
     policyTextLength: 5000
   };
-  const policyCard = byId(buildFindings(viewFromV1Report(unnamed), null), "privacy-policy");
+  const historical = byId(buildFindings(viewFromV1Report(unnamed), null), "privacy-policy");
+  assertSentencesAtMost(historical, MAX_CARD_SENTENCE_WORDS);
+  assert.match(historical.evidence, /Policy mentions of The Trade Desk, Index Exchange and Crazy Egg, plus 6 others are unknown/);
+  const current = makePublicSingleReportV2R2();
+  current.run.detectors["privacy-policy"] = { version: "policy-text-cross-check@16", status: "complete", phaseId: 0 };
+  const currentView = viewFromV2(current, 2);
+  currentView.runs[0].evidence.requests = unnamed.requests;
+  currentView.runs[0].evidence.privacyPolicy = unnamed.privacyPolicy;
+  const policyCard = byId(buildFindings(currentView, null), "privacy-policy");
   assertSentencesAtMost(policyCard, MAX_CARD_SENTENCE_WORDS);
   assert.match(
     policyCard.lead,
-    /^The Trade Desk, Index Exchange and Crazy Egg, plus 2 others were sent requests during this visit\. However, the policy text matched none of the names this scan knows those companies by\.$/
+    /^The Trade Desk, Index Exchange and Crazy Egg, plus 6 others were sent requests during this visit\. However, the policy text matched none of the names this scan knows those companies by\.$/
   );
-  assert.match(policyCard.evidence, / Policy mentions of Amazon Ads, Oracle Advertising and Yahoo Advertising, plus 1 other are unknown /);
 
   // A verified Reject-all visit whose catalogued services, the longest names
   // first, recorded no response.
@@ -1524,12 +1531,12 @@ test("each Look closer view opens what its sentence says, from its card's branch
   });
 
   // Companies the policy does not appear to name.
-  const unnamed = makeResult({ domains: [makeTrackerDomain("vendor.example", 4, "The Trade Desk", "advertising")] });
+  const unnamed = makeResult({ domains: [makeTrackerDomain("vendor.example", 4, "Criteo", "advertising")] });
   unnamed.privacyPolicy = {
     url: "https://example.com/privacy",
     claims: [],
     mentionedEntities: [],
-    unmentionedEntities: ["The Trade Desk"],
+    unmentionedEntities: ["Criteo"],
     policyTextLength: 5000
   };
   const policy = lookCloserFixture(viewFromV1Report(unnamed), "privacy-policy");
@@ -3605,10 +3612,8 @@ test("a long policy read from a cross-check that withholds cut reads keeps its o
 });
 
 test("policy alias misses are unknown per entity until the cross-check version that could name it", () => {
-  // @6 re-keyed Amazon and Oracle; @7 added the trade names the other five are
-  // usually written under. The Trade Desk is written as its catalog name, so
-  // its misses count at every version. An exact "@6" test re-hedged Amazon and
-  // Oracle on every @7 report.
+  // @6 re-keyed Amazon and Oracle. @7 added trade names. Through @15 even
+  // an exact catalog name could be missed if it spanned multiple text items.
   const hosts: Record<string, string> = {
     "Amazon Ads": "amazon-adsystem.com",
     "Oracle Advertising": "bluekai.com",
@@ -3617,7 +3622,8 @@ test("policy alias misses are unknown per entity until the cross-check version t
     Equativ: "smartadserver.com",
     Magnite: "magnite.com",
     "Microsoft Clarity": "clarity.ms",
-    "The Trade Desk": "adsrvr.org"
+    "The Trade Desk": "adsrvr.org",
+    X: "ads-twitter.com"
   };
   // One entity per visit, so each verdict is read from its own card.
   const unknownAt = (version: string): string[] =>
@@ -3647,11 +3653,13 @@ test("policy alias misses are unknown per entity until the cross-check version t
     }).map(([entity]) => entity).sort();
   const reKeyed = ["Amazon Ads", "Oracle Advertising"];
   const tradeNamed = ["Equativ", "Magnite", "Microsoft Clarity", "Twilio Segment", "Yahoo Advertising"];
-  assert.deepEqual(unknownAt("policy-text-cross-check@5"), [...reKeyed, ...tradeNamed].sort());
-  assert.deepEqual(unknownAt("policy-text-cross-check@6"), tradeNamed);
-  assert.deepEqual(unknownAt("policy-text-cross-check@7"), []);
-  assert.deepEqual(unknownAt("policy-text-cross-check@12"), []);
-  assert.deepEqual(unknownAt("pagegraph-import-unsupported@1"), [...reKeyed, ...tradeNamed].sort());
+  const spaced = ["Equativ", "Magnite", "Microsoft Clarity", "The Trade Desk", "X", "Yahoo Advertising"];
+  const earliest = [...reKeyed, ...tradeNamed, "The Trade Desk", "X"].sort();
+  assert.deepEqual(unknownAt("policy-text-cross-check@5"), earliest);
+  assert.deepEqual(unknownAt("policy-text-cross-check@6"), [...tradeNamed, "The Trade Desk", "X"].sort());
+  for (const revision of [7, 12, 15]) assert.deepEqual(unknownAt("policy-text-cross-check@" + revision), spaced);
+  assert.deepEqual(unknownAt("policy-text-cross-check@16"), []);
+  assert.deepEqual(unknownAt("pagegraph-import-unsupported@1"), earliest);
 });
 
 test("frozen-v1 unclassified services cannot create a tracking-company policy claim", () => {
@@ -6380,14 +6388,14 @@ test("a policy read that stored its full list of unnamed companies discloses the
   const unchecked = "This read checked at most 12 unnamed companies, so 9 more observed tracking companies were not checked: LinkedIn, Lotame and StackAdapt, plus 6 others.";
   assert.equal(
     npr.evidence,
-    `Policy at https://www.npr.org/…/privacy-policy; 0 checkable statements matched; 2 named in the policy, of 11 checked tracking companies with a known result. Policy mentions of Magnite, Amazon Ads and Equativ are unknown because the historical alias matcher was incomplete. ${unchecked}`
+    `Policy at https://www.npr.org/…/privacy-policy; 0 checkable statements matched; 2 named in the policy, of 9 checked tracking companies with a known result. Policy mentions of Magnite, Amazon Ads and Index Exchange, plus 2 others are unknown because the historical alias matcher was incomplete. ${unchecked}`
   );
   assert.ok(npr.lead.endsWith(` ${unchecked}`), npr.lead);
 
   // Synthetic reads: two observed companies, one of them in neither stored list.
   const read = (unmentionedCount: number) => {
     const result = makeResult({
-      domains: [makeTrackerDomain("ads.example.net", 2, "Example Ads", "advertising"), makeTrackerDomain("pixel.example.org", 2, "Example Pixel", "advertising")],
+      domains: [makeTrackerDomain("ads.example.net", 2, "Criteo", "advertising"), makeTrackerDomain("pixel.example.org", 2, "Example Pixel", "advertising")],
       thirdPartyRequests: 4,
       thirdPartyDomains: 2
     });
@@ -6395,7 +6403,7 @@ test("a policy read that stored its full list of unnamed companies discloses the
       url: "https://example.com/privacy",
       claims: [],
       mentionedEntities: [],
-      unmentionedEntities: ["Example Ads", ...Array.from({ length: unmentionedCount - 1 }, (_, index) => `Unobserved Company ${index + 1}`)],
+      unmentionedEntities: ["Criteo", ...Array.from({ length: unmentionedCount - 1 }, (_, index) => `Unobserved Company ${index + 1}`)],
       policyTextLength: 5000
     };
     return byId(buildFindings(viewFromV1Report(result), null), "privacy-policy");
@@ -6410,6 +6418,6 @@ test("a policy read that stored its full list of unnamed companies discloses the
 
 test("the reader's cap is the producer's one historical constant, not a copy", () => {
   const source = readFileSync(path.join(process.cwd(), "lib", "report-findings.ts"), "utf8");
-  assert.match(source, /import \{ HISTORICAL_MAX_UNMENTIONED_ENTITIES, MAX_POLICY_TEXT_CHARS \} from "\.\/privacy-policy";/);
+  assert.match(source, /import \{ HISTORICAL_MAX_UNMENTIONED_ENTITIES, MAX_POLICY_TEXT_CHARS, policyEntityAliases \} from "\.\/privacy-policy";/);
   assert.doesNotMatch(source, /unmentionedEntities\.length === 12\b|at most 12 unnamed/);
 });
