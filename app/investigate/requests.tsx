@@ -104,6 +104,7 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
   const limit = Math.max(1, ...rows.map(r => r.request.startedAtMs + (r.request.durationMs ?? 0)));
   const start = page * PAGE_SIZE;
   const list = matches.slice(start, start + PAGE_SIZE);
+  const atEnd = start + list.length >= matches.length;
   const active = list.find(r => r.index === selected) ?? list[0];
   useEffect(() => { details.current?.scrollTo({ top: 0 }); }, [active]);
   useEffect(() => {
@@ -184,10 +185,11 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
           })}
         </div>
         <div className={s.pager}>
-          <button type="button" disabled={!page} onClick={() => { setPage(page - 1); setSelected(undefined); }}>Previous</button>
+          <button type="button" aria-disabled={!page}
+            onClick={() => { if (page) { setPage(page - 1); setSelected(undefined); } }}>Previous</button>
           <span>{start + 1}–{start + list.length} of {matches.length}</span>
-          <button type="button" disabled={start + list.length >= matches.length}
-            onClick={() => { setPage(page + 1); setSelected(undefined); }}>Next</button>
+          <button type="button" aria-disabled={atEnd}
+            onClick={() => { if (!atEnd) { setPage(page + 1); setSelected(undefined); } }}>Next</button>
         </div>
       </div>
       <div ref={details} tabIndex={0} role="region" aria-label="Request details" className={s.detail}>

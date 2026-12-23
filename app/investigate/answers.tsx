@@ -74,8 +74,9 @@ function Requests({ records, ...props }: Props & { records: Trace[] }) {
     <p role="status">{items.length ? "Showing " + (start + 1) + " to " + Math.min(items.length, start + size) + " of " + items.length :
       "No selected requests match. Other formats or missing activity may be outside coverage."}</p>
     {items.length > size && <div className={s.actions}>
-      <button type="button" disabled={!page} onClick={() => setPage(page - 1)}>Previous requests</button>
-      <button type="button" disabled={start + size >= items.length} onClick={() => setPage(page + 1)}>Next requests</button>
+      <button type="button" aria-disabled={!page} onClick={() => { if (page) setPage(page - 1); }}>Previous requests</button>
+      <button type="button" aria-disabled={start + size >= items.length}
+        onClick={() => { if (start + size < items.length) setPage(page + 1); }}>Next requests</button>
     </div>}
     {items.slice(start, start + size).map(t => <div className={c.finding} key={t.visit + "-" + t.position}>
       <h4>{t.visit} · #{t.position} · <bdi>{siteLabel(t.destination)}</bdi></h4>

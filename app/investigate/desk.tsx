@@ -46,6 +46,7 @@ function FileDetails({ file, kind, heading }: {
       <div className={s.kicker}>{kind}</div>
       <h2 tabIndex={-1} ref={heading} dir="ltr">{label("journey" in file ? file.journey.site : file.report.canonicalDomain)}</h2>
       <div className={s.muted}>{recorded} · {"journey" in file ? "Chromium " + file.journey.chromium : label(file.report.provenance.scannerVersion)}</div>
+      {"report" in file && <div className="print-only">Report ID · {file.report.reportId}</div>}
     </div>
     <details>
       <summary>Check SHA-256</summary>
@@ -210,6 +211,10 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
         <noscript>Enable JavaScript to inspect a report in this browser.</noscript>
       </section>
     </div>
+    {(first || study || book) && <p className="print-only">
+      Printed selection · Other visits, tabs, results and private notes may be omitted. Keep the original evidence files.
+      {error && " A file failed to open. This is the previous evidence."}
+    </p>}
     {lookupOrigin && <PublicLookup key={lookupOrigin} origin={lookupOrigin} base={base} rows={rows} />}
     {book && <VisitReviewBoundary key={revision}>
       <CasePanel initial={book.value} fresh={book.fresh} onDirty={setDirty} show={value => {

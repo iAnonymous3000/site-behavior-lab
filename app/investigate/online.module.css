@@ -115,7 +115,7 @@ div.result { border-top: 0; padding-top: 0; }
   .report section { margin-block: 1.4rem; }
 }
 @media print {
-  .bar, .refs, .report button { display: none; }
+  .bar, .setup, .refs, .outline, .report button:not([aria-pressed=true]) { display: none; }
   .report, .report table { max-width: 100%; font-size: 10pt; }
   .report table { min-width: 0; }
   .report section, .report p { max-width: none; }
@@ -133,6 +133,7 @@ div.result { border-top: 0; padding-top: 0; }
 .sequence p { margin: .25rem 0 0; }
 
 .report { overflow-wrap: anywhere; }
+.report th, .report td { overflow-wrap: break-word; }
 .coverage { margin-top: 1rem; border-top: 1px solid var(--a-rule); padding-top: .8rem; }
 .coverage dl { margin: 1rem 0; }
 .check {

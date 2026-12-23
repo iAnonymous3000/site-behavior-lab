@@ -57,8 +57,19 @@
 }
 .desk input[hidden] { display: none; }
 .desk button, .panel button, .desk summary, .panel summary { cursor: pointer; }
-.desk button:hover:enabled, .panel button:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
-.desk button:disabled, .panel button:disabled { cursor: default; opacity: .55; }
+.desk button:hover:enabled:not([aria-disabled=true]), .panel button:hover:enabled:not([aria-disabled=true]) { text-decoration: underline; text-underline-offset: 3px; }
+.desk button:is(:disabled, [aria-disabled=true]), .panel button:is(:disabled, [aria-disabled=true]) { cursor: default; opacity: .55; }
+@media (forced-colors: active) {
+  .desk button[aria-pressed=true], .panel button[aria-pressed=true] {
+    outline: 3px solid Highlight;
+    outline-offset: -4px;
+  }
+  .desk button[aria-pressed=true]:focus-visible, .panel button[aria-pressed=true]:focus-visible {
+    outline: 4px double Highlight;
+    outline-offset: 2px;
+    text-decoration: underline;
+  }
+}
 .choices button[aria-pressed=true] {
   background: var(--a-prussian);
   border-color: var(--a-prussian);
@@ -218,9 +229,6 @@
   .actions button { padding-inline: 11px; }
   .tabs button { padding-inline: 6px; }
 }
-@media print {
-  .desk, .panel { display: none; }
-}
 
 .findings {
   margin: 16px 0;
@@ -272,6 +280,7 @@
 .controlGrid { position: relative; min-width: 0; max-width: 100%; overflow: auto; margin: 12px 0 18px; }
 .controlGrid table { border-collapse: collapse; width: 100%; min-width: 38rem; }
 .controlGrid th, .controlGrid td { text-align: left; padding: 8px; border-bottom: 1px solid var(--a-rule); }
+.controlGrid tbody th[scope="row"] { font-size: .95rem; letter-spacing: normal; text-transform: none; }
 .controlGrid thead { background: var(--a-bench); }
 .controlGrid td { font: 500 .95rem/1.35 var(--a-mono); }
 .samples { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
@@ -308,3 +317,22 @@
 .questions details[open] { padding: 8px 12px 14px; background: var(--a-paper); border: 1px solid var(--a-rule); margin-block: 6px; }
 .questions button { overflow-wrap: anywhere; }
 .questions .actions { margin: 12px 0; }
+
+@media print {
+  /* The desk and panels contain the evidence. Keep selection labels and
+     request rows, but omit setup, editable values and action buttons. */
+  .desk .start, .desk .filters, .desk label:has(input, textarea),
+  .desk input, .desk textarea, .desk button:not([aria-pressed=true]) {
+    display: none !important;
+  }
+  .desk, .desk .split, .desk .file, .desk .panel { display: block; }
+  .desk .list button[aria-pressed] { display: grid !important; break-inside: avoid; }
+  .desk .controlGrid td button[aria-pressed] { display: inline !important; }
+  .desk button[aria-pressed=true] { font-weight: bold; border: 2px solid currentColor; }
+  .desk button[aria-pressed] { color: black; background: transparent; }
+  .desk .controlGrid { overflow: visible; }
+  .desk .controlGrid table { min-width: 0; table-layout: fixed; }
+  .desk .controlGrid :is(th, td) { font-size: 9pt; padding: 4px; }
+  .desk .controlGrid th[scope=row] { font-size: 9pt; }
+  .desk .controlGrid tr { break-inside: avoid; }
+}

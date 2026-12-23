@@ -2,6 +2,7 @@
 
 import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { plural } from "@/lib/text-format";
 import { channelCounts, requestSummary } from "@/lib/v3/online/activity";
 import { analyze, type Analysis } from "@/lib/v3/online/analysis";
@@ -74,7 +75,7 @@ function Sequence({ report, show }: { report: Analysis; show: Show }) {
   const profile = report.sequence[index];
   if (!profile) return null;
   return <section>
-    <h3>From the first choice to reopening</h3>
+    <h3 tabIndex={-1}>From the first choice to reopening</h3>
     <p>Times start just before navigation. The browser opens a new document for the final check.
       ID numbers can only be compared within one test profile.</p>
     {report.sequence.length > 1 && <div className={s.choices}>
@@ -202,6 +203,7 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
 
 function Recipients({ report, show }: { report: Analysis; show: Show }) {
   const [limit, setLimit] = useState(8);
+  const body = useRef<HTMLTableSectionElement>(null);
   return <section>
     <h3 id="report-recipients" tabIndex={-1}>Which destinations were recorded?</h3>
     <p>Grouped by registrable domain, including discovery and partial visits. The additional signal pair is excluded.
@@ -209,10 +211,10 @@ function Recipients({ report, show }: { report: Analysis; show: Show }) {
       The sender may use its own domain for an outside service. Ownership labels are catalog matches.</p>
     <div className={s.controlGrid} role="region" tabIndex={0} aria-label="Destinations and responses">
       <table>
-        <caption>{plural(report.recipients.length, "recorded domain")} · Responses may include cache hits</caption>
+        <caption>{plural(report.recipients.length, "recorded domain")}{report.recipients.length > limit && " · Showing the first " + limit} · Responses may include cache hits</caption>
         <thead><tr><th scope="col">Destination</th><th scope="col">Attempts</th><th scope="col">2xx</th>
           <th scope="col">Scripts</th><th scope="col">POST</th><th scope="col">After confirmation on the same page</th></tr></thead>
-        <tbody>{report.recipients.slice(0, limit).map(r => <tr key={r.site}>
+        <tbody ref={body}>{report.recipients.slice(0, limit).map(r => <tr key={r.site}>
           <th scope="row"><bdi>{r.site}</bdi>
             <div className={s.muted}>{r.thirdParty ? "Third party" : "Same site"}{r.service && " · " + r.service}</div>
             {!!r.formats.size && <div className={s.muted}>Request patterns · {[...r.formats].join(", ")}</div>}
@@ -221,7 +223,10 @@ function Recipients({ report, show }: { report: Analysis; show: Show }) {
         </tr>)}</tbody>
       </table>
     </div>
-    {report.recipients.length > limit && <button type="button" onClick={() => setLimit(n => n + 20)}>Show more destinations</button>}
+    {report.recipients.length > limit && <button type="button" onClick={() => {
+      flushSync(() => setLimit(limit + 20));
+      body.current?.rows[limit]?.querySelector("button")?.focus();
+    }}>Show more destinations</button>}
     <p className={s.muted}>Script, POST and after-confirmation counts include only successful responses. The last column covers requests
       first observed after confirmation in that document. The refusal timeline provides stricter timing for decoded events.</p>
   </section>;
@@ -302,12 +307,22 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
   const [selected, setSelected] = useState<Reference>(() => report.headline.refs.find(r => r.sample.visit) ?? ref(report.all[0]));
   const [expected, setExpected] = useState("");
   const [downloadRequested, setDownloadRequested] = useState(false);
-  const [last, setLast] = useState<HTMLElement | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const [last, setLast] = useState<{ trigger: HTMLButtonElement; heading?: HTMLElement | null } | null>(null);
   const focus = useRef<HTMLHeadingElement>(null);
   const show: Show = (r, trigger) => {
-    setLast(trigger);
+    const heading = trigger.closest("section, details")?.querySelector<HTMLElement>("h3, summary");
+    setLast({ trigger, heading });
     setSelected(r);
     requestAnimationFrame(() => focus.current?.focus());
+  };
+  const back = () => {
+    if (!last) return;
+    const target = last.trigger.isConnected ? last.trigger : last.heading?.isConnected ? last.heading : title.current;
+    for (let node: HTMLElement | null = target; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+    }
+    target?.focus();
   };
   const check = digestInput(expected);
   const list = report.all.filter(s => s.visit);
@@ -324,7 +339,8 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
   return <article className={c.report} aria-label="Investigation report">
     <header className={c.result}>
       <div className={s.kicker}>{imported ? "Imported evidence · No new visits" : "Online investigation"} · {file.startedAt.slice(0, 10)} UTC</div>
-      <h2><bdi>{new URL(file.intent.origin).hostname}</bdi></h2>
+      <h2 ref={title} tabIndex={-1}><bdi>{new URL(file.intent.origin).hostname}</bdi></h2>
+      <p className="print-only">Printed selection · Other visits and filtered or paged results may be omitted. Keep the evidence JSON.</p>
       <p>{STOP[file.stop]} · {report.region}</p>
       {file.location && <details>
         <summary>How the scanner location was checked</summary>
@@ -344,7 +360,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
     {file.stop === "interrupted" && <p className={s.notice} role="status">Partial report.
       Only finished visits that passed consistency checks are included. The partial digest was calculated in this tab.</p>}
     <section className={c.lead}>
-      <h3>{headline.question}</h3>
+      <h3 tabIndex={-1}>{headline.question}</h3>
       <p>{headline.answer}</p><p className={s.muted}>{headline.limit}</p>
       {flagged?.signalLead && <div className={c.passage}>
         {headline.key !== flagged.kind && <><p>{flagged.signalLead.answer}</p><p className={s.muted}>{flagged.limit}</p></>}
@@ -402,7 +418,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
     </details>}
     <Answers key={"answers-" + bundle.sha256} bundle={bundle} report={report} show={show} />
     {report.visitor && <section>
-      <h3>{report.visitor.question}</h3>
+      <h3 tabIndex={-1}>{report.visitor.question}</h3>
       <p>{report.visitor.answer}</p><p className={s.muted}>{report.visitor.limit}</p>
       <Pointers items={report.visitor.refs} show={show} />
     </section>}
@@ -432,7 +448,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
       <NextStep lead={{ domain: new URL(file.origin).hostname, agency: office?.agency, date: file.startedAt.slice(0, 10),
         question: "Can you clarify this question and identify the applicable settings? " + headline.question,
         observation: headline.answer, limit: headline.limit }} />
-      <h3>How to read this result</h3>
+      <h3 tabIndex={-1}>How to read this result</h3>
       {report.method.map(q => <p key={q}>{q}</p>)}
       <p>Aliases relate identifiers only within a single profile. D marks discovery. P marks a profile followed by the visit number.</p>
     </section>
@@ -447,7 +463,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
             </option>)}
           </select>
         </label>
-        {last && <button type="button" onClick={() => last.focus()}>Back to finding</button>}
+        {last && <button type="button" onClick={back}>Back to finding</button>}
       </div>
       <Detail key={selected.sample.id} record={selected} />
     </section>

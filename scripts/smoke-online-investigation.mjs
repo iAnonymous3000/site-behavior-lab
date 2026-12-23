@@ -222,6 +222,11 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     }
     await width();
     await accessibility(page, "online investigation result");
+    await page.emulateMedia({ media: "print" });
+    assert.ok(await report.getByRole("heading", { level: 2 }).first().isVisible());
+    assert.ok(await report.getByText(/Printed selection/).isVisible());
+    assert.equal(await button("Save report").count(), 0);
+    await page.emulateMedia({ media: "screen" });
     await capture?.(page, "report");
     assert.equal(await button("Start a private case").count(), 0, "no private file controls on the bot-check page");
     assert.equal(await page.locator("input[type=file]").count(), 0);
@@ -362,6 +367,11 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     assert.equal(await draft.inputValue(), longDraft);
     assert.ok(await button("Append entry").isDisabled());
     await draft.fill("Never export this note · hidden-marker");
+    await page.emulateMedia({ media: "print" });
+    assert.ok(await page.getByRole("heading", { name: /Private case/ }).isVisible());
+    assert.ok(await page.getByText(/Original file SHA-256/).first().isVisible());
+    assert.equal(await draft.isVisible(), false);
+    await page.emulateMedia({ media: "screen" });
     assert.ok(await button("Save private case").isDisabled());
     assert.ok(await button("Add a later study").isDisabled());
     assert.ok(await page.getByLabel("Study to review").isDisabled());

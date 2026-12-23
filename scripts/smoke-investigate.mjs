@@ -46,6 +46,11 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await page.evaluate(() => document.fonts.ready);
     await checkWidth();
     await checkAccessibility(page, "the investigation example");
+    await page.emulateMedia({ media: "print" });
+    assert.ok(await page.getByRole("region", { name: "Visit investigation" }).isVisible());
+    assert.ok(await page.getByText(/Report ID ·/).first().isVisible());
+    assert.equal(await button("Open report").count(), 0);
+    await page.emulateMedia({ media: "screen" });
     await page.emulateMedia({ colorScheme: "dark" });
     await checkAccessibility(page, "the investigation example in dark mode");
     const before = await storage();
@@ -71,7 +76,7 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await page.getByRole("region", { name: "Source row /leadArm/network/48" }).waitFor();
     await page.getByText("Draft a question or records request").click();
     await page.getByLabel("Intended recipient").selectOption("federal");
-    const draft = page.getByRole("region", { name: "Draft text" });
+    const draft = page.getByRole("group", { name: "Draft text" });
     assert.match(await draft.innerText(), /Department of Health and Human Services/);
     assert.match(await draft.innerText(), /existing records/);
     await checkWidth();
@@ -226,6 +231,9 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await study.locator('[data-match="true"]').filter({hasText:"service-worker"}).waitFor();
     await checkWidth();
     await checkAccessibility(page, "local consent journey at 320px");
+    await page.emulateMedia({ media: "print" });
+    assert.ok(await study.getByRole("heading", { name: "Inspect a visit" }).isVisible());
+    await page.emulateMedia({ media: "screen" });
     await study.locator("summary").filter({hasText:"Coverage and exports"}).click();
     const reportDownload = page.waitForEvent("download");
     await button("Export Markdown").click();
