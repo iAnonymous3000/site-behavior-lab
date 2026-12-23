@@ -127,7 +127,7 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
       { file: FINGERPRINT_PROBE, text: "if (Array.isArray(args[0])) {" },
       { file: FINGERPRINT_PROBE, text: "if (allowedHints.has(hint)) hints.add(hint);" },
       { file: FINGERPRINT_PROBE, text: "if (newHint) hintExamples.add(event);" },
-      { file: FINGERPRINT_PROBE, text: "for (const e of hintExamples) if (!retained.has(e)) thresholdEvidence.push(copy(e));" },
+      { file: FINGERPRINT_PROBE, text: "for (const e of hintExamples) if (!retained.has(e)) append(thresholdEvidence, copy(e));" },
       { file: FINGERPRINT_PROBE, text: "if (!names.some(name => HIGH_ENTROPY_HINTS.has(name))) continue;" },
       { file: FINGERPRINT_PROBE, text: "count: hintRequests.length," },
       { file: FINGERPRINT_PROBE, text: "...collectMeta(hintRequests)," },

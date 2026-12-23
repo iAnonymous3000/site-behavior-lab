@@ -27,6 +27,7 @@ import { networkPartyIssueV3, networkSummaryMatchesV3, recordedCookieCountsV3, r
 import { filterTrackingCnameCloaksV3 } from "../cname-hosts";
 import {
   beaconDisplayNamesV3,
+  confirmedWebSocketHostV3,
   countElevatedFingerprintKindsV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
@@ -295,7 +296,6 @@ export function evaluateDiffComparabilityV3(
     notes.push("The visits did not record their outgoing network locations. The locations may differ.");
   }
   if (mapping) notes.push("Declared environment comparison. The mapping comes from the caller.");
-  if (!globalReasons.length) notes.push(SINGLE_PAIR_NOTE);
 
   if (previous.reportId === current.reportId) {
     globalReasons.push(
@@ -375,29 +375,21 @@ export function evaluateDiffComparabilityV3(
     globalReasons.push(
       `Insufficient evidence: browser locale settings differ (baseline: ${previous.provenance.locale}; current: ${current.provenance.locale}).`
     );
-    notes.push(
-      `Browser locales differ (${previous.provenance.locale} vs ${current.provenance.locale}); localized banners, content, and trackers may vary.`
-    );
   }
   if (previous.provenance.timezone !== current.provenance.timezone) {
     globalReasons.push(
       `Insufficient evidence: browser timezone settings differ (baseline: ${previous.provenance.timezone}; current: ${current.provenance.timezone}).`
     );
-    notes.push(
-      `Browser timezones differ (${previous.provenance.timezone} vs ${current.provenance.timezone}); geo-dependent consent banners or trackers may vary.`
-    );
   }
 
-  if (previous.canonicalDomain.toLowerCase() !== current.canonicalDomain.toLowerCase()) {
+  if (mapping && previous.canonicalDomain.toLowerCase() !== current.canonicalDomain.toLowerCase()) {
     notes.push(`Comparing different domains (${previous.canonicalDomain} and ${current.canonicalDomain}).`);
-  }
-  if (previous.provenance.egressRegion !== current.provenance.egressRegion) {
-    notes.push("Egress regions differ. Location can change the content and services a page loads.");
   }
   if (previous.provenance.buildCommit !== current.provenance.buildCommit) {
     notes.push("The scanner build changed between visits.");
   }
 
+  if (!globalReasons.length) notes.push(SINGLE_PAIR_NOTE);
   const families = {} as Record<DiffFamilyNameV3, DiffFamilyComparabilityV3>;
   if (globalReasons.length > 0) {
     for (const family of ALL_DIFF_FAMILIES) {
@@ -592,6 +584,7 @@ export function evaluateDiffComparabilityV3(
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
       ...evaluateProbePair("network capture (required for entity attribution)", prevArm.probes.network, currArm.probes.network),
+      ...evaluateProbePair("WebSocket capture (required for service attribution)", prevArm.probes.websockets, currArm.probes.websockets),
       ...evaluateProbePair("CNAME uncloaking (required for cloaked entity attribution)", prevArm.probes.cname, currArm.probes.cname)
     ],
     policy: [
@@ -616,6 +609,16 @@ export function evaluateDiffComparabilityV3(
     } else {
       families[family] = { status: "comparable", reasons: [] };
     }
+  }
+
+  const previousFields = prevArm.keystrokes.fieldsTyped;
+  const currentFields = currArm.keystrokes.fieldsTyped;
+  if (previousFields > 0 && currentFields > 0 && previousFields !== currentFields) {
+    const count = (n: number) => n + (n === 1 ? " field" : " fields");
+    notes.push(`The typing test reached ${count(previousFields)} in the earlier visit and ${count(currentFields)} in the later visit. Differences in coverage can change the results.`);
+  }
+  if (prevArm.policy && currArm.policy && prevArm.policy.url !== currArm.policy.url) {
+    notes.push("The visits read different policy addresses. Check that the pages cover the same service and audience.");
   }
 
   if (families.entities.status === "comparable") {
@@ -677,6 +680,36 @@ function beaconContactFields(arm: ScanArmV3): Set<string> {
   }));
 }
 
+function visitServices(
+  report: ScanReportV3, firstPartyDomain: string | null, cnameCloaks: ScanArmV3["cnameCloaks"], excludeListAttributed: boolean
+) {
+  const { network, summary, websockets } = report.leadArm;
+  const rows = network.length ? extractAllArmEntitiesV3({
+    network, catalogDigest: report.provenance.engineVersions.entityCatalogDigest,
+    cnameCloaks, firstPartyDomain, excludeListAttributed
+  }) : summary.topEntities;
+  const names = new Set(rows.map(row => row.entity));
+  for (const ws of websockets) {
+    const service = ws.entity;
+    if (!ws.thirdParty || !service || !confirmedWebSocketHostV3(ws) ||
+        (excludeListAttributed && service.confidence === "shields-list")) continue;
+    if (typeof service.entity === "string" && service.entity) names.add(service.entity);
+  }
+  return names;
+}
+
+export function newServiceAlertV3(
+  comparability: TemporalReportDiffV3["comparability"], names: string[]
+): WatchRegressionAlertV3 | null {
+  if (comparability.families.entities.status !== "comparable" || !names.length) return null;
+  return {
+    kind: "new-tracking-entities",
+    severity: "medium",
+    title: `${names.length} new tracking/service ${names.length === 1 ? "entity" : "entities"} appeared`,
+    detail: `Added: ${names.slice(0, 8).join(", ")}.`
+  };
+}
+
 export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3, mapping?: PageMappingV3): TemporalReportDiffV3 {
   const prevS = previous.leadArm.summary;
   const currS = current.leadArm.summary;
@@ -692,30 +725,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
     hasIncompleteFilterListsV3(previous.leadArm) ||
     hasIncompleteFilterListsV3(current.leadArm);
 
-  const prevEntities = new Set(
-    (previous.leadArm.network.length > 0
-      ? extractAllArmEntitiesV3({
-          network: previous.leadArm.network,
-          catalogDigest: previous.provenance.engineVersions.entityCatalogDigest,
-          cnameCloaks: prevCnameCloaks,
-          firstPartyDomain: prevSiteDomain,
-          excludeListAttributed: excludeListAttributedEntities
-        })
-      : prevS.topEntities
-    ).map((e) => e.entity)
-  );
-  const currEntities = new Set(
-    (current.leadArm.network.length > 0
-      ? extractAllArmEntitiesV3({
-          network: current.leadArm.network,
-          catalogDigest: current.provenance.engineVersions.entityCatalogDigest,
-          cnameCloaks: currCnameCloaks,
-          firstPartyDomain: currSiteDomain,
-          excludeListAttributed: excludeListAttributedEntities
-        })
-      : currS.topEntities
-    ).map((e) => e.entity)
-  );
+  const prevEntities = visitServices(previous, prevSiteDomain, prevCnameCloaks, excludeListAttributedEntities);
+  const currEntities = visitServices(current, currSiteDomain, currCnameCloaks, excludeListAttributedEntities);
   // The lists stay as recorded; every reader surface reads them only when the
   // entities family is comparable, so an empty list never stands in for a
   // withheld comparison.
@@ -852,7 +863,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
 
   const tpDelta = currNetCounts.thirdPartyDomains - prevNetCounts.thirdPartyDomains;
   if (comparability.families.network.status === "comparable") {
-    if (tpDelta >= 5 || (prevNetCounts.thirdPartyDomains > 0 && tpDelta / prevNetCounts.thirdPartyDomains >= 0.25 && tpDelta >= 3)) {
+    if (tpDelta >= 5 || (tpDelta >= 3 && tpDelta >= 0.25 * prevNetCounts.thirdPartyDomains)) {
       regressions.push({
         kind: "third-party-domain-spike",
         severity: "medium",
@@ -869,18 +880,9 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
     }
   }
 
-  if (
-    comparability.families.entities.status === "comparable" &&
-    entitiesAdded.length > 0 &&
-    !regressions.some((r) => r.kind === "third-party-domain-spike")
-  ) {
-    regressions.push({
-      kind: "new-tracking-entities",
-      severity: "medium",
-      title: `${entitiesAdded.length} new tracking/service ${entitiesAdded.length === 1 ? "entity" : "entities"} appeared`,
-      detail: `Added: ${entitiesAdded.slice(0, 8).join(", ")}.`
-    });
-  }
+  // The spike alert already names the added services. A repeat still evaluates both rules independently.
+  const serviceAlert = newServiceAlertV3(comparability, entitiesAdded);
+  if (serviceAlert && !regressions.some(r => r.kind === "third-party-domain-spike")) regressions.push(serviceAlert);
 
   if (comparability.families.policy.status === "comparable") {
     const prevUnmentioned = previous.leadArm.policy?.unmentionedEntities.length ?? 0;

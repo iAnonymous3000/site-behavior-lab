@@ -74,12 +74,12 @@ function minimalReport(id: string, domain: string): ScanReportV3 {
     provenance: {
       schemaVersion: 3,
       scannerVersion: SCANNER_V3_VERSION,
-      buildCommit: "test",
+      buildCommit: "d".repeat(40),
       engineVersions: {
         chromium: "159.0",
         playwright: "1.65.1",
         adblockRust: "0.12.5",
-        filterListsDigest: "abc",
+        filterListsDigest: "a".repeat(64),
         entityCatalogDigest: "def"
       },
       egressRegion: "us-east",
@@ -1252,6 +1252,8 @@ function historicalStorageReport() {
   const reportId = "20261211-aaaabbbbccccdddd1111222233334444";
   const historical = minimalReport(reportId, "shop.example");
   historical.provenance.scannerVersion = "sbl-v3.4.0";
+  historical.provenance.buildCommit = "test";
+  historical.provenance.engineVersions.filterListsDigest = "abc";
   delete historical.leadArm.keystrokes.discovery;
   // Preserve the original archive bytes, including the older typing status.
   historical.leadArm.probes.keystrokes = { status: "complete" };
@@ -1595,6 +1597,9 @@ test("Mixed storage keys and cookie names keep token checks before URL or length
   const uuid = "00000000-0000-4000-a000-000000000001";
   const asset = "https://cdn.example/theme.css?version=1";
   const cases = [
+    ["cache:/account/settings?private-key=private-value", "cache:/account/settings"],
+    ["store/path#private-value", "store/path"],
+    ['https://cdn.example/offer"today?private-value', "https://cdn.example/offer%22today"],
     [`item:${uuid}:${asset}`, "[redacted-token]"],
     [`item:${"z".repeat(100)}:${uuid}:${asset}`, "[redacted-token]"],
     [`item:${"z".repeat(104)}:${asset}`, "[truncated]"],
@@ -1788,7 +1793,7 @@ test("Regional worker results use the public view and reject residual secrets", 
   assert.equal("darkPatternScore" in dispatched.report.leadArm.consent.banner, false);
 
   const regionalLeaky = structuredClone(regionalLegacy);
-  regionalLeaky.provenance.buildCommit = awsKey;
+  regionalLeaky.provenance.engineVersions.chromium = awsKey;
   await assert.rejects(
     () =>
       dispatchScanV3(
@@ -1809,4 +1814,32 @@ test("Regional worker results use the public view and reject residual secrets", 
       ),
     /forbidden secret pattern/i
   );
+});
+
+test("secret-looking hosts, null origin headers and capped cookie paths reach a safe fixed point", () => {
+  for (const prefix of ["GHp_", "sk_live_", "AKIA"]) {
+    const report = makeSyntheticReportV3();
+    const arm = report.leadArm;
+    const host = prefix + "q".repeat(24) + ".example";
+    const request = arm.network[1];
+    request.domain = request.registrableDomain = host;
+    request.url = "https://" + host + "/asset";
+    request.requestHeaders.origin = "null";
+    Object.assign(request.entity!, { entity: host, parentOrg: host, matchedDomain: host });
+    arm.summary.topEntities.push({ entity: host, parentOrg: host, category: "analytics", domains: 1, requests: 1 });
+    request.responseHeaders.accessControlAllowOrigin = "null";
+    request.initiator = { type: "script", scriptUrl: request.url, scriptDomain: host };
+    arm.cookies[0].path = "/" + Array(11).fill("example-part").join("/");
+    const clean = redactScanReportV3(report);
+    const safe = clean.leadArm.network[1];
+    assert.equal(safe.requestHeaders.origin, "null");
+    assert.equal(safe.responseHeaders.accessControlAllowOrigin, "null");
+    assert.equal(safe.domain, "redacted-token.example");
+    assert.equal(safe.url, "https://redacted-token.example/asset");
+    assert.ok(!JSON.stringify(clean).includes("q".repeat(24)));
+    assert.match(clean.leadArm.cookies[0].path, /^(?:\/example-part)+\/\[truncated\]$/);
+    assert.ok(clean.leadArm.cookies[0].path.length <= 128);
+    assertNoUnredactedSecretsV3(clean);
+    assert.deepEqual(redactScanReportV3(clean), clean);
+  }
 });

@@ -406,7 +406,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // Align party classification with the browser after redirects and later
     // document changes. The URL is redacted with the rest of the report.
     const recordDestination = () => {
-      const current = page.url();
+      const url = page.url();
+      const current = /^https?:\/\//i.test(url) ? url : collector!.lastWebDestination();
+      if (!current) return;
       if (!URL.canParse(current)) return;
       const { protocol, hostname } = new URL(current);
       if ((protocol !== "http:" && protocol !== "https:") || !hostname) return;

@@ -757,6 +757,7 @@ test("v3 redaction is idempotent, strips queries/tokens/emails, and validates cl
     finalUrl: "https://shop.example/?token=abc",
     leadArm: {
       ...bad.leadArm,
+      summary: { topEntities: [] },
       finalUrl: "https://shop.example/?token=abc",
       websockets: [],
       serviceWorkers: [],
@@ -921,12 +922,12 @@ test("capped or unavailable cookie probes withhold numeric cookiesDelta across b
     provenance: {
       schemaVersion: 3,
       scannerVersion: "sbl-v3.2.0",
-      buildCommit: "test",
+      buildCommit: "d".repeat(40),
       engineVersions: {
         chromium: "136",
         playwright: "1.55",
         adblockRust: "0.9",
-        filterListsDigest: "abc",
+        filterListsDigest: "a".repeat(64),
         entityCatalogDigest: "def"
       },
       egressRegion: "WNAM/San-Jose/US",
@@ -961,12 +962,12 @@ test("validateScanReportV3 accepts localhost and [::1] loopback targets while re
     provenance: {
       schemaVersion: 3,
       scannerVersion: "sbl-v3.2.0",
-      buildCommit: "test",
+      buildCommit: "d".repeat(40),
       engineVersions: {
         chromium: "136",
         playwright: "1.55",
         adblockRust: "0.9",
-        filterListsDigest: "abc",
+        filterListsDigest: "a".repeat(64),
         entityCatalogDigest: "def"
       },
       egressRegion: "local",
@@ -1122,12 +1123,12 @@ test("redaction handles long adversarial URL paths in linear time, preserves all
     provenance: {
       schemaVersion: 3,
       scannerVersion: "sbl-v3.2.0",
-      buildCommit: "test",
+      buildCommit: "d".repeat(40),
       engineVersions: {
         chromium: "136",
         playwright: "1.55",
         adblockRust: "0.9",
-        filterListsDigest: "abc",
+        filterListsDigest: "a".repeat(64),
         entityCatalogDigest: "def"
       },
       egressRegion: "local",

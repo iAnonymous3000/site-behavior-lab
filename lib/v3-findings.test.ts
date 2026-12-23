@@ -1,3 +1,4 @@
+import { agentMethodologyV3 } from "./v3/agent-methodology";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -22,7 +23,7 @@ test("the archived Mozilla comparison separates same-site beacons from third-par
   assert.deepEqual(result.visits.map(v=>v.cookies),[2,2,0]);
   assert.match(result.visits[1].answer,/same-site/i);
   assert.match(result.comparisons[0].answer!,/both visits/);
-  assert.match(result.comparisons[1].answer!,/Only visit 1/);
+  assert.match(result.comparisons[1].answer!,/Only the baseline visit/);
   assert.ok(!result.visits.some(v=>v.clicked));
   assert.ok(result.visits[0].analytics.groups[0].events.includes("page_view"));
   let text = "";
@@ -89,6 +90,7 @@ test("answers project a closed vocabulary and point into the exact published evi
     const findings=findingsV3(report);
     const agent=readAgentReport(entry.reportId)!;
     assert.equal(sha(agent.findings),agent.entry.findingsSha256);
+    assert.deepEqual(Object.keys(agent.entry).sort(), Object.keys(agentMethodologyV3().reportFields).sort());
     assert.deepEqual(JSON.parse(agent.findings),{sourceUrl:agent.entry.sourceUrl,sourceSha256:entry.sha256,...findings});
     const arms=[report.leadArm,...report.comparisonArms];
     assert.equal(arms.length,findings.visits.length);

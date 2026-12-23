@@ -353,12 +353,12 @@ export function makeSyntheticReportV3(overrides: Partial<ScanReportV3> = {}): Sc
     provenance: {
       schemaVersion: SCAN_REPORT_V3_SCHEMA_VERSION,
       scannerVersion: SCANNER_V3_VERSION,
-      buildCommit: "deadbeef1234",
+      buildCommit: "d".repeat(40),
       engineVersions: {
         chromium: "136.0.0.0",
         playwright: "1.65.1",
         adblockRust: "0.9.6",
-        filterListsDigest: "lists-digest-v1",
+        filterListsDigest: "a".repeat(64),
         entityCatalogDigest: "catalog-digest-v1"
       },
       egressRegion: "us-east",

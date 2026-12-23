@@ -1,3 +1,4 @@
+import { supportsReportHostname } from "./url-normalization";
 import { isPublishedAddressShape } from "./connection-inspection-address";
 import { isIpAddress, isPublicIpAddress } from "./ip-safety";
 import { REPORT_ID_PATTERN } from "./report-validation";
@@ -22,7 +23,7 @@ export function isScannableHostname(hostname: string): boolean {
   // Percent-encoding in a host is never a real host; it is Chromium salvaging bytes a
   // host may not contain (spaces, control characters) rather than failing the parse.
   if (hostname.includes("%")) return false;
-  if (/[\s_]/.test(hostname)) return false;
+  if (!supportsReportHostname(hostname)) return false;
   if (isIpAddress(hostname)) return isPublicIpAddress(hostname);
   if (/(?:^|\.)(?:local|localhost|internal)\.?$/i.test(hostname)) return false;
   if (!hostname.includes(".")) return false;

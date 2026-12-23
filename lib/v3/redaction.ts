@@ -76,6 +76,7 @@ const KNOWN_SECRET_PATTERNS = [
 ];
 const KNOWN_SECRET_TEST_RE = new RegExp(KNOWN_SECRET_PATTERNS.map((pattern) => pattern.source).join("|"));
 const KNOWN_SECRET_GLOBAL_RE = new RegExp(KNOWN_SECRET_TEST_RE.source, "g");
+const KNOWN_HOST_SECRET = new RegExp(KNOWN_SECRET_TEST_RE.source, "i");
 export const FORBIDDEN_SEED_SECRET_PATTERNS_V3: readonly RegExp[] = [
   /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*eyJhbGci[A-Za-z0-9_-]{10})[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
   ...KNOWN_SECRET_PATTERNS
@@ -100,16 +101,26 @@ function scrubSentinels(text: string, sentinels: readonly string[], replacement 
 
 function scrubSentinelsInHost(host: string, sentinels: readonly string[]): string {
   // Bracketed redaction markers would make the hostname unparsable on the next pass.
-  return scrubSentinels(host.toLowerCase(), sentinels, "redacted-sentinel");
+  // Hosts are case-insensitive. Replace the whole label, including any
+  // unrecognized suffix, with a DNS-safe placeholder.
+  const safe = KNOWN_HOST_SECRET.test(host)
+    ? host.split(".").map(label => KNOWN_HOST_SECRET.test(label) ? "redacted-token" : label).join(".")
+    : host;
+  return scrubSentinels(safe.toLowerCase(), sentinels, "redacted-sentinel");
+}
+
+// List-only attributions may use a domain as the service and owner label.
+function scrubServiceName(name: string, sentinels: readonly string[]) {
+  return KNOWN_HOST_SECRET.test(name) ? scrubSentinelsInHost(name, sentinels) : scrubSentinels(name, sentinels, "redacted-sentinel");
 }
 
 function scrubEntitySentinels<T extends { entity: string; parentOrg: string; matchedDomain?: string } | null>(
   entity: T,
   sentinels: readonly string[]
 ): T {
-  if (!entity || sentinels.length === 0) return entity;
-  const name = scrubSentinels(entity.entity, sentinels, "redacted-sentinel");
-  const parentOrg = scrubSentinels(entity.parentOrg, sentinels, "redacted-sentinel");
+  if (!entity) return entity;
+  const name = scrubServiceName(entity.entity, sentinels);
+  const parentOrg = scrubServiceName(entity.parentOrg, sentinels);
   const matchedDomain = entity.matchedDomain && scrubSentinelsInHost(entity.matchedDomain, sentinels);
   if (name === entity.entity && parentOrg === entity.parentOrg && matchedDomain === entity.matchedDomain) return entity;
   return {
@@ -283,12 +294,21 @@ function redactSegmentContents(segment: string, sentinels: readonly string[], is
   return segment;
 }
 
-const URL_WITH_PATH_OR_SENSITIVE_PARTS_RE = /(?:https?|wss?):\/\/[^\s"'<>]*(?:[/?#@])/i;
+const URL_WITH_PATH_OR_SENSITIVE_PARTS_RE = /(?:https?|wss?):\/\/[^\s<>]*(?:[/?#@])/i;
+
+function keyPathEnd(key: string): number {
+  const slash = key.indexOf("/");
+  if (slash < 0) return -1;
+  const end = key.slice(slash).search(/[?#]/);
+  return end < 0 ? -1 : slash + end;
+}
 
 function redactStorageOrCookieKey(raw: string, sentinels: readonly string[] = []): string {
   if (!raw) return "";
   if (raw.length > MAX_STORAGE_KEY_CHARS) return "[truncated]";
   if (containsKeyBoundary(raw)) return "[redacted-token]";
+  const end = keyPathEnd(raw);
+  if (end >= 0) raw = raw.slice(0, end);
   // Only parse as a URL when the key contains a path, query, fragment, or
   // credential delimiter; leave origin-prefixed vendor keys such as
   // `https://site.example_pending_events` on the segment path so benign keys
@@ -297,18 +317,27 @@ function redactStorageOrCookieKey(raw: string, sentinels: readonly string[] = []
     // A cache key can include an identifier alongside a URL. Inspect the
     // complete key after stripping URL parameters, before any length cap can
     // cut an identifier in half. Never leave a partial URL or marker.
-    const clean = redactSegmentContents(redactProseString(raw, MAX_INSPECTION_CHARS + 1, sentinels), sentinels);
+    const urls = raw.replace(/(?:https?|wss?):\/\/[^\s<>]+/gi, url => redactUrlV3(url, sentinels));
+    const clean = redactSegmentContents(redactProseString(urls, MAX_INSPECTION_CHARS + 1, sentinels), sentinels);
     return clean.length > 128 ? "[truncated]" : clean;
   }
   return redactPathSegment(raw, sentinels);
 }
 
 function redactCookiePath(rawPath: string, sentinels: readonly string[] = []): string {
-  const base = rawPath.split(/[?#]/, 1)[0];
+  const base = rawPath.split(/[?#]/, 1)[0].replace(/^\//, "");
   const segments = base.split("/", MAX_PATH_SEGMENTS + 1);
   if (segments.some(containsKeyBoundary)) return "/[redacted-token]";
-  const cleaned = segments.map((seg) => redactPathSegment(seg, sentinels)).join("/");
-  return (cleaned.startsWith("/") ? cleaned : `/${cleaned}`).slice(0, 128);
+  const cleaned = segments.map(seg => redactPathSegment(seg, sentinels));
+  const path = "/" + cleaned.join("/");
+  if (segments.length <= MAX_PATH_SEGMENTS && path.length <= 128) return path;
+  const suffix = "/[truncated]";
+  let prefix = "";
+  for (const part of cleaned.slice(0, MAX_PATH_SEGMENTS - 1)) {
+    if (prefix.length + 1 + part.length + suffix.length > 128) break;
+    prefix += "/" + part;
+  }
+  return prefix + suffix;
 }
 
 function redactProseString(text: string, maxLen = 400, sentinels: readonly string[] = []): string {
@@ -381,7 +410,7 @@ function redactRequest(req: NetworkRequestV3, sentinels: readonly string[] = [])
   const cleanReqHeaders: NetworkRequestV3["requestHeaders"] = {
     ...(rh.secGpc ? { secGpc: redactBoundedMetadataString(String(rh.secGpc), 16, sentinels) } : {}),
     ...(rh.dnt ? { dnt: redactBoundedMetadataString(String(rh.dnt), 16, sentinels) } : {}),
-    ...(rh.origin ? { origin: redactOriginV3(rh.origin, sentinels) } : {}),
+    ...(rh.origin ? { origin: rh.origin === "null" ? "null" : redactOriginV3(rh.origin, sentinels) } : {}),
     ...(rh.refererOrigin ? { refererOrigin: redactOriginV3(rh.refererOrigin, sentinels) } : {}),
     ...(rh.secFetchSite ? { secFetchSite: redactBoundedMetadataString(String(rh.secFetchSite), 32, sentinels) } : {}),
     ...(rh.secFetchMode ? { secFetchMode: redactBoundedMetadataString(String(rh.secFetchMode), 32, sentinels) } : {})
@@ -395,7 +424,7 @@ function redactRequest(req: NetworkRequestV3, sentinels: readonly string[] = [])
     ...(rsh.accessControlAllowOrigin
       ? {
           accessControlAllowOrigin:
-            rsh.accessControlAllowOrigin === "*" ? "*" : redactOriginV3(rsh.accessControlAllowOrigin, sentinels)
+            ["*", "null"].includes(rsh.accessControlAllowOrigin) ? rsh.accessControlAllowOrigin : redactOriginV3(rsh.accessControlAllowOrigin, sentinels)
         }
       : {}),
     ...(rsh.accessControlAllowCredentials ? { accessControlAllowCredentials: true } : {}),
@@ -494,21 +523,16 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
       events: b.events.map((ev) => redactProseString(ev, 128, sentinels)),
       consentModeSignals: redactGcmSignals(b.consentModeSignals)
     })),
-    cnameCloaks:
-      sentinels.length > 0
-        ? arm.cnameCloaks.map((c) => ({
-            ...c,
-            host: scrubSentinelsInHost(c.host, sentinels),
-            targetDomain: scrubSentinelsInHost(c.targetDomain, sentinels),
-            cnameChain: c.cnameChain.map((hop) => scrubSentinelsInHost(hop, sentinels)),
-            entity: scrubEntitySentinels(c.entity, sentinels)
-          }))
-        : arm.cnameCloaks,
+    cnameCloaks: arm.cnameCloaks.map(c => ({
+      ...c,
+      host: scrubSentinelsInHost(c.host, sentinels),
+      targetDomain: scrubSentinelsInHost(c.targetDomain, sentinels),
+      cnameChain: c.cnameChain.map((hop) => scrubSentinelsInHost(hop, sentinels)),
+      entity: scrubEntitySentinels(c.entity, sentinels)
+    })),
     fingerprinting: arm.fingerprinting.map((fp) => ({
       ...fp,
-      ...(sentinels.length > 0
-        ? { scriptDomains: fp.scriptDomains.map((d) => scrubSentinelsInHost(d, sentinels)) }
-        : {}),
+      scriptDomains: fp.scriptDomains.map(d => scrubSentinelsInHost(d, sentinels)),
       evidence: Object.fromEntries(
         Object.entries(fp.evidence).map(([k, v]) => [
           k,
@@ -520,18 +544,15 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
         ])
       )
     })),
-    keystrokes:
-      sentinels.length > 0
-        ? {
-            ...arm.keystrokes,
-            leaks: arm.keystrokes.leaks.map((leak) => ({
-              ...leak,
-              domain: scrubSentinelsInHost(leak.domain, sentinels),
-              registrableDomain: scrubSentinelsInHost(leak.registrableDomain, sentinels),
-              ...(leak.cnameTarget ? { cnameTarget: scrubSentinelsInHost(leak.cnameTarget, sentinels) } : {})
-            }))
-          }
-        : arm.keystrokes,
+    keystrokes: {
+      ...arm.keystrokes,
+      leaks: arm.keystrokes.leaks.map((leak) => ({
+        ...leak,
+        domain: scrubSentinelsInHost(leak.domain, sentinels),
+        registrableDomain: scrubSentinelsInHost(leak.registrableDomain, sentinels),
+        ...(leak.cnameTarget ? { cnameTarget: scrubSentinelsInHost(leak.cnameTarget, sentinels) } : {})
+      }))
+    },
     consent: {
       ...arm.consent,
       interaction: {
@@ -578,24 +599,17 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
             ...c,
             quote: redactProseString(c.quote, 220, sentinels)
           })),
-          ...(sentinels.length > 0
-            ? {
-                mentionedEntities: arm.policy.mentionedEntities.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel")),
-                unmentionedEntities: arm.policy.unmentionedEntities.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel")),
-                ...(arm.policy.uncertainEntities ? {
-                  uncertainEntities: arm.policy.uncertainEntities.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel"))
-                } : {})
-              }
-            : {})
+          mentionedEntities: arm.policy.mentionedEntities.map(name => scrubServiceName(name, sentinels)),
+          unmentionedEntities: arm.policy.unmentionedEntities.map(name => scrubServiceName(name, sentinels)),
+          ...(arm.policy.uncertainEntities ? {
+            uncertainEntities: arm.policy.uncertainEntities.map(name => scrubServiceName(name, sentinels))
+          } : {})
         }
       : null,
-    summary:
-      sentinels.length > 0
-        ? {
-            ...arm.summary,
-            topEntities: arm.summary.topEntities.map((ent) => scrubEntitySentinels(ent, sentinels))
-          }
-        : arm.summary
+    summary: {
+      ...arm.summary,
+      topEntities: arm.summary.topEntities.map(ent => scrubEntitySentinels(ent, sentinels))
+    }
   };
 }
 
@@ -616,13 +630,11 @@ export function redactScanReportV3(report: ScanReportV3, sentinels: readonly str
     canonicalDomain: scrubSentinelsInHost(report.canonicalDomain, sentinels),
     leadArm: redactArm(report.leadArm, sentinels),
     comparisonArms: report.comparisonArms.map((arm) => redactArm(arm, sentinels)),
-    comparisons: sentinels.length > 0
-      ? report.comparisons.map((delta) => ({
-          ...delta,
-          entitiesAdded: delta.entitiesAdded.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel")),
-          entitiesRemoved: delta.entitiesRemoved.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel"))
-        }))
-      : report.comparisons,
+    comparisons: report.comparisons.map(delta => ({
+      ...delta,
+      entitiesAdded: delta.entitiesAdded.map(name => scrubServiceName(name, sentinels)),
+      entitiesRemoved: delta.entitiesRemoved.map(name => scrubServiceName(name, sentinels))
+    })),
     highlights: redactHighlights(report.highlights, sentinels)
   };
 }
@@ -679,7 +691,7 @@ export function assertNoUnredactedSecretsV3(report: ScanReportV3, sentinels: rea
   }
   for (const re of FORBIDDEN_SEED_SECRET_PATTERNS_V3) {
     if (re.test(serialized)) {
-      throw new Error(`Refusing to persist ScanReportV3: matched forbidden secret pattern ${re}`);
+      throw new Error("Refusing to persist ScanReportV3: matched forbidden secret pattern");
     }
   }
   assertCleanUrlField(report.targetUrl, "targetUrl");
@@ -718,9 +730,11 @@ export function assertNoUnredactedSecretsV3(report: ScanReportV3, sentinels: rea
       assertCleanUrlField(sw.scriptUrl, "serviceWorker.scriptUrl");
     }
     for (const cookie of arm.cookies) {
+      if (keyPathEnd(cookie.name) >= 0) throw new Error("Refusing to persist ScanReportV3: unredacted query/fragment in cookie.name");
       assertCleanProseUrls(cookie.name, `arm ${arm.armId} cookie.name`);
     }
     for (const entry of arm.storage) {
+      if (keyPathEnd(entry.keyOrStore) >= 0) throw new Error("Refusing to persist ScanReportV3: unredacted query/fragment in entry.keyOrStore");
       assertCleanProseUrls(entry.keyOrStore, `arm ${arm.armId} storage.keyOrStore`);
     }
     for (const fp of arm.fingerprinting) {

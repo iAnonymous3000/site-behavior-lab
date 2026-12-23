@@ -1265,7 +1265,7 @@ export function isSiteHistoryDomainV3(value: string): boolean {
 }
 
 /** Structural validator for ScanReportV3; returns an empty list on valid reports. */
-export function validateScanReportV3(value: unknown): string[] {
+export function validateScanReportV3(value: unknown, options: { verifyProvenance?: boolean } = {}): string[] {
   const issues: string[] = [];
   if (!isPlainObjectV3(value)) {
     return ["report must be an object"];
@@ -1310,8 +1310,11 @@ export function validateScanReportV3(value: unknown): string[] {
     if (typeof prov.scannerVersion !== "string" || !prov.scannerVersion) {
       issues.push("provenance.scannerVersion must be a non-empty string");
     }
-    if (typeof prov.buildCommit !== "string") {
-      issues.push("provenance.buildCommit must be a string");
+    // Original local readers accepted free-form build labels. Keep those
+    // archives readable, but never verify a malformed provenance claim.
+    const strictIds = options.verifyProvenance || !isPreV333ScannerVersionV3(prov.scannerVersion);
+    if (typeof prov.buildCommit !== "string" || (strictIds && !/^(?:[a-f0-9]{40}|local-dev)$/.test(prov.buildCommit))) {
+      issues.push("provenance.buildCommit must be a full Git commit or local-dev");
     }
     if (typeof prov.egressRegion !== "string") {
       issues.push("provenance.egressRegion must be a string");
@@ -1330,6 +1333,9 @@ export function validateScanReportV3(value: unknown): string[] {
         if (typeof ev[field] !== "string") {
           issues.push(`provenance.engineVersions.${field} must be a string`);
         }
+      }
+      if (strictIds && typeof ev.filterListsDigest === "string" && !/^(?:[a-f0-9]{64}|unknown|unavailable)$/.test(ev.filterListsDigest)) {
+        issues.push("provenance.engineVersions.filterListsDigest must be a SHA-256 digest or an explicit missing value");
       }
     }
   }
@@ -1534,6 +1540,7 @@ function validateArm(
   if (!Array.isArray(arm.network)) {
     issues.push(`${prefix}.network must be an array`);
   } else {
+    const ids = new Set<number>();
     for (const [i, req] of arm.network.entries()) {
       if (!isPlainObjectV3(req)) {
         issues.push(`${prefix}.network[${i}] must be an object`);
@@ -1559,11 +1566,19 @@ function validateArm(
           (!Number.isInteger(req.status) || Number(req.status) < 100 || Number(req.status) > 999)) {
         issues.push(`${prefix}.network[${i}].status must be a three-digit HTTP status or null`);
       }
-      if (!isPlainObjectV3(req.shields) || typeof req.shields.blocked !== "boolean") {
-        issues.push(`${prefix}.network[${i}].shields must be an object with boolean blocked`);
+      if (!isPlainObjectV3(req.shields) || typeof req.shields.blocked !== "boolean" || typeof req.shields.matched !== "boolean") {
+        issues.push(`${prefix}.network[${i}].shields must be an object with boolean matched and blocked`);
       }
-      if (req.redirectChain !== undefined && !Array.isArray(req.redirectChain)) {
-        issues.push(`${prefix}.network[${i}].redirectChain must be an array`);
+      if (!Array.isArray(req.redirectChain) || req.redirectChain.some(hop => typeof hop !== "string")) {
+        issues.push(`${prefix}.network[${i}].redirectChain must be an array of strings`);
+      }
+      if (!Number.isSafeInteger(req.id) || Number(req.id) < 1 ||
+          !Number.isSafeInteger(req.encodedBytes) || Number(req.encodedBytes) < 0) {
+        issues.push(`${prefix}.network[${i}] requires a positive integer id and a nonnegative byte count`);
+      }
+      if (typeof req.id === "number") {
+        if (ids.has(req.id)) issues.push(`${prefix}.network[${i}] has a duplicate id`);
+        ids.add(req.id);
       }
       const headers = req.responseHeaders;
       if (isPlainObjectV3(headers) && headers.blockedSetCookieCount !== undefined) {
@@ -1696,6 +1711,10 @@ function validateArm(
         typeof beacon.complete !== "boolean"
       ) {
         issues.push(`${prefix}.beacons[${i}] must include platform, endpointHost, firstPartyEndpoint, format, and complete`);
+        continue;
+      }
+      if (!Array.isArray(beacon.events) || beacon.events.some(event => typeof event !== "string")) {
+        issues.push(`${prefix}.beacons[${i}].events must be an array of strings`);
         continue;
       }
       const issue = beaconEvidenceIssueV3(beacon);

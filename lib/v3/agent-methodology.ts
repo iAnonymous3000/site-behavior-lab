@@ -48,6 +48,7 @@ const probes: Record<typeof families[number], Probe> = {
   },
   fingerprinting: {
     requires: ["fingerprinting"],
+    extraGaps: { fingerprinting: "Page changes can leave API observations incomplete even if the recorded probe finished." },
     evidence: ["/leadArm/fingerprinting"],
     observed: "Observed browser API calls that matched fingerprinting or replay heuristics.",
     withheld: "Unobserved frames, worker contexts or omitted events may contain other activity.",
@@ -96,6 +97,8 @@ export function agentMethodologyV3() {
       sourceSha256: "Hex SHA-256 of the exact source JSON file bytes.",
       reportDigest: "Hex SHA-256 of the stored report as canonical UTF-8 JSON. Sort object keys recursively in JavaScript string order, preserve array order and serialize with JSON.stringify without indentation. Do not reapply redaction.",
       markdownUrl: "Derived Markdown summary. Use the source report to check evidence.",
+      findingsUrl: "Derived findings JSON for this visit. Each finding points to source evidence.",
+      findingsSha256: "Hex SHA-256 of the exact findings JSON file bytes.",
       markdownSha256: "Hex SHA-256 of the exact Markdown file bytes.",
       evidence: "JSON pointers into the source report for network, probes, phases, typing and comparisons.",
       coverage: {

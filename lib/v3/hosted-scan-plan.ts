@@ -1,6 +1,6 @@
 import { parseStrictJson, StrictJsonError } from "../strict-json";
 import { LIVE_SCAN_CONTRACT_V3, LIVE_UPDATE_MESSAGE } from "./live-contract";
-import { normalizeHttpUrlInput } from "../url-normalization";
+import { normalizeHttpUrlInput, supportsReportHostname } from "../url-normalization";
 import { distinctV3ComparisonAxes, isV3ComparisonAxis, tooManyV3ComparisonsMessage, v3MaxComparisons } from "./comparison-limits";
 
 // Both hosted admission points use the same parser. Keep historical evidence
@@ -34,6 +34,9 @@ export function parseHostedScanPlan(body: string, operator: boolean) {
   if (typeof raw.url !== "string") return rejected("A valid http(s) URL is required.", 400, "invalid-url");
   const address = normalizeHttpUrlInput(raw.url);
   if (!address.ok) return rejected(address.message, 400, "invalid-url");
+  if (!supportsReportHostname(address.url.hostname)) {
+    return rejected("Use a DNS hostname or a public IPv4 address for this report.", 400, "invalid-url");
+  }
   for (const key of ["gpcEnabled", "scrollCheck", "activeInputProbe", "policyCheck"]) {
     if (key in raw && typeof raw[key] !== "boolean") return rejected(`${key} must be a boolean.`);
   }

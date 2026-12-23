@@ -28,14 +28,12 @@ export type CnameProbeOptionsV3 = {
   websockets?: readonly WebSocketRecordV3[];
   maxHosts?: number;
   concurrency?: number;
-  maxHops?: number;
-  timeoutMs?: number;
   /** Optional wall-clock epoch ms deadline bounding the entire CNAME probe. */
   deadlineAtMs?: number;
   signal?: AbortSignal;
   registrableDomain: (hostname: string) => string;
   shieldsMatchHost?: (targetHost: string, requestedHost: string) => boolean;
-  resolveCnameChain?: CnameResolverFnV3;
+  resolveCnameChain: CnameResolverFnV3;
 };
 
 export type CnameProbeOutcomeV3 = {
@@ -155,19 +153,9 @@ export async function runCnameProbeV3(
         deadlineOmitted += 1;
         break;
       }
-      const perHostTimeoutMs =
-        remainingMs !== undefined
-          ? Math.min(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, remainingMs)
-          : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
       let resolution: CnameChainResultV3;
       try {
-        const lookupPromise = options.resolveCnameChain
-          ? options.resolveCnameChain(host)
-          : defaultResolveCnameChainV3(host, {
-              maxHops: options.maxHops ?? DEFAULT_MAX_HOPS,
-              timeoutMs: perHostTimeoutMs
-            });
-        const lookup = waitForScanOperationV3(lookupPromise, options.signal);
+        const lookup = waitForScanOperationV3(options.resolveCnameChain(host), options.signal);
         resolution = remainingMs !== undefined ? await withDeadline(lookup, remainingMs) : await lookup;
       } catch (err) {
         if (err instanceof CnameDeadlineError || options.signal?.aborted) {

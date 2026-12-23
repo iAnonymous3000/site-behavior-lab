@@ -512,7 +512,9 @@ within the selected visits.
   The reader checks the requested and final pages, visit order, method
   and settings. For mapped environments, visit each final address
   directly. Even a redirect from the apex to `www` changes the declared
-  page. A label or mapping records your assertion. Independently
+  page. The mapping aligns only the two page hosts. Tracking aliases or
+  analytics endpoints on other hosts can appear as new across environments.
+  A label or mapping records your assertion. Independently
   verify equivalent content and repeat any change before attributing it.
 
 By default, visit checks and SARIF findings cover the lead visit. Use

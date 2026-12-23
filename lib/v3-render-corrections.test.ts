@@ -111,7 +111,7 @@ test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched sca
     reportId: "20261126-33333333333333333333333333333333",
     scannedAt: "2026-11-26T13:00:00.000Z"
   });
-  listChanged.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  listChanged.provenance.engineVersions.filterListsDigest = "b".repeat(64);
   const listDiff = diffScanReportsV3(current, listChanged);
   assert.equal(listDiff.comparability.status, "partial");
   assert.equal("lists" in listDiff.comparability.families, false);
@@ -3281,6 +3281,9 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   const unconfirmedHtml = renderReportV3PrintHtml(unconfirmedFixture);
   const multiVisitFixture = makeLegacyStoredReportV3();
   multiVisitFixture.provenance.scannerVersion = "sbl-v3.4.0";
+  // Keep this original multi-visit print input independent of the current producer.
+  multiVisitFixture.provenance.buildCommit = "deadbeef1234";
+  multiVisitFixture.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
   for (const arm of [multiVisitFixture.leadArm, ...multiVisitFixture.comparisonArms]) delete arm.keystrokes.discovery;
   multiVisitFixture.comparisonArms[0].probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
   const multiVisitHtml = renderReportV3PrintHtml(multiVisitFixture);
@@ -5124,7 +5127,7 @@ test("L1: a CNAME cloak whose target only a filter list knows is not an added en
   const listOnly = makeCnameCloakFixtureV3("collect.listonly.example", "listonly.example", "other");
 
   // List change: the list-only cloak must not enter the entity sets.
-  const changed = buildPair(listOnly, "lists-digest-v2");
+  const changed = buildPair(listOnly, "b".repeat(64));
   const changedDiff = diffScanReportsV3(changed.previous, changed.current);
   assert.equal(changedDiff.comparability.families.entities.status, "comparable");
   assert.deepEqual(changedDiff.entitiesAdded, []);
@@ -5135,13 +5138,13 @@ test("L1: a CNAME cloak whose target only a filter list knows is not an added en
   );
 
   // Engine missing in the current visit: same result.
-  const engineMissing = buildPair(listOnly, "lists-digest-v1");
+  const engineMissing = buildPair(listOnly, "a".repeat(64));
   engineMissing.current.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
   const engineDiff = diffScanReportsV3(engineMissing.previous, engineMissing.current);
   assert.deepEqual(engineDiff.entitiesAdded, []);
 
   // Control: equal list digests and a loaded engine report the list-only cloak.
-  const same = buildPair(listOnly, "lists-digest-v1");
+  const same = buildPair(listOnly, "a".repeat(64));
   const sameDiff = diffScanReportsV3(same.previous, same.current);
   assert.deepEqual(sameDiff.entitiesAdded, ["listonly.example"]);
   assert.equal(sameDiff.regressions.some((r) => r.kind === "new-tracking-entities"), true);
@@ -5151,7 +5154,7 @@ test("L1: a CNAME cloak whose target only a filter list knows is not an added en
   );
 
   // A cloak whose target the curated catalog knows is still reported across a list change.
-  const curated = buildPair(makeCnameCloakFixtureV3("shop.eulerian.net", "Eulerian", "analytics"), "lists-digest-v2");
+  const curated = buildPair(makeCnameCloakFixtureV3("shop.eulerian.net", "Eulerian", "analytics"), "b".repeat(64));
   const curatedDiff = diffScanReportsV3(curated.previous, curated.current);
   assert.deepEqual(curatedDiff.entitiesAdded, ["Eulerian"]);
   assert.equal(curatedDiff.regressions.some((r) => r.kind === "new-tracking-entities"), true);
@@ -5164,7 +5167,7 @@ test("L1: a CNAME cloak whose target only a filter list knows is not an added en
 test("L2: the filter-list comparability note appears only when the entities family is comparable", () => {
   const previous = makeSyntheticReportV3({ reportId: "20261201-a2000000000000000000000000000001" });
   const current = makeSyntheticReportV3({ reportId: "20261202-a2000000000000000000000000000002", scannedAt: "2026-12-02T13:00:00.000Z" });
-  current.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  current.provenance.engineVersions.filterListsDigest = "b".repeat(64);
 
   const listsOnly = diffScanReportsV3(previous, current);
   assert.equal(listsOnly.comparability.families.entities.status, "comparable");
@@ -6242,8 +6245,8 @@ test("diffScanReportsV3 marks entities insufficient-evidence and keeps the recor
   });
   prev.leadArm.conditions.shieldsMode = "standard";
   curr.leadArm.conditions.shieldsMode = "standard";
-  prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
-  curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  prev.provenance.engineVersions.filterListsDigest = "a".repeat(64);
+  curr.provenance.engineVersions.filterListsDigest = "b".repeat(64);
 
   const catalogReq = {
     ...prev.leadArm.network[0],
@@ -6284,8 +6287,8 @@ test("list-change diff with empty network list and list-only entity in topEntiti
     reportId: "20261203-c9000000000000000000000000000002",
     scannedAt: "2026-12-03T02:00:00.000Z"
   });
-  prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
-  curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  prev.provenance.engineVersions.filterListsDigest = "a".repeat(64);
+  curr.provenance.engineVersions.filterListsDigest = "b".repeat(64);
   prev.leadArm.network = [];
   prev.leadArm.summary = { ...prev.leadArm.summary, topEntities: [] };
   curr.leadArm.network = [];

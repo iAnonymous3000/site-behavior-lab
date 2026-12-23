@@ -419,6 +419,7 @@ test("F23: completing an unlisted scan leaves the current filter and its public 
   assert.match(view.render(), /Review your visit/);
   assert.equal(Boolean(submission), false);
   const pending = confirmScan(view);
+  await view.waitFor(() => Boolean(submission), "viewer and report validator ready, then scan submitted");
   assert.ok(submission);
   assert.equal(submission.visibility ?? "unlisted", "unlisted");
   changeDomain(view, "site-2");

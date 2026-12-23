@@ -86,12 +86,12 @@ function makeFixtureReport(opts: {
     provenance: {
       schemaVersion: 3,
       scannerVersion: SCANNER_V3_VERSION,
-      buildCommit: "test-sha",
+      buildCommit: "d".repeat(40),
       engineVersions: {
         chromium: "159.0.0.0",
         playwright: "1.65.1",
         adblockRust: "0.12.5",
-        filterListsDigest: "abc",
+        filterListsDigest: "a".repeat(64),
         entityCatalogDigest: "def"
       },
       egressRegion: "us-east",

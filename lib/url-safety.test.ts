@@ -309,3 +309,11 @@ test("an unresolvable host still fails closed rather than reaching the network",
 async function assertLocalBlocked(url: string): Promise<void> {
   await assert.rejects(() => assertPublicHttpUrl(new URL(url)), /Local and private network targets are blocked/);
 }
+
+test("bare ports on domains and localhost do not make arbitrary schemes admissible", () => {
+  assert.equal(normalizeUrl("example.org:8443/path?visit=1#part").href, "https://example.org:8443/path?visit=1");
+  assert.equal(normalizeUrl("localhost:3000").href, "https://localhost:3000/");
+  for (const url of ["data:123", "javascript:123", "https:443", "file://server:123", "https://user@example.org:123/"]) {
+    assert.throws(() => normalizeUrl(url));
+  }
+});

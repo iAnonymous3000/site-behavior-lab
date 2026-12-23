@@ -2,7 +2,7 @@ import { toPublicScanReportV3 } from "../public-report";
 import type { ScanReportV3, WatchRegressionKindV3 } from "../schema";
 import type { PageMappingV3 } from "./visit-pair";
 import {
-  diffScanReportsV3, evaluateDiffComparabilityV3, REGRESSION_RULE_FAMILIES_V3 as familyByRule, SINGLE_PAIR_NOTE
+  diffScanReportsV3, newServiceAlertV3, evaluateDiffComparabilityV3, REGRESSION_RULE_FAMILIES_V3 as familyByRule, SINGLE_PAIR_NOTE
 } from "./watch-diff";
 
 /** Compare each observation to the same reference. The two follow-up visits
@@ -26,8 +26,11 @@ export function evaluateRepeatV3(
     const family = familyByRule[rule];
     const coverage = comparisons.map(c => c.families[family]);
     const reasons = [...new Set(coverage.flatMap(c => c.reasons))];
-    const firstAlert = left.regressions.find(alert => alert.kind === rule) ?? null;
-    const repeatAlert = right.regressions.find(alert => alert.kind === rule) ?? null;
+    const alertFor = (pair: typeof left) => rule === "new-tracking-entities"
+      ? newServiceAlertV3(pair.comparability, pair.entitiesAdded)
+      : pair.regressions.find(alert => alert.kind === rule) ?? null;
+    const firstAlert = alertFor(left);
+    const repeatAlert = alertFor(right);
     const result = coverage.some(c => c.status !== "comparable") ? "insufficient-evidence"
       : firstAlert ? repeatAlert ? "both" : "first-only"
       : repeatAlert ? "repeat-only" : "neither";

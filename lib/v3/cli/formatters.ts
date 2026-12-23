@@ -662,7 +662,7 @@ export function verifyReportV3Json(
     };
   }
 
-  const schemaIssues = validateScanReportV3(parsed);
+  const schemaIssues = validateScanReportV3(parsed, { verifyProvenance: true });
   issues.push(...schemaIssues);
 
   let redactionIdempotent = false;
@@ -679,14 +679,18 @@ export function verifyReportV3Json(
     } catch (err) {
       issues.push(err instanceof Error ? err.message : String(err));
     }
-    const canonicalDigest = sha256Hex(canonicalJsonV3(parsed));
-    const afterRedacted = redactScanReportV3(parsed);
-    const afterDigest = sha256Hex(canonicalJsonV3(afterRedacted));
-    redactionIdempotent = canonicalDigest === afterDigest;
-    if (!redactionIdempotent) {
-      issues.push("Report is not a redaction fixed point (re-redacting changes canonical SHA-256 digest).");
+    try {
+      const canonicalDigest = sha256Hex(canonicalJsonV3(parsed));
+      const afterRedacted = redactScanReportV3(parsed);
+      const afterDigest = sha256Hex(canonicalJsonV3(afterRedacted));
+      redactionIdempotent = canonicalDigest === afterDigest;
+      if (!redactionIdempotent) {
+        issues.push("Report is not a redaction fixed point (re-redacting changes canonical SHA-256 digest).");
+      }
+      digest = canonicalDigest;
+    } catch {
+      issues.push("The report could not be redacted or encoded as canonical JSON.");
     }
-    digest = canonicalDigest;
   }
 
   let digestMatched: boolean | null = null;

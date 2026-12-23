@@ -131,12 +131,12 @@ function makeReport(overrides: {
     provenance: {
       schemaVersion: 3,
       scannerVersion: SCANNER_V3_VERSION,
-      buildCommit: "test-commit",
+      buildCommit: "d".repeat(40),
       engineVersions: {
         chromium: "159.0.0.0",
         playwright: "1.65.1",
         adblockRust: "0.12.5",
-        filterListsDigest: "abc123",
+        filterListsDigest: "a".repeat(64),
         entityCatalogDigest: "def456"
       },
       egressRegion: overrides.egressRegion ?? "us-east",
@@ -2471,8 +2471,8 @@ test("diffScanReportsV3 gates keystroke, condition, and load-outcome judgments o
   assert.equal(localeDiff.comparability.status, "insufficient-evidence");
   assert.ok(localeDiff.comparability.reasons.some((r) => /locale/i.test(r)));
   assert.ok(localeDiff.comparability.reasons.some((r) => /timezone/i.test(r)));
-  assert.ok(localeDiff.comparability.notes.some((n) => /de-DE/.test(n)));
-  assert.ok(localeDiff.comparability.notes.some((n) => /Europe\/Berlin/.test(n)));
+  assert.ok(!localeDiff.comparability.notes.some((n) => /de-DE/.test(n)));
+  assert.ok(!localeDiff.comparability.notes.some((n) => /Europe\/Berlin/.test(n)));
   assert.equal(localeDiff.regressions.length, 0);
 });
 

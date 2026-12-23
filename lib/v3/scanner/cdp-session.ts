@@ -89,6 +89,7 @@ export class CdpSessionCollectorV3 {
   private serviceWorkerDiscoveryFailed = false;
   private currentPhase: ScanPhaseName = "passive-load";
   private documentCommits: number | null = null;
+  private lastWebUrl: string | null = null;
   private storageSnapshotEpoch = 0;
   private readonly workers: CdpWorkersV3;
   private readonly network: CdpNetworkV3;
@@ -126,6 +127,11 @@ export class CdpSessionCollectorV3 {
   /** Null means the page session could not verify document identity. */
   topLevelDocumentCount(): number | null {
     return this.documentCommits;
+  }
+
+  /** Preserve the last committed HTTP(S) page through a blank or error document. */
+  lastWebDestination(): string | null {
+    return this.lastWebUrl;
   }
 
   /** Browser coordinates in CSS pixels. Never persist page geometry in the report. */
@@ -248,6 +254,7 @@ export class CdpSessionCollectorV3 {
   async attach(signal?: AbortSignal): Promise<boolean> {
     const active = signal ? AbortSignal.any([signal, this.detached.signal]) : this.detached.signal;
     this.attachFailureReason = null;
+    this.lastWebUrl = null;
     this.cacheDisableFailed = false;
     try {
       active.throwIfAborted();
@@ -345,6 +352,7 @@ export class CdpSessionCollectorV3 {
     cdp.on("Page.frameNavigated", ({ frame }) => {
       if (frame.parentId !== undefined || this.documentCommits === null || this.cdp !== cdp) return;
       this.network.commitDocument(frame.id, frame.loaderId);
+      if (/^https?:\/\//i.test(frame.url) && URL.canParse(frame.url)) this.lastWebUrl = frame.url;
       if (++this.documentCommits > 1) {
         this.storageSnapshotEpoch++;
         this.storage.clearPhases();

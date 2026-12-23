@@ -103,6 +103,26 @@ distinguishes a failed load from a measurement that did not run.
    giving the scanner another chance to block it. A filter rule can
    match that destination even though the scanner did not block it.
 
+### Report addresses and evidence readers in v3.33
+
+For public v3 visits, use a DNS hostname or public IPv4 address. The report
+site key cannot represent a literal IPv6 address. A DNS name can still resolve
+to public IPv6. If the browser leaves for a blank or error page after a
+redirect, the report keeps the last observed web destination. A change of
+document still limits coverage.
+
+Secret-like host labels, relative addresses inside storage keys and long
+cookie paths lose detail during redaction. A literal `null` origin header
+is distinct from a missing header. The verifier checks build and list
+identifier syntax. Older archives with informal local build labels can
+still be opened. Neither syntax nor a digest supplied with the report
+establishes who ran a scan.
+
+Visit comparisons include services seen on confirmed third-party WebSockets.
+The HTTP domain count stays separate. Missing socket coverage limits service
+comparisons. A spike from zero requires three new third-party domains. A
+combined spike and service alert still counts toward both repeat checks.
+
 ### Filtering and network coverage in v3.33
 
 The [engine review](filter-engine-review-2026-12-23.md) covers the regex

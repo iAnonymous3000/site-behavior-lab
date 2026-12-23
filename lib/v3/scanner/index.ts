@@ -31,6 +31,8 @@ import { PublicScanError, REPORT_PREPARATION_FAILED, VISIT_RETRY_WARNING } from 
 import { scannerEgressRegion } from "../../scanner-egress";
 import { runScannerCleanupWithinDeadline } from "../../scanner-resource-lifecycle";
 import { assertPublicHttpUrl, normalizeUrl } from "../../url-safety";
+import { supportsReportHostname } from "../../url-normalization";
+import { recordedBuildCommit } from "../../build-provenance";
 import { planVisitArmsV3, type ScanRequestV3 } from "../visit-plan";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "../entity-catalog";
 import { assertNoUnredactedSecretsV3, redactScanReportV3 } from "../redaction";
@@ -346,6 +348,9 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
         // normalizeUrl has already refused credentials in the address.
         allowedLoopbackTarget = loopbackPin;
       } else {
+        if (!supportsReportHostname(parsed.hostname)) {
+          throw new Error("Use a DNS hostname or a public IPv4 address for this report.");
+        }
         await assertPublicHttpUrl(parsed, { signal: effectiveSignal });
       }
       targetUrl = parsed.toString();
@@ -481,7 +486,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
           schemaVersion: SCAN_REPORT_V3_SCHEMA_VERSION,
           scannerVersion: SCANNER_V3_VERSION,
           ...(deps.comparisonScenario ? { scenarioSha256: sha256Hex(deps.comparisonScenario) } : {}),
-          buildCommit: process.env.SITE_BEHAVIOR_LAB_BUILD_COMMIT?.trim() || "local-dev",
+          buildCommit: recordedBuildCommit() ?? "local-dev",
           engineVersions: {
             chromium: browser.version(),
             playwright: NODE_PLAYWRIGHT_VERSION,

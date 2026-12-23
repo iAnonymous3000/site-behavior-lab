@@ -68,7 +68,7 @@ test("a redirected visit keeps acquisition order, realm identity and first obser
   page.emit("worker", dedicated);
   context.emit("serviceworker", service);
   assert.equal(collector.getObservedWorkerCount(), 2);
-  cdp.emit("Page.frameNavigated", { frame: { id: "main", loaderId: "one" } });
+  cdp.emit("Page.frameNavigated", { frame: { id: "main", loaderId: "one", url: pageUrl } });
   await collector.snapshotPhaseState();
   collector.updateFirstPartyHost("destination.test");
   collector.setPhase("active-input");
@@ -88,6 +88,12 @@ test("a redirected visit keeps acquisition order, realm identity and first obser
   ]);
   assert.equal("value" in result.cookies[0], false);
   assert.deepEqual(await collector.collectStorageCookiesAndTelemetry(), result);
+  for (const url of ["about:blank", "chrome-error://chromewebdata/"]) {
+    cdp.emit("Page.frameNavigated", { frame: { id: "child", parentId: "main", url: "https://frame.test/" } });
+    cdp.emit("Page.frameNavigated", { frame: { id: "main", loaderId: url, url } });
+    assert.equal(collector.lastWebDestination(), pageUrl);
+  }
+  assert.equal(collector.topLevelDocumentCount(), 3);
 });
 
 test("a late cookie read cannot label a new phase or start a stale frame snapshot", async () => {

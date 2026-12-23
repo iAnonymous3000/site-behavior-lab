@@ -135,3 +135,36 @@ test("the verifier names the matched identity without conflating canonical JSON 
     assert.equal(failed.matchedDigestKind, "none");
   }
 });
+
+test("hosted scans reject unsupported site keys before admitting any visit", () => {
+  for (const url of ["https://[2606:4700:4700::1111]/", "http://my_bucket.s3.amazonaws.com/", "https://my_site.pages.dev/"]) {
+    const result = parse({ url });
+    assert.equal(result.ok, false);
+  }
+  for (const url of ["example.org:8443", "https://münchen.de.", "https://8.8.8.8"]) assert.equal(parse({ url }).ok, true);
+});
+
+test("verification refuses broken request, beacon and provenance fields without throwing", () => {
+  for (const version of ["sbl-v3.24.0", makeSyntheticReportV3().provenance.scannerVersion]) {
+    const original = makeSyntheticReportV3();
+    original.provenance.scannerVersion = version;
+    const edits: Array<(r: typeof original) => void> = [
+      r => { r.leadArm.network[0].encodedBytes = -1; },
+      r => { r.leadArm.network[0].id = r.leadArm.network[1].id; },
+      r => { Reflect.deleteProperty(r.leadArm.network[0].shields, "matched"); },
+      r => { Reflect.deleteProperty(r.leadArm.network[0], "redirectChain"); },
+      r => { Object.assign(r.leadArm.network[0], { redirectChain: [null] }); },
+      r => { Object.assign(r.leadArm, { beacons: [{}] }); },
+      r => { r.provenance.engineVersions.filterListsDigest = "zz"; },
+      r => { r.provenance.buildCommit = "not a commit"; }
+    ];
+    assert.equal(verifyReportV3Json(JSON.stringify(original)).ok, true);
+    for (const edit of edits) {
+      const report = structuredClone(original);
+      edit(report);
+      const verified = verifyReportV3Json(JSON.stringify(report));
+      assert.equal(verified.ok, false);
+      assert.ok(verified.issues.length);
+    }
+  }
+});

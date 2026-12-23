@@ -323,7 +323,7 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\ballows up to four more seconds to check\b/,
       file: POLICY_PHASE_FILE,
-      text: "}, POLICY_SHELL_SUSPECT_MAX_CHARS),\n        4_000,",
+      text: "}, POLICY_SHELL_SUSPECT_MAX_CHARS),\n      4_000,",
       label: "policy evaluation deadline"
     },
     {
@@ -527,7 +527,7 @@ const METHODOLOGY_FACTS: {
       'if (hostMatches(host, "ct.pinterest.com") && matchesEndpoint(pathLower, "/v3")) {',
       'if (hostMatches(host, "tr.snapchat.com") && (pathLower === "/p" || pathLower.startsWith("/p/") || pathLower.startsWith("/cm/"))) {',
       'if (hostMatches(host, "linkedin.com") && matchesEndpoint(pathLower, "/collect")) {',
-      'if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && matchesEndpoint(pathLower, "/i/adsct")) {',
+      'if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && /^\\/(?:1\\/)?i\\/adsct\\/?$/.test(pathLower)) {',
       '(hostMatches(host, "alb.reddit.com") && matchesEndpoint(pathLower, "/rp.gif")) ||',
       '(hostMatches(host, "events.redditmedia.com") && /\\/events\\/?$/.test(pathLower))',
       '(hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&'

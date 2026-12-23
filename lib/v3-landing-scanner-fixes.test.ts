@@ -43,8 +43,8 @@ function makeShieldsOnListChangePairV3() {
   });
   prev.leadArm.conditions.shieldsMode = "standard";
   curr.leadArm.conditions.shieldsMode = "standard";
-  prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
-  curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  prev.provenance.engineVersions.filterListsDigest = "a".repeat(64);
+  curr.provenance.engineVersions.filterListsDigest = "b".repeat(64);
   const catalogReq = {
     ...prev.leadArm.network[0],
     url: "https://static.criteo.net/js/ld/ld.js",
@@ -204,8 +204,8 @@ test("the entity reason for a visit without requests names a list change only wh
   };
 
   const changed = makeSummaryOnlyPairV3();
-  changed.prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
-  changed.curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  changed.prev.provenance.engineVersions.filterListsDigest = "a".repeat(64);
+  changed.curr.provenance.engineVersions.filterListsDigest = "b".repeat(64);
   assert.equal(
     entityReason(changed.prev, changed.curr),
     "Insufficient evidence for entities: the current visit recorded its entities without the requests behind them, and the Brave Shields filter lists changed between visits, so entities known only from Brave Shields filter-list matches could not be left out of the comparison."
@@ -221,8 +221,8 @@ test("the entity reason for a visit without requests names a list change only wh
   );
 
   const both = makeSummaryOnlyPairV3();
-  both.prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
-  both.curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  both.prev.provenance.engineVersions.filterListsDigest = "a".repeat(64);
+  both.curr.provenance.engineVersions.filterListsDigest = "b".repeat(64);
   both.prev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
   both.curr.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
   both.prev.leadArm.summary = { ...both.curr.leadArm.summary };

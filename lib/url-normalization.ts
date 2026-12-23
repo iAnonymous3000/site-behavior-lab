@@ -8,13 +8,21 @@ export type NormalizeHttpUrlResult =
       message: string;
     };
 
+/** A v3 visit needs a reportable ASCII host. URL has already encoded IDNs. */
+export function supportsReportHostname(hostname: string): boolean {
+  const host = hostname.replace(/\.$/, "");
+  return host.length <= 253 && host.split(".").every(label =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
+
 export function normalizeHttpUrlInput(input: string): NormalizeHttpUrlResult {
   const trimmed = input.trim();
   if (!trimmed) {
     return { ok: false, message: "Enter a public URL to scan." };
   }
 
-  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+  const barePort = /^(?:localhost|[^:/?#@]+\.[^:/?#@]+):\d{1,5}(?:[/?#]|$)/i.test(trimmed);
+  if (!barePort && /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
     return { ok: false, message: "Only HTTP and HTTPS URLs can be scanned." };
   }
 

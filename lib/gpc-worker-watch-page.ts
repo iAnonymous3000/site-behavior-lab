@@ -1,5 +1,8 @@
 /**
- * The GPC worker watch page: one fixed static page on this site's own origin,
+ * Historical GPC worker fixture. No current monitor schedules a visit here.
+ * It still supports checking request capture. The v3 scanner does not set a
+ * JavaScript GPC property inside workers, so this cannot attest to that signal.
+ * The fixture is one fixed static page on this site's own origin,
  * public/monitor/gpc-worker/, that starts one dedicated worker from a
  * same-origin script on a fixed timer after load. The worker fetches one fixed
  * same-origin file once, so a report of the page shows in its own request log

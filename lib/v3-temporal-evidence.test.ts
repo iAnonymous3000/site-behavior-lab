@@ -454,3 +454,65 @@ test("a proxy interruption can change the whole page, unlike a request log cap",
   assert.equal(families.fingerprinting.status, "comparable");
   assert.equal(families.network.status, "insufficient-evidence");
 });
+
+test("repeats retain service alerts folded into a spike and three new domains from zero trigger the gate", () => {
+  for (const size of [1, 2, 3, 4, 5]) {
+    const { before, after } = visits();
+    before.leadArm.network.pop();
+    before.leadArm.summary = buildArmSummaryV3(before.leadArm);
+    const repeat = { ...structuredClone(after), reportId: "20261217-" + "3".repeat(32), scannedAt: "2026-12-17T12:00:00.000Z" };
+    for (let i = 1; i < size; i++) {
+      const host = `tracking-${i}.example`;
+      after.leadArm.network.push({ ...after.leadArm.network[1], id: i + 2, url: `https://${host}/`, domain: host,
+        registrableDomain: host, entity: null });
+    }
+    after.leadArm.summary = buildArmSummaryV3(after.leadArm);
+    const pair = diffScanReportsV3(before, after);
+    assert.equal(pair.regressions.some(r => r.kind === "third-party-domain-spike"), size >= 3);
+    assert.equal(pair.regressions.some(r => r.kind === "new-tracking-entities"), size < 3);
+    const check = evaluateRepeatV3(before, after, repeat).checks.find(c => c.rule === "new-tracking-entities")!;
+    assert.equal(check.result, "both");
+    assert.equal(check.firstAlert?.kind, check.rule);
+  }
+});
+
+test("a third-party service counts once across confirmed sockets and requests, with missing coverage visible", () => {
+  const { before, after } = visits();
+  const row = after.leadArm.network.pop()!;
+  for (const report of [before, after]) {
+    report.leadArm.network = [report.leadArm.network[0]];
+    report.leadArm.summary = buildArmSummaryV3(report.leadArm);
+  }
+  const ws = {
+    id: 1, phase: row.phase, url: "wss://" + row.domain + "/", domain: row.domain, registrableDomain: row.registrableDomain,
+    thirdParty: true, framesSent: 0, framesReceived: 0, bytesSent: 0, bytesReceived: 0,
+    entity: row.entity, startedAtMs: 10, closedAtMs: null
+  };
+  after.leadArm.websockets = [ws];
+  const diff = () => diffScanReportsV3(before, after);
+  assert.deepEqual(diff().entitiesAdded, []);
+  ws.framesReceived = 1;
+  assert.deepEqual(diff().entitiesAdded, [row.entity!.entity]);
+  assert.ok(diff().regressions.some(r => r.kind === "new-tracking-entities"));
+  ws.thirdParty = false;
+  assert.deepEqual(diff().entitiesAdded, []);
+  ws.thirdParty = true;
+  after.leadArm.network.push(row);
+  after.leadArm.summary = buildArmSummaryV3(after.leadArm);
+  assert.deepEqual(diff().entitiesAdded, [row.entity!.entity]);
+  before.leadArm.probes.websockets = { status: "partial" };
+  assert.equal(diff().comparability.families.entities.status, "insufficient-evidence");
+  assert.equal(diff().regressions.some(r => r.kind === "new-tracking-entities"), false);
+});
+
+test("comparisons disclose unequal input coverage and different policy pages, with no pair advice when withheld", () => {
+  const { before, after } = visits();
+  before.leadArm.keystrokes.fieldsTyped = 5;
+  after.leadArm.keystrokes.fieldsTyped = 1;
+  after.leadArm.policy!.url += "/local";
+  const notes = () => evaluateDiffComparabilityV3(before, after).notes.join(" ");
+  assert.match(notes(), /5 fields.*1 field/);
+  assert.match(notes(), /different policy addresses/);
+  after.provenance.locale = "fr-FR";
+  assert.doesNotMatch(notes(), /Single pair|locales differ/);
+});
