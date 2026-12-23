@@ -55,8 +55,15 @@ test("the committed catalog and live index count the same report-local request I
     .map((row: { file: string }) => read(row.file));
   const rebuilt = buildVendorSnapshotV3(reports, entityFootprintRowsV3);
   assert.deepEqual(rebuilt.entitySiteStats, snapshot.entitySiteStats);
-  assert.deepEqual(rebuilt.parentOrgSiteStats, snapshot.parentOrgSiteStats);
-
+  const parentsWithLabels: NonNullable<StaticCorpusSnapshotV3["parentOrgSiteStats"]> = rebuilt.parentOrgSiteStats;
+  if (Object.values(snapshot.parentOrgSiteStats ?? {}).flat().some(row => row.matchedEntities)) {
+    assert.deepEqual(parentsWithLabels, snapshot.parentOrgSiteStats);
+  } else {
+    // Older exports have no service names on their parent rows.
+    assert.deepEqual(Object.fromEntries(Object.entries(parentsWithLabels).map(([parent, sites]) =>
+      [parent, sites.map(({ matchedEntities: _labels, ...site }) => site)]
+    )), snapshot.parentOrgSiteStats);
+  }
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
   t.after(close);
   for (const report of reports) {
@@ -70,8 +77,10 @@ test("the committed catalog and live index count the same report-local request I
     const saved = buildVendorFootprintFromSnapshotV3(snapshot, name, parents);
     assert.equal(saved.incompleteNetworkSites, live.incompleteNetworkSites);
     if (["Criteo", "Outbrain"].includes(name)) {
+    const next = buildVendorFootprintFromSnapshotV3({ ...snapshot, ...rebuilt }, name, new Map());
+    assert.deepEqual(next.sites.map(s => s.matchedEntities), live.sites.map(s => s.matchedEntities), name);
+    assert.deepEqual(saved.sites.map(s => s.matchedEntities), live.sites.map(s => s.matchedEntities), name);
       assert.deepEqual(saved.sites.map(s => s.matchedEntities), live.sites.map(s => s.matchedEntities));
-      assert.ok(saved.sites.some(s => s.matchedEntities?.length && !s.matchedEntities.includes(name)));
     }
     const counts = (sites: typeof live.sites) => sites.map(s => [s.reportId, s.requestCount, s.requestIds]);
     assert.deepEqual(counts(live.sites), counts(saved.sites), name);

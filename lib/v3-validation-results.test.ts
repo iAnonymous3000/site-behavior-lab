@@ -22,6 +22,10 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   );
   const render = () => renderTsxElement(React.createElement(ValidationResults));
   const html = render();
+  if (sample.selection) {
+    assert.ok(html.includes(`We published ${sample.baselines} of ${sample.selection.attempted} attempted`));
+    for (const { host, reason } of sample.selection.omitted) assert.ok(html.includes(host + " (" + reason + ")"));
+  }
   assert.ok(html.includes(`Controlled tests · <code>${SCANNER_V3_VERSION}</code>`));
   assert.ok(html.includes(`Published examples · <code>${sample.scannerVersion}</code>`));
   assert.ok(html.includes(`${controls.length} of ${controls.length} examples`));

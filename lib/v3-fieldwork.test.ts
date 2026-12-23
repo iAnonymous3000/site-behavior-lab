@@ -79,8 +79,8 @@ test("document uncertainty preserves raw counts but excludes the baseline from e
     assert.equal(row.coveredBaselines, 1, row.family);
     assert.equal(row.comparableTriplets, 0, row.family);
     assert.deepEqual(row.excluded, [
-      { reportId: changed.reportId, missing: ["document-changed"] },
-      { reportId: unverified.reportId, missing: ["document-unverified"] }
+      { reportId: changed.reportId, missing: ["document-changed", ...(row.family === "fingerprinting" ? ["fingerprinting"] : [])] },
+      { reportId: unverified.reportId, missing: ["document-unverified", ...(row.family === "fingerprinting" ? ["fingerprinting"] : [])] }
     ]);
   }
 });
@@ -390,7 +390,7 @@ test("a pilot records document gaps at the affected slot even with GPC off", () 
     assert.equal(site.network.metrics, null);
     assert.deepEqual(site.comparable, []);
     assert.deepEqual(site.attempts[1], {
-      slot: 2, status: "recorded", excluded: families.map(family => ({ family, missing: [reason] }))
+      slot: 2, status: "recorded", excluded: families.map(family => ({ family, missing: family === "fingerprinting" ? [reason, family] : [reason] }))
     });
   }
 });

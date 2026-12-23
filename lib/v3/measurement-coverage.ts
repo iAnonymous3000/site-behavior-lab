@@ -1,7 +1,6 @@
 /**
- * Offline feasibility check for a v3 study. Only count evidence actually in
- * the manifest. The seeder can omit unsuccessful visits, so the number of
- * attempted scans and the number of independent reference labels are unknown.
+ * Offline evidence coverage counts published baselines only. Report attempted
+ * targets separately when the seeder or a reviewed publication recorded them.
  */
 import { reportSiteDomainV3 } from "./entity-evidence";
 import { createHash } from "node:crypto";
@@ -110,8 +109,35 @@ export function compareTriplet(group: ScanReportV3[]) {
   return visitPairs(group).map(([previous, visit]) => evaluateDiffComparabilityV3(previous, visit));
 }
 
+type Selection = { attempted: number; omitted: { host: string; reason: string }[]; source?: string };
+
+function publicationSelection(data: unknown, digest: string, count: number): Selection | null {
+  // Bind the reviewed omissions to the original manifest bytes. A new run
+  // with the same number of successful reports cannot inherit these reasons.
+  if (digest === "d4484f2d12d7d10506c1451ef1b931eb5d05f818b56c47bb0c33eee70930ca02") {
+    return {
+      attempted: 28,
+      source: "https://github.com/iAnonymous3000/site-behavior-lab/commit/04d075d234bad63edd2bece705d873b06003cc34",
+      omitted: [{ host: "www.nytimes.com", reason: "HTTP 403" }, { host: "www.cnn.com", reason: "page load unconfirmed" }]
+    };
+  }
+  if (!data || typeof data !== "object" || !("selection" in data)) return null;
+  const s = data.selection as Partial<Selection>;
+  if (!s || typeof s.attempted !== "number" || !Number.isSafeInteger(s.attempted) ||
+      s.attempted < count || s.attempted > 50) throw new Error("Invalid seed attempt count");
+  const omitted = s.omitted ?? [];
+  if (!Array.isArray(omitted) || (s.omitted !== undefined && omitted.length !== s.attempted - count) ||
+      omitted.some(row => !row || typeof row.host !== "string" || !/^[a-z0-9.-]{1,253}$/.test(row.host) ||
+        row.reason !== "no-publishable-report") || new Set(omitted.map(row => row.host)).size !== omitted.length) {
+    throw new Error("Invalid omitted seed targets");
+  }
+  return { attempted: s.attempted, omitted: omitted.map(row => ({ host: row.host, reason: "no publishable report" })) };
+}
+
 export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer) {
-  const { reports, summary } = summarizeStatusManifestV3(parse(manifest, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES), sha256(manifest));
+  const data = parse(manifest, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES);
+  const { reports, summary } = summarizeStatusManifestV3(data, sha256(manifest));
+  const selection = publicationSelection(data, summary.manifestSha256, summary.reportCount);
   const coverage = families.map(family => ({
     family, reported: { complete: 0, partial: 0, unavailable: 0, skipped: 0 },
     coveredBaselines: 0, comparableTriplets: 0, excluded: [] as { reportId: string; missing: string[] }[]
@@ -155,7 +181,8 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
     }
   }
   return {
-    scope: "Published baselines only. Missing attempts, independent labels and fresh browser sessions cannot be inferred.",
+    scope: "Published baselines only. Independent labels and fresh browser sessions cannot be inferred.",
+    selection,
     manifestSha256: summary.manifestSha256, sites: summary.siteCount, baselines: summary.reportCount,
     producerAndConditionsSha256: identity!, scannerVersion: scannerVersion!,
     comparisonArmsIgnored, candidateTriplets, coverage

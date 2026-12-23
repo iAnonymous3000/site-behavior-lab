@@ -59,7 +59,7 @@ export function CorpusExplorerV3({
   initialStats = null,
   published
 }: {
-  published?: { version: string; baselines: number; partial: number };
+  published?: { version: string; baselines: number; attempted?: number; partial: number };
   initialItems?: IndexedReportRowV3[];
   initialStats?: CorpusOverviewStatsV3 | null;
 } = {}) {
@@ -479,7 +479,7 @@ export function CorpusExplorerV3({
 
       {published && (
         <p className={styles.subtitle}>
-          Published sample · {published.version} · {published.baselines} baseline visits · {published.partial} partial network logs.
+          Published sample · {published.version} · {published.baselines} baseline visits{published.attempted ? " from " + published.attempted + " attempted homepages" : ""} · {published.partial} partial network logs.
           {" "}The live index can include other reports. Compare only visits made with the same measurement rules.
           {" "}<a className={styles.link} href={resolveV3StaticPageUrl("/methodology/#validation", STATIC_BASE_PATH)}>Coverage details</a>
         </p>

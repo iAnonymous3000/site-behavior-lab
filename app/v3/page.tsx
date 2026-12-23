@@ -35,7 +35,7 @@ export default function V3HomePage() {
           </ol>
         </nav>
         <CorpusExplorerV3 published={{
-          version: sample.scannerVersion, baselines: sample.baselines, partial: network.reported.partial
+          version: sample.scannerVersion, baselines: sample.baselines, attempted: sample.selection?.attempted, partial: network.reported.partial
         }} />
       </div>
     </SiteChrome>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -254,4 +255,33 @@ test("corpus visits disable synthetic input and consent actions before dispatch 
   assert.match(workflow, /assertObservationOnlySeed\(report\)/);
   assert.match(workflow, /report\.provenance\.buildCommit !== process\.env\.GITHUB_SHA/);
   assert.match(workflow, /report\.provenance\.scannerVersion !== SCANNER_V3_VERSION/);
+});
+
+test("seed help and invalid arguments terminate before selecting default sites", () => {
+  const { parseArgs } = require(path.join(root, "scripts/seed-v3-corpus.mjs"));
+  for (const args of [["--limt"], ["--url"], ["--url", "--featured"], ["--out-dir", ""],
+      ["--region", "--limit"], ["--device", "unknown"], ["--limit", "0"], ["--limit", "x"], ["--featured", "--public-seed"]]) {
+    assert.throws(() => parseArgs(args));
+  }
+  const run = (...args: string[]) => spawnSync(process.execPath,
+    ["--permission", "--allow-fs-read=.", "scripts/seed-v3-corpus.mjs", ...args], { encoding: "utf8" });
+  const help = run("--help");
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /^Usage:/);
+  for (const result of [run("--public-seed", "--hhelp"), run("--url"), run()]) {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Usage:/);
+  }
+});
+
+test("publisher derives omissions from the curated target plan, never the downloaded manifest", async () => {
+  const { parseArgs, resolveTargets, curatedSelection } = require(path.join(root, "scripts/seed-v3-corpus.mjs"));
+  const [a, b] = await resolveTargets(parseArgs(["--public-seed", "--limit", "2"]));
+  const report = { targetUrl: a, selection: { attempted: 1 } };
+  assert.deepEqual(curatedSelection([a, b], [report]), {
+    attempted: 2, omitted: [{ host: new URL(b).hostname, reason: "no-publishable-report" }]
+  });
+  assert.throws(() => curatedSelection([a, b], [report, report]));
+  assert.throws(() => curatedSelection([b], [report]));
+  assert.throws(() => curatedSelection(["https://custom.example/"], []));
 });

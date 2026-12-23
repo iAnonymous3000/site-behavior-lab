@@ -66,6 +66,14 @@ function PublishedCoverage() {
         We checked {sample.baselines} baseline visits across {sample.sites} sites. The bars show
         how many visits captured enough evidence for each check. They do not measure accuracy.
       </p>
+      {sample.selection ? (
+        <p>
+          We published {sample.baselines} of {sample.selection.attempted} attempted homepage visits.
+          {sample.selection.omitted.length > 0 && <> The excluded visits were{" "}
+            {sample.selection.omitted.map(row => row.host + " (" + row.reason + ")").join(" and ")}.</>}
+          {sample.selection.source && <> See the <a href={sample.selection.source}>publication record</a>.</>}
+        </p>
+      ) : <p>The publication did not record how many homepages were attempted.</p>}
       <dl className="method-bars" aria-label="Baseline visits with enough evidence">
         {rows.map(({ family, coveredBaselines }) => (
           <div key={family}>

@@ -130,6 +130,8 @@ jobs:
           path: ${{ runner.temp }}/v3-seed
 
       - name: Validate public reports offline and rebuild the manifest and snapshot
+        env:
+          SEED_LIMIT: ${{ github.event.inputs.limit || '28' }}
         run: |
           set -euo pipefail
           node node_modules/typescript/bin/tsc -p tsconfig.test.json
@@ -157,4 +159,4 @@ jobs:
             --base "$BASE_BRANCH" \
             --head "$PROPOSAL_BRANCH" \
             --title "Refresh v3 public seed corpus" \
-            --body "Automated refresh of redacted v3 seed reports, corpus snapshot and public evidence index."
+            --body "Automated refresh of redacted v3 seed reports, corpus snapshot and public evidence index. $(cat "$RUNNER_TEMP/seed-summary.txt")"

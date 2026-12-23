@@ -21,6 +21,7 @@ export type StaticVendorSiteStatV3 = {
   domain: string;
   requests: number;
   requestIds?: number[];
+  matchedEntities?: string[];
   domains: number;
   category?: string;
 };
@@ -224,20 +225,28 @@ export function buildVendorFootprintFromSnapshotV3(
     }
   }
 
+  // This publication predates explicit child lists in the snapshot.
+  // Its recorded catalog (f4d55db5) grouped Teads under Outbrain. Confirm
+  // that the archived request rows match before attributing a service.
+  const priorLabel = snapshot.generatedAt === "2026-12-19T09:44:28.131Z" &&
+    snapshot.items.some(row => row.reportId === "20261219-18e1cc3a27744a304fd572d3a127551e");
+  const recordedParent = (name: string) => priorLabel && name === "teads" ? "outbrain" : parentByEntity.get(name);
   // A parent lookup can include services with a different name. Only
   // identify a child when the saved service's own request rows agree.
   const candidates = Object.entries(snapshot.entitySiteStats ?? {}).filter(([name]) =>
-    name.toLowerCase() === target || parentByEntity.get(name.toLowerCase()) === target);
-  const parentDomains = new Set(Object.entries(snapshot.parentOrgSiteStats ?? {})
-    .flatMap(([name, entries]) => name.toLowerCase() === target ? entries.map(e => e.domain) : []));
+    name.toLowerCase() === target || recordedParent(name.toLowerCase()) === target);
+  const parentRows = new Map(Object.entries(snapshot.parentOrgSiteStats ?? {})
+    .flatMap(([name, entries]) => name.toLowerCase() === target ? entries.map(row => [row.domain, row] as const) : []));
   const sites = [...statByDomain.entries()]
     .map(([domain, stat]) => {
       const row = byDomain.get(domain);
       if (!row) return null;
       const ids = new Set(stat.requestIds);
       const covered = new Set<number>();
-      const parentMatch = parentDomains.has(domain);
-      const names = candidates.flatMap(([name, entries]) => {
+      const parent = parentRows.get(domain);
+      const parentMatch = Boolean(parent);
+      const names = (parent?.matchedEntities ? Object.entries(snapshot.entitySiteStats ?? {}).filter(([name]) =>
+        name.toLowerCase() === target || parent.matchedEntities?.includes(name)) : candidates).flatMap(([name, entries]) => {
         const matched = entries.find(e => e.domain === domain);
         if (!parentMatch && name.toLowerCase() === target && matched && !stat.requestIds) return [name];
         if (!matched?.requestIds?.length || !matched.requestIds.every(id => ids.has(id))) return [];

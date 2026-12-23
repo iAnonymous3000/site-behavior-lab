@@ -63,6 +63,25 @@ const DEFAULT_PUBLIC_SEED_URLS = [
   "https://xkcd.com/"
 ];
 
+const usage = "Usage: node scripts/seed-v3-corpus.mjs (--public-seed | --featured | --url URL ...) " +
+  "[--limit N] [--device desktop|mobile] [--region REGION] [--compare AXES] [--out-dir PATH] [--sync-runtime]";
+
+// Only names from the checked-in homepage list may appear as omissions.
+// A missing report cannot distinguish refusal, timeout or validation failure.
+export function curatedSelection(targets, reports) {
+  const remaining = new Set(targets);
+  if (remaining.size !== targets.length || targets.some(url => !DEFAULT_PUBLIC_SEED_URLS.includes(url))) {
+    throw new Error("Unexpected curated seed plan.");
+  }
+  for (const report of reports) {
+    if (!remaining.delete(report.targetUrl)) throw new Error("Duplicate report or target outside the curated plan.");
+  }
+  return {
+    attempted: targets.length,
+    omitted: [...remaining].map(url => ({ host: new URL(url).hostname, reason: "no-publishable-report" }))
+  };
+}
+
 export function parseArgs(argv) {
   const urls = [];
   let featured = false;
@@ -76,7 +95,13 @@ export function parseArgs(argv) {
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (["--url", "--out-dir", "--limit", "--region", "--device", "--compare"].includes(arg) &&
+        (!argv[i + 1]?.trim() || argv[i + 1].startsWith("-"))) throw new Error("Missing option value. " + usage);
     if (arg === "--url" && argv[i + 1]) {
+      const address = URL.parse(argv[i + 1]);
+      if (!address || !["https:", "http:"].includes(address.protocol) || address.username || address.password) {
+        throw new Error("Expected a public HTTP(S) URL without credentials.");
+      }
       urls.push(argv[++i]);
     } else if (arg === "--featured") {
       featured = true;
@@ -87,15 +112,19 @@ export function parseArgs(argv) {
     } else if (arg === "--out-dir" && argv[i + 1]) {
       outDir = path.resolve(argv[++i]);
     } else if (arg === "--limit" && argv[i + 1]) {
+      if (!/^[1-9]\d*$/.test(argv[i + 1])) throw new Error("Expected a positive integer limit.");
       limit = Number(argv[++i]);
     } else if (arg === "--region" && argv[i + 1]) {
       region = argv[++i];
     } else if (arg === "--device" && argv[i + 1]) {
       device = argv[++i];
     } else if (arg === "--compare" && argv[i + 1]) {
-      comparisons = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
-    }
+      comparisons = argv[++i].split(",").map((s) => s.trim());
+    } else throw new Error("Unknown option. " + usage);
   }
+  if (featured && (publicSeed || urls.length)) throw new Error("Select one target source.");
+  if (!["auto", "us-east", "eu-central", "ap-northeast"].includes(region)) throw new Error("Invalid region.");
+  if (!["desktop", "mobile"].includes(device)) throw new Error("Invalid device.");
   if (comparisons.some(axis => !["shields-standard", "shields-aggressive", "gpc"].includes(axis))) {
     throw new Error("Corpus comparisons support only Shields and GPC.");
   }
@@ -171,6 +200,7 @@ export function buildVendorSnapshotV3(reports, entityFootprintRowsV3) {
       requests: requestIds?.length ?? rows.reduce((sum, row) => sum + row.requests, 0),
       domains: rows.reduce((sum, row) => sum + row.domains, 0),
       category: rows[0].category,
+      ...(stats === parentStats ? { matchedEntities: rows.map(row => row.entity).sort() } : {}),
       requestIds
     });
     stats.set(name, sites);
@@ -260,9 +290,9 @@ async function runPublicSeed(opts, modules, targets) {
           `[ok] ${clean.canonicalDomain} (${clean.reportId}) — ${clean.leadArm.summary.thirdPartyDomains} 3P domains, ` +
             `${clean.leadArm.summary.cookiesTotal} cookies, ${(serialized.length / 1024).toFixed(1)} KB, ${Date.now() - started}ms`
         );
-      } catch (err) {
+      } catch {
         failed += 1;
-        console.error(`[fail] ${url}: ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`[fail] Visit ${staged.length + failed} produced no publishable report.`);
       }
     }
 
@@ -303,6 +333,8 @@ async function runPublicSeed(opts, modules, targets) {
     const manifest = {
       schemaVersion: 1,
       generatedAt,
+      ...(opts.urls.length ? { selection: { attempted: targets.length } }
+        : { selection: curatedSelection(targets, staged.map(item => item.report)) }),
       reports: manifestEntries
     };
     await writeFile(path.join(opts.outDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
@@ -340,7 +372,13 @@ async function runPublicSeed(opts, modules, targets) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(usage);
+    return;
+  }
+  const opts = parseArgs(argv);
+  if (!opts.urls.length && !opts.publicSeed && !opts.featured) throw new Error(usage);
   const targets = await resolveTargets(opts);
 
   // Stamp real git commit provenance when SITE_BEHAVIOR_LAB_BUILD_COMMIT is not set.
@@ -419,9 +457,9 @@ async function main() {
         console.log(
           `[ok] ${report.canonicalDomain} (${report.reportId}) — ${report.leadArm.summary.thirdPartyDomains} 3P domains, ${Date.now() - started}ms`
         );
-      } catch (err) {
+      } catch {
         failed += 1;
-        console.error(`[fail] ${url}: ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`[fail] Visit ${succeeded + failed} produced no publishable report.`);
       }
     }
   } finally {

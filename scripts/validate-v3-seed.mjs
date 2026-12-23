@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { assertObservationOnlySeed, buildCorpusSnapshotV3 } from "./seed-v3-corpus.mjs";
+import { assertObservationOnlySeed, buildCorpusSnapshotV3, curatedSelection, parseArgs, resolveTargets } from "./seed-v3-corpus.mjs";
 
 const require = createRequire(import.meta.url);
 const { parseStrictJson } = require("../.unit-test-dist/lib/strict-json.js");
@@ -22,7 +22,7 @@ function readRegular(file, limit) {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file));
 }
 
-export async function validateSeedBundle(srcDir) {
+export async function validateSeedBundle(srcDir, targets) {
   if (!/^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA ?? "")) throw new Error("Expected the publisher's source revision.");
   if (!lstatSync(srcDir).isDirectory() || !lstatSync(path.join(srcDir, "reports")).isDirectory()) {
     throw new Error("Invalid seed directory.");
@@ -81,14 +81,17 @@ export async function validateSeedBundle(srcDir) {
     const snapshot = await buildCorpusSnapshotV3(memIndex, reports, generatedAt, entityFootprintRowsV3);
     const snapshotRaw = JSON.stringify(snapshot);
     if (Buffer.byteLength(snapshotRaw, "utf8") > 1024 * 1024) throw new Error("corpus-snapshot.json exceeds 1 MiB cap.");
-    return { manifest: { schemaVersion: 1, generatedAt, reports: entries }, snapshotRaw, files };
+    const manifest = { schemaVersion: 1, generatedAt, reports: entries };
+    if (targets) manifest.selection = curatedSelection(targets, reports);
+    return { manifest, snapshotRaw, files };
   } finally {
     close();
   }
 }
 
 async function main() {
-  const { manifest, snapshotRaw, files } = await validateSeedBundle(path.join(process.env.RUNNER_TEMP, "v3-seed"));
+  const targets = await resolveTargets(parseArgs(["--public-seed", "--limit", process.env.SEED_LIMIT]));
+  const { manifest, snapshotRaw, files } = await validateSeedBundle(path.join(process.env.RUNNER_TEMP, "v3-seed"), targets);
   const destDir = path.resolve("public", "v3");
   const destReports = path.join(destDir, "reports");
   rmSync(destReports, { recursive: true, force: true });
@@ -96,6 +99,10 @@ async function main() {
   for (const [id, raw] of files) writeFileSync(path.join(destReports, `${id}.json`), raw);
   writeFileSync(path.join(destDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   writeFileSync(path.join(destDir, "corpus-snapshot.json"), snapshotRaw);
+  const omissions = manifest.selection.omitted.map(entry => entry.host).join(", ");
+  const selection = `Published ${files.size} of ${targets.length} attempted homepages.` +
+    (omissions ? ` No publishable report for ${omissions}.` : "");
+  writeFileSync(path.join(process.env.RUNNER_TEMP, "seed-summary.txt"), selection + "\n");
   console.log(`Verified ${files.size} reports and rebuilt the public corpus.`);
 }
 
