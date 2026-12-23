@@ -1263,23 +1263,20 @@ test("requests on an exact private suffix are omitted with explicit request capt
   assert.deepEqual(scanReportV2R2SemanticViolations(report), []);
 });
 
-test("unknown and special-use request hosts remain invalid rather than becoming capture loss", () => {
-  const input = baseInput();
-  input.evidence.requests.push({
-    ...input.evidence.requests[0],
-    id: 2,
-    url: "https://alice.internal/telemetry",
-    domain: "alice.internal",
-    resourceType: "fetch",
-    thirdParty: true,
-    tracker: null,
-    startedAtMs: 500
-  });
-
-  assert.throws(
-    () => buildNodeScanReportV2R2(input),
-    /request evidence host has no public registrable domain/i
-  );
+test("a special-use request hop is dropped with explicit coverage loss and no private host disclosure", () => {
+  for (const domain of ["alice.internal", "localhost", "printer.local", "undefined"]) {
+    const input = baseInput();
+    input.evidence.requests.push({
+      ...input.evidence.requests[0], id: 2, domain, url: `http://${domain}/test`,
+      status: null, resourceType: "fetch", thirdParty: true, tracker: null, startedAtMs: 500
+    });
+    const report = buildNodeScanReportV2R2(input);
+    assert.equal(report.run.evidence.requests.length, input.evidence.requests.length - 1);
+    assert.equal(JSON.stringify(report).includes(`http://${domain}`), false);
+    assert.equal(report.run.qualityFacts.captureLoss.find(loss => loss.detail === "public-request-unregistrable-hosts")?.count, 1);
+    assert.equal(report.run.quality.byFamily.requests.outcome, "censored");
+    assert.deepEqual(scanReportV2R2SemanticViolations(report), []);
+  }
 });
 
 test("the final byte cap covers nested public evidence but excludes the ephemeral screenshot", () => {

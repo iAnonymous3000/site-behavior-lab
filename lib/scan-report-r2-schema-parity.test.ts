@@ -1,9 +1,8 @@
 /**
  * Independent differential harness for the v2 REVISION 2 schema (RFC 14.6),
- * mirroring the r1 harness: the hand-written r2 runtime validator and the
- * generated r2 JSON Schema must agree wherever the schema can express the
- * rule; the committed r2 file must equal a fresh generation and is pinned
- * byte-for-byte; and the stable alias must serve the current r2 revision.
+ * comparing selected structural cases and documenting runtime-only
+ * constraints. The committed r2 file must match a fresh generation
+ * byte for byte. The stable alias serves the current r2 revision.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -157,8 +156,8 @@ test("r2 runtime-only semantic mutants are rejected by the reader even though th
   const semanticMutants: Array<[string, unknown]> = [
     ["duplicate observation sequence", singleWith(makeDuplicateSequenceMutantR2())],
     [
-      // TS `number` cannot express nonnegativity, so the generated schema
-      // accepts it; the runtime validator's integer/count rule rejects it.
+      // No minimum was published for this counter. The runtime validator
+      // still requires a nonnegative integer.
       "negative shields counter",
       mutate(makeShieldsInterventionReportV2R2(), (draft) => (((draft.variant.verificationFacts!.shields as AnyRecord).requestsMatched = -1)))
     ],
@@ -185,5 +184,16 @@ test("r2 runtime-only semantic mutants are rejected by the reader even though th
     const read = readStoredScanReport(mutant);
     assert.equal(read.ok, false, `reader accepted semantic mutant: ${label}`);
     assert.equal(validateWithSchema(mutant), true, `expected the r2 schema to accept (runtime-only): ${label}`);
+  }
+});
+
+test("the frozen r2 schema alone cannot validate counts and nonempty site identities", () => {
+  for (const change of ["count", "domain"]) {
+    const report = makePublicSingleReportV2R2();
+    if (change === "count") report.run.summary.counts.totalRequests = -1;
+    else report.run.subject.requested.registrableDomain = "";
+    assert.equal(validateWithSchema(report), true, change);
+    assert.equal(isPublicScanReportV2R2(report), false, change);
+    assert.equal(readStoredScanReport(report).ok, false, change);
   }
 });

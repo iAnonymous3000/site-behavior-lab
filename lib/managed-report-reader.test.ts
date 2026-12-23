@@ -408,7 +408,7 @@ test("a fixed-point failure names whether the report's content or the build refu
   // A subject redaction would rename: a tenant label under a private suffix.
   const tenant = current();
   tenant.run.subject.observed = {
-    origin: "https://{label}.akamaihd.net",
+    origin: "https://198-51-100-7-clienttons-s.akamaihd.net",
     registrableDomain: "198-51-100-7-clienttons-s.akamaihd.net",
     routeShape: "/"
   };

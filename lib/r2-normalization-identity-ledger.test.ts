@@ -44,6 +44,10 @@ import {
  *      An engine refresh needs the differential proof, not a version bump: same
  *      registrable domain, suffix, and ICANN/private flags for every hostname
  *      in the published corpus and the reviewed allowlists.
+ *      The 7.5.4 retirement proof applies only to the closed archive.
+ *      Its entry records the writer retirement and serving bound. An
+ *      installation still serving other reports must also prove their
+ *      equivalence or follow step 3 before changing engines.
  *   3. For a narrowing: STOP. Published reports need remediation before the
  *      identity may move; see docs/scan-report-v2-rfc.md and the remediation
  *      CLI. There are two exceptions, each an owner decision recorded in its

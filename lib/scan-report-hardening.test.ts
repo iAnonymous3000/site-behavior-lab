@@ -34,7 +34,7 @@ import {
 import { degradedRunNotice, runCensorshipNotes, runQualitySummary } from "./scan-report-censorship";
 import { renderTsxComponent } from "./v3-test-render";
 import { ledgerPinnedReportView } from "./pinned-reports";
-import { makeGpcInterventionReportV2R2 } from "./scan-report-v2-r2-fixtures";
+import { makeGpcInterventionReportV2R2, makePublicSingleReportV2R2 } from "./scan-report-v2-r2-fixtures";
 import { evaluateComparability, evaluateQuality } from "./scan-report-v2-evaluators";
 import {
   compareScanResults,
@@ -2051,4 +2051,20 @@ test("an incomplete-visit note joins its reason with a colon, never a long dash"
   for (const note of [...notes, ...runCensorshipNotes(noRecordedLoss)]) {
     assert.doesNotMatch(note, /[\u2013\u2014]/, note);
   }
+});
+
+test("both v2 revisions tie each claimed subject to a full host label boundary", () => {
+  for (const key of ["requested", "observed"] as const) {
+    for (const report of [makePublicSingleReportV2(), makePublicSingleReportV2R2()]) {
+      report.run.subject[key].registrableDomain = "ample.com";
+      const read = readStoredScanReport(report);
+      assert.equal(read.ok, false, key);
+      if (!read.ok) assert.ok(read.violations?.some(v => v.includes(key) && v.includes("origin")));
+    }
+  }
+  const pair = makeGpcInterventionReportV2R2();
+  for (const run of [pair.baseline, pair.variant]) {
+    run.subject.observed.registrableDomain = "unrelated.example";
+  }
+  assert.equal(readStoredScanReport(pair).ok, false);
 });

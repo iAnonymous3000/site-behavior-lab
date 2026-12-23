@@ -1,16 +1,15 @@
 /**
  * Differential harness (docs/scan-report-v2-rfc.md, 10.3): the hand-written
- * runtime validator and the generated JSON Schema must agree wherever the
- * schema can express the rule, and the committed schema file must equal a
- * fresh generation from the types (drift gate).
+ * runtime validator and the generated JSON Schema agree on the structural
+ * cases below. Some numeric and string constraints are runtime-only even
+ * where JSON Schema could express them. Regeneration must stay byte-exact.
  *
  * Two mutant classes, kept separate on purpose:
  * - STRUCTURAL: expressible in JSON Schema (unknown keys, missing required
  *   fields, enum/const violations). Runtime and Ajv must BOTH reject.
- * - RUNTIME-ONLY SEMANTIC: cross-field consistency the schema cannot express
- *   (phase references, canonical timestamps, derived-block agreement). Runtime
- *   must reject; Ajv acceptance is expected and asserted, so a rule silently
- *   moving out of the schema's reach fails loudly here.
+ * - RUNTIME-ONLY: constraints absent from the published schema, including
+ *   cross-field consistency, canonical timestamps and selected ranges.
+ *   Check that the reader rejects these cases even when Ajv accepts them.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -168,8 +167,18 @@ test("runtime-only semantic mutants are rejected by the reader even though the s
   for (const [label, mutant] of semanticMutants) {
     const read = readStoredScanReport(mutant);
     assert.equal(read.ok, false, `reader accepted semantic mutant: ${label}`);
-    // These rules live beyond JSON Schema's reach; if one becomes schema-
-    // expressible, move it to the structural set instead of losing coverage.
+    // Pin the exact boundary of the published schema on these fixtures.
     assert.equal(validateWithSchema(mutant), true, `expected the schema to accept (runtime-only): ${label}`);
+  }
+});
+
+test("the frozen r1 schema alone cannot validate counts and nonempty site identities", () => {
+  for (const change of ["count", "domain"]) {
+    const report = makePublicSingleReportV2();
+    if (change === "count") report.run.summary.counts.totalRequests = -1;
+    else report.run.subject.requested.registrableDomain = "";
+    assert.equal(validateWithSchema(report), true, change);
+    assert.equal(isPublicScanReportV2(report), false, change);
+    assert.equal(readStoredScanReport(report).ok, false, change);
   }
 });

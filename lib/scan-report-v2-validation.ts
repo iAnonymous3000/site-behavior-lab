@@ -1,8 +1,9 @@
 /**
  * Structural runtime validator for ScanReport v2 revision 1
- * (docs/scan-report-v2-rfc.md). Hand-written against lib/scan-report-v2.ts,
- * which is the source of truth; the generated JSON Schema and this validator
- * are held equivalent by the differential fixture harness (RFC 10.3).
+ * (docs/scan-report-v2-rfc.md). The differential harness checks selected
+ * structural constraints against the published JSON Schema. This runtime
+ * validator also enforces ranges and nonempty strings missing from the
+ * frozen schemas. See RFC 10.3.
  *
  * DEEP and DEFAULT-DENY: every object in the public wire shape accepts KNOWN
  * KEYS ONLY, and every nested evidence record is validated field by field.

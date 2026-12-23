@@ -35,13 +35,9 @@ export const UNNAMEABLE_SUBJECT_MESSAGE =
   "The page was visited, but the address requested or the one the visit ended on has no site name a report can carry (a bare network address, a registry boundary such as github.io, or a hosting name shaped like an address, timestamp or token), so no report was made.";
 
 /**
- * The r2 subject refusal a visit's own addresses cause, declared. A subject
- * key carries the registrable domain of the address requested and the one
- * the visit ended on after its redirects, so an IP literal or an exact public
- * suffix on either is refused by the builder after the visit. Before, that
- * was the unexpected branch's cause-less 500. The scan API declares the same
- * cause for a subject the managed reader's redaction would rename (a
- * generalized tenant), which is refused at persistence. Log only the fixed name of the failed check.
+ * The calibration runtime and the qualification acquisition script use
+ * this builder. Redirects can leave either address without a public site
+ * boundary. Report the fixed cause without logging the visit address.
  */
 function declaredSubjectRefusal(error: unknown): unknown {
   if (!(error instanceof R2SubjectNotNameableError)) return error;

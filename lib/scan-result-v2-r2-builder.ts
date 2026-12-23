@@ -112,11 +112,9 @@ import type { FingerprintDetectionSummary, PrivacyPolicySummary, TrackerMatch } 
 /**
  * Node-only ScanReport v2/r2 single-run builder.
  *
- * The live Node scanner collects and stages this input shape out of band for
- * gated public or shadow r2 emission. Its input starts after the raw/classification
- * seam: evidence and mutation records are phase-tagged but
- * may still contain page-controlled strings. This builder owns the one public
- * sanitizer and computes its counters from the exact emitted evidence.
+ * The calibration and qualification tools supply phase-tagged, classified
+ * evidence and mutation records that may contain page-controlled strings.
+ * This builder sanitizes them and counts the exact emitted evidence.
  * Every conclusion-like field is derived, and the completed ephemeral report
  * must pass the same structural and semantic gates used by readers.
  */
@@ -791,9 +789,8 @@ function assertRequestTrackerAndPolicyVocabulary(
     }
     const requestParty = evidencePartyKey(canonicalDomain);
     if (requestParty === null) {
-      if (!isExactRecognizedPublicSuffix(canonicalDomain)) {
-        throw new Error("Node request evidence host has no public registrable domain.");
-      }
+      // A redirect can leave one unpublishable hop in a complete log.
+      // The row filter records the loss. Never drop dependent claims silently.
       if (request.tracker !== null) {
         throw new Error("Request evidence without a public registrable domain cannot carry tracker evidence.");
       }

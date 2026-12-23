@@ -53,8 +53,13 @@ export const MIGRATABLE_REDACTION_V3_NORMALIZATIONS: Readonly<
  * published corpus and the reviewed allowlists contain. Verify that
  * differentially before adding the entry, never assume it from a patch-level
  * version bump.
+ * For the closed 7.5.4 archive below, this proof covers the reports still
+ * served. The writer and the last serving window both ended. No exception
+ * for orphaning a live share is recorded or implied. A deployment retaining
+ * any additional report must establish equivalence for it or remediate
+ * before adopting that refresh.
  *
- * A public-suffix engine refresh that CAN remove admitted strings qualifies
+ * A public-suffix engine refresh that CAN remove strings from a served report qualifies
  * only as a recorded owner exception. An entry is not a readability guarantee:
  * the managed reader re-runs the current sanitizer over every stored
  * redaction-v4 r2 report whatever normalization it declares, so a stored report

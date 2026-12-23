@@ -469,6 +469,16 @@ function failureStatus(run: RunView): string {
 }
 
 function outcomeText(arms: readonly ArmRun[], comparison: boolean): string {
+  const outcome = completionText(arms, comparison);
+  const missing = arms.filter(arm => arm.run.status === null && arm.run.quality.origin === "recorded");
+  if (!missing.length) return outcome;
+  const reason = missing.length === 2
+    ? "Neither visit recorded an HTTP status."
+    : `${comparison ? capitalize(theVisit(missing[0])) : "The visit"} recorded no HTTP status.`;
+  return `${outcome} ${reason} Completion alone does not confirm a successful page response.`;
+}
+
+function completionText(arms: readonly ArmRun[], comparison: boolean): string {
   const subjectUnestablished = arms.some(
     (arm) => !runFailed(arm.run) && !arm.facts.subject.describesSubject
   );

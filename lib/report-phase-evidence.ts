@@ -52,6 +52,7 @@ export type VisitPhaseEvidence = {
   changes: StateChangeRow[];
   hiddenNameRecords: number;
   cookieLedgerIncomplete: boolean;
+  cookieLedgerMismatch: boolean;
   storageLedgerIncomplete: boolean;
 };
 
@@ -124,6 +125,19 @@ export function buildVisitPhaseEvidence(run: RunView): VisitPhaseEvidence | null
     phaseLosses.set(loss.phaseId, families);
   }
 
+  // The final cookie list precedes the independent verification reload.
+  // Compare counts only when neither side reports a cookie capture loss.
+  const cookieBoundaries = run.phases.filter(phase =>
+    phase.kind === "passive-load" || phase.kind === "consent-interaction"
+  );
+  const netCookies = cookieBoundaries.reduce((net, phase) => {
+    const tally = cookieTallies.get(phase.phaseId);
+    return tally ? net + tally.added - tally.removed : net;
+  }, 0);
+  const cookieLedgerMismatch = !run.quality.facts?.captureLoss.some(loss => loss.family === "cookies") &&
+    netCookies !== run.evidence.cookies.length;
+  if (cookieLedgerMismatch) globalLedgerLosses.add("cookies");
+
   const phases = run.phases.map((phase): VisitPhaseRow => {
     const requestCounts = countsByPhase.get(phase.phaseId) ?? null;
     return {
@@ -191,6 +205,7 @@ export function buildVisitPhaseEvidence(run: RunView): VisitPhaseEvidence | null
   return {
     phases,
     changes: ordered,
+    cookieLedgerMismatch,
     hiddenNameRecords: ordered.filter((row) => row.nameHidden).length,
     cookieLedgerIncomplete: [...phaseLosses.values()].some((families) => families.has("cookies")) || globalLedgerLosses.has("cookies"),
     storageLedgerIncomplete: [...phaseLosses.values()].some((families) => families.has("storage")) || globalLedgerLosses.has("storage")

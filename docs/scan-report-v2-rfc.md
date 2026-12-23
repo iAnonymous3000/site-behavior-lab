@@ -1019,12 +1019,12 @@ function toReportView(report: StoredScanReport): ReportView;
   implementation step 1, not an afterthought.
 - **JSON Schema generation**: `ts-json-schema-generator` (devDependency, build-time
   only) emits the revisioned schema files; publishing is part of the Pages build.
-- **Differential + invalid-mutation tests**: the fixture corpus contains valid
-  fixtures **and generated invalid mutants** (each required field deleted, each enum
-  off-range, each type flipped, unknown fields where forbidden). A differential
-  harness asserts the runtime validator and ajv-on-generated-schema (devDependency,
-  tests only) agree on accept AND reject for every fixture; any disagreement fails.
-  Happy-path fixtures alone cannot establish validator/schema equivalence.
+- **Differential tests** check selected examples of required keys, unknown
+  fields, enums, types and annotated numeric bounds in both revisions.
+  They also exercise differences. The immutable schemas accept some negative
+  counts and empty identifiers. A schema pass alone cannot establish a valid
+  report. Use the runtime validator for full field checks and the report
+  reader for consistency between fields, derived results and visit identity.
 
 ### 10.4 Migration order
 

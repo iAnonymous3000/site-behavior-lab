@@ -80,6 +80,7 @@ test("mutation rows use boundary-truthful copy and never expose unreviewed names
       }
     }
   ];
+  report.run.evidence.cookiesFinal = [report.run.evidence.cookieMutations[1].cookie];
   report.run.evidence.storageMutations = [
     {
       phaseId: 2,
@@ -141,4 +142,25 @@ test("closed phase and operation labels remain stable", () => {
   assert.equal(stateChangeOperationLabel("changed", "consent-interaction"), "Changed by phase boundary");
   assert.equal(stateChangeOperationLabel("removed", "post-choice-reload"), "Absent by phase boundary");
   assert.equal(STATE_CHANGE_ROW_LIMIT, 80);
+});
+
+test("the cookie ledger reconciles to the last primary snapshot, excluding the verification reload", () => {
+  const report = makeConsentSingleReportV2R2();
+  const cookie = { name: "_ga", domain: "example.com", path: "/", sameSite: "Lax", secure: true,
+    httpOnly: true, session: true, thirdParty: false };
+  report.run.evidence.cookieMutations = [
+    { op: "added", phaseId: 0, cookie },
+    { op: "added", phaseId: 2, cookie }
+  ];
+  report.run.evidence.cookiesFinal = [cookie];
+  const read = () => buildVisitPhaseEvidence(viewFromV2(report, 2).runs[0]);
+  assert.equal(read()?.cookieLedgerIncomplete, false);
+  report.run.evidence.cookiesFinal.push(cookie);
+  assert.equal(read()?.cookieLedgerMismatch, true);
+  assert.equal(read()?.cookieLedgerIncomplete, true);
+  assert.ok(read()?.phases[0].incompleteFamilies.includes("cookies"));
+  report.run.qualityFacts.captureLoss.push({
+    family: "cookies", phaseId: null, count: 1, kind: "clipped", detail: "public-cookie-final"
+  });
+  assert.equal(read()?.cookieLedgerIncomplete, false);
 });

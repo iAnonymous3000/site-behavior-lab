@@ -49,7 +49,7 @@ import {
   DETECTOR_OBLIGATION_TARGET_REGISTRIES,
   detectorObligationViolations
 } from "./detector-obligations";
-import { subjectsMatch } from "./scan-report-v2-subject";
+import { subjectsMatch, subjectMatchesOrigin } from "./scan-report-v2-subject";
 
 export { subjectsMatch } from "./scan-report-v2-subject";
 
@@ -692,8 +692,8 @@ function summaryViolations(run: ScanRunV2, label: string, options: RunCoreOption
     }
   }
 
-  // countsByPhase must cover exactly the retained phases with observed
-  // activity, and each entry must reconcile with the retained request rows.
+  // A phase with retained requests needs one matching count row. An
+  // inactive phase may be absent or carry an explicit all-zero row.
   const seenPhases = new Set<number>();
   for (const entry of run.summary.countsByPhase) {
     if (seenPhases.has(entry.phaseId)) {
@@ -772,10 +772,8 @@ const CONSENT_OBSERVATION_PHASES = new Set<PhaseKind>(["consent-interaction", "p
 /**
  * The exact choiceState derivation, evaluator "1" (RFC 6.1). "verified"
  * requires STRONG interpreter agreement in both consent phases plus an
- * activated control; weak UI evidence caps at "weak-signal"; "failed" is not
- * representable in r1 (no interpreter-error flag on the wire) and becomes
- * representable in the planned r2, so an r1 report claiming it is
- * inconsistent by construction.
+ * activated control. Weak UI evidence caps at "weak-signal". An r1 run
+ * has no interpreter-error flag. Revision 2 can represent "failed".
  */
 export function deriveChoiceState(
   consent: Pick<ConsentEvidence, "controlActivated" | "verificationObservations">,
@@ -971,6 +969,11 @@ function httpStatusCompatibilityViolations(run: ScanRunV2, label: string): strin
 export function scanRunCoreViolations(run: ScanRunV2, label: string, options: RunCoreOptions = {}): string[] {
   const violations: string[] = [];
   if (!isCanonicalIsoTimestamp(run.startedAt)) violations.push(`${label}: startedAt is not a canonical ISO timestamp`);
+  for (const key of ["requested", "observed"] as const) {
+    if (!subjectMatchesOrigin(run.subject[key])) {
+      violations.push(`${label}: ${key} registrable domain disagrees with its origin`);
+    }
+  }
 
   violations.push(...phaseAndTimingViolations(run, label));
 
@@ -1056,10 +1059,8 @@ function experimentEvidenceViolations(experiment: Experiment): string[] {
   if (experiment.kind !== "intervention") return [];
   const violations: string[] = [];
   const evidence = experiment.evidence;
-  // First-release rule: a report carries exactly the one pair it contains,
-  // so replicated claims are not representable at all. One stored pair
-  // asserting { pairs: 2, counterbalanced: true } was reproducibly accepted
-  // before; r2 gains per-pair records before any replicated claim is allowed.
+  // Only r2 has per-pair records. An r1 report represents one pair and
+  // cannot support a counterbalanced or replicated claim.
   if (evidence.pairs !== 1) violations.push("experiment: a report represents exactly the one pair it contains");
   if (evidence.counterbalanced) violations.push("experiment: counterbalanced claims need per-pair records (r2)");
   if (evidence.strength !== "observed-difference") {

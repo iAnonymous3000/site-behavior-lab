@@ -100,6 +100,14 @@ Historical reader review on 2026-12-23
   The Node v39 observation update ignores Chromium permission checks in
   the initiator join. Earlier recordings can credit the destination
   itself or omit a script. The original rows cannot be rejoined reliably.
+- The Node v39 producer counts duplicate cookie keys separately and
+  records coverage loss when a request hop has no publishable site
+  boundary. Earlier ledgers may merge cookies. One stored visit
+  (`20260814-732681c2f634d7adbe61bd041aada9d2`, baseline) has a
+  net ledger count of 276 against 277 final cookies. The reader warns
+  about the difference and keeps both records. V2 readers also check
+  that subject domains agree with their recorded origins and identify
+  visits without a recorded HTTP status.
 - Retired the unused Node follow-up visits. Historical immediate-result
   validation remains available. The private capture hooks now use
   `investigation-seam@2` without the obsolete scroll callback.

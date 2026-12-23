@@ -31,7 +31,7 @@ import {
   type ReportVisitSummary
 } from "./report-visit-summary";
 import { readStoredScanReport } from "./scan-report-reader";
-import { makeConsentInterventionReportV2R2, makePublicSingleReportV2R2 } from "./scan-report-v2-r2-fixtures";
+import { makeConsentInterventionReportV2R2, makePublicSingleReportV2R2, makeTemporalReportV2R2 } from "./scan-report-v2-r2-fixtures";
 import { makeScanReportV1 } from "./scan-report-v2-fixtures";
 import { toReportView, viewFromV1Report, viewFromV2, type ReportView } from "./scan-report-views";
 import { PUBLIC_SCANNER_EGRESS_LABELS } from "./scanner-egress";
@@ -714,4 +714,13 @@ test("an unsupported policy check is distinct from an interrupted one", () => {
   assert.doesNotMatch(incomplete(), /privacy policy check/);
   policy.status = "partial";
   assert.match(incomplete(), /privacy policy check/);
+});
+
+test("a missing navigation status qualifies the visit even when the producer marked it complete", () => {
+  const pair = makeTemporalReportV2R2();
+  const view = viewFromV2(pair, 2);
+  view.runs[0].status = null;
+  assert.match(fact(summaryFor(view), "Outcome"), /Before.*no HTTP status/);
+  view.runs[1].status = null;
+  assert.match(fact(summaryFor(view), "Outcome"), /Neither visit recorded an HTTP status/);
 });

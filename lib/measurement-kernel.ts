@@ -285,7 +285,7 @@ export function deriveCookieMutations(
 ): CookieMutation[] {
   return deriveMutations(
     snapshots,
-    (cookie) => `${cookie.name}\u0000${cookie.domain}\u0000${cookie.path}`,
+    (cookie) => JSON.stringify([cookie.name, cookie.domain, cookie.path]),
     (phaseId, op, cookie) => ({ phaseId, op, cookie: { ...cookie } })
   );
 }
@@ -309,25 +309,47 @@ function deriveMutations<T, Mutation>(
   truncatedPhases?: ReadonlySet<PhaseId>
 ): Mutation[] {
   const result: Mutation[] = [];
-  let previous = new Map<string, T>();
+  let previous: readonly T[] = [];
   let previousIncomplete = false;
-  for (const snapshot of snapshots) {
-    const current = new Map(snapshot.records.map((record) => [keyOf(record), record]));
-    const incomplete = truncatedPhases?.has(snapshot.phaseId) === true;
-    if (incomplete || previousIncomplete) {
-      previous = current;
-      previousIncomplete = incomplete;
-      continue;
+  for (const { phaseId, records } of snapshots) {
+    const incomplete = truncatedPhases?.has(phaseId) === true;
+    if (!incomplete && !previousIncomplete) {
+      // A browser may return several cookies with the same public key.
+      // Cancel unchanged copies first so enumeration order cannot turn a
+      // removal into a change. No raw values or partition IDs are needed.
+      const oldCopies = new Map<string, number[]>();
+      previous.forEach((record, index) => {
+        const signature = canonicalJson(record);
+        const indices = oldCopies.get(signature) ?? [];
+        indices.push(index);
+        oldCopies.set(signature, indices);
+      });
+      const matched = new Set<number>();
+      const unmatched = records.filter(record => {
+        const index = oldCopies.get(canonicalJson(record))?.pop();
+        if (index === undefined) return true;
+        matched.add(index);
+        return false;
+      });
+      const candidates = new Map<string, number[]>();
+      previous.forEach((record, index) => {
+        if (matched.has(index)) return;
+        const key = keyOf(record);
+        const indices = candidates.get(key) ?? [];
+        indices.push(index);
+        candidates.set(key, indices);
+      });
+      for (const record of unmatched) {
+        const index = candidates.get(keyOf(record))?.pop();
+        if (index !== undefined) matched.add(index);
+        result.push(mutation(phaseId, index === undefined ? "added" : "changed", record));
+      }
+      previous.forEach((record, index) => {
+        if (!matched.has(index)) result.push(mutation(phaseId, "removed", record));
+      });
     }
-    for (const [key, record] of current) {
-      const before = previous.get(key);
-      if (before === undefined) result.push(mutation(snapshot.phaseId, "added", record));
-      else if (canonicalJson(before) !== canonicalJson(record)) result.push(mutation(snapshot.phaseId, "changed", record));
-    }
-    for (const [key, record] of previous) {
-      if (!current.has(key)) result.push(mutation(snapshot.phaseId, "removed", record));
-    }
-    previous = current;
+    previous = records;
+    previousIncomplete = incomplete;
   }
   return result;
 }

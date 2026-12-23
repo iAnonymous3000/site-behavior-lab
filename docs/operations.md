@@ -405,6 +405,9 @@ still describes historical v2 revision 2. Immutable
 and [r2](https://sitebehavior.org/schemas/scan-report.v2.r2.schema.json)
 schemas remain available, with [errata](scan-report-v2-rfc.md#errata).
 Validate historical artifacts against their declared generation and revision.
+A JSON Schema check can accept invalid counts or empty identity fields.
+Use the [report reader](../lib/scan-report-reader.ts) for the complete
+runtime checks, including consistency between the recorded fields.
 
 | Producer | Single scan | GPC comparison | Shields comparison | Consent comparison | Async jobs | DNS guard | Tracker catalog | Store |
 |---|---:|---:|---:|---:|---:|---|---|---|

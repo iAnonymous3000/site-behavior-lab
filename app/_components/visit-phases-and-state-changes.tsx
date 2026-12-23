@@ -60,6 +60,12 @@ export function VisitPhasesAndStateChanges({ run }: { run: RunView }) {
         The separate typing and policy checks take no cookie or storage snapshots.
       </p>
 
+      {evidence.cookieLedgerMismatch && !cookieUnsupported && (
+        <p className="state-change-warning">
+          The cookie changes do not reconcile with the final cookie list before any verification reload.
+          The changes cannot establish how many cookies were present at each step.
+        </p>
+      )}
       <div className="table-wrap visit-phase-table" role="region" aria-label="Visit phase evidence table" tabIndex={0}>
         <table>
           <caption className="visually-hidden">
@@ -143,6 +149,7 @@ export function VisitPhasesAndStateChanges({ run }: { run: RunView }) {
             <p className="state-change-caveat">
               Changes are inferred from privacy-filtered snapshots at phase boundaries, not instrumented browser write
               events. Cookie values are never recorded; storage values are omitted and only byte counts remain.
+              Cookies sharing a name, domain and path may be indistinguishable. Changes describe differences between snapshots.
             </p>
 
             {ledgerUnsupported && (

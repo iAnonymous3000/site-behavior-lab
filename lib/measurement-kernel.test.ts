@@ -124,6 +124,22 @@ test("boundary snapshots derive added, changed, and removed cookie/storage recor
       { phaseId: 2, op: "removed", cookie: { ...cookie, secure: false } }
     ]
   );
+  const sibling = { ...cookie, secure: false };
+  const changed = { ...sibling, session: false };
+  assert.deepEqual(deriveCookieMutations([
+    { phaseId: 0, records: [cookie, sibling, cookie] },
+    { phaseId: 1, records: [sibling, cookie, cookie] },
+    { phaseId: 2, records: [cookie, sibling] },
+    { phaseId: 3, records: [changed, cookie] },
+    { phaseId: 4, records: [cookie] }
+  ]), [
+    { phaseId: 0, op: "added", cookie },
+    { phaseId: 0, op: "added", cookie: sibling },
+    { phaseId: 0, op: "added", cookie },
+    { phaseId: 2, op: "removed", cookie },
+    { phaseId: 3, op: "changed", cookie: changed },
+    { phaseId: 4, op: "removed", cookie: changed }
+  ]);
 
   const entry = { area: "localStorage" as const, key: "theme", valueBytes: 4 };
   assert.deepEqual(
