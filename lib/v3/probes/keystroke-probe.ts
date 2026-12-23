@@ -98,9 +98,12 @@ export function tryDecompressBodyV3(
   const isBuf = Buffer.isBuffer(body);
   const rawBuf = isBuf ? body : Buffer.from(body, "latin1");
 
+  // An eligible binary send may contain arbitrary compression without a
+  // Content-Encoding. Never treat unreadable bytes as a complete negative.
+  const opaque = (text: string) => /[\u0000-\u0008\u000b\u000e-\u001f\ufffd]/.test(text);
   const decoded = (out: Buffer) => {
     const text = out.toString("utf8");
-    return { text: text.slice(0, MAX_INSPECTED_CHARS), wasCompressed: true, incomplete: text.length > MAX_INSPECTED_CHARS };
+    return { text: text.slice(0, MAX_INSPECTED_CHARS), wasCompressed: true, incomplete: text.length > MAX_INSPECTED_CHARS || opaque(text) };
   };
   const looksGzip = rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b;
   if (enc.includes("gzip") || looksGzip) {
@@ -119,8 +122,10 @@ export function tryDecompressBodyV3(
       // Fall through
     }
   }
-  if (enc.includes("deflate")) {
-    for (const fn of [inflateSync, inflateRawSync]) {
+  const looksZlib = rawBuf.length >= 2 && (rawBuf[0] & 15) === 8 &&
+    (rawBuf[0] >> 4) <= 7 && (rawBuf.readUInt16BE(0) % 31) === 0;
+  if (enc.includes("deflate") || looksZlib) {
+    for (const fn of enc.includes("deflate") ? [inflateSync, inflateRawSync] : [inflateSync]) {
       try {
         const out = fn(rawBuf, { maxOutputLength: MAX_DECOMPRESSED_BODY_BYTES });
         return decoded(out);
@@ -135,7 +140,7 @@ export function tryDecompressBodyV3(
   return {
     text: plain.slice(0, MAX_INSPECTED_CHARS),
     wasCompressed: false,
-    incomplete: plain.length > MAX_INSPECTED_CHARS || looksGzip || (enc !== "" && enc !== "identity")
+    incomplete: plain.length > MAX_INSPECTED_CHARS || looksGzip || looksZlib || opaque(plain) || (enc !== "" && enc !== "identity")
   };
 }
 
@@ -195,6 +200,23 @@ function encodedCanaryMatcher(encodings: readonly SentinelEncodingV3[]) {
   // round-trip the encoding: Buffer.from alone tolerates malformed base64.
   const anchors = [0, 1, 2].map((i) => Buffer.from(canary.slice(i, i + 6)).toString("base64"));
   const digestTokens = [...digests.keys()];
+  // The short prefix only triggers inspection. A gap needs a marker
+  // specific to this random test value, including its shifted alignments.
+  const specific = canary.length >= 23
+    ? [0, 1, 2].map(i => Buffer.from(canary.slice(i, i + 21)).toString("base64"))
+    : [];
+  const containsEncodedMarker = (raw: string) => specific.some((token, shift) => {
+    const prefix = (3 - shift) % 3;
+    const width = Math.ceil((prefix + canary.length) * 8 / 6);
+    for (let i = raw.indexOf(token); i >= 0; i = raw.indexOf(token, i + token.length)) {
+      const start = i - (shift ? 4 : 0);
+      if (start < 0 || start + width > raw.length) continue;
+      const segment = raw.slice(start, start + width);
+      if (/^[a-z0-9+/_-]+$/i.test(segment) &&
+          Buffer.from(segment, "base64").subarray(prefix).equals(Buffer.from(canary))) return true;
+    }
+    return false;
+  });
   const hasAnchor = (raw: string) =>
     anchors.some(anchor => raw.includes(anchor)) || digestTokens.some(token => raw.includes(token));
   const envelope = (raw: string): string | null => {
@@ -215,7 +237,7 @@ function encodedCanaryMatcher(encodings: readonly SentinelEncodingV3[]) {
     const safe = standard.replaceAll("+", "-").replaceAll("/", "_");
     return raw === safe || raw === safe.replace(/=+$/, "") ? "base64url" : null;
   };
-  return { escaped, envelope, hasAnchor };
+  return { escaped, envelope, hasAnchor, containsEncodedMarker };
 }
 
 // Split the bounded capture before decoding. An escaped '&' or '=' is data,
@@ -260,7 +282,7 @@ function structuredValues(
   if (mediaType === "multipart/form-data" || (!mediaType && raw.startsWith("--"))) {
     const boundary = multipartBoundary(contentType, raw);
     if (boundary !== undefined) {
-      if (!boundary || !/^[0-9A-Za-z'()+_,./:=? -]{1,70}$/.test(boundary)) return unreadable;
+      if (!boundary || !/^[0-9A-Za-z'()+_,./:=? -]{1,70}$/.test(boundary)) return { ...unreadable, multipart: true };
       const parts = parseMultipartFormData(raw, boundary, { requireClosedParts: true });
       return { values: parts.fields.map(([, value]) => value), complete: parts.complete, multipart: true };
     }
@@ -276,16 +298,20 @@ function structuredValues(
     // The strict reader rejects duplicate keys and limits nesting. Visit
     // decoded strings directly, without recursively decoding their contents.
     const values: string[] = [];
+    const keys: string[] = [];
     const pending = [parseStrictJson(raw)];
     while (pending.length) {
       const value = pending.pop();
       if (typeof value === "string") values.push(value);
       else if (value && typeof value === "object") {
+        if (!Array.isArray(value)) for (const key of Object.keys(value)) {
+          if (key.length >= 8 && mightMatch(key)) keys.push(key);
+        }
         const children = Object.values(value);
         for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
       }
     }
-    return { values, complete: true, multipart: false };
+    return { values, keys, complete: true, multipart: false };
   } catch {
     return unreadable;
   }
@@ -297,9 +323,7 @@ function readCdpBinaryFrame(body: KeystrokePayloadCandidateV3["body"]) {
   if (typeof body !== "string" || body.length >= MAX_TRANSIENT_BODY_CHARS) return null;
   const bytes = Buffer.from(body, "base64");
   if (bytes.toString("base64") !== body) return null;
-  // Preserve the byte-for-byte plain fallback. A gzip header in the message
-  // itself triggers the same bounded decompression as an HTTP request body.
-  return tryDecompressBodyV3(bytes.toString("latin1"));
+  return tryDecompressBodyV3(bytes);
 }
 
 type TypingOptions = {
@@ -308,6 +332,7 @@ type TypingOptions = {
   onUnresolvedCname?: () => void;
   onIncompleteActivePayload?: () => void;
   onUnconfirmedDispatch?: () => void;
+  onExcludedSearchSend?: () => void;
 };
 
 type TypingFrame = {
@@ -373,7 +398,7 @@ export function detectFrameKeystrokeLeaksV3(
       transport: KeystrokeTransportV3;
       raw: string;
       query?: boolean;
-      field?: "complete" | "uncertain";
+      field?: "complete" | "uncertain" | "key";
     }[] = [];
     const mightMatch = (raw: string) => {
       const lower = raw.toLowerCase();
@@ -390,6 +415,14 @@ export function detectFrameKeystrokeLeaksV3(
       const limited = candidate.incompleteBody || raw.length >= MAX_INSPECTED_CHARS ||
         (candidate.body?.length ?? 0) >= MAX_TRANSIENT_BODY_CHARS;
       if (!structured.complete || limited) incomplete = true;
+      if (!structured.complete && !structured.multipart) {
+        // NDJSON and malformed objects can still expose a literal. Uncertain
+        // field boundaries cannot establish a complete Base64 envelope.
+        surfaces.push({ transport, raw, field: "uncertain" });
+      }
+      if ("keys" in structured) {
+        for (const key of structured.keys ?? []) surfaces.push({ transport, raw: key, field: "key" });
+      }
       // A later file or cutoff does not invalidate an earlier closed part.
       const field = limited && !structured.multipart ? "uncertain" : "complete";
       for (const value of structured.values) {
@@ -403,7 +436,7 @@ export function detectFrameKeystrokeLeaksV3(
       if (!decoded || decoded.incomplete) incomplete = true;
       if (decoded?.text) addBody("websocket", decoded.text);
     } else {
-      if (candidate.url && (cnameTarget || unresolved || !isKnownSearchAutocompleteUrl(candidate.url))) {
+      if (candidate.url) {
         if (candidate.url.length > MAX_INSPECTED_CHARS) incomplete = true;
         surfaces.push({
           transport: candidate.isWebSocketHandshake ? "websocket-url" : candidate.resourceType === "ping" ? "beacon" : "http-url",
@@ -423,6 +456,7 @@ export function detectFrameKeystrokeLeaksV3(
     const form = !candidate.isWebSocketFrame &&
       (!mediaType || mediaType === "application/x-www-form-urlencoded" || mediaType === "text/plain");
     const matches: KeystrokeMatchV3[] = [];
+    const exemptUrl = !cnameTarget && !unresolved && isKnownSearchAutocompleteUrl(candidate.url);
     for (const { transport, raw, query = false, field } of surfaces) {
       const lower = raw.toLowerCase();
       // Even a clipped prefix can round-trip. Only a captured field boundary
@@ -434,12 +468,13 @@ export function detectFrameKeystrokeLeaksV3(
       const checks = eligible.map(({ encodings, matchEncoded }) => {
         // A literal Base64 substring can be out of alignment inside a
         // parameter. Require a full round trip there even for a direct hit.
-        const literal = start < 0 && !field ? encodings : encodings.filter(e =>
+        const literal = field === "key" ? encodings.filter(e => e.encoding === "plain" || e.encoding === "plain-email") :
+          start < 0 && !field ? encodings : encodings.filter(e =>
           !e.encoding.startsWith("base64") || prefix.includes(e.value));
         const labels = literalMatches(raw, lower, literal);
         if (!labels.length && matchEncoded) {
           if (raw.includes("%") && matchEncoded.escaped.test(raw)) labels.push("url-encoded");
-          const whole = !query && start < 0 && (field || !candidate.incompleteBody) && matchEncoded.envelope(raw);
+          const whole = field !== "key" && !query && start < 0 && (field || !candidate.incompleteBody) && matchEncoded.envelope(raw);
           if (whole) {
             if (uncertainEnd) incomplete = true;
             else labels.push(whole);
@@ -451,7 +486,10 @@ export function detectFrameKeystrokeLeaksV3(
         for (const { decoded, atEnd } of parameterValues(raw, start)) {
           for (const { matchEncoded, labels } of checks) {
             const encoding = matchEncoded?.envelope(decoded);
-            if (!encoding) continue;
+            if (!encoding) {
+              if (!labels.length && matchEncoded?.containsEncodedMarker(decoded)) incomplete = true;
+              continue;
+            }
             if (atEnd && uncertainEnd) {
               incomplete = true;
               continue;
@@ -459,6 +497,14 @@ export function detectFrameKeystrokeLeaksV3(
             if (!labels.includes(encoding)) labels.push(encoding);
           }
         }
+      }
+      for (const { matchEncoded, labels } of checks) {
+        if (!labels.length && field !== "key" && matchEncoded?.containsEncodedMarker(raw)) incomplete = true;
+      }
+      if (query && exemptUrl && checks.some(c => c.labels.length)) {
+        if (candidate.dispatchUnconfirmed) options?.onUnconfirmedDispatch?.();
+        else options?.onExcludedSearchSend?.();
+        continue;
       }
       for (const { labels } of checks) {
         for (const encoding of labels) {

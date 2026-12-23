@@ -184,7 +184,8 @@ export function detectTypedTransmissionsV3(
   typedFrames: readonly TypedFrameV3[],
   candidates: readonly KeystrokePayloadCandidateV3[],
   cname: Pick<CnameProbeOutcomeV3, "cloakTargetByHost" | "unresolvedHosts">,
-  probes: Pick<ScanArmV3["probes"], "keystrokes">
+  probes: Pick<ScanArmV3["probes"], "keystrokes">,
+  discovery?: KeystrokeSummaryV3["discovery"]
 ): KeystrokeSummaryV3["leaks"] {
   if (!typedFrames.length) return [];
   const markPartial = (reason: string) => {
@@ -198,6 +199,10 @@ export function detectTypedTransmissionsV3(
       unresolvedCnameHosts: cname.unresolvedHosts,
       onUnresolvedCname: () => markPartial("typing-cname-unresolved"),
       onUnconfirmedDispatch: () => markPartial("typing-dispatch-unconfirmed"),
+      onExcludedSearchSend: () => {
+        markPartial("typing-search-send-excluded");
+        if (discovery) discovery.excludedSearchSends = (discovery.excludedSearchSends ?? 0) + 1;
+      },
       onIncompleteActivePayload: () => markPartial("payload-inspection-incomplete")
     }
   );

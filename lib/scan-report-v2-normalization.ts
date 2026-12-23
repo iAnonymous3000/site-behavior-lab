@@ -97,6 +97,8 @@ export const SUPERSEDED_R2_NORMALIZATIONS: Readonly<
   Record<ObserverKind, readonly string[]>
 > = Object.freeze({
   "node-playwright": Object.freeze([
+    // The v30 disclosures add fixed warnings to both public readers.
+    "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.6.8+node-evidence-policy-v1+r2-http-status-compat-v1",
     // The 2027-02 epoch retires tldts@7.5.4. The v1/v2 public writer was
     // retired in ac24536e. Production ran 3bcce3fb with that change by
     // 2026-12-03 23:48 UTC (deployment 47229516974, health 47230732489).
@@ -632,6 +634,7 @@ export const SUPERSEDED_R2_NORMALIZATIONS: Readonly<
     "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v3:6c78c05523e1f16c88264d0144af33587bd6dc11e04d337a6af2d58190639266+tldts@7.4.9+node-evidence-policy-v1+r2-http-status-compat-v1"
   ]),
   "pagegraph-import": Object.freeze([
+    "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.6.8+pagegraph-request-evidence-v1+r2-http-status-compat-v1",
     // The 2027-02 epoch retires the same archived engine as the Node row
     // above. PageGraph stores hosts and subjects without Shields matches.
     "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.5.4+pagegraph-request-evidence-v1+r2-http-status-compat-v1",

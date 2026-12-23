@@ -123,30 +123,8 @@ export function installBoundedPageCollector(key: string): void {
   const matchesMethod = method(elementPrototype, "matches");
   const viewportWidth = getter(globalThis, "innerWidth");
   const viewportHeight = getter(globalThis, "innerHeight");
-  let probingInput = false;
-  // Install before page script can retain native submission methods. Outside
-  // the active probe the wrappers preserve ordinary page behavior.
-  const formPrototype = typeof HTMLFormElement === "function" ? HTMLFormElement.prototype : null;
-  if (formPrototype) {
-    for (const name of ["submit", "requestSubmit"]) {
-      const original = method(formPrototype, name);
-      if (original) nativeDefine(formPrototype, name, {
-        configurable: true, writable: true,
-        value: function(this: unknown, ...args: unknown[]) {
-          if (!probingInput) return call(original, this, args);
-        }
-      });
-    }
-    const addListener = method(EventTarget.prototype, "addEventListener");
-    const preventDefault = method(Event.prototype, "preventDefault");
-    const stopImmediate = method(Event.prototype, "stopImmediatePropagation");
-    call(addListener, globalThis, ["submit", (event: Event) => {
-      if (probingInput) {
-        call(preventDefault, event, []);
-        call(stopImmediate, event, []);
-      }
-    }, true]);
-  }
+  // Native submission attempts must reach the scanner's navigation guard.
+  // Suppressing them in page script hides losses from the capture.
   const inputPrototype = typeof HTMLInputElement === "function" ? HTMLInputElement.prototype : null;
   const inputValueGetter = getter(inputPrototype, "value");
   const textAreaPrototype = typeof HTMLTextAreaElement === "function" ? HTMLTextAreaElement.prototype : null;
@@ -471,9 +449,12 @@ export function installBoundedPageCollector(key: string): void {
     "integritetspolicy", // sv
     "tietosuoja",    // fi
     "personoplysninger", // da
+    "privatlivspolitik",
+    "persondatapolitik",
     "prywatno",      // pl (prywatnosci / prywatności)
     "gizlilik",      // tr
     "soukrom",       // cs (soukromi / soukromí)
+    "adatvédelmi",
     "adatvedelmi"    // hu
   ];
 
@@ -651,7 +632,6 @@ export function installBoundedPageCollector(key: string): void {
     const height = viewportHeight ? call(viewportHeight, globalThis, []) : globalThis.innerHeight;
     if (rect.width <= 0 || rect.height <= 0 || rect.top < 0 || rect.left < 0 ||
         rect.bottom > height || rect.right > width) return false;
-    probingInput = true;
     call(focusMethod, element, [{ preventScroll: true }]);
     return call(matchesMethod, element, [":focus"]) === true;
   });

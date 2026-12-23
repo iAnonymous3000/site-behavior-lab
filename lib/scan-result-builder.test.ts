@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { scannerDisclosure } from "./scan-condition-disclosure";
 import {
   NODE_PLAYWRIGHT_VERSION,
   NODE_SCANNER_METHODOLOGY_VERSION
@@ -54,21 +55,11 @@ test("buildScanConditions owns producer profiles, disclosure text, and nested me
   assert.equal("manifestDigest" in conditions.adblock, false, "v1 adblock wire shape must stay unchanged");
   assert.equal(conditions.shieldsMode, "classification");
 
-  const workerConditions = buildScanConditions({
-    profile: "cloudflare-browser-run",
-    requestedUrl: "https://example.com/",
-    finalUrl: "https://example.com/",
-    chromiumVersion: "Cloudflare Chromium",
-    viewport: {
-      width: 390,
-      height: 844,
-      isMobile: true
-    }
-  });
-
-  assert.equal(workerConditions.automation, "external");
-  assert.equal(workerConditions.trackerCatalog.source, "none");
-  assert.match(workerConditions.scannerDisclosure, /cannot currently pin the browser connection/);
+  // Reader compatibility for stored Browser Run visits.
+  assert.match(scannerDisclosure("cloudflare-browser-run", {
+    chromiumVersion: "Cloudflare Chromium", locale: "en-US",
+    timezone: "UTC", scannerEgress: "cloudflare-browser-run"
+  }), /cannot currently pin the browser connection/);
 
   const customCatalog = {
     source: "provided catalog",

@@ -4,8 +4,8 @@ import {
   PAGE_SUBJECT_UNVERIFIED_WARNING,
   SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_WARNING
 } from "./bot-wall-classifier";
-import { CONSENT_INTERACTION_LEFT_SUBJECT_WARNING } from "./consent-subject-loss-warning";
-import { ACTIVE_PROBE_SUBJECT_WARNING, CONSENT_RELOAD_SUBJECT_WARNING } from "./active-probe-subject-warnings";
+import { CONSENT_RESPONSE_FAILED_WARNING, CONSENT_INTERACTION_LEFT_SUBJECT_WARNING } from "./consent-subject-loss-warning";
+import { CONSENT_RELOAD_FAILED_WARNING, ACTIVE_PROBE_SUBJECT_WARNING, CONSENT_RELOAD_SUBJECT_WARNING } from "./active-probe-subject-warnings";
 import { legacyV1MethodologyIdentity } from "./legacy-methodology";
 import { SHARED_WORKER_ENDED_AT_ONCE_WARNING_FRAGMENT } from "./shared-worker-ended-at-once";
 import { displayHost, displayPublicUrl } from "./text-format";
@@ -198,7 +198,9 @@ export function comparisonEligibility(report: ComparisonScanResult): ComparisonE
     // arm's evidence was cut at the pre-click boundary.
     if (runConsentInteractionLeftSubject(run)) {
       reasons.push(
-        `The "${label}" visit's consent interaction left the recorded site, so its evidence stops before the choice and cannot represent that choice.`
+        run.warnings.includes(CONSENT_RESPONSE_FAILED_WARNING)
+          ? `The "${label}" visit could not load the page after the consent interaction. Its evidence cannot establish that choice.`
+          : `The "${label}" visit's consent interaction left the recorded site, so its evidence stops before the choice and cannot represent that choice.`
       );
     }
   }
@@ -835,8 +837,8 @@ export function runHitRouteGuardRequestsBlocked(run: { warnings: readonly string
  */
 export function runKeystrokeProbeLeftSubject(run: Pick<ScanResult, "warnings">): boolean {
   return (
-    run.warnings.includes(CONSENT_INTERACTION_LEFT_SUBJECT_WARNING) ||
-    run.warnings.includes(CONSENT_RELOAD_SUBJECT_WARNING) ||
+    runConsentInteractionLeftSubject(run) ||
+    runConsentReloadLeftSubject(run) ||
     run.warnings.includes(ACTIVE_PROBE_SUBJECT_WARNING)
   );
 }
@@ -851,7 +853,7 @@ export function runKeystrokeProbeLeftSubject(run: Pick<ScanResult, "warnings">):
  * exactly against the producer's own constant, never a restated fragment.
  */
 export function runConsentInteractionLeftSubject(run: Pick<ScanResult, "warnings">): boolean {
-  return run.warnings.includes(CONSENT_INTERACTION_LEFT_SUBJECT_WARNING);
+  return run.warnings.includes(CONSENT_RESPONSE_FAILED_WARNING) || run.warnings.includes(CONSENT_INTERACTION_LEFT_SUBJECT_WARNING);
 }
 
 /**
@@ -928,7 +930,7 @@ export function runConsentBannerIncomplete(run: Pick<ScanResult, "warnings">): b
  * against the producer's own constant.
  */
 export function runConsentReloadLeftSubject(run: Pick<ScanResult, "warnings">): boolean {
-  return run.warnings.includes(CONSENT_RELOAD_SUBJECT_WARNING);
+  return run.warnings.includes(CONSENT_RELOAD_FAILED_WARNING) || run.warnings.includes(CONSENT_RELOAD_SUBJECT_WARNING);
 }
 
 export function runRequestEvidenceCapped(run: ScanResult): boolean {

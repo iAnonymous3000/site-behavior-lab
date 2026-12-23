@@ -67,7 +67,7 @@ function sources(...roots: string[]): string[] {
   return found;
 }
 
-test("the typing disclosure is written or read only by the scanner, the sanitizer, the comparison check and this reader", () => {
+test("the typing disclosure is written or read only by the scanner and its warnings, the sanitizer, the comparison check and this reader", () => {
   const holders = sources("lib", "app", "scripts")
     .filter((file) => {
       const text = readFileSync(file, "utf8");
@@ -78,6 +78,7 @@ test("the typing disclosure is written or read only by the scanner, the sanitize
   assert.ok(holders.length > 0, "no source holds the disclosure, so this comparison would hold vacuously");
   assert.deepEqual(holders, [
     "lib/comparison-eligibility.ts",
+    "lib/keystroke-disclosure-warning.ts",
     "lib/redact-scan-report-v1.ts",
     "lib/scanner.ts",
     "lib/typing-disclosure.ts"

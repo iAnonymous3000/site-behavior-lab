@@ -1,3 +1,4 @@
+import { TYPING_ATTEMPT_RECORDED, TYPING_ATTEMPT_OMITTED } from "./keystroke-disclosure-warning";
 import { KEYSTROKE_PROBE_REQUESTS_OMITTED_WARNING_FRAGMENT } from "./comparison-eligibility";
 
 /**
@@ -27,6 +28,9 @@ export type TypingProbeRecord = {
 
 export function typingProbeRecord(run: { warnings: readonly string[] }): TypingProbeRecord | null {
   for (const warning of run.warnings) {
+    if (warning === TYPING_ATTEMPT_RECORDED || warning === TYPING_ATTEMPT_OMITTED) {
+      return { fields: 0, requestsOmitted: warning === TYPING_ATTEMPT_OMITTED };
+    }
     const match = TYPED_FIELDS_DISCLOSURE.exec(warning);
     if (!match) continue;
     return {

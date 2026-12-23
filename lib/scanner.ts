@@ -1,3 +1,5 @@
+import { TYPING_ATTEMPT_RECORDED, TYPING_ATTEMPT_OMITTED } from "./keystroke-disclosure-warning";
+import { readFrameBatch, watchFrameLoss } from "./frame-reads";
 import {
   type Browser,
   chromium,
@@ -61,13 +63,12 @@ import {
   type ConsentInteractionSummary,
   type ConsentProbeFailure
 } from "./consent-interaction";
-import { CONSENT_INTERACTION_LEFT_SUBJECT_WARNING } from "./consent-subject-loss-warning";
-import { ACTIVE_PROBE_SUBJECT_WARNING, CONSENT_RELOAD_SUBJECT_WARNING } from "./active-probe-subject-warnings";
+import { CONSENT_RESPONSE_FAILED_WARNING, CONSENT_INTERACTION_LEFT_SUBJECT_WARNING } from "./consent-subject-loss-warning";
+import { CONSENT_RELOAD_FAILED_WARNING, ACTIVE_PROBE_SUBJECT_WARNING, CONSENT_RELOAD_SUBJECT_WARNING } from "./active-probe-subject-warnings";
 import {
   CONSENT_RELOAD_DISCLOSURE,
   consentVerificationEnabled,
-  onetrustObservedState,
-  applicableOneTrustConsentCookie,
+  registeredOneTrustChoice,
   ONETRUST_COOKIE_METHOD,
   readTcfApiState,
   TCF_API_METHOD,
@@ -113,6 +114,7 @@ import { buildScanConditions, buildScanResult } from "./scan-result-builder";
 import { MeasurementKernel, deriveCookieMutations, deriveStorageMutations } from "./measurement-kernel";
 import {
   collectFingerprintObservationsWithCoverage,
+  joinDocumentObservations,
   fingerprintObserverInitScript,
   type FingerprintObservationCollection,
   type FingerprintObservations
@@ -420,7 +422,7 @@ const CONSENT_SETTLE_WAIT_MS = 3_500;
 const CONSENT_SETTLE_IDLE_TIMEOUT_MS = 3_000;
 // Post-choice reload (kernel step 3, flag-gated): budget needed to bother, its
 // own navigation timeout, and a short settle before the registered consent
-// state is read back. Reload traffic never enters the v1 request log.
+// state is read back. Requests observed in the reload phase stay out of v1.
 const CONSENT_RELOAD_MIN_BUDGET_MS = 8_000;
 const CONSENT_RELOAD_NAV_TIMEOUT_MS = 10_000;
 const CONSENT_RELOAD_SETTLE_IDLE_TIMEOUT_MS = 1_500;
@@ -793,6 +795,13 @@ export function retainedScanEvidenceDiagnostics(
 
   return {
     proxy: {
+      ...(final.proxy.blockedTargetCounts && { blockedTargetCounts: Object.fromEntries(
+        Object.entries(final.proxy.blockedTargetCounts).map(([reason, count]) => {
+          const key = reason as BlockedProxyTarget["reason"];
+          return [key, retainedMonotonicCount(before.proxy.blockedTargetCounts?.[key] ?? 0,
+            after.proxy.blockedTargetCounts?.[key] ?? 0, count)];
+        })
+      ) }),
       invalidUpstreamResponseCount: retainedMonotonicCount(
         before.proxy.invalidUpstreamResponseCount,
         after.proxy.invalidUpstreamResponseCount,
@@ -887,6 +896,7 @@ export type KeystrokeProbeOutcome =
 export type KeystrokeProbeLifecycle = {
   cancelled: boolean;
   typedFieldCount: number;
+  dispatched?: boolean;
   stopCapture: () => void;
 };
 
@@ -994,6 +1004,7 @@ type ConsentChoiceProbeOutcome = {
    * though no control could be attributed.
    */
   dispatchedControls?: number;
+  limited?: boolean;
   /**
    * Top-document navigations observed during the probe.
    *
@@ -1016,6 +1027,7 @@ type ConsentVisibilityProbeOutcome = {
    * "not found" would silently mean "not readable".
    */
   calibrationUsable: boolean;
+  limited?: boolean;
   /**
    * Whether every frame the read could not evaluate had detached by then. A
    * detached frame displays nothing, so a negative read that lost only
@@ -1066,6 +1078,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
   const started = Date.now() - (options.scanBudgetSpentMsForTests ?? 0);
   const measurementKernel = new MeasurementKernel<Request>(started);
   let keystrokeActivePhase: number | null = null;
+  let guardInputNavigations = false;
   const passivePhaseId = measurementKernel.beginPhase("passive-load");
   const targetUrl = normalizeUrl(payload.url);
   const verifyPublicUrl = options.verifyPublicUrl ?? assertPublicHttpUrl;
@@ -1528,6 +1541,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     let afterExcludedReloadDiagnostics: ScanEvidenceDiagnostics | null = null;
     const cookieSnapshots: Array<{ phaseId: number; records: CookieRecord[] }> = [];
     const storageSnapshots: Array<{ phaseId: number; records: StorageRecord[] }> = [];
+    const truncatedStorage = new Set<number>();
     let passiveCookiesForTrustedSubject: CookieRecord[] | null = null;
     let passiveStorageForTrustedSubject: StorageRecord[] | null = null;
     let passiveFingerprintObservations: FingerprintObservations | null = null;
@@ -1582,7 +1596,12 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     await withSetupTimeout(page.route("**/*", (route) => {
       const operation = (async () => {
         const request = route.request();
-        if (keystrokeActivePhase !== null && isActiveProbeBlockedRequest(request)) {
+        if (guardInputNavigations && isActiveProbeBlockedRequest(request)) {
+          // A delayed form submission must still be stopped after capture ends.
+          if (keystrokeActivePhase === null) {
+            await route.abort("aborted");
+            return;
+          }
           measurementKernel.recordCaptureLoss({
             family: "requests", phaseId: keystrokeActivePhase,
             kind: "dropped", count: 1
@@ -1662,7 +1681,8 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           // abort is not an actual block and must not erase retained evidence.
           requestsBlockedByShields.add(request);
           networkRecorder.removeRequest(request);
-          shieldsBlockedRequestCount += 1;
+          if (consentReadState.reloadPhaseId === null ||
+                measurementKernel.phaseForRequest(request) !== consentReadState.reloadPhaseId) shieldsBlockedRequestCount += 1;
         } else {
           // Requests successfully aborted by the SSRF/public-address guard (or
           // non-HTTP and over-budget aborts) never loaded, so keep them out of
@@ -1687,6 +1707,10 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     const consentObservations: ConsentObservationFactsR2[] = [];
     const bannerObservations: BannerTransitionR2["observations"][number][] = [];
     const consentReadState = { sequence: 0, reloadPhaseId: null as number | null };
+    const lostDocument = watchFrameLoss(page, true);
+    // Besides the frozen passive response, remember the latest main
+    // document response for consent and verification. Never publish its URL.
+    let latestDocument: { status: number; method: string } | undefined;
 
     const recordRequest = (request: Request) => {
       if (
@@ -1695,9 +1719,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         requestsAbortedByProbe.has(request)
       ) return;
       const phaseId = measurementKernel.tagRequest(request);
-      // Post-choice reload traffic exists only to read the registered consent
-      // state back; it never enters the v1 request log or counts (the report
-      // warning discloses exactly that).
+      // Exclude requests observed during the verification reload phase.
       if (consentReadState.reloadPhaseId !== null && phaseId === consentReadState.reloadPhaseId) return;
       networkRecorder.recordRequest(request, Date.now() - started);
     };
@@ -1715,11 +1737,12 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       networkRecorder.recordResponse(response);
       const request = response.request();
       if (
-        measurementKernel.phaseForRequest(request) === passivePhaseId &&
         request.isNavigationRequest() &&
         request.resourceType() === "document" &&
         safeRequestFrame(request) === safeMainFrame(page)
       ) {
+        latestDocument = { status: response.status(), method: request.method() };
+        if (measurementKernel.phaseForRequest(request) !== passivePhaseId) return;
         passiveNavigation.latestResponseRequest = request;
         passiveNavigation.documentResponses.push({ request, url: request.url(), status: response.status() });
         if (passiveNavigation.documentResponses.length > MAX_PASSIVE_DOCUMENT_RESPONSES) {
@@ -1865,6 +1888,8 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         ? trustedSubjectCandidate.toString()
         : targetUrl.toString();
     const trustedSubjectHostname = safeParseUrl(trustedSubjectUrl)!.hostname;
+    const sameSubject = () => sameScanSubjectUrl(page.url(), trustedSubjectUrl);
+    const usableDocument = () => sameSubject() && (!latestDocument || latestDocument.status < 400);
     // The HTTP status of the frozen subject's document, read in the same
     // synchronous step as its URL. Every status consumer reads this one value:
     // the subject classifier, the failed-load gate on the consent, keystroke and
@@ -1959,37 +1984,30 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         let readableFrames = 0;
         let unreadableFrames = 0;
         let unreadableAttachedFrames = 0;
+        let limited = false;
         const frames = page.frames();
-        for (const frame of frames) {
-          // Outside the unreadable-frame catch, as in applyConsentChoice: a
-          // broken test hook must fail the test, not become site evidence.
-          if (options.beforeConsentVisibilitySubframeEvaluationForTests && frame !== page.mainFrame()) {
-            await options.beforeConsentVisibilitySubframeEvaluationForTests(frame);
-          }
-          try {
-            const operation = frame.evaluate(findVisibleConsentControl, args);
-            const visible =
-              options.consentVisibilityProbeTimeoutMsForTests === undefined
-                ? await withScanTimeout(operation, started)
-                : await withScanDeadline(
-                    operation,
-                    Date.now(),
-                    Math.max(
-                      1,
-                      Math.floor(
-                        options.consentVisibilityProbeTimeoutMsForTests
-                      )
-                    ),
-                    scanTimeoutError
-                  );
-            readableFrames += 1;
-            if (visible) {
-              return { visible: true, calibrationUsable: true, unreadFramesDetached: true };
-            }
-          } catch (error) {
-            if (isScanBudgetError(error)) throw error;
-            unreadableFrames += 1;
-            if (!frame.isDetached()) unreadableAttachedFrames += 1;
+        const hook = options.beforeConsentVisibilitySubframeEvaluationForTests;
+        const read = (frame: Frame) => frame.evaluate(findVisibleConsentControl, args);
+        const operation = (async () => {
+          const deadline = Date.now() + 1_500;
+          const first = await readFrameBatch(frames.slice(0, 1), read, 750, options.signal);
+          if (first[0] === true || frames.length < 2) return first;
+          const children = frames.slice(1);
+          if (hook) for (const frame of children) await hook(frame);
+          return [...first, ...await readFrameBatch(children, read, Math.max(1, deadline - Date.now()), options.signal)];
+        })();
+        const testLimit = options.consentVisibilityProbeTimeoutMsForTests;
+        const results = testLimit === undefined
+          ? await withScanTimeout(operation, started)
+          : await withScanDeadline(operation, Date.now(), Math.max(1, Math.floor(testLimit)), scanTimeoutError);
+        for (const [i, visible] of results.entries()) {
+          if (visible === null) {
+            unreadableFrames++;
+            if (!frames[i].isDetached()) unreadableAttachedFrames++;
+          } else {
+            readableFrames++;
+            if (visible === "limited") limited = true;
+            if (visible === true) return { visible: true, calibrationUsable: true, unreadFramesDetached: true };
           }
         }
         if (readableFrames === 0) {
@@ -1997,8 +2015,9 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         }
         return {
           visible: false,
-          calibrationUsable: unreadableFrames === 0,
-          unreadFramesDetached: unreadableAttachedFrames === 0
+          calibrationUsable: unreadableFrames === 0 && !limited,
+          unreadFramesDetached: unreadableAttachedFrames === 0 && !limited,
+          limited
         };
       };
     const recordBannerMoment = async (
@@ -2057,7 +2076,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
                 })
       });
 
-      let onetrustCookie: string | null | undefined;
+      let oneTrustRead: ReturnType<typeof registeredOneTrustChoice> | undefined;
       try {
         const currentUrl = page.url();
         const currentHostname = safeParseUrl(currentUrl)?.hostname ?? targetUrl.hostname;
@@ -2068,20 +2087,20 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         // A cookie set for another host or another path of the same
         // registrable domain does not speak for this page's registration.
         const contextCookies = await withScanTimeout(context!.cookies(currentUrl), started);
-        onetrustCookie = applicableOneTrustConsentCookie(contextCookies, currentHostname, isThirdParty);
+        oneTrustRead = registeredOneTrustChoice(contextCookies, currentHostname, isThirdParty);
       } catch (error) {
         throwIfScanAborted(options.signal);
-        onetrustCookie = undefined;
+        oneTrustRead = undefined;
       }
       consentReadState.sequence += 1;
-      if (onetrustCookie === undefined) {
+      if (oneTrustRead === undefined) {
         consentObservations.push({
           phaseId,
           method: ONETRUST_COOKIE_METHOD,
           observed: null,
           result: { outcome: "error", sequence: consentReadState.sequence, errorCode: "interpreter-threw" }
         });
-      } else if (onetrustCookie === null) {
+      } else if (oneTrustRead === null) {
         consentObservations.push({
           phaseId,
           method: ONETRUST_COOKIE_METHOD,
@@ -2089,7 +2108,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           result: { outcome: "unreadable", sequence: consentReadState.sequence }
         });
       } else {
-        const parsed = onetrustObservedState(onetrustCookie);
+        const parsed = oneTrustRead;
         consentObservations.push(
           parsed.parsed
             ? {
@@ -2110,6 +2129,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     const collectStorageSnapshot = async (phaseId: number, onTruncated?: () => void): Promise<StorageRecord[]> => {
       const collection = await collectStorageEntriesWithCoverage(page, boundedPageCollectorKey);
       if (collection.truncated) {
+        truncatedStorage.add(phaseId);
         measurementKernel.recordCaptureLoss({
           family: "storage",
           phaseId,
@@ -2166,7 +2186,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     const markConsentInteractionSubjectLoss = (phaseId: number) => {
       if (consentInteractionLeftSubject) return;
       consentInteractionLeftSubject = true;
-      warnings.add(CONSENT_INTERACTION_LEFT_SUBJECT_WARNING);
+      warnings.add(sameSubject() ? CONSENT_RESPONSE_FAILED_WARNING : CONSENT_INTERACTION_LEFT_SUBJECT_WARNING);
       for (const family of ["requests", "cookies", "storage", "fingerprinting"] as const) {
         measurementKernel.recordCaptureLoss({ family, phaseId, kind: "dropped", count: 1 });
       }
@@ -2176,7 +2196,10 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // consent interaction to blame. The probe's subject line is also added
     // where r2 records no family loss, so the second line is v1's only record
     // of the four families r2 drops here.
+    let passiveSubjectLost = false;
     const markPassiveStateSubjectLoss = () => {
+      if (passiveSubjectLost) return;
+      passiveSubjectLost = true;
       warnings.add(ACTIVE_PROBE_SUBJECT_WARNING);
       warnings.add(PAGE_LEFT_SUBJECT_BEFORE_STATE_WARNING);
       for (const family of ["requests", "cookies", "storage", "fingerprinting"] as const) {
@@ -2184,13 +2207,11 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       }
     };
 
-    // Consent-choice modes: dispatch the Accept all / Reject all click on the
-    // banner now. Collection is cumulative for the whole visit (traffic from
-    // before AND after the click), and the site's registered consent state is
-    // never verified; the report copy must say so. Skipped on failed loads: an
-    // interstitial's banner (a challenge page's cookie notice) is not the
-    // site's consent banner.
+    // Consent modes collect traffic on both sides of the interaction.
+    // Read registered choice state only when verification is enabled.
     let consentPhaseId: number | null = null;
+    const documentBeforeChoice = latestDocument;
+    let passiveWorkerEvidence = false;
     if (payload.consentMode !== "observe" && !pageSubjectInvalid) {
       // Snapshot the passive-load boundary before any scripted interaction.
       // These reads are internal only; the legacy final snapshot and wire stay
@@ -2205,85 +2226,90 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           )
         )
       ]);
-      // Capture-loss details use the shared first-party semantic registry; the
-      // phaseId already records WHICH boundary was lost.
-      if (passiveCookies.ok) {
-        passiveBoundary.cookies = true;
-        passiveCookiesForTrustedSubject = passiveCookies.value;
-        cookieSnapshots.push({ phaseId: passivePhaseId, records: passiveCookies.value });
+      if (!usableDocument()) {
+        markPassiveStateSubjectLoss();
       } else {
-        measurementKernel.recordCaptureLoss({
-          family: "cookies",
-          phaseId: passivePhaseId,
-          kind: passiveCookies.kind,
-          count: 1,
-          detail: "cookie-snapshot"
-        });
-      }
-      if (passiveStorage.ok) {
-        passiveBoundary.storage = true;
-        passiveStorageForTrustedSubject = passiveStorage.value;
-        storageSnapshots.push({ phaseId: passivePhaseId, records: passiveStorage.value });
-      } else {
-        measurementKernel.recordCaptureLoss({
-          family: "storage",
-          phaseId: passivePhaseId,
-          kind: passiveStorage.kind,
-          count: 1,
-          detail: "storage-snapshot"
-        });
-      }
-      const passiveFingerprintCoverage = passiveFingerprint.ok
-        ? fingerprintFrameCoverageStatus(passiveFingerprint.value)
-        : "failed";
-      if (passiveFingerprint.ok && passiveFingerprint.value.readableFrames > 0) {
-        passiveFingerprintObservations = passiveFingerprint.value.observations;
-      }
-      if (passiveFingerprint.ok) {
-        passiveFingerprintWorkerRealmLoss = fingerprintWorkerRealmLoss(passiveFingerprint.value);
-        passiveFingerprintSharedWorkersEndedAtOnce = passiveFingerprint.value.sharedWorkersEndedAtOnce;
-      }
-      // A passive read that withheld a summary (bounded listener attribution,
-      // or an overflowed canvas or font-measurement bound) is not phase-pure
-      // for the summaries it withheld: a later read of a fresh document could
-      // otherwise credit a pre-consent recorder or canvas probe to the consent
-      // phase. It stays an incomplete boundary like an unreadable frame, and
-      // so does a read with an unread worker realm, whose passive-phase work
-      // is unknown, or one beside shared workers that ended at once, whose
-      // passive-phase work is unknown too. Each records its own loss: the
-      // observer's for the realms it could not read, and the shared workers'
-      // under their own detail.
-      const passiveObserverComplete =
-        passiveFingerprint.ok &&
-        passiveFingerprintCoverage === "complete" &&
-        passiveFingerprint.value.summaryWithheldFrames === 0 &&
-        passiveFingerprintWorkerRealmLoss === 0;
-      if (passiveObserverComplete && passiveFingerprintSharedWorkersEndedAtOnce === 0) {
-        passiveBoundary.fingerprinting = true;
-      } else {
-        if (!passiveObserverComplete) {
+        // Capture-loss details use the shared first-party semantic registry; the
+        // phaseId already records WHICH boundary was lost.
+        if (passiveCookies.ok) {
+          passiveBoundary.cookies = true;
+          passiveCookiesForTrustedSubject = passiveCookies.value;
+          cookieSnapshots.push({ phaseId: passivePhaseId, records: passiveCookies.value });
+        } else {
           measurementKernel.recordCaptureLoss({
-            family: "fingerprinting",
+            family: "cookies",
             phaseId: passivePhaseId,
-            kind: passiveFingerprint.ok ? "dropped" : passiveFingerprint.kind,
-            count: passiveFingerprint.ok ? Math.max(1, fingerprintObserverLossRealms(passiveFingerprint.value)) : 1,
-            detail: "fingerprint-observer"
+            kind: passiveCookies.kind,
+            count: 1,
+            detail: "cookie-snapshot"
           });
         }
-        if (passiveFingerprintSharedWorkersEndedAtOnce > 0) {
+        if (passiveStorage.ok) {
+          passiveBoundary.storage = true;
+          passiveStorageForTrustedSubject = passiveStorage.value;
+          storageSnapshots.push({ phaseId: passivePhaseId, records: passiveStorage.value });
+        } else {
           measurementKernel.recordCaptureLoss({
-            family: "fingerprinting",
+            family: "storage",
             phaseId: passivePhaseId,
-            kind: "dropped",
-            count: passiveFingerprintSharedWorkersEndedAtOnce,
-            detail: FINGERPRINT_SHARED_WORKER_ENDED_DETAIL
+            kind: passiveStorage.kind,
+            count: 1,
+            detail: "storage-snapshot"
           });
         }
-      }
-      if (MAX_SCAN_DURATION_MS - (Date.now() - started) >= CONSENT_CLICK_MIN_BUDGET_MS) {
-        consentPhaseId = measurementKernel.beginPhase("consent-interaction");
-        if (verificationEnabled) {
-          await recordBannerMoment("before-interaction", consentPhaseId);
+        const passiveFingerprintCoverage = passiveFingerprint.ok
+          ? fingerprintFrameCoverageStatus(passiveFingerprint.value)
+          : "failed";
+        if (passiveFingerprint.ok && passiveFingerprint.value.readableFrames > 0) {
+          passiveFingerprintObservations = passiveFingerprint.value.observations;
+        }
+        if (passiveFingerprint.ok) {
+          passiveFingerprintWorkerRealmLoss = fingerprintWorkerRealmLoss(passiveFingerprint.value);
+          passiveWorkerEvidence = passiveFingerprint.value.readableWorkerRealms > 0;
+          passiveFingerprintSharedWorkersEndedAtOnce = passiveFingerprint.value.sharedWorkersEndedAtOnce;
+        }
+        // A passive read that withheld a summary (bounded listener attribution,
+        // or an overflowed canvas or font-measurement bound) is not phase-pure
+        // for the summaries it withheld: a later read of a fresh document could
+        // otherwise credit a pre-consent recorder or canvas probe to the consent
+        // phase. It stays an incomplete boundary like an unreadable frame, and
+        // so does a read with an unread worker realm, whose passive-phase work
+        // is unknown, or one beside shared workers that ended at once, whose
+        // passive-phase work is unknown too. Each records its own loss: the
+        // observer's for the realms it could not read, and the shared workers'
+        // under their own detail.
+        const passiveObserverComplete =
+          passiveFingerprint.ok &&
+          passiveFingerprintCoverage === "complete" &&
+          passiveFingerprint.value.summaryWithheldFrames === 0 &&
+          passiveFingerprintWorkerRealmLoss === 0;
+        if (passiveObserverComplete && passiveFingerprintSharedWorkersEndedAtOnce === 0) {
+          passiveBoundary.fingerprinting = true;
+        } else {
+          if (!passiveObserverComplete) {
+            measurementKernel.recordCaptureLoss({
+              family: "fingerprinting",
+              phaseId: passivePhaseId,
+              kind: passiveFingerprint.ok ? "dropped" : passiveFingerprint.kind,
+              count: passiveFingerprint.ok ? Math.max(1, fingerprintObserverLossRealms(passiveFingerprint.value)) : 1,
+              detail: "fingerprint-observer"
+            });
+          }
+          if (passiveFingerprintSharedWorkersEndedAtOnce > 0) {
+            measurementKernel.recordCaptureLoss({
+              family: "fingerprinting",
+              phaseId: passivePhaseId,
+              kind: "dropped",
+              count: passiveFingerprintSharedWorkersEndedAtOnce,
+              detail: FINGERPRINT_SHARED_WORKER_ENDED_DETAIL
+            });
+          }
+        }
+        if (MAX_SCAN_DURATION_MS - (Date.now() - started) >= CONSENT_CLICK_MIN_BUDGET_MS) {
+          consentPhaseId = measurementKernel.beginPhase("consent-interaction");
+          if (verificationEnabled) {
+            await recordBannerMoment("before-interaction", consentPhaseId);
+          }
         }
       }
     }
@@ -2295,11 +2321,11 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // a completed search, and the disclosure would report "no recognizable
     // control was found" - a claim about the SITE - for a banner nothing ever
     // looked at. The detector already records skipped/budget-unavailable.
-    if (payload.consentMode !== "observe" && !pageSubjectInvalid && consentPhaseId === null) {
+    if (payload.consentMode !== "observe" && !pageSubjectInvalid && !passiveSubjectLost && consentPhaseId === null) {
       consentProbeState.failure = "budget-unavailable";
     }
     const consentProbe =
-      payload.consentMode === "observe" || pageSubjectInvalid
+      payload.consentMode === "observe" || pageSubjectInvalid || passiveSubjectLost
         ? undefined
         : consentPhaseId === null
           ? {
@@ -2312,6 +2338,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
                 payload.consentMode,
                 started,
                 consentShadowRootCapability,
+                usableDocument,
                 options.beforeConsentSubframeEvaluationForTests
               ),
               started
@@ -2325,7 +2352,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
               }
             );
     const consentInteraction = consentProbe?.summary;
-    if (consentPhaseId !== null && !sameScanSubjectUrl(page.url(), trustedSubjectUrl)) {
+    if (consentPhaseId !== null && !usableDocument()) {
       markConsentInteractionSubjectLoss(consentPhaseId);
     }
     // A click landed but its settle wait was cut short, so post-choice traffic
@@ -2374,6 +2401,9 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       consentProbeState.failure =
         (consentProbe?.mainFrameNavigations ?? 0) > 0 ? "search-interrupted" : "frames-unreadable";
     }
+    if (consentProbeState.failure === null && !consentProbe?.summary.clicked && consentProbe?.limited) {
+      consentProbeState.failure = "candidate-limit";
+    }
     if (consentPhaseId !== null) {
       if (consentInteractionLeftSubject) {
         measurementKernel.setDetector("consent-banner", "partial", {
@@ -2381,9 +2411,9 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           phaseId: consentPhaseId
         });
         recordConsentCoverageLoss(consentPhaseId, "dropped", verificationEnabled);
-      } else if (consentProbeState.failure === "budget-unavailable") {
+      } else if (consentProbeState.failure === "budget-unavailable" || consentProbeState.failure === "candidate-limit") {
         measurementKernel.setDetector("consent-banner", "partial", {
-          reason: "budget-unavailable",
+          reason: consentProbeState.failure === "candidate-limit" ? "evidence-cap-reached" : "budget-unavailable",
           phaseId: consentPhaseId
         });
         recordConsentCoverageLoss(consentPhaseId, "cap", verificationEnabled);
@@ -2426,7 +2456,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       } else {
         measurementKernel.setDetector("consent-banner", "complete", { phaseId: consentPhaseId });
       }
-    } else if (pageSubjectInvalid && payload.consentMode !== "observe") {
+    } else if ((pageSubjectInvalid || passiveSubjectLost) && payload.consentMode !== "observe") {
       measurementKernel.setDetector("consent-banner", "skipped", { reason: "load-failed" });
       recordConsentCoverageLoss(null, "dropped", verificationEnabled);
     } else if (payload.consentMode !== "observe") {
@@ -2441,7 +2471,12 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       try {
         const visibility = await probeConsentBannerVisibility();
         const { visible } = visibility;
-        if (visible === null) {
+        if (!usableDocument()) {
+          markPassiveStateSubjectLoss();
+          measurementKernel.setDetector("consent-banner", "partial", { reason: "load-failed", phaseId: passivePhaseId });
+          recordConsentCoverageLoss(passivePhaseId, "dropped", false);
+          warnings.add(CONSENT_BANNER_CHECK_INCOMPLETE_WARNING);
+        } else if (visible === null) {
           measurementKernel.setDetector("consent-banner", "failed", {
             reason: "engine-unavailable",
             phaseId: passivePhaseId
@@ -2450,10 +2485,10 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           warnings.add(CONSENT_BANNER_CHECK_INCOMPLETE_WARNING);
         } else if (!visibility.calibrationUsable) {
           measurementKernel.setDetector("consent-banner", "partial", {
-            reason: "scan-failed",
+            reason: visibility.limited ? "evidence-cap-reached" : "scan-failed",
             phaseId: passivePhaseId
           });
-          recordConsentCoverageLoss(passivePhaseId, "dropped", false);
+          recordConsentCoverageLoss(passivePhaseId, visibility.limited ? "cap" : "dropped", false);
           warnings.add(CONSENT_BANNER_CHECK_INCOMPLETE_WARNING);
         } else {
           consentBannerObserveCalibration = {
@@ -2496,7 +2531,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       const consentObservationCheckpoint = consentObservations.length;
       await recordBannerMoment("after-interaction", consentPhaseId);
       await recordConsentStateReadback(consentPhaseId);
-      if (!sameScanSubjectUrl(page.url(), trustedSubjectUrl)) {
+      if (!usableDocument()) {
         // A navigation can race either interpreter read. Neither observation may
         // be attributed to the subject frozen before the interaction.
         bannerObservations.splice(bannerObservationCheckpoint);
@@ -2511,7 +2546,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
 
     const stateSnapshotPhaseId = consentPhaseId ?? passivePhaseId;
     let subjectStateTrusted =
-      !consentInteractionLeftSubject && sameScanSubjectUrl(page.url(), trustedSubjectUrl);
+      !passiveSubjectLost && !consentInteractionLeftSubject && (pageSubjectInvalid ? sameSubject() : usableDocument());
     if (!subjectStateTrusted) {
       if (consentPhaseId !== null) {
         markConsentInteractionSubjectLoss(consentPhaseId);
@@ -2578,7 +2613,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       if (seam !== null) seam.finalFingerprintRead(tentativeFingerprintCollection);
       tentativeScreenshot = await withScanTimeout(
         page
-          .screenshot({ type: "jpeg", quality: 62, fullPage: false })
+          .screenshot({ type: "jpeg", quality: 62, fullPage: false, timeout: 3_000 })
           .then((buffer) => `data:image/jpeg;base64,${buffer.toString("base64")}`)
           .catch(() => null),
         started
@@ -2604,7 +2639,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       // Every page-bound read above is tentative. A navigation can race any
       // await; commit the bundle only if the exact origin frozen before the
       // consent interaction is still active after the last read.
-      if (!sameScanSubjectUrl(tentativeFinalUrl, trustedSubjectUrl)) {
+      if (!(pageSubjectInvalid ? sameSubject() : usableDocument())) {
         subjectStateTrusted = false;
         if (consentPhaseId !== null) {
           markConsentInteractionSubjectLoss(consentPhaseId);
@@ -2647,7 +2682,17 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           readableWorkerRealms: 0,
           sharedWorkersEndedAtOnce: 0
         };
-    const fingerprintObservations = fingerprintCollection.observations;
+    // A document replacement resets the observer counters. A cumulative
+    // delta would erase the first read or charge it to the wrong phase.
+    const brokenContinuity = subjectStateTrusted && lostDocument();
+    // Sum only disjoint documents. A shared worker can survive a reload
+    // and a child can vanish while others retain cumulative counters.
+    const separateReads = brokenContinuity && documentBeforeChoice !== latestDocument &&
+      !passiveWorkerEvidence && fingerprintCollection.readableWorkerRealms === 0 &&
+      passiveBoundary.fingerprinting && passiveFingerprintObservations !== null;
+    const fingerprintObservations = brokenContinuity && passiveFingerprintObservations
+      ? joinDocumentObservations(passiveFingerprintObservations, fingerprintCollection.observations, separateReads)
+      : fingerprintCollection.observations;
     const fingerprintFrameCoverage = fingerprintFrameCoverageStatus(fingerprintCollection);
     // Every frame was read, but at least one withheld its listener-coverage
     // summaries. The retained detections and counts publish; the family is
@@ -2676,7 +2721,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // summary was withheld, that warning would be false, so a line per cause
     // says what was lost (a frame can carry two); v1 readers censor all of
     // them alike.
-    if (fingerprintFrameCoverage !== "complete") {
+    if (brokenContinuity || fingerprintFrameCoverage !== "complete") {
       warnings.add(FINGERPRINT_OBSERVER_CAPTURE_LOSS_WARNING);
     } else {
       if (fingerprintListenerAttributionLost) warnings.add(FINGERPRINT_LISTENER_ATTRIBUTION_LOSS_WARNING);
@@ -2704,13 +2749,22 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     }
     const fingerprintCoverageIncomplete =
       fingerprintFrameCoverage === "partial" ||
+      brokenContinuity ||
       fingerprintSummaryWithheld ||
       fingerprintWorkerRealmsLost ||
       fingerprintSharedWorkersEndedAtOnce > 0 ||
       (consentPhaseId !== null && !passiveBoundary.fingerprinting);
     const canAttributeConsentFingerprinting =
       subjectStateTrusted && (consentPhaseId === null || passiveBoundary.fingerprinting);
-    const fingerprintAttribution = subjectStateTrusted
+    const fingerprintAttribution = separateReads
+      ? {
+          detections: [
+            ...passiveFingerprintObservations!.detections.map(d => ({ ...d, phaseId: passivePhaseId })),
+            ...fingerprintCollection.observations.detections.map(d => ({ ...d, phaseId: stateSnapshotPhaseId }))
+          ],
+          attributionIncomplete: false
+        }
+      : subjectStateTrusted
       ? canAttributeConsentFingerprinting
         ? phaseAwareDetections(
             fingerprintObservations.detections,
@@ -2757,7 +2811,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // warning above already covers both states; the r2 facts now agree with it.
     if (
       subjectStateTrusted &&
-      (fingerprintFrameCoverage !== "complete" || fingerprintSummaryWithheld || fingerprintWorkerRealmsLost)
+      (brokenContinuity || fingerprintFrameCoverage !== "complete" || fingerprintSummaryWithheld || fingerprintWorkerRealmsLost)
     ) {
       measurementKernel.recordCaptureLoss({
         family: "fingerprinting",
@@ -2846,9 +2900,6 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // outcomes must not be mislabeled as private-network targets; upstream
     // forwarding failures receive separate conservative quality accounting
     // after every probe has finished below.
-    if (scanProxy.blockedTargets.some((blocked) => blocked.reason === "non-public-address")) {
-      warnings.add("Blocked one or more requests that resolved to local or private network addresses at connection time.");
-    }
 
     // Privacy-policy link candidates were part of the tentatively captured
     // trusted-subject bundle above. The policy page itself is visited later
@@ -2869,7 +2920,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     const markPostConsentReloadSubjectLoss = (phaseId: number) => {
       if (postConsentReloadLeftSubject) return;
       postConsentReloadLeftSubject = true;
-      warnings.add(CONSENT_RELOAD_SUBJECT_WARNING);
+      warnings.add(sameSubject() ? CONSENT_RELOAD_FAILED_WARNING : CONSENT_RELOAD_SUBJECT_WARNING);
       measurementKernel.recordCaptureLoss({
         family: "consent-verification",
         phaseId,
@@ -2895,11 +2946,14 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         consentReadState.reloadPhaseId = reloadPhaseId;
         warnings.add(CONSENT_RELOAD_DISCLOSURE);
         try {
-          await page.goto(page.url(), {
+          // A URL ending in a fragment can make goto a same-document
+          // navigation. Reload the GET document without replaying a POST.
+          if (!usableDocument() || latestDocument?.method !== "GET") throw new Error("Reload unavailable.");
+          const reloaded = await page.reload({
             waitUntil: "domcontentloaded",
             timeout: scanTimeout(started, CONSENT_RELOAD_NAV_TIMEOUT_MS)
           });
-          if (!sameScanSubjectUrl(page.url(), trustedSubjectUrl)) {
+          if (!reloaded || reloaded.status() >= 400 || !usableDocument()) {
             markPostConsentReloadSubjectLoss(reloadPhaseId);
           } else {
             const idleBudgetMs = Math.min(
@@ -2911,14 +2965,14 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
             }
             // A settle-time script can navigate after goto resolved. Check the
             // recorded subject again before accepting any readback or snapshot.
-            if (!sameScanSubjectUrl(page.url(), trustedSubjectUrl)) {
+            if (!usableDocument()) {
               markPostConsentReloadSubjectLoss(reloadPhaseId);
             } else {
               const bannerObservationCheckpoint = bannerObservations.length;
               const consentObservationCheckpoint = consentObservations.length;
               await recordBannerMoment("after-reload", reloadPhaseId);
               await recordConsentStateReadback(reloadPhaseId);
-              if (!sameScanSubjectUrl(page.url(), trustedSubjectUrl)) {
+              if (!usableDocument()) {
                 // A navigation racing the interpreter read cannot leave partial
                 // testimony attributed to the original subject.
                 bannerObservations.splice(bannerObservationCheckpoint);
@@ -2933,7 +2987,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
                 const reloadStorage = await capturePassiveBoundary(
                   withScanTimeout(collectStorageSnapshot(reloadPhaseId), started)
                 );
-                if (!sameScanSubjectUrl(page.url(), trustedSubjectUrl)) {
+                if (!usableDocument()) {
                   // The async snapshots are tentative just like the interpreter
                   // reads above. Discard the entire reload-phase bundle if a
                   // navigation raced either collection.
@@ -2983,21 +3037,22 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           }
         } catch {
           throwIfScanAborted(options.signal);
-          if (!sameScanSubjectUrl(page.url(), trustedSubjectUrl)) {
-            for (let index = bannerObservations.length - 1; index >= 0; index -= 1) {
-              if (bannerObservations[index].phaseId === reloadPhaseId) bannerObservations.splice(index, 1);
-            }
-            for (let index = consentObservations.length - 1; index >= 0; index -= 1) {
-              if (consentObservations[index].phaseId === reloadPhaseId) consentObservations.splice(index, 1);
-            }
-            markPostConsentReloadSubjectLoss(reloadPhaseId);
+          // Do not let a failed verification supply state or become the
+          // subject of active typing. Keep the first round separately.
+          for (let i = bannerObservations.length - 1; i >= 0; i--) {
+            if (bannerObservations[i].phaseId === reloadPhaseId) bannerObservations.splice(i, 1);
           }
-          // Best-effort verification: a failed reload leaves the round-one
-          // observations standing and the scan continues on the reloaded (or
-          // original) document.
+          for (let i = consentObservations.length - 1; i >= 0; i--) {
+            if (consentObservations[i].phaseId === reloadPhaseId) consentObservations.splice(i, 1);
+          }
+          markPostConsentReloadSubjectLoss(reloadPhaseId);
         }
         await settleRoutedRequests(inFlightRouteHandlers, started, options.signal);
         afterExcludedReloadDiagnostics = snapshotScanEvidenceDiagnostics();
+      } else {
+        measurementKernel.recordCaptureLoss({
+          family: "consent-verification", phaseId: consentPhaseId, kind: "cap", count: 1, detail: "consent-verification"
+        });
       }
     }
 
@@ -3012,7 +3067,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       subjectStateTrusted &&
       !consentInteractionLeftSubject &&
       !postConsentReloadLeftSubject &&
-      sameScanSubjectUrl(page.url(), trustedSubjectUrl);
+      usableDocument();
     if (
       !pageSubjectInvalid &&
       subjectStateTrusted &&
@@ -3028,6 +3083,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         (options.keystrokeProbeMinBudgetMsForTests ?? KEYSTROKE_PROBE_MIN_BUDGET_MS);
     const keystrokePhaseId = keystrokeBudgetAvailable ? measurementKernel.beginPhase("active-probe") : null;
     keystrokeActivePhase = keystrokePhaseId;
+    guardInputNavigations = keystrokePhaseId !== null;
     let keystrokeProbe: KeystrokeProbeOutcome | null = null;
     const keystrokeProbeLifecycle: KeystrokeProbeLifecycle = {
       cancelled: false,
@@ -3060,6 +3116,8 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         keystrokeProbeLifecycle.stopCapture();
         if (keystrokeProbeLifecycle.typedFieldCount > 0) {
           addKeystrokeProbeDisclosure(warnings, keystrokeProbeLifecycle.typedFieldCount);
+        } else if (keystrokeProbeLifecycle.dispatched) {
+          warnings.add(TYPING_ATTEMPT_RECORDED);
         }
         // The timed-out promise can still emit network activity after the
         // report snapshot, even though its probe listener is detached above.
@@ -3324,6 +3382,9 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         ? { before: beforeExcludedReloadDiagnostics, after: afterExcludedReloadDiagnostics }
         : undefined
     );
+    if (evidenceDiagnostics.proxy.blockedTargetCounts?.["non-public-address"]) {
+      warnings.add("Blocked one or more requests that resolved to local or private network addresses at connection time.");
+    }
     const pixelEvents = summarizePixelEvents(pixelEventInputs);
     const phaseAwarePixelEvents = [...pixelEventInputsByPhase.entries()].flatMap(([phaseId, inputs]) =>
       summarizePixelEvents(inputs).map((event) => ({ ...event, phaseId }))
@@ -3744,9 +3805,14 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         cookieMutations: consentPhaseId === null || passiveBoundary.cookies ? deriveCookieMutations(cookieSnapshots) : [],
         cookiesFinal: cookies,
         storageMutations:
-          finalStorage.ok && (consentPhaseId === null || passiveBoundary.storage) ? deriveStorageMutations(storageSnapshots) : [],
+          finalStorage.ok && (consentPhaseId === null || passiveBoundary.storage) ? deriveStorageMutations(storageSnapshots, truncatedStorage) : [],
         storageFinal: storage,
-        fingerprintEvents: subjectStateTrusted
+        fingerprintEvents: separateReads
+          ? [
+              ...passiveFingerprintObservations!.events.map(e => ({ ...e, phaseId: passivePhaseId })),
+              ...fingerprintCollection.observations.events.map(e => ({ ...e, phaseId: stateSnapshotPhaseId }))
+            ]
+          : subjectStateTrusted
           ? canAttributeConsentFingerprinting
             ? phaseAwareFingerprintEvents(
                 fingerprintObservations.events,
@@ -3918,7 +3984,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           !consentInteractionLeftSubject &&
           !postConsentReloadLeftSubject &&
           !activeProbeSubjectLost &&
-          sameScanSubjectUrl(page.url(), trustedSubjectUrl),
+          usableDocument(),
         trustedSubjectUrl,
         firstPartyHostname: trustedSubjectHostname,
         visitBudgetUsedUp: networkRecorder.requestBudget.getDiagnostics().captureLoss,
@@ -4921,12 +4987,14 @@ async function applyConsentChoice(
   choice: ConsentChoice,
   started: number,
   shadowRootCapability: string,
+  usableDocument: () => boolean,
   beforeSubframeEvaluationForTests?: (frame: Frame) => Promise<void>
 ): Promise<ConsentChoiceProbeOutcome> {
   const summary: ConsentInteractionSummary = { mode: choice, clicked: false };
   let readableFrames = 0;
   let unreadableFrames = 0;
   let dispatchedControls = 0;
+  let limited = false;
   let mainFrameNavigations = 0;
   if (MAX_SCAN_DURATION_MS - (Date.now() - started) < CONSENT_CLICK_MIN_BUDGET_MS) {
     return { summary, readableFrames, unreadableFrames, dispatchedControls, mainFrameNavigations, budgetExhausted: true };
@@ -4938,83 +5006,102 @@ async function applyConsentChoice(
   page.on("framenavigated", onFrameNavigated);
   try {
 
-  const args = consentClickArgs(choice, shadowRootCapability);
-  for (let attempt = 0; attempt < CONSENT_BANNER_RETRIES && !summary.clicked; attempt += 1) {
-    // Main frame first; consent iframes (Sourcepoint and similar) after it.
-    for (const frame of page.frames()) {
-      // Keep deterministic lifecycle coordination outside the capture-loss
-      // catch: a broken test hook must fail the test, not become site evidence.
-      if (beforeSubframeEvaluationForTests && frame !== page.mainFrame()) {
-        await beforeSubframeEvaluationForTests(frame);
+    const args = consentClickArgs(choice, shadowRootCapability);
+    search: for (let attempt = 0; attempt < CONSENT_BANNER_RETRIES && !summary.clicked; attempt += 1) {
+      // Main frame first; consent iframes (Sourcepoint and similar) after it.
+      if (!usableDocument()) break;
+      const frames = page.frames();
+      // Only the read-only readiness check can run concurrently. Never race
+      // two choices or leave a late click queued in an uncommitted document.
+      const ready = await readFrameBatch(frames, frame => frame.evaluate(() => document.readyState), 900);
+      for (const [index, frame] of frames.entries()) {
+        // Keep deterministic lifecycle coordination outside the capture-loss
+        // catch: a broken test hook must fail the test, not become site evidence.
+        if (beforeSubframeEvaluationForTests && frame !== page.mainFrame()) {
+          await beforeSubframeEvaluationForTests(frame);
+        }
+        if (!usableDocument()) break search;
+        if (!ready[index]) { unreadableFrames++; continue; }
+        const now = Date.now();
+        const expiresAt = Math.min(started + MAX_SCAN_DURATION_MS, now + 5_000);
+        if (expiresAt <= now) break search;
+        let outcome: ConsentClickOutcome | null;
+        try {
+          outcome = await withScanDeadline(frame.evaluate(findAndClickConsentControl, { ...args, expiresAt }),
+            now, expiresAt - now, scanTimeoutError);
+          readableFrames += 1;
+        } catch (error) {
+          if (isScanBudgetError(error)) {
+            unreadableFrames++;
+            break search;
+          }
+          // The in-page result is the ONLY evidence of what happened in this
+          // frame, so losing it is not the same as searching and finding nothing.
+          // A control that reloads the page on click destroys its own context
+          // this way, which means the very outcome the probe exists to record is
+          // the one most likely to arrive as an error.
+          unreadableFrames += 1;
+          outcome = null;
+        }
+        if (outcome && !outcome.clicked) {
+          dispatchedControls += outcome.dispatched;
+          limited ||= !!outcome.limited;
+        }
+        if (!outcome?.clicked) continue;
+        summary.clicked = true;
+        if (outcome.cmp) summary.cmp = outcome.cmp;
+        if (outcome.selector) summary.selector = outcome.selector;
+        if (outcome.matchedText) summary.matchedText = outcome.matchedText;
+        if (frame !== page.mainFrame()) summary.frameUrl = frame.url();
+        break;
       }
-      let outcome: ConsentClickOutcome | null;
-      try {
-        outcome = await frame.evaluate(findAndClickConsentControl, args);
-        readableFrames += 1;
-      } catch {
-        // The in-page result is the ONLY evidence of what happened in this
-        // frame, so losing it is not the same as searching and finding nothing.
-        // A control that reloads the page on click destroys its own context
-        // this way, which means the very outcome the probe exists to record is
-        // the one most likely to arrive as an error.
-        unreadableFrames += 1;
-        outcome = null;
+      // Banners often render after network idle; retry briefly while budget allows.
+      if (!summary.clicked && attempt < CONSENT_BANNER_RETRIES - 1) {
+        if (MAX_SCAN_DURATION_MS - (Date.now() - started) < CONSENT_CLICK_MIN_BUDGET_MS) break;
+        await page.waitForTimeout(CONSENT_BANNER_RETRY_WAIT_MS);
       }
-      if (outcome && !outcome.clicked) dispatchedControls += outcome.dispatched;
-      if (!outcome?.clicked) continue;
-      summary.clicked = true;
-      if (outcome.cmp) summary.cmp = outcome.cmp;
-      if (outcome.selector) summary.selector = outcome.selector;
-      if (outcome.matchedText) summary.matchedText = outcome.matchedText;
-      if (frame !== page.mainFrame()) summary.frameUrl = frame.url();
-      break;
     }
-    // Banners often render after network idle; retry briefly while budget allows.
-    if (!summary.clicked && attempt < CONSENT_BANNER_RETRIES - 1) {
-      if (MAX_SCAN_DURATION_MS - (Date.now() - started) < CONSENT_CLICK_MIN_BUDGET_MS) break;
-      await page.waitForTimeout(CONSENT_BANNER_RETRY_WAIT_MS);
-    }
-  }
 
-  let settleInterrupted = false;
-  if (summary.clicked) {
-    const settleMs = Math.min(CONSENT_SETTLE_WAIT_MS, MAX_SCAN_DURATION_MS - (Date.now() - started) - 1_000);
-    // Never throw after a successful click (the caller's failure fallback would
-    // misreport it as un-clicked), so budget the idle wait locally instead of
-    // via the throwing scanTimeout helper.
-    //
-    // The settle wait needs the same treatment and did not have it. A closing
-    // page or context rejects waitForTimeout, that rejection escaped to the
-    // caller, and the caller turned ANY rejection into `clicked: false`. The
-    // published report then said nothing was clicked while post-click cookies
-    // and requests sat in the log: a false statement about the visit, not a
-    // hedged unknown. This comment described the invariant the line below it
-    // broke.
-    if (settleMs > 0) {
-      await page.waitForTimeout(settleMs).catch(() => {
-        settleInterrupted = true;
-      });
+    let settleInterrupted = false;
+    if (summary.clicked) {
+      const settleMs = Math.min(CONSENT_SETTLE_WAIT_MS, MAX_SCAN_DURATION_MS - (Date.now() - started) - 1_000);
+      // Never throw after a successful click (the caller's failure fallback would
+      // misreport it as un-clicked), so budget the idle wait locally instead of
+      // via the throwing scanTimeout helper.
+      //
+      // The settle wait needs the same treatment and did not have it. A closing
+      // page or context rejects waitForTimeout, that rejection escaped to the
+      // caller, and the caller turned ANY rejection into `clicked: false`. The
+      // published report then said nothing was clicked while post-click cookies
+      // and requests sat in the log: a false statement about the visit, not a
+      // hedged unknown. This comment described the invariant the line below it
+      // broke.
+      if (settleMs > 0) {
+        await page.waitForTimeout(settleMs).catch(() => {
+          settleInterrupted = true;
+        });
+      }
+      const idleBudgetMs = MAX_SCAN_DURATION_MS - (Date.now() - started) - 500;
+      if (idleBudgetMs > 250) {
+        await page
+          .waitForLoadState("networkidle", { timeout: Math.min(CONSENT_SETTLE_IDLE_TIMEOUT_MS, idleBudgetMs) })
+          .catch(() => undefined);
+      }
     }
-    const idleBudgetMs = MAX_SCAN_DURATION_MS - (Date.now() - started) - 500;
-    if (idleBudgetMs > 250) {
-      await page
-        .waitForLoadState("networkidle", { timeout: Math.min(CONSENT_SETTLE_IDLE_TIMEOUT_MS, idleBudgetMs) })
-        .catch(() => undefined);
-    }
-  }
 
-  // Swallowing the settle failure keeps the click honest, but it must not
-  // promote the run to a complete post-choice observation: whatever the site
-  // did after the click may never have been recorded. The caller turns this
-  // into capture loss rather than a failure, because the click itself is real.
-  return {
-    summary,
-    readableFrames,
-    unreadableFrames,
-    dispatchedControls,
-    mainFrameNavigations,
-    settleInterrupted
-  };
+    // Swallowing the settle failure keeps the click honest, but it must not
+    // promote the run to a complete post-choice observation: whatever the site
+    // did after the click may never have been recorded. The caller turns this
+    // into capture loss rather than a failure, because the click itself is real.
+    return {
+      summary,
+      readableFrames,
+      unreadableFrames,
+      dispatchedControls,
+      limited,
+      mainFrameNavigations,
+      settleInterrupted
+    };
   } finally {
     page.off("framenavigated", onFrameNavigated);
   }
@@ -5108,6 +5195,7 @@ export async function probeKeystrokeExfiltration(
           lifecycle.typedFieldCount = count;
         },
         onKeystrokeDispatch: () => {
+          lifecycle.dispatched = true;
           keystrokeDispatch.captureLossBefore ??= captured.captureLossCount;
         }
       }
@@ -5119,6 +5207,9 @@ export async function probeKeystrokeExfiltration(
     // partial on every exit below.
     if (typed.omittedCandidateCount > 0 || typed.preventedFieldCount > 0) {
       warnings.add(KEYSTROKE_PROBE_TEST_INCOMPLETE_WARNING);
+    }
+    if (typed.count === 0 && lifecycle.dispatched) {
+      warnings.add(typed.subjectLost ? TYPING_ATTEMPT_OMITTED : TYPING_ATTEMPT_RECORDED);
     }
     if (typed.subjectLost) {
       if (typed.count > 0) addKeystrokeProbeDisclosure(warnings, typed.count, false);
@@ -5153,6 +5244,7 @@ export async function probeKeystrokeExfiltration(
   } catch {
     if (!lifecycle.cancelled) {
       if (lifecycle.typedFieldCount > 0) addKeystrokeProbeDisclosure(warnings, lifecycle.typedFieldCount);
+      else if (lifecycle.dispatched) warnings.add(TYPING_ATTEMPT_RECORDED);
       warnings.add(KEYSTROKE_PROBE_TEST_INCOMPLETE_WARNING);
     }
     return { status: "failed", reason: "scan-failed", detection: null };
@@ -5488,7 +5580,17 @@ async function probePrivacyPolicy(input: {
       MAX_SCAN_DURATION_MS,
       scanTimeoutError
     );
-    if (!policyText) return null;
+    if (!policyText || !privacyPolicyDocumentQualifies({
+      // PDF redirects already passed the same-site fetch guard. The final
+      // filename can differ. Require the actual text to substantiate it.
+      selectedUrl: fetched.url,
+      landedUrl: fetched.url,
+      scannedPageUrl: input.scannedPageUrl,
+      // PDF extraction provides no DOM title. Only use the opening as a label.
+      title: policyText.slice(0, 120),
+      headings: [],
+      text: policyText
+    })) return null;
     const summary = buildPrivacyPolicySummary({
       url: fetched.url,
       policyText,
@@ -5504,6 +5606,7 @@ async function probePrivacyPolicy(input: {
 
   const policyPage = await input.context.newPage();
   let requestCount = 0;
+  let omittedRenderRequests = 0;
   // The policy page's document, script and data requests still in flight. A
   // read taken while one is open may be the page before its policy arrived.
   const openRenderRequests = new Set<Request>();
@@ -5518,10 +5621,14 @@ async function probePrivacyPolicy(input: {
     policyPage.on("requestfinished", closeRenderRequest);
     policyPage.on("requestfailed", closeRenderRequest);
     await policyPage.route("**/*", async (route) => {
-      requestCount += 1;
       const resourceType = route.request().resourceType();
       const isHttp = /^https?:$/.test(safeParseUrl(route.request().url())?.protocol ?? "");
-      if (!isHttp || requestCount > MAX_POLICY_PAGE_REQUESTS || ["image", "media", "font"].includes(resourceType)) {
+      if (!isHttp || ["image", "media", "font"].includes(resourceType)) {
+        await route.abort();
+        return;
+      }
+      if (++requestCount > MAX_POLICY_PAGE_REQUESTS) {
+        if (POLICY_RENDER_RESOURCE_TYPES.has(resourceType)) omittedRenderRequests++;
         await route.abort();
         return;
       }
@@ -5619,7 +5726,7 @@ async function probePrivacyPolicy(input: {
     // refusal may belong to the scanned page's own background traffic.
     if (
       policyText.length < POLICY_SHELL_SUSPECT_MAX_CHARS &&
-      (stillLoading || input.proxyRefusals() > refusalsBefore)
+      (stillLoading || omittedRenderRequests > 0 || input.proxyRefusals() > refusalsBefore)
     ) {
       return null;
     }

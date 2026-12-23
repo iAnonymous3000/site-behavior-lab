@@ -186,10 +186,17 @@ export function prepareConsentControlsInPage(input: {
   const labelOf = (el: HTMLElement) =>
     (el.innerText || (el instanceof HTMLInputElement ? el.value : "") || el.getAttribute("aria-label") || "")
       .replace(/\s+/g, " ").trim();
+  // A visible control can navigate or submit a form. Record it without
+  // authorizing the action, and check its current ancestors again at dispatch.
+  const canActivate = (el: HTMLElement) => {
+    if (el.closest("a[href]:not([href='#']), button[type='submit' i], input[type='submit' i], input[type='image' i], label")) {
+      return false;
+    }
+    const button = el.closest("button");
+    return !button?.form || button.type === "button";
+  };
   const pointOf = (el: HTMLElement) => {
-    if (!el.isConnected || el.matches(":disabled, [disabled]") ||
-      el.closest("a[href]:not([href='#']), button[type='submit'], input[type='submit']") ||
-      (el instanceof HTMLButtonElement && el.form && el.type !== "button")) return null;
+    if (!el.isConnected || el.matches(":disabled, [disabled]")) return null;
     if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
     for (let node: Element | null = el; node;) {
       if (node.matches("[inert], [hidden], [aria-hidden='true' i], [aria-disabled='true' i]")) return null;
@@ -245,14 +252,18 @@ export function prepareConsentControlsInPage(input: {
   };
 
   const find = (selectors: readonly string[], pattern: RegExp, scope?: HTMLElement): Match | null => {
+    let observed: Match | null = null;
     for (const selector of selectors) {
       for (const element of query(selector)) {
         if (scope && !scope.contains(element)) continue;
         const label = labelOf(element);
-        if (pattern.test(label) && pointOf(element)) return { element, label, selector };
+        if (!pattern.test(label) || !pointOf(element)) continue;
+        const candidate = { element, label, selector };
+        if (canActivate(element)) return candidate;
+        observed ??= candidate;
       }
     }
-    return null;
+    return observed;
   };
 
   let matched: CmpRuleV3 | undefined;
@@ -274,7 +285,7 @@ export function prepareConsentControlsInPage(input: {
     settings = find(secondary, settingsLabel) ?? find(secondary, translatedSettings);
     break;
   }
-  const buttons = ":is(button, a[role='button'], input[type='button']):not([hidden], [hidden] *, [inert] *, [aria-hidden='true' i] *)";
+  const buttons = ":is(button, a[href], a[role='button'], input[type='button'], input[type='submit']):not([hidden], [hidden] *, [inert] *, [aria-hidden='true' i] *)";
   const bannerSelector =
     "[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog'], dialog";
   const bannerOf = (element: HTMLElement) =>
@@ -335,23 +346,32 @@ export function prepareConsentControlsInPage(input: {
       const configures = settingsLabel.test(label) || translatedSettings.test(label);
       if (!accepts && !rejects && !configures) continue;
       const container = bannerOf(element) ?? (window.top !== window ? document.body : null);
+      if (configures && element.closest("a[href]") && (!container || !consentContext(container))) continue;
       if (!container || (!/\bcookies?\b/i.test(label) && !consentContext(container)) || !pointOf(element)) continue;
       const group = groups.get(container) ?? {};
-      if (accepts) group.accept ??= { element, label };
-      if (rejects) group.reject ??= { element, label };
-      if (configures) group.settings ??= { element, label };
+      const key = accepts ? "accept" : rejects ? "reject" : "settings";
+      const previous = group[key];
+      if (!previous || (!canActivate(previous.element) && canActivate(element))) group[key] = { element, label };
       groups.set(container, group);
     }
     const candidates = [...groups.values()];
     const direct = candidates.find(group => input.mode === "accept-all" ? group.accept
       : input.mode === "reject-all" ? group.reject : group.accept || group.reject);
-    const chosen = direct ?? candidates.find(group => group.settings) ?? candidates[0];
+    const actionable = candidates.find(group => {
+      const control = input.mode === "accept-all" ? group.accept : input.mode === "reject-all" ? group.reject : null;
+      return control && canActivate(control.element);
+    });
+    const fallback = input.mode === "reject-all" && candidates.find(group => group.settings && canActivate(group.settings.element));
+    const chosen = actionable || fallback || direct || candidates.find(group => group.settings) || candidates[0];
     accept = chosen?.accept ?? null;
     reject = chosen?.reject ?? null;
     settings = chosen?.settings ?? null;
     // Some footers use a link without a button role. pointOf still excludes
     // navigation and hidden controls.
-    if (!chosen) settings = find([".cookie-setting-link"], /^cookie settings$/i);
+    if (!chosen) {
+      const candidate = find([".cookie-setting-link"], /^cookie settings$/i);
+      if (candidate && canActivate(candidate.element)) settings = candidate;
+    }
   }
   const metrics: BannerInspectionMetricsV3 = {
     detected: Boolean(matched || accept || reject || settings),
@@ -360,10 +380,10 @@ export function prepareConsentControlsInPage(input: {
     hasFirstLayerReject: Boolean(reject),
     hasSettingsEntry: Boolean(settings)
   };
-  const selected = input.mode === "accept-all" && accept && acceptLabel.test(accept.label) ? accept
+  const selected = input.mode === "accept-all" && accept && canActivate(accept.element) && acceptLabel.test(accept.label) ? accept
     : input.mode !== "reject-all" ? null
-    : reject ? (rejectLabel.test(reject.label) ? reject : null)
-    : settings && settingsLabel.test(settings.label) ? settings : null;
+    : reject && canActivate(reject.element) ? (rejectLabel.test(reject.label) ? reject : null)
+    : settings && canActivate(settings.element) && settingsLabel.test(settings.label) ? settings : null;
   const opensSettings = selected !== null && selected === settings;
   const opener = opensSettings ? selected.element : null;
   const container = opener && bannerOf(opener);
@@ -397,27 +417,30 @@ export function prepareConsentControlsInPage(input: {
       return control;
     }
     // Generic controls must stay in the original banner or its named panel.
+    let observed: Match | null = null;
     for (const element of relatedButtons(panels, 150)) {
       if (alreadyVisible.has(element)) continue;
       if (!(banner && bannerOf(element) === banner) && !panels.some(panel => panel?.contains(element))) continue;
       const label = labelOf(element);
-      if (rejectLabel.test(label) && pointOf(element)) return { element, label };
+      if (!rejectLabel.test(label) || !pointOf(element)) continue;
+      if (canActivate(element)) return { element, label };
+      observed ??= { element, label };
     }
-    return null;
+    return observed;
   };
   let action: Match | null = null;
   const select = (second: boolean) => {
     action = choose(second);
     const point = action && pointOf(action.element);
     if (!action || !point) return null;
-    return { point, label: action.label, selector: action.selector, settings: !second && opensSettings };
+    return { point, actionable: canActivate(action.element), label: action.label, selector: action.selector, settings: !second && opensSettings };
   };
   const activate = (point: { x: number; y: number }) => {
     if (!action) return false;
     const { element, label } = action;
     action = null;
     const current = pointOf(element);
-    if (!current || current.x !== point.x || current.y !== point.y || labelOf(element) !== label) return false;
+    if (!canActivate(element) || !current || current.x !== point.x || current.y !== point.y || labelOf(element) !== label) return false;
     // A method returning normally is insufficient evidence. Observe an event
     // on this exact control. An acknowledgment still needs its own readback.
     let witnessed = false;

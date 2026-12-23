@@ -2272,7 +2272,7 @@ test("consent verification records click time with settle window on delayed-upda
   );
 });
 
-test("listener attribution loss alone leaves v3 fingerprinting complete, while canvas bounds mark it partial", async (t) => {
+test("v3 leaves listener attribution disabled, while canvas bounds mark it partial", async (t) => {
   const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     if (req.url === "/canvas-bounded") {
@@ -2388,8 +2388,8 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
     }
   );
   assert.ok(
-    capturedSnapshots.some((s) => s.listenerAttributionLost === true),
-    `scanner run on listener fixture must observe listenerAttributionLost=true, got ${JSON.stringify(capturedSnapshots)}`
+    capturedSnapshots.length > 0 && capturedSnapshots.every((s) => !s.listenerAttributionLost),
+    `scanner run on listener fixture must not instrument listeners, got ${JSON.stringify(capturedSnapshots)}`
   );
   assert.equal(
     capturedSnapshots.some((s) => s.canvasEvidenceBounded === true || s.canvasFontEvidenceBounded === true),

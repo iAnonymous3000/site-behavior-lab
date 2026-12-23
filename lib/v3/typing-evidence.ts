@@ -72,9 +72,11 @@ export function typingScopeV3(arm: ScanArmV3): string {
     if (discovery.scenarioSha256) lines.push("Only controls marked for the requested scenario were eligible.");
     if (discovery.limits.length) lines.push("Discovery was incomplete because " + discovery.limits.map(formatProbeReasonV3).join(" and ") + ".");
     if (discovery.searchExcluded) lines.push(`The scanner excluded ${discovery.searchExcluded} possible search, suggestion or location ${discovery.searchExcluded === 1 ? "control" : "controls"}.`);
+    if (discovery.excludedSearchSends) lines.push(`Excluded ${discovery.excludedSearchSends} matching request ${discovery.excludedSearchSends === 1 ? "address" : "addresses"} at search or location services.`);
   } else if (exercised) {
     lines.push("This report did not record where field discovery stopped.");
   }
+  if (exercised) lines.push("The scanner set the value by script and sent input, keyup and change events. It can miss handlers that require keydown, keypress or trusted events.");
   if (exercised || arm.keystrokes.leaks.length) lines.push("Only qualifying third-party or aliased sends are counted.");
   return lines.join(" ");
 }

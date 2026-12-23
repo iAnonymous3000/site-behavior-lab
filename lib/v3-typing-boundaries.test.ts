@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, webcrypto } from "node:crypto";
 import { test } from "node:test";
-import { gzipSync } from "node:zlib";
+import { gzipSync, deflateSync, deflateRawSync, brotliCompressSync } from "node:zlib";
 import { partyKey } from "./domain-utils";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { MAX_TRANSIENT_BODY_CHARS } from "./v3/capture-limits";
@@ -135,7 +135,9 @@ test("structured inspection excludes names, file data, invalid envelopes and unf
   const json = (body: string) => ({ ...recipient, contentType: "application/json", body });
   const other = parameterEnvelope("base64", frame.canary.slice(0, -1));
   for (const value of [other, "X" + direct, direct + "!", Buffer.from(direct).toString("base64")]) {
-    assert.equal(inspect([json(JSON.stringify({ [direct]: value }))]).gate, "pass");
+    assert.deepEqual(inspect([json(JSON.stringify({ [direct]: value }))]), value.includes(direct)
+      ? { coverage: gap, recipients: [], gate: "insufficient-evidence" }
+      : { coverage: { status: "complete" }, recipients: [], gate: "pass" });
   }
   const file = new FormData();
   file.append(direct, "unrelated");
@@ -193,16 +195,20 @@ test("parameter inspection rejects malformed, nested and unrelated data and keep
     Buffer.from(encoded).toString("base64"), encodeURIComponent(encodeURIComponent(encoded)),
     "X" + direct, direct + "!", direct + "=", "prefix%26data%3D" + direct
   ]) {
-    assert.equal(inspect([query(ignored), { ...recipient, body: "data=" + ignored }]).gate, "pass");
+    const result = inspect([query(ignored), { ...recipient, body: "data=" + ignored }]);
+    assert.deepEqual(result.recipients, []);
+    const wrapped = ignored.includes(direct) || ignored.startsWith(encodeURIComponent(encoded)) ||
+      ignored === encodeURIComponent(encodeURIComponent(encoded));
+    assert.equal(result.gate, wrapped ? "insufficient-evidence" : "pass", ignored.slice(-3));
   }
   const valid = query(encodeURIComponent(encoded));
   assert.equal(inspect([{ ...valid, dispatchUnconfirmed: true }]).coverage.reason, "typing-dispatch-unconfirmed");
   assert.equal(inspect([{ ...valid, thirdParty: false }]).gate, "pass");
   assert.equal(inspect([{ ...valid, thirdParty: false }], new Set([recipient.domain])).coverage.reason,
     "typing-cname-unresolved");
-  assert.equal(inspect([{ ...recipient, url: "https://clients1.google.com/complete/search?q=" + direct }]).gate, "pass");
+  assert.equal(inspect([{ ...recipient, url: "https://clients1.google.com/complete/search?q=" + direct }]).gate, "insufficient-evidence");
   assert.equal(inspect([{ ...recipient, url: recipient.url + "#?data=" + direct }]).gate, "pass");
-  assert.equal(inspect([{ ...recipient, body: "data=" + encodeURIComponent(encoded), contentType: "application/json" }]).gate, "pass");
+  assert.equal(inspect([{ ...recipient, body: "data=" + encodeURIComponent(encoded), contentType: "application/json" }]).gate, "insufficient-evidence");
 });
 
 test("a clipped final parameter is inconclusive while an earlier complete parameter remains visible", () => {
@@ -283,3 +289,59 @@ for (const lookup of ["fails", "is omitted"] as const) {
     assert.equal(inspect([matchingUrl], unresolvedHosts).coverage.reason, "typing-cname-unresolved");
   });
 }
+
+test("structured failures preserve literal matches and never turn malformed envelopes into positives", () => {
+  for (const body of [
+    '{"x":"' + frame.canary + '"}\n{}',
+    '{"broken":"' + frame.canary,
+    '[{"v":"' + frame.canary + '"},]',
+    '{"x":"' + createHash("sha256").update(frame.canary).digest("hex") + '"'
+  ]) {
+    assert.deepEqual(inspect([{ ...recipient, body }]), {
+      coverage: gap, recipients: [recipient.domain], gate: "policy-violation"
+    });
+  }
+  const body = JSON.stringify({ [frame.canary]: "value" });
+  assert.equal(inspect([{ ...recipient, body }]).gate, "policy-violation");
+  assert.equal(inspect([{ ...recipient, body: JSON.stringify({ [Buffer.from(frame.canary).toString("hex")]: 1 }) }]).gate, "pass");
+});
+
+test("undeclared zlib is readable and opaque sends cannot clear the input check", () => {
+  for (const compressed of [deflateSync, deflateRawSync, brotliCompressSync]) {
+    const bytes = compressed(JSON.stringify({ field: frame.canary }));
+    for (const candidate of [
+      { ...recipient, body: bytes },
+      { ...recipient, isWebSocketFrame: true, isCdpBinaryFrame: true, body: bytes.toString("base64") }
+    ]) {
+      const result = inspect([candidate]);
+      if (compressed === deflateSync) assert.equal(result.gate, "policy-violation");
+      else assert.notEqual(result.gate, "pass");
+    }
+  }
+  assert.equal(inspect([{ ...recipient, body: Buffer.from("the café is open") }]).gate, "pass");
+});
+
+test("an exact marker inside an unsupported wrapper is a gap, including path and multipart-token separators", () => {
+  const value = parameterEnvelope("base64url");
+  for (const candidate of [
+    { ...recipient, url: recipient.url + "/" + value },
+    { ...recipient, body: JSON.stringify({ token: "abc." + value + ".sig" }) },
+    { ...recipient, url: recipient.url + "?data=" + encodeURIComponent("data:application/json;base64," + value) }
+  ]) {
+    assert.deepEqual(inspect([candidate]), { coverage: gap, recipients: [], gate: "insufficient-evidence" });
+  }
+});
+
+test("URL exemptions record one excluded send, keep body matches and do not expose the address", () => {
+  const arm = makeSyntheticReportV3().leadArm;
+  const discovery = { limits: [], searchExcluded: 0 };
+  const search = { ...recipient, url: "https://clients1.google.com/complete/search?q=" + frame.canary,
+    domain: "clients1.google.com", registrableDomain: "google.com" };
+  const leaks = detectTypedTransmissionsV3([frame], [search, { ...search, body: frame.canary }],
+    { cloakTargetByHost: new Map(), unresolvedHosts: new Set() }, arm.probes, discovery);
+  assert.equal(leaks.length, 1);
+  assert.equal(leaks[0].transport, "http-body");
+  assert.deepEqual(discovery, { limits: [], searchExcluded: 0, excludedSearchSends: 2 });
+  assert.deepEqual(arm.probes.keystrokes, { status: "partial", reason: "typing-search-send-excluded" });
+  assert.doesNotMatch(JSON.stringify({ discovery, leaks }), /sblcanary|complete\/search/);
+});

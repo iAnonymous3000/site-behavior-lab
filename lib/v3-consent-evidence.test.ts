@@ -242,3 +242,39 @@ test("platform fallback respects eligible hosts, applicable cookies and selector
   assert.equal(check("example.org", { cookie: "yes" }), null);
   assert.equal(check("example.org", { cookie, domain: "other.example" }), null);
 });
+
+test("observe links and form controls without submitting them or hiding an actionable refusal", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const controls of [
+    '<form><button>Accept All</button><input type="submit" value="Reject All"></form>',
+    '<form><button><span id="onetrust-accept-btn-handler">Accept All</span></button><button id="onetrust-reject-all-handler">Reject All</button></form>',
+    '<button>Accept All</button><a role="button" href="/leave">Reject All</a>'
+  ]) {
+    await page.setContent(`<section role="dialog">Cookie choices ${controls}</section>
+      <script>window.clicks = 0; document.onclick = () => window.clicks++</script>`);
+    for (const mode of ["observe", "reject-all", "accept-all"] as const) {
+      if (mode === "accept-all" && controls.startsWith("<button>")) continue;
+      const { consent } = await runConsentPhaseInPage(page, mode, async () => 100);
+      assert.equal(consent.banner.detected, true, controls);
+      assert.equal(consent.banner.hasFirstLayerAccept, true);
+      assert.equal(consent.banner.hasFirstLayerReject, true);
+      assert.equal(consent.interaction.clicked, false);
+      assert.equal(await page.evaluate("window.clicks"), 0);
+      if (controls.includes("onetrust")) assert.equal(consent.banner.cmp, "OneTrust");
+    }
+  }
+  const refusal = '<section role="dialog">Cookie choices <a role="button" href="/leave">Reject All</a>';
+  await page.setContent(refusal + `<button onclick="this.nextElementSibling.hidden=false">Cookie settings</button>
+    <button hidden onclick="document.title='saved'">Reject All</button></section>`);
+  const { consent } = await runConsentPhaseInPage(page, "reject-all", async () => 100);
+  assert.equal(consent.interaction.layer, 2);
+  assert.equal(await page.title(), "saved");
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html",
+    body: refusal + `</section><iframe srcdoc="<p>Cookie choices</p><button>Reject All</button>"></iframe>` }));
+  await page.goto("https://fixture.example/");
+  const frame = await runConsentPhaseInPage(page, "reject-all", async () => 100);
+  assert.equal(frame.consent.interaction.clicked, true);
+  assert.equal(frame.consent.interaction.layer, 1);
+});

@@ -20,6 +20,9 @@ import {
   SUPERSEDED_R2_NORMALIZATIONS
 } from "./scan-report-v2-normalization";
 import { PUBLIC_STRING_POLICY_DIGEST, publicStringPolicyInputs } from "./redact-scan-report-v1";
+import { CONSENT_RESPONSE_FAILED_WARNING } from "./consent-subject-loss-warning";
+import { CONSENT_RELOAD_FAILED_WARNING } from "./active-probe-subject-warnings";
+import { TYPING_ATTEMPT_RECORDED, TYPING_ATTEMPT_OMITTED } from "./keystroke-disclosure-warning";
 import { PUBLIC_SUFFIX_ENGINE_VERSION } from "./redaction-v2";
 import {
   CNAME_CANDIDATES_OMITTED_WARNING,
@@ -96,11 +99,13 @@ const V35_DECEMBER_LIST_ROW = "node-v35-toolchain-2027-01-active-lists-2026-12-1
 const V36_DECEMBER_12_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-12-12";
 const V37_LIST_ROW = "node-v37-chromium-161-active-lists-2026-12-17";
 const V37_BARE_ROW = "node-v37-chromium-161-active-no-adblock";
-const CURRENT_NODE_LIST_ROW = "node-v38-policy-spacing-active-lists-2026-12-17";
-const CURRENT_NODE_BARE_ROW = "node-v38-policy-spacing-active-no-adblock";
+const V38_LIST_ROW = "node-v38-policy-spacing-active-lists-2026-12-17";
+const V38_BARE_ROW = "node-v38-policy-spacing-active-no-adblock";
+const CURRENT_NODE_LIST_ROW = "node-v39-observation-active-lists-2026-12-17";
+const CURRENT_NODE_BARE_ROW = "node-v39-observation-active-no-adblock";
 const V36_DECEMBER_17_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-12-17";
 const V36_BARE_ROW = "node-v36-toolchain-2027-02-active-no-adblock";
-const CURRENT_PAGEGRAPH_ROW = "pagegraph-v4-tldts768-active";
+const CURRENT_PAGEGRAPH_ROW = "pagegraph-v4-observation-active";
 const V4_PREFIX =
   "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v3:";
 const NODE_SUFFIX = "+tldts@7.4.9+node-evidence-policy-v1+r2-http-status-compat-v1";
@@ -284,6 +289,8 @@ test("Node producer rows are complete, immutable, and individually replayable", 
       "node-v36-toolchain-2027-02-active-no-adblock",
       V37_LIST_ROW,
       V37_BARE_ROW,
+      V38_LIST_ROW,
+      V38_BARE_ROW,
       CURRENT_NODE_LIST_ROW,
       CURRENT_NODE_BARE_ROW
   ];
@@ -855,6 +862,11 @@ test("every exact PageGraph normalization row replays and mixed tracker identiti
   // The public-suffix move to tldts 7.6.8 retires the 7.5.4 row.
   oracle.push({
     normalizationVersion: RETIRED_V35_PAGEGRAPH_NORMALIZATION,
+    catalog: serviceRoleTracker,
+    mixedVersion: "hand-curated-2026.07"
+  });
+  oracle.push({
+    normalizationVersion: "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.6.8+pagegraph-request-evidence-v1+r2-http-status-compat-v1",
     catalog: serviceRoleTracker,
     mixedVersion: "hand-curated-2026.07"
   });
@@ -1631,7 +1643,7 @@ test("closed v14 reports keep their exact identity when v15 moves the methodolog
   // declares one combined widening from the deployed identity; the digest
   // with the token alone was never deployed and has no entry. The warnings
   // node-detectors-v12 and node-detectors-v15 admitted later come out first.
-  const inputs = publicStringPolicyInputs();
+  const inputs = beforeObservationPolicy();
   const withoutToken = (apis: readonly string[]) => apis.filter((api) => api !== "canvas.convertToBlob");
   const outgoingInputs = {
     ...inputs,
@@ -1892,7 +1904,7 @@ test("closed v15 reports keep their exact identity when v16 moves four detectors
   // recomputes the outgoing digest, so nothing an older pass admitted was
   // removed and nothing else was added, which is what lets the superseded
   // entries stay readable without remediation.
-  const inputs = publicStringPolicyInputs();
+  const inputs = beforeObservationPolicy();
   const outgoingInputs = {
     ...inputs,
     dynamicWarningPatterns: V20_DYNAMIC_WARNING_PATTERNS_LABEL,
@@ -2320,7 +2332,7 @@ test("closed v19 reports keep their exact identity when v20 moves the fingerprin
   // The widening is exactly the two canvas evidence lines: taking them out of
   // the fixed warnings recomputes the outgoing digest, so nothing an older
   // pass admitted was removed and nothing else was added.
-  const inputs = publicStringPolicyInputs();
+  const inputs = beforeObservationPolicy();
   for (const warning of NODE_DETECTORS_V15_ADMITTED_WARNINGS) {
     assert.equal(inputs.fixedWarnings.includes(warning), true, warning);
   }
@@ -3096,7 +3108,7 @@ test("closed v25 reports keep their exact identity when v26 moves the fingerprin
     assert.equal(closed.normalizationVersion, RETIRED_V20_NODE_NORMALIZATION);
     assert.equal(live.normalizationVersion, RETIRED_V26_NODE_NORMALIZATION);
     assert.equal(
-      closed.normalizationVersion.replace(`:${V20_PUBLIC_STRING_POLICY_DIGEST}+`, `:${PUBLIC_STRING_POLICY_DIGEST}+`),
+      closed.normalizationVersion.replace(`:${V20_PUBLIC_STRING_POLICY_DIGEST}+`, `:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+`),
       live.normalizationVersion
     );
     assert.notEqual(closed.normalizationVersion, live.normalizationVersion);
@@ -3122,7 +3134,7 @@ test("closed v25 reports keep their exact identity when v26 moves the fingerprin
   // scanner-warning-patterns-v9 recomputes the outgoing digest, so no fixed
   // warning, table or vocabulary moved, and nothing an older pass admitted was
   // removed.
-  const inputs = publicStringPolicyInputs();
+  const inputs = beforeObservationPolicy();
   assert.equal(inputs.dynamicWarningPatterns, "scanner-warning-patterns-v10");
   assert.equal(
     sha256Hex(canonicalJson({ ...inputs, dynamicWarningPatterns: V20_DYNAMIC_WARNING_PATTERNS_LABEL })),
@@ -3789,9 +3801,10 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
     "node-v34-detectors-v27-active-lists-2026-11-16",
     "node-v34-detectors-v27-active-no-adblock"
   ]);
+  assert.deepEqual(rowsNaming(NODE_R2_PRODUCER_TUPLES.find(t => t.id === V37_LIST_ROW)!.methodologyVersion), [
+    V37_LIST_ROW, V37_BARE_ROW, V38_LIST_ROW, V38_BARE_ROW
+  ]);
   assert.deepEqual(rowsNaming(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION), [
-    V37_LIST_ROW,
-    V37_BARE_ROW,
     nowLive.id,
     nowLiveBare.id
   ]);
@@ -4452,7 +4465,7 @@ test("v35 reads both November snapshots after the December 12 list adoption", ()
 // PageGraph producer retain the exact wire identities they published.
 test("the 2027-02 toolchain appends two Node producers and one PageGraph producer without rewriting history", () => {
   const priorNode = NODE_R2_PRODUCER_TUPLES.slice(0, 108);
-  const priorPageGraph = PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, -1);
+  const priorPageGraph = PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, 23);
   assert.equal(priorNode.length, 108);
   assert.equal(priorPageGraph.length, 23);
   assert.equal(sha256Hex(canonicalJson(priorNode)), "834d0913d032c41b0fb2c6bdaed0e332dde0dc37d1ec44ac3631606f94d6ae39");
@@ -4464,16 +4477,20 @@ test("the 2027-02 toolchain appends two Node producers and one PageGraph produce
   assert.ok(SUPERSEDED_R2_NORMALIZATIONS["pagegraph-import"].includes(RETIRED_V35_PAGEGRAPH_NORMALIZATION));
 
   const previous = priorPageGraph.at(-1);
-  const current = PAGEGRAPH_R2_PRODUCER_TUPLES.at(-1);
+  const current = PAGEGRAPH_R2_PRODUCER_TUPLES.at(23);
   assert.ok(previous && current);
   assert.equal(previous.id, "pagegraph-v4-tldts754-active");
   assert.equal(previous.normalizationVersion, RETIRED_V35_PAGEGRAPH_NORMALIZATION);
   assert.deepEqual(current, {
     ...previous,
-    id: CURRENT_PAGEGRAPH_ROW,
+    id: "pagegraph-v4-tldts768-active",
     normalizationVersion: previous.normalizationVersion.replace("+tldts@7.5.4+", "+tldts@7.6.8+")
   });
-  assert.notEqual(previous.trackerCatalog, current.trackerCatalog);
+  const active = PAGEGRAPH_R2_PRODUCER_TUPLES.at(-1)!;
+  assert.equal(active.id, CURRENT_PAGEGRAPH_ROW);
+  assert.notEqual(active.trackerCatalog, current.trackerCatalog);
+  assert.deepEqual(active, { ...current, id: CURRENT_PAGEGRAPH_ROW,
+    normalizationVersion: current.normalizationVersion.replace("3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1", PUBLIC_STRING_POLICY_DIGEST) });
 });
 
 test("v36 accepts the complete measurement stack and rejects mixed v35 identities", () => {
@@ -4545,7 +4562,7 @@ test("the December 17 refresh adds one v36 list identity and preserves all prior
   const previous = NODE_R2_PRODUCER_TUPLES.slice(0, 111).filter(tuple => tuple.id !== V36_DECEMBER_17_LIST_ROW);
   assert.equal(previous.length, 110);
   assert.equal(sha256Hex(canonicalJson(previous)), "01a221ea249dcf5bca2263415c6de9bdb26919e69cfadbacfa59f1395d67f011");
-  assert.equal(sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES)), "d9ac625cafe545c2de9ac311be374212d2e0dada7aa9289246dcb037ba2a3f52");
+  assert.equal(sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, 24))), "d9ac625cafe545c2de9ac311be374212d2e0dada7aa9289246dcb037ba2a3f52");
 
   const december12 = previous.find(tuple => tuple.id === V36_DECEMBER_12_LIST_ROW);
   const december17 = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === V36_DECEMBER_17_LIST_ROW);
@@ -4586,10 +4603,10 @@ test("Chromium 161 preserves every older producer and cannot be compared across 
       ...before, id: afterId,
       methodologyVersion: before.methodologyVersion.replace("-playwright-1.65.1+", "-playwright-1.66.1+")
     });
-    assert.ok(after.methodologyVersion.startsWith(`${NODE_SCANNER_METHODOLOGY_VERSION}+`));
+    assert.ok(!after.methodologyVersion.startsWith(`${NODE_SCANNER_METHODOLOGY_VERSION}+`));
     if (before.adblockIdentity) {
       assert.notEqual(before.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
-      assert.equal(after.adblockIdentity, HISTORICAL_R2_LISTS_2026_12_17_ADBLOCK_0_13_7_IDENTITY);
+      assert.deepEqual(after.adblockIdentity, HISTORICAL_R2_LISTS_2026_12_17_ADBLOCK_0_13_7_IDENTITY);
     }
     const earlier = runForTuple(before);
     const later = runForTuple(after);
@@ -4607,9 +4624,9 @@ test("Chromium 161 preserves every older producer and cannot be compared across 
 });
 
 test("policy whitespace handling changes only the detector identity and withholds comparisons across versions", () => {
-  assert.equal(NODE_R2_PRODUCER_TUPLES.length, 115);
+  assert.equal(NODE_R2_PRODUCER_TUPLES.length, 117);
   assert.equal(sha256Hex(canonicalJson(NODE_R2_PRODUCER_TUPLES.slice(0, 113))), "03316a74ca0b01ab9a5592498cc82898f829ca137e93b39665598d78af2ca95f");
-  for (const [oldId, newId] of [[V37_LIST_ROW, CURRENT_NODE_LIST_ROW], [V37_BARE_ROW, CURRENT_NODE_BARE_ROW]]) {
+  for (const [oldId, newId] of [[V37_LIST_ROW, V38_LIST_ROW], [V37_BARE_ROW, V38_BARE_ROW]]) {
     const before = NODE_R2_PRODUCER_TUPLES.find(t => t.id === oldId);
     const after = NODE_R2_PRODUCER_TUPLES.find(t => t.id === newId);
     assert.ok(before && after);
@@ -4618,7 +4635,7 @@ test("policy whitespace handling changes only the detector identity and withhold
       detectorRegistry: { version: "node-detectors-v29", digest: "7b25b603420d82b9baccfda5471a0421449c7cff5b1d02642931575d1bc86a6e" },
       detectorVersions: { ...before.detectorVersions, "privacy-policy": "policy-text-cross-check@16" }
     });
-    if (before.adblockIdentity) assert.equal(after.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+    if (before.adblockIdentity) assert.deepEqual(after.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
     for (const [row, other] of [[before, after], [after, before]]) {
       const mixed = runForTuple(row);
       mixed.detectors["privacy-policy"].version = other.detectorVersions["privacy-policy"];
@@ -4638,4 +4655,46 @@ test("policy whitespace handling changes only the detector identity and withhold
     }
     assert.equal(mixed.perMetric["detector-findings"].eligible, false);
   }
+});
+
+test("the updated measurement rules retain every earlier tuple and reject mixed detector versions", () => {
+  assert.equal(sha256Hex(canonicalJson(NODE_R2_PRODUCER_TUPLES.slice(0, 115))),
+    "79ed88de0d0ce781c9541c7a190d88457997178765b70feb5a56f1e3e9c8829d");
+  for (const [oldId, newId] of [[V38_LIST_ROW, CURRENT_NODE_LIST_ROW], [V38_BARE_ROW, CURRENT_NODE_BARE_ROW]]) {
+    const before = NODE_R2_PRODUCER_TUPLES.find(t => t.id === oldId)!;
+    const after = NODE_R2_PRODUCER_TUPLES.find(t => t.id === newId)!;
+    assert.notEqual(before.methodologyVersion, after.methodologyVersion);
+    assert.deepEqual(after.detectorRegistry, { version: "node-detectors-v30", digest: "7b8f68e79601f52cb80dccb301ea54e262c9754c14d305e9f250ebd234622bd3" });
+    assert.deepEqual(after.adblockIdentity, before.adblockIdentity);
+    for (const [row, other] of [[before, after], [after, before]]) {
+      assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(row)));
+      for (const key of ["fingerprint-heuristics", "consent-banner", "pixel-events", "privacy-policy", "keystroke-exfiltration"] as const) {
+        const mixed = runForTuple(row);
+        mixed.detectors[key].version = other.detectorVersions[key];
+        assert.throws(() => assertR2ProducerContract(mixed), R2ProducerContractError);
+      }
+    }
+  }
+});
+
+function beforeObservationPolicy() {
+  const now = publicStringPolicyInputs();
+  const added = new Set([
+    CONSENT_RESPONSE_FAILED_WARNING, CONSENT_RELOAD_FAILED_WARNING,
+    TYPING_ATTEMPT_RECORDED, TYPING_ATTEMPT_OMITTED,
+    ...["Accept all", "Reject all"].flatMap(label => [
+      `This visit was asked to choose "${label}" on a cookie/consent banner, and clicked a control that never visibly responded. A page shows an unresponsive control both when it is a decoy in front of the real one and when the real one acts more slowly than the scanner waits, so whether a choice registered is unknown, and this visit's requests, cookies, and storage may include traffic from after that click.`,
+      `This visit was asked to choose "${label}" on a cookie/consent banner, but one or more frames could not be read, so the search did not cover the whole page. A recognizable control may exist in a frame this visit could not search, and no control was clicked.`
+    ])
+  ]);
+  const fixedWarnings = now.fixedWarnings.filter(text => !added.has(text));
+  assert.equal(fixedWarnings.length, now.fixedWarnings.length - 8);
+  return { ...now, fixedWarnings, dynamicWarningPatterns: "scanner-warning-patterns-v10" };
+}
+
+test("the observation update preserves the exact previous public vocabulary and both producer histories", () => {
+  assert.equal(sha256Hex(canonicalJson(beforeObservationPolicy())), "3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1");
+  assert.equal(PAGEGRAPH_R2_PRODUCER_TUPLES.length, 25);
+  assert.equal(sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, 24))),
+    "d9ac625cafe545c2de9ac311be374212d2e0dada7aa9289246dcb037ba2a3f52");
 });

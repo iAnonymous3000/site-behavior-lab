@@ -36,6 +36,7 @@ test("a v2 arm is classed by its own observer version", () => {
     ["fingerprint-observer@9", "workers-read"],
     ["fingerprint-observer@10", "workers-read"],
     ["fingerprint-observer@15", "workers-read"],
+    ["fingerprint-observer@16", "workers-read"],
     [null, "unknown"],
     ["fingerprint-observer@0", "unknown"],
     ["fingerprint-observer@05", "unknown"],

@@ -9,6 +9,7 @@ import {
   ONETRUST_CONSENT_COOKIE,
   TCF_API_METHOD,
   applicableOneTrustConsentCookie,
+  registeredOneTrustChoice,
   consentVerificationEnabled,
   onetrustObservedState,
   readTcfApiState,
@@ -484,4 +485,24 @@ test("a OneTrust cookie speaks for the page only when exactly one applies to it"
     ),
     null
   );
+});
+
+test("OneTrust defaults, ambiguous fields and closures on another host cannot verify a choice", () => {
+  const closure = { name: "OptanonAlertBoxClosed", domain: ".example.test", value: "2026-09-12T12:00:00Z" };
+  const cookie = { name: "OptanonConsent", domain: ".example.test", value: "groups=C0001:1,C0002:0" };
+  const check = (extra: string, ...cookies: typeof cookie[]) => {
+    const outcome = registeredOneTrustChoice(
+      [{ ...cookie, value: cookie.value + extra }, ...cookies], "www.example.test",
+      (_, candidate) => candidate !== "example.test" && !candidate.endsWith(".example.test")
+    );
+    return outcome?.parsed && outcome.observed;
+  };
+  const count = "&interactionCount=1";
+  assert.equal(check("", closure), "unknown");
+  assert.equal(check("&interactionCount=0", closure), "unknown");
+  assert.equal(check(count), "unknown");
+  assert.equal(check(count + count, closure), "unknown");
+  assert.equal(check(count, { ...closure, domain: "vendor.test" }), "unknown");
+  assert.equal(check(count, { ...closure, value: "invalid" }), "unknown");
+  assert.equal(check(count, closure), "rejected-all");
 });

@@ -1262,13 +1262,6 @@ export class SharedWorkerVisitChannel {
     return this.lost;
   }
 
-  /** Workers held at their main script whose release has not been reported yet. */
-  heldWorkerCount(): number {
-    let held = 0;
-    for (const worker of this.workersBySession.values()) if (worker.hold === "held" && !worker.detached) held += 1;
-    return held;
-  }
-
   onWorkerChange(listener: SharedWorkerChangeListener): void {
     this.listeners.add(listener);
   }

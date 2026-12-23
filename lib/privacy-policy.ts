@@ -155,7 +155,7 @@ const POLICY_TEXT_PATTERNS = [
 ];
 
 const PRIVACY_TERM =
-  /\b(?:privacy|privacidad|privacidade|privatezza|confidentialite|datenschutz|privacybeleid|privacyverklaring|gegevensbescherming|integritetspolicy|tietosuoja|personvern|personoplysninger|prywatnosci|gizlilik|soukromi|adatvedelmi)\b/;
+  /\b(?:privacy|privacidad|privacidade|privatezza|confidentialite|datenschutz|privacybeleid|privacyverklaring|gegevensbescherming|integritetspolicy|tietosuoja|personvern|personoplysninger|privatlivspolitik|persondatapolitik|prywatnosci|gizlilik|soukromi|adatvedelmi)\b/;
 
 // Privacy-adjacent pages that are NOT the policy: product/marketing ("privacy
 // features", "privacy principles/promise"), changelogs ("privacy updates"),
@@ -858,6 +858,8 @@ export function extractPolicyClaims(policyText: string): PrivacyPolicyClaim[] {
 // is a word real policies use in its plain sense. privacy-policy.test.ts holds
 // the list of known collisions and checks every key against the catalog.
 export const ENTITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  Comscore: ["comscore", "scorecardresearch"],
+  VWO: ["vwo", "visual website optimizer"],
   Meta: ["facebook", "instagram"],
   X: ["twitter", "x corp"],
   Google: ["google", "doubleclick", "youtube"],

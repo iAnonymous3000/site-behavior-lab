@@ -414,3 +414,16 @@ test("the producer vocabulary and the frozen redaction snapshot agree", () => {
     );
   }
 });
+
+test("empty identifier placeholders do not become personal field claims", () => {
+  for (const value of ["NULL", "undefined", " d41d8cd98f00b204e9800998ecf8427e "]) {
+    assert.deepEqual(decodePixelRequest({
+      url: "https://www.facebook.com/tr/?id=1&ev=Purchase&ud%5Bem%5D=" + encodeURIComponent(value)
+    })?.advancedMatching, []);
+    assert.deepEqual(decodePixelRequest({
+      url: "https://analytics.tiktok.com/api/v2/pixel",
+      method: "POST",
+      postData: JSON.stringify({ event: "CompletePayment", context: { user: { email: [null, value], phone_number: [value, HASH] } } })
+    })?.advancedMatching, ["phone"]);
+  }
+});

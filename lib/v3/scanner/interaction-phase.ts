@@ -13,10 +13,10 @@ export type InteractionPhaseV3 = {
 };
 
 export function isInlineDocument(url: string): boolean {
-  return /^about:srcdoc(?:[?#]|$)/.test(url);
+  return /^(?:about:(?:srcdoc|blank)(?:[?#]|$)|blob:https?:\/\/)/.test(url);
 }
 
-// A srcdoc frame has no network address. A sandbox can give it an opaque
+// An inline document may inherit its creator’s origin. A sandbox can give it an opaque
 // origin even when the parent has a normal URL. Check the actual document
 // against the enclosing site, never a page-supplied base URL.
 export async function inlineDocumentOrigin(frame: Frame): Promise<string | null> {
@@ -24,8 +24,9 @@ export async function inlineDocumentOrigin(frame: Frame): Promise<string | null>
   while (owner && isInlineDocument(owner.url())) owner = owner.parentFrame();
   if (!owner || !/^https?:\/\//.test(owner.url())) return null;
   const expected = new URL(owner.url()).origin;
+  // document.open() can replace a blank document's location with the
+  // writer's address. The effective origin and embedding frame are decisive.
   return frame.evaluate(origin =>
-    location.protocol === "about:" && location.pathname === "srcdoc" &&
     window.frameElement?.localName === "iframe" && window.origin === origin ? origin : null, expected);
 }
 

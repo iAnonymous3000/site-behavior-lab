@@ -350,6 +350,15 @@ function typedFieldCount(run: RunView): number | null {
 
 function typingSentence(arms: readonly ArmRun[], comparison: boolean): string {
   const counts = arms.map((arm) => typedFieldCount(arm.run));
+  if (counts.includes(0)) {
+    return arms.map((arm, index) => {
+      const where = comparison ? ` in ${theVisit(arm)}` : "";
+      const count = counts[index];
+      if (count === null) return `No typing was recorded${where}.`;
+      if (count === 0) return `Sent test keystrokes${where} without confirming that a field kept the full value.`;
+      return `Typed a made-up test value into ${fieldCount(count)}${where}.`;
+    }).join(" ");
+  }
   if (!comparison) {
     return counts[0] === null
       ? "No typing was recorded."

@@ -13,6 +13,10 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
   const requested = URL.canParse(report.targetUrl) ? new URL(report.targetUrl).hostname : "";
   let repeated = 0;
   for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    if (isPreV333ScannerVersionV3(scannerVersion) && arm.fingerprinting.some(f =>
+        f.kind === "canvas" || f.kind === "webgl" || f.kind === "audio")) {
+      notices.add("Earlier graphics and audio checks could combine calls separated by a reset or made on different contexts. These are matches under the earlier rules. The recorded totals cannot establish a match under the current rules.");
+    }
     if (isPreV333ScannerVersionV3(scannerVersion) && arm.beacons.some(b => b.format === "google-ads" &&
         (!b.complete || b.identifierCategories?.includes("email")))) {
       notices.add("Earlier Google Ads checks could label empty fields or error codes as email. Disregard that email label in the original data. Values were discarded, so the content is unknown.");

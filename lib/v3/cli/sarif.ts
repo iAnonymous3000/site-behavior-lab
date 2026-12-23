@@ -408,6 +408,7 @@ function typingTransmissionGap(arm: ScanArmV3) {
   const gap = { status: "partial", reason, ...(omittedCount !== undefined ? { omittedCount } : {}) };
   if (hasTransmissionWithoutReadbackV3(arm) || INPUT_DISCOVERY_LIMITS.some(limit => limit === reason)) return gap;
   switch (reason) {
+    case "typing-search-send-excluded":
     case "typing-dispatch-unconfirmed":
     case "typing-cname-unresolved":
     case "payload-inspection-incomplete":

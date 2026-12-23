@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 import { installBoundedPageCollector } from "./bounded-page-collector";
 import { typeSentinelIntoFields } from "./scanner";
 
-test("the real input probe blocks blur-triggered native submissions and leaves offscreen fields untouched", async () => {
+test("the real input probe exposes blur-triggered native submissions to the guard and leaves offscreen fields untouched", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
@@ -12,7 +12,10 @@ test("the real input probe blocks blur-triggered native submissions and leaves o
     const page = await context.newPage();
     const submissions: string[] = [];
     await page.route("**/*", async route => {
-      if (route.request().url().includes("submitted")) submissions.push(route.request().url());
+      if (route.request().url().includes("submitted")) {
+        submissions.push(route.request().url());
+        return route.abort("aborted");
+      }
       await route.fulfill({ contentType: "text/html", body: `
         <form action="/submitted"><input id="text"><input type="number"><input type="date"></form>
         <input id="redirected" onfocus="document.getElementById('text').focus()">
@@ -28,7 +31,8 @@ test("the real input probe blocks blur-triggered native submissions and leaves o
     assert.equal(result.count, 1);
     assert.equal(result.omittedCandidateCount, 4);
     assert.equal(result.preventedFieldCount, 0);
-    assert.deepEqual(submissions, []);
+    await page.waitForTimeout(100);
+    assert.ok(submissions.length > 0);
     assert.equal(page.url(), "https://probe.test/");
     assert.equal(await page.evaluate(() => window.scrollY), 0);
     assert.equal(await page.locator("#below").inputValue(), "");

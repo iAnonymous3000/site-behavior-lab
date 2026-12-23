@@ -13,3 +13,6 @@
  */
 export const CONSENT_INTERACTION_LEFT_SUBJECT_WARNING =
   "The consent interaction left the recorded site; later page state was not used and the active input probe was skipped.";
+
+export const CONSENT_RESPONSE_FAILED_WARNING =
+  "A page failed to load during the consent interaction. The visit keeps the earlier evidence and skips the active input probe.";

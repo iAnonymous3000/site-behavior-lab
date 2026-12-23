@@ -26,7 +26,7 @@ export const NODE_SHIELDS_REQUEST_CONTEXT_VERSION = `shields-request-context-v2-
 // gpc-worker-application-v2. r2 names the worker realm separately, as
 // worker-fingerprint-v1.
 export const NODE_SCANNER_METHODOLOGY_VERSION =
-  `${NODE_SHIELDS_REQUEST_CONTEXT_VERSION}-playwright-${NODE_PLAYWRIGHT_VERSION}+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`;
+  `${NODE_SHIELDS_REQUEST_CONTEXT_VERSION}-playwright-${NODE_PLAYWRIGHT_VERSION}+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2`;
 export const LEGACY_V1_METHODOLOGY_UNSPECIFIED = "legacy-v1-methodology-unspecified";
 
 const METHODOLOGY_TOKEN = /\bmethodology\s+([a-z0-9]+(?:[._+-][a-z0-9]+)*)\b/gi;

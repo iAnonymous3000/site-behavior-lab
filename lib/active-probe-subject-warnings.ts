@@ -18,3 +18,6 @@ export const CONSENT_RELOAD_SUBJECT_WARNING =
   "The post-consent reload left the recorded site; its state was not used and the active input probe was skipped.";
 export const ACTIVE_PROBE_SUBJECT_WARNING =
   "The page left the recorded site before or during the active input probe; the probe stopped without acting on the other site.";
+
+export const CONSENT_RELOAD_FAILED_WARNING =
+  "The post-consent reload could not be verified. The visit excludes its state and skips the active input probe.";

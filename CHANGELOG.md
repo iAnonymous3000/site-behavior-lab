@@ -39,6 +39,17 @@ API, and a release tag never declares one.
   The scanner recognizes short labels on known consent
   controls without clicking them. Consent provider identification checks
   the applicability of cookies and recognizes more catalogued providers.
+  Visible consent links and form buttons are recorded separately from
+  controls the scanner can activate. Consent and typing checks include
+  same-origin blank and blob frames. Typing checks read zlib messages,
+  recover literals in broken JSON and disclose excluded search sends.
+  Earlier negatives cannot rule out activity in those frames or messages.
+
+- Private Node detector generation 30 revises consent, input, policy,
+  fingerprint and pixel coverage. It retains observations across document
+  replacement, marks gaps in short policy pages, tests policy PDF content
+  and discloses input attempts even if a field rejected the test value.
+  The previous producer identities and warning text remain readable.
 
 - PDF renderer v25 prints findings and incomplete checks for each visit.
   All 26 committed v3 reports gain comparison coverage and scope notes.

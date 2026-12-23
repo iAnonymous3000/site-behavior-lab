@@ -565,6 +565,22 @@ function sanitizeEvidence(
   pass: RedactionPass,
   qualityFacts: QualityFacts
 ): RunEvidenceR2 {
+  // A browser may store a host-only cookie on an exact public suffix.
+  // There is no registrable party to publish. Keep refusing other malformed
+  // hosts or inconsistent party flags on otherwise publishable evidence.
+  const publishableCookie = (cookie: RunEvidenceR2["cookiesFinal"][number]) => {
+    const host = normalizeEvidenceHostname(cookie.domain);
+    return host === null || !isExactRecognizedPublicSuffix(host);
+  };
+  const retainedCookies = source.cookiesFinal.filter(publishableCookie);
+  const retainedMutations = source.cookieMutations.filter(row => publishableCookie(row.cookie));
+  for (const [detail, count] of [
+    ["public-cookie-final", source.cookiesFinal.length - retainedCookies.length],
+    ["public-cookie-mutations", source.cookieMutations.length - retainedMutations.length]
+  ] as const) {
+    if (count > 0) recordPublicNonBudgetCaptureLoss("cookies", detail, count, qualityFacts);
+  }
+  source = { ...source, cookiesFinal: retainedCookies, cookieMutations: retainedMutations };
   assertRequestTrackerAndPolicyVocabulary(source, observedRegistrableDomain, adblockEngineLoaded);
   const publishableRequests = source.requests.filter(requestHasPublicPartyBoundary);
   if (publishableRequests.length !== source.requests.length) {

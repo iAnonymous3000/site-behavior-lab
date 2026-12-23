@@ -33,7 +33,7 @@ export const FIRST_WORKER_READING_OBSERVER = 5;
  * holds this equal to the kernel's current observer, so a version bump that
  * forgets it fails there instead of moving new scans to "unknown".
  */
-export const NEWEST_REVIEWED_OBSERVER = 15;
+export const NEWEST_REVIEWED_OBSERVER = 16;
 
 /** The v1 component that names the worker-reading surface. */
 export const WORKER_READING_SURFACE = "fingerprint-surface-v2";

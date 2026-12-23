@@ -49,7 +49,7 @@ test("records detector outcomes and maps exhausted budgets to capture loss once"
     { family: "requests", phaseId: 0, kind: "cap", count: 3, detail: "request-capture" }
   ]);
   assert.deepEqual(result.detectors["pixel-events"], {
-    version: "pixel-request-decoder@6",
+    version: "pixel-request-decoder@7",
     status: "complete",
     phaseId: 0
   });
@@ -140,17 +140,17 @@ test("boundary snapshots derive added, changed, and removed cookie/storage recor
 });
 
 test("detector registry identity is stable and non-empty", () => {
-  assert.equal(DETECTOR_REGISTRY_VERSION, "node-detectors-v29");
+  assert.equal(DETECTOR_REGISTRY_VERSION, "node-detectors-v30");
   assert.equal(DETECTOR_VERSIONS["cname-uncloaking"], "dns-cname-chain@6");
-  assert.equal(DETECTOR_VERSIONS["consent-banner"], "consent-control-and-state@5");
-  assert.equal(DETECTOR_VERSIONS["fingerprint-heuristics"], "fingerprint-observer@15");
-  assert.equal(DETECTOR_VERSIONS["keystroke-exfiltration"], "synthetic-sentinel@6");
-  assert.equal(DETECTOR_VERSIONS["pixel-events"], "pixel-request-decoder@6");
-  assert.equal(DETECTOR_VERSIONS["privacy-policy"], "policy-text-cross-check@16");
+  assert.equal(DETECTOR_VERSIONS["consent-banner"], "consent-control-and-state@6");
+  assert.equal(DETECTOR_VERSIONS["fingerprint-heuristics"], "fingerprint-observer@16");
+  assert.equal(DETECTOR_VERSIONS["keystroke-exfiltration"], "synthetic-sentinel@7");
+  assert.equal(DETECTOR_VERSIONS["pixel-events"], "pixel-request-decoder@7");
+  assert.equal(DETECTOR_VERSIONS["privacy-policy"], "policy-text-cross-check@17");
   // Detector behavior is published provenance. Completeness, cancellation,
   // and truncation semantics moved together with the detector versions rather
   // than silently presenting the new behavior as the old release.
-  assert.equal(DETECTOR_REGISTRY_DIGEST, "7b25b603420d82b9baccfda5471a0421449c7cff5b1d02642931575d1bc86a6e");
+  assert.equal(DETECTOR_REGISTRY_DIGEST, "7b8f68e79601f52cb80dccb301ea54e262c9754c14d305e9f250ebd234622bd3");
   assert.deepEqual(DETECTOR_OBLIGATION_TARGET_REGISTRY, {
     detectorRegistryVersion: DETECTOR_REGISTRY_VERSION,
     detectorRegistryDigest: DETECTOR_REGISTRY_DIGEST

@@ -132,6 +132,7 @@ export async function runConsentPhaseInPage(
   const candidateFrames = [main, ...children.slice(0, frameLimit)];
   let choice: { frame: Frame; probe: JSHandle<ReturnType<typeof prepareConsentControlsInPage>> } | undefined;
   let direct = false;
+  let canOpenSettings = false;
   try {
     for (const frame of candidateFrames) {
       signal?.throwIfAborted();
@@ -170,9 +171,19 @@ export async function runConsentPhaseInPage(
         }
         // Retain the first fallback without opening settings. A later frame
         // can supply a direct choice, but only one frame may ever be acted on.
-        direct = mode === "accept-all" ? metrics.hasFirstLayerAccept
-          : mode === "reject-all" ? metrics.hasFirstLayerReject : metrics.hasFirstLayerAccept || metrics.hasFirstLayerReject;
-        if (!direct && choice) continue;
+        if (mode === "observe") {
+          direct = metrics.hasFirstLayerAccept || metrics.hasFirstLayerReject;
+          if (!direct && choice) continue;
+        } else {
+          // An observed link, form control or obscured frame must not eclipse
+          // another frame's actionable choice or a safe settings fallback.
+          const candidate = await read(probe.evaluate(p => p.select(false)), 1_000);
+          const available = candidate?.actionable && (!frame.parentFrame() ||
+            await read(consentPointExposed(frame, candidate.point), 1_000));
+          direct = !!available && !candidate?.settings;
+          if (!direct && choice && (canOpenSettings || !available)) continue;
+          canOpenSettings = !!available && !!candidate?.settings;
+        }
         void choice?.probe.dispose().catch(() => {});
         choice = { frame, probe };
         consent.banner = buildConsentBannerFactsV3(metrics);
@@ -201,7 +212,7 @@ export async function runConsentPhaseInPage(
         const exposed = action ? await read(consentPointExposed(frame, action.point), 1_000) : false;
         if (exposed === undefined) break;
         if (layer === 2 && (exposed || !incomplete)) consent.banner.secondLayerRejectDetected = exposed;
-        if (!action || !exposed) break;
+        if (!action?.actionable || !exposed) break;
         signal?.throwIfAborted();
         const witnessed = await read(probe.evaluate((p, pt) => p.activate(pt), action.point), 1_000);
         if (!witnessed) break;

@@ -199,10 +199,8 @@ test("the supporting-pair fixture obeys the a4 uniqueness, order, and evidence r
 test("legacy runtime builders remain v1 while the CI publication lane accepts current r2", () => {
   assert.equal(SCAN_REPORT_SCHEMA_VERSION, 1);
 
-  // The shared Node builder, exercised for real across all three condition
-  // profiles it serves (Node scanner, Cloudflare Browser Run worker, and the
-  // PageGraph import all stamp their wire through buildScanResult).
-  for (const profile of ["node-playwright", "cloudflare-browser-run", "brave-pagegraph"] as const) {
+  // Both remaining producers use the shared legacy builder.
+  for (const profile of ["node-playwright", "brave-pagegraph"] as const) {
     const conditions = buildScanConditions({
       profile,
       requestedUrl: "https://example.com/",

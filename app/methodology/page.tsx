@@ -287,14 +287,17 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             even when a field accepted the value. Earlier reports did not record these discovery limits.
             A measured zero requires a completed initial load with HTTP 200, a nonempty request log,
             successful cache setup and a completed check on at least one field.
-            The scanner focuses each field, dispatches input, key and change events and leaves the field.
+            The scanner focuses the field, sets a value by script and dispatches input, keyup and change events.
+            It can miss handlers that require keydown, keypress or trusted browser input. The count excludes
+            matching request addresses for Google suggestions, ArcGIS, Nominatim, Bing suggestions and Algolia
+            indexes. From <code>sbl-v3.33.0</code> those matches are disclosed separately and limit coverage.
             An email field receives an address at <code>example.invalid</code>. It skips password fields and
             excludes likely search and suggestion controls using labels, roles and other hints. These rules can
             miss a search field or exclude a relevant one. The scanner does not submit the form. From <code>sbl-v3.19.0</code>, the scanner checks for disabled
             fieldsets, inert containers and fully transparent fields or frames before entering a value.
             From <code>sbl-v3.21.0</code>, the scanner checks multi-line fields and names such
             as <code>search_query</code> for search hints. Both consent and typing checks include
-            inline frames created with <code>srcdoc</code>. If the scanner cannot verify the
+            inline frames created with <code>srcdoc</code>, <code>about:blank</code> or an HTTP(S) blob URL. If the scanner cannot verify the
             inherited origin, it skips interaction in that frame and marks the check partial.
             When it attempts to enter a value, the scanner then waits 1.2
             seconds. From <code>sbl-v3.7.0</code>, the request log, beacons, WebSocket messages and typing
@@ -480,8 +483,12 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <code>document.cookie</code>, with the realm that made the call and the domain of the calling script
             where the call stack named one. The font check looks for at least ten distinct primary font
             families checked by a single script in one context. Changing only the font size does not add a
-            family. A match cannot establish the purpose of the calls. A single WebGPU adapter request and
-            client hints are informational. Cookie setter calls are recorded separately. Other detected kinds
+            family. A match cannot establish the purpose of the calls.
+            From <code>sbl-v3.33.0</code>, canvas text must precede a qualifying read. The WebGL rule needs
+            a returned unmasked renderer or vendor string and a call to <code>readPixels</code> for at least
+            16 by 16 pixels in the same context. A canvas export alone does not qualify. The audio rule
+            requires another observed audio node on the same successfully rendered offline graph.
+            A single WebGPU adapter request and client hints are informational. Cookie setter calls are recorded separately. Other detected kinds
             count toward the fingerprinting gate. From <code>sbl-v3.23.0</code>, the highlights and SARIF
             warnings use that same rule. Earlier published JSON keeps its original highlight criteria.
             Each document or worker can retain 600 events in its auxiliary log. From <code>sbl-v3.25.0</code>,

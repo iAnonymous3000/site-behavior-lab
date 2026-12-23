@@ -1,3 +1,4 @@
+import { populatedIdentifierField } from "./identifier-field";
 /**
  * Pixel-level event decoder.
  *
@@ -235,7 +236,7 @@ function decodeMeta(params: URLSearchParams): DecodedPixel {
   const advancedMatching = new Set<PixelMatchField>();
 
   for (const [key, value] of params) {
-    if (!hasStringValue(value)) continue;
+    if (!populatedIdentifierField(value)) continue;
     // Advanced matching is sent as ud[em], ud[ph], ud[external_id], ...
     const match = key.match(/^ud\[([^\]]+)\]$/i);
     const field = match ? identifierField(META_UD_FIELDS, match[1]) : undefined;
@@ -442,9 +443,7 @@ function hasStringValue(value: string): boolean {
 }
 
 function hasJsonValue(value: unknown): boolean {
-  if (typeof value === "string") return value.trim().length > 0;
-  if (Array.isArray(value)) return value.length > 0;
-  return false;
+  return Array.isArray(value) ? value.some(populatedIdentifierField) : populatedIdentifierField(value);
 }
 
 function mergeInto<T>(target: T[], items: T[]): void {

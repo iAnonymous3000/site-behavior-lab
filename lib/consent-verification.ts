@@ -5,7 +5,7 @@ import type { ConsentObservedState } from "./scan-report-v2";
  * banner click (RFC 15.4). The interpreters here map raw CMP state into the
  * closed `ConsentObservedState` vocabulary before anything leaves the read;
  * raw CMP payloads are never retained. Method identifiers are the r2
- * evaluator's closed set (`tcf-api@4`, `onetrust-cookie@1`); readers retain
+ * evaluator's closed set (`tcf-api@4`, `onetrust-cookie@2`); readers retain
  * `tcf-api@1` through `tcf-api@3` only for historical validation. Nothing in this
  * module touches the frozen v1 wire.
  *
@@ -14,6 +14,8 @@ import type { ConsentObservedState } from "./scan-report-v2";
  * meaning depends on site-specific configuration this scanner cannot know.
  */
 
+import { ONE_TRUST_CLOSED, oneTrustGroupsV3, validOneTrustClosureV3 } from "./v3/consent-cookie";
+
 export const CONSENT_VERIFICATION_ENV = "SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION";
 
 export function consentVerificationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -21,7 +23,7 @@ export function consentVerificationEnabled(env: NodeJS.ProcessEnv = process.env)
 }
 
 export const TCF_API_METHOD = "tcf-api@4";
-export const ONETRUST_COOKIE_METHOD = "onetrust-cookie@1";
+export const ONETRUST_COOKIE_METHOD = "onetrust-cookie@2";
 export const ONETRUST_CONSENT_COOKIE = "OptanonConsent";
 export const COOKIEBOT_CONSENT_COOKIE = "CookieConsent";
 
@@ -361,4 +363,18 @@ export function onetrustObservedState(cookieValue: string): OnetrustParseOutcome
   if (granted === flags.length) return { parsed: true, observed: "accepted-all" };
   if (granted <= 1) return { parsed: true, observed: "rejected-all" };
   return { parsed: true, observed: "unknown" };
+}
+
+/** Defaults alone are not evidence that a site registered a choice. Both
+ * cookies must apply unambiguously to the URL the browser is displaying. */
+export function registeredOneTrustChoice(
+  cookies: readonly { name: string; value: string; domain: string }[],
+  pageHostname: string,
+  isThirdParty: (hostname: string, candidate: string) => boolean
+): OnetrustParseOutcome | null {
+  const consent = applicableOneTrustConsentCookie(cookies, pageHostname, isThirdParty);
+  if (consent === null) return null;
+  const closed = applicableSiteConsentCookie(cookies, ONE_TRUST_CLOSED, pageHostname, isThirdParty);
+  const groups = oneTrustGroupsV3(consent, validOneTrustClosureV3(closed ?? undefined));
+  return groups ? onetrustObservedState("groups=" + groups.join(",")) : { parsed: true, observed: "unknown" };
 }

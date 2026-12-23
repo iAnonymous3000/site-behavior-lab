@@ -1,5 +1,5 @@
 import { summarizeDomains } from "./domain-utils";
-import { scannerDisclosure, type ScanConditionsProfile } from "./scan-condition-disclosure";
+import { scannerDisclosure, type ScanConditionsProfile as StoredProfile } from "./scan-condition-disclosure";
 import { trackerCatalogMetadata } from "./tracker-catalog";
 import { SCAN_REPORT_SCHEMA_VERSION } from "./types";
 import { redactScanResultV1, type RedactedV1 } from "./redact-scan-report-v1";
@@ -39,7 +39,7 @@ export type BuildScanResultInput = {
   shieldsBlockedRequests?: number;
 };
 
-export type { ScanConditionsProfile } from "./scan-condition-disclosure";
+export type ScanConditionsProfile = Exclude<StoredProfile, "cloudflare-browser-run">;
 
 export type BuildScanConditionsInput = {
   profile: ScanConditionsProfile;
@@ -145,26 +145,6 @@ function profileDefaults(profile: ScanConditionsProfile): {
     };
   }
 
-  if (profile === "cloudflare-browser-run") {
-    return {
-      automation: "external",
-      headless: true,
-      scannerEgress: "cloudflare-browser-run",
-      shieldsMode: "classification",
-      timezone: "UTC",
-      locale: "en-US",
-      language: "en-US",
-      trackerCatalog: {
-        source: "none",
-        version: "cloudflare-worker-2026.06",
-        region: "n/a",
-        entries: 0,
-        curatedOverrides: 0,
-        license: "n/a"
-      }
-    };
-  }
-
   return {
     automation: "brave-pagegraph",
     headless: true,
@@ -240,10 +220,8 @@ export function buildScanResultArtifacts(input: BuildScanResultInput): RedactedV
     result.consentInteraction = input.consentInteraction;
   }
 
-  // Every current ScanReport producer (Node Playwright, Browser Run, and
-  // PageGraph) converges here. Match/classify first, then apply the immutable
-  // default-deny public transform once the evidence is complete; comparisons
-  // are subsequently built from these already-sanitized arms.
+  // Both current producers apply the same public transform after classification.
+  // Comparisons use the resulting sanitized visits.
   return redactScanResultV1(result);
 }
 

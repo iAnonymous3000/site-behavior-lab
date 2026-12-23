@@ -1543,15 +1543,13 @@ test("resolveFingerprintingProbeCoverageV3 attributes deadline only to time-depe
 });
 
 test("v3 failure fixture: a frame the fingerprinting observer cannot read marks the check partial with unreadable-frame", async (t) => {
-  // The frame locks a page-defined Error.prepareStackTrace the observer cannot
-  // neutralize, then registers a listener outside any current script, so the
-  // observer has no trustworthy stack and withholds that frame's snapshot.
+  // The per-frame storage and fingerprint telemetry read needs TextEncoder.
+  // A failure in one realm must be reported even if the reference read succeeds.
   const fixture = await startFixtureServer((req, res) => {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     if (req.url === "/locked-frame") {
       res.end(`<!doctype html><html><body><p>Locked frame</p><script>
-        Object.defineProperty(Error, "prepareStackTrace", { value: () => "x", writable: false, configurable: false });
-        setTimeout(function () { document.addEventListener("mousemove", function () {}); }, 0);
+        Object.defineProperty(window, "TextEncoder", { value: undefined });
       </script></body></html>`);
       return;
     }
@@ -1585,6 +1583,12 @@ test("v3 failure fixture: a frame the fingerprinting observer cannot read marks 
 
 test("v3 failure fixture: deadline firing after fingerprinting observer read does not rename an unreadable frame as deadline", async (t) => {
   const fixture = await startFixtureServer((req, res) => {
+    if (req.url === "/privacy") {
+      // The policy phase follows fingerprint attribution and coverage.
+      deadlineController.abort();
+      res.end();
+      return;
+    }
     if (req.url === "/fp.js") {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
       res.end(`(function runFp() {
@@ -1605,6 +1609,7 @@ test("v3 failure fixture: deadline firing after fingerprinting observer read doe
     res.end(`<!doctype html><html lang="en"><head><title>Observer Deadline Timing Fixture</title></head>
       <body>
         <h1>Observer Deadline Timing Fixture</h1>
+        <a href="/privacy">Privacy policy</a>
         <iframe src="/child-frame" title="child"></iframe>
         <script src="http://tracker.localhost:${fixture.port}/fp.js"></script>
       </body></html>`);
@@ -1638,11 +1643,6 @@ test("v3 failure fixture: deadline firing after fingerprinting observer read doe
                 throw new Error("Simulated unreadable frame");
               }
               mainObserverReads += 1;
-              if (mainObserverReads === 2) {
-                // Trigger arm deadline strictly AFTER the primary observer read returned,
-                // during the follow-up per-realm attribution read.
-                deadlineController.abort();
-              }
             }
             return origEval(pageFunction as never, arg as never);
           }) as typeof frame.evaluate;
@@ -1670,7 +1670,7 @@ test("v3 failure fixture: deadline firing after fingerprinting observer read doe
       consentMode: "observe",
       scrollCheck: false,
       activeInputProbe: false,
-      policyCheck: false
+      policyCheck: true
     },
     adblockEngine: null,
     allowLoopbackFixture: true,
@@ -1680,7 +1680,7 @@ test("v3 failure fixture: deadline firing after fingerprinting observer read doe
     resolveCnameChain: NO_CNAME
   });
 
-  assert.equal(mainObserverReads >= 2, true, `expected realm follow-up observer read to run, saw ${mainObserverReads}`);
+  assert.equal(mainObserverReads, 1, "the observer snapshot must be read once and shared with attribution");
   assert.equal(deadlineController.signal.aborted, true, "deadline seam must have fired after primary observer read");
   assert.equal(
     arm.probes.fingerprinting.reason,

@@ -1,3 +1,4 @@
+import { TYPING_ATTEMPT_RECORDED, TYPING_ATTEMPT_OMITTED } from "./keystroke-disclosure-warning";
 import {
   PAGE_SUBJECT_UNVERIFIED_WARNING,
   SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_WARNING
@@ -14,6 +15,8 @@ import {
   normalizeConsentLabel
 } from "./consent-interaction";
 import { CONSENT_RELOAD_DISCLOSURE } from "./consent-verification";
+import { CONSENT_RELOAD_FAILED_WARNING } from "./active-probe-subject-warnings";
+import { CONSENT_RESPONSE_FAILED_WARNING } from "./consent-subject-loss-warning";
 import { summarizeDomains } from "./domain-summaries";
 import { isFingerprintDetectionSummary } from "./fingerprint-detection-guard";
 import {
@@ -340,6 +343,13 @@ const PIXEL_PRODUCTS = {
 } as const;
 
 const FIXED_SCANNER_WARNINGS = new Set([
+  TYPING_ATTEMPT_RECORDED,
+  TYPING_ATTEMPT_OMITTED,
+  // Retain both pre-v30 consent warnings verbatim for historical reports.
+  ...["Accept all", "Reject all"].flatMap((label) => [
+    `This visit was asked to choose "${label}" on a cookie/consent banner, and clicked a control that never visibly responded. A page shows an unresponsive control both when it is a decoy in front of the real one and when the real one acts more slowly than the scanner waits, so whether a choice registered is unknown, and this visit's requests, cookies, and storage may include traffic from after that click.`,
+    `This visit was asked to choose "${label}" on a cookie/consent banner, but one or more frames could not be read, so the search did not cover the whole page. A recognizable control may exist in a frame this visit could not search, and no control was clicked.`
+  ]),
   "This report is one automated, headless Chromium visit from a fixed en-US / UTC profile, with no scrolling, clicking, or consent interaction. Sites can behave differently for real users, browsers, regions, accounts, or network locations.",
   "This report is one automated, headless Chromium visit from a fixed en-US / UTC profile, with no scrolling or clicking except one scripted choice on the cookie/consent banner (disclosed below). Sites can behave differently for real users, browsers, regions, accounts, or network locations.",
   // scanner-warning-patterns-v8 wording: the probe may dispatch several clicks
@@ -421,6 +431,8 @@ const FIXED_SCANNER_WARNINGS = new Set([
   CNAME_LOOKUP_FAILED_WARNING,
   GPC_WORKER_CAPTURE_LOSS_WARNING,
   CONSENT_RELOAD_DISCLOSURE,
+  CONSENT_RESPONSE_FAILED_WARNING,
+  CONSENT_RELOAD_FAILED_WARNING,
   "The consent interaction left the recorded site; later page state was not used and the active input probe was skipped.",
   "The post-consent reload left the recorded site; its state was not used and the active input probe was skipped.",
   "The page left the recorded site before or during the active input probe; the probe stopped without acting on the other site.",
@@ -577,7 +589,7 @@ const PUBLIC_STRING_POLICY_INPUTS = Object.freeze({
   chromiumUserAgentPattern: CHROMIUM_USER_AGENT.source,
   fixedWarnings: [...FIXED_SCANNER_WARNINGS].sort(),
   warningLabels: [...COMPARISON_WARNING_LABELS].sort(),
-  dynamicWarningPatterns: "scanner-warning-patterns-v10",
+  dynamicWarningPatterns: "scanner-warning-patterns-v11",
   cmpSelectors: CONSENT_CMP_SELECTORS,
   consentShadowHosts: CONSENT_SHADOW_HOSTS,
   consentTextPatterns: Object.fromEntries(
@@ -962,6 +974,8 @@ function previousNodeScannerDisclosure(
  * outgoing identity here.
  */
 const HISTORICAL_NODE_SCANNER_METHODOLOGIES: readonly string[] = Object.freeze([
+  // Previous subject checks on the same Chromium build.
+  "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2",
   // Retain the exact pre-Chromium 161 disclosure, including downloaded reports.
   "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2",
   // The 2027-02 toolchain epoch retires the exact disclosure shared by

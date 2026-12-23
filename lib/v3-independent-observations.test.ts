@@ -403,29 +403,44 @@ function inlineFrame(html: string, attributes = "") {
   return `<iframe width="500" height="180" ${attributes} srcdoc="${html.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"></iframe>`;
 }
 
-test("an inline frame can expose a consent choice and send the typed value to another site", async () => {
-  const { arms, receipts, report } = await visit(
-    { activeInputProbe: true, comparisons: ["consent-reject"] },
-    (prefix, port) => `<input name="name">` + inlineFrame(`
-      <section role="dialog">We use cookies
-        <button onclick="fetch('${prefix}decline')">Reject all</button>
-      </section>
-      <input type="email" oninput="fetch('http://a.localhost:${port}${prefix}typed',
-        { method: 'POST', mode: 'no-cors', body: this.value })">`)
-  );
-  assert.deepEqual(receipts.map(paths), [["/", "control.js", "typed"], ["/", "control.js", "decline", "typed"]]);
-  for (const arm of arms) {
-    assert.equal(arm.consent.banner.hasFirstLayerReject, true);
-    assert.equal(arm.probes.consent.status, "complete");
-    assert.equal(arm.probes.keystrokes.status, "complete");
-    assert.equal(arm.keystrokes.fieldsTyped, 2);
-    assert.equal(arm.keystrokes.iframeFieldsTyped, 1);
-    assert.deepEqual(arm.keystrokes.leaks.map(leak => leak.domain), ["a.localhost"]);
-  }
-  assert.deepEqual(arms.map(arm => arm.consent.interaction.layer), [null, 1]);
-  assert.equal(arms[1].consent.interaction.frameUrl, undefined);
-  assert.doesNotMatch(JSON.stringify(report), /sblcanary/);
-});
+for (const kind of ["srcdoc", "blank", "blob"]) {
+  const embed = (html: string) => {
+    if (kind === "srcdoc") return inlineFrame(html);
+    return `<iframe id="inline" width="500" height="180"></iframe><script>
+      const target = document.querySelector("#inline");
+      const page = '<base href="' + location.href + '">' + ${JSON.stringify(html)};
+      if (${kind === "blob"}) target.src = URL.createObjectURL(new Blob([page], {type:"text/html"}));
+      else {
+        target.contentDocument.open();
+        target.contentDocument.write(page);
+        target.contentDocument.close();
+      }
+    </script>`;
+  };
+  test(`an inline ${kind} frame can expose a consent choice and send the typed value to another site`, async () => {
+    const { arms, receipts, report } = await visit(
+      { activeInputProbe: true, comparisons: ["consent-reject"] },
+      (prefix, port) => `<input name="name">` + embed(`
+        <section role="dialog">We use cookies
+          <button onclick="fetch('${prefix}decline')">Reject all</button>
+        </section>
+        <input type="email" oninput="fetch('http://a.localhost:${port}${prefix}typed',
+          { method: 'POST', mode: 'no-cors', body: this.value })">`)
+    );
+    assert.deepEqual(receipts.map(paths), [["/", "control.js", "typed"], ["/", "control.js", "decline", "typed"]]);
+    for (const arm of arms) {
+      assert.equal(arm.consent.banner.hasFirstLayerReject, true);
+      assert.equal(arm.probes.consent.status, "complete");
+      assert.equal(arm.probes.keystrokes.status, "complete");
+      assert.equal(arm.keystrokes.fieldsTyped, 2);
+      assert.equal(arm.keystrokes.iframeFieldsTyped, 1);
+      assert.deepEqual(arm.keystrokes.leaks.map(leak => leak.domain), ["a.localhost"]);
+    }
+    assert.deepEqual(arms.map(arm => arm.consent.interaction.layer), [null, 1]);
+    assert.equal(arms[1].consent.interaction.frameUrl, undefined);
+    assert.doesNotMatch(JSON.stringify(report), /sblcanary/);
+  });
+}
 
 for (const hidden of [true, false]) {
   test(`a ${hidden ? "hidden" : "sandboxed opaque"} inline frame receives no input or consent action`, async () => {

@@ -39,8 +39,8 @@ const CANVAS_READ_SOURCE =
   "const canvas = new OffscreenCanvas(200, 60); const context = canvas.getContext('2d'); " +
   "context.fillText('abcdefghijklmnopqrstuvwxyz0123', 2, 20); context.getImageData(0, 0, 200, 60);";
 const WEBGL_READ_SOURCE =
-  "const gl = new OffscreenCanvas(16, 16).getContext('webgl'); gl.getParameter(37446); " +
-  "gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));";
+  "const gl = new OffscreenCanvas(16, 16).getContext('webgl'); gl.getExtension('WEBGL_debug_renderer_info'); gl.getParameter(37446); " +
+  "gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(1024));";
 
 function scanOptions(port: number) {
   return {
@@ -735,9 +735,9 @@ test("a shared worker that ends at once before the attacher reaches it has its o
     "The page started 1 shared worker that ended within 10 ms, before the fingerprint observer could reach it, so whether it ran any code is not known."
   );
   assert.deepEqual(on.accounting.sharedEndedLines, [line], `lifetime ${workers[0].lifetimeMs} ms by the attacher's clock`);
-  assert.deepEqual(on.accounting.lines, { frame: false, listener: false, workerRealm: false });
+  assert.deepEqual(on.accounting.lines, { frame: true, listener: false, workerRealm: false });
   assert.deepEqual(on.accounting.sharedEndedLosses, [["fingerprinting", 0, "dropped", 1]]);
-  assert.deepEqual(on.accounting.losses, [], "no realm ran unread");
+  assert.deepEqual(on.accounting.losses, [[0, "dropped", 1]], "the creator frame was removed before readout");
   assert.deepEqual(
     on.accounting.detector,
     { version: on.accounting.detector.version, status: "partial", reason: "scan-failed", phaseId: 0 }
@@ -764,7 +764,7 @@ test("a shared worker that ends at once before the attacher reaches it has its o
   for (const report of [on.envelope.result, on.stored]) {
     assert.match(
       runQualitySummary(viewFromV1Report(report).runs[0]),
-      /^cut short: the page started one or more shared workers that ended within 10 ms, before the fingerprint observer could reach them, so the fingerprinting evidence is incomplete/
+      /^cut short: [^]*the page started one or more shared workers that ended within 10 ms, before the fingerprint observer could reach them, so the fingerprinting evidence is incomplete/
     );
   }
 
@@ -776,7 +776,8 @@ test("a shared worker that ends at once before the attacher reaches it has its o
     ["fingerprinting", 0, "dropped", 1],
     ["fingerprinting", consentPhase.phaseId, "dropped", 1]
   ]);
-  assert.deepEqual([consent.accounting.lines.workerRealm, consent.accounting.losses], [false, []]);
+  assert.deepEqual([consent.accounting.lines.workerRealm, consent.accounting.losses],
+    [false, [[consentPhase.phaseId, "dropped", 1]]]);
   assert.deepEqual(
     consent.accounting.detector,
     { version: consent.accounting.detector.version, status: "partial", reason: "scan-failed", phaseId: consentPhase.phaseId }
@@ -793,7 +794,7 @@ test("a shared worker that ends at once before the attacher reaches it has its o
   );
   assert.deepEqual(off.accounting.sharedEndedLines, []);
   assert.deepEqual(off.accounting.sharedEndedLosses, []);
-  assert.deepEqual(off.accounting.lines, { frame: false, listener: false, workerRealm: true });
+  assert.deepEqual(off.accounting.lines, { frame: true, listener: false, workerRealm: true });
   assert.deepEqual(off.accounting.losses, [[0, "dropped", 1]], "without the attacher it is unread from discovery");
   assert.equal(off.accounting.detector.status, "partial");
 });

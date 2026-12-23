@@ -164,7 +164,8 @@ whether a test enforces it against the scanner source or it rests on review.
 - When enabled, the typing test can trigger page actions. From
   `sbl-v3.22.0`, it attempts up to six eligible fields per visit across the
   page, frames and open shadow roots. Discovery checks up to 1,500 field
-  candidates and 1,500 possible shadow hosts per document. It can mistake a
+  candidates and searches up to 1,500 elements for open shadow roots per
+  document. A larger document cannot yield a complete typing result. It can mistake a
   search or suggestion control for another field. A limit that prevents
   further checks makes the test partial. Earlier reports may lack discovery
   information. A zero covers only qualifying third-party or aliased sends

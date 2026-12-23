@@ -810,7 +810,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     evidence.cnameCloaks = cnameOutcome.cloaks;
     probes.cname = resolveCnameCoverageV3(probes.cname, cnameOutcome, Boolean(options.adblockEngine));
 
-    keystrokes.leaks = detectTypedTransmissionsV3(typedFrames, captured.keystrokeCandidates, cnameOutcome, probes);
+    keystrokes.leaks = detectTypedTransmissionsV3(typedFrames, captured.keystrokeCandidates, cnameOutcome, probes, keystrokes.discovery);
     // A confirmed send is positive evidence even when no value remained in
     // the form. Keep the readback gap and withhold comparisons.
     if (keystrokes.leaks.length && probes.keystrokes.status === "skipped" &&

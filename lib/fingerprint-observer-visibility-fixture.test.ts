@@ -108,7 +108,7 @@ async function visit(host: string, port: number) {
   };
 }
 
-test("a page script can tell the observer is there: its global answers, and the methods it wraps do not report native code", { timeout: 60_000 }, async (t) => {
+test("a page script can tell the observer is there: its global answers, its canvas hooks remain visible and the RTC constructor preserves its name", { timeout: 60_000 }, async (t) => {
   const page = await fixturePage(
     t,
     `
@@ -174,7 +174,7 @@ test("a page script can tell the observer is there: its global answers, and the 
       "CanvasRenderingContext2D.prototype.measureText": wrapped,
       "CanvasRenderingContext2D.prototype.drawImage": wrapped,
       "EventTarget.prototype.addEventListener": wrapped,
-      RTCPeerConnection: wrapped
+      RTCPeerConnection: native
     },
     // The control: a method the observer leaves alone reads as the browser's.
     untouched: {
@@ -206,6 +206,7 @@ test("a page script can tell the observer is there: its global answers, and the 
   );
   assert.ok(published.includes("the methods the observer wraps no longer report native code, while methods the observer leaves alone still do"));
   assert.ok(published.includes("Looking is not recorded: that page's report read as a page that made no fingerprint-like call."));
+  assert.ok(published.includes("the wrapped `RTCPeerConnection` constructor retains its name and reports native code"));
 });
 
 // The canvas work every arm below does: thirty characters of text drawn on a

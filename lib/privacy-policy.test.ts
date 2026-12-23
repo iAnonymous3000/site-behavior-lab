@@ -292,6 +292,9 @@ test("every policy-link stem the bounded collector matches is answerable at the 
     personvern: { href: "https://shop.example/personvernerklaering", text: "Personvernerklæring" },
     integritetspolicy: { href: "https://shop.example/integritetspolicy", text: "Integritetspolicy" },
     tietosuoja: { href: "https://shop.example/tietosuojaseloste", text: "Tietosuojaseloste" },
+    privatlivspolitik: { href: "https://shop.example/da", text: "Privatlivspolitik" },
+    persondatapolitik: { href: "https://shop.example/da", text: "Persondatapolitik" },
+    "adatvédelmi": { href: "https://shop.example/hu", text: "Adatvédelmi tájékoztató" },
     personoplysninger: {
       href: "https://shop.example/politik-om-personoplysninger",
       text: "Politik om personoplysninger"
@@ -1076,4 +1079,9 @@ test("a shortened or conditional sale promise is not a blanket statement", () =>
     "We do not sell or share your personal information for advertising.",
     "We will not sell or share your personal data…", "Do we sell or share personal data?"
   ]) assert.equal(check(quote), false);
+});
+
+test("alternative service names qualify Comscore and VWO policy mentions", () => {
+  assert.deepEqual(classifyEntityMentions("ScorecardResearch and Visual Website Optimizer", ["Comscore", "VWO"]),
+    { mentioned: ["Comscore", "VWO"], unmentioned: [] });
 });

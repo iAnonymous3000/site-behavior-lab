@@ -88,7 +88,8 @@ export const STRONG_CONSENT_INTERPRETERS = new Set([
   ...STRONG_CONSENT_INTERPRETERS_R1,
   "tcf-api@2",
   "tcf-api@3",
-  "tcf-api@4"
+  "tcf-api@4",
+  "onetrust-cookie@2"
 ]);
 export const WEAK_CONSENT_INTERPRETERS = new Set(["banner-visibility@1"]);
 export const CONSENT_INTERPRETER_METHODS = new Set([...STRONG_CONSENT_INTERPRETERS, ...WEAK_CONSENT_INTERPRETERS]);

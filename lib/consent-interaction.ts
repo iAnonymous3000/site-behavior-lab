@@ -240,6 +240,8 @@ export function installConsentShadowRootCapture(args: ConsentShadowRootCaptureAr
   const nativeElementShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot")?.get;
   const nativeInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.get;
   const nativePreventDefault = Event.prototype.preventDefault;
+  const nativeTagName = Object.getOwnPropertyDescriptor(Element.prototype, "tagName")?.get;
+  const nativeLabelControl = Object.getOwnPropertyDescriptor(HTMLLabelElement.prototype, "control")?.get;
   const nativeButtonForm = Object.getOwnPropertyDescriptor(HTMLButtonElement.prototype, "form")?.get;
   const nativeInputForm = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "form")?.get;
   const nativeButtonType = Object.getOwnPropertyDescriptor(HTMLButtonElement.prototype, "type")?.get;
@@ -256,6 +258,7 @@ export function installConsentShadowRootCapture(args: ConsentShadowRootCaptureAr
   const nativeNumberIsFinite = Number.isFinite;
   const nativeMathMax = Math.max;
   const nativeMathMin = Math.min;
+  const nativeNow = Date.now;
   const nativeWeakMapGet = WeakMap.prototype.get;
   const nativeWeakMapSet = WeakMap.prototype.set;
   const nativeShadowRootMode = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "mode")?.get;
@@ -509,7 +512,7 @@ export function installConsentShadowRootCapture(args: ConsentShadowRootCaptureAr
     }
   };
 
-  const queryElements = (root: Document | ShadowRoot, selector: string, limit: number): Element[] => {
+  const queryElements = (root: Document | ShadowRoot | Element, selector: string, limit: number): Element[] => {
     let list: NodeListOf<Element> | null = null;
     const queryFunctions = [nativeDocumentQuerySelectorAll, nativeFragmentQuerySelectorAll, nativeElementQuerySelectorAll];
     for (let functionIndex = 0; functionIndex < queryFunctions.length && list === null; functionIndex += 1) {
@@ -564,19 +567,32 @@ export function installConsentShadowRootCapture(args: ConsentShadowRootCaptureAr
    */
   const isFormSubmitControl = (element: Element): boolean => {
     try {
-      const tag = element.tagName;
-      if (tag === "BUTTON") {
-        if (!nativeButtonForm || !nativeReflectApply(nativeButtonForm, element, [])) return false;
-        // Missing or invalid type attribute defaults to "submit".
-        const type = nativeButtonType ? nativeReflectApply(nativeButtonType, element, []) : "submit";
-        return type === "submit";
+      if (!nativeTagName) return true;
+      let current: Element | null = element;
+      for (let depth = 0; current && depth < 128; depth += 1) {
+        const tag = nativeReflectApply(nativeTagName, current, []);
+        if (tag === "BUTTON") {
+          return !nativeButtonForm || !nativeButtonType || (
+            !!nativeReflectApply(nativeButtonForm, current, []) &&
+            nativeReflectApply(nativeButtonType, current, []) === "submit"
+          );
+        }
+        if (tag === "INPUT") {
+          if (!nativeInputForm || !nativeInputType) return true;
+          const type = nativeReflectApply(nativeInputType, current, []);
+          return (type === "submit" || type === "image") && !!nativeReflectApply(nativeInputForm, current, []);
+        }
+        if (tag === "LABEL") {
+          if (!nativeLabelControl) return true;
+          const target = nativeReflectApply(nativeLabelControl, current, []) as Element | null;
+          if (target) {
+            current = target;
+            continue;
+          }
+        }
+        current = parentOf(current);
       }
-      if (tag === "INPUT") {
-        if (!nativeInputForm || !nativeReflectApply(nativeInputForm, element, [])) return false;
-        const type = nativeInputType ? nativeReflectApply(nativeInputType, element, []) : "";
-        return type === "submit" || type === "image";
-      }
-      return false;
+      return current !== null;
     } catch {
       // Unreadable form association: assume it could submit. Refusing a real
       // consent measurement is a smaller harm than POSTing a stranger's form.
@@ -608,6 +624,8 @@ export function installConsentShadowRootCapture(args: ConsentShadowRootCaptureAr
       }`;
       if (matchesPattern(marker, markerSource, "i")) return true;
       if (current !== element && typeof nativeTextContent === "function") {
+        const landmarks = "main, nav, footer, [role=main], [role=navigation], [role=contentinfo]";
+        if (nativeReflectApply(nativeMatches, current, [landmarks]) || queryElements(current, landmarks, 1).length) continue;
         const contextText = normalizedLabel(current);
         if (
           contextText.length > 0 &&
@@ -664,8 +682,8 @@ export function installConsentShadowRootCapture(args: ConsentShadowRootCaptureAr
     ): boolean {
       return capability === args.capability && hasConsentContext(element, knownConsentHost, markerSource, textSource);
     },
-    dispatchClick(element: Element, capability: string): boolean {
-      if (capability !== args.capability) return false;
+    dispatchClick(element: Element, capability: string, expiresAt?: number): boolean {
+      if (capability !== args.capability || (expiresAt !== undefined && nativeNow() >= expiresAt)) return false;
       try {
         const event = nativeReflectConstruct(NativeMouseEvent, ["click", {
           bubbles: true,
@@ -791,7 +809,7 @@ export const CONSENT_TEXT_PATTERNS: Record<ConsentChoice, RegExp> = {
  * probes cannot drift onto different definitions of a recognized control.
  */
 const CONSENT_CONTEXT_MARKER_PATTERN =
-  /cookie|cmp(?:[-_\s]|$)|gdpr|ccpa|consent[-_\s]?(banner|dialog|manager|notice|preferences?|settings?)|privacy[-_\s]?(banner|choices?|dialog|notice|preferences?|settings?)/i;
+  /cookie|(?:^|[-_\s])cmp[-_\s]?(?:box|wrapper|banner|consent|notice|dialog)(?:[-_\s]|$)|gdpr|ccpa|consent[-_\s]?(banner|dialog|manager|notice|preferences?|settings?)|privacy[-_\s]?(banner|choices?|dialog|notice|preferences?|settings?)/i;
 const CONSENT_CONTEXT_TEXT_PATTERN =
   /\bcookies?\b|tracking technolog(?:y|ies)|privacy (?:choices?|preferences?|settings?)|consent (?:choices?|preferences?|settings?)|(?:consent|agree) to (?:cookies?|tracking|data processing)|(?:choix|préférences|paramètres) (?:de confidentialité|de vie privée)|consentement (?:aux?|pour les?) (?:cookies?|traceurs?)|datenschutz(?:einstellungen|optionen|präferenzen)|einwilligung (?:in|zu|für) (?:cookies?|tracking|datenverarbeitung)|(?:preferencias|opciones|configuración) (?:de )?privacidad|consentimiento (?:de|para|al) (?:cookies?|seguimiento|tratamiento de datos)/i;
 
@@ -820,6 +838,7 @@ export function cmpSelectorsForChoice(choice: ConsentChoice): { cmp: string; sel
 }
 
 export type ConsentClickArgs = {
+  expiresAt?: number;
   selectors: { cmp: string; selector: string }[];
   shadowHosts: string[];
   shadowRootCapability: string;
@@ -846,7 +865,7 @@ export type ConsentClickOutcome =
    * an empty search: the page was clicked, so this visit's evidence can span
    * both sides of a choice even though nothing can be attributed.
    */
-  | { clicked: false; dispatched: number };
+  | { clicked: false; dispatched: number; limited?: true };
 
 /** Serializable arguments for {@link findAndClickConsentControl} in one frame. */
 export function consentClickArgs(choice: ConsentChoice, shadowRootCapability: string): ConsentClickArgs {
@@ -894,7 +913,7 @@ export async function findAndClickConsentControl(args: ConsentClickArgs): Promis
           textSource: string,
           capability: string
         ) => boolean;
-        dispatchClick?: (element: Element, capability: string) => boolean;
+        dispatchClick?: (element: Element, capability: string, expiresAt?: number) => boolean;
         delay?: (delayMs: number, capability: string) => Promise<void>;
       }
     | undefined;
@@ -941,7 +960,7 @@ export async function findAndClickConsentControl(args: ConsentClickArgs): Promis
   const activateControl = async (element: Element): Promise<"reacted" | "no-reaction" | "not-dispatched"> => {
     if (activationAttempts >= 12) return "not-dispatched";
     activationAttempts += 1;
-    if (!runtime.dispatchClick!(element, capability)) return "not-dispatched";
+    if (!runtime.dispatchClick!(element, capability, args.expiresAt)) return "not-dispatched";
     dispatchedControls += 1;
     const reacted = (): boolean => {
       const state = stateFor(element);
@@ -970,7 +989,7 @@ export async function findAndClickConsentControl(args: ConsentClickArgs): Promis
   for (let selectorIndex = 0; selectorIndex < args.selectors.length; selectorIndex += 1) {
     const selectorEntry = args.selectors[selectorIndex];
     for (let rootIndex = 0; rootIndex < roots.length; rootIndex += 1) {
-      const elements = runtime.query(roots[rootIndex].root, selectorEntry.selector, args.candidateBudget, capability);
+      const elements = runtime.query(roots[rootIndex].root, selectorEntry.selector, args.candidateBudget + 1, capability);
       for (let elementIndex = 0; elementIndex < elements.length; elementIndex += 1) {
         const element = elements[elementIndex];
         knownCandidatesInspected += 1;
@@ -1002,11 +1021,13 @@ export async function findAndClickConsentControl(args: ConsentClickArgs): Promis
   // cookie/privacy-choice context. Search only the control and its nearest few
   // ancestors, never the whole page, so a privacy link elsewhere cannot turn
   // an unrelated button into a consent control.
+  let limited = knownCandidatesInspected > args.candidateBudget;
   const controlSelector = "button, a, [role=button], input[type=button], input[type=submit]";
   for (let rootIndex = 0; rootIndex < roots.length; rootIndex += 1) {
     const rootEntry = roots[rootIndex];
-    const candidates = runtime.query(rootEntry.root, controlSelector, args.candidateBudget, capability);
-    for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+    const candidates = runtime.query(rootEntry.root, controlSelector, args.candidateBudget + 1, capability);
+    if (candidates.length > args.candidateBudget) limited = true;
+    for (let candidateIndex = 0; candidateIndex < candidates.length && candidateIndex < args.candidateBudget; candidateIndex += 1) {
       const candidate = candidates[candidateIndex];
       if (!runtime.isHtmlElement(candidate, capability)) continue;
       const candidateState = stateFor(candidate);
@@ -1033,7 +1054,7 @@ export async function findAndClickConsentControl(args: ConsentClickArgs): Promis
     }
   }
 
-  return { clicked: false, dispatched: dispatchedControls };
+  return { clicked: false, dispatched: dispatchedControls, ...(limited ? { limited: true } : {}) };
 }
 
 export type ConsentVisibilityArgs = {
@@ -1079,7 +1100,7 @@ export function consentVisibilityArgs(shadowRootCapability: string): ConsentVisi
  * banner-visibility signal (RFC 15.5) is exactly this boolean; nothing is
  * clicked and no page text is returned. Self-contained for serialization.
  */
-export function findVisibleConsentControl(args: ConsentVisibilityArgs): boolean {
+export function findVisibleConsentControl(args: ConsentVisibilityArgs): boolean | "limited" {
   const runtime = (globalThis as unknown as Record<string, unknown>)[args.runtimeGlobalKey] as
     | {
         query?: (root: Document | ShadowRoot, selector: string, limit: number, capability: string) => Element[];
@@ -1131,7 +1152,7 @@ export function findVisibleConsentControl(args: ConsentVisibilityArgs): boolean 
   for (let selectorIndex = 0; selectorIndex < args.selectors.length; selectorIndex += 1) {
     const selector = args.selectors[selectorIndex].selector;
     for (let rootIndex = 0; rootIndex < roots.length; rootIndex += 1) {
-      const elements = runtime.query(roots[rootIndex].root, selector, args.candidateBudget, capability);
+      const elements = runtime.query(roots[rootIndex].root, selector, args.candidateBudget + 1, capability);
       for (let elementIndex = 0; elementIndex < elements.length; elementIndex += 1) {
         const element = elements[elementIndex];
         knownCandidatesInspected += 1;
@@ -1143,11 +1164,13 @@ export function findVisibleConsentControl(args: ConsentVisibilityArgs): boolean 
     if (knownCandidatesInspected > args.candidateBudget) break;
   }
 
+  let limited = knownCandidatesInspected > args.candidateBudget;
   const controlSelector = "button, a, [role=button], input[type=button], input[type=submit]";
   for (let rootIndex = 0; rootIndex < roots.length; rootIndex += 1) {
     const rootEntry = roots[rootIndex];
-    const candidates = runtime.query(rootEntry.root, controlSelector, args.candidateBudget, capability);
-    for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+    const candidates = runtime.query(rootEntry.root, controlSelector, args.candidateBudget + 1, capability);
+    if (candidates.length > args.candidateBudget) limited = true;
+    for (let candidateIndex = 0; candidateIndex < candidates.length && candidateIndex < args.candidateBudget; candidateIndex += 1) {
       const candidate = candidates[candidateIndex];
       if (!runtime.isHtmlElement(candidate, capability) || !isVisible(candidate)) continue;
       const normalized = runtime.normalizedLabel(candidate, capability);
@@ -1174,7 +1197,7 @@ export function findVisibleConsentControl(args: ConsentVisibilityArgs): boolean 
     }
   }
 
-  return false;
+  return limited ? "limited" : false;
 }
 
 function assertConsentShadowRootCapability(capability: string): void {
@@ -1203,6 +1226,7 @@ export const CONSENT_PROBE_OUTCOMES = [
   "engine-unavailable",
   "search-interrupted",
   "frames-unreadable",
+  "candidate-limit",
   "dispatch-unconfirmed",
   null
 ] as const;
@@ -1235,11 +1259,14 @@ export function consentInteractionWarning(
     if (probeFailure === "engine-unavailable") {
       return `This visit was asked to choose "${label}" on a cookie/consent banner, but no frame could be read to search for one. Whether a control exists on this page is unknown, and results reflect the pre-consent state.`;
     }
+    if (probeFailure === "candidate-limit") {
+      return `This visit was asked to choose "${label}" on a cookie/consent banner, but reached the control search limit without finding a match. A control may exist beyond that limit.`;
+    }
     if (probeFailure === "dispatch-unconfirmed") {
-      return `This visit was asked to choose "${label}" on a cookie/consent banner, and clicked a control that never visibly responded. A page shows an unresponsive control both when it is a decoy in front of the real one and when the real one acts more slowly than the scanner waits, so whether a choice registered is unknown, and this visit's requests, cookies, and storage may include traffic from after that click.`;
+      return `This visit was asked to choose "${label}" on a cookie/consent banner, and clicked a control that never visibly responded. The scanner prevents form submission. A form-dependent choice, a slow response or a decoy can all look like this, so whether a choice registered is unknown, and this visit's requests, cookies, and storage may include traffic from after that click.`;
     }
     if (probeFailure === "frames-unreadable") {
-      return `This visit was asked to choose "${label}" on a cookie/consent banner, but one or more frames could not be read, so the search did not cover the whole page. A recognizable control may exist in a frame this visit could not search, and no control was clicked.`;
+      return `This visit was asked to choose "${label}" on a cookie/consent banner, but one or more frames could not be read, so the search did not cover the whole page. Whether a control in an unreadable frame was clicked is unknown. This visit may include traffic from after a click.`;
     }
     if (probeFailure === "search-interrupted") {
       return `This visit was asked to choose "${label}" on a cookie/consent banner, but the page moved out from under the search before it finished: a frame stopped being readable, which is also what a control that reloads the page on click does. Whether a control was found or clicked is unknown, and this visit's requests, cookies, and storage may include traffic from both sides of that choice.`;

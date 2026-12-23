@@ -265,7 +265,11 @@ export function fingerprintObserverInitScript(
   const mathMax = Math.max;
   const numberIsFinite = Number.isFinite;
   const objectCreate = Object.create;
-  const objectDefineProperty = Object.defineProperty;
+  const defineProperty = Object.defineProperty;
+  const setPrototypeOf = Object.setPrototypeOf;
+  // Inherited descriptor fields can make a data descriptor invalid.
+  const objectDefineProperty = (target: object, key: PropertyKey, descriptor: PropertyDescriptor) =>
+    defineProperty(target, key, setPrototypeOf(descriptor, null));
   const objectFreeze = Object.freeze;
   const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const objectGetPrototypeOf = Object.getPrototypeOf;
@@ -284,6 +288,7 @@ export function fingerprintObserverInitScript(
   const stringEndsWith = String.prototype.endsWith;
   const stringIncludes = String.prototype.includes;
   const stringSlice = String.prototype.slice;
+  const codePointAt = String.prototype.codePointAt;
   const stringSplit = String.prototype.split;
   const stringToLowerCase = String.prototype.toLowerCase;
   const stringTrim = String.prototype.trim;
@@ -295,8 +300,7 @@ export function fingerprintObserverInitScript(
   const urlOriginGetter = objectGetOwnPropertyDescriptor(URL.prototype, "origin")?.get;
   const urlProtocolGetter = objectGetOwnPropertyDescriptor(URL.prototype, "protocol")?.get;
   const regExpExec = RegExp.prototype.exec;
-  const stackUrlPattern = /https?:\/\/[^\s)]+/;
-  const lineColumnPattern = /:\d+:\d+$/;
+  const stackUrlPattern = /(?:^\s*at\s+|\()(https?:\/\/[^\s()]+):\d+:\d+(?=\)|,\s*<anonymous>|$)/;
   const rawSiteKey =
     typeof firstPartySiteKey === "string" ? (reflectApply(stringTrim, firstPartySiteKey, []) as string) : "";
   const siteKey = reflectApply(stringToLowerCase, rawSiteKey, []) as string;
@@ -475,6 +479,8 @@ export function fingerprintObserverInitScript(
   let canvasEvidenceBounded = false;
   let canvasFontEvidenceBounded = false;
   type CanvasState = {
+    matchedCharacters: number;
+    matchedWrites: number;
     maxReadHeight: number;
     maxReadWidth: number;
     readApis: Set<string>;
@@ -492,13 +498,10 @@ export function fingerprintObserverInitScript(
     textWriteCalls: number;
   };
   type ListenerCoverageState = {
-    eventTypes: Set<string>;
-    listenerTargets: Set<string>;
     thirdPartyEventTypes: Set<string>;
     thirdPartyListenerTargets: Set<string>;
     thirdPartyOrigins: Set<string>;
     thirdPartyListenerCalls: number;
-    totalListenerCalls: number;
   };
   type WebglState = {
     getParameterCalls: number;
@@ -535,19 +538,18 @@ export function fingerprintObserverInitScript(
     measuredTextSamples: new TrustedSet(),
     measureTextCalls: 0
   };
-  const webglState: WebglState = {
-    getParameterCalls: 0,
-    parameters: new TrustedSet(),
-    readApis: new TrustedSet(),
-    readPixelsCalls: 0
-  };
-  const audioState: AudioState = {
-    analyserCalls: 0,
-    apis: new TrustedSet(),
-    compressorCalls: 0,
-    offlineRenderCalls: 0,
-    oscillatorCalls: 0
-  };
+  // Keep partial pairs per context without retaining the context. Once a
+  // pair qualifies, subsequent calls on it can contribute to the totals.
+  const graphics = new WeakMap<object, WebglState>();
+  const audioContexts = new WeakMap<object, AudioState>();
+  const emptyGraphics = (): WebglState => ({
+    getParameterCalls: 0, parameters: new TrustedSet(), readApis: new TrustedSet(), readPixelsCalls: 0
+  });
+  const emptyAudio = (): AudioState => ({
+    analyserCalls: 0, apis: new TrustedSet(), compressorCalls: 0, offlineRenderCalls: 0, oscillatorCalls: 0
+  });
+  const webglState = emptyGraphics();
+  const audioState = emptyAudio();
   const rtcState: RtcState = {
     constructorCalls: 0,
     createDataChannelCalls: 0,
@@ -577,22 +579,16 @@ export function fingerprintObserverInitScript(
   const broadListenerTargets = new TrustedSet(["body", "document", "documentElement", "window"]);
   const inputListenerTargets = new TrustedSet(["contenteditable", "input", "textarea"]);
   const sessionRecordingState: ListenerCoverageState = {
-    eventTypes: new TrustedSet(),
-    listenerTargets: new TrustedSet(),
     thirdPartyEventTypes: new TrustedSet(),
     thirdPartyListenerTargets: new TrustedSet(),
     thirdPartyOrigins: new TrustedSet(),
-    thirdPartyListenerCalls: 0,
-    totalListenerCalls: 0
+    thirdPartyListenerCalls: 0
   };
   const inputMonitoringState: ListenerCoverageState = {
-    eventTypes: new TrustedSet(),
-    listenerTargets: new TrustedSet(),
     thirdPartyEventTypes: new TrustedSet(),
     thirdPartyListenerTargets: new TrustedSet(),
     thirdPartyOrigins: new TrustedSet(),
-    thirdPartyListenerCalls: 0,
-    totalListenerCalls: 0
+    thirdPartyListenerCalls: 0
   };
 
   const safeMapGet = <K, V>(map: Map<K, V>, key: K): V | undefined => reflectApply(mapGet, map, [key]) as V | undefined;
@@ -682,7 +678,7 @@ export function fingerprintObserverInitScript(
       /* retried below against the intrinsic Promise */
     }
     try {
-      objectDefineProperty(value, "constructor", { configurable: true, value: undefined });
+      objectDefineProperty(value as object, "constructor", { configurable: true, value: undefined });
     } catch {
       return false;
     }
@@ -753,16 +749,6 @@ export function fingerprintObserverInitScript(
     return objectFreeze(snapshot);
   };
 
-  // The read surfaces are a document's. A worker realm has none: its only
-  // output is the host's sink, so worker code finds nothing of the observer
-  // on its global.
-  if (!workerRealm) {
-    objectDefineProperty(observerWindow, "__siteBehaviorLabFingerprintEvents", {
-      configurable: false,
-      get: snapshotEventCounts
-    });
-  }
-
   const getCanvasState = (canvas: TrackedCanvas): CanvasState | null => {
     let state = safeMapGet(canvasStates, canvas);
     if (!state) {
@@ -773,6 +759,8 @@ export function fingerprintObserverInitScript(
         return null;
       }
       state = {
+        matchedCharacters: 0,
+        matchedWrites: 0,
         maxReadHeight: 0,
         maxReadWidth: 0,
         readApis: new TrustedSet(),
@@ -905,14 +893,7 @@ export function fingerprintObserverInitScript(
     const matches: CanvasState[] = [];
     reflectApply(mapForEach, canvasStates, [
       (state: CanvasState) => {
-        if (
-          state.maxReadWidth >= 16 &&
-          state.maxReadHeight >= 16 &&
-          safeSetSize(state.textCharacters) >= 10 &&
-          safeSetSize(state.readApis) > 0
-        ) {
-          safeArrayAppend(matches, state);
-        }
+        if (safeSetSize(state.readApis)) safeArrayAppend(matches, state);
       }
     ]);
 
@@ -932,8 +913,8 @@ export function fingerprintObserverInitScript(
       }
       maxCanvasWidth = mathMax(maxCanvasWidth, state.maxReadWidth);
       maxCanvasHeight = mathMax(maxCanvasHeight, state.maxReadHeight);
-      maxDistinctTextCharacters = mathMax(maxDistinctTextCharacters, safeSetSize(state.textCharacters));
-      maxTextWriteCalls = mathMax(maxTextWriteCalls, state.textWriteCalls);
+      maxDistinctTextCharacters = mathMax(maxDistinctTextCharacters, state.matchedCharacters);
+      maxTextWriteCalls = mathMax(maxTextWriteCalls, state.matchedWrites);
     }
 
     const readApiValues: string[] = [];
@@ -1312,19 +1293,21 @@ export function fingerprintObserverInitScript(
       // and the page can resize the canvas before the promise settles.
       const readWidth = canvas ? readCanvasDimension(family, canvas, "width") : 0;
       const readHeight = canvas ? readCanvasDimension(family, canvas, "height") : 0;
+      // Latch the text at read time, including asynchronous exports.
+      // A later draw, reset or resize cannot affect this bitmap.
+      const source = canvas ? safeMapGet(canvasStates, placeholderOffscreenCanvas(canvas) ?? canvas) : undefined;
+      const characters = source ? safeSetSize(source.textCharacters) : 0;
+      const writes = source?.textWriteCalls ?? 0;
       const recordSuccessfulRead = () => {
         record(api);
-        if (canvas && qualifies(args, result)) {
-          const state = getCanvasState(canvas);
-          if (state) {
-            // Reading a placeholder reads what its OffscreenCanvas drew.
-            const shown = placeholderOffscreenCanvas(canvas) ? copyCanvasTextProvenance(canvas) : undefined;
-            if (shown) inheritTextProvenance(state, shown);
-            safeSetAdd(state.readApis, api);
-            state.maxReadWidth = mathMax(state.maxReadWidth, readWidth);
-            state.maxReadHeight = mathMax(state.maxReadHeight, readHeight);
-          }
-        }
+        if (!canvas || characters < 10 || readWidth < 16 || readHeight < 16 || !qualifies(args, result)) return;
+        const state = getCanvasState(canvas);
+        if (!state) return;
+        safeSetAdd(state.readApis, api);
+        state.maxReadWidth = mathMax(state.maxReadWidth, readWidth);
+        state.maxReadHeight = mathMax(state.maxReadHeight, readHeight);
+        state.matchedCharacters = mathMax(state.matchedCharacters, characters);
+        state.matchedWrites = mathMax(state.matchedWrites, writes);
       };
       // convertToBlob rejects for a canvas it cannot export (zero-size,
       // without a rendering context, detached or origin-tainted), so only a
@@ -1353,13 +1336,72 @@ export function fingerprintObserverInitScript(
         state.textWriteCalls += 1;
         const retainedLength = text.length > maxRetainedCanvasTextLength ? maxRetainedCanvasTextLength : text.length;
         if (retainedLength !== text.length) markCanvasEvidenceBounded();
-        for (let index = 0; index < retainedLength; index += 1) {
-          addBoundedUniqueString(state.textCharacters, text[index], maxUniqueCanvasTextCharacters, markCanvasEvidenceBounded);
+        for (let index = 0; index < retainedLength;) {
+          const end = index + ((reflectApply(codePointAt, text, [index]) as number) > 0xffff ? 2 : 1);
+          if (end > retainedLength) break;
+          const character = reflectApply(stringSlice, text, [index, end]) as string;
+          addBoundedUniqueString(state.textCharacters, character, maxUniqueCanvasTextCharacters, markCanvasEvidenceBounded);
+          index = end;
         }
       }
       return result;
     });
   };
+
+  const clearDrawnText = (canvas: TrackedCanvas) => {
+    const state = safeMapGet(canvasStates, canvas);
+    if (!state) return;
+    state.textCharacters = new TrustedSet();
+    state.textWriteCalls = 0;
+  };
+
+  const wrapCanvasResets = (family: CanvasFamily, context: object | undefined) => {
+    const target = family.canvasPrototype;
+    if (target) {
+      for (const key of ["width", "height"]) {
+        const descriptor = objectGetOwnPropertyDescriptor(target, key);
+        if (!descriptor?.configurable || !descriptor.set) continue;
+        const setter = descriptor.set;
+        objectDefineProperty(target, key, {
+          ...descriptor,
+          set(this: TrackedCanvas, value: unknown) {
+            reflectApply(setter, this, [value]);
+            clearDrawnText(this);
+          }
+        });
+      }
+    }
+    if (!context) return;
+    const transform = objectGetOwnPropertyDescriptor(context, "getTransform")?.value;
+    for (const key of ["reset", "clearRect"]) {
+      const descriptor = objectGetOwnPropertyDescriptor(context, key);
+      if (!descriptor?.configurable || typeof descriptor.value !== "function") continue;
+      defineWrappedMethod(context, key, descriptor, function clearText(this: unknown, ...args: unknown[]) {
+        const result = reflectApply(descriptor.value, this, args);
+        const canvas = contextCanvas(family, this);
+        if (!canvas || !safeMapGet(canvasStates, canvas)) return result;
+        if (key === "clearRect") {
+          // Only recognize a full untransformed clear. Never re-coerce
+          // objects the browser just converted or invoke page getters.
+          const [x, y, w, h] = args;
+          if (typeof x !== "number" || typeof y !== "number" || typeof w !== "number" || typeof h !== "number" ||
+              !numberIsFinite(x) || !numberIsFinite(y) || !numberIsFinite(w) || !numberIsFinite(h)) return result;
+          if (x > 0 && x + w > 0 || y > 0 && y + h > 0 ||
+              mathMax(x, x + w) < readCanvasDimension(family, canvas, "width") ||
+              mathMax(y, y + h) < readCanvasDimension(family, canvas, "height")) return result;
+          if (transform) {
+            try {
+              if (!(reflectApply(transform, this, []) as DOMMatrix).isIdentity) return result;
+            } catch { return result; }
+          }
+        }
+        clearDrawnText(canvas);
+        return result;
+      });
+    }
+  };
+  wrapCanvasResets(pageCanvasFamily, canvasContextPrototype);
+  wrapCanvasResets(offscreenCanvasFamily, offscreenContextPrototype);
 
   const wrapCanvasDrawImageMethod = (target: object | undefined, family: CanvasFamily) => {
     if (!target) return;
@@ -1449,6 +1491,7 @@ export function fingerprintObserverInitScript(
       if ((typeof result === "object" || typeof result === "function") && result !== null) {
         const provenance = copyCanvasTextProvenance(this as OffscreenCanvas);
         if (provenance) reflectApply(weakMapSet, imageBitmapProvenance, [result, provenance]);
+        clearDrawnText(this as OffscreenCanvas);
       }
       return result;
     });
@@ -1745,11 +1788,7 @@ export function fingerprintObserverInitScript(
       }
       const match = reflectApply(regExpExec, stackUrlPattern, [line]) as RegExpExecArray | null;
       if (!match) continue;
-
-      const lineColumn = reflectApply(regExpExec, lineColumnPattern, [match[0]]) as RegExpExecArray | null;
-      const rawUrl = lineColumn
-        ? (reflectApply(stringSlice, match[0], [0, match[0].length - lineColumn[0].length]) as string)
-        : match[0];
+      const rawUrl = match[1];
       try {
         const parsed = new UrlConstructor(rawUrl);
         const origin = trustedUrlValue(parsed, urlOriginGetter, "origin");
@@ -1829,10 +1868,6 @@ export function fingerprintObserverInitScript(
   };
 
   const recordCoverage = (state: ListenerCoverageState, eventType: string, targetType: string, thirdPartyOrigins: string[]) => {
-    safeSetAdd(state.eventTypes, eventType);
-    safeSetAdd(state.listenerTargets, targetType);
-    state.totalListenerCalls += 1;
-
     if (thirdPartyOrigins.length === 0) return;
     // Both origin bounds below limit only what the listener-coverage summaries
     // can retain, so overflowing either one bounds listener attribution alone.
@@ -1866,15 +1901,12 @@ export function fingerprintObserverInitScript(
     if (!sessionRecordingEvent && !inputMonitoringEvent) return;
     const targetType = classifyListenerTarget(target);
     const activeScriptOrigin = currentScriptOrigin();
-    // Without a current script the origins come from the bounded stack. The
-    // stack reader looks past synchronous first-party wrappers and records
-    // every distinct third-party origin present in the captured chain. A
-    // wrapper replacing the prototype is therefore not itself evidence loss;
-    // an unreadable stack still is, and a saturated one bounds this
-    // registration's attribution.
-    const stackAttribution: StackAttribution = activeScriptOrigin
+    // A first-party script can synchronously call a third-party recorder.
+    // Use the current script as fallback when the stack is unavailable.
+    const stackAttribution: StackAttribution = isThirdPartyOrigin(activeScriptOrigin)
       ? { status: "resolved", origins: [activeScriptOrigin] }
       : scriptOriginFromStack(skipUntil);
+    if (activeScriptOrigin && stackAttribution.status !== "resolved") return;
     if (stackAttribution.status === "unavailable") {
       observerCoverageLost = true;
       return;
@@ -1910,9 +1942,32 @@ export function fingerprintObserverInitScript(
       const eventType = webIdlDomString(args[0]);
       args[0] = eventType;
       const result = reflectApply(descriptor.value, this, args);
-      recordListenerCoverage(eventType, this, wrappedAddEventListener);
+      try {
+        recordListenerCoverage(eventType, this, wrappedAddEventListener);
+      } catch {
+        listenerAttributionLost = true;
+      }
       return result;
     });
+  };
+
+  const recordGraphics = (context: unknown, parameter: string | null, read?: string) => {
+    const s = (reflectApply(weakMapGet, graphics, [context]) as WebglState | undefined) ?? emptyGraphics();
+    if (read) { safeSetAdd(s.readApis, read); s.readPixelsCalls++; }
+    else {
+      s.getParameterCalls++;
+      if (parameter) safeSetAdd(s.parameters, parameter);
+    }
+    if (s === webglState) return;
+    if (!s.readPixelsCalls || !safeSetSize(s.parameters)) {
+      reflectApply(weakMapSet, graphics, [context, s]);
+      return;
+    }
+    webglState.getParameterCalls += s.getParameterCalls;
+    webglState.readPixelsCalls += s.readPixelsCalls;
+    reflectApply(setForEach, s.parameters, [(name: string) => safeSetAdd(webglState.parameters, name)]);
+    reflectApply(setForEach, s.readApis, [(name: string) => safeSetAdd(webglState.readApis, name)]);
+    reflectApply(weakMapSet, graphics, [context, webglState]);
   };
 
   const wrapWebglGetParameter = (target: object | undefined, key: string, api: string) => {
@@ -1921,19 +1976,14 @@ export function fingerprintObserverInitScript(
     if (!descriptor || typeof descriptor.value !== "function" || !descriptor.configurable) return;
 
     defineWrappedMethod(target, key, descriptor, function wrappedWebglGetParameter(this: unknown, ...args: unknown[]) {
-      const parameter = args[0];
+      // Mirror Web IDL's unsigned long conversion exactly once. A missing
+      // argument still reaches the native method as a missing argument.
+      if (args.length) args[0] = (args[0] as number) >>> 0;
       const result = reflectApply(descriptor.value, this, args);
-      webglState.getParameterCalls += 1;
-      if (parameter === 37445) {
-        const parameterName = `${api}.UNMASKED_VENDOR_WEBGL`;
-        record(parameterName);
-        safeSetAdd(webglState.parameters, parameterName);
-      }
-      if (parameter === 37446) {
-        const parameterName = `${api}.UNMASKED_RENDERER_WEBGL`;
-        record(parameterName);
-        safeSetAdd(webglState.parameters, parameterName);
-      }
+      const parameter = args[0] === 37445 ? `${api}.UNMASKED_VENDOR_WEBGL`
+        : args[0] === 37446 ? `${api}.UNMASKED_RENDERER_WEBGL` : null;
+      if (parameter) record(parameter);
+      recordGraphics(this, typeof result === "string" ? parameter : null);
       return result;
     });
   };
@@ -1946,10 +1996,34 @@ export function fingerprintObserverInitScript(
     defineWrappedMethod(target, key, descriptor, function wrappedWebglReadPixels(this: unknown, ...args: unknown[]) {
       const result = reflectApply(descriptor.value, this, args);
       record(api);
-      safeSetAdd(webglState.readApis, api);
-      webglState.readPixelsCalls += 1;
+      // Do not consume GL errors or coerce a page object a second time.
+      // This is a call, not proof that the requested pixels were returned.
+      const dimension = (v: unknown) => typeof v === "string" || typeof v === "number" ? (v as number) >> 0 : 0;
+      if (dimension(args[2]) >= 16 && dimension(args[3]) >= 16) recordGraphics(this, null, api);
       return result;
     });
+  };
+
+  const recordAudio = (context: unknown, api: string, key: string) => {
+    record(api);
+    if (api === "audio.createAnalyser") return;
+    const s = (reflectApply(weakMapGet, audioContexts, [context]) as AudioState | undefined) ?? emptyAudio();
+    safeSetAdd(s.apis, api);
+    if (key === "createAnalyser") s.analyserCalls++;
+    if (key === "createDynamicsCompressor") s.compressorCalls++;
+    if (key === "createOscillator") s.oscillatorCalls++;
+    if (key === "startRendering") s.offlineRenderCalls++;
+    if (s === audioState) return;
+    if (!s.offlineRenderCalls || safeSetSize(s.apis) < 2) {
+      reflectApply(weakMapSet, audioContexts, [context, s]);
+      return;
+    }
+    audioState.analyserCalls += s.analyserCalls;
+    audioState.compressorCalls += s.compressorCalls;
+    audioState.oscillatorCalls += s.oscillatorCalls;
+    audioState.offlineRenderCalls += s.offlineRenderCalls;
+    reflectApply(setForEach, s.apis, [(name: string) => safeSetAdd(audioState.apis, name)]);
+    reflectApply(weakMapSet, audioContexts, [context, audioState]);
   };
 
   const wrapAudioMethod = (
@@ -1964,15 +2038,7 @@ export function fingerprintObserverInitScript(
     defineWrappedMethod(target, key, descriptor, function wrappedAudioMethod(this: unknown, ...args: unknown[]) {
       const result = reflectApply(descriptor.value, this, args);
       const api = typeof apiForContext === "function" ? apiForContext(this) : apiForContext;
-      const recordSuccessfulCall = () => {
-        if (!api) return;
-        record(api);
-        safeSetAdd(audioState.apis, api);
-        if (key === "createAnalyser") audioState.analyserCalls += 1;
-        if (key === "createDynamicsCompressor") audioState.compressorCalls += 1;
-        if (key === "createOscillator") audioState.oscillatorCalls += 1;
-        if (key === "startRendering") audioState.offlineRenderCalls += 1;
-      };
+      const recordSuccessfulCall = () => { if (api) recordAudio(this, api, key); };
       if (key === "startRendering") return settleAfterNative(result, recordSuccessfulCall);
       recordSuccessfulCall();
       return result;
@@ -2139,14 +2205,46 @@ export function fingerprintObserverInitScript(
     wrapAudioMethod(audioContextConstructor.prototype, "createAnalyser", "audio.createAnalyser");
   }
 
-  type RtcWindow = Window & {
-    RTCPeerConnection?: typeof RTCPeerConnection;
-    webkitRTCPeerConnection?: typeof RTCPeerConnection;
+  // One replacement for all names referring to the same constructor.
+  // A proxy preserves the native name, static properties and subclassing.
+  const constructors = new Map<Function, Function>();
+  const observeConstructor = (key: string, created: (args: unknown[]) => void) => {
+    const global = observerWindow as unknown as Record<string, unknown>;
+    const original = global[key];
+    if (typeof original !== "function") return;
+    const installed = safeMapGet(constructors, original);
+    if (installed) { global[key] = installed; return; }
+    const wrapped: Function = new Proxy(original, {
+      construct(target, args, newTarget) {
+        const result = reflectConstruct(target, args, newTarget === wrapped ? target : newTarget);
+        try { created(args); } catch { observerCoverageLost = true; }
+        return result;
+      }
+    });
+    safeMapSet(constructors, original, wrapped);
+    const descriptor = objectGetOwnPropertyDescriptor(original.prototype, "constructor");
+    if (descriptor?.value === original && descriptor.configurable) {
+      objectDefineProperty(original.prototype, "constructor", { ...descriptor, value: wrapped });
+    }
+    global[key] = wrapped;
   };
+  if (offlineAudioContextPrototype) {
+    for (const [name, method] of [
+      ["OscillatorNode", "createOscillator"], ["DynamicsCompressorNode", "createDynamicsCompressor"],
+      ["AnalyserNode", "createAnalyser"]
+    ]) {
+      observeConstructor(name, args => {
+        if (hasPrototype(args[0], offlineAudioContextPrototype)) {
+          recordAudio(args[0], `audio.OfflineAudioContext.${method}`, method);
+        } else if (name === "AnalyserNode" && hasPrototype(args[0], audioContextPrototype)) {
+          record("audio.createAnalyser");
+        }
+      });
+    }
+  }
 
   const patchPeerConnection = (name: "RTCPeerConnection" | "webkitRTCPeerConnection") => {
-    const rtcWindow = observerWindow as unknown as RtcWindow;
-    const OriginalPeerConnection = rtcWindow[name];
+    const OriginalPeerConnection = (observerWindow as unknown as Record<string, typeof RTCPeerConnection>)[name];
     if (!OriginalPeerConnection) return;
     const peerConnectionPrototype = OriginalPeerConnection.prototype;
     if (!safeSetHas(patchedRtcPrototypes, peerConnectionPrototype)) {
@@ -2155,28 +2253,11 @@ export function fingerprintObserverInitScript(
       wrapRtcMethod(peerConnectionPrototype, "createOffer", "webrtc.RTCPeerConnection.createOffer");
       wrapRtcMethod(peerConnectionPrototype, "setLocalDescription", "webrtc.RTCPeerConnection.setLocalDescription");
     }
-
-    const PatchedPeerConnection = function patched(this: RTCPeerConnection, ...args: ConstructorParameters<typeof RTCPeerConnection>) {
-      if (!new.target) {
-        return reflectApply(OriginalPeerConnection, this, args) as RTCPeerConnection;
-      }
-      const constructionTarget =
-        (new.target as unknown as Function) === (PatchedPeerConnection as unknown as Function)
-          ? OriginalPeerConnection
-          : new.target;
-      const connection = reflectConstruct(OriginalPeerConnection, args, constructionTarget) as RTCPeerConnection;
+    observeConstructor(name, () => {
       record("webrtc.RTCPeerConnection");
       rtcState.constructorCalls += 1;
-      // The one recording not made through defineWrappedMethod.
       notifyChanged();
-      return connection;
-    } as unknown as typeof RTCPeerConnection;
-
-    PatchedPeerConnection.prototype = OriginalPeerConnection.prototype;
-    if (typeof OriginalPeerConnection.generateCertificate === "function") {
-      PatchedPeerConnection.generateCertificate = OriginalPeerConnection.generateCertificate.bind(OriginalPeerConnection);
-    }
-    rtcWindow[name] = PatchedPeerConnection;
+    });
   };
 
   patchPeerConnection("RTCPeerConnection");
@@ -2224,7 +2305,6 @@ export async function collectFingerprintObservationsWithCoverage(
 
   const snapshots = await readFrameBatch(frames, frame => frame.evaluate(() => {
     type FingerprintWindow = Window & {
-      __siteBehaviorLabFingerprintEvents?: Record<string, number>;
       __siteBehaviorLabFingerprintSnapshot?: () => unknown;
     };
     const fingerprintWindow = window as FingerprintWindow;
@@ -2324,53 +2404,38 @@ const WITHHELD_DETECTION_KINDS = {
 } as const satisfies Record<string, readonly FingerprintDetectionSummary["kind"][]>;
 
 function normalizeFingerprintSnapshot(snapshot: unknown): NormalizedFingerprintSnapshot | null {
-  let candidate = snapshot;
-  const serialized = typeof candidate === "string";
-  if (typeof candidate === "string") {
-    try {
-      candidate = JSON.parse(candidate);
-    } catch {
-      return null;
-    }
+  if (typeof snapshot !== "string") return null;
+  let candidate: unknown;
+  try {
+    candidate = JSON.parse(snapshot);
+  } catch {
+    return null;
   }
   if (!isRecord(candidate)) return null;
-
-  if (serialized || "events" in candidate || "detections" in candidate) {
-    if (!isRecord(candidate.events) || !Array.isArray(candidate.detections)) return null;
-    const events = numericRecord(candidate.events);
-    if (!events) return null;
-    // The observer writes each flag only as `true`. Any other value, or a
-    // flagged frame that still carries a summary its flag withheld, is not a
-    // snapshot the observer produces and reads as an unreadable frame.
-    const flags = { listenerAttributionLost: false, canvasEvidenceBounded: false, canvasFontEvidenceBounded: false };
-    const withheldKinds = new Set<FingerprintDetectionSummary["kind"]>();
-    for (const flag of Object.keys(WITHHELD_DETECTION_KINDS) as (keyof typeof WITHHELD_DETECTION_KINDS)[]) {
-      if (!(flag in candidate)) continue;
-      if (candidate[flag] !== true) return null;
-      flags[flag] = true;
-      for (const kind of WITHHELD_DETECTION_KINDS[flag]) withheldKinds.add(kind);
-    }
-    const detections: FingerprintDetectionSummary[] = [];
-    for (const detection of candidate.detections) {
-      if (!isFingerprintDetectionSummary(detection)) return null;
-      if (withheldKinds.has(detection.kind)) return null;
-      detections.push(detection);
-    }
-    return {
-      detections,
-      events,
-      ...flags
-    };
+  if (!isRecord(candidate.events) || !Array.isArray(candidate.detections)) return null;
+  const events = numericRecord(candidate.events);
+  if (!events) return null;
+  // The observer writes each flag only as `true`. Any other value, or a
+  // flagged frame that still carries a summary its flag withheld, is not a
+  // snapshot the observer produces and reads as an unreadable frame.
+  const flags = { listenerAttributionLost: false, canvasEvidenceBounded: false, canvasFontEvidenceBounded: false };
+  const withheldKinds = new Set<FingerprintDetectionSummary["kind"]>();
+  for (const flag of Object.keys(WITHHELD_DETECTION_KINDS) as (keyof typeof WITHHELD_DETECTION_KINDS)[]) {
+    if (!(flag in candidate)) continue;
+    if (candidate[flag] !== true) return null;
+    flags[flag] = true;
+    for (const kind of WITHHELD_DETECTION_KINDS[flag]) withheldKinds.add(kind);
   }
-
-  const legacyEvents = numericRecord(candidate);
-  if (!legacyEvents) return null;
+  const detections: FingerprintDetectionSummary[] = [];
+  for (const detection of candidate.detections) {
+    if (!isFingerprintDetectionSummary(detection)) return null;
+    if (withheldKinds.has(detection.kind)) return null;
+    detections.push(detection);
+  }
   return {
-    detections: [],
-    events: legacyEvents,
-    listenerAttributionLost: false,
-    canvasEvidenceBounded: false,
-    canvasFontEvidenceBounded: false
+    detections,
+    events,
+    ...flags
   };
 }
 
@@ -2388,6 +2453,29 @@ function numericRecord(value: Record<string, unknown>): Record<string, number> |
 // detections identically. The shared module uses the stricter finite-number and
 // http(s)-origin checks; the in-page observer only ever emits finite counts and
 // http(s) script origins, so genuine detections still pass.
+
+/** Disjoint document counters add. With a possible surviving frame or
+ * worker, count each API at least as often as the larger snapshot. */
+export function joinDocumentObservations(
+  first: FingerprintObservations, last: FingerprintObservations, disjoint: boolean
+): FingerprintObservations {
+  const events = new Map<string, number>();
+  const detections = new Map<FingerprintDetectionSummary["kind"], FingerprintDetectionSummary>();
+  for (const read of [first, last]) {
+    for (const e of read.events) {
+      const earlier = events.get(e.api) ?? 0;
+      events.set(e.api, disjoint ? earlier + e.count : Math.max(earlier, e.count));
+    }
+    for (const d of read.detections) {
+      if (disjoint) mergeFingerprintDetection(detections, d);
+      else if ((detections.get(d.kind)?.count ?? -1) < d.count) detections.set(d.kind, cloneFingerprintDetection(d));
+    }
+  }
+  return {
+    events: Array.from(events, ([api, count]) => ({ api, count })).sort((a,b) => b.count - a.count || a.api.localeCompare(b.api)),
+    detections: [...detections.values()].sort((a,b) => b.count - a.count || a.kind.localeCompare(b.kind))
+  };
+}
 
 function mergeFingerprintDetection(
   detections: Map<FingerprintDetectionSummary["kind"], FingerprintDetectionSummary>,

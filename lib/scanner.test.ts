@@ -1918,17 +1918,17 @@ test("HTTP-200 robot pages and unavailable subject collectors fail quality and s
     assert.equal(result.consentInteraction, undefined, "the interstitial's decoy consent control must not be clicked");
     assert.equal(measurement.measurement.qualityFacts.botWallTitleMatched, true);
     assert.deepEqual(measurement.measurement.detectors["consent-banner"], {
-      version: "consent-control-and-state@5",
+      version: "consent-control-and-state@6",
       status: "skipped",
       reason: "load-failed"
     });
     assert.deepEqual(measurement.measurement.detectors["keystroke-exfiltration"], {
-      version: "synthetic-sentinel@6",
+      version: "synthetic-sentinel@7",
       status: "skipped",
       reason: "load-failed"
     });
     assert.deepEqual(measurement.measurement.detectors["privacy-policy"], {
-      version: "policy-text-cross-check@16",
+      version: "policy-text-cross-check@17",
       status: "skipped",
       reason: "load-failed"
     });
@@ -1954,7 +1954,7 @@ test("HTTP-200 robot pages and unavailable subject collectors fail quality and s
     );
     assert.equal(zillow.result.summary.status, 403);
     assert.deepEqual(zillow.measurement.measurement.detectors["privacy-policy"], {
-      version: "policy-text-cross-check@16",
+      version: "policy-text-cross-check@17",
       status: "skipped",
       reason: "load-failed"
     });
@@ -1977,7 +1977,7 @@ test("HTTP-200 robot pages and unavailable subject collectors fail quality and s
       options
     );
     assert.deepEqual(policyCap.measurement.measurement.detectors["privacy-policy"], {
-      version: "policy-text-cross-check@16",
+      version: "policy-text-cross-check@17",
       status: "skipped",
       reason: "evidence-cap-reached"
     });
@@ -2041,17 +2041,17 @@ test("HTTP-200 robot pages and unavailable subject collectors fail quality and s
       true
     );
     assert.deepEqual(unavailable.measurement.measurement.detectors["consent-banner"], {
-      version: "consent-control-and-state@5",
+      version: "consent-control-and-state@6",
       status: "skipped",
       reason: "load-failed"
     });
     assert.deepEqual(unavailable.measurement.measurement.detectors["keystroke-exfiltration"], {
-      version: "synthetic-sentinel@6",
+      version: "synthetic-sentinel@7",
       status: "skipped",
       reason: "load-failed"
     });
     assert.deepEqual(unavailable.measurement.measurement.detectors["privacy-policy"], {
-      version: "policy-text-cross-check@16",
+      version: "policy-text-cross-check@17",
       status: "skipped",
       reason: "load-failed"
     });
@@ -2179,17 +2179,17 @@ test("the recorded HTTP status is the frozen subject's document after a script r
     assert.equal(blocked.result.warnings.includes(SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_WARNING), false);
     assert.equal(blocked.result.consentInteraction, undefined);
     assert.deepEqual(blocked.measurement.measurement.detectors["consent-banner"], {
-      version: "consent-control-and-state@5",
+      version: "consent-control-and-state@6",
       status: "skipped",
       reason: "load-failed"
     });
     assert.deepEqual(blocked.measurement.measurement.detectors["keystroke-exfiltration"], {
-      version: "synthetic-sentinel@6",
+      version: "synthetic-sentinel@7",
       status: "skipped",
       reason: "load-failed"
     });
     assert.deepEqual(blocked.measurement.measurement.detectors["privacy-policy"], {
-      version: "policy-text-cross-check@16",
+      version: "policy-text-cross-check@17",
       status: "skipped",
       reason: "load-failed"
     });
@@ -2302,9 +2302,11 @@ test("scanSite stages live phase-aware readbacks while returning only v1", { tim
     assert.deepEqual(receivedFinalGpcHeaders, ["1"]);
     assert.deepEqual(staged.measurement.phases.map((phase) => phase.kind), ["passive-load", "active-probe"]);
     assert.equal(Object.keys(staged.measurement.detectors).length, 6);
-    assert.equal(staged.measurement.detectors["fingerprint-heuristics"].status, "complete");
+    // A client-side redirect discarded the first document before readout.
+    assert.equal(staged.measurement.detectors["fingerprint-heuristics"].status, "partial");
+    assert.ok(result.warnings.includes(FINGERPRINT_OBSERVER_CAPTURE_LOSS_WARNING));
     assert.deepEqual(staged.measurement.detectors["keystroke-exfiltration"], {
-      version: "synthetic-sentinel@6",
+      version: "synthetic-sentinel@7",
       status: "complete",
       phaseId: 1
     });
@@ -2628,7 +2630,7 @@ test("keystroke candidate overflow records exact detector-output truncation", { 
     assert.deepEqual(
       measurement.measurement.detectors["keystroke-exfiltration"],
       {
-        version: "synthetic-sentinel@6",
+        version: "synthetic-sentinel@7",
         status: "partial",
         reason: "evidence-cap-reached",
         phaseId: activePhase.phaseId
@@ -3209,7 +3211,7 @@ for (const pixelBodyCase of pixelBodyCases) {
 
       assert.equal(result.warnings.includes(PIXEL_DECODE_CAPTURE_LOSS_WARNING), true);
       assert.deepEqual(measurement.measurement.detectors["pixel-events"], {
-        version: "pixel-request-decoder@6",
+        version: "pixel-request-decoder@7",
         status: "partial",
         reason: pixelBodyCase.reason,
         phaseId: 0
@@ -3342,7 +3344,7 @@ test("scanSite marks fingerprint coverage partial when a poisoned main frame is 
       }
     );
     assert.deepEqual(staged!.measurement.detectors["fingerprint-heuristics"], {
-      version: "fingerprint-observer@15",
+      version: "fingerprint-observer@16",
       status: "partial",
       reason: "scan-failed",
       phaseId: 0
@@ -3438,7 +3440,7 @@ test("passive fingerprint loss remains causal when the consent snapshot is later
     assert.deepEqual(
       staged.measurement.detectors["fingerprint-heuristics"],
       {
-        version: "fingerprint-observer@15",
+        version: "fingerprint-observer@16",
         status: "partial",
         reason: "scan-failed",
         phaseId: consentPhase.phaseId
@@ -3554,8 +3556,8 @@ const PROBE_THEN_REGISTER_SCRIPT =
   '  canvas.getContext("2d").fillText("abcdefghijklmnop", 0, 16);' +
   "  canvas.toDataURL();" +
   '  const gl = document.querySelector("#g").getContext("webgl");' +
-  "  gl.getParameter(37446);" +
-  "  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));" +
+  "  gl.getExtension('WEBGL_debug_renderer_info'); gl.getParameter(37446);" +
+  "  gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(1024));" +
   '  const field = document.querySelector("#field");' +
   '  ["input","keydown","change","paste"].forEach(type => field.addEventListener(type, () => undefined));' +
   "};";
@@ -3653,7 +3655,7 @@ test("a saturated listener stack publishes the frame's canvas and WebGL evidence
     // the detector status, the capture-loss ledger, and the v1 warning. Every
     // frame was read, so the v1 line is the listener one, never the frame one.
     assert.deepEqual(staged.measurement.detectors["fingerprint-heuristics"], {
-      version: "fingerprint-observer@15",
+      version: "fingerprint-observer@16",
       status: "partial",
       reason: "scan-failed",
       phaseId: 0
@@ -3789,7 +3791,7 @@ test("a passive read with bounded listener attribution cannot credit a later rec
       "no fingerprint detection may be credited to the consent phase"
     );
     assert.deepEqual(staged.measurement.detectors["fingerprint-heuristics"], {
-      version: "fingerprint-observer@15",
+      version: "fingerprint-observer@16",
       status: "partial",
       reason: "scan-failed",
       phaseId: consentPhase.phaseId
@@ -4372,10 +4374,10 @@ test("excluded privacy-policy traffic cannot censor the main visit's request evi
   }
 });
 
-test("a direct PDF privacy policy completes through the bounded scan proxy", { timeout: 20_000 }, async () => {
+test("a direct PDF privacy policy completes through the bounded scan proxy", { timeout: 30_000 }, async () => {
   const policyText =
     "Privacy Policy. We collect information and use cookies for analytics and advertising. ".repeat(12);
-  const policyPdf = policyPdfFixture(policyText);
+  let policyPdf = policyPdfFixture(policyText);
   const upstream = createServer((request, response) => {
     if (request.url === "/privacy-policy.pdf") {
       response.writeHead(200, {
@@ -4396,7 +4398,7 @@ test("a direct PDF privacy policy completes through the bounded scan proxy", { t
   assert.ok(address && typeof address === "object");
 
   try {
-    const { result, measurement: staged } = await scanSiteWithMeasurement(
+    const read = () => scanSiteWithMeasurement(
       { url: "http://policy-pdf.test/", device: "desktop", gpcEnabled: false, consentMode: "observe" },
       {
         publicUrlAlreadyVerified: true,
@@ -4407,10 +4409,11 @@ test("a direct PDF privacy policy completes through the bounded scan proxy", { t
       }
     );
 
+    const { result, measurement: staged } = await read();
     assert.ok(result.privacyPolicy, "the PDF policy produced a stored cross-check summary");
     assert.ok((result.privacyPolicy?.policyTextLength ?? 0) >= 500);
     assert.deepEqual(staged!.measurement.detectors["privacy-policy"], {
-      version: "policy-text-cross-check@16",
+      version: "policy-text-cross-check@17",
       status: "complete",
       phaseId: 2
     });
@@ -4418,6 +4421,10 @@ test("a direct PDF privacy policy completes through the bounded scan proxy", { t
       staged!.measurement.qualityFacts.captureLoss.some((loss) => loss.detail === "policy-visit"),
       false
     );
+    policyPdf = policyPdfFixture("This brochure covers dining, parking and accommodations for visitors. ".repeat(15));
+    const brochure = await read();
+    assert.ok(!brochure.result.privacyPolicy);
+    assert.notEqual(brochure.measurement.measurement.detectors["privacy-policy"].status, "complete");
   } finally {
     await closeSharedBrowserForTests();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
@@ -4477,8 +4484,8 @@ test("a PDF privacy policy link that redirects or is missing cannot crash the pr
 
   try {
     for (const [route, expected] of [
-      ["/", { version: "policy-text-cross-check@16", status: "complete", phaseId: 2 }],
-      ["/missing", { version: "policy-text-cross-check@16", status: "failed", reason: "load-failed", phaseId: 2 }]
+      ["/", { version: "policy-text-cross-check@17", status: "complete", phaseId: 2 }],
+      ["/missing", { version: "policy-text-cross-check@17", status: "failed", reason: "load-failed", phaseId: 2 }]
     ] as const) {
       const { measurement: staged } = await scanSiteWithMeasurement(
         { url: `http://policy-pdf-hop.test${route}`, device: "desktop", gpcEnabled: false, consentMode: "observe" },
@@ -4556,7 +4563,7 @@ test("an HTTPS PDF privacy policy is requested offering HTTP/1.1 alone", { timeo
     assert.ok(offers.length > 0, "the policy fetch never reached the TLS upstream");
     for (const protocols of offers) assert.deepEqual(protocols, ["http/1.1"]);
     assert.deepEqual(staged!.measurement.detectors["privacy-policy"], {
-      version: "policy-text-cross-check@16",
+      version: "policy-text-cross-check@17",
       status: "failed",
       reason: "load-failed",
       phaseId: 2
@@ -4629,7 +4636,7 @@ test("an HTTPS PDF privacy policy completes over HTTP/1.1 through the scan proxy
     );
 
     assert.deepEqual(staged!.measurement.detectors["privacy-policy"], {
-      version: "policy-text-cross-check@16",
+      version: "policy-text-cross-check@17",
       status: "complete",
       phaseId: 2
     });
@@ -5041,7 +5048,7 @@ test("observe-mode consent timeout anchors detector and loss to the passive phas
     );
     assert.ok(passivePhase);
     assert.deepEqual(staged.measurement.detectors["consent-banner"], {
-      version: "consent-control-and-state@5",
+      version: "consent-control-and-state@6",
       status: "skipped",
       reason: "budget-unavailable",
       phaseId: passivePhase.phaseId
@@ -5327,9 +5334,9 @@ test("scanSite verifies a consent click end to end when the verification flag is
       ]),
       [
         [consentPhaseId, TCF_API_METHOD, "rejected-all", "read"],
-        [consentPhaseId, "onetrust-cookie@1", null, "unreadable"],
+        [consentPhaseId, "onetrust-cookie@2", null, "unreadable"],
         [reloadPhaseId, TCF_API_METHOD, "rejected-all", "read"],
-        [reloadPhaseId, "onetrust-cookie@1", null, "unreadable"]
+        [reloadPhaseId, "onetrust-cookie@2", null, "unreadable"]
       ]
     );
     const sequences = consent!.verificationObservations.map((observation) => observation.result.sequence);
@@ -6074,13 +6081,13 @@ test("a consent click cannot promote a sibling origin into evidence or active-in
       ["passive-load", "consent-interaction"]
     );
     assert.deepEqual(staged!.measurement.detectors["consent-banner"], {
-      version: "consent-control-and-state@5",
+      version: "consent-control-and-state@6",
       status: "partial",
       reason: "load-failed",
       phaseId: 1
     });
     assert.deepEqual(staged!.measurement.detectors["keystroke-exfiltration"], {
-      version: "synthetic-sentinel@6",
+      version: "synthetic-sentinel@7",
       status: "skipped",
       reason: "load-failed"
     });
@@ -6229,7 +6236,7 @@ test("a consent control that never responds is disclosed as a click, not an empt
     assert.doesNotMatch(consentWarnings[0], /no recognizable control was found/);
     assert.equal(v1ResultDisplayFacts(result).claims["consent-banner"].allowed, false);
     assert.deepEqual(staged!.measurement.detectors["consent-banner"], {
-      version: "consent-control-and-state@5",
+      version: "consent-control-and-state@6",
       status: "partial",
       reason: "scan-failed",
       phaseId: 1
@@ -6314,7 +6321,7 @@ test("an unrelated detached subframe is disclosed as lost coverage, not a page t
     // The probe lost at least one frame, so it must disclose incomplete
     // coverage; the top document never navigated, so it may not say otherwise.
     assert.match(consentWarnings[0], /one or more frames could not be read/);
-    assert.match(consentWarnings[0], /no control was clicked/);
+    assert.match(consentWarnings[0], /was clicked is unknown/);
     assert.doesNotMatch(consentWarnings[0], /moved out from under the search/);
     assert.doesNotMatch(consentWarnings[0], /no recognizable control was found/);
     assert.equal(v1ResultDisplayFacts(result).claims["consent-banner"].allowed, false);
@@ -6525,7 +6532,7 @@ test("post-consent cross-site reload evidence is rejected and the active input p
     );
     const reloadPhase = staged!.measurement.phases.find((phase) => phase.kind === "post-choice-reload")!;
     assert.deepEqual(staged!.measurement.detectors["keystroke-exfiltration"], {
-      version: "synthetic-sentinel@6",
+      version: "synthetic-sentinel@7",
       status: "skipped",
       reason: "load-failed"
     });

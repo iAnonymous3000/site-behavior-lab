@@ -291,6 +291,14 @@ export function runCensorshipNotes(run: RunView): string[] {
   const notes: string[] = [];
   for (const reason of run.quality.reasons) {
     if (reason !== "http-error-status") notes.push(qualityReasonNote(run, reason));
+    if (reason === "capture-loss:fingerprint-observer" && run.quality.origin !== "recorded") {
+      // A short-lived shared worker can end with the frame that started it.
+      // The legacy reason covers both losses, but neither explains the other.
+      const lines = fingerprintObserverLossLines(run);
+      if (lines.sharedWorkersEndedAtOnce && !notes.includes(FINGERPRINT_SHARED_WORKERS_ENDED_AT_ONCE_NOTE)) {
+        notes.push(FINGERPRINT_SHARED_WORKERS_ENDED_AT_ONCE_NOTE);
+      }
+    }
   }
   if (run.quality.byFamily) {
     for (const [family, entry] of Object.entries(run.quality.byFamily)) {

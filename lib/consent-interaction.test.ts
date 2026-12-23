@@ -187,6 +187,20 @@ test("generic consent labels require bounded banner context while known CMP sele
   try {
     const page = await newConsentPage(browser);
 
+    for (const wrapper of [
+      '<div class="cmp-newsletter"><button>I agree</button><button>No thanks</button></div>',
+      '<div id="__next"><main><button>I agree</button><button>No thanks</button></main><footer>Cookies</footer></div>'
+    ]) {
+      await page.setContent(wrapper);
+      assert.equal(await page.evaluate(findVisibleConsentControl, consentVisibilityArgs(SHADOW_ROOT_CAPABILITY)), false);
+      for (const choice of ["accept-all", "reject-all"] as const) {
+        assert.deepEqual(await page.evaluate(findAndClickConsentControl, consentClickArgs(choice, SHADOW_ROOT_CAPABILITY)),
+          { clicked: false, dispatched: 0 });
+      }
+    }
+    await page.setContent('<div class="cmp-wrapper"><button>I agree</button></div>');
+    assert.equal(await page.evaluate(findVisibleConsentControl, consentVisibilityArgs(SHADOW_ROOT_CAPABILITY)), true);
+
     await page.setContent(`<!doctype html><body>
       <button id="standalone-agree">I agree</button>
       <button id="standalone-decline">No thanks</button>
@@ -1093,7 +1107,7 @@ test("the consent click never submits a form, while link and non-submit controls
         // keep that visible as a value instead of an exception.
         .catch((error: unknown) => ({ evaluateError: String(error) }));
 
-    for (const path of ["/bare-button", "/input-submit"]) {
+    for (const path of ["/bare-button", "/input-submit", "/nested-submit", "/label-submit"]) {
       await page.goto(`${origin}${path}`);
       const outcome = await click();
       await page.waitForTimeout(300);
@@ -1138,6 +1152,15 @@ const FORM_FIXTURE_REACT_SCRIPT = `<script>
     });
   </script>`;
 const FORM_FIXTURE_PAGES: Record<string, string> = {
+  "/nested-submit": `<!doctype html><title>banner</title><body>
+    <form method="post" action="/newsletter">
+      <button><span id="onetrust-accept-btn-handler">Accept all</span></button>
+    </form>${FORM_FIXTURE_REACT_SCRIPT}</body>`,
+  "/label-submit": `<!doctype html><title>banner</title><body>
+    <form method="post" action="/newsletter">
+      <label for="ok"><span id="onetrust-accept-btn-handler">Accept all</span></label>
+      <button id="ok">Save</button>
+    </form>${FORM_FIXTURE_REACT_SCRIPT}</body>`,
   "/bare-button": `<!doctype html><title>banner</title><body>
     <form method="post" action="/newsletter">
       ${FORM_FIXTURE_BANNER_TEXT}

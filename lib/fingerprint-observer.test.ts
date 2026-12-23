@@ -34,8 +34,9 @@ const PROBE_THEN_REGISTER_SCRIPT =
   '  canvas.getContext("2d").fillText("abcdefghijklmnop", 0, 16);' +
   "  canvas.toDataURL();" +
   '  const gl = document.querySelector("#g").getContext("webgl");' +
-  "  gl.getParameter(37446);" +
-  "  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));" +
+  '  gl.getExtension("WEBGL_debug_renderer_info"); gl.getParameter(37446);' +
+  "  gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(1024));" +
+  '  window.completedGraphics = true;' +
   '  const field = document.querySelector("#field");' +
   '  ["input","keydown","change","paste"].forEach(type => field.addEventListener(type, () => undefined));' +
   "};";
@@ -547,20 +548,15 @@ test("stack-reader integrity exits still withhold the whole frame after canvas a
       await page.waitForTimeout(50);
       const inPage = await page.evaluate(() => {
         const fingerprintWindow = window as Window & {
-          __siteBehaviorLabFingerprintEvents?: Record<string, number>;
+          completedGraphics?: boolean;
           __siteBehaviorLabFingerprintSnapshot?: () => unknown;
         };
         return {
-          events: { ...fingerprintWindow.__siteBehaviorLabFingerprintEvents },
+          completedGraphics: fingerprintWindow.completedGraphics,
           snapshot: fingerprintWindow.__siteBehaviorLabFingerprintSnapshot?.()
         };
       });
-      assert.equal(inPage.events["canvas.toDataURL"], 1, `${label}: the canvas readback was recorded`);
-      assert.equal(
-        inPage.events["webgl.getParameter.UNMASKED_RENDERER_WEBGL"],
-        1,
-        `${label}: the WebGL renderer read was recorded`
-      );
+      assert.equal(inPage.completedGraphics, true, `${label}: both reads finished before the integrity exit`);
       assert.equal(inPage.snapshot, null, `${label}: an integrity exit withholds the whole frame`);
       const coverage = await collectFingerprintObservationsWithCoverage(page.frames());
       assert.deepEqual(
@@ -1866,8 +1862,8 @@ test("fingerprintObserverInitScript keeps OffscreenCanvas WebGL evidence unchang
       await runCase(() => {
         const gl = new OffscreenCanvas(32, 32).getContext("webgl");
         if (!gl) throw new Error("missing offscreen webgl context");
-        gl.getParameter(37446);
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+        gl.getExtension('WEBGL_debug_renderer_info'); gl.getParameter(37446);
+        gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(1024));
         const context = new OffscreenCanvas(200, 60).getContext("2d");
         if (!context) throw new Error("missing offscreen 2d context");
         context.fillText("abcdefghijklmnopqrstuvwxyz0123", 0, 30);
@@ -3270,7 +3266,7 @@ test("fingerprintObserverInitScript flags WebGL entropy reads", () => {
     const context = new harness.WebGL();
 
     context.getParameter(37446);
-    context.readPixels();
+    context.readPixels(0, 0, 16, 16);
 
     const snapshot = readSnapshot(harness.window);
     assert.deepEqual(snapshot.detections, [
@@ -3298,7 +3294,7 @@ test("fingerprintObserverInitScript requires both WebGL parameter and pixel entr
   // them apart only by evidence shape (isSingleSignalWebglDetection). Pinned
   // beside the detector version: changing the rule needs a version bump and
   // a reader that keys on it, so re-pin both together.
-  assert.equal(DETECTOR_VERSIONS["fingerprint-heuristics"], "fingerprint-observer@15");
+  assert.equal(DETECTOR_VERSIONS["fingerprint-heuristics"], "fingerprint-observer@16");
 
   const parameterHarness = installWebglHarness();
   try {
@@ -3315,7 +3311,7 @@ test("fingerprintObserverInitScript requires both WebGL parameter and pixel entr
   try {
     fingerprintObserverInitScript();
     const pixelContext = new pixelHarness.WebGL();
-    pixelContext.readPixels();
+    pixelContext.readPixels(0, 0, 16, 16);
 
     assert.deepEqual(readSnapshot(pixelHarness.window).detections, []);
   } finally {
@@ -3328,7 +3324,7 @@ test("fingerprintObserverInitScript requires both WebGL parameter and pixel entr
     fingerprintObserverInitScript();
     const bothContext = new bothHarness.WebGL();
     bothContext.getParameter(37446);
-    bothContext.readPixels();
+    bothContext.readPixels(0, 0, 16, 16);
     emitted = readSnapshot(bothHarness.window).detections;
   } finally {
     bothHarness.restore();
@@ -3611,19 +3607,16 @@ test("fingerprintObserverInitScript preserves canvas provenance through ImageBit
   }
 });
 
-test("fingerprintObserverInitScript exposes only immutable event snapshots", () => {
+test("fingerprintObserverInitScript exposes only a serialized snapshot", () => {
   const harness = installCanvasHarness();
   try {
     fingerprintObserverInitScript();
     const canvas = new harness.Canvas();
     canvas.toDataURL();
 
-    const exposed = harness.window.__siteBehaviorLabFingerprintEvents as Record<string, number>;
-    assert.equal(Object.isFrozen(exposed), true);
-    assert.equal(Reflect.deleteProperty(exposed, "canvas.toDataURL"), false);
-    assert.equal(Reflect.set(exposed, "canvas.toDataURL", Number.MAX_SAFE_INTEGER), false);
-    assert.equal(Reflect.set(exposed, "forged.api", Number.MAX_SAFE_INTEGER), false);
-    assert.notEqual(exposed, harness.window.__siteBehaviorLabFingerprintEvents);
+    assert.equal(Object.hasOwn(harness.window, "__siteBehaviorLabFingerprintEvents"), false);
+    const exposed = readSnapshot(harness.window);
+    Reflect.set(exposed.events, "forged.api", Number.MAX_SAFE_INTEGER);
     assert.equal(typeof readRawSnapshot(harness.window), "string");
     const snapshot = readSnapshot(harness.window);
     assert.deepEqual(snapshot.events, { "canvas.toDataURL": 1 });
@@ -3878,7 +3871,7 @@ test("fingerprintObserverInitScript bounds only listener attribution when a list
 
 function frameWithEvents(events: Record<string, number>) {
   return {
-    evaluate: async () => events
+    evaluate: async () => JSON.stringify({ events, detections: [] })
   };
 }
 
@@ -3887,7 +3880,7 @@ function frameWithSnapshot(snapshot: {
   events: Record<string, number>;
 }) {
   return {
-    evaluate: async () => snapshot
+    evaluate: async () => JSON.stringify(snapshot)
   };
 }
 
@@ -4000,7 +3993,7 @@ function installWebglHarness() {
       return "renderer";
     }
 
-    readPixels() {
+    readPixels(..._args: number[]) {
       return undefined;
     }
   }
@@ -4324,3 +4317,147 @@ function readRawSnapshot(fakeWindow: Record<string, unknown>): unknown {
   const snapshotFn = snapshot as () => unknown;
   return snapshotFn();
 }
+
+test("canvas evidence belongs to the pixels at read time", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(fingerprintObserverInitScript, "example.org");
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<canvas></canvas>" }));
+  for (const step of ["read-first", "resize", "clear", "reset", "split-size", "emoji", "partial-clear", "after", "async"]) {
+    await page.goto("https://example.org/");
+    await page.evaluate(async step => {
+      const canvas = document.querySelector("canvas")!;
+      const ctx = canvas.getContext("2d")!;
+      const draw = () => ctx.fillText("abcdefghijklmnop", 0, 10);
+      if (step === "async") {
+        const c = new OffscreenCanvas(300, 32);
+        const context = c.getContext("2d")!;
+        const before = c.convertToBlob();
+        context.fillText("abcdefghijklmnop", 0, 10);
+        await before;
+        return;
+      }
+      if (step === "read-first") { canvas.toDataURL(); draw(); return; }
+      if (step === "split-size") {
+        canvas.height = 10; draw(); canvas.toDataURL();
+        canvas.height = 300; canvas.width = 10; draw();
+      } else if (step === "emoji") ctx.fillText("🍐🥦🍎🌿🥥🍭🍋🍀🍁", 0, 10);
+      else draw();
+      if (step === "resize") canvas.width = canvas.width;
+      if (step === "clear") ctx.clearRect(-1, -1, canvas.width + 1, canvas.height + 1);
+      if (step === "partial-clear") ctx.clearRect(200, 5, 50, 60);
+      if (step === "reset") ctx.reset();
+      canvas.toDataURL();
+      if (step === "after") { ctx.reset(); ctx.fillText("012345678901", 0, 10); }
+    }, step);
+    const signals = (await collectFingerprintObservationsWithCoverage(page.frames())).observations.detections;
+    const hit = signals.find(d => d.kind === "canvas-fingerprinting");
+    assert.equal(Boolean(hit), ["partial-clear", "after"].includes(step), step);
+    if (hit) assert.equal(hit.evidence.maxDistinctTextCharacters, 16);
+  }
+});
+
+test("an inline caller does not hide a named third-party listener or let inherited getters break registration", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(fingerprintObserverInitScript, "example.org");
+  await page.route("**/*", route => route.fulfill(route.request().url().endsWith("recorder.js") ? {
+    contentType: "text/javascript", body: `window.register = function() {
+      for (const type of ["input","change","keydown","paste"]) document.querySelector("input").addEventListener(type, () => {});
+    };
+    Object.defineProperty(register, "name", {value: "https://example.org/fake"});`
+  } : { contentType: "text/html", body: `<input><script src="https://vendor.example/recorder.js"></script>
+    <script>
+    Object.prototype.get = () => true;
+    try { register(); window.success = true; } finally { delete Object.prototype.get; }
+    </script>` }));
+  await page.goto("https://example.org/");
+  assert.equal(await page.evaluate("window.success"), true);
+  const observed = await collectFingerprintObservationsWithCoverage(page.frames());
+  assert.match(JSON.stringify(observed.observations.detections), /vendor\.example/);
+});
+
+test("WebGL requires a successful identity read and a substantial pixel call on its own context", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(fingerprintObserverInitScript, "fixture.example");
+  await page.route("**/*", route => route.fulfill({ body: "<body>Fixture", contentType: "text/html" }));
+  for (const scenario of ["disabled", "small", "split", "string", "coerced"]) {
+    await page.goto("https://fixture.example/");
+    const calls = await page.evaluate(s => {
+      const a = new OffscreenCanvas(32,32).getContext("webgl")!;
+      const b = new OffscreenCanvas(32,32).getContext("webgl")!;
+      if (s !== "disabled" && !a.getExtension("WEBGL_debug_renderer_info")) throw new Error("No extension");
+      let coercions = 0;
+      a.getParameter(s === "coerced" ? { valueOf() { coercions++; return 37446 + 2 ** 32; } } as unknown as number
+        : "37446" as unknown as number);
+      const gl = s === "split" ? b : a;
+      const size = s === "small" ? 1 : 16;
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(1024));
+      return coercions;
+    }, scenario);
+    assert.equal(calls, Number(scenario === "coerced"));
+    const { observations } = await collectFingerprintObservationsWithCoverage(page.frames());
+    assert.equal(observations.detections.some(d => d.kind === "webgl-fingerprinting"),
+      ["string", "coerced"].includes(scenario), scenario);
+    assert.ok(observations.events.some(e => e.api === "webgl.readPixels"));
+  }
+});
+
+test("audio requires a rendered offline graph with another observed node in that same graph", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(fingerprintObserverInitScript, "fixture.example");
+  await page.route("**/*", route => route.fulfill({ body: "<body>Fixture", contentType: "text/html" }));
+  await page.goto("https://fixture.example/");
+  const read = async () => (await collectFingerprintObservationsWithCoverage(page.frames())).observations;
+  await page.evaluate(async () => {
+    const live = new AudioContext();
+    live.createAnalyser();
+    await live.close();
+    const separate = new OfflineAudioContext(1, 512, 44100);
+    separate.createOscillator();
+    await new OfflineAudioContext(1, 512, 44100).startRendering();
+  });
+  const before = await read();
+  assert.ok(before.events.some(e => e.api === "audio.createAnalyser"));
+  assert.ok(!before.detections.some(d => d.kind === "audio-fingerprinting"));
+  await page.evaluate(async () => {
+    const graph = new OfflineAudioContext(1, 512, 44100);
+    new OscillatorNode(graph).connect(new DynamicsCompressorNode(graph)).connect(new AnalyserNode(graph));
+    await graph.startRendering();
+  });
+  const hit = (await read()).detections.find(d => d.kind === "audio-fingerprinting");
+  assert.ok(hit);
+  assert.equal(hit.evidence.analyserCalls, 1);
+  assert.equal(hit.evidence.offlineRenderCalls, 1);
+  assert.equal(hit.evidence.oscillatorCalls, 1);
+  assert.equal(hit.evidence.compressorCalls, 1);
+});
+
+test("WebRTC aliases preserve native constructor identity and prototype access", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(fingerprintObserverInitScript, "fixture.example");
+  await page.route("**/*", route => route.fulfill({ body: "<body>Fixture", contentType: "text/html" }));
+  await page.goto("https://fixture.example/");
+  const valid = await page.evaluate(() => {
+    const C = RTCPeerConnection.prototype.constructor as typeof RTCPeerConnection;
+    const alias = Reflect.get(window, "webkitRTCPeerConnection");
+    class Extended extends C {}
+    const peer = new Extended({ iceServers: [] });
+    peer.createDataChannel("local");
+    peer.close();
+    return peer instanceof RTCPeerConnection && peer instanceof Extended && (!alias || alias === C) &&
+      C === RTCPeerConnection && C.name === "RTCPeerConnection";
+  });
+  assert.equal(valid, true);
+  const { observations } = await collectFingerprintObservationsWithCoverage(page.frames());
+  const hit = observations.detections.find(d => d.kind === "webrtc-fingerprinting");
+  assert.equal(hit?.evidence.constructorCalls, 1);
+});

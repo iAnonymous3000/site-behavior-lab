@@ -1402,15 +1402,13 @@ test("a scrubbed policy claim is never checkable, so a scrub cannot add a findin
   const checkable = (quote: string) =>
     isCurrentlyCheckablePolicyClaim({ kind: "no-selling-or-sharing", quote });
   const sentences = [
-    // Checkable raw: the span's "." ended the governed clause, so a bare
-    // scrub would move the later ";" inside it and drop a finding.
+    // Contact information and trailing qualifiers make these sentences
+    // ineligible for a complete standalone promise, even before redaction.
     "We do not sell or share your personal information, email privacy@acme.com; we reply within 30 days.",
-    // Not checkable raw because of the ":" in the URL; a bare scrub would
-    // make a finding appear that the evidence never supported.
     "We do not sell or share your personal information, see https://acme.com/ccpa for details.",
     "We do not sell or share your personal information, write to privacy@acme.com with questions."
   ];
-  assert.deepEqual(sentences.map(checkable), [true, false, true], "the raw baseline this test relies on");
+  assert.deepEqual(sentences.map(checkable), [false, false, false], "qualifiers never establish a blanket promise");
   for (const sentence of sentences) {
     const published = redactQuote(sentence, "no-selling-or-sharing");
     assert.notEqual(published, sentence);

@@ -2153,3 +2153,20 @@ test("a Shields-matched beacon on a token tenant builds generalized, grounded, a
   });
   assert.equal(bundle.manifest.reportId, `20260727-${"f".repeat(32)}`);
 });
+
+test("a host-only cookie on a public suffix discloses losses without invalidating a visit", () => {
+  const input = baseInput();
+  const cookie = { name: "_octo", domain: "github.io", path: "/", sameSite: "Lax", secure: true,
+    httpOnly: false, session: false, thirdParty: true };
+  input.evidence.cookiesFinal.push(cookie, { ...cookie, domain: ".example.com", thirdParty: false });
+  input.evidence.cookieMutations.push({ phaseId: 0, op: "added", cookie });
+  const report = buildNodeScanReportV2R2(input);
+  assert.equal(input.evidence.cookiesFinal.length, 2);
+  assert.deepEqual(report.run.evidence.cookiesFinal.map(c => c.domain), [".example.com"]);
+  assert.deepEqual(report.run.evidence.cookieMutations, []);
+  for (const detail of ["public-cookie-mutations", "public-cookie-final"]) {
+    assert.ok(report.run.qualityFacts.captureLoss.some(loss =>
+      loss.detail === detail && loss.family === "cookies" && loss.kind === "dropped" && loss.count === 1));
+  }
+  assert.deepEqual(scanReportV2R2SemanticViolations(toPublicScanReportR2(report)), []);
+});

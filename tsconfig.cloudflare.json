@@ -14,7 +14,6 @@
     "lib/fingerprint-observer.ts",
     "lib/report-url.ts",
     "lib/scan-runtime.ts",
-    "lib/scan-result-builder.ts",
     "lib/types.ts",
     "lib/url-normalization.ts"
   ],

@@ -592,6 +592,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "host-cap-reached": "the per-visit CNAME host lookup limit was reached",
   "websocket-cap-reached": "the per-visit WebSocket recording limit was reached",
   "websocket-frame-cap-reached": "the per-visit WebSocket frame capture limit was reached",
+  "typing-search-send-excluded": "a request address to a search or location service contained the test value and was excluded from the transmission count",
   "payload-inspection-incomplete": "the scanner could not inspect the full contents of some outgoing messages",
   "beacon-decoding-incomplete": "the scanner could not decode all recorded analytics messages",
   "beacon-evidence-invalid": "a beacon has an invalid request count or identifier category",
@@ -877,6 +878,7 @@ export type KeystrokeSummaryV3 = {
   discovery?: {
     limits: InputDiscoveryLimitV3[];
     searchExcluded: number;
+    excludedSearchSends?: number;
     /** Only an explicitly named local test. Never retain DOM text or field identifiers. */
     scenarioSha256?: string;
   };
@@ -1762,7 +1764,9 @@ function validateArm(
     }
     if (ks.discovery !== undefined) {
       const d = ks.discovery;
-      if (!isPlainObjectV3(d) || Object.keys(d).some(k => k !== "limits" && k !== "searchExcluded" && k !== "scenarioSha256") ||
+      if (!isPlainObjectV3(d) || Object.keys(d).some(k => k !== "excludedSearchSends" && k !== "limits" && k !== "searchExcluded" && k !== "scenarioSha256") ||
+          (d.excludedSearchSends !== undefined && (!Number.isSafeInteger(d.excludedSearchSends) ||
+            d.excludedSearchSends <= 0 || arm.probes?.keystrokes?.status === "complete")) ||
           (d.scenarioSha256 !== undefined && (typeof d.scenarioSha256 !== "string" || !/^[a-f0-9]{64}$/.test(d.scenarioSha256))) ||
           !Number.isSafeInteger(d.searchExcluded) || d.searchExcluded < 0 || !Array.isArray(d.limits) ||
           d.limits.some(x => !INPUT_DISCOVERY_LIMITS.includes(x)) || new Set(d.limits).size !== d.limits.length) {

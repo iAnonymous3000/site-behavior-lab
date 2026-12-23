@@ -1637,8 +1637,8 @@ async function probe(name, origin) {
     fontContext.measureText("mmmmmmmmmmlli");
   }
   const gl = new OffscreenCanvas(16, 16).getContext("webgl");
-  gl.getParameter(37446);
-  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  gl.getExtension('WEBGL_debug_renderer_info'); gl.getParameter(37446);
+  gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(1024));
   await fetch(origin + "/done/" + name);
 }
 `;
@@ -2034,8 +2034,8 @@ test("real Chromium: a worker the page terminates while the channel holds it is 
  */
 test("real Chromium: a worker of a document the page navigated away from is not credited, and a current document's closed worker is", { timeout: 60_000 }, async (t) => {
   const webglSource =
-    "const gl = new OffscreenCanvas(16, 16).getContext('webgl'); gl.getParameter(37446); " +
-    "gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));";
+    "const gl = new OffscreenCanvas(16, 16).getContext('webgl'); gl.getExtension('WEBGL_debug_renderer_info'); gl.getParameter(37446); " +
+    "gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(1024));";
   const { origin, done } = await startWorkerFixture(t, {
     page: `<!doctype html><title>owner scope</title><script>
       if (location.search === "") {

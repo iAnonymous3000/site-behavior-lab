@@ -212,9 +212,10 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       const canvasObj = ctx && ctx.canvas ? ctx.canvas : null;
       const meta = getCanvasMeta(canvasObj);
       meta.textWrites += 1;
-      const str = String(textVal || "");
-      for (let i = 0; i < str.length && meta.chars.size < 64; i += 1) {
-        meta.chars.add(str[i]);
+      const str = typeof textVal === "string" ? textVal : "";
+      for (const character of str) {
+        if (meta.chars.size >= 64) break;
+        meta.chars.add(character);
       }
       return {
         ctx: canvasContextId,

@@ -276,8 +276,10 @@ test("unreadable binary gzip frames leave the typing result partial without losi
   // The wrapper contains the encoded token, but the decoded bytes do not.
   const wrapper = "X" + Buffer.from(canary).toString("base64url") + "Y";
   assert.equal(Buffer.from(wrapper, "base64").includes(canary), false);
-  send(wrapper);
   assert.deepEqual(inspect(), { coverage: { status: "complete" }, leaks: [] });
+  send(wrapper);
+  // These bytes are opaque. They establish neither a send nor its absence.
+  assert.deepEqual(inspect(), { coverage: { status: "partial", reason: "payload-inspection-incomplete" }, leaks: [] });
   send(truncated);
   const partial = { status: "partial", reason: "payload-inspection-incomplete" };
   assert.deepEqual(inspect(), { coverage: partial, leaks: [] });

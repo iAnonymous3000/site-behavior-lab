@@ -44,15 +44,15 @@ export {
   isDetectorReasonForStatus
 } from "./detector-status-contract";
 
-export const DETECTOR_REGISTRY_VERSION = "node-detectors-v29";
+export const DETECTOR_REGISTRY_VERSION = "node-detectors-v30";
 
 export const DETECTOR_VERSIONS: Readonly<Record<DetectorId, string>> = {
-  "fingerprint-heuristics": "fingerprint-observer@15",
-  "keystroke-exfiltration": "synthetic-sentinel@6",
+  "fingerprint-heuristics": "fingerprint-observer@16",
+  "keystroke-exfiltration": "synthetic-sentinel@7",
   "cname-uncloaking": "dns-cname-chain@6",
-  "pixel-events": "pixel-request-decoder@6",
-  "consent-banner": "consent-control-and-state@5",
-  "privacy-policy": "policy-text-cross-check@16"
+  "pixel-events": "pixel-request-decoder@7",
+  "consent-banner": "consent-control-and-state@6",
+  "privacy-policy": "policy-text-cross-check@17"
 };
 
 export const FINGERPRINT_EVENT_APIS = [
@@ -291,24 +291,34 @@ export function deriveCookieMutations(
 }
 
 export function deriveStorageMutations(
-  snapshots: ReadonlyArray<{ phaseId: PhaseId; records: readonly StorageRecord[] }>
+  snapshots: ReadonlyArray<{ phaseId: PhaseId; records: readonly StorageRecord[] }>,
+  truncatedPhases: ReadonlySet<PhaseId> = new Set()
 ): StorageMutation[] {
   return deriveMutations(
     snapshots,
     (entry) => `${entry.area}\u0000${entry.key}`,
-    (phaseId, op, entry) => ({ phaseId, op, entry: { ...entry } })
+    (phaseId, op, entry) => ({ phaseId, op, entry: { ...entry } }),
+    truncatedPhases
   );
 }
 
 function deriveMutations<T, Mutation>(
   snapshots: ReadonlyArray<{ phaseId: PhaseId; records: readonly T[] }>,
   keyOf: (record: T) => string,
-  mutation: (phaseId: PhaseId, op: "added" | "changed" | "removed", record: T) => Mutation
+  mutation: (phaseId: PhaseId, op: "added" | "changed" | "removed", record: T) => Mutation,
+  truncatedPhases?: ReadonlySet<PhaseId>
 ): Mutation[] {
   const result: Mutation[] = [];
   let previous = new Map<string, T>();
+  let previousIncomplete = false;
   for (const snapshot of snapshots) {
     const current = new Map(snapshot.records.map((record) => [keyOf(record), record]));
+    const incomplete = truncatedPhases?.has(snapshot.phaseId) === true;
+    if (incomplete || previousIncomplete) {
+      previous = current;
+      previousIncomplete = incomplete;
+      continue;
+    }
     for (const [key, record] of current) {
       const before = previous.get(key);
       if (before === undefined) result.push(mutation(snapshot.phaseId, "added", record));

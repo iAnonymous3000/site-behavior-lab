@@ -45,7 +45,7 @@ test("unrelated browser calls leave room for late evidence and genuine overflow 
     const debug = gl?.getExtension("WEBGL_debug_renderer_info");
     if (gl && debug) {
       gl.getParameter(debug.UNMASKED_RENDERER_WEBGL);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(1024));
     }
     const peer = new RTCPeerConnection({ iceServers: [] });
     peer.createDataChannel("fixture");
