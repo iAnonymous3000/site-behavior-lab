@@ -266,9 +266,9 @@ explains how to raise an issue for each collection.
   rules. Historical reports cited by the corrections ledger are retention-pinned.
   The [append-only ledger](docs/corrections-ledger.md) records a new ID when
   a redacted replacement takes the place of a privacy-sensitive original.
-- The legacy v1/v2 share store keeps the newest 500 reports, though a report
-  less than 75 minutes old is never pruned to make room. This count is the
-  reference default. Operators may set a limit up to 936 reports and an age
+- The reference deployment keeps the newest 500 legacy v1/v2 shares. It
+  protects shares less than 75 minutes old from count pruning. Operators
+  may set a limit up to 936 reports and an age
   up to seven days.
 
 **Network boundary.** The public scanner refuses loopback, private, link-local,

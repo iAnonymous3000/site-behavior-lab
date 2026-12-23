@@ -256,7 +256,7 @@ export default function PrivacyPage() {
             at a capacity limit. Each link keeps its original deadline, shown on the report.
             After expiry the scanner stops serving the report. Cleanup of stored
             copies and cached PDFs can happen later. Copies others saved can outlast the link.
-            The legacy report store for archived v1/v2 shares has an operator-configurable age. By default it
+            The legacy report store for archived v1/v2 shares has an operator-configurable age. The reference deployment
             keeps only the newest{" "}
             {DEFAULT_REPORT_MAX_COUNT} shares, never pruning a share less than{" "}
             {REFERENCE_REPORT_MIN_SURVIVAL_MINUTES} minutes old so a burst of saves can briefly hold more than{" "}

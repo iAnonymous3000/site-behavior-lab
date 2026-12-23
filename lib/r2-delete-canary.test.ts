@@ -108,3 +108,20 @@ function memoryBucket(options: { corruptReadback?: boolean; failDelete?: boolean
   };
   return { api, objects, operations };
 }
+
+test("a lost write response cleans up only the exact marker and still fails the canary", async () => {
+  for (const ours of [true, false]) {
+    const bucket = memoryBucket();
+    const put = bucket.api.put;
+    bucket.api.put = async (key, value, options) => {
+      await put(key, ours ? value : "unrelated", options);
+      throw new Error("lost acknowledgement");
+    };
+    await assert.rejects(runR2DeleteCanary(bucket.api), /lost acknowledgement/);
+    assert.deepEqual([...bucket.objects.values()], ours ? [] : ["unrelated"]);
+    bucket.operations.length = 0;
+    bucket.api.put = async () => null;
+    await assert.rejects(runR2DeleteCanary(bucket.api), /conflicted/);
+    assert.deepEqual(bucket.operations, []);
+  }
+});

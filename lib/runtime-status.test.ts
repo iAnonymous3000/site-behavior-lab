@@ -7,6 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import * as adblock from "./adblock-engine";
+import * as legacyStore from "./report-store";
 import { addressComparison } from "./address-kernel-comparison";
 import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 import { R2_LIST_MAX_HEAD_CANDIDATES } from "./report-store-r2";
@@ -242,6 +243,16 @@ test("runtimeStatus reports degraded status for open local defaults", async () =
     assert.deepEqual(status.checks.encryptedWatches, { requested: false, enabled: false, readiness: "disabled" });
     assert.deepEqual(status.checks.v2ShadowEmission, { status: "disabled", backend: "none" });
     assert.equal(status.warnings.length, 3);
+    assert.ok(status.warnings.some((w) => w.includes("working directory")));
+    const configured = spawnSync(process.execPath, [script], {
+      cwd: workDir,
+      encoding: "utf8",
+      env: { ...withoutScannerEnv(), SITE_BEHAVIOR_LAB_V3_DATA_DIR: path.join(workDir, "v3") }
+    });
+    assert.equal(configured.status, 0, configured.stderr);
+    const live = JSON.parse(configured.stdout) as Awaited<ReturnType<typeof runtimeStatus>>;
+    assert.equal(live.checks.v3ReportStore.healthy, true);
+    assert.deepEqual(live.warnings, status.warnings.filter((w) => !w.includes("working directory")));
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -1317,4 +1328,42 @@ test("missing sample manifests and rejected regional entries warn without leakin
   process.env[seed] = "off";
   process.env[setting] = JSON.stringify([{ ...upstream, timeoutMs: 100 }]);
   assert.equal((await runtimeStatus(loadedAdblock)).warnings.some(x => x.includes(setting) || x.includes(seed)), false);
+});
+
+test("slow legacy maintenance stays single-flight without blocking v3 and recovery refreshes health", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  const maintain = legacyStore.maintainReportStoreRetention;
+  const hook = t.mock.method(legacyStore, "maintainReportStoreRetention", async () => {
+    await gate.promise;
+    return maintain();
+  });
+  const start = performance.now();
+  const release = setTimeout(() => gate.resolve(), 8_000);
+  let status;
+  try {
+    [status] = await Promise.all([runtimeStatus(loadedAdblock), runtimeStatus(loadedAdblock)]);
+  } finally {
+    clearTimeout(release);
+    gate.resolve();
+  }
+  assert.ok(performance.now() - start < 7_000);
+  assert.equal(status.scansAvailable, true);
+  assert.equal(status.checks.reportStore.retentionHealthy, false);
+  assert.equal(status.checks.reportStore.retentionDebtCount, null);
+  assert.ok(status.warnings.some((w) => w.includes("timed-out")));
+  assert.equal((await runtimeStatus(loadedAdblock)).checks.reportStore.retentionHealthy, true);
+  assert.equal(hook.mock.callCount(), 1);
+});
+
+test("a failed legacy pass logs only its category, once across cached health reads", async (t) => {
+  const error = t.mock.method(console, "error", () => {});
+  t.mock.method(legacyStore, "maintainReportStoreRetention", async () => {
+    throw new DOMException("sensitive locator", "TimeoutError");
+  });
+  for (let i = 0; i < 2; i++) {
+    const status = await runtimeStatus(loadedAdblock);
+    assert.equal(status.checks.reportStore.retentionHealthy, false);
+    assert.doesNotMatch(JSON.stringify(status), /sensitive locator/);
+  }
+  assert.deepEqual(error.mock.calls.map(call => call.arguments), [["[report-store] retention health probe failed", "timed-out"]]);
 });

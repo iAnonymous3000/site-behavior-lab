@@ -7,7 +7,7 @@ export type ReportStoreRetentionHealthProbeResult = {
   retention: ReportStoreMaintenanceStatus;
   checkedAt: string;
   maxAgeMs: number;
-  /** Operator-facing text. Log-only: it can name paths, buckets, and upstream bodies. */
+  /** Internal diagnostics only. Never log or publish the raw error text. */
   error: string | null;
   /** The original throw, so callers can classify it without parsing `error`. */
   errorCause: unknown;
@@ -60,10 +60,8 @@ export function createReportStoreRetentionHealthProbe(
         cached = { key: cacheKey, result, expiresAt: checkedAtMs + successTtlMs };
         return result;
       } catch (error) {
-        // A pass that rejected is the publication rule's refusal, never a
-        // continuation: a delete failed, or the store could not be read. It
-        // also read no capacity, and none is claimed: the refusal above
-        // already makes scans unavailable.
+        // Legacy publication refuses a failed maintenance pass. Independent
+        // v3 scans may remain available. Capacity was not established.
         let retention: ReportStoreMaintenanceStatus = {
           debtCount: 0,
           maintenanceRequired: true,

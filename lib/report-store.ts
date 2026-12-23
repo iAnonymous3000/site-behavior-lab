@@ -1163,9 +1163,9 @@ function reportMaxAgeMs(): number {
  * Clamped strictly below the R2 bucket's own deletion rule, for the same class
  * of reason as reportMaxCount() below but with a worse failure mode.
  *
- * Two independent retention contracts govern these bytes. This process writes
- * `retention.expiresAt` into the provenance sidecar, publishes it, and refuses
- * to delete a report before it. The bucket separately deletes everything under
+ * Two independent retention contracts govern these bytes. This process
+ * stops serving at retention.expiresAt. Count pressure may prune a bundle
+ * sooner. The bucket separately deletes everything under
  * `reports/` at REPORT_BUCKET_BACKSTOP_DAYS, unconditionally, with no exemption
  * path. Nothing tied the two together, so an operator setting this env to 30
  * produced a store that promised a 30-day permalink and a bucket that destroyed

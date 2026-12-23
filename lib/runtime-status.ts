@@ -92,7 +92,14 @@ type PublicReportStoreStatus = {
 type RuntimeStatusAdblockCheck = AdblockEngineStatus;
 
 const reportStoreRetentionHealthProbe = createReportStoreRetentionHealthProbe(
-  maintainReportStoreRetention,
+  async () => {
+    try {
+      return await maintainReportStoreRetention();
+    } catch (error) {
+      logReportStoreFailure("retention health probe", error);
+      throw error;
+    }
+  },
   reportStoreRetentionStatus
 );
 
@@ -181,15 +188,15 @@ export async function runtimeStatus(
   // The v3 and legacy APIs share the same integrity-checked engine.
   getAdblockStatus: () => Promise<RuntimeStatusAdblockCheck> = () => adblockEngineStatus(getAdblockEngine)
 ): Promise<RuntimeStatus> {
-  const adblock = await getAdblockStatus();
+  const [adblock, store, index] = await Promise.all([
+    getAdblockStatus(), safeReportStoreStatus(), checkV3StoreHealth()
+  ]);
+  // Per-request share and list checks must not mutate the cached index probe.
+  const v3Store = { ...index };
   const capability = producerCapability("node");
   const authenticated = scanAccessTokenConfigured();
-  // A misconfigured store backend (e.g. r2 selected with missing credentials)
-  // must degrade health, never crash it: /api/health is exactly the endpoint an
-  // operator checks when the configuration is broken.
-  const store = await safeReportStoreStatus();
   const egressLabel = resolveScannerEgressLabel();
-  const warnings = productionWarnings(store.status, egressLabel.status);
+  const warnings = productionWarnings(v3Store.blobBackend, egressLabel.status);
   const v3Maintenance = v3MaintenanceStatus();
   const configurationWarnings = v3ConfigurationWarnings();
   warnings.push(...configurationWarnings);
@@ -220,7 +227,6 @@ export async function runtimeStatus(
   const encryptedWatches = encryptedWatchesRuntimeCheck(durableJobs.check);
   warnings.push(...encryptedWatches.warnings);
   const egressRegion = resolveScannerEgressRegion();
-  const v3Store = { ...await checkV3StoreHealth() };
   const sharePolicy = v3Store.indexBackend === "unavailable"
     ? null
     : resolveV3SharePolicy(process.env, v3Store.indexBackend);
@@ -907,9 +913,15 @@ async function safeReportStoreStatus(): Promise<SafeReportStoreStatus> {
     };
   }
 
+  // The shared legacy maintenance pass continues under its own operation
+  // deadline. A slow pass must not block the live scanner's health answer.
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const probe = await reportStoreRetentionHealthProbe(JSON.stringify(status));
-    const retention = probe.retention;
+    const probe = await Promise.race([
+      reportStoreRetentionHealthProbe(JSON.stringify(status)),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 2_500); })
+    ]);
+    const retention = probe?.retention;
     return {
       status,
       public: {
@@ -918,36 +930,18 @@ async function safeReportStoreStatus(): Promise<SafeReportStoreStatus> {
         maxAgeDays: status.maxAgeDays,
         maxCount: status.maxCount,
         minSurvivalMs: status.minSurvivalMs,
-        retentionDebtCount: probe.stateObserved ? retention.debtCount : null,
-        retentionMaintenanceRequired: retention.maintenanceRequired,
-        retentionContinuationPending: retention.continuationPending,
-        retentionHealthy: retention.healthy,
-        capacityExhausted: retention.capacityExhausted,
-        retentionCheckedAt: probe.checkedAt,
-        retentionCheckMaxAgeMs: probe.maxAgeMs
+        retentionDebtCount: probe?.stateObserved ? probe.retention.debtCount : null,
+        retentionMaintenanceRequired: retention?.maintenanceRequired ?? true,
+        retentionContinuationPending: retention?.continuationPending ?? false,
+        retentionHealthy: retention?.healthy ?? false,
+        capacityExhausted: retention?.capacityExhausted ?? false,
+        retentionCheckedAt: probe?.checkedAt ?? null,
+        retentionCheckMaxAgeMs: probe?.maxAgeMs ?? 0
       },
-      reason: probe.error === null ? null : classifyReportStoreFailure(probe.errorCause)
+      reason: probe === null ? "timed-out" : probe.error === null ? null : classifyReportStoreFailure(probe.errorCause)
     };
-  } catch (error) {
-    logReportStoreFailure("retention health probe", error);
-    return {
-      status,
-      public: {
-        kind: status.kind,
-        configuredPath: status.configuredPath,
-        maxAgeDays: status.maxAgeDays,
-        maxCount: status.maxCount,
-        minSurvivalMs: status.minSurvivalMs,
-        retentionDebtCount: null,
-        retentionMaintenanceRequired: true,
-        retentionContinuationPending: false,
-        retentionHealthy: false,
-        capacityExhausted: false,
-        retentionCheckedAt: null,
-        retentionCheckMaxAgeMs: 0
-      },
-      reason: classifyReportStoreFailure(error)
-    };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -960,7 +954,7 @@ function scannerBuildCommit(): string {
 }
 
 function productionWarnings(
-  reportStore: ReturnType<typeof reportStoreStatus> | null,
+  blobBackend: StoreHealth["blobBackend"],
   egressLabelStatus: "configured" | "default" | "aliased" | "canonicalized"
 ): string[] {
   const warnings: string[] = [];
@@ -973,8 +967,9 @@ function productionWarnings(
     warnings.push("SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN is not configured; public visitors can start scans.");
   }
 
-  if (reportStore !== null && !reportStore.configuredPath) {
-    warnings.push("SITE_BEHAVIOR_LAB_REPORT_STORE_DIR is not configured; reports use the app working directory.");
+  if (blobBackend === "filesystem" &&
+      !process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR?.trim() && !process.env.SITE_BEHAVIOR_LAB_REPORT_STORE_DIR?.trim()) {
+    warnings.push("V3 reports use the app working directory. Set SITE_BEHAVIOR_LAB_V3_DATA_DIR or SITE_BEHAVIOR_LAB_REPORT_STORE_DIR.");
   }
 
   if (egressLabelStatus === "default") {

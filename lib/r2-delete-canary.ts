@@ -58,7 +58,7 @@ export async function runR2DeleteCanary(
     throw new Error("R2 delete canary key escaped its fixed prefix.");
   }
   const marker = `site-behavior-lab-r2-delete-canary\n${createdAt}\n${nonce}\n`;
-  let created = false;
+  let created: boolean | undefined;
   let operationError: unknown;
 
   try {
@@ -67,8 +67,8 @@ export async function runR2DeleteCanary(
       httpMetadata: { contentType: "text/plain; charset=utf-8" },
       customMetadata: { purpose: "production-delete-canary", createdAt }
     });
-    if (stored === null) throw new Error("R2 delete canary create-only write conflicted.");
-    created = true;
+    created = stored !== null;
+    if (!created) throw new Error("R2 delete canary create-only write conflicted.");
 
     const readback = await bucket.get(key);
     if (readback === null || (await readback.text()) !== marker) {
@@ -79,15 +79,18 @@ export async function runR2DeleteCanary(
   }
 
   let cleanupError: unknown;
-  if (created) {
-    try {
+  try {
+    // The write could have landed before its acknowledgement was lost.
+    // Confirm the marker in that case. Never delete on a known conflict.
+    const uncertain = created === undefined ? await bucket.get(key) : null;
+    if (created || (uncertain && await uncertain.text() === marker)) {
       await bucket.delete(key);
       if ((await bucket.head(key)) !== null) {
         throw new Error("R2 delete canary object still existed after deletion.");
       }
-    } catch (error) {
-      cleanupError = error;
     }
+  } catch (error) {
+    cleanupError = error;
   }
 
   if (operationError !== undefined && cleanupError !== undefined) {
