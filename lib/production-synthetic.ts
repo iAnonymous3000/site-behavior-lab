@@ -16,11 +16,8 @@ export const PRODUCTION_SYNTHETIC_TARGETS: readonly string[] = Object.freeze([
 export const PRODUCTION_SYNTHETIC_TARGET = PRODUCTION_SYNTHETIC_TARGETS[0];
 
 /**
- * The exact key set of the canonical scan-admission body, which is what the
- * monitor actually posts. `scripts/scan-admission.mjs` normalizes every client
- * request into this shape, always writing the three comparison flags, so a
- * shorter allowlist here would reject the monitor's own submission. The
- * comparison flags stay in the allowlist and are pinned false below: the
+ * scripts/smoke-production-v3-synthetic.mjs writes these seven keys inline.
+ * Keep both definitions in sync. The comparison flags are pinned false. The
  * credential must authorize one single-mode scan, never a two-arm comparison.
  */
 const PRODUCTION_SYNTHETIC_KEYS = new Set([

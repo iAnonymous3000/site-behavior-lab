@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import http from "node:http";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -384,6 +385,21 @@ async function syntheticMonitorFixture(t: TestContext) {
       req.on("end", () => {
         const payload = JSON.parse(body);
         submitted.push(payload);
+        if (fault === "busy" || fault === "busy-long" || (fault === "busy-once" && submitted.length === 1)) {
+          res.writeHead(503, { "retry-after": fault === "busy-long" ? "999" : "1" })
+            .end(JSON.stringify({ ok: false, cause: "scanner-busy", error: "private-canary" }));
+          return;
+        }
+        if (fault === "unknown-cause") {
+          res.writeHead(503, { "retry-after": "1" })
+            .end(JSON.stringify({ ok: false, cause: "private-canary" }));
+          return;
+        }
+        if (fault === "bad-post" || fault === "text-500" || (fault === "html-502" && submitted.length === 1)) {
+          res.writeHead(fault === "bad-post" ? 200 : fault === "text-500" ? 500 : 502)
+            .end("<html>private-canary</html>");
+          return;
+        }
         report = monitorReport(payload.url);
         report.provenance.buildCommit = productionCommit;
         if (fault === "wrong-build" || fault === "wrong-build-timeout") report.provenance.buildCommit = workflowCommit;
@@ -395,6 +411,14 @@ async function syntheticMonitorFixture(t: TestContext) {
         if (fault === "no-evidence") report.leadArm.network = [];
         if (fault === "active") report.leadArm.conditions.activeInputProbe = true;
         if (fault === "dishonest") report.leadArm.probes.keystrokes = { status: "complete" };
+        const { probes } = report.leadArm;
+        if (fault === "lost-cookies") probes.cookies = { status: "unavailable" };
+        if (fault === "lost-storage") probes.storage = { status: "partial", reason: "storage-read-failed" };
+        if (fault === "lost-worker") probes.fingerprinting = { status: "partial", reason: "worker-channel-unavailable" };
+        if (fault === "no-policy") {
+          probes.policy = { status: "unavailable", reason: "no-policy-link-found" };
+          probes.adblockLists = { status: "complete" };
+        }
         const days = fault === "too-long" ? 8 : fault === "too-short" ? 6 : 7;
         const skew = fault === "fast-clock" ? 30_000 : fault === "far-future" ? 120_000 : 0;
         const issued = Date.now() + skew;
@@ -480,6 +504,7 @@ async function syntheticMonitorFixture(t: TestContext) {
         env: {
           ...process.env,
           GITHUB_ACTIONS: "true",
+          GITHUB_STEP_SUMMARY: undefined,
           GITHUB_SHA: workflowCommit,
           EXPECTED_PRODUCTION_SHA: productionCommit,
           ...overrides,
@@ -543,6 +568,13 @@ test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistenc
     assert.equal(result.code, 0, result.stderr);
   }
   for (const [fault, error] of [
+    ["bad-post", /POST .*request or response failed/],
+    ["text-500", /failed \(500\)/],
+    ["unknown-cause", /failed \(503\)/],
+    ["busy-long", /failed \(503, cause=scanner-busy\)/],
+    ["lost-cookies", /missing required coverage .*cookies=unavailable/],
+    ["lost-storage", /missing required coverage .*storage=partial/],
+    ["lost-worker", /missing required coverage .*fingerprinting=partial/],
     ["dishonest", /requested target and visit settings/],
     ["active", /requested target and visit settings/],
     ["wrong-target", /requested target/],
@@ -587,5 +619,31 @@ test("smoke-production-v3-synthetic falls back to the second candidate target on
     "https://www.w3.org/TR/"
   ]);
   assert.match(result.stderr, /WARN v3 synthetic target https:\/\/www\.iana\.org\/domains\/reserved failed/);
-  assert.match(result.stdout, /PASS production v3 synthetic completed/);
+  assert.match(result.stderr, /::warning .*v3 synthetic target/);
+  assert.match(result.stdout, /PASS .*target=https:\/\/www\.w3\.org\/TR\/ failed-targets=1/);
+});
+
+test("the monitor retries one explicit busy refusal and distinguishes target gaps from probe failures", async t => {
+  const { run, submitted } = await syntheticMonitorFixture(t);
+  const dir = mkdtempSync(path.join(tmpdir(), "sbl-synthetic-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const summary = path.join(dir, "summary.md");
+  const fallback = await run("html-502", { GITHUB_STEP_SUMMARY: summary });
+  assert.equal(fallback.code, 0, fallback.stderr);
+  assert.match(fallback.stderr, /::warning .*answered 502/);
+  assert.doesNotMatch(fallback.stderr, /private-canary/);
+  assert.match(readFileSync(summary, "utf8"), /target=https:\/\/www\.w3\.org\/TR\/ failed-targets=1/);
+  const policy = await run("no-policy");
+  assert.equal(policy.code, 0, policy.stderr);
+  assert.match(policy.stdout, /cookies=\w+ storage=\w+ .*cname=\w+ .*policy=unavailable adblockLists=complete/);
+  for (const fault of ["busy-once", "busy"]) {
+    const result = await run(fault);
+    assert.equal(result.code, fault === "busy" ? 1 : 0, result.stderr);
+    assert.equal(submitted.length, 2);
+    assert.deepEqual(submitted[0], submitted[1]);
+    assert.match(result.stderr, /::warning .*cause=scanner-busy/);
+    assert.doesNotMatch(result.stderr, /private-canary/);
+    if (fault === "busy") assert.match(result.stderr, /failed \(503, cause=scanner-busy\)/);
+    else assert.match(result.stdout, /failed-targets=0 busy-retries=1/);
+  }
 });

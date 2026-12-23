@@ -892,9 +892,7 @@ jobs:
           SCAN_BASE_URL: https://scan.sitebehavior.org
           PRODUCTION_SYNTHETIC_MONITOR_TOKEN: ${{ secrets.PRODUCTION_SYNTHETIC_MONITOR_TOKEN }}
           PRODUCTION_SYNTHETIC_REQUEST_TIMEOUT_MS: "15000"
-        run: |
-          npm run test:smoke:production-v3-synthetic
-          echo "- Operator-only synthetic: **passed** (fixed v3 scan contract, persisted report, HTML render, and PDF readback)" >> "$GITHUB_STEP_SUMMARY"
+        run: npm run test:smoke:production-v3-synthetic
 
       - name: Resolve R2 delete-canary activation
         id: r2_delete_canary

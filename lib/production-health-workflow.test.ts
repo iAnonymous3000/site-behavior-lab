@@ -328,7 +328,6 @@ test("the activated production synthetic proves v3 scan execution plus remote re
   assert.match(synthetic, /\/api\/v3\/scan/);
   assert.match(synthetic, /function assertFreshV3ReportContract/);
   assert.match(synthetic, /report\.schemaVersion !== 3/);
-  assert.match(synthetic, /lead\.keystrokes\?\.fieldsTyped === 0 && lead\.probes\?\.keystrokes\?\.status === "complete"/);
   assert.match(synthetic, /class TargetScanFailure extends Error/);
   assert.match(synthetic, /import \{ PRODUCTION_SYNTHETIC_TARGETS \} from "\.\.\/lib\/production-synthetic\.ts"/);
   assert.match(synthetic, /failed on every candidate target/);

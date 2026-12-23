@@ -13,11 +13,14 @@
 //   5. Dynamic SSR report render (`GET /v3/reports/<id>` -> 200 HTML)
 //   6. Readable PDF export identifying that same report and site
 
+import { appendFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { isScanFailureCause } from "../lib/scan-failure-causes.ts";
 import { isDeepStrictEqual } from "node:util";
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
 import { PRODUCTION_SYNTHETIC_TARGETS } from "../lib/production-synthetic.ts";
 import { SCANNER_V3_VERSION } from "../lib/v3/scanner/version.ts";
-import { validateScanReportV3 } from "../lib/v3/schema.ts";
+import { REQUIRED_PROBES, validateScanReportV3 } from "../lib/v3/schema.ts";
 import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "../lib/v3/share-retention.ts";
 import { assertReportPdfV3, pdfFailureDetail } from "./verify-report-pdf-v3.mjs";
 import {
@@ -58,6 +61,13 @@ const pdfTimeoutMs = boundedDuration(
 );
 
 class TargetScanFailure extends Error {}
+
+function warn(message) {
+  console.warn(`WARN ${message}`);
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.warn(`::warning title=Production v3 synthetic::${message}`);
+  }
+}
 
 function fail(message) {
   console.error(`FAIL ${message}`);
@@ -152,16 +162,16 @@ function assertFreshV3ReportContract(report, submissionStartedAt, targetUrl) {
   if (typeof report.reportId !== "string" || !/^\d{8}-[a-f0-9]{16,64}$/.test(report.reportId)) {
     fail("v3 synthetic report did not carry a valid reportId.");
   }
-  if (validateScanReportV3(report).length > 0) {
-    fail("v3 synthetic report failed schema validation.");
-  }
   // A stale scanner is a deployment failure, even when its target timed out.
-  const { buildCommit, scannerVersion } = report.provenance;
+  const { buildCommit, scannerVersion } = report.provenance ?? {};
   const buildMatches = localFixture
     ? buildCommit === "local-dev" || commitPattern.test(buildCommit)
     : buildCommit === expectedBuild;
-  if (!buildMatches || scannerVersion !== SCANNER_V3_VERSION) {
+  if (typeof buildCommit !== "string" || !buildMatches || scannerVersion !== SCANNER_V3_VERSION) {
     fail("v3 synthetic report did not match the expected scanner build or version.");
+  }
+  if (validateScanReportV3(report).length > 0) {
+    fail("v3 synthetic report failed schema validation.");
   }
   const scannedAtMs = Date.parse(String(report.scannedAt || ""));
   if (!Number.isFinite(scannedAtMs) || scannedAtMs < submissionStartedAt - clockSkewMs || scannedAtMs > Date.now() + clockSkewMs) {
@@ -186,12 +196,18 @@ function assertFreshV3ReportContract(report, submissionStartedAt, targetUrl) {
         (row.url === targetUrl || row.redirectChain?.includes(targetUrl)))) {
     fail("v3 synthetic report lacks network evidence for the requested page.");
   }
-  // Probe coverage honesty invariant: a visit that exercised 0 input fields
-  // must not mark the keystroke probe complete.
-  if (lead.keystrokes?.fieldsTyped === 0 && lead.probes?.keystrokes?.status === "complete") {
-    fail("v3 synthetic report marked probes.keystrokes as complete despite 0 fields typed.");
+  const probes = [];
+  const names = lead.probes.adblockLists ? [...REQUIRED_PROBES, "adblockLists"] : REQUIRED_PROBES;
+  for (const name of names) {
+    const { status, reason } = lead.probes[name];
+    probes.push(`${name}=${status}`);
+    const missingRead = (name === "cookies" || name === "storage") &&
+      (status === "unavailable" || status === "skipped");
+    const channelFailure = typeof reason === "string" &&
+      /\b(worker-channel-unavailable|cookie-read-failed|storage-read-failed)\b/.test(reason);
+    if (missingRead || channelFailure) fail(`v3 synthetic missing required coverage (${name}=${status}).`);
   }
-  return report.reportId;
+  return { reportId: report.reportId, probes: probes.join(" ") };
 }
 
 async function readSaved(path, { label, read, maxBytes, type, timeoutMs = readTimeoutMs }) {
@@ -217,7 +233,7 @@ async function readSaved(path, { label, read, maxBytes, type, timeoutMs = readTi
   });
 }
 
-async function runV3SyntheticAttempt(targetUrl) {
+async function submit(targetUrl) {
   const submissionStartedAt = Date.now();
   // Exact fixed harmless synthetic contract from lib/production-synthetic.ts.
   const payload = {
@@ -230,7 +246,7 @@ async function runV3SyntheticAttempt(targetUrl) {
     consentMode: "observe"
   };
 
-  const { status, acao, body } = await checkedRequest(
+  return checkedRequest(
     { timeoutMs: scanTimeoutMs, label: "POST /api/v3/scan" },
     async (signal) => {
       const response = await fetch(`${baseUrl}/api/v3/scan`, {
@@ -244,29 +260,53 @@ async function runV3SyntheticAttempt(targetUrl) {
         redirect: "manual",
         signal
       });
-      const parsed = await readResponseJsonWithinLimit(response, {
-        maxBytes: jsonResponseMaxBytes,
-        label: "POST /api/v3/scan"
-      });
+      let parsed = null;
+      try {
+        parsed = await readResponseJsonWithinLimit(response, {
+          maxBytes: jsonResponseMaxBytes,
+          label: "POST /api/v3/scan"
+        });
+      } catch (error) {
+        if (response.status === 200 || signal.aborted) throw error;
+        // An upstream error page still has a meaningful HTTP status.
+      }
       return {
+        submissionStartedAt,
+        retryAfter: response.headers.get("retry-after"),
         status: response.status,
         acao: response.headers.get("access-control-allow-origin") || "",
         body: parsed
       };
     }
   );
+}
 
+// One additional submission across both candidates, only for an explicit
+// pre-visit slot refusal. Never retry ambiguous failures or completed visits.
+let retriedBusy = false;
+async function runV3SyntheticAttempt(targetUrl) {
+  let result = await submit(targetUrl);
+  if (!retriedBusy && result.status === 503 && result.body?.ok === false &&
+      result.body.cause === "scanner-busy" && !result.body.report &&
+      /^(?:[1-9]|[12]\d|30)$/.test(result.retryAfter ?? "")) {
+    retriedBusy = true;
+    warn(`v3 synthetic refused (503, cause=scanner-busy). Retrying in ${result.retryAfter}s.`);
+    await delay(Number(result.retryAfter) * 1000);
+    result = await submit(targetUrl);
+  }
+  const { status, acao, body, submissionStartedAt } = result;
   if (status !== 200 || body?.ok !== true || !body.report) {
+    const cause = isScanFailureCause(body?.cause) ? `, cause=${body.cause}` : "";
     if (status === 502 || status === 504) {
-      throw new TargetScanFailure(`POST /api/v3/scan answered ${status}`);
+      throw new TargetScanFailure(`POST /api/v3/scan answered ${status}${cause}`);
     }
-    fail(`POST /api/v3/scan failed (${status}).`);
+    fail(`POST /api/v3/scan failed (${status}${cause}).`);
   }
   if (!loopback && acao !== publicUiOrigin) {
     fail("POST /api/v3/scan did not allow the public UI origin.");
   }
 
-  const reportId = assertFreshV3ReportContract(body.report, submissionStartedAt, targetUrl);
+  const { reportId, probes } = assertFreshV3ReportContract(body.report, submissionStartedAt, targetUrl);
   if (body.reportId !== reportId || body.apiPath !== `/api/v3/reports/${reportId}` ||
       body.sharePath !== `/v3/reports/${reportId}` || body.pdfPath !== `${body.apiPath}/pdf`) {
     fail("POST /api/v3/scan returned an inconsistent report ID or paths.");
@@ -314,6 +354,8 @@ async function runV3SyntheticAttempt(targetUrl) {
   }
 
   return {
+    targetUrl,
+    probes,
     totalRequests: readback.leadArm.summary.totalRequests,
     keystrokeProbeStatus: readback.leadArm.probes.keystrokes.status,
     keystrokeFieldsTyped: readback.leadArm.keystrokes.fieldsTyped,
@@ -332,7 +374,7 @@ for (const targetUrl of PRODUCTION_SYNTHETIC_TARGETS) {
   } catch (error) {
     if (!(error instanceof TargetScanFailure)) throw error;
     failures.push(`${targetUrl}: ${error.message}`);
-    console.warn(`WARN v3 synthetic target ${targetUrl} failed (${error.message}); trying next candidate.`);
+    warn(`v3 synthetic target ${targetUrl} failed (${error.message}).`);
   }
 }
 
@@ -340,6 +382,11 @@ if (!completed) {
   fail(`v3 production synthetic failed on every candidate target: ${failures.join("; ")}`);
 }
 
+const details = `target=${completed.targetUrl} failed-targets=${failures.length} busy-retries=${Number(retriedBusy)} ${completed.probes}`;
 console.log(
-  `PASS production v3 synthetic completed, persisted, read back, rendered HTML, and exported PDF (${completed.totalRequests} requests; keystroke-probe=${completed.keystrokeProbeStatus}[${completed.keystrokeFieldsTyped} fields]; pdf=${completed.pdfBytes} B).`
+  `PASS production v3 synthetic completed, persisted, read back, rendered HTML, and exported PDF (${completed.totalRequests} requests; keystroke-probe=${completed.keystrokeProbeStatus}[${completed.keystrokeFieldsTyped} fields]; pdf=${completed.pdfBytes} B). ${details}`
 );
+if (process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_STEP_SUMMARY) {
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+    `- Operator-only synthetic: **passed** (scan, persistence, HTML, PDF) \`${details}\`\n`);
+}

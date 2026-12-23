@@ -1168,7 +1168,7 @@ export type ScanReportV3 = {
   highlights: ReportHighlightV3[];
 };
 
-const REQUIRED_PROBES: readonly ProbeName[] = [
+export const REQUIRED_PROBES: readonly ProbeName[] = [
   "network",
   "websockets",
   "serviceWorkers",
