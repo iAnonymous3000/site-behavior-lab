@@ -137,13 +137,6 @@ export function corpusCohortIdForIdentity(cohort: CorpusCohortIdentityComponents
   );
 }
 
-/**
- * Minimum distinct sites before a cohort may back a corpus-wide aggregate.
- * Mirrors CORPUS_MIN_SAMPLE, which lib/corpus-stats.ts owns; it is restated as
- * a parameter rather than imported so this module stays free of the stats
- * artifact's shape, and {@link selectPrimaryCorpusCohort} takes the floor from
- * its caller.
- */
 export type CorpusCohortCandidate<Identity extends CorpusCohortIdentity = CorpusCohortIdentity> = {
   identity: Identity;
   /** Distinct sites the cohort measures. */
@@ -316,6 +309,7 @@ function measurementLineIndex(identity: CorpusCohortIdentity, lines: readonly st
  */
 export function selectPrimaryCorpusCohort<Identity extends CorpusCohortIdentity>(
   candidates: readonly CorpusCohortCandidate<Identity>[],
+  /** Distinct-site floor supplied by the caller, e.g. CORPUS_MIN_SAMPLE for percentiles. */
   minSiteCount: number,
   lines: readonly string[] = REVIEWED_MEASUREMENT_LINES
 ): CorpusCohortCandidate<Identity> | null {
@@ -508,6 +502,23 @@ function cohortsVetoing<Identity extends CorpusCohortIdentity>(
 }
 
 /**
+ * The human half of the cohort identity: everything a reader can act on, with the three
+ * 64-character digests left out. The digests still identify the cohort exactly, so
+ * `corpusCohortLabel` remains the full form for anyone verifying a report; this is what
+ * belongs inline in prose.
+ */
+export function corpusCohortSummaryLabel(cohort: CorpusCohortIdentity): string {
+  const schema =
+    cohort.schemaVersion === 1 ? "schema v1" : `schema v2 revision ${cohort.schemaRevision ?? "unrecorded"}`;
+  const producer = cohort.producer ?? "producer unrecorded";
+  const gpc = cohort.gpc ? "GPC requested" : "GPC not requested";
+  // Named only where the key names it, so two cohorts the key holds apart
+  // never read alike.
+  const detectors = cohort.detectorRegistryVersion === null ? "" : `, detector registry ${cohort.detectorRegistryVersion}`;
+  return `${cohort.methodologyVersion}, ${schema}, ${producer}, ${gpc}${detectors}`;
+}
+
+/**
  * Reader-facing name for a cohort, covering every component of its id.
  *
  * COHORT IDENTITY keys on schema, methodology, catalog, ServiceRole taxonomy,
@@ -532,23 +543,6 @@ function cohortsVetoing<Identity extends CorpusCohortIdentity>(
  * renders every field as prose, from the typed identity, so the label and the
  * gate cannot drift.
  */
-/**
- * The human half of the cohort identity: everything a reader can act on, with the three
- * 64-character digests left out. The digests still identify the cohort exactly, so
- * `corpusCohortLabel` remains the full form for anyone verifying a report; this is what
- * belongs inline in prose.
- */
-export function corpusCohortSummaryLabel(cohort: CorpusCohortIdentity): string {
-  const schema =
-    cohort.schemaVersion === 1 ? "schema v1" : `schema v2 revision ${cohort.schemaRevision ?? "unrecorded"}`;
-  const producer = cohort.producer ?? "producer unrecorded";
-  const gpc = cohort.gpc ? "GPC requested" : "GPC not requested";
-  // Named only where the key names it, so two cohorts the key holds apart
-  // never read alike.
-  const detectors = cohort.detectorRegistryVersion === null ? "" : `, detector registry ${cohort.detectorRegistryVersion}`;
-  return `${cohort.methodologyVersion}, ${schema}, ${producer}, ${gpc}${detectors}`;
-}
-
 export function corpusCohortLabel(cohort: CorpusCohortIdentity): string {
   const catalog =
     cohort.trackerCatalogOrigin === "recorded"

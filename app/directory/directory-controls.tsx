@@ -12,12 +12,14 @@ export function DirectoryControls({
   rows,
   caption,
   reportCount,
+  unprofiledCount,
   categories,
   children
 }: {
   rows: SiteEvidenceRow[];
   caption: string;
   reportCount: number;
+  unprofiledCount: number;
   categories: ReactNode;
   children: ReactNode;
 }) {
@@ -97,7 +99,11 @@ export function DirectoryControls({
             <h2 id="sites-title">Historical profiles</h2>
           </div>
           <p>
-            {plural(rows.length, "site profile")} from {plural(reportCount, "retained report")}.
+            {plural(rows.length, "site profile")} from {plural(reportCount, "retained report")}.{" "}
+            {unprofiledCount > 0 && <>
+              {plural(unprofiledCount, "additional report")} could not be linked to a profile
+              because the exact site identity was withheld.{" "}
+            </>}
             Each row shows the latest archived visit, including incomplete or failed visits.
           </p>
         </div>

@@ -130,9 +130,8 @@ test("builds entries for valid v1 reports and ignores non-report files", async (
   await writeFile(path.join(reportsDir, "notes.txt"), "not a report\n");
   await mkdir(path.join(reportsDir, "subdir"));
 
-  const { manifest, warnings } = await buildStaticReportManifest(reportsDir);
+  const { manifest } = await buildStaticReportManifest(reportsDir);
   assert.equal(manifest.reports.length, 1);
-  assert.deepEqual(warnings, []);
   const entry = manifest.reports[0];
   assert.equal(entry.id, "20260618-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   const reportWire = await readFile(path.join(reportsDir, `${entry.id}.json`), "utf8");
@@ -372,15 +371,13 @@ test("a deep-shape violation fails the managed manifest build", async () => {
 test("reserved/test domains stay out of the public gallery", async () => {
   await writeReport("20260618-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", makeResult({ firstPartyDomain: "example.com" }));
 
-  const { manifest, warnings } = await buildStaticReportManifest(reportsDir);
+  const { manifest } = await buildStaticReportManifest(reportsDir);
   assert.equal(manifest.reports.length, 0);
-  assert.deepEqual(warnings, []);
 });
 
 test("a missing reports directory yields an empty manifest", async () => {
-  const { manifest, warnings } = await buildStaticReportManifest(path.join(reportsDir, "does-not-exist"));
+  const { manifest } = await buildStaticReportManifest(path.join(reportsDir, "does-not-exist"));
   assert.deepEqual(manifest.reports, []);
-  assert.deepEqual(warnings, []);
 });
 
 test("a missing or mismatched sidecar fails the manifest build", async () => {

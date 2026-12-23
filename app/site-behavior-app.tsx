@@ -85,6 +85,7 @@ export type CorpusHighlights = {
   eligibleSiteCount: number;
   /** Distinct methodology cohorts those eligible sites span, one per category. */
   eligibleCohortCount: number;
+  categoryCount: number;
   topCategories: { label: string; medianTrackers: number; cohort: CorpusCohortIdentity }[];
 };
 
@@ -673,7 +674,10 @@ function CorpusHero({ highlights }: { highlights: CorpusHighlights }) {
             </div>
           ))}
           <span className="corpus-hero-cat-note">
-            median third-party tracking-service requests per site, by category
+            {highlights.topCategories.length < highlights.categoryCount
+              ? `Highest ${highlights.topCategories.length} of ${highlights.categoryCount} categories`
+              : "Categories"} by median third-party tracking-service requests per site.{" "}
+            <a href={staticAssetPath("/directory/")}>Browse categories</a>
             {cohortSplitNote(highlights.topCategories.map((category) => category.cohort))}
           </span>
         </div>
@@ -681,8 +685,13 @@ function CorpusHero({ highlights }: { highlights: CorpusHighlights }) {
       <details className="corpus-counting-disclosure">
         <summary>How coverage and category medians are counted</summary>
         <p>
-          The committed library attempted {plural(highlights.attemptedSiteCount, "real site")}. {plural(highlights.failedSiteCount, "site")} only produced failed or block-page primary visits, and {plural(highlights.cappedSiteCount, "successfully loaded site")} had at least one request-capped recording that remains visible as lower-bound evidence. Category medians use {plural(highlights.eligibleSiteCount, "site")} with an eligible, request-complete passive lead visit. Each site counts once, even when a comparison loaded both arms. {highlights.eligibleCohortCount > 1
-            ? `Those sites span ${highlights.eligibleCohortCount} methodology cohorts: each category publishes a single cohort, so a median is comparable within a category and not across them, and no one median covers all ${highlights.eligibleSiteCount} sites.`
+          These counts describe reports still in the archive. Some earlier visits, including requests that sites refused,
+          are no longer listed.{" "}
+          {highlights.failedSiteCount > 0 && <>The archive includes only failed or blocked visits for {plural(highlights.failedSiteCount, "site")}.{" "}</>}
+          {plural(highlights.cappedSiteCount, "site")} had a successful visit that reached a recording limit.
+          The counts for those visits are lower bounds. Category medians use {plural(highlights.eligibleSiteCount, "site")} with a
+          complete request log from an eligible passive visit. Each site counts once. {highlights.eligibleCohortCount > 1
+            ? `These sites span ${highlights.eligibleCohortCount} measurement cohorts. Each category uses one cohort. Compare sites within that category. No single median covers all ${highlights.eligibleSiteCount} sites.`
             : "Every one of them was measured under a single methodology cohort."} Requests are also evaluated with the open-source <code>adblock-rust</code> engine and Brave&rsquo;s default filter lists.
         </p>
       </details>

@@ -193,7 +193,7 @@ test("the site states what becomes of a live rescan one way", () => {
   assert.ok(source("app/sites/[domain]/page.tsx").includes("{LIVE_RESCAN_HISTORY_CLAUSE}."), "expected the site page to render the shared clause");
   // No other source restates it.
   const restated = ["app/sites/[domain]/page.tsx", "app/_components/scan-controls.tsx", "lib/known-site-evidence.ts"].filter((file) =>
-    source(file).includes("standalone share report")
+    source(file).includes("A live rescan creates a temporary")
   );
   assert.deepEqual(restated, []);
 });

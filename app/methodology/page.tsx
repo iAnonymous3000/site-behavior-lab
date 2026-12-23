@@ -1111,7 +1111,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           Percentile wording activates only after both the exact methodology cohort and that metric&apos;s own
           distribution contain at least 50 eligible sites; each percentile card names the metric-specific
           denominator. Any report whose exact cohort or metric sample remains below that gate uses fixed reference
-          thresholds.
+          thresholds. Percentile marks use nearest rank. For an even number of sites, a category median
+          averages the two middle values, so it can differ from the 50th-percentile mark.
           The wording is anchored to the stored percentile mark, not the percentage of sites strictly below a value,
           because ties can make those different. Site history
           pages compare a site only against its own earlier reports with a compatible schema, method, browser, device,

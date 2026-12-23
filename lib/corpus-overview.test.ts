@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createConsentComparisonReport } from "./compare-reports";
-import { corpusSiteDomainKey } from "./corpus-site-domain";
+import { buildDirectorySites } from "./directory-view";
 import { siteProfileKey } from "./site-profile";
 import {
   consentClicksForView,
@@ -10,7 +10,6 @@ import {
   entryEvidenceCompleteness,
   preferAsSiteDataPoint,
   selectAggregateCorpusCohort,
-  selectSiteDataPoints,
   summarizeCorpusSiteCounts,
   type DirectoryEntry
 } from "./corpus-overview";
@@ -241,27 +240,7 @@ test("preferAsSiteDataPoint uses the shared report-id tie-break at an equal time
   assert.equal(preferAsSiteDataPoint(lower, higher), false);
 });
 
-test("site data points combine newest behavior with the newest eligible Shields pair", () => {
-  const oldShields = makeEntry({
-    id: "shields-old",
-    scannedAt: "2026-06-01T00:00:00.000Z",
-    shieldsThirdPartyChange: -20
-  });
-  const latestBehavior = makeEntry({
-    id: "gpc-new",
-    comparisonType: "gpc",
-    scannedAt: "2026-07-05T00:00:00.000Z",
-    thirdPartyRequests: 12,
-    shieldsThirdPartyChange: null
-  });
-
-  const [site] = selectSiteDataPoints([oldShields, latestBehavior]);
-  assert.equal(site.id, "gpc-new");
-  assert.equal(site.thirdPartyRequests, 12);
-  assert.equal(site.shieldsThirdPartyChange, -20);
-});
-
-test("aggregate selection names one methodology cohort and mixed direct aggregation fails closed", () => {
+test("aggregate selection admits entries from just one measurement cohort", () => {
   const legacy = makeEntry({ id: "legacy", domain: "legacy.example" });
   const r2Cohort = {
     id: "v2-r2:method-b:node-playwright",
@@ -292,8 +271,6 @@ test("aggregate selection names one methodology cohort and mixed direct aggregat
   const r2Only = selectAggregateCorpusCohort([r2a, r2b]);
   assert.equal(r2Only.cohort?.id, r2Cohort.id);
   assert.deepEqual(r2Only.entries.map((entry) => entry.id), ["r2-a", "r2-b"]);
-
-  assert.throws(() => selectSiteDataPoints([legacy, r2a]), /mixed methodology cohorts/);
 });
 
 test("preferAsSiteDataPoint picks the newest scan within a kind, not the heaviest", () => {
@@ -459,11 +436,7 @@ test("the corpus counts one site however the headline chose to spell it", () => 
 
   assert.equal(summarizeCorpusSiteCounts(entries).attemptedSiteCount, 2);
   assert.equal(summarizeCorpusSiteCounts(entries).coverageSiteCount, 2);
-  assert.equal(
-    new Set(selectSiteDataPoints(entries).map((entry) => corpusSiteDomainKey(entry.domain))).size,
-    selectSiteDataPoints(entries).length
-  );
-  assert.equal(selectSiteDataPoints(entries).length, 2);
+  assert.equal(buildDirectorySites(entries).length, 2);
 });
 
 test("a generalized lead host never represents the site its display domain names", () => {
@@ -493,7 +466,7 @@ test("a generalized lead host never represents the site its display domain names
   });
   assert.equal(flagship.siteKey, "stanford.edu");
 
-  const points = selectSiteDataPoints([generalized, flagship]);
+  const points = buildDirectorySites([generalized, flagship]).map(site => site.latest);
   assert.deepEqual(
     points.map((entry) => [entry.id, entry.thirdPartyRequests]),
     [[flagship.id, 71]],

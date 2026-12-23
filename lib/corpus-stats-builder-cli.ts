@@ -8,7 +8,7 @@ import { CORPUS_STATS_JSON_MAX_BYTES } from "./report-resource-limits";
 /**
  * CLI wrapper for the corpus percentile builder. Invoked (compiled to the
  * dist/schema production artifact, RFC 10.3) by scripts/build-corpus-stats.mjs,
- * which the Pages build and the scan workflows call.
+ * which the Pages build calls.
  *
  * Node-only CLI: never imported by app, worker, or browser code.
  */
@@ -21,10 +21,7 @@ async function main(): Promise<void> {
   await mkdir(reportsDir, { recursive: true });
   const lock = await acquireReportCorpusLock(reportsDir, "build-corpus-stats");
   try {
-    const { stats, warnings } = await buildCorpusStats(reportsDir);
-    for (const warning of warnings) {
-      console.warn(warning);
-    }
+    const { stats } = await buildCorpusStats(reportsDir);
 
     await replaceUtf8FileAtomically(
       outPath,

@@ -20,6 +20,7 @@ import "@/app/_design/pages.css";
 export async function DirectoryIndex({ page }: { page: number }) {
   const { entries } = await loadCorpusOverview();
   const sites = buildDirectorySites(entries);
+  const profiled = sites.reduce((sum, site) => sum + site.reportCount, 0);
   const categoryPages = buildCategoryEvidencePages(entries);
   // Keep old page URLs working. All aliases search and sort the entire archive.
   const pageCount = directoryPageCount(sites.length);
@@ -39,7 +40,8 @@ export async function DirectoryIndex({ page }: { page: number }) {
         <DirectoryControls
           caption="One historical profile per site, sortable by request, tracking-service and cookie counts, and by the date of the latest archived visit."
           rows={sites.map((site) => siteEvidenceRow(pagesBasePath, site))}
-          reportCount={entries.length}
+          reportCount={profiled}
+          unprofiledCount={entries.length - profiled}
           categories={categoryPages.length > 0 && (
             <nav className="category-chips" aria-label="Browse a category">
               {categoryPages.map((category) => (

@@ -691,7 +691,6 @@ async function assertManifestProjection(
     .filter((entry): entry is StaticReportManifestEntry => entry !== null)
     .sort((left, right) => Date.parse(right.scannedAt) - Date.parse(left.scannedAt));
 
-  assert.deepEqual(built.warnings, [], "managed manifest build must not skip a bundle");
   assert.equal(built.manifest.generatedAt, FIXED_BUILD_TIME.toISOString(), "manifest generation time");
   assert.equal(built.manifest.reports.length, expected.length, "manifest public entry count");
   assert.deepEqual(built.manifest.reports, expected, "manifest entries must be exact view/wire projections");

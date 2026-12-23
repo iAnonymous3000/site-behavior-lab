@@ -55,14 +55,11 @@ import {
  * script only partially copied) and error/block-page loads are excluded so
  * the corpus reflects measured real-site behavior only.
  *
- * Node-only module (filesystem); used by the CLI wrapper the build scripts
- * and workflows invoke. Never imported by app, worker, or browser code.
+ * The Pages build calls the Node-only CLI wrapper.
  */
 
 export type CorpusStatsBuildResult = {
   stats: CurrentCorpusStats;
-  /** One line per skipped file, already formatted for the build log. */
-  warnings: string[];
 };
 
 export async function buildCorpusStats(reportsDir: string, now = new Date()): Promise<CorpusStatsBuildResult> {
@@ -76,7 +73,7 @@ export async function buildCorpusStats(reportsDir: string, now = new Date()): Pr
     }
     accumulator.add(id, toReportView(read.stored));
   }
-  return { stats: accumulator.finish(), warnings: [] };
+  return { stats: accumulator.finish() };
 }
 
 /**

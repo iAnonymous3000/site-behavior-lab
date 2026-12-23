@@ -324,11 +324,6 @@ function entryLoadFailed(entry: DirectoryEntry): boolean {
 }
 
 /**
- * Mutually distinguishes attempted sites from successful coverage. A site with
- * failed and successful reports or arms counts as covered, not failed; capped
- * coverage is a named subset of successful loads rather than a third total.
- */
-/**
  * One site identity, shared with the directory, the export, and the stats
  * builder: the loader derives it from the lead run (corpusSiteKeyForRun) and
  * every reader takes `entry.siteKey` as is.
@@ -348,6 +343,8 @@ function siteKeys(entries: readonly DirectoryEntry[]): Set<string> {
   return new Set(entries.map((entry) => entry.siteKey).filter((key): key is string => key !== null));
 }
 
+/** Counts only retained, identifiable sites. Any successful arm counts as
+ * coverage and capped successes remain a subset of that coverage. */
 export function summarizeCorpusSiteCounts(entries: DirectoryEntry[]): CorpusSiteCounts {
   const attemptedDomains = siteKeys(entries);
   const coverageDomains = siteKeys(entries.filter((entry) => entry.reportHasSuccessfulLoad));
@@ -427,12 +424,7 @@ async function buildCorpusOverview(): Promise<CorpusOverview> {
     }
   }
 
-  // Current behavior and Shields-pair evidence have different freshness
-  // requirements. A historical Shields pair must not pin a site's ordinary
-  // request/cookie metrics forever, but its paired delta remains the newest
-  // available Shields observation until a newer eligible pair exists.
   const aggregate = selectAggregateCorpusCohort(measuredLoaded.map(({ entry }) => entry));
-  const sites = selectSiteDataPoints(aggregate.entries);
 
   const siteCounts = summarizeCorpusSiteCounts(entries);
   const sitemapReports = loadedEntries
@@ -444,7 +436,7 @@ async function buildCorpusOverview(): Promise<CorpusOverview> {
     entries,
     sitemapReports,
     aggregateCohort: aggregate.cohort,
-    siteCount: sites.length,
+    siteCount: siteKeys(aggregate.entries).size,
     ...siteCounts
   };
 }
@@ -499,37 +491,6 @@ function newestScannedAt(entries: readonly DirectoryEntry[]): string | null {
  */
 export function preferAsSiteDataPoint(candidate: DirectoryEntry, existing: DirectoryEntry): boolean {
   return preferCorpusRepresentative(candidate, existing);
-}
-
-/**
- * One newest behavior row per site, decorated independently with that site's
- * newest eligible Shields delta. Returning copies avoids mutating directory
- * entries that are also rendered individually.
- */
-export function selectSiteDataPoints(entries: DirectoryEntry[]): DirectoryEntry[] {
-  const cohortIds = new Set(entries.map((entry) => entry.corpusCohort.id));
-  if (cohortIds.size > 1) {
-    throw new Error("Corpus aggregate input mixed methodology cohorts; select one cohort before aggregation.");
-  }
-  const currentByDomain = new Map<string, DirectoryEntry>();
-  const shieldsByDomain = new Map<string, DirectoryEntry>();
-
-  for (const entry of entries) {
-    const key = entry.siteKey;
-    if (key === null) continue;
-    const current = currentByDomain.get(key);
-    if (!current || preferAsSiteDataPoint(entry, current)) currentByDomain.set(key, entry);
-
-    if (entry.comparisonType === "shields" && entry.shieldsThirdPartyChange !== null) {
-      const shields = shieldsByDomain.get(key);
-      if (!shields || preferAsSiteDataPoint(entry, shields)) shieldsByDomain.set(key, entry);
-    }
-  }
-
-  return [...currentByDomain.entries()].map(([key, entry]) => ({
-    ...entry,
-    shieldsThirdPartyChange: shieldsByDomain.get(key)?.shieldsThirdPartyChange ?? null
-  }));
 }
 
 async function loadCategoryCatalog(): Promise<CatalogEntry[]> {

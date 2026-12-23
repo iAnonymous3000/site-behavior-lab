@@ -368,6 +368,8 @@ needs a separate protocol and independent evidence.
 [/corpus.csv](https://sitebehavior.org/corpus.csv) export one row per
 historical report. They share the directory loader. The JSON includes the
 framing note. Keep the report link, date and conditions when citing a row.
+In CSV, `gpc_enabled` and `limited` use yes/no. The other flags use
+true/false. A blank value means the field is unavailable or inapplicable.
 
 - Filter by `schema_version`, `schema_revision`, `schema_origin` and
   `limited` before combining results. Historical v1 rows are

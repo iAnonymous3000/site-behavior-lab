@@ -8,8 +8,7 @@ import { buildStaticReportManifest } from "./static-report-manifest";
 /**
  * CLI wrapper for the static gallery manifest builder. Invoked (compiled to
  * the dist/schema production artifact, RFC 10.3) by
- * scripts/build-static-report-manifest.mjs, which the Pages build, the
- * featured-scan refresh, and the scan workflows all call.
+ * scripts/build-static-report-manifest.mjs for the Pages build.
  *
  * Node-only CLI: never imported by app, worker, or browser code.
  */
@@ -21,10 +20,7 @@ async function main(): Promise<void> {
   await mkdir(reportsDir, { recursive: true });
   const lock = await acquireReportCorpusLock(reportsDir, "build-static-report-manifest");
   try {
-    const { manifest, warnings } = await buildStaticReportManifest(reportsDir);
-    for (const warning of warnings) {
-      console.warn(warning);
-    }
+    const { manifest } = await buildStaticReportManifest(reportsDir);
 
     await replaceUtf8FileAtomically(
       path.join(reportsDir, "index.json"),

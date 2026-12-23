@@ -489,11 +489,9 @@ async function writeCanonicalSnapshot(root: string, reports: ReadonlyMap<string,
     );
   }
 
-  const { manifest, warnings: manifestWarnings } = await buildStaticReportManifest(reportsDir, GENERATED_AT);
-  assert.deepEqual(manifestWarnings, []);
+  const { manifest } = await buildStaticReportManifest(reportsDir, GENERATED_AT);
   await writeFile(path.join(reportsDir, "index.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  const { stats, warnings: statsWarnings } = await buildCorpusStats(reportsDir, GENERATED_AT);
-  assert.deepEqual(statsWarnings, []);
+  const { stats } = await buildCorpusStats(reportsDir, GENERATED_AT);
   await writeFile(path.join(root, "public", "corpus-stats.json"), `${JSON.stringify(stats, null, 2)}\n`);
 }
 

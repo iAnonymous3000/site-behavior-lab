@@ -105,6 +105,13 @@ test("directory collapses subdomains to one canonical profile and keeps the newe
   assert.equal(sites[1].profilePath, "/sites/example.com");
 });
 
+test("undated profile rows use the shared ID tie-break in either input order", () => {
+  const visits = ["a", "z"].map(id => entry(id, { domain: "example.com", scannedAt: "" }));
+  for (const rows of [visits, [...visits].reverse()]) {
+    assert.equal(buildDirectorySites(rows)[0].latest.id, "z");
+  }
+});
+
 test("a generalized lead host joins no directory row, profile or category site", () => {
   // The loader keys plato.stanford.edu's report as siteKey null with the
   // display domain `stanford.edu`; www.stanford.edu's report keys to

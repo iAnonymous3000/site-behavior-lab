@@ -92,6 +92,8 @@ export default async function CategoryPage({ params }: { params: Promise<{ categ
           Descriptive results from each site&apos;s newest eligible passive visit within this page&apos;s one
           measurement cohort, not a ranking, privacy grade, causal claim or representative sample of all{" "}
           {category.label.toLowerCase()} sites.
+          {category.id === "news" && category.sites.some(site => site.domain === "wikipedia.org") &&
+            " The archived News category includes Wikipedia, a reference site. Its visit contributes to the median."}
         </p>
         <p className={styles.updated}>Newest included observation: <time dateTime={category.lastScannedAt}>{formatEvidenceDate(category.lastScannedAt)}</time></p>
         {/* The cohort selector can keep this page on an older cohort while

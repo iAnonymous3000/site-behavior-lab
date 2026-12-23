@@ -44,6 +44,7 @@ export default async function Home() {
     // land on different ones during a methodology migration, so the sum above
     // spans them and no single median covers it. The reader is told how many.
     eligibleCohortCount: new Set(categoryPages.map((category) => category.cohort.id)).size,
+    categoryCount: categoryPages.length,
     topCategories: [...categoryPages]
       .sort(
         (left, right) =>

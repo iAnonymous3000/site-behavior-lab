@@ -146,8 +146,7 @@ test("one data point per site, newest scan wins, percentiles over real sites", a
     makeResult({ firstPartyDomain: "two-fixture.dev", thirdPartyRequests: 20, scannedAt: "2026-07-01T00:00:00.000Z" })
   );
 
-  const { stats, warnings } = await buildCorpusStats(reportsDir);
-  assert.deepEqual(warnings, []);
+  const { stats } = await buildCorpusStats(reportsDir);
   assert.equal(stats.sampleSize, 2);
   // one-fixture.dev contributes its NEWEST scan (40), not the older 10.
   assert.equal(stats.metrics.thirdPartyRequests?.max, 40);
@@ -346,7 +345,7 @@ test("r2 reports get a separate methodology cohort and never enter the legacy v1
     )}\n`
   );
 
-  const { stats, warnings } = await buildCorpusStats(reportsDir);
+  const { stats } = await buildCorpusStats(reportsDir);
   assert.equal(stats.sampleSize, 1);
   assert.equal(stats.metrics.thirdPartyRequests?.min, 20);
   assert.equal(stats.metrics.thirdPartyRequests?.max, 20);
@@ -365,7 +364,6 @@ test("r2 reports get a separate methodology cohort and never enter the legacy v1
   assert.match(r2Cohort?.serviceRoleTaxonomyDigest ?? "", /^[a-f0-9]{64}$/);
   assert.equal(r2Cohort?.metricContractVersion, METRIC_CONTRACT_VERSION);
   assert.equal(r2Cohort?.metricContractDigest, METRIC_CONTRACT_DIGEST);
-  assert.deepEqual(warnings, []);
 });
 
 test("an incomplete detector removes only its own metric from the corpus distribution", async () => {
@@ -398,8 +396,7 @@ test("an incomplete detector removes only its own metric from the corpus distrib
   r2 = currentR2FixedPoint(r2);
   await writeRawManagedReport(id, r2);
 
-  const { stats, warnings } = await buildCorpusStats(reportsDir);
-  assert.deepEqual(warnings, []);
+  const { stats } = await buildCorpusStats(reportsDir);
   assert.equal(stats.coverageSiteCount, 1, "the loaded site remains covered");
   const cohort = stats.cohorts?.find((candidate) => candidate.schemaVersion === 2);
   assert.equal(cohort?.sampleSize, 1, "the site remains in its compatible cohort");
@@ -423,8 +420,7 @@ test("a GPC-requesting run never shares a distribution with a plain visit", asyn
     makeResult({ firstPartyDomain: "gpc-off-fixture.dev", thirdPartyRequests: 40, gpcEnabled: false })
   );
 
-  const { stats, warnings } = await buildCorpusStats(reportsDir);
-  assert.deepEqual(warnings, []);
+  const { stats } = await buildCorpusStats(reportsDir);
   const cohorts = stats.cohorts ?? [];
   assert.equal(cohorts.length, 2);
   const on = cohorts.find((cohort) => cohort.gpc);
@@ -485,8 +481,7 @@ test("error/block-page loads and reserved domains stay out of the distribution",
   );
   await writeReport("20260701-abababababababababababababababab", makeResult({ firstPartyDomain: "example.com" }));
 
-  const { stats, warnings } = await buildCorpusStats(reportsDir);
-  assert.deepEqual(warnings, []);
+  const { stats } = await buildCorpusStats(reportsDir);
   assert.equal(stats.sampleSize, 0);
 });
 
@@ -500,8 +495,7 @@ test("request-capped runs stay out of the distribution: their counts are floors,
     makeResult({ firstPartyDomain: "light-fixture.dev", thirdPartyRequests: 20 })
   );
 
-  const { stats, warnings } = await buildCorpusStats(reportsDir);
-  assert.deepEqual(warnings, []);
+  const { stats } = await buildCorpusStats(reportsDir);
   // Only the uncapped site contributes: a capped run's counts were cut off
   // mid-collection and would clamp the distribution's tail to the cap.
   assert.equal(stats.sampleSize, 1);

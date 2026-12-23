@@ -6,4 +6,4 @@
  * homepage bundle can both read it without pulling anything else in.
  */
 export const LIVE_RESCAN_HISTORY_CLAUSE =
-  "a live rescan remains a standalone share report until a later corpus publication includes it";
+  "A live rescan creates a temporary, unlisted report. It does not join this site’s published history";

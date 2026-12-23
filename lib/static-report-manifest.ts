@@ -33,18 +33,14 @@ import { sha256Hex } from "./sha256";
  * silently disappearing. Metrics are the validated summary numbers verbatim,
  * never a silently zero-coerced guess.
  *
- * Node-only module (filesystem); used by the CLI wrapper the build scripts and
- * workflows invoke. Never imported by app, worker, or browser code.
+ * The Pages build calls the Node-only CLI wrapper.
  */
 
 export type ManifestBuildResult = {
   manifest: StaticReportManifest;
-  /** One line per skipped file, already formatted for the build log. */
-  warnings: string[];
 };
 
 export async function buildStaticReportManifest(reportsDir: string, now = new Date()): Promise<ManifestBuildResult> {
-  const warnings: string[] = [];
   const entries: StaticReportManifestEntry[] = [];
 
   const dangling = await listDanglingStaticSidecarIds(reportsDir);
@@ -63,7 +59,7 @@ export async function buildStaticReportManifest(reportsDir: string, now = new Da
   }
 
   entries.sort((a, b) => Date.parse(b.scannedAt) - Date.parse(a.scannedAt));
-  return { manifest: { generatedAt: now.toISOString(), reports: entries }, warnings };
+  return { manifest: { generatedAt: now.toISOString(), reports: entries } };
 }
 
 function toManifestEntry(

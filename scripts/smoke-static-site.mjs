@@ -1282,7 +1282,7 @@ async function main() {
     await page.goto(`${baseUrl}/sites/${encodeURIComponent(profileKey)}/`, { waitUntil: "networkidle" });
     await expectText(page.locator("h1"), profileKey);
     await expectText(page.locator(".site-profile-page .page-meta"), "contains reviewed reports published into the curated public corpus");
-    await expectText(page.locator(".site-profile-page .page-meta"), "a live rescan remains a standalone share report");
+    await expectText(page.locator(".site-profile-page .page-meta"), "A live rescan creates a temporary, unlisted report");
     const latestEvidenceHref = await page.getByRole("link", {
       name: newer && !liveScanApiBase ? "Open latest evidence (JSON)" : "Open latest evidence", exact: true
     }).getAttribute("href");
@@ -3064,7 +3064,7 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     await page.locator("#url:focus").waitFor({ timeout: 10_000 });
     await assertScanNotice(page, { known: true });
     await expectText(note, newest.headline);
-    await expectText(difference, "a live rescan remains a standalone share report until a later corpus publication includes it");
+    await expectText(difference, "A live rescan creates a temporary, unlisted report. It does not join this site’s published history");
     await assertPhoneScanForm(page, { known: true });
     await assertNoSeriousAxeViolations(page, "known-site note in light theme");
     await page.getByRole("button", { name: /Switch (?:to (?:light|dark) )?colour theme/ }).click();
@@ -3311,7 +3311,7 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     if ((await pressed(page, "Blocker comparison (Brave Shields)")) !== "true") fail("a corpus site's mode link did not select Blocker");
     const difference = page.locator(".known-evidence #known-evidence-difference");
     await assertScanNotice(page, { comparison: true, known: true });
-    await expectText(difference, "a live rescan remains a standalone share report until a later corpus publication includes it");
+    await expectText(difference, "A live rescan creates a temporary, unlisted report. It does not join this site’s published history");
     const arrival = await submitState(page);
     if (arrival.text !== "Plan visit" || !arrival.primary || arrival.disabled) {
       fail(`a corpus site's mode link lost the plan action: ${JSON.stringify(arrival)}`);

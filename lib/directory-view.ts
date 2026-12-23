@@ -268,14 +268,7 @@ function newerEligibleOutsideCohort(
 }
 
 function newestEntry(entries: DirectoryEntry[]): DirectoryEntry {
-  return entries.reduce((selected, candidate) => {
-    const selectedAt = Date.parse(selected.scannedAt);
-    const candidateAt = Date.parse(candidate.scannedAt);
-    if (!Number.isFinite(selectedAt)) return Number.isFinite(candidateAt) ? candidate : selected;
-    if (!Number.isFinite(candidateAt)) return selected;
-    if (candidateAt !== selectedAt) return candidateAt > selectedAt ? candidate : selected;
-    return candidate.id.localeCompare(selected.id) > 0 ? candidate : selected;
-  });
+  return entries.reduce((selected, candidate) => preferAsSiteDataPoint(candidate, selected) ? candidate : selected);
 }
 
 function newestTimestamp(values: string[]): string {

@@ -64,7 +64,7 @@ export function scanShareNotice(maxAgeDays: number | null): string {
 
 /** What a new check does that reading the existing report does not. */
 export function knownEvidenceDifference(input: { comparison: boolean }): string {
-  return `A new check runs ${input.comparison ? "two visits" : "one visit"}. For this site, ${LIVE_RESCAN_HISTORY_CLAUSE}.`;
+  return `A new check runs ${input.comparison ? "two visits" : "one visit"}. ${LIVE_RESCAN_HISTORY_CLAUSE}.`;
 }
 
 /**

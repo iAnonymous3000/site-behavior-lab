@@ -95,9 +95,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
   // filters load state, capping, and consent arms but says nothing about the
   // measurement cohort, so a site scanned across a producer change had its v1
   // and v2 points joined into a single slope that no single methodology
-  // produced. selectSiteDataPoints refuses a mixed-cohort aggregate for exactly
-  // this reason, and a sparkline is an aggregate too. Plot the newest cohort
-  // only, and say so when older points were left out.
+  // produced. Plot one cohort and say when older points were left out.
   const sparklineCandidates = profile.entries.filter(entryEligibleForCorpusRollups);
   const sparklineCohortId = sparklineCandidates[0]?.corpusCohort.id ?? null;
   const sparklineEntries =
@@ -214,7 +212,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
         <p className="page-meta">
           The archive contains reviewed reports published into the curated public corpus.{" "}
           {observation && "The v3 report uses a different method and stays separate from the archive trends. "}
-          For privacy, {LIVE_RESCAN_HISTORY_CLAUSE}.
+          {LIVE_RESCAN_HISTORY_CLAUSE}.
         </p>
         <div className="page-actions">
           {observation?.newer ? (
