@@ -126,7 +126,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
       lines.push("- " + s.id + " · " + writerLabel(s.visit!));
       for (const [i, field] of r.flows.entries()) lines.push("- " + s.id + " · " + describeFlow(s, field) +
         " · `" + s.path + "/detail/review/flows/" + i + "`");
-      if (r.limited || r.incompleteFields) lines.push("- " + s.id + " · partial route or field coverage");
+      if (r.limited || r.incompleteRoutes || r.incompleteFields) lines.push("- " + s.id + " · partial route or field coverage");
     }
   }
   lines.push("", "## Destinations", "",

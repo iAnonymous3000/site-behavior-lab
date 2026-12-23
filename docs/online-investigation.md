@@ -278,6 +278,15 @@ their page-label comparison and cannot establish a verified scanner region.
   in the same profile. A missing request cannot prove the site never sends
   that data. Each repeat uses a fresh browser context. A site may still
   link visits through a shared public IP address or rate-limit later visits.
+- `sbl-online/7` recognizes compact [Plausible event fields](https://github.com/plausible/analytics/blob/master/tracker/npm_package/plausible.d.ts)
+  and bounded [Matomo bulk requests](https://developer.matomo.org/api-reference/tracking-api#bulk-tracking).
+  They count as format matches. Neither service identity nor server processing
+  is established. A batch counts once. An unrelated opaque body limits field
+  coverage without ruling out a comparison of supported endpoints. Unreadable
+  candidate routes still limit that comparison. Earlier studies retain the
+  combined limit. Their benefits category can include generic application IDs.
+  Discovery accepts notice names with a short version or year suffix. It
+  still skips account links, parameters and identifiers.
 - In `sbl-online/7`, the browser reports a main-page request blocked by
   Content Security Policy separately from unanswered traffic. This requires
   an explicit browser event with no response and no ambiguous redirect.

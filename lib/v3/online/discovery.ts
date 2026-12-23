@@ -27,13 +27,17 @@ export function allowedLanding(requested: string, landed: string) {
 
 const unsafe = /(?:^|[\/_.-])(?:admin|auth|register|unsubscribe|token|oauth|account|settings-account|cart|pay|checkout|orders?|logout|signout|sign-in|signin|signup|log-in|login|delete|confirm|redirect|action|download|purchase|submit|donate|buy|cancel|reset|wp-admin|api|private|user|profile|remove|callback|tracking|verify|session|join|subscribe|out|go)(?:$|[\/_.-])/i;
 
+// Limit digits to a public version or year on the final notice name.
+const noticeSuffix = /(^|\/)(privacy(?:[-_](?:notice|policy|statement))?)[-_](?:20\d\d|v[1-9]\d?)(?=(?:\.html?)?\/?$)/i;
+const noticeBase = (path: string) => path.replace(noticeSuffix, "$1$2");
+
 /** Paths must resemble short public document names. In particular do not
  * retain high-entropy slugs, search parameters or opaque identifiers. */
 export function publicPath(value: string) {
   if (value === "/") return true;
   if (!value.startsWith("/") || value.length > 256 || value.includes("//") || /%[0-7][0-9a-f]/i.test(value)) return false;
   try {
-    const parts = decodeURIComponent(value).slice(1).replace(/\/$/, "").split("/");
+    const parts = decodeURIComponent(noticeBase(value)).slice(1).replace(/\/$/, "").split("/");
     return parts.length <= 7 && parts.every(part =>
       /^[\p{L}][\p{L}\p{M}_-]{0,40}(?:\.html?|\.php|\.aspx?)?$/u.test(part) && !/[a-zA-Z]{22}/.test(part)) &&
       !unsafe.test(parts.join("/").replace(/opt-out/gi, "optout")) &&
@@ -59,8 +63,10 @@ export type Link = { href: string; label: string };
 export type Target = { purpose: Purpose; path: string };
 
 function rank(path: string, label: string, role: Purpose) {
-  if ((role === "notice" || role === "web-notice") && (isPrivacyTopicPathV3(path) || isPolicyGuideV3(label))) return 0;
-  const slug = decodeURIComponent(path).toLowerCase().replace(/\.(?:html?|php|aspx?)\/?$/, "").replace(/[-_/]/g, " ").trim();
+  const normalized = noticeBase(path);
+  if (normalized !== path && role !== "notice" && role !== "web-notice") return 0;
+  if ((role === "notice" || role === "web-notice") && (isPrivacyTopicPathV3(normalized) || isPolicyGuideV3(label))) return 0;
+  const slug = decodeURIComponent(normalized).toLowerCase().replace(/\.(?:html?|php|aspx?)\/?$/, "").replace(/[-_/]/g, " ").trim();
   const l = label.trim().replace(/\s+/g, " ").toLowerCase();
   const settings = /\b(?:cookie|consent|privacy) (?:preferences|settings|controls|choices|options|management|center|centre)$/.test(slug);
   const manage = /\b(?:manage (?:my )?cookies|cookie settings|cookie preferences|your privacy choices|paramètres des cookies|configuración de cookies|cookie einstellungen|gerenciar cookies|impostazioni cookie)\b/.test(l);

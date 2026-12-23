@@ -67,6 +67,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   const o = visit.observed;
   check(o.role === step.role && o.page === step.page && !o.promises.length);
   distinct(o.gaps);
+  if (visit.detail?.review?.incompleteRoutes !== undefined) check(version === ONLINE_VERSION);
   if (visit.detail?.scrollMoved !== undefined) check(version === ONLINE_VERSION && o.scroll !== null);
   validateRequestEvidence(o, site, mode, hasPartialFields(version) ? row => partialBeaconFields(visit, row) : undefined, version === ONLINE_VERSION);
   verifyDetail(visit);

@@ -34,7 +34,7 @@ const keys: [Field, RegExp][] = [
   ["referrer", /^(?:dr|refer+er|page_?referrer)$/],
   ["search", /^(?:search_?(?:query|term|keyword)|query|search)$/],
   ["health", /^(?:diagnosis|diagnosis_?code|prescription|medication|medical_?condition|patient_?id|symptoms?|icd10)$/],
-  ["benefits", /^(?:beneficiary_?id|medicare_?id|benefit_?id|claim_?number|application_?id)$/],
+  ["benefits", /^(?:beneficiary_?id|medicare_?id|benefit_?id|claim_?number)$/],
   ["financial", /^(?:account_?number|bank_?account|routing_?number|card_?number|income|salary)$/],
   ["identity", /^(?:ssn|social_?security_?number|passport_?number|date_?of_?birth|birth_?date|dob)$/],
   ["contact", /^(?:email|email_?address|phone|phone_?number|mobile_?number|street_?address)$/],
@@ -52,7 +52,7 @@ export function classifyFields(query: URLSearchParams, post?: string, page?: str
     if (++count > 256 || depth > 5) { limited = true; return; }
     if (value && typeof value === "object") {
       for (const [k, v] of Object.entries(value)) {
-        inspect(k, v, depth + 1);
+        inspect(Array.isArray(value) ? key : k, v, depth + 1);
         if (count > 256) break;
       }
       return;
@@ -88,33 +88,52 @@ export function classifyFields(query: URLSearchParams, post?: string, page?: str
   return { fields: fields.filter(k => found.has(k)), pageMatch, limited };
 }
 
-// Match both a documented endpoint and a bounded request shape. Proxies,
-// custom implementations and test traffic can use these same formats.
+// Match both a documented endpoint and a bounded request shape. A match
+// identifies the format only. Do not retain URL, field or identifier values.
+function matomoRecord(url: URL, query?: string) {
+  const args = new URLSearchParams(url.search);
+  if (query) for (const [k, v] of new URLSearchParams(query)) args.append(k, v);
+  return args.getAll("rec").length === 1 && args.get("rec") === "1" &&
+    args.getAll("idsite").length === 1 && /^[1-9]\d{0,11}$/.test(args.get("idsite")!);
+}
+
+const routePath = /\/(?:api\/(?:event|send)|(?:matomo|piwik)\.php)$/;
 export function measurementRoute(url: URL, method: string, body?: string): Route | null {
-  if (body && body.length > 64000) return null;
-  if (/\/(?:matomo|piwik)\.php$/.test(url.pathname) && (method === "GET" || method === "POST")) {
-    if (body && (method !== "POST" || !body.includes("=") || /[\r\n\0]/.test(body))) return null;
-    const args = new URLSearchParams(url.search);
-    if (body) for (const [k, v] of new URLSearchParams(body)) args.append(k, v);
-    if (args.getAll("rec").length === 1 && args.get("rec") === "1" &&
-        args.getAll("idsite").length === 1 && /^[1-9]\d{0,11}$/.test(args.get("idsite")!)) return "matomo-record";
-  }
-  if (method !== "POST" || !body || !/\/api\/(?:event|send)$/.test(url.pathname)) return null;
+  if (body && body.length > 64000 || !routePath.test(url.pathname)) return null;
   try {
+    if (url.pathname.endsWith(".php")) {
+      if (method !== "POST" && method !== "GET" || method === "GET" && body) return null;
+      if (body && /^\s*[[{]/.test(body)) {
+        const data = parseStrictJson(body, 64000);
+        if (!isRecord(data) || !Array.isArray(data.requests) || !data.requests.length || data.requests.length > 256) return null;
+        return data.requests.every(q => typeof q === "string" && q.startsWith("?") && !/[\r\n\0]/.test(q) &&
+          matomoRecord(url, q)) ? "matomo-record" : null;
+      }
+      if (body && (!body.includes("=") || /[\r\n\0]/.test(body))) return null;
+      return matomoRecord(url, body) ? "matomo-record" : null;
+    }
+    if (method !== "POST" || !body) return null;
     const data = parseStrictJson(body, 64000);
     if (!isRecord(data)) return null;
     const valid = (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !!v.trim();
-    if (url.pathname.endsWith("/api/event") && valid(data.name) && valid(data.url) &&
-        /^https?:\/\//.test(data.url) && valid(data.domain) && new URL(data.url).hostname === data.domain) return "plausible-event";
+    if (url.pathname.endsWith("/api/event")) {
+      const short = "n" in data || "u" in data || "d" in data;
+      if (short && ("name" in data || "url" in data || "domain" in data)) return null;
+      const { name, url: address, domain } = short ? { name: data.n, url: data.u, domain: data.d } : data;
+      if (!valid(name) || !valid(address) || !valid(domain) || !/^https?:\/\//.test(address)) return null;
+      const host = (value: string) => value.toLowerCase().replace(/^www\./, "");
+      return host(new URL(address).hostname) === host(domain) ? "plausible-event" : null;
+    }
     const p = data.payload;
-    if (url.pathname.endsWith("/api/send") && data.type === "event" && isRecord(p) &&
-        valid(p.hostname) && valid(p.website) && valid(p.url) && p.url.startsWith("/") && !p.url.startsWith("//")) return "umami-event";
+    if (data.type === "event" && isRecord(p) && valid(p.hostname) && valid(p.website) &&
+        valid(p.url) && p.url.startsWith("/") && !p.url.startsWith("//")) return "umami-event";
   } catch { /* Malformed input cannot establish a service. */ }
   return null;
 }
 
 type Candidate = Omit<Flow, "status" | "setsAnalytics">;
-export function captureFlows(review: Review, page?: string) {
+export function captureFlows(review: Review, page?: string, separateRoutes = false) {
+  if (separateRoutes) review.incompleteRoutes = false;
   const pending = new Map<string | Request, Candidate>();
   const replies = new Map<Request, number>();
   const headers = new Set<string>();
@@ -131,6 +150,14 @@ export function captureFlows(review: Review, page?: string) {
         routeOf(u.hostname, u.pathname, script, u.searchParams.getAll("id"));
       const fields = classifyFields(u.searchParams, postData, page);
       if (fields.limited || (hasPostData && !postData)) review.incompleteFields = true;
+      if (separateRoutes && !script && routePath.test(u.pathname) && route === "other" &&
+          (method === "POST" || method === "GET" && u.pathname.endsWith(".php"))) {
+        review.incompleteRoutes = true;
+      }
+      // Bulk query strings and compact payloads can carry additional fields
+      // beyond those decoded by the generic field classifier.
+      if (route === "matomo-record" && postData && /^\s*\{/.test(postData) ||
+          route === "plausible-event" && postData && /"u"\s*:/.test(postData)) review.incompleteFields = true;
       let via: Flow["via"];
       if (typeof id !== "string") {
         const sw = id.serviceWorker();

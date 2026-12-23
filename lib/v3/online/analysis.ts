@@ -563,6 +563,7 @@ export function analyze(bundle: Bundle) {
       ["No scanner location was verified."]),
     "Primary trials reverse condition and page order. A second document can inherit cookies within its profile. The first sample follows a six-second wait. Each verified refusal is followed by at least six seconds before scrolling.",
     "The browser tries to scroll the document, leaving nested panels alone. A choice that reloads or leaves the page cannot be verified.",
+    "Discovery skips addresses that may contain identifiers or account actions. A skipped link does not show that a notice is missing.",
     "Destination labels usually group hosts by registrable domain. A match can cover different subdomains. A few known service hosts keep their full label.",
     "A positive collection count needs a recognized request with a 2xx response. Missing evidence and earlier gaps in the same profile withhold comparisons. Inventory counts can include cache hits.",
     "The site can change its behavior for automated visitors. Zero applies to these pages, windows and detectors only. Server retention, forwarding, identity matching and legal compliance remain unknown."

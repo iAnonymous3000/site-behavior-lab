@@ -37,8 +37,10 @@ const reviewFields = {
 };
 const third = object(reviewFields);
 const fourth = object({ ...reviewFields, contexts: optional(contexts) });
-export type Review = ReturnType<typeof third> & { contexts?: Contexts | null };
+const seventh = object({ ...reviewFields, contexts: optional(contexts), incompleteRoutes: bool });
+export type Review = ReturnType<typeof third> & { contexts?: Contexts | null; incompleteRoutes?: boolean };
 export function reviewShape(value: unknown): Review {
+  if (value && typeof value === "object" && Object.hasOwn(value, "incompleteRoutes")) return seventh(value);
   return value && typeof value === "object" && Object.hasOwn(value, "contexts") ? fourth(value) : third(value);
 }
 export function newReview(extended = true): Review {

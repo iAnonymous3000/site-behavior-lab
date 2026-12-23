@@ -45,7 +45,7 @@ function examine(command: { extended: boolean; url: string; action: Action; prev
 
   const refuse = /^(?:reject all(?: cookies)?|decline all(?: cookies)?|reject (?:optional|non-essential) cookies|only necessary cookies|use necessary cookies only|tout refuser|alle ablehnen|rechazar (?:todo|todas|todas las cookies)|rifiuta tutt[io]|rejeitar tud[oa]|alles weigeren)$/;
   const moreRefusals = /^(?:(?:decline|reject) all (?:non-essential|optional) cookies|(?:allow|accept|use) only (?:strictly )?(?:necessary|essential) cookies|necessary cookies only|reject nonessential cookies|refuser tous les cookies|solo cookies necesarias)$/;
-  const privacyScope = /\b(?:cookies?|tracking|consent|confidentialité|datenschutz|galletas|riservatezza)\b/i;
+  const privacyScope = /\b(?:cookies?|tracking|consent|confidentialité|datenschutz|galletas|riservatezza)(?![\p{L}\p{N}_])/iu;
   const telemetry = /^(?:opt[ -]out(?: of first-party data collection)?|disable (?:telemetry|analytics))$/;
   const candidates: { button: HTMLButtonElement; kind: "reject-all" | "telemetry" }[] = [];
   let unsupported = false;

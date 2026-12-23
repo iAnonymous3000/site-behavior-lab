@@ -11,7 +11,7 @@ export type CollectionWindow = "all" | "before" | "confirmed" | "scroll";
 
 export function routesIncomplete(v: Visit) {
   const data = v.detail?.review;
-  return !!data && "contexts" in data && (data.limited || data.incompleteFields);
+  return !!data && "contexts" in data && (data.limited || (data.incompleteRoutes ?? data.incompleteFields));
 }
 
 export function inScroll(v: Visit, started: number) {

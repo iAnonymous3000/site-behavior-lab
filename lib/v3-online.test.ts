@@ -2434,3 +2434,58 @@ test("blank text is unverified, while ordinary articles with a challenge-like pr
     assert.deepEqual(visit.observed.gaps, expected ? [expected] : []);
   }
 });
+
+test("recognize bounded compact and bulk requests while separating missing fields from route coverage", () => {
+  const site = "https://example.org";
+  const plausible = JSON.stringify({ n: "pageview", u: "https://www.example.org/news", d: "example.org" });
+  const bulk = JSON.stringify({ requests: ["?idsite=2&rec=1", "?rec=1&idsite=3"] });
+  const check = (path: string, body: string, route: string | null, partial: boolean) => {
+    const f = policyFile("We retain analytics data for 12 months.");
+    const v = f.profiles[0].visits[0], review = v.detail!.review!;
+    const capture = captureFlows(review, site, true);
+    capture.request(++v.observed.requestsSeen, "request", site + path, "POST", false, 200, body, true);
+    capture.finish(() => 204);
+    assert.equal(review.flows[0]?.route ?? null, route);
+    assert.equal(review.incompleteRoutes, partial);
+    assert.doesNotMatch(JSON.stringify(review), /secret|idsite|pageview|\/news/);
+    if (schedule(f).length > f.profiles.length) f.stop = "time"; // Extra diagnostic pair was not run.
+    const collected = analyze(openBundle(JSON.stringify(seal(f)))).matrix[0].metrics.collection;
+    assert.equal(collected.yes, Number(route !== null && route !== "other"));
+    assert.equal(collected.tested, partial ? 1 : 2);
+    return review;
+  };
+  assert.ok(check("/api/event", plausible, "plausible-event", false).incompleteFields);
+  assert.ok(check("/matomo.php", bulk, "matomo-record", false).incompleteFields);
+  check("/api/event", plausible.replace("www.", "other."), null, true);
+  check("/api/event", plausible.replace('"n":', '"name":"x","n":'), null, true);
+  check("/piwik.php", bulk.replace("idsite=3", "idsite=3&idsite=5"), null, true);
+  check("/matomo.php", '{"requests":[]}', null, true);
+  assert.ok(check("/sessions", "opaque-secret", null, false).incompleteFields);
+  assert.ok(check("/api/send", "opaque-secret", null, true).incompleteFields);
+});
+
+test("application identifiers alone cannot trigger a benefits finding or an extra pair", () => {
+  const f = policyFile("We retain analytics data for 12 months.");
+  const v = f.discovery[0].visit, review = v.detail!.review!;
+  const initial = schedule(f).length;
+  const capture = captureFlows(review, undefined, true);
+  capture.request(++v.observed.requestsSeen, "app", "https://example.org/?application_id=secret", "POST",
+    false, 200, '{"applicationId":"secret"}', true);
+  capture.finish(() => 204);
+  assert.deepEqual(review.flows, []);
+  assert.equal(schedule(f).length, initial);
+  const fields = classifyFields(new URLSearchParams(), JSON.stringify({
+    benefit_id: ["secret"], email: ["", "secret"], symptoms: [{ unknown: "secret" }], diagnosis: [null, []]
+  }));
+  assert.deepEqual(fields.fields.sort(), ["benefits", "contact"]);
+  assert.doesNotMatch(JSON.stringify(fields), /secret/);
+});
+
+test("notice discovery allows a terminal year or short version and still excludes topic, account and opaque paths", () => {
+  const at = (path: string) => chooseDocument(intent.origin, [{ href: intent.origin + path, label: "" }], "notice", new Set());
+  for (const path of ["/legal/privacy-policy-2026.html", "/privacy_notice_v2", "/privacy-2030/"]) assert.equal(at(path)?.path, path);
+  for (const path of ["/topics/privacy-2026", "/users/privacy-123456", "/account/privacy-2026",
+    "/privacy-2026/login", "/privacy-2026?x=2", "/privacy-v1234", "/archive-2026"]) assert.equal(at(path), null, path);
+  assert.ok(inspectNotice("Publicité. Voici la politique.", false).topics.includes("advertising"));
+  assert.ok(!inspectNotice("Publicités.", false).topics.includes("advertising"));
+});

@@ -6,7 +6,7 @@ import type { Detail } from "./record";
 
 const topics = {
   analytics: /\b(?:analytics|audience measurement|statistiques|estadísticas|analyse cookies)\b/i,
-  advertising: /\b(?:advertising|advertisers|marketing|targeted ads|publicité|werbung|publicidad)\b/i,
+  advertising: /\b(?:advertising|advertisers|marketing|targeted ads|publicité|werbung|publicidad)(?![\p{L}\p{N}_])/iu,
   choices: /\b(?:consent|opt[ -]out|reject all|withdraw|manage cookies|einwilligung|consentement)\b/i,
   gpc: /\b(?:global privacy control|GPC)\b/i,
   dnt: /\b(?:do not track|DNT)\b/i,

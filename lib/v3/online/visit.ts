@@ -92,7 +92,8 @@ async function measure(page: Page, input: Input, result: Result) {
     refusal: pairs => carriedRefusal(pairs, !!input.extended),
     partialFields: hasPartialFields(input.version) ? row => partialBeaconFields(visit, row) : undefined,
     initiators: visit.detail && captureInitiators(visit.detail),
-    flows: visit.detail?.review && captureFlows(visit.detail.review, discovery || markers ? undefined : url.href),
+    flows: visit.detail?.review && captureFlows(visit.detail.review, discovery || markers ? undefined : url.href,
+      input.version === ONLINE_VERSION),
     beacon(position, name, fields, complete) {
       let kind: ReturnType<typeof format> = "unclassified";
       try { kind = format(name); } catch { mark(visit, "decoding"); }

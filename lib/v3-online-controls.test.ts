@@ -45,7 +45,7 @@ async function fixture(context: BrowserContext, body: string | (() => string)) {
   // Each request can be answered only by this local fixture.
   await page.route("**/*", route => route.fulfill({
     contentType: "text/html", body:
-      '<!doctype html><title>Cookie settings</title><body>' + (typeof body === 'string' ? body : body()) +
+      '<!doctype html><meta charset=utf-8><title>Cookie settings</title><body>' + (typeof body === 'string' ? body : body()) +
       '<script>window.activated=[];window.addEventListener("click",event=>window.activated.push(event.target.id),true)</script></body>'
   }));
   await page.goto(url);
@@ -69,6 +69,7 @@ test("online activation is limited to one clear negative control and cannot cred
     [banner.replace("Reject all", "Use only strictly necessary cookies"), "reject-all"],
     [banner.replace("Reject all", "Allow all optional cookies"), "unsupported"],
     [banner, "reject-all"], [banner.replace("Reject all", "Tout refuser"), "reject-all"],
+    [banner.replace("Optional analytics cookies", "Confidentialité.").replace("Reject all", "Tout refuser"), "reject-all"],
     [banner.replace("Reject all", "Allow all"), "unsupported"], [banner + banner, "ambiguous"],
     [banner.replace("id=no", 'id=no aria-label="Accept all"'), "none"],
     [banner.replace("id=no", "id=no hidden"), "none"],

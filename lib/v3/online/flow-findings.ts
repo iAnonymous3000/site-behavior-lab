@@ -1,3 +1,4 @@
+import { ONLINE_VERSION } from "./protocol";
 import { isThirdParty } from "../../domain-utils";
 import { response } from "../journey/findings";
 import { at, count, ratio, type Reference, type Sample } from "./observations";
@@ -46,7 +47,7 @@ export function flowMetric(samples: Sample[], select: Select, needsFields = fals
     const data = v.detail?.review;
     if (!data) return null;
     if (get(v).length) return true;
-    return data.limited || v.incompleteNetwork || (needsFields && data.incompleteFields) ? null : false;
+    return data.limited || data.incompleteRoutes || v.incompleteNetwork || (needsFields && data.incompleteFields) ? null : false;
   });
   return { ...metric, refs: samples.map(s => flowRef(s, get(s.visit))) };
 }
@@ -92,7 +93,8 @@ export function flowFindings(file: Case, all: Sample[]): Finding[] {
   });
   if (flagged.length) {
     const rows = flagged.flatMap(r => r.flows!);
-    const groups = [...new Set(rows.flatMap(r => r.fields.filter(k => sensitive.has(k))))];
+    const groups = [...new Set(rows.flatMap(r => r.fields.filter(k => sensitive.has(k))))]
+      .map(k => k === "benefits" && file.intent.version !== ONLINE_VERSION ? "benefits or a generic application ID" : k);
     const sites = [...new Set(rows.map(r => r.site))];
     result.push({
       key: "field-names", question: "Did any request deserve closer review?",
