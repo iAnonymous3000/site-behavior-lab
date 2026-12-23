@@ -10,7 +10,7 @@ function stopped(intent) {
   const visit = {
     ...(intent.version !== "sbl-online/1" ? { detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
       choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false,
-      ...(["sbl-online/3", "sbl-online/4", "sbl-online/5", "sbl-online/6"].includes(intent.version) ? { review: { ...(["sbl-online/4", "sbl-online/5", "sbl-online/6"].includes(intent.version) ? { contexts: null } : {}), linkedFrom: null, date: null, names: [], links: [], flows: [], limited: false, incompleteFields: false, writer: null } } : {}) } } : {}),
+      ...(["sbl-online/3", "sbl-online/4", "sbl-online/5", "sbl-online/6", "sbl-online/7"].includes(intent.version) ? { review: { ...(["sbl-online/4", "sbl-online/5", "sbl-online/6", "sbl-online/7"].includes(intent.version) ? { contexts: null } : {}), linkedFrom: null, date: null, names: [], links: [], flows: [], limited: false, incompleteFields: false, writer: null } } : {}) } } : {}),
     document: "entry", control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false,
     before: null, after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
     incompleteLinks: false, attributionLinks: null, externalAttributionLinks: null,
@@ -22,7 +22,7 @@ function stopped(intent) {
     }
   };
   return {
-    ...(["sbl-online/4", "sbl-online/5", "sbl-online/6"].includes(intent.version) ? { location: { placement: null, before: null, after: null } } : {}),
+    ...(["sbl-online/4", "sbl-online/5", "sbl-online/6", "sbl-online/7"].includes(intent.version) ? { location: { placement: null, before: null, after: null } } : {}),
     intent, origin: intent.origin, startedAt: "2026-12-01T00:00:00.000Z", chromium: "150.0.0.0", elapsed: 65,
     discovery: [{ path: "/", visit }], related: null, profiles: [], stop: "entry-unavailable"
   };

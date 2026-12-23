@@ -9,7 +9,7 @@ import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
 import { fourthKinds, newKinds, subjectMatches } from "./notice";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
 import { partialBeaconFields, readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
@@ -67,7 +67,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   const o = visit.observed;
   check(o.role === step.role && o.page === step.page && !o.promises.length);
   distinct(o.gaps);
-  validateRequestEvidence(o, site, mode, version === ONLINE_VERSION ? row => partialBeaconFields(visit, row) : undefined);
+  validateRequestEvidence(o, site, mode, hasPartialFields(version) ? row => partialBeaconFields(visit, row) : undefined);
   verifyDetail(visit);
   validateReview(visit);
   for (const [source, state] of [[visit.beforeChoice, o.before], [visit.afterChoice, o.after]] as const) {
@@ -158,7 +158,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
     const row = beacons.get(b.position);
     check(row && ((b.format === "ga4") === (row.kind === "ga4")));
     check(b.complete || !row.complete);
-    if (version === ONLINE_VERSION && b.format === "clarity-collect") check(!b.complete && row.destination === "clarity.ms");
+    if (hasPartialFields(version) && b.format === "clarity-collect") check(!b.complete && row.destination === "clarity.ms");
     distinct(b.categories);
     beacons.delete(b.position);
   }

@@ -523,6 +523,12 @@ class EdgeHealthContractError extends Error {
   }
 }
 
+function receiptKeyFingerprint(env: Env) {
+  const origin = env.SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN;
+  return origin && new URL(origin).origin === "https://scan.sitebehavior.org"
+    ? productionInvestigationKey.sha256 : undefined;
+}
+
 export class ScannerContainer extends Container<Env> {
   // The Dockerfile serves Next.js on :3000.
   override defaultPort = 3000;
@@ -626,18 +632,12 @@ export class ScannerContainer extends Container<Env> {
     return this.ctx.storage.transactionSync(() => undoBusyInvestigation(this.ctx.storage.sql, charge, Date.now()));
   }
 
-  private receiptKeyFingerprint() {
-    const origin = this.env.SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN;
-    return origin && new URL(origin).origin === "https://scan.sitebehavior.org"
-      ? productionInvestigationKey.sha256 : undefined;
-  }
-
   investigationPublicKey() {
-    return publicSigningKey(this.ctx.storage, this.receiptKeyFingerprint());
+    return publicSigningKey(this.ctx.storage, receiptKeyFingerprint(this.env));
   }
 
   signInvestigation(input: Claim) {
-    return signStudy(this.ctx.storage, input, this.env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT, this.receiptKeyFingerprint());
+    return signStudy(this.ctx.storage, input, this.env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT, receiptKeyFingerprint(this.env));
   }
 
   chargeAdmissionAttempt(input: { clientHash: string }): PublicScanRateLimitResult {

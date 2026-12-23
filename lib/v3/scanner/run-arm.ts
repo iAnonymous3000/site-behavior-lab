@@ -8,7 +8,7 @@
  *  - Optional GPC header + `navigator.globalPrivacyControl = true`
  *  - Persisted phases: passive-load -> consent-choice -> scroll-interaction ->
  *    active-input -> policy-check
- *  - Shared immutable caches across concurrent comparison arms (CNAME + policy)
+ *  - Share CNAME results across concurrent comparison arms
  */
 
 import type { Browser, BrowserContext, Page } from "playwright";
@@ -66,7 +66,7 @@ import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, releaseCdpSessionV3 } 
 import { emptyConsentApisV3, installConsentApiRuntimeV3, readConsentApisV3 } from "./consent-apis";
 import { runConsentChoicePhaseV3, verifyConsentChoiceV3 } from "./consent-phase";
 import { sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
-import { runPolicyPhaseV3, type PolicyCacheV3 } from "./policy-phase";
+import { runPolicyPhaseV3 } from "./policy-phase";
 import {
   finishProbeCoverageV3,
   resolveCnameCoverageV3,
@@ -101,7 +101,6 @@ type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
 
 export type SharedArmCachesV3 = {
   cnameByHost: Map<string, Promise<{ chain: string[]; terminated: boolean }>>;
-  policyByUrl: PolicyCacheV3;
 };
 
 // Local CLI instrumentation is a dependency of one controlled visit. It is
@@ -341,7 +340,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       collector?.noteChildTarget("popup");
       void popup.close().catch(() => {});
     });
-    page.on("crash", () => collector?.noteChildTarget("crash"));
+    let crashed = false;
+    let networkFrozen = false;
+    page.on("crash", () => {
+      if (networkFrozen) return;
+      crashed = true;
+      loadOutcome = "page-unverified";
+      collector?.noteChildTarget("crash");
+    });
     const dedicatedWorkerWitness = new DedicatedWorkerWitness();
     page.on("worker", (worker) => {
       dedicatedWorkerWitness.observe(worker.url());
@@ -395,10 +401,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // Align party classification with the browser after redirects and later
     // document changes. The URL is redacted with the rest of the report.
     const recordDestination = () => {
-      finalUrl = page.url() || finalUrl;
-      if (!URL.canParse(finalUrl)) return;
-      const { protocol, hostname } = new URL(finalUrl);
-      if ((protocol === "http:" || protocol === "https:") && hostname && hostname !== firstPartyHost) {
+      const current = page.url();
+      if (!URL.canParse(current)) return;
+      const { protocol, hostname } = new URL(current);
+      if ((protocol !== "http:" && protocol !== "https:") || !hostname) return;
+      finalUrl = current;
+      if (hostname !== firstPartyHost) {
         firstPartyHost = hostname.toLowerCase();
         firstPartyReg = partyKey(firstPartyHost).toLowerCase();
         collector!.updateFirstPartyHost(firstPartyHost);
@@ -410,6 +418,15 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     evidence.keystrokes = keystrokes;
     const activeCollector = collector;
     const captureNetwork = () => {
+      networkFrozen = true;
+      if (crashed) {
+        loadOutcome = "page-unverified";
+        const latest = phases.findLast(phase => phase.status !== "skipped");
+        if (latest) {
+          latest.status = "partial";
+          latest.reason = "page-crashed";
+        }
+      }
       // Bind the reported destination to the end of the visit's network window.
       // A reload can preserve both the URL and Playwright's main Frame object.
       // A second committed document breaks the link to the first navigation
@@ -418,7 +435,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       if (documents) recordDestination();
       // A commit can precede Playwright's DOMContentLoaded reply. Only the
       // status recorded for the committed loader can stand in for it.
-      if (documents !== null && (documents > 1 || (documents === 1 && deadlineExceeded && httpStatus === null))) {
+      if (documents !== null && (documents > 1 || (documents === 1 && httpStatus === null))) {
         httpStatus = activeCollector.topLevelDocumentStatus();
         if (httpStatus !== null && httpStatus >= 400 && loadOutcome === "ok") loadOutcome = "http-error";
       }
@@ -554,6 +571,16 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           () => !deadlineExceeded && !options.signal?.aborted && Date.now() < armDeadlineAtMs
         );
         pageSignal = signal;
+        // A server error may have been replaced by a working document
+        // before the passive observation. Record the current loader only.
+        if ((collector.topLevelDocumentCount() ?? 0) > 1) {
+          const status = collector.topLevelDocumentStatus();
+          if (status !== null) {
+            httpStatus = status;
+            if (loadOutcome === "http-error" && status === 200) loadOutcome = "ok";
+            else if (status >= 400 && loadOutcome === "ok") loadOutcome = "http-error";
+          }
+        }
         const subjectState = classifyPageSubject({
           pageTitle,
           pageText: pageTextRead.value,
@@ -571,9 +598,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         } else if (subjectState === PAGE_SUBJECT_UNVERIFIED_STATE && loadOutcome === "ok" && !deadlineExceeded) {
           loadOutcome = "page-unverified";
           passivePhaseReason = "page-subject-unverified";
-        } else if (loadOutcome === "ok" && !deadlineExceeded && httpStatus === 200) {
+        } else if (loadOutcome === "ok" && !deadlineExceeded) {
           lacksContent = lacksPageContentV3(pageTextRead.value);
-          const issue = collector.minimalDocumentIssue(lacksContent);
+          const issue = httpStatus === 200 ? collector.minimalDocumentIssue(lacksContent && !!pageTextRead.value.trim()) : null;
           if (issue) {
             loadOutcome = "page-unverified";
             passivePhaseReason = issue;
@@ -597,8 +624,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     } catch (err) {
       assertNotAborted();
       if (interrupted) return interrupted;
-      const msg = err instanceof Error ? err.message : String(err);
-      loadOutcome = deadlineExceeded || /timeout/i.test(msg) ? "timeout" : "navigation-error";
+      loadOutcome = crashed ? "page-unverified"
+        : deadlineExceeded || (err instanceof Error && err.name === "TimeoutError") ? "timeout" : "navigation-error";
       phases.push({
         name: "passive-load",
         startedAtMs: passiveStart,
@@ -665,12 +692,30 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
     assertNotAborted();
 
+    if (loadOutcome === "ok" && lacksContent && !deadlineExceeded) {
+      // A document can render after the initial sample. Look again and
+      // preserve visible forms, media and canvases on textless pages.
+      const last = await withEvalTimeout(page.evaluate(() => {
+        const text = (document.body?.innerText ?? "").slice(0, 16_000);
+        const elements = document.querySelectorAll("img,svg,canvas,video,audio,iframe,input,textarea,select,button,object");
+        for (let i = 0; i < Math.min(elements.length, 128); i++) {
+          const element = elements[i];
+          const rect = element.getBoundingClientRect();
+          if (rect.width >= 32 && rect.height >= 16 && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+            return { text, visual: true };
+          }
+        }
+        return { text, visual: false };
+      }).catch(() => null), 1000, null);
+      lacksContent = !last || (lacksPageContentV3(last.text) && (!!last.text.trim() || !last.visual));
+    }
     const { captured, coverage } = freezeNetwork();
     const { network, serviceWorkers } = captured;
     // Response metadata can arrive after the passive check. The frozen
     // trace must support the same claim as the live collector.
-    if (loadOutcome === "ok" && httpStatus === 200 && !deadlineExceeded && !coverage.omittedRequests) {
-      const issue = minimalDocumentIssueV3(network, lacksContent);
+    if (loadOutcome === "ok" && !deadlineExceeded) {
+      const small = httpStatus === 200 && !coverage.omittedRequests ? minimalDocumentIssueV3(network, lacksContent) : null;
+      const issue = small ?? (lacksContent ? "page-content-unverified" : null);
       const passive = phases.find(phase => phase.name === "passive-load");
       if (issue && passive) {
         loadOutcome = "page-unverified";
@@ -852,7 +897,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     evidence.policy = await runPolicyPhaseV3(startPhase("policy-check"), {
       enabled: options.conditions.policyCheck,
-      firstPartyReg, openPage, cache: options.sharedCaches?.policyByUrl, evidence, probes
+      firstPartyReg, openPage, evidence, probes
     });
     assertNotAborted();
     return measuredResult(

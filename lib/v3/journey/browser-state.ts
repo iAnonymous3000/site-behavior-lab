@@ -1,5 +1,6 @@
 import type { Page } from "playwright";
 import { setTimeout as wait } from "node:timers/promises";
+import { classifyPageSubject, isChallengeTitle } from "../../bot-wall-classifier";
 import { topPageCookiesV3 } from "../cookie-scope";
 import { check } from "./shape";
 import { choiceSaved, type Observation, type Snapshot } from "./evidence";
@@ -93,7 +94,7 @@ export async function describePage(page: Page, plan: JourneyPlan, o: Observation
       needsConsent: need === "true" ? true : need === "false" ? false : null,
       bannerVisible: banner ? banner.getClientRects().length > 0 && getComputedStyle(banner).visibility !== "hidden" : null,
       gpc: gpc === true, dnt: navigator.doNotTrack === "1",
-      challenge: !body.trim() || /^(just a moment|access denied|checking your browser|attention required|verify you are human)/i.test(document.title),
+      title: document.title.slice(0, 512), text: excerpt.slice(0, 16_000),
       matches: questions.map(text => {
         const visible = excerpt.includes(normal(text)) ? true : body.length > 250000 ? null : false;
         return { visible, found: visible || documentText.includes(normal(text)) ? true :
@@ -107,7 +108,11 @@ export async function describePage(page: Page, plan: JourneyPlan, o: Observation
   o.gpc = evidence.gpc;
   o.dnt = evidence.dnt;
   o.promises = promises.map(({index,kind}, i) => ({ index, kind, ...evidence.matches[i] }));
-  return !evidence.challenge;
+  // Page text is a transient input and never part of the journey file.
+  return !!evidence.text && !isChallengeTitle(evidence.title) && classifyPageSubject({
+    pageTitle: evidence.title, pageText: evidence.text, status: o.status,
+    totalRequests: o.requestsSeen, navigationSettled: true
+  }) === "normal";
 }
 
 /** No general-purpose selector, typing, login, purchase or affirmative

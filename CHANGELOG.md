@@ -19,6 +19,10 @@ API, and a release tag never declares one.
   readback. The reader identifies earlier simulated checks, flags possible
   cache reuse and withholds comparisons affected by simulated checks.
   See [measurement limits](docs/limitations.md#filtering-and-network-coverage-in-v333).
+- Blank or unverified pages, crashes and skipped checks have distinct limits.
+  The v3 scanner, journeys and online investigations recognize additional
+  challenge screens. Hosted studies use `sbl-online/7`. Earlier files retain
+  their study versions.
 
 Historical reader review on 2026-12-23
 

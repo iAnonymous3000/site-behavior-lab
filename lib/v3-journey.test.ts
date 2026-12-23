@@ -218,3 +218,13 @@ test("the offline CLI binds exact bytes, refuses modified file or recipe and nev
   assert.equal(await readFile(target,"utf8"),"sentinel");
   assert.equal(out,"");
 });
+
+test("journey rejects a robot check even without boilerplate in the body", async () => {
+  const { describePage } = await import("./v3/journey/browser-state");
+  const visit = study().profiles[0].visits[0];
+  const check = (title: string) => describePage({
+    evaluate: async () => ({ title, text: "Continue", matches: [] })
+  } as unknown as Parameters<typeof describePage>[0], { ...settings(), promises: [] }, visit);
+  assert.equal(await check("Robot Check"), false);
+  assert.equal(await check("Robot Checklist"), true);
+});

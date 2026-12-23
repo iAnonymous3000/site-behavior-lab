@@ -30,6 +30,8 @@ const BOT_WALL_TITLE_SIGNATURES = [
   /^just a moment[.!…]*$/i,
   /^pardon our interruption[.!…]*$/i,
   /^robot check[.!…]*$/i,
+  /^robot or human\??$/i,
+  /^request rejected[.!…]*$/i,
   /^captcha[.!…]*$/i,
   /^security (?:check|verification)[.!…]*$/i,
   /^are you (?:a )?(?:human|robot)\??$/i,
@@ -79,6 +81,31 @@ const CONSENT_WALL_BODY_SIGNATURES = [
 
 const MAX_SPARSE_INTERSTITIAL_REQUESTS = 12;
 
+export function isChallengeTitle(value: string): boolean {
+  const title = normalizeWallText(value);
+  return BOT_WALL_TITLE_SIGNATURES.some(signature => signature.test(title));
+}
+
+function normalizeWallText(value: string) {
+  return value.trim().replace(/[‘’]/g, "'").replace(/\s+/g, " ");
+}
+
+// Use the pair, never either phrase in isolation. Ordinary articles and
+// store pages can discuss automation or offer a Continue shopping link.
+function matchesChallengePair(title: string, text: string): boolean {
+  return (/^amazon(?:\.[a-z.]+)?$/i.test(title) &&
+      /\bclick (?:the )?button below to continue shopping\b/i.test(text)) ||
+    (/^robot or human\??$/i.test(title) &&
+      /\b(?:press (?:and|&) hold|confirm (?:that )?you(?:'re| are) (?:a )?human|activate and hold)\b/i.test(text)) ||
+    (/^request rejected[.!…]*$/i.test(title) && /\byour support id is\b/i.test(text)) ||
+    (/^pardon our interruption[.!…]*$/i.test(title) &&
+      /\b(?:made us think you(?:'re| were| are) a bot|please (?:verify|complete the captcha)|as you were browsing)\b/i.test(text)) ||
+    (/^access denied[.!…]*$/i.test(title) &&
+      /\b(?:you don'?t have permission to access|you have been blocked|reference #\d)/i.test(text)) ||
+    (/^(?:just a moment[.!…]*|attention required!?\s*\|\s*cloudflare)$/i.test(title) &&
+      /\b(?:checking if the site connection is secure|needs to review the security of your connection|you have been blocked)\b/i.test(text));
+}
+
 /**
  * Conservatively classify whether the measured document is the requested
  * subject or a challenge/soft-block interstitial.
@@ -94,9 +121,10 @@ const MAX_SPARSE_INTERSTITIAL_REQUESTS = 12;
 export function classifyPageSubject(signals: BotWallPageSignals): PageSubjectState {
   if (signals.pageTextAvailable === false) return PAGE_SUBJECT_UNVERIFIED_STATE;
 
-  const title = signals.pageTitle.trim().replace(/\s+/g, " ");
-  const text = (signals.pageText ?? "").trim().replace(/\s+/g, " ");
-  const botTitleMatched = BOT_WALL_TITLE_SIGNATURES.some((signature) => signature.test(title));
+  const title = normalizeWallText(signals.pageTitle);
+  const text = normalizeWallText(signals.pageText ?? "");
+  if (matchesChallengePair(title, text)) return SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_STATE;
+  const botTitleMatched = isChallengeTitle(title);
   const consentTitleMatched = CONSENT_WALL_TITLE_SIGNATURES.some((signature) => signature.test(title));
   const titleMatched = botTitleMatched || consentTitleMatched;
 

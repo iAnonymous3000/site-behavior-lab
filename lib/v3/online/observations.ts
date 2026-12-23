@@ -8,7 +8,7 @@ import { CONDITION, response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Purpose } from "./discovery";
 import type { Case, Initiator, Visit } from "./record";
-import { ONLINE_VERSION } from "./protocol";
+import { hasPartialFields } from "./protocol";
 import { chooseControls, schedule, type VisitStep } from "./schedule";
 
 export const DOCUMENT: Record<Purpose, string> = {
@@ -52,12 +52,12 @@ export function noticeCoverage(rows: Sample[]) {
 // Earlier primary documents could qualify from their URL alone. Keep their
 // original text, dates and digests available for independent verification.
 export function identifiedNotice(file: Case, visit: Visit) {
-  return !!visit.notice?.identified && (file.intent.version === ONLINE_VERSION ||
+  return !!visit.notice?.identified && (hasPartialFields(file.intent.version) ||
     (visit.document !== "notice" && visit.document !== "web-notice"));
 }
 
 function interpretedVisit(file: Case, visit: Visit): Visit {
-  if (file.intent.version === ONLINE_VERSION) return visit;
+  if (hasPartialFields(file.intent.version)) return visit;
   const notice = visit.notice?.identified && !identifiedNotice(file, visit)
     ? { ...visit.notice, identified: false, mentioned: null } : visit.notice;
   // Earlier decoders could call opaque or partially inspected bodies

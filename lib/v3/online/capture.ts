@@ -1,7 +1,7 @@
 import type { Page, Request, Response } from "playwright";
 import { isThirdParty, partyKey, partyRegistrableDomain } from "../../domain-utils";
 import { collectFingerprintObservationsWithCoverage } from "../../fingerprint-observer";
-import { classifyPageSubject } from "../../bot-wall-classifier";
+import { classifyPageSubject, isChallengeTitle } from "../../bot-wall-classifier";
 import { isPolicyDestinationV3 } from "../probes/policy-probe";
 import { topPageCookiesV3 } from "../cookie-scope";
 import { browserState } from "../journey/browser-state";
@@ -132,7 +132,7 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
     gpc: surface.gpc, dnt: surface.dnt, region: surface.country,
     needsConsent: surface.needsConsent, bannerVisible: surface.banner
   });
-  if (!surface.text.trim() || /^(just a moment|access denied|checking your browser|attention required|verify you are human|captcha)/i.test(surface.title) ||
+  if (!surface.text.trim() || isChallengeTitle(surface.title) ||
     classifyPageSubject({
       pageTitle: surface.title, pageText: surface.text, navigationSettled: true,
       status: o.status, totalRequests: o.requestsSeen

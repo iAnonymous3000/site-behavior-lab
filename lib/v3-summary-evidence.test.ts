@@ -24,6 +24,14 @@ test("an HTTP typing report needs an eligible phase, observed host and matching 
   }];
   arm.summary.keystrokeLeaksCount = 1;
   assert.deepEqual(validateReportEvidenceV3(report), []);
+  const dotted = structuredClone(report);
+  const target = dotted.leadArm.network[1];
+  target.url = target.url.replace(target.domain, target.domain + ".");
+  target.domain += ".";
+  assert.deepEqual(validateReportEvidenceV3(dotted), []);
+  assert.ok(target.domain.endsWith("."));
+  target.domain += ".";
+  assert.match(validateReportEvidenceV3(dotted).join(" "), /keystrokes\.leaks/);
   const plain = structuredClone(report);
   const pending = plain.leadArm.network[1];
   pending.url = pending.url.replace(/^https:/, "http:");
@@ -194,7 +202,7 @@ test("persistence and readback reject a contradictory modern report without rewr
   assert.equal(JSON.stringify(report), original);
 });
 
-const currentMinor = 32;
+const currentMinor = 33;
 for (let minor = 6; minor < currentMinor; minor++) {
   const previous = `sbl-v3.${minor}.0`;
   test(`a change in measurement rules cannot establish a site regression against ${previous}`, () => {

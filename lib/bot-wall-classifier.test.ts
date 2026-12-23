@@ -229,3 +229,18 @@ test("a blocked response is named from its body when the title says nothing", ()
     SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_STATE
   );
 });
+
+test("HTTP 200 challenges require corroboration, including curly punctuation and marketplace refusals", () => {
+  const input = { status: 200, navigationSettled: true, totalRequests: 4 };
+  for (const [pageTitle, pageText] of [
+    ["Amazon.com", "Click the button below to continue shopping"],
+    ["Robot or Human?", "Press and hold to confirm"],
+    ["Request Rejected", "The requested URL was rejected. Your support ID is 123."],
+    ["Pardon Our Interruption", "As you were browsing, something about your browser made us think you were a bot."],
+    ["Network security", "You’ve been blocked by network security. If you think you’ve been blocked by mistake, file a ticket below."],
+    ["Just a moment…", "This site needs to review the security of your connection."]
+  ]) {
+    assert.equal(isLikelyBotWallPage({ ...input, pageTitle, pageText }), true, pageTitle);
+    assert.equal(isLikelyBotWallPage({ ...input, pageTitle, pageText: "Read our guide to testing websites." }), false);
+  }
+});

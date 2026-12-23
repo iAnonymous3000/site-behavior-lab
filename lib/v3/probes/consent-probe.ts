@@ -664,7 +664,7 @@ export function emptyConsentSummaryV3(mode: ConsentModeV3): ConsentSummaryV3 {
       hasSettingsEntry: false
     },
     interaction: {
-      attempted: mode !== "observe",
+      attempted: false,
       clicked: false,
       layer: null
     },

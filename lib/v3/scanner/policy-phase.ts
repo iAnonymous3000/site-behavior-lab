@@ -25,7 +25,6 @@ type PolicyPageV3 = {
   language: string | null;
 };
 
-export type PolicyCacheV3 = Map<string, Promise<PolicyPageV3 | null>>;
 type PolicyEvidence = Pick<ScanArmV3, "network" | "cnameCloaks">;
 
 function observedTrackingEntities({ network, cnameCloaks }: PolicyEvidence, firstPartyReg: string): string[] {
@@ -68,11 +67,10 @@ export async function runPolicyPhaseV3(phase: InteractionPhaseV3, input: {
   enabled: boolean;
   firstPartyReg: string;
   openPage: () => Promise<Page | null>;
-  cache?: PolicyCacheV3;
   evidence: PolicyEvidence;
   probes: Pick<ScanArmV3["probes"], "policy">;
 }): Promise<PolicySummaryV3 | null> {
-  const { enabled, firstPartyReg, openPage, cache, evidence, probes } = input;
+  const { enabled, firstPartyReg, openPage, evidence, probes } = input;
   if (!enabled || phase.loadOutcome !== "ok" || phase.deadlineExceeded) {
     const reason = !enabled ? "probe-disabled" : phase.deadlineExceeded ? "arm-deadline-exceeded" : phase.loadOutcome;
     probes.policy = { status: "skipped", reason };
@@ -93,7 +91,7 @@ export async function runPolicyPhaseV3(phase: InteractionPhaseV3, input: {
       unavailable(reason);
     } else {
       const fetched = await waitForScanOperationV3(
-        fetchPolicyTextShared(openPage, selected.url, cache, phase.signal),
+        fetchPolicyText(openPage, selected.url, phase.signal),
         phase.signal
       );
       if (!fetched) {
@@ -120,7 +118,7 @@ export async function runPolicyPhaseV3(phase: InteractionPhaseV3, input: {
     }
     phase.finish({
       status: !phase.deadlineExceeded && policy ? "completed" : "partial",
-      ...(phase.deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
+      reason: phase.deadlineExceeded ? "arm-deadline-exceeded" : !policy ? probes.policy.reason : undefined
     });
   } catch {
     phase.assertNotAborted();
@@ -182,77 +180,67 @@ export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">,
     : { selected: null, reason: failure ?? "no-policy-link-found" } as const;
 }
 
-async function fetchPolicyTextShared(
+async function fetchPolicyText(
   openPage: () => Promise<Page | null>,
   url: string,
-  cache: PolicyCacheV3 | undefined,
   signal: AbortSignal
 ): Promise<PolicyPageV3 | null> {
-  const load = async () => {
-    const policyPage = await openPage();
-    if (!policyPage) return null;
-    try {
-      signal.throwIfAborted();
-      const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
-      signal.throwIfAborted();
-      if (!resp?.ok()) return null;
-      return await withEvalTimeout(
-        policyPage.evaluate(async shortRead => {
-          // Wait inside the existing evaluation budget. A late script can
-          // replace a complete-looking shell after DOMContentLoaded. Compare
-          // text in the page so only the final bounded read crosses CDP.
-          let previous = "";
-          let previousUrl = "";
-          let stable = 0;
-          let settled = false;
-          let fullText = "";
-          const finalSample = 13;
-          for (let sample = 0; sample <= finalSample; sample++) {
-            if (sample) await new Promise<void>(resolve => setTimeout(resolve, 250));
-            fullText = document.body?.innerText || "";
-            const current = fullText.slice(0, 250_000);
-            const short = current.trim().length < shortRead;
-            stable = current && current === previous && location.href === previousUrl ? stable + 1 : 0;
-            // A short shell can stay stable while a deferred body loads.
-            // Use the full sampling window for it even if it settled early.
-            if ((!short || sample === finalSample) && stable >= (short ? 6 : 3) && document.readyState === "complete") {
-              settled = true;
-              break;
-            }
-            previous = current;
-            previousUrl = location.href;
+  const policyPage = await openPage();
+  if (!policyPage) return null;
+  try {
+    signal.throwIfAborted();
+    const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
+    signal.throwIfAborted();
+    if (!resp?.ok()) return null;
+    return await withEvalTimeout(
+      policyPage.evaluate(async shortRead => {
+        // Wait inside the existing evaluation budget. A late script can
+        // replace a complete-looking shell after DOMContentLoaded. Compare
+        // text in the page so only the final bounded read crosses CDP.
+        let previous = "";
+        let previousUrl = "";
+        let stable = 0;
+        let settled = false;
+        let fullText = "";
+        const finalSample = 13;
+        for (let sample = 0; sample <= finalSample; sample++) {
+          if (sample) await new Promise<void>(resolve => setTimeout(resolve, 250));
+          fullText = document.body?.innerText || "";
+          const current = fullText.slice(0, 250_000);
+          const short = current.trim().length < shortRead;
+          stable = current && current === previous && location.href === previousUrl ? stable + 1 : 0;
+          // A short shell can stay stable while a deferred body loads.
+          // Use the full sampling window for it even if it settled early.
+          if ((!short || sample === finalSample) && stable >= (short ? 6 : 3) && document.readyState === "complete") {
+            settled = true;
+            break;
           }
-          return {
-            settled,
-            url: location.href,
-            title: document.title.slice(0, 256),
-            headings: Array.from(document.querySelectorAll("h1")).slice(0, 8)
-              .filter(h => !h.closest("a,nav,footer,[role=navigation]") && !h.querySelector("a[href]") &&
-                h.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
-              .map(h => h.innerText.slice(0, 256)),
-            text: fullText.slice(0, 250_000),
-            truncated: fullText.length > 250_000,
-            language:
-              typeof document.documentElement?.lang === "string"
-                ? document.documentElement.lang.trim().slice(0, 32) || null
-                : null
-          };
-        }, POLICY_SHELL_SUSPECT_MAX_CHARS),
-        4_000,
-        null
-      );
-    } catch {
-      return null;
-    } finally {
-      // The context owns the page if this close never answers.
-      void policyPage.close().catch(() => {});
-    }
-  };
-
-  if (!cache) return load();
-  const cached = cache.get(url);
-  if (cached) return cached;
-  const promise = load();
-  cache.set(url, promise);
-  return promise;
+          previous = current;
+          previousUrl = location.href;
+        }
+        return {
+          settled,
+          url: location.href,
+          title: document.title.slice(0, 256),
+          headings: Array.from(document.querySelectorAll("h1")).slice(0, 8)
+            .filter(h => !h.closest("a,nav,footer,[role=navigation]") && !h.querySelector("a[href]") &&
+              h.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+            .map(h => h.innerText.slice(0, 256)),
+          text: fullText.slice(0, 250_000),
+          truncated: fullText.length > 250_000,
+          language:
+            typeof document.documentElement?.lang === "string"
+              ? document.documentElement.lang.trim().slice(0, 32) || null
+              : null
+        };
+      }, POLICY_SHELL_SUSPECT_MAX_CHARS),
+      4_000,
+      null
+    );
+  } catch {
+    return null;
+  } finally {
+    // The context owns the page if this close never answers.
+    void policyPage.close().catch(() => {});
+  }
 }

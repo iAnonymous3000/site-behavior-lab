@@ -902,7 +902,7 @@ for (const outcome of ["recovery", "second disconnect", "caller cancellation"] a
     });
     const attempts: string[] = [];
     const deadlines = new Set<number>();
-    const cacheSizes: number[][] = [];
+    const cacheSizes: number[] = [];
     // Exercise the real batch, browser replacement and report assembly. One
     // arm finished, one is still closing, and a third loses the browser.
     t.mock.method(armRunner, "runScanArmV3", async (options: armRunner.RunArmOptionsV3) => {
@@ -911,10 +911,9 @@ for (const outcome of ["recovery", "second disconnect", "caller cancellation"] a
       attempts.push(`${browser.id}/${armId}`);
       assert.ok(sharedCaches && scanDeadlineAtMs);
       deadlines.add(scanDeadlineAtMs);
-      cacheSizes.push([sharedCaches.cnameByHost.size, sharedCaches.policyByUrl.size]);
+      cacheSizes.push(sharedCaches.cnameByHost.size);
       if (armId === "baseline") {
         sharedCaches.cnameByHost.set("shop.example", Promise.resolve({ chain: [], terminated: true }));
-        sharedCaches.policyByUrl.set("https://shop.example/privacy", Promise.resolve(null));
       }
       if (browser.id === 1 && armId === "gpc-enabled") await finishSibling.promise;
       if (armId === "consent-accept" && (browser.id === 1 || outcome === "second disconnect")) {
@@ -963,7 +962,7 @@ for (const outcome of ["recovery", "second disconnect", "caller cancellation"] a
     assert.equal(launches(), ids.length);
     assert.deepEqual(attempts, ids.flatMap((id) => [`${id}/baseline`, `${id}/gpc-enabled`, `${id}/consent-accept`]));
     assert.equal(deadlines.size, 1, "recovery reset the deadline");
-    assert.deepEqual(cacheSizes, ids.flatMap(() => [[0, 0], [1, 1], [1, 1]]), "cache sharing crossed attempt boundaries");
+    assert.deepEqual(cacheSizes, ids.flatMap(() => [0, 1, 1]), "cache sharing crossed attempt boundaries");
   });
 }
 

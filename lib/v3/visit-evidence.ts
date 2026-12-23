@@ -362,8 +362,10 @@ function trafficIssue(arm: ScanArmV3, site: string, version: string): string | n
   const targets = new Map<string, { requests: number; phases: Set<string>; typing: number }>();
   const legacy = isPreV331ScannerVersionV3(version);
   const typingEligible = (row: NetworkRequestV3) => legacy || !unansweredPlainHttpV3(row.url, row.status);
+  // Preserve recorded spellings. Detectors may omit a final DNS root dot.
+  const endpoint = (thirdParty: boolean, host: string) => `${thirdParty}:${host.replace(/\.$/, "")}`;
   function add(host: string, thirdParty: boolean, row: NetworkRequestV3, redirect = false) {
-    const key = `${thirdParty}:${host}`;
+    const key = endpoint(thirdParty, host);
     const data = targets.get(key) ?? { requests: 0, phases: new Set<string>(), typing: 0 };
     data.requests++;
     data.phases.add(row.phase);
@@ -375,7 +377,7 @@ function trafficIssue(arm: ScanArmV3, site: string, version: string): string | n
     // a POST body, an analytics event or a second transmission.
     if (row.method === "OPTIONS") {
       if (row.phase === "active-input" && !row.shields.blocked && !row.fromServiceWorker && typingEligible(row)) {
-        const key = `${row.thirdParty}:${row.domain}`;
+        const key = endpoint(row.thirdParty, row.domain);
         preflights.set(key, (preflights.get(key) ?? 0) + 1);
       }
       continue;
@@ -388,7 +390,7 @@ function trafficIssue(arm: ScanArmV3, site: string, version: string): string | n
     }
   }
   for (const [i, beacon] of arm.beacons.entries()) {
-    const match = targets.get(`${!beacon.firstPartyEndpoint}:${beacon.endpointHost}`);
+    const match = targets.get(endpoint(!beacon.firstPartyEndpoint, beacon.endpointHost));
     if (!match || match.requests < beacon.requests || !Array.isArray(beacon.phases) ||
         !beacon.phases.length || beacon.phases.length > beacon.requests || beacon.phases.some(phase => !match.phases.has(phase))) {
       return `beacons[${i}] requires matching requests at the recorded endpoint and phases`;
@@ -397,12 +399,12 @@ function trafficIssue(arm: ScanArmV3, site: string, version: string): string | n
   }
   for (const [i, leak] of typing.leaks.entries()) {
     if (leak.transport === "websocket-url" || leak.transport === "websocket") continue;
-    const key = `${leak.thirdParty}:${leak.domain}`;
+    const key = endpoint(leak.thirdParty, leak.domain);
     const match = targets.get(key);
     const options = leak.transport === "http-url" && !leak.additionalMatches?.some(m => m.transport !== "http-url")
       ? preflights.get(key) ?? 0 : 0;
     const alias = leak.thirdParty === false && leak.cnameTarget &&
-      arm.cnameCloaks.some(c => c.host === leak.domain && c.targetDomain === leak.cnameTarget);
+      arm.cnameCloaks.some(c => endpoint(false, c.host) === key && c.targetDomain === leak.cnameTarget);
     if ((!match?.typing && !options) || leak.phase !== "active-input" || !(alias || (leak.thirdParty === true && !leak.cnameTarget)) ||
         partyKey(leak.domain) !== leak.registrableDomain) {
       return `keystrokes.leaks[${i}] requires a matching active-input request and recipient`;

@@ -5,7 +5,7 @@ import { BROWSER_LAUNCH_TIMEOUT_MS, launchWithinCapacity } from "../../chromium-
  * - Validates target URL through the live fail-closed Verus IP safety kernel
  * - Uses connect-time DNS-pinning `PublicScanProxy` for public scans
  * - Executes lead arm + requested comparison arms CONCURRENTLY in isolated
- *   BrowserContexts sharing immutable CNAME & privacy-policy caches (~2× faster!)
+ *   BrowserContexts sharing CNAME lookups within one attempt
  * - Applies strict persistence-boundary redaction and structural validation
  *   before returning a clean `ScanReportV3`
  */
@@ -312,7 +312,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
   const shutdown = scannerPool.shutdown.signal;
   let proxy: PublicScanProxy | null = null;
   let borrowedBrowser: Browser | undefined;
-  let preparingReport = false;
+  let preparation: "assembly" | "redaction" | "highlights" | "privacy-check" | "validation" | undefined;
   scannerPool.active += 1;
   const wholeScanDeadlineMs =
     deps.scanDeadlineMs ?? resolveWholeScanDeadlineMsV3(request.comparisons?.length ?? 0);
@@ -381,10 +381,9 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     // contexts always finish teardown cleanly before the proxy closes.
     const runArmBatches = async (activeBrowser: Browser) => {
       // Share measurements only within this attempt. A replay must not
-      // inherit lookups or policy reads from the discarded browser.
+      // inherit lookups from the discarded browser.
       const sharedCaches: SharedArmCachesV3 = {
-        cnameByHost: new Map(),
-        policyByUrl: new Map()
+        cnameByHost: new Map()
       };
       const results: Awaited<ReturnType<typeof runScanArmV3>>[] = [];
       for (let i = 0; i < armSpecs.length; i += MAX_CONCURRENT_ARMS_PER_SCAN) {
@@ -448,7 +447,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     // awaiting context teardown after recording a partial visit.
     assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
 
-    preparingReport = true;
+    preparation = "assembly";
     if (proxy) applyProxyCoverageV3(proxy, armResults.map(({ arm }) => arm));
 
     const [leadResult, ...comparisonResults] = armResults;
@@ -469,6 +468,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
     const reportId = `${ymd}-${randomBytes(16).toString("hex")}`;
 
+    preparation = "redaction";
     const preRedactedReport: ScanReportV3 = redactScanReportV3(
       {
         schemaVersion: SCAN_REPORT_V3_SCHEMA_VERSION,
@@ -510,6 +510,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     }
 
     // Build highlights AFTER arm redaction so policy URLs & prose never carry raw query strings
+    preparation = "highlights";
     const redacted: ScanReportV3 = redactScanReportV3(
       {
         ...preRedactedReport,
@@ -517,10 +518,12 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       },
       allSentinels
     );
+    preparation = "privacy-check";
     assertNoUnredactedSecretsV3(redacted, allSentinels);
+    preparation = "validation";
     const issues = validateReportEvidenceV3(redacted);
     if (issues.length > 0) {
-      throw new Error(`Invalid ScanReportV3 produced: ${issues.join("; ")}`);
+      throw new Error("Invalid scan report");
     }
 
     return redacted;
@@ -533,8 +536,9 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     if (scanDeadlineController.signal.aborted && !deps.signal?.aborted) {
       throw new PublicScanError(V3_SCAN_TIMEOUT_MESSAGE, 504);
     }
-    if (preparingReport) {
-      console.error("[v3/scan] report preparation failed after capture");
+    if (preparation) {
+      // Never log validation text or exceptions derived from a page.
+      console.error("[v3/scan] report preparation failed after capture", preparation);
       throw new PublicScanError(REPORT_PREPARATION_FAILED, 500);
     }
     throw error;

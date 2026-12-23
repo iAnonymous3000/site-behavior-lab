@@ -560,6 +560,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "request-cap-reached": "the per-visit request recording limit was reached",
   "simulated-preflight": "this older Shields simulation answered cross-origin permission checks locally",
   "shields-filter-unavailable": "the browser could not start the requested Shields simulation",
+  "page-content-unverified": "the scanner could not confirm working content on two checks",
   "page-crashed": "the page crashed during observation",
   "iframe-outside-page": "an isolated frame ran separately and some of its traffic may be missing",
   "worklet-outside-page": "a worklet ran separately and some of its traffic may be missing",

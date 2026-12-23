@@ -12,7 +12,7 @@ export async function runScrollPhaseV3(
   if (!enabled || phase.loadOutcome !== "ok" || phase.deadlineExceeded) {
     phase.finish({
       status: "skipped",
-      ...(phase.deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
+      reason: phase.deadlineExceeded ? "arm-deadline-exceeded" : !enabled ? "probe-disabled" : phase.loadOutcome
     });
     return;
   }

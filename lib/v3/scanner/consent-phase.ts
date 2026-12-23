@@ -110,6 +110,7 @@ export async function runConsentPhaseInPage(
   signal?: AbortSignal
 ): Promise<ConsentPhaseResultV3> {
   const consent = emptyConsentSummaryV3(mode);
+  consent.interaction.attempted = mode !== "observe";
   const result: ConsentPhaseResultV3 = { consent };
 
   // False, null and an empty list can all be successful observations. Keep

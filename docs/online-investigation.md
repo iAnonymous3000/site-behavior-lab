@@ -61,7 +61,7 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-Hosted studies from `sbl-online/2` through `sbl-online/6` include a signed receipt when the scanner
+Hosted studies from `sbl-online/2` through `sbl-online/7` include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
@@ -273,6 +273,9 @@ their page-label comparison and cannot establish a verified scanner region.
   in the same profile. A missing request cannot prove the site never sends
   that data. Each repeat uses a fresh browser context. A site may still
   link visits through a shared public IP address or rate-limit later visits.
+- From `sbl-online/7`, a challenge title must match the whole title. Journey
+  and online observations also check bounded page text for known refusal
+  messages. The text used for this check stays out of the evidence file.
 - From `sbl-online/6`, an opaque Clarity payload or a partially decoded
   Zaraz POST with a recognized contact category leaves the fields
   incomplete. This alone does not disqualify a separately recorded

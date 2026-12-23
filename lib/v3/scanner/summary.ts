@@ -51,6 +51,7 @@ import {
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
+  visitEvidenceGapsV3,
   hasSimulatedPreflightsV3,
   isPreV36ScannerVersionV3,
   withholdConsentVerdictV3,
@@ -214,10 +215,6 @@ function comparisonDeltaV3(
   };
 }
 
-export function isVisitMeasuredV3(arm: ScanArmV3): boolean {
-  return arm.loadOutcome === "ok" && !hasInconsistentLoadV3(arm) && armCountDisplayV3(arm, "network").label === null;
-}
-
 export function formatCountWithCoverageV3(count: number, incomplete: boolean): string {
   return incomplete ? `at least ${count}` : String(count);
 }
@@ -271,13 +268,14 @@ export function gpcObservedV3(arm: ScanArmV3, historical = false): boolean {
 }
 
 /** A failed load preempts checks that may never have run. Otherwise keep independent blockers. */
-function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, historical: boolean): string | null {
+function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, historical: boolean, current = true): string | null {
   if (hasInconsistentLoadV3(baseline) || hasInconsistentLoadV3(variant)) return "inconsistent HTTP status";
   if (variant.loadOutcome !== "ok") return formatLoadOutcomeV3(variant.loadOutcome);
   if (baseline.loadOutcome !== "ok") return formatLoadOutcomeV3(baseline.loadOutcome);
 
   const arms = [baseline, variant];
   const reasons: string[] = [];
+  if (current && arms.some(arm => visitEvidenceGapsV3(arm).includes("load"))) reasons.push("incomplete page load");
   if (arms.some(hasIncompleteScrollV3)) reasons.push("incomplete scroll check");
   if (arms.some(armHasCacheDisableFailureV3)) {
     reasons.push(formatProbeReasonV3("cache-disable-failed") ?? "cache settings unavailable");
@@ -389,7 +387,7 @@ export function resolveArmComparisonsV3(report: ScanReportV3, purpose: "current"
       a.conditions.consentMode !== "observe" && withholdConsentVerdictV3(version, a.consent.verification))) {
       return { arm, delta: null, reason: "older or unrecognized scanner version" };
     }
-    const blocker = armComparisonBlockerV3(leadArm, arm, isPreV36ScannerVersionV3(version));
+    const blocker = armComparisonBlockerV3(leadArm, arm, isPreV36ScannerVersionV3(version), purpose === "current");
     if (blocker) return { arm, delta: null, reason: blocker };
     const delta = byVariant.get(arm.armId);
     if (duplicates.has(leadArm.armId) || duplicates.has(arm.armId) || delta === null) {
@@ -503,6 +501,16 @@ export function buildReportHighlightsV3(
 
   if (leadArm.loadOutcome !== "ok") {
     const minimal = leadArm.phases.find(p => p.name === "passive-load")?.reason;
+    const crashed = leadArm.phases.some(p => p.reason === "page-crashed");
+    if (crashed || minimal === "page-content-unverified") {
+      highlights.push({
+        id: "visit-incomplete", severity: "info", category: "third-parties",
+        title: crashed ? "The page crashed during the visit" : "The requested page was not verified",
+        detail: crashed ? "Earlier observations remain available. The page stopped responding before measurement finished."
+          : "The scanner saw an empty page or placeholder on both checks. This visit cannot establish what a working page would contact."
+      });
+      return highlights;
+    }
     if (minimal === "minimal-document-shell" || minimal === "minimal-document-unverified" || minimal === "minimal-document-state") {
       highlights.push({
         id: "visit-incomplete", severity: "info", category: "third-parties",
@@ -754,7 +762,8 @@ export function buildReportHighlightsV3(
           ? `Recorded ${totalCount} total requests. Brave Shields filter-list matching: ${lists.label.toLowerCase()}.`
           : `${trackingCount} of ${totalCount} ${unconfirmed ? "recorded" : "contacted"} requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${standardCount} standard / ${aggressiveCount} aggressive of the third-party requests).`
     });
-  } else if (isCompleteProbeV3(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument) {
+  } else if (isCompleteProbeV3(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument &&
+      (publishedVersion !== undefined || !visitEvidenceGapsV3(leadArm).includes("load"))) {
     const title = minimalFootprintTitle(leadArm, historicalJson);
     if (!title) return highlights;
     const cookieStatus = historicalJson ? leadArm.probes.cookies.status : countProbeStatusV3(leadArm.probes.cookies);

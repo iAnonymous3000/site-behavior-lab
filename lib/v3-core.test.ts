@@ -851,7 +851,7 @@ test("capped or unavailable cookie probes withhold numeric cookiesDelta across b
     httpStatus: 200,
     loadOutcome: "ok",
     durationMs: 1000,
-    phases: [],
+    phases: [{ name: "passive-load", status: "completed", startedAtMs: 0, endedAtMs: 500 }],
     probes: {
       network: { status: "complete" },
       websockets: { status: "complete" },

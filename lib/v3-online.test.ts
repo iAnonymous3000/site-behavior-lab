@@ -2166,3 +2166,15 @@ test("investigation refusals show only bounded retry delays and never resubmit",
   for (wait of ["0", "86401", "30.1", "+2", "internal refusal"]) await assert.rejects(start(), /Try again later\.$/);
   assert.equal(requests, 8);
 });
+
+test("online observations flag a robot check even on HTTP success", async () => {
+  const visit = policyFile("Privacy").discovery[1].visit;
+  const title = "Robot Check";
+  visit.observed.status = 200;
+  await readPage({
+    url: () => "https://example.org/privacy",
+    evaluate: async () => ({ title, headings: [], text: "Continue", complete: true, truncated: false,
+      blocks: [], links: [], country: null, gpc: false, dnt: false, needsConsent: null, banner: false, clipped: false })
+  } as unknown as Parameters<typeof readPage>[0], visit, false);
+  assert.ok(visit.observed.gaps.includes("challenge"));
+});

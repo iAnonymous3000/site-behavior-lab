@@ -19,7 +19,7 @@ type DocumentRow = {
 function singleSmallDocumentV3(rows: readonly DocumentRow[]): boolean {
   if (rows.length !== 1) return false;
   const [row] = rows;
-  return row.resourceType === "document" && row.status === 200 && !row.redirectChain.length &&
+  return row.resourceType === "document" && row.status === 200 &&
     Number.isSafeInteger(row.encodedBytes) && row.encodedBytes > 0 && row.encodedBytes <= 2_048;
 }
 
@@ -90,7 +90,11 @@ function qualifyPermissionChecks(arm: ScanArmV3, version: string, catalogDigest?
 export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalogDigest?: string): ScanArmV3 {
   const old = isPreV331ScannerVersionV3(version);
   const subject = qualifyPageSubjectV3(input, version);
-  const arm = qualifyPermissionChecks(old ? qualifyLegacyTypingV3(subject) : subject, version, catalogDigest);
+  let arm = qualifyPermissionChecks(old ? qualifyLegacyTypingV3(subject) : subject, version, catalogDigest);
+  const reason = arm.probes.network.reason;
+  if (reason?.startsWith("proxy-") && arm.probes.websockets.status === "complete") {
+    arm = { ...arm, probes: { ...arm.probes, websockets: { status: "partial", reason } } };
+  }
   const topic = arm.policy && URL.canParse(arm.policy.url) && isPrivacyTopicPathV3(new URL(arm.policy.url).pathname);
   const policyGap = topic ? "policy-destination-unverified" :
     isPreV332ScannerVersionV3(version) && arm.policy && arm.policy.textLength < POLICY_SHELL_SUSPECT_MAX_CHARS

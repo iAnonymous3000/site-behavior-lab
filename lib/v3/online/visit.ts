@@ -18,7 +18,7 @@ import { mark, network, readFingerprint, readPage, snapshot, storage } from "./c
 import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
 import { checkedVisit } from "./evidence";
 import { blankVisit, format, partialBeaconFields, type Visit } from "./record";
-import { ONLINE_VERSION, type Intent } from "./protocol";
+import { hasPartialFields, type Intent } from "./protocol";
 import type { VisitStep } from "./schedule";
 
 export const close = (resource: { close(): Promise<void> }) =>
@@ -60,7 +60,7 @@ async function measure(page: Page, input: Input, result: Result) {
   const trace = await startTrace(page, o, url.hostname, aliases, input.controls ? fieldMap(input.controls) : null,
     markers, g => mark(visit, g), {
     refusal: pairs => carriedRefusal(pairs, !!input.extended),
-    partialFields: input.version === ONLINE_VERSION ? row => partialBeaconFields(visit, row) : undefined,
+    partialFields: hasPartialFields(input.version) ? row => partialBeaconFields(visit, row) : undefined,
     initiators: visit.detail && captureInitiators(visit.detail),
     flows: visit.detail?.review && captureFlows(visit.detail.review, discovery || markers ? undefined : url.href),
     beacon(position, name, fields, complete) {

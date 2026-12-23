@@ -6,7 +6,8 @@ import { chromium, type Page } from "playwright";
 import { findPolicyLinkV3, readPassivePageV3, runConsentPhaseInPage, runScanArmV3 } from "./v3/scanner/run-arm";
 import { qualifyPageSubjectV3 } from "./v3/page-subject";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { buildReportHighlightsV3, canCompareArmsV3, isVisitMeasuredV3 } from "./v3/scanner/summary";
+import { buildReportHighlightsV3, canCompareArmsV3 } from "./v3/scanner/summary";
+import { armCountDisplayV3 } from "./v3/count-format";
 
 function passivePage() {
   const reply = Promise.withResolvers<boolean | undefined>();
@@ -394,7 +395,7 @@ test("a state-setting intermediate response cannot establish absence, including 
       const result = qualifyPageSubjectV3(source, "sbl-v3.23.0");
       assert.equal(result.loadOutcome, "page-unverified");
       assert.equal(result.phases[0].reason, "minimal-document-state");
-      assert.equal(isVisitMeasuredV3(result), false);
+      assert.equal(armCountDisplayV3(result, "network").label, "Not measured");
       assert.equal(source.phases[0].status, "completed");
       assert.equal(source.loadOutcome, "ok");
       assert.equal(qualifyPageSubjectV3(result, "sbl-v3.23.0"), result);
@@ -464,7 +465,7 @@ test("a tiny HTTP 200 response needs content evidence, and real text survives th
         assert.equal(arm.cookies.length, 4, "keep positive observations");
         assert.match(buildReportHighlightsV3(arm)[0].detail, /cookie/i);
       }
-      assert.equal(isVisitMeasuredV3(arm), false);
+      assert.equal(armCountDisplayV3(arm, "network").label, "Not measured");
       assert.doesNotMatch(headlines, /No third-party|challenge|bot wall/i);
       assert.match(headlines, /not verified/i);
     } else {
@@ -478,5 +479,92 @@ test("a tiny HTTP 200 response needs content evidence, and real text survives th
       assert.equal(archived.loadOutcome, "page-unverified");
       assert.equal(arm.loadOutcome, "ok", "reader qualification never changes the source");
     }
+  }
+});
+
+test("navigation evidence distinguishes blank, visual, replaced, refused, interrupted and failed pages", async t => {
+  const server = http.createServer((req, res) => {
+    const route = req.url;
+    if (route === "/redirect") return void res.writeHead(302, { location: "/blank" }).end();
+    if (route === "/background") return void res.writeHead(204).end();
+    const status = route === "/replace" || route === "/error" || route === "/stall" ? 403 : route === "/pending" ? 202 : 200;
+    res.writeHead(status, { "Content-Type": "text/html" });
+    res.write('<!doctype html><link rel="icon" href="data:,"><body>');
+    if (route === "/stall") return;
+    if (route === "/replace") res.end('<script>location.replace("/ready")</script>');
+    else if (route === "/visual") res.end('<canvas width="120" height="80"></canvas>');
+    else if (route === "/consent") res.end('<title>Consent required</title>Consent is required to continue');
+    else if (route === "/challenge") res.end('<title>Robot or human?</title>Press and hold to confirm<script>fetch("/background")</script>');
+    else if (route === "/pending" || route === "/blank") {
+      res.end('Please enable JavaScript<script>fetch("/background")</script>'.padEnd(3000));
+    } else res.end("<main>News and research</main>");
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = "http://127.0.0.1:" + address.port;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const visit = async (route: string) => {
+    let observed: Page | undefined;
+    const { arm } = await runScanArmV3({
+      browser, armId: "baseline", label: "Document subject", targetUrl: origin + route,
+      conditions: {
+        device: "desktop", gpcEnabled: false, shieldsMode: "off",
+        consentMode: route === "/error" ? "reject-all" : "observe",
+        scrollCheck: route === "/error", activeInputProbe: false, policyCheck: false
+      },
+      localScriptProbe: route !== "/crash" ? undefined : {
+        async start(page) { observed = page; },
+        async sample(window) {
+          if (window === "beforeScroll") (observed as unknown as { emit(name: string): void }).emit("crash");
+        },
+        match() {}
+      },
+      allowLoopbackFixture: true, passiveDwellMs: 130, adblockEngine: null,
+      navigationTimeoutMs: route === "/stall" ? 900 : 3000,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    });
+    return arm;
+  };
+  for (const [path, outcome, status] of [
+    ["/redirect", "page-unverified", 200], ["/pending", "page-unverified", 202],
+    ["/visual", "ok", 200], ["/challenge", "bot-wall", 200], ["/consent", "consent-wall", 200],
+    ["/replace", "ok", 200], ["/error", "http-error", 403], ["/stall", "timeout", 403],
+    ["/crash", "page-unverified", 200]
+  ] as const) {
+    const arm = await visit(path);
+    assert.equal(arm.loadOutcome, outcome, path);
+    assert.equal(arm.httpStatus, status, path);
+    assert.ok(arm.network.length, path);
+    if (outcome !== "ok") {
+      assert.notEqual(arm.probes.network.status, "complete");
+      assert.equal(buildReportHighlightsV3(arm).some(h => h.id === "minimal-footprint"), false);
+    }
+    if (path === "/replace") assert.equal(arm.finalUrl, origin + "/ready");
+    if (path === "/error") {
+      assert.equal(arm.consent.interaction.attempted, false);
+      assert.equal(arm.phases.find(p => p.name === "scroll-interaction")?.reason, "http-error");
+    }
+    if (path === "/crash") assert.match(buildReportHighlightsV3(arm)[0].title, /crashed/);
+  }
+  server.closeAllConnections();
+  await new Promise<void>(resolve => server.close(() => resolve()));
+  const failed = await visit("/timeout-in-path");
+  assert.equal(failed.loadOutcome, "navigation-error");
+  assert.equal(failed.finalUrl, origin + "/timeout-in-path");
+});
+
+test("a missing passive observation or pending HTTP response cannot justify a clean comparison", () => {
+  const report = makeSyntheticReportV3();
+  for (const [status, complete] of [[202, true], [200, false]] as const) {
+    const arm = report.leadArm;
+    arm.httpStatus = status;
+    arm.network = arm.network.slice(0, 1);
+    arm.phases = complete ? [{ name: "passive-load", startedAtMs: 0, endedAtMs: 1, status: "completed" }] : [];
+    arm.summary.thirdPartyDomains = arm.summary.thirdPartyRequests = arm.summary.trackingRequests = 0;
+    assert.equal(buildReportHighlightsV3(arm).some(h => h.id === "minimal-footprint"), false);
+    assert.equal(canCompareArmsV3(arm, arm), false);
   }
 });
