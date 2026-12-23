@@ -837,9 +837,11 @@ for (const [name, property, edits] of [
 // The fold.
 // ---------------------------------------------------------------------------------------------
 
-const FOLD_TWO_COUNTS = { states: 202327, edges: 679588, summary: 12137 };
-const FOLD_PAIR_COUNTS = { states: 240501, edges: 639764, summary: 14821 };
-const FOLD_THREE_COUNTS = { states: 293776, edges: 810975, summary: 25149 };
+// An exception's details survive even after the visit or configuration change consumed its permission.
+// Histories with different notes therefore have distinct keys even when the machine state agrees.
+const FOLD_TWO_COUNTS = { states: 336278, edges: 1139131, summary: 18281 };
+const FOLD_PAIR_COUNTS = { states: 355739, edges: 953759, summary: 15436 };
+const FOLD_THREE_COUNTS = { states: 410657, edges: 1128407, summary: 26172 };
 
 let foldJobs: Map<string, Promise<Answer>> | null = null;
 
@@ -912,6 +914,7 @@ const FOLD_VARIANTS: readonly FoldVariant[] = [
   ["an instrument record from any runner once rows exist", F.authority, [], undefined, [{ find: 'if (by.kind !== "system:runner" || by.attemptId !== attempt.attemptId)', replace: 'if (by.kind !== "system:runner" || (by.attemptId !== attempt.attemptId && record.rows.length === 0))' }]],
   ["a configuration stored with a field no identity has", F.domain, [{ find: "[...state.configurations, event.configuration]", replace: "[...state.configurations, { ...event.configuration, note: 1 }]" }]],
   ["a control under another identity taken as in force", F.control, [{ find: 'case "control-recorded":\n            return stepped(state, { type: event.type, configuration: (0, case_events_1.configurationKey)(event.configuration), result: event.result, by });', replace: 'case "control-recorded":\n            return stepped(state, { type: event.type, configuration: state.machine.configuration, result: event.result, by });' }]],
+  ["an exception recorded with its reason lost", F.notes, [{ find: 'slot: event.slot, reason: event.reason, atSeq: seq', replace: 'slot: event.slot, reason: "", atSeq: seq' }]],
   ["a visit's basis recorded as control while an exception was pending", F.basis, [], [{ find: 'if (state.exceptionFor === slot)\n        return "exception";\n    return state.controlMet ? "control" : null;', replace: 'if (state.controlMet)\n        return "control";\n    return state.exceptionFor === slot ? "exception" : null;' }]],
   ["no late label", F.late, [], undefined, [{ find: LATE_LABEL, replace: "row" }]],
   ["a row late while its attempt is starting", F.late, [], undefined, [{ find: LATE_LABEL, replace: '((0, case_machine_1.isOutcome)(phaseBefore) || phaseBefore === "starting") ? { ...row, state: "late" } : row' }]],

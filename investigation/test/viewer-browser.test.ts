@@ -129,6 +129,13 @@ function lineSpan(element: Element, [from, to]: readonly [string, string]): { on
 
 /** What every page must hold: the four cases it cannot answer, no script, nothing fetched from anywhere, and the one hashed style applied. */
 async function holdsPageRules(page: Page, where: string): Promise<void> {
+  const original = page.viewportSize();
+  for (const width of [320, 375]) {
+    await page.setViewportSize({ width, height: 720 });
+    const dimensions = await page.evaluate(() => [document.documentElement.clientWidth, document.documentElement.scrollWidth]);
+    assert.deepEqual(dimensions, [width, width], where);
+  }
+  if (original) await page.setViewportSize(original);
   const body = await textOf(page);
   for (const line of CANNOT_ANSWER) assert.ok(body.includes(line), `${where}: ${line}`);
   assert.ok(body.includes("The limitations REA states for each attempt's output the adapter batch (W4) reads are kept on an imported case, by identifier, on the instrument and on every row that output produced, and those of the control run's output on the case's control. No page shows an imported case yet."), where);
@@ -138,7 +145,7 @@ async function holdsPageRules(page: Page, where: string): Promise<void> {
     styles: document.querySelectorAll("style").length,
     styleAttributes: document.querySelectorAll("[style]").length,
     handlers: [...document.querySelectorAll("*")].filter((element) => [...element.attributes].some((attribute) => attribute.name.startsWith("on"))).length,
-    outsideLinks: [...document.querySelectorAll("a[href]")].map((anchor) => anchor.getAttribute("href") as string).filter((href) => !href.startsWith("/cases/")),
+    outsideLinks: [...document.querySelectorAll("a[href]")].map((anchor) => anchor.getAttribute("href") as string).filter((href) => href !== "/cases" && !href.startsWith("/cases/")),
     outsideForms: [...document.querySelectorAll("form")].map((form) => form.getAttribute("action") as string).filter((action) => !action.startsWith("/cases/")),
     broke: document.querySelectorAll("#broke-pre, #broke-textarea, #broke-owner").length,
     ran: (window as unknown as Record<string, unknown>).canaryRan ?? (window as unknown as Record<string, unknown>).ownerRan ?? null,
@@ -319,8 +326,8 @@ test("the owner walks case, fact, row and attempt, then reaffirms, through the p
     const instrumented = page.locator("tr", { has: page.locator("td code", { hasText: /^instrumented$/ }) });
     assert.equal(await instrumented.count(), 1);
     const counts = await instrumented.locator("td").allInnerTexts();
-    assert.deepEqual(counts.slice(5, 11).map((cell) => cell.trim()), ["1", "0", "2", "3", "1", "1"]);
-    assert.equal(counts[12].trim(), "aggregate across attempts, not one execution");
+    assert.deepEqual(counts.slice(5, 12).map((cell) => cell.trim()), ["1", "0", "2", "3", "1", "1", "1"]);
+    assert.equal(counts[13].trim(), "aggregate across attempts, not one execution");
 
     // The reaffirm: the owner reads the flagged interpretation and binds it to the versions shown.
     await follow(page, page.getByRole("link", { name: "Case", exact: true }), CASE_PATH);

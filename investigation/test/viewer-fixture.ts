@@ -83,6 +83,7 @@ export const ownerCanary = (field: string): string => `${OWNER_CANARY} [${field}
 
 /** Every free-text field the owner writes, with the page that shows it. */
 export const OWNER_FIELDS: Readonly<Record<string, string>> = {
+  "exception-reason": "attempts/B2",
   "fact-statement": "facts/fact-markup",
   "fact-earlier-statement": "facts/fact-markup",
   "supersede-reason": "facts/fact-markup",
@@ -118,7 +119,9 @@ export const VIEWER_SCRIPT: readonly ScriptCommand[] = (() => {
     ...CASE_SCRIPT.slice(0, index + 1),
     scriptRow,
     { as: "owner", event: logEvent("fact-recorded", { id: "fact-early", statement: "The lantern routine ran while the first visit was still capturing.", evidence: ["row-b1-coverage"] }) },
-    ...CASE_SCRIPT.slice(index + 1),
+    ...CASE_SCRIPT.slice(index + 1).map((command) => command.event.type === "exception-recorded"
+      ? { ...command, event: logEvent("exception-recorded", { ...command.event.data, reason: ownerCanary("exception-reason") }) }
+      : command),
     { as: "owner", event: logEvent("fact-recorded", { id: "fact-markup", statement: ownerCanary("fact-earlier-statement"), evidence: ["row-b1-script"] }) },
     { as: "owner", event: logEvent("interpretation-recorded", { id: "reading-markup", statement: ownerCanary("interpretation"), cites: [{ fact: "fact-markup", version: 1 }] }) },
     { as: "owner", event: logEvent("fact-superseded", { fact: "fact-markup", statement: ownerCanary("fact-statement"), reason: ownerCanary("supersede-reason") }) },

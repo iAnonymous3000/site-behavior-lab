@@ -198,7 +198,7 @@ test("no event type, no state key and no output field is about publishing", asyn
   assert.deepEqual(answer, { ok: false, refusal: "unknown-event-type", at: "type" });
 });
 
-const STATE_KEYS = 325;
+const STATE_KEYS = 329;
 
 const MARKER = "OWNER-WORDING-MARKER-2f6e";
 
@@ -281,10 +281,12 @@ test("the owner's wording stays in the record that holds it, and reaches no read
     assert.ok(question.includes(MARKER) && reason.includes(MARKER) && detail?.includes(MARKER) && wouldResolve?.includes(MARKER), id);
   }
   assert.equal(record.unknowns.length, 3);
-  // An exception's reason goes to the log and nowhere else, so that is where to find it.
+  // The case owner can read the reason in the log and its private record. Readers must never project it.
   const entries = [...markedStores.entries.objects.values()].map((bytes) => new TextDecoder().decode(bytes));
   assert.ok(entries.some((text) => text.includes("exception-recorded") && text.includes(MARKER)), "an exception's reason");
-  assert.equal(JSON.stringify(corrected.state).includes("Going ahead on one exploratory visit"), false, "an exception's reason is in no state");
+  assert.equal(record.exceptions.length, 1);
+  assert.equal(record.exceptions[0].slot, "B2");
+  assert.ok(record.exceptions[0].reason.includes(MARKER));
   await checkOwnerText({ readRow, projectAttemptSummary, evidenceForAttempt });
   const leaking = loadVariant<typeof evidence>(require.resolve("../core/evidence-model"), [
     { find: 'if (row.observation === null)\n        return { reading: "recorded" };', replace: 'if (row.observation === null)\n        return { reading: "recorded", statement: record.facts.map(({ statement }) => statement).join() };' }
@@ -294,6 +296,7 @@ test("the owner's wording stays in the record that holds it, and reaches no read
   for (const [name, field] of [
     ["the owner's unknowns", "unknowns: record.unknowns"],
     ["what an unknown would need", "needs: record.unknowns.map(({ wouldResolve }) => wouldResolve)"],
+    ["an exception's reason", "reasons: record.exceptions.map(({ reason }) => reason)"],
     ["a supersede's reason", "reasons: record.facts.flatMap(({ history }) => history.map(({ reason }) => reason))"],
     ["a fact retraction's reason", "reasons: record.facts.map(({ retraction }) => retraction && retraction.reason)"],
     ["an assertion retraction's reason", "reasons: record.assertions.map(({ retraction }) => retraction && retraction.reason)"]

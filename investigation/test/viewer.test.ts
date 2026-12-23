@@ -589,7 +589,7 @@ async function everyKindOfPage(): Promise<readonly { path: string; text: string 
 }
 
 const ALLOWED_TAGS = new Set(["html", "head", "meta", "title", "style", "body", "header", "nav", "main", "aside", "section", "h1", "h2", "h3", "p", "a", "ul", "li", "table", "tr", "th", "td", "code", "pre", "div", "span", "strong", "form", "input", "label", "textarea", "button", "fieldset", "legend"]);
-const ALLOWED_ATTRIBUTES = new Set(["lang", "charset", "name", "content", "href", "class", "role", "method", "action", "type", "value", "required"]);
+const ALLOWED_ATTRIBUTES = new Set(["lang", "aria-label", "charset", "name", "content", "href", "class", "role", "method", "action", "type", "value", "required"]);
 
 const PAGE_RULES = "every page has only the tags and attributes a page may have, links only to the workspace, states what it cannot answer, and says nothing caused anything";
 
@@ -602,7 +602,7 @@ function checkPage(path: string, text: string): void {
     holds(PAGE_RULES, ALLOWED_TAGS.has(name.toLowerCase()), () => ({ path, tag: name }));
     for (const [, attribute, value] of attributes.matchAll(/([a-zA-Z-]+)(?:="([^"]*)")?/g)) {
       holds(PAGE_RULES, ALLOWED_ATTRIBUTES.has(attribute), () => ({ path, tag: name, attribute }));
-      if (attribute === "href" || attribute === "action") holds(PAGE_RULES, value !== undefined && value.startsWith("/cases/"), () => ({ path, attribute, value }));
+      if (attribute === "href" || attribute === "action") holds(PAGE_RULES, value !== undefined && (value === "/cases" || value.startsWith("/cases/")), () => ({ path, attribute, value }));
     }
   }
   holds(PAGE_RULES, !/id="broke-|onerror="|onload="/.test(markup), () => ({ path, broke: true }));
@@ -1044,6 +1044,7 @@ test("ruling 6: captured script text and the owner's words, in every field that 
   // The page says the rule, with the bound the module uses, and so does every page's header.
   assert.ok(evidence.includes(`in indentation of spaces alone or tabs alone, at most ${MAX_INDENT}, at the start of a line or of the page`));
   for (const { path, text } of pages) assert.ok(text.includes(`in indentation of spaces alone or tabs alone, at most ${MAX_INDENT}, with text after it on its line; any other run of them shows as a count`), path);
+  assert.ok(pages.find(({ path }) => path === CASE)?.text.includes(`${OWNER_ESCAPED} [exception-reason]`));
   for (const [field, page] of Object.entries(OWNER_FIELDS)) {
     const path = page === "" ? CASE : `${CASE}/${page}`;
     const shown = pages.find((candidate) => candidate.path === path)?.text ?? "";
@@ -1180,14 +1181,14 @@ test("ruling 7: counts across attempts say so, with every denominator, every lim
   assert.equal(rows.length, result.groups.length);
   for (const group of result.groups) {
     const cells = rows.find((row) => row[0] === group.group.arm && row[2] === group.group.commit && row[5 - 1].startsWith(group.group.basis as string)) ?? assert.fail(`no row for ${JSON.stringify(group.group)}`);
-    assert.deepEqual(cells.slice(5, 11).map(Number), [group.n, group.zero, group.unknown, group.of, group.notStarted, group.failed], JSON.stringify(group.group));
+    assert.deepEqual(cells.slice(5, 12).map(Number), [group.n, group.zero, group.unknown, group.of, group.notStarted, group.failed, group.otherEnded], JSON.stringify(group.group));
     assert.equal(group.n + group.zero + group.unknown, group.of);
     const limits = (["observed", "zero_in_window", "unknown"] as const)
       .filter((reading) => Object.keys(group.limits[reading]).length > 0)
       .map((reading) => `${reading}: ${Object.entries(group.limits[reading]).map(([limit, count]) => `${limit} on ${count}`).join(", ")}`)
       .join(" ");
-    assert.equal(cells[11], limits, JSON.stringify(group.group));
-    assert.equal(cells[12], "aggregate across attempts, not one execution");
+    assert.equal(cells[12], limits, JSON.stringify(group.group));
+    assert.equal(cells[13], "aggregate across attempts, not one execution");
   }
   // The same case had I3 failed rather than never started: the not-started and failed columns each say their own count.
   const failed = structuredClone(state) as unknown as { machine: { attempts: { slot: string; phase: string }[] } };
@@ -1208,7 +1209,7 @@ test("the attempt page says when a slot never started, and the exception line sa
   // An exception recorded, and the case cancelled before any visit: the mark stands, and no visit rested on it.
   const cancelled = await worldWith([...planned(["B1", "B2", "B3"]), { as: "owner", event: logEvent("exception-recorded", { slot: "B1", reason: "Trying ahead." }) }, { as: "owner", event: logEvent("case-cancelled") }]);
   const first = await (await cancelled.send(CASE)).text();
-  assert.equal(besides(first, "Exception"), "recorded: the case is marked exploratory, and nothing clears the mark");
+  assert.equal(besides(first, "Exception"), "recorded: the case is marked exploratory, and nothing clears the mark Exception for B1 at entry 3 Trying ahead.");
   assert.equal(besides(first, "Visits on an exception"), "none");
   assert.equal(rowCells(first, "B1")[5], "no visit");
   // An exception recorded, spent by a configuration change, and B1 visiting on the control: the mark stands, B1 rested on the control.
@@ -1224,20 +1225,36 @@ test("the attempt page says when a slot never started, and the exception line sa
     { as: "owner", event: logEvent("cleanup-confirmed", { slot: "B1" }) }
   ]);
   const second = await (await spent.send(CASE)).text();
-  assert.equal(besides(second, "Exception"), "recorded: the case is marked exploratory, and nothing clears the mark");
+  assert.equal(besides(second, "Exception"), "recorded: the case is marked exploratory, and nothing clears the mark Exception for B1 at entry 3 Trying ahead.");
   assert.equal(besides(second, "Visits on an exception"), "none");
   assert.equal(rowCells(second, "B1")[5], "control");
   assert.equal(rowCells(second, "B2")[5], "no visit yet; if a visit began here, it would rest on control");
-  assert.equal(besides(await (await spent.send(`${CASE}/attempts/B1`)).text(), "Visit rested on"), "control");
+  const attempt = await (await spent.send(`${CASE}/attempts/B1`)).text();
+  assert.equal(besides(attempt, "Visit rested on"), "control");
+  assert.equal(besides(attempt, "Exceptions recorded for this slot"), "Exception for B1 at entry 3 Trying ahead.");
+  assert.equal(besides(second, "Control for the current configuration"), "Met");
+  for (const identity of [IDENTITY_ALDER, IDENTITY_BIRCH]) {
+    const details = textOf(second);
+    assert.ok(details.includes(`REA integrity ${identity.reaIntegrity}`));
+    assert.ok(details.includes(`Scanner Node ${identity.scannerNode}`));
+    assert.ok(details.includes(`REA Node ${identity.reaNode}`));
+    assert.ok(details.includes(`Grammar version ${identity.grammarVersion}`));
+    for (const digest of [identity.fixtureDigest, identity.criterionDigest]) {
+      assert.ok(second.includes(`href="${CASE}/evidence/${digest}"`));
+    }
+  }
   // An exception waiting for B1, with no control met: B1 would rest on the exception, B2 on nothing.
   const pending = await worldWith([...planned(["B1", "B2", "B3"]), { as: "owner", event: logEvent("exception-recorded", { slot: "B1", reason: "Trying ahead." }) }]);
   const third = await (await pending.send(CASE)).text();
+  assert.equal(besides(third, "Control for the current configuration"), "No result recorded");
   assert.equal(rowCells(third, "B1")[5], "no visit yet; if a visit began here, it would rest on exception");
   assert.equal(rowCells(third, "B2")[5], "no visit yet; if a visit began here, nothing would cover it");
   // The fixture's B2 did rest on its exception, and the overview names it.
   const fixture = await (await world.send(CASE)).text();
   assert.equal(besides(fixture, "Visits on an exception"), "B2");
   assert.equal(rowCells(fixture, "B2")[5], "exception");
+  const fact = textOf(await (await world.send(`${CASE}/facts/fact-markup-two`)).text());
+  assert.match(fact, /It left the unknown unknown-fact-markup/);
 });
 
 test("ruling 8: the four cases the workspace cannot answer, and that no page shows the REA limits W4 keeps, are what every page states", () => {
@@ -1279,7 +1296,7 @@ test("ruling 9: a case that will not open gets a typed refusal page, by name and
   await checkRefusal(folded, /will not open The log refused it: unknown-event-type at type\./, "CANARY-HELD-VALUE");
   // A case with no log.
   const none = await viewerWorld({ seeded: false });
-  await checkRefusal(none, /will not open The log refused it: head-missing\./, null);
+  await checkRefusal(none, /will not open No log head was found for this id \(head-missing\)/, null);
   // A page that showed the case anyway, or dropped the refusal's name, is caught.
   const routesPath = require.resolve("../core/viewer-routes");
   const untyped = loadVariant<typeof viewerRoutesModule>(routesPath, [{ find: "return (0, workspace_response_1.htmlResponse)(409, (0, viewer_pages_1.refusalPage)(caseId, answer.refusal, answer.at));", replace: 'return (0, workspace_response_1.htmlResponse)(500, "<p>Something went wrong.</p>");' }]);

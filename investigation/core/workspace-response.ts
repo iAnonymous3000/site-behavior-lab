@@ -27,11 +27,13 @@ export const VIEWER_STYLE = [
   "h1{font-size:1.4rem;margin:.25rem 0}",
   "h2{font-size:1.15rem;margin:1.25rem 0 .5rem;border-bottom:1px solid var(--line)}",
   "h3{font-size:1rem;margin:1rem 0 .25rem}",
+  ".table-scroll{max-width:100%;overflow-x:auto}",
+  "body{overflow-wrap:anywhere}",
   "table{border-collapse:collapse;width:100%;margin:.5rem 0}",
   "th,td{border:1px solid var(--line);padding:.3rem .5rem;text-align:left;vertical-align:top}",
   "th{background:var(--panel)}",
   "code,pre,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}",
-  "td code{overflow-wrap:anywhere;word-break:break-all}",
+  "code{overflow-wrap:anywhere;word-break:break-all}",
   "pre,.text{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;unicode-bidi:bidi-override;direction:ltr;contain:paint}",
   "pre{background:var(--panel);border:1px solid var(--line);padding:.75rem;margin:.5rem 0}",
   ".ctl{color:var(--mark);border:1px solid var(--mark);border-radius:3px;padding:0 2px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8em}",
@@ -44,11 +46,11 @@ export const VIEWER_STYLE = [
   "label{display:block;margin:.35rem 0}",
   "input[type=text],textarea{width:100%;box-sizing:border-box;font:inherit}",
   "textarea{min-height:4rem}",
-  "fieldset{border:1px solid var(--line);margin:.5rem 0}"
+  "fieldset{min-inline-size:0;border:1px solid var(--line);margin:.5rem 0}"
 ].join("\n");
 
 /** The base64 SHA-256 of VIEWER_STYLE, as a CSP source. */
-export const VIEWER_STYLE_HASH = "sha256-s9WWesSyZBw6seA3bzaIMksMsPV+/0QCj3zxfhXpf5Y=";
+export const VIEWER_STYLE_HASH = "sha256-6ylz0NwXlZFR+YZKb0O+nohQZwxmnnAqCwP7nao9UrM=";
 
 export type ResponseKind = "json" | "html";
 

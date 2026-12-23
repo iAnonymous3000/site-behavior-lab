@@ -80,6 +80,7 @@ export type AggregateGroup = Readonly<{
   limits: Readonly<Record<ReadingName, Readonly<Record<string, number>>>>;
   notStarted: number;
   failed: number;
+  otherEnded: number;
   /** Attempts in the group's keys that the population left out, and why. */
   outsideDenominator: number;
   whyOutside: string | null;
@@ -186,6 +187,7 @@ export function aggregate(rows: readonly AggregateRow[], measure: Measure): Aggr
       limits: { observed: limitCounts(reading("observed")), zero_in_window: limitCounts(reading("zero_in_window")), unknown: limitCounts(reading("unknown")) },
       notStarted: inside.filter(({ phase }) => phase === "planned" || phase === "not_started").length,
       failed: inside.filter(({ phase }) => phase === "failed").length,
+      otherEnded: inside.filter(({ phase }) => phase === "walled" || phase === "incomplete" || phase === "timed_out" || phase === "cancelled").length,
       outsideDenominator: members.length - inside.length,
       whyOutside: population === null ? null : population.whyOutside,
       presentedAs: "aggregate across attempts, not one execution" as const,

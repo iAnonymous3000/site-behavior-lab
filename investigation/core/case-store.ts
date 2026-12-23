@@ -156,7 +156,10 @@ function applyEvent(state: CaseState | null, event: CaseEvent, by: MachineActor,
     case "configuration-changed":
       return stepped(state, { type: event.type, configuration: configurationKey(event.configuration), by }, state.record, [...state.configurations, event.configuration]);
     case "exception-recorded":
-      return stepped(state, { type: event.type, slot: event.slot, by });
+      return stepped(state, { type: event.type, slot: event.slot, by }, {
+        ...state.record,
+        exceptions: [...state.record.exceptions, { slot: event.slot, reason: event.reason, atSeq: seq }]
+      });
     case "attempt-started": {
       const basis = visitBasisOf(state.machine, event.slot);
       const record = basis === null ? state.record : { ...state.record, visitBases: [...state.record.visitBases, { slot: event.slot, basis }] };

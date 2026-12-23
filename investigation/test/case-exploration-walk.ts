@@ -1285,6 +1285,7 @@ export const F = {
   authority: "a fold entry from an actor the rule does not allow is refused",
   control: "a visit begins only on a control met under the identity in force, or on the owner's exception for it",
   basis: "a visit's basis on record is the exception when one was pending for it, and the control otherwise",
+  notes: "the record keeps each accepted exception, its slot, owner reason and entry number in order",
   late: "a row is recorded late exactly when its attempt had ended",
   rowTaken: "a row is taken exactly when its attempt began, its id is unused and no manifest exists",
   patch: "a patch is taken exactly when none was and the visit it names ended, where no raw digest or listed path is involved",
@@ -1638,6 +1639,15 @@ export function walkFold({ store, evidence = productionEvidence, instance, only 
         continue;
       }
       const next = answer.state;
+      if (check.notes) {
+        const before = state.record.exceptions;
+        const notes = next.record.exceptions;
+        const added = step.event.type === "exception-recorded";
+        holds(F.notes, notes.length === before.length + (added ? 1 : 0) &&
+          before.every(({ slot, reason, atSeq }, i) => notes[i].slot === slot && notes[i].reason === reason && notes[i].atSeq === atSeq) &&
+          (!added || (notes[before.length].slot === step.slot && notes[before.length].reason === step.event.data.reason && notes[before.length].atSeq === 2)),
+          () => ({ state, step, notes }));
+      }
       const after: FoldShadow = { ...shadow };
       if (step.role === "keep") after.ownerKept |= step.named;
       if (step.role === "row") {

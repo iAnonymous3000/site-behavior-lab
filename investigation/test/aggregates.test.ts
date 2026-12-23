@@ -73,6 +73,7 @@ const checkDenominator = (module: Module) => {
     limits: NO_LIMITS,
     notStarted: 2,
     failed: 1,
+    otherEnded: 1,
     outsideDenominator: 0,
     whyOutside: null,
     presentedAs: "aggregate across attempts, not one execution",
@@ -85,7 +86,7 @@ const checkDenominator = (module: Module) => {
   const every = module.aggregate(phases.map((phase) => rowFor("B1", phase, null)), MEASURE);
   holds(DENOMINATOR, every.ok && every.groups.length === 1, () => every);
   const [all] = (every as Extract<production.AggregateResult, { ok: true }>).groups;
-  holds(DENOMINATOR, all.of === 11 && all.n === 0 && all.zero === 0 && all.unknown === 11 && all.notStarted === 2 && all.failed === 1, () => all);
+  holds(DENOMINATOR, all.of === 11 && all.n === 0 && all.zero === 0 && all.unknown === 11 && all.notStarted === 2 && all.failed === 1 && all.otherEnded === 4, () => all);
   // And walled, timed_out and cancelled beside ones that read, which is how a dropped one would hide.
   const mixed = module.aggregate([rowFor("B1", "walled", "observed"), rowFor("B2", "timed_out", "zero_in_window"), rowFor("B3", "cancelled", "unknown"), rowFor("I1", "usable", "observed")], MEASURE);
   holds(DENOMINATOR, mixed.ok && mixed.groups.length === 1 && mixed.groups[0].n === 2 && mixed.groups[0].of === 4 && mixed.groups[0].zero === 1 && mixed.groups[0].unknown === 1 && mixed.groups[0].notStarted === 0 && mixed.groups[0].failed === 0, () => mixed);

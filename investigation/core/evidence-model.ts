@@ -132,6 +132,7 @@ export type EvidenceRecord = Readonly<{
   instruments: readonly InstrumentRecord[];
   /** Why an attempt ended as it did, in the runner's closed vocabulary. */
   acquisitionReasons: readonly Readonly<{ slot: SlotName; reason: string }>[];
+  exceptions: readonly Readonly<{ slot: SlotName; reason: string; atSeq: number }>[];
   /** What each visit rested on when it began, read from the machine before the step. */
   visitBases: readonly Readonly<{ slot: SlotName; basis: "control" | "exception" }>[];
   reconstructedSource: ReconstructedSource | null;
@@ -146,6 +147,7 @@ export const EMPTY_RECORD: EvidenceRecord = {
   rows: [],
   instruments: [],
   acquisitionReasons: [],
+  exceptions: [],
   visitBases: [],
   reconstructedSource: null,
   recordedSources: [],

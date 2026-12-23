@@ -21,8 +21,8 @@
 // imported case keeps, which no page shows yet.
 
 import { aggregate, evidenceForAttempt, limitsOfReading, type AggregateGroup, type Measure } from "./aggregates";
-import { configurationKey, MAX_TEXT_CHARS } from "./case-events";
-import { continuationOf, denominatorOf, isRunningPhase, retentionOf, SLOT_NAMES, visitBasisOf, type AttemptState, type MachineState } from "./case-machine";
+import { configurationKey, MAX_SLUG_CHARS, MAX_TEXT_CHARS } from "./case-events";
+import { continuationOf, denominatorOf, MAX_CONTROL_MISSES, isRunningPhase, retentionOf, SLOT_NAMES, visitBasisOf, type AttemptState, type MachineState } from "./case-machine";
 import type { ListedCase } from "./case-host";
 import type { DueMark } from "./case-supervision";
 import type { RunnerFlag } from "./case-runner";
@@ -64,16 +64,17 @@ function disclosure(): Markup {
 }
 
 function documentOf(title: string, caseId: string | null, body: Markup, notice: Markup = html``): string {
-  const nav = caseId === null ? html`` : html`<nav>${linkTo(["cases", caseId], "Case")}${linkTo(["cases", caseId, "aggregates"], "Counts across attempts")}</nav>`;
+  const nav = html`<nav aria-label="Workspace">${linkTo(["cases"], "Cases")}${caseId === null ? html`` : html`${linkTo(["cases", caseId], "Case")}${linkTo(["cases", caseId, "aggregates"], "Counts across attempts")}`}</nav>`;
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${new Markup(VIEWER_STYLE)}</style></head><body><header><p class="muted">Private investigation workspace. Owner only. Text a capture held or the owner wrote shows in the order it is stored, so right-to-left text reads in stored order. Every code point but a plain space or tab that could show as nothing, private-use and unassigned ones among them, shows as a token, such as U+202E. A space or tab shows as itself only alone inside a line, or in indentation of spaces alone or tabs alone, at most ${MAX_INDENT}, with text after it on its line; any other run of them shows as a count, such as 2 spaces 1 tab.</p>${nav}</header>${notice}<main>${body}</main>${disclosure()}</body></html>`.source;
 }
 
-function noticeOf(notice: Notice | null): Markup {
+function noticeOf(caseId: string, notice: Notice | null): Markup {
   if (notice === null) return html``;
+  const refresh = html`<p>This response omits deadlines, runner status and commands. ${linkTo(["cases", caseId], "Open the current case")} to check them.</p>`;
   if (notice.kind === "conflict") {
-    return html`<div class="banner" role="alert"><strong>Nothing was written.</strong> The case changed after you viewed it, so your form named a head that is no longer the head. This is the case as it stands now. Read it again before you write.</div>`;
+    return html`<div class="banner" role="alert"><strong>Nothing was written.</strong> The case changed after you viewed it, so your form named a head that is no longer the head. This is the case as it stands now. Read it again before you write.${refresh}</div>`;
   }
-  return html`<div class="banner" role="alert"><strong>Nothing was written.</strong> The case refused it: <code>${refusalName(notice.refusal)}</code>${refusalPlace(notice.at)}. This is the case as it stands now.</div>`;
+  return html`<div class="banner" role="alert"><strong>Nothing was written.</strong> The case refused it: <code>${refusalName(notice.refusal)}</code>${refusalPlace(notice.at)}. This is the case as it stands now.${refresh}</div>`;
 }
 
 function limitList(limits: readonly string[]): Markup {
@@ -145,21 +146,27 @@ function linkToEvidence(caseId: string, digest: string): Markup {
   return linkTo(["cases", caseId, "evidence", digest], html`<code>${digest}</code>`);
 }
 
+function exceptionNotes(record: EvidenceRecord, forSlot?: string): Markup {
+  return html`${record.exceptions.filter(({ slot }) => forSlot === undefined || slot === forSlot)
+    .map(({ slot, atSeq, reason }) => html`<p>Exception for ${slot} at entry ${atSeq}</p>${textBlock(reason)}`)}`;
+}
+
 function attemptHeader(caseId: string, state: CaseState, attempt: AttemptState): Markup {
   const { record } = state;
   const reason = record.acquisitionReasons.find(({ slot }) => slot === attempt.slot);
   const instruments = record.instruments.filter(({ slot }) => slot === attempt.slot);
-  return html`<table>
+  return html`<div class="table-scroll"><table>
 <tr><th>Slot</th><td>${linkTo(["cases", caseId, "attempts", attempt.slot], attempt.slot)} (${attempt.arm})</td></tr>
 <tr><th>Attempt id</th><td><code>${attempt.attemptId}</code></td></tr>
 <tr><th>Phase</th><td><code>${attempt.phase}</code></td></tr>
 <tr><th>Cleanup</th><td>${attempt.cleanup === null ? "nothing to clean up yet" : html`<code>${attempt.cleanup}</code>`}</td></tr>
 <tr><th>Configuration</th><td>${configurationName(state, attempt.configuration)}</td></tr>
 <tr><th>Visit rested on</th><td>${basisMarkup(state, attempt)}</td></tr>
+${record.exceptions.some(({ slot }) => slot === attempt.slot) ? html`<tr><th>Exceptions recorded for this slot</th><td>${exceptionNotes(record, attempt.slot)}</td></tr>` : html``}
 <tr><th>Why it ended so</th><td>${reason === undefined ? html`<span class="muted">nothing reported</span>` : html`<code>${reason.reason}</code>`}</td></tr>
 <tr><th>Instruments</th><td>${instruments.length === 0 ? html`<span class="muted">none reported their coverage</span>` : html`<ul class="limits">${instruments.map((instrument) => html`<li><code>${instrument.instrument}</code>: ${instrument.completeness}${instrument.reason === null ? "" : html`, <code>${instrument.reason}</code>`}</li>`)}</ul>`}</td></tr>
 <tr><th>Source identity</th><td>${sourceMarkup(caseId, record, attempt.slot)}</td></tr>
-</table>`;
+</table></div>`;
 }
 
 /** Items with a comma between each, and none after the last. */
@@ -176,6 +183,8 @@ function postForm(path: readonly string[], head: string, button: string, fields:
 }
 
 function textField(name: string, label: string, required = true): Markup {
+  if (name === "id" || name === "unknown-id") label += ` (1–${MAX_SLUG_CHARS} characters from a–z, 0–9, _ and -, starting with a letter or digit)`;
+  if (["rea-release", "scanner-node", "rea-node", "chromium"].includes(name)) label += " (1–4 numbers separated by dots, no leading v)";
   return required ? html`<label>${label}<input type="text" name="${attribute(name)}" required></label>` : html`<label>${label}<input type="text" name="${attribute(name)}"></label>`;
 }
 
@@ -241,7 +250,7 @@ export function casePage(view: CaseView, notice: Notice | null = null, due: read
   const { caseId, state } = view;
   if (state === null) {
     const plan = due === null ? html`` : html`<h2>Plan this case</h2><p>The create that made this case stopped after its log began and before its plan was written. Planning it here writes that plan.</p>${postForm(["cases", caseId, "plan"], view.head, "Plan the case", planFields())}`;
-    return documentOf(`Case ${caseId}`, caseId, html`<h1>Case ${caseId}</h1><p>This case has a log and no plan yet, so there is nothing to read.</p>${plan}`, noticeOf(notice));
+    return documentOf(`Case ${caseId}`, caseId, html`<h1>Case ${caseId}</h1><p>This case has a log and no plan yet, so there is nothing to read.</p>${plan}`, noticeOf(caseId, notice));
   }
   const { machine, record } = state;
   const counts = denominatorOf(machine);
@@ -249,25 +258,32 @@ export function casePage(view: CaseView, notice: Notice | null = null, due: read
   const exceptionVisits = record.visitBases.filter(({ basis }) => basis === "exception").map(({ slot }) => slot);
   const currentFacts = record.facts.filter(({ status }) => status === "current");
 
-  const overview = html`<table>
+  const overview = html`<div class="table-scroll"><table>
 <tr><th>Head</th><td><code>${view.head}</code>, after ${view.seq} entries</td></tr>
 <tr><th>Closed</th><td>${machine.closedBy === null ? "open" : html`<code>${machine.closedBy}</code>`}</td></tr>
-<tr><th>Exception</th><td>${machine.exploratory ? "recorded: the case is marked exploratory, and nothing clears the mark" : "none recorded"}</td></tr>
+<tr><th>Exception</th><td>${machine.exploratory ? "recorded: the case is marked exploratory, and nothing clears the mark" : "none recorded"}${exceptionNotes(record)}</td></tr>
 <tr><th>Visits on an exception</th><td>${exceptionVisits.length === 0 ? "none" : exceptionVisits.join(", ")}</td></tr>
 <tr><th>Plan</th><td>${machine.planDigest === null ? "not frozen" : html`frozen as ${linkToEvidence(caseId, machine.planDigest)}`}</td></tr>
 <tr><th>Baseline rule</th><td><code>${machine.baselineRule}</code></td></tr>
-<tr><th>Next attempt</th><td><code>${continuation.continuation}</code>${continuation.continuation === "blocked" ? html`, cleanup unresolved for ${continuation.slots.join(", ")}` : ""}</td></tr>
+<tr><th>Cleanup blocks the next attempt</th><td>${continuation.continuation === "blocked" ? html`Yes, for ${continuation.slots.join(", ")}` : "No"}</td></tr>
+${machine.closedBy === null ? html`<tr><th>Control for the current configuration</th><td>${machine.controlMet ? "Met" : machine.controlMisses === 0 ? "No result recorded" : html`Not met. ${machine.controlMisses} of ${MAX_CONTROL_MISSES} permitted misses recorded.`}</td></tr>` : html``}
 <tr><th>Raw tier</th><td><code>${retentionOf(machine)}</code>. This covers only the paths in the case’s purge manifest. Uploads that never reached the log may remain in storage.</td></tr>
-</table>`;
+</table></div>`;
 
-  const denominator = html`<table><tr>${(Object.keys(counts) as (keyof typeof counts)[]).map((key) => html`<th>${key}</th>`)}</tr><tr>${(Object.keys(counts) as (keyof typeof counts)[]).map((key) => html`<td>${counts[key]}</td>`)}</tr></table>`;
+  const denominator = html`<div class="table-scroll"><table><tr>${(Object.keys(counts) as (keyof typeof counts)[]).map((key) => html`<th>${key}</th>`)}</tr><tr>${(Object.keys(counts) as (keyof typeof counts)[]).map((key) => html`<td>${counts[key]}</td>`)}</tr></table></div>`;
 
-  const configurations = html`<table><tr><th></th><th>Commit</th><th>REA release</th><th>Runner image</th><th>Chromium</th><th>Instruments</th></tr>${state.configurations.map((identity, index) => html`<tr><td>configuration ${index + 1}${configurationKey(identity) === machine.configuration ? " (in force)" : ""}</td><td><code>${identity.commit}</code></td><td>${identity.reaRelease}</td><td><code>${identity.runnerImage}</code></td><td>${identity.chromium}</td><td>${identity.instruments.join(", ")}</td></tr>`)}</table>`;
+  const configurations = html`<div class="table-scroll"><table><tr><th>Configuration</th><th>Commit</th><th>REA release</th><th>Runner image</th><th>Chromium</th><th>Instruments</th></tr>${state.configurations.map((identity, index) => html`<tr><td>configuration ${index + 1}${configurationKey(identity) === machine.configuration ? " (in force)" : ""}</td><td><code>${identity.commit}</code></td><td>${identity.reaRelease}</td><td><code>${identity.runnerImage}</code></td><td>${identity.chromium}</td><td>${identity.instruments.join(", ")}</td></tr>
+<tr><th>Details for configuration ${index + 1}</th>
+<td>REA integrity <code>${identity.reaIntegrity}</code></td>
+<td><div>Scanner Node ${identity.scannerNode}</div><div>REA Node ${identity.reaNode}</div></td>
+<td>Grammar version ${identity.grammarVersion}</td>
+<td>Fixture ${linkToEvidence(caseId, identity.fixtureDigest)}</td>
+<td>Criterion ${linkToEvidence(caseId, identity.criterionDigest)}</td></tr>`)}</table></div>`;
 
-  const attempts = html`<table><tr><th>Slot</th><th>Arm</th><th>Phase</th><th>Cleanup</th><th>Configuration</th><th>Visit rested on</th><th>Rows</th></tr>${machine.attempts.map(
+  const attempts = html`<div class="table-scroll"><table><tr><th>Slot</th><th>Arm</th><th>Phase</th><th>Cleanup</th><th>Configuration</th><th>Visit rested on</th><th>Rows</th></tr>${machine.attempts.map(
     (attempt) =>
       html`<tr><td>${linkTo(["cases", caseId, "attempts", attempt.slot], attempt.slot)}</td><td>${attempt.arm}</td><td><code>${attempt.phase}</code></td><td>${attempt.cleanup === null ? "none yet" : html`<code>${attempt.cleanup}</code>`}</td><td>${configurationName(state, attempt.configuration)}</td><td>${basisMarkup(state, attempt)}</td><td>${record.rows.filter(({ slot }) => slot === attempt.slot).length}</td></tr>`
-  )}</table>`;
+  )}</table></div>`;
 
   const facts = html`${record.facts.length === 0 ? html`<p class="muted">No facts.</p>` : record.facts.map((fact) => html`<section><h3>${linkTo(["cases", caseId, "facts", fact.id], fact.id)}</h3><p>Version ${fact.version}, ${fact.status === "current" ? "current" : html`<span class="flag">retracted</span>`}.</p>${textBlock(fact.statement)}<p>Evidence: ${joined(fact.links.map((link) => linkTo(rowPath(caseId, { slot: link.slot, id: link.evidence }), `${link.slot} ${link.evidence}`)))}</p></section>`)}`;
 
@@ -275,7 +291,7 @@ export function casePage(view: CaseView, notice: Notice | null = null, due: read
 
   const assertions = html`${record.assertions.length === 0 ? html`<p class="muted">No assertions.</p>` : record.assertions.map((assertion) => html`<section><h3>${assertion.id}</h3>${textBlock(assertion.statement)}<p>${assertion.status === "unverified" ? "Unverified" : html`<span class="flag">Retracted</span>`}. Not citable: an assertion is what someone said, and nothing checked it.</p>${assertion.retraction === null ? postForm(["cases", caseId, "assertions", assertion.id, "retract"], view.head, "Retract assertion", html`${areaField("reason", "Why it is retracted")}${unknownFields(true)}`) : html`<p>Retracted: </p>${textBlock(assertion.retraction.reason)}<p>It left the unknown <code>${assertion.retraction.replacedByUnknown}</code>.</p>`}</section>`)}`;
 
-  const unknowns = html`${record.unknowns.length === 0 ? html`<p class="muted">No unknowns.</p>` : html`<table><tr><th>Id</th><th>Question</th><th>Why it is unknown</th><th>Detail</th><th>What would resolve it</th></tr>${record.unknowns.map((unknown) => html`<tr><td><code>${unknown.id}</code></td><td>${textBlock(unknown.question)}</td><td>${textBlock(unknown.reason)}</td><td>${unknown.detail === null ? "" : textBlock(unknown.detail)}</td><td>${unknown.wouldResolve === null ? "" : textBlock(unknown.wouldResolve)}</td></tr>`)}</table>`}`;
+  const unknowns = html`${record.unknowns.length === 0 ? html`<p class="muted">No unknowns.</p>` : html`<div class="table-scroll"><table><tr><th>Id</th><th>Question</th><th>Why it is unknown</th><th>Detail</th><th>What would resolve it</th></tr>${record.unknowns.map((unknown) => html`<tr><td><code>${unknown.id}</code></td><td>${textBlock(unknown.question)}</td><td>${textBlock(unknown.reason)}</td><td>${unknown.detail === null ? "" : textBlock(unknown.detail)}</td><td>${unknown.wouldResolve === null ? "" : textBlock(unknown.wouldResolve)}</td></tr>`)}</table></div>`}`;
 
   const keptObjects = html`${state.keptObjects.length === 0 ? html`<p class="muted">None.</p>` : html`<ul>${state.keptObjects.map((digest) => html`<li>${linkToEvidence(caseId, digest)}</li>`)}</ul>`}`;
 
@@ -294,7 +310,7 @@ ${postForm(["cases", caseId, "interpretations"], view.head, "Record interpretati
 <h2>Objects this case keeps</h2>${keptObjects}
 ${due === null ? html`` : commandSection(caseId, view, machine)}
 ${writes}`;
-  return documentOf(`Case ${caseId}`, caseId, body, noticeOf(notice));
+  return documentOf(`Case ${caseId}`, caseId, body, noticeOf(caseId, notice));
 }
 
 /** One attempt's evidence, each row with its reading. Never more than one attempt. */
@@ -305,7 +321,7 @@ export function attemptPage(view: CaseView, slot: string): string | null {
   if (attempt === null) return null;
   const evidence = evidenceForAttempt(state.machine, state.record, [attempt.slot]);
   if (!evidence.ok) return null;
-  const rows = html`${evidence.rows.length === 0 ? html`<p class="muted">No rows.</p>` : html`<table><tr><th>Row</th><th>Instrument</th><th>State</th><th>Window</th><th>Limits as captured</th><th>Reading</th></tr>${evidence.rows.map((row) => html`<tr><td>${linkTo(rowPath(view.caseId, row), row.id)}</td><td><code>${row.instrument}</code></td><td><code>${row.state}</code></td><td>${windowMarkup(row.window)}</td><td>${limitList(row.limits)}</td><td>${readingMarkup(row.reading)}</td></tr>`)}</table>`}`;
+  const rows = html`${evidence.rows.length === 0 ? html`<p class="muted">No rows.</p>` : html`<div class="table-scroll"><table><tr><th>Row</th><th>Instrument</th><th>State</th><th>Window</th><th>Limits as captured</th><th>Reading</th></tr>${evidence.rows.map((row) => html`<tr><td>${linkTo(rowPath(view.caseId, row), row.id)}</td><td><code>${row.instrument}</code></td><td><code>${row.state}</code></td><td>${windowMarkup(row.window)}</td><td>${limitList(row.limits)}</td><td>${readingMarkup(row.reading)}</td></tr>`)}</table></div>`}`;
   const began = attempt.phase !== "planned" && attempt.phase !== "not_started";
   const lead = began ? html`<p>One attempt's evidence, from one execution. Counts across attempts are on their own page.</p>` : html`<p>No visit began in this slot, so there was no execution and there is no evidence to show.</p>`;
   const body = html`<h1>Attempt ${attempt.slot} of case ${view.caseId}</h1>${lead}${attemptHeader(view.caseId, state, attempt)}<h2>Rows</h2>${rows}`;
@@ -322,7 +338,7 @@ export function rowPage(view: CaseView, slot: string, rowId: string): string | n
   const citing = state.record.facts.flatMap((fact) => fact.links.filter((link) => link.evidence === row.id).map((link) => ({ fact, link })));
   const body = html`<h1>Row ${row.id}</h1><p>In attempt ${linkTo(["cases", view.caseId, "attempts", attempt.slot], attempt.slot)} of case ${view.caseId}.</p>
 <h2>The attempt</h2>${attemptHeader(view.caseId, state, attempt)}
-<h2>The row</h2><table>
+<h2>The row</h2><div class="table-scroll"><table>
 <tr><th>Instrument</th><td><code>${row.instrument}</code></td></tr>
 <tr><th>State</th><td><code>${row.state}</code></td></tr>
 <tr><th>Window and clock</th><td>${windowMarkup(row.window)}</td></tr>
@@ -330,8 +346,8 @@ export function rowPage(view: CaseView, slot: string, rowId: string): string | n
 <tr><th>What it counted</th><td>${row.observation === null ? html`<span class="muted">nothing: this row holds bytes, not a count</span>` : html`subject <code>${row.observation.subject}</code>, scope <code>${row.observation.scope}</code>`}</td></tr>
 <tr><th>Reading now</th><td>${readingMarkup(readRow(state.record, state.machine, row))}</td></tr>
 <tr><th>Bytes</th><td>${row.digest === null ? html`<span class="muted">none: only a present row holds bytes</span>` : linkToEvidence(view.caseId, row.digest)}</td></tr>
-</table>
-<h2>Facts resting on it</h2>${citing.length === 0 ? html`<p class="muted">None.</p>` : html`<table><tr><th>Fact</th><th>Limits when the fact was recorded</th></tr>${citing.map(({ fact, link }) => html`<tr><td>${linkTo(["cases", view.caseId, "facts", fact.id], fact.id)} (version ${fact.version}, ${fact.status})</td><td>${limitList(link.limits)}</td></tr>`)}</table>`}`;
+</table></div>
+<h2>Facts resting on it</h2>${citing.length === 0 ? html`<p class="muted">None.</p>` : html`<div class="table-scroll"><table><tr><th>Fact</th><th>Limits when the fact was recorded</th></tr>${citing.map(({ fact, link }) => html`<tr><td>${linkTo(["cases", view.caseId, "facts", fact.id], fact.id)} (version ${fact.version}, ${fact.status})</td><td>${limitList(link.limits)}</td></tr>`)}</table></div>`}`;
   return documentOf(`Row ${row.id}, case ${view.caseId}`, view.caseId, body);
 }
 
@@ -341,18 +357,18 @@ export function factPage(view: CaseView, factId: string): string | null {
   if (state === null) return null;
   const fact = factOf(state.record, factId);
   if (fact === null) return null;
-  const links = html`<table><tr><th>Row</th><th>Instrument</th><th>Window and clock</th><th>Limits when this fact was recorded</th><th>The row's reading now</th></tr>${fact.links.map((link) => {
+  const links = html`<div class="table-scroll"><table><tr><th>Row</th><th>Instrument</th><th>Window and clock</th><th>Limits when this fact was recorded</th><th>The row's reading now</th></tr>${fact.links.map((link) => {
     const row = state.record.rows.find((candidate) => candidate.id === link.evidence);
     return html`<tr><td>${linkTo(rowPath(view.caseId, { slot: link.slot, id: link.evidence }), `${link.slot} ${link.evidence}`)}</td><td><code>${link.instrument}</code></td><td>${windowMarkup(link.window)}</td><td>${limitList(link.limits)}</td><td>${row === undefined ? html`<span class="muted">no such row</span>` : readingMarkup(readRow(state.record, state.machine, row))}</td></tr>`;
-  })}</table>`;
-  const history = html`${fact.history.length === 0 ? html`<p class="muted">No earlier versions.</p>` : html`<table><tr><th>Version</th><th>Wording then</th><th>Why it changed</th><th>Entry</th></tr>${fact.history.map((entry) => html`<tr><td>${entry.version}</td><td>${textBlock(entry.statement)}</td><td>${textBlock(entry.reason)}</td><td>${entry.atSeq}</td></tr>`)}</table>`}`;
+  })}</table></div>`;
+  const history = html`${fact.history.length === 0 ? html`<p class="muted">No earlier versions.</p>` : html`<div class="table-scroll"><table><tr><th>Version</th><th>Wording then</th><th>Why it changed</th><th>Entry</th></tr>${fact.history.map((entry) => html`<tr><td>${entry.version}</td><td>${textBlock(entry.statement)}</td><td>${textBlock(entry.reason)}</td><td>${entry.atSeq}</td></tr>`)}</table></div>`}`;
   const citing = state.record.interpretations.filter((interpretation) => interpretation.cites.some((cite) => cite.fact === fact.id));
   const corrections =
     fact.status === "current"
       ? html`<h2>Correct it</h2><p>A supersede or a retraction keeps every row and the old wording, and flags each interpretation that cites this fact.</p>
 ${postForm(["cases", view.caseId, "facts", fact.id, "supersede"], view.head, "Supersede", html`${areaField("statement", "New wording")}${areaField("reason", "Why it changes")}`)}
 ${postForm(["cases", view.caseId, "facts", fact.id, "retract"], view.head, "Retract", html`${areaField("reason", "Why it is retracted")}${unknownFields(false)}`)}`
-      : html`<p class="flag">Retracted at entry ${(fact.retraction as NonNullable<Fact["retraction"]>).atSeq}.</p>${textBlock((fact.retraction as NonNullable<Fact["retraction"]>).reason)}`;
+      : html`<p class="flag">Retracted at entry ${(fact.retraction as NonNullable<Fact["retraction"]>).atSeq}. ${fact.retraction?.replacedByUnknown ? html`It left the unknown <code>${fact.retraction.replacedByUnknown}</code>.` : html``}</p>${textBlock((fact.retraction as NonNullable<Fact["retraction"]>).reason)}`;
   const body = html`<h1>Fact ${fact.id}</h1><p>Version ${fact.version}, ${fact.status === "current" ? "current" : html`<span class="flag">retracted</span>`}.</p>${textBlock(fact.statement)}
 <h2>Evidence</h2><p>Each link opens the row inside its own attempt. The limits beside it are a snapshot taken when this fact was recorded. The reading beside that is the row's reading now.</p>${links}
 <h2>History</h2>${history}
@@ -367,7 +383,7 @@ function groupMarkup(state: CaseState, group: AggregateGroup): Markup {
     const entries = Object.entries(group.limits[reading]);
     return entries.length === 0 ? html`` : html`<li>${reading}: ${joined(entries.map(([limit, count]) => html`<code>${limit}</code> on ${count}`))}</li>`;
   });
-  return html`<tr><td><code>${keys.arm}</code></td><td>${keys.release}</td><td><code>${keys.commit}</code></td><td>${configurationName(state, keys.configuration)}</td><td>${keys.basis === "ordinary" ? html`<code>ordinary</code>: a visit on the met control, or a slot no visit reached` : html`<code>${keys.basis}</code>`}</td><td>${group.n}</td><td>${group.zero}</td><td>${group.unknown}</td><td>${group.of}</td><td>${group.notStarted}</td><td>${group.failed}</td><td><ul class="limits">${limits}</ul></td><td>${group.presentedAs}</td></tr>`;
+  return html`<tr><td><code>${keys.arm}</code></td><td>${keys.release}</td><td><code>${keys.commit}</code></td><td>${configurationName(state, keys.configuration)}</td><td>${keys.basis === "ordinary" ? html`<code>ordinary</code>: a visit on the met control, or a slot no visit reached` : html`<code>${keys.basis}</code>`}</td><td>${group.n}</td><td>${group.zero}</td><td>${group.unknown}</td><td>${group.of}</td><td>${group.notStarted}</td><td>${group.failed}</td><td>${group.otherEnded}</td><td><ul class="limits">${limits}</ul></td><td>${group.presentedAs}</td></tr>`;
 }
 
 /** Counts across attempts, one table per subject the rows count, split by arm, release, commit, configuration and what each visit rested on. */
@@ -380,7 +396,7 @@ export function aggregatesPage(view: CaseView): string {
     const measure: Measure = { id: "by-arm", subject, population: null, keys: { heldEqual: ["arm", "commit", "configuration", "release"], allowedToVary: [], unknown: [] } };
     const result = aggregate(rows, measure);
     if (!result.ok) return html`<h2><code>${subject}</code></h2><p class="flag">These attempts cannot be counted together: <code>${refusalName(result.refusal)}</code>${refusalPlace(result.at)}.</p>`;
-    return html`<h2><code>${subject}</code></h2><table><tr><th>Arm</th><th>REA release</th><th>Commit</th><th>Configuration</th><th>Basis</th><th>Observed</th><th>Zero</th><th>Unknown</th><th>Of attempts</th><th>Not started</th><th>Failed</th><th>Limits, by reading</th><th>Presented as</th></tr>${result.groups.map((group) => groupMarkup(state, group))}</table>`;
+    return html`<h2><code>${subject}</code></h2><div class="table-scroll"><table><tr><th>Arm</th><th>REA release</th><th>Commit</th><th>Configuration</th><th>Basis</th><th>Observed</th><th>Zero</th><th>Unknown</th><th>Of attempts</th><th>Not started</th><th>Failed</th><th>Walled, incomplete, timed out or cancelled</th><th>Limits, by reading</th><th>Presented as</th></tr>${result.groups.map((group) => groupMarkup(state, group))}</table></div>`;
   });
   const body = html`<h1>Counts across attempts, case ${view.caseId}</h1><p>Each count is an aggregate across attempts, not one execution. Its denominator is every attempt in its group, including those that never started or failed, and observed, zero and unknown add up to it. Unknown is never counted as zero. A group's basis is exception, for visits that rested on one, or ordinary, for visits on the met control and for slots no visit reached, and the two never pool. Each attempt's own evidence is on its attempt's page.</p>${subjects.length === 0 ? html`<p class="muted">No row counts anything.</p>` : tables}`;
   return documentOf(`Counts, case ${view.caseId}`, view.caseId, body);
@@ -395,6 +411,7 @@ export function evidencePage(caseId: string, page: EvidencePage): string {
   const segments = ["cases", caseId, "evidence", page.digest];
   const previous = page.previous === null ? html`` : linkTo(segments, "Previous page", `?offset=${page.previous}`);
   const next = page.end < page.total ? linkTo(segments, "Next page", `?offset=${page.end}`) : html``;
+  const pager = page.previous === null && page.end >= page.total ? html`` : html`<nav aria-label="Evidence pages">${previous}${next}</nav>`;
   const leading = page.leadingBytes.length;
   const notes = [
     page.validUtf8 ? null : "This object is not all UTF-8, so each bad sequence in it shows as a replacement character.",
@@ -404,13 +421,17 @@ export function evidencePage(caseId: string, page: EvidencePage): string {
   // A line feed right after <pre> is dropped by the parser, so one is written there for it to drop.
   const body = html`<h1>Evidence object</h1><p><code>${page.digest}</code></p>
 <p>Bytes ${page.offset} to ${page.end} of ${page.total}, decoded as UTF-8. This is text: nothing in it runs, and nothing in it is a link. A control, format, private-use, unassigned, default-ignorable or blank code point, other than a plain space or tab, shows as its code point, such as <span class="ctl">U+202E</span>. A space or tab shows as itself only alone inside a line, or in indentation of spaces alone or tabs alone, at most ${MAX_INDENT}, at the start of a line or of the page, with text after it on that line. Every other run of spaces and tabs shows as a count, such as <span class="ctl">2 spaces 1 tab</span>: two or more inside a line, any run that ends a line or the page, a line of nothing else, mixed indentation, and indentation longer than ${MAX_INDENT}. Right-to-left text shows in the order it is stored.${notes.map((note) => ` ${note}`)}</p>
-<nav>${previous}${next}</nav><pre>
-${byteTokens(page.leadingBytes)}${page.text}${byteTokens(page.trailingBytes)}</pre><nav>${previous}${next}</nav>`;
+${pager}<pre>
+${byteTokens(page.leadingBytes)}${page.text}${byteTokens(page.trailingBytes)}</pre>${pager}`;
   return documentOf(`Evidence, case ${caseId}`, caseId, body);
 }
 
 /** A case that will not open, by the refusal's name and place. No value it held is shown. */
 export function refusalPage(caseId: string, refusal: string, at: string | null): string {
+  if (refusal === "head-missing") {
+    return documentOf(`Case ${caseId} unavailable`, caseId,
+      html`<h1>Case ${caseId} will not open</h1><p>No log head was found for this id (<code>head-missing</code>). If creation is still pending, check the cases list. An unknown id or a missing head on an existing log can produce the same result.</p>`);
+  }
   const body = html`<h1>Case ${caseId} will not open</h1><p>The log refused it: <code>${refusalName(refusal)}</code>${refusalPlace(at)}.</p><p>Nothing in it is shown, since what a refused log holds cannot be trusted. Nothing was written.</p>`;
   return documentOf(`Case ${caseId} refused`, caseId, body);
 }
@@ -427,9 +448,9 @@ function reservedAt(ms: number): string {
 }
 
 function listedRows(cases: readonly ListedCase[], releasable = false): Markup {
-  return html`<table><tr><th>Case</th><th>Create started</th>${releasable ? html`<th>Give the id back</th>` : html``}</tr>${cases.map(
+  return html`<div class="table-scroll"><table><tr><th>Case</th><th>Create started</th>${releasable ? html`<th>Give the id back</th>` : html``}</tr>${cases.map(
     ({ caseId, reservedAtMs }) => html`<tr><td>${linkTo(["cases", caseId], caseId)}</td><td>${reservedAt(reservedAtMs)}</td>${releasable ? html`<td><form method="post" action="${attribute(pathOf(["cases", caseId, "release"]))}"><button type="submit">Release this id</button></form></td>` : html``}</tr>`
-  )}</table>`;
+  )}</table></div>`;
 }
 
 /** The fields of a plan, for the form that makes a case and the one that plans a log with no plan. */
