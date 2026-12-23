@@ -1348,9 +1348,8 @@ export function ReportViewV3({
                         </td>
                         <td className={styles.mono}>
                           {b.consentModeSignals.length > 0
-                            ? b.consentModeSignals
-                                .map((c) => `${c.gcs ?? "gcd"} (ad:${c.adStorage}, an:${c.analyticsStorage})`)
-                                .join("; ")
+                            ? [...new Set(b.consentModeSignals.map(c =>
+                                `${c.gcs ?? "gcd"} (ad:${c.adStorage}, an:${c.analyticsStorage})`))].join("; ")
                             : empty}
                         </td>
                         <td className={styles.mono}>

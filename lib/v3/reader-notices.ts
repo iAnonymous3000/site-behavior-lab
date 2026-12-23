@@ -1,7 +1,7 @@
 import { PUBLISHED_CATALOG_DIGEST_V3 } from "./published-catalog";
 import { partyKey } from "../domain-utils";
 import { visitFirstPartyV3 } from "./entity-evidence";
-import { hasSimulatedPreflightsV3, incompleteStackV3, type ScanReportV3 } from "./schema";
+import { hasSimulatedPreflightsV3, incompleteStackV3, isPreV333ScannerVersionV3, type ScanReportV3 } from "./schema";
 
 // Keep the original observations and identifiers reproducible. Publish
 // corrections separately and only when the affected label was recorded.
@@ -12,6 +12,10 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
   const requested = URL.canParse(report.targetUrl) ? new URL(report.targetUrl).hostname : "";
   let repeated = 0;
   for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    if (isPreV333ScannerVersionV3(scannerVersion) && arm.beacons.some(b => b.format === "google-ads" &&
+        (!b.complete || b.identifierCategories?.includes("email")))) {
+      notices.add("Earlier Google Ads checks could label empty fields or error codes as email. Disregard that email label in the original data. Values were discarded, so the content is unknown.");
+    }
     if (arm.probes.cname.reason === "alias-filter-unverified") {
       notices.add("A generic rule could have matched any hosting provider for a ping. The reader withholds the affected alias and typing classifications. The recorded requests remain available.");
     }

@@ -759,6 +759,12 @@ export function beaconEndpointModeLabelV3(
 export function beaconDisplayNamesV3(
   beacon: Pick<BeaconEventSummaryV3, "platform" | "product" | "format" | "firstPartyEndpoint" | "endpointHost">
 ): { platform: string; product: string } {
+  const host = beacon.endpointHost?.toLowerCase().replace(/\.$/, "") ?? "";
+  let pattern: string | undefined;
+  if (beacon.format === "segment" && !/(?:^|\.)segment\.(?:io|com)$/.test(host)) pattern = "Segment request pattern";
+  if (beacon.format === "amplitude" && !/(?:^|\.)amplitude\.com$/.test(host)) pattern = "Amplitude request pattern";
+  if (beacon.format === "posthog" && !/(?:^|\.)posthog\.com$/.test(host)) pattern = "PostHog request pattern";
+  if (pattern) return { platform: pattern, product: pattern };
   if (beacon.format === "cloudflare-zaraz") {
     return { platform: "Cloudflare Zaraz", product: "Zaraz request pattern" };
   }

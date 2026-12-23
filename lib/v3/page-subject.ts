@@ -1,3 +1,4 @@
+import { googleCollectionRouteV3 } from "./google-beacon";
 import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../privacy-policy";
 import { isPrivacyTopicPathV3 } from "./probes/policy-probe";
 import { qualifyLegacyTypingV3 } from "./typing-evidence";
@@ -136,11 +137,22 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalo
     b.complete && (b.format === "clarity-collect" || (old && b.format === "cloudflare-zaraz"));
   // The old decoder could drop a Zaraz client object with no event. Its
   // request row can establish a possible blind spot, never a field or value.
-  const ungrouped = old && arm.probes.beacons.status === "complete" && arm.network.some(r =>
-    r.method === "POST" && !r.shields.blocked && !r.fromServiceWorker && URL.canParse(r.url) &&
-    /^\/cdn-cgi\/zaraz\/t\/?$/i.test(new URL(r.url).pathname));
-  if (!policyGap && !ungrouped && !arm.beacons.some(unread)) return arm;
-  const beacons = arm.beacons.map(b => unread(b) ? { ...b, complete: false } : b);
+  const earlierDecoder = isPreV333ScannerVersionV3(version);
+  const ungrouped = earlierDecoder && arm.probes.beacons.status === "complete" && arm.network.some(r => {
+    if (r.method === "OPTIONS" || r.shields.blocked || r.fromServiceWorker) return false;
+    const url = URL.parse(r.url);
+    if (!url) return false;
+    return googleCollectionRouteV3(url.hostname.replace(/\.$/, ""), url.pathname) !== null ||
+      (old && r.method === "POST" && /^\/cdn-cgi\/zaraz\/t\/?$/i.test(url.pathname));
+  });
+  // The original em value was discarded. Even a bare envelope was counted
+  // as email, so its contents cannot be recovered from the group.
+  const ambiguous = (b: ScanArmV3["beacons"][number]) => earlierDecoder &&
+    b.format === "google-ads" && b.identifierCategories?.includes("email");
+  if (!policyGap && !ungrouped && !arm.beacons.some(b => unread(b) || ambiguous(b))) return arm;
+  const beacons = arm.beacons.map(b => ambiguous(b)
+    ? { ...b, complete: false, identifierCategories: b.identifierCategories.filter(c => c !== "email") }
+    : unread(b) ? { ...b, complete: false } : b);
   const coverage = resolveBeaconCoverageV3(arm.probes.beacons, beacons);
   return {
     ...arm, beacons,

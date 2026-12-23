@@ -24,6 +24,11 @@ API, and a release tag never declares one.
   streams now use XHR rules. Older filter totals and downstream page activity
   can differ. Alias labels require destination-specific filter evidence
   or a catalog match. No published v3 seed met the old ping exclusion.
+- Beacon checks distinguish Google Ads field types and empty envelopes,
+  flag unread collection paths, ignore common placeholders and recognize
+  more pixel fields. Off-domain formats are labeled as patterns. Excess
+  consent messages make coverage partial while retaining conflicting votes.
+  Compare these measurements within the same scanner version.
 - Blank or unverified pages, crashes and skipped checks have distinct limits.
   The v3 scanner, journeys and online investigations recognize additional
   challenge screens. Hosted studies use `sbl-online/7`. Earlier files retain
@@ -32,6 +37,11 @@ API, and a release tag never declares one.
   the applicability of cookies and recognizes more catalogued providers.
 
 Historical reader review on 2026-12-23
+
+- One of the 26 committed v3 reports changes its contact-field finding.
+  In the BBC report `20261219-288d3c6905aa34c76cc717c3a49e0a2f`, three
+  groups in the lead visit carried an ambiguous Google Ads label. The
+  reader withdraws the email inference. The original values were discarded.
 
 - Corrected how the reader attributes service responses, labels hosts and
   interprets policy and comparison evidence. Of 1,029 committed historical

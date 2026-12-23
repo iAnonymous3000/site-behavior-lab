@@ -22,6 +22,7 @@ import {
 } from "./scanner/summary";
 import { filterTrackingCnameCloaksV3 } from "./cname-hosts";
 import {
+  beaconDisplayNamesV3,
   beaconEvidenceIssueV3,
   countElevatedFingerprintKindsV3,
   isGpcPageReadbackReasonV3,
@@ -121,8 +122,7 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
   // supported groups, with coverage derived from all rows below.
   const rows = view === "display" ? arm.beacons.filter(b => !beaconEvidenceIssueV3(b)) : arm.beacons;
   const projectedBeacons = rows.map((b) => ({
-    platform: b.platform,
-    product: b.product,
+    ...(view === "display" ? beaconDisplayNamesV3(b) : { platform: b.platform, product: b.product }),
     format: b.format,
     endpointHost: b.endpointHost,
     firstPartyEndpoint: b.firstPartyEndpoint,

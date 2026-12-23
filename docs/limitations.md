@@ -656,6 +656,22 @@ Separately, the scanner uncloaks CNAME-disguised trackers (third parties hidden 
 
 Advertising-pixel event decoding reads the events Meta/TikTok/X pixels fire from the request itself; standard-vocabulary event names are stored verbatim and site-defined names are generalized to "custom event", while populated advanced-matching identifier fields are detected by checking that a known identifier parameter carries a non-empty value; the value is inspected only transiently in memory and never persisted, exposed, semantically interpreted, or hash-validated (the platforms document the values as hashed; that is not verified). Because the visit is passive and not logged in, advanced-matching identifiers usually appear only on interaction-gated flows (checkout, sign-in, form submit), so a passive visit reports the events fired far more often than the identifiers attached. A multipart form body, the shape a page's `FormData` beacon sends, is read field by field; one the decoder cannot read completely (a file part, an unexpected part header, or broken framing) keeps the fields it did read and is recorded as a decoding gap rather than as a body with no events.
 
+From `sbl-v3.33.0` the Google Ads decoder reads the fields inside an
+[enhanced conversions envelope](https://support.google.com/google-ads/answer/15097349).
+Earlier email labels could come from a version marker, another field or a
+diagnostic code. Readers withhold that inference. Other identifiers may also
+be placeholders. Recognizing a parameter does not identify a person. The
+new checks exclude common empty markers and their common hex digests.
+Snap, Pinterest, Meta and TikTok field variants were tested with controlled
+messages. These checks cannot establish which formats are in active use.
+A matching request format on an unrelated host cannot establish forwarding.
+
+At more than 256 unique consent signals for a platform and host, coverage
+becomes partial. The scanner retains the latest message for each distinct
+combination of consent states. This preserves competing states after the
+click cutoff but loses earlier timing detail. Embedded frames can contribute
+signals for a different site.
+
 ### The privacy-policy cross-check
 
 An archived `honors-gpc` match records nearby signal and verb text.

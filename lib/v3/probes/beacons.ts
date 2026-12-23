@@ -26,8 +26,8 @@
  * - Standard event names are stored verbatim; site-defined custom event names
  *   are generalized to `"custom event"` (or `"scroll depth <N>%"` when
  *   matching bounded scroll depth).
- * - Identifier categories (email, phone, name, address, dob, gender,
- *   external_id) are recorded ONLY by key presence with a non-empty value;
+ * - Identifier categories (email, phone, name, address, and external_id
+ *   for a Segment userId) describe fields with apparent content only.
  *   values are NEVER stored or logged.
  */
 
@@ -39,6 +39,8 @@ import {
   catalogEventName,
   isSafeEventToken
 } from "../../pixel-events";
+import { populatedIdentifierField } from "../../identifier-field";
+import { googleCollectionRouteV3 } from "../google-beacon";
 import { GA4_STANDARD_EVENT_NAMES } from "../../analytics-event-vocabulary";
 import { scrollDepthPercent } from "../../analytics-events";
 import { parseStrictJson } from "../../strict-json";
@@ -81,6 +83,10 @@ type DecodedBeacon = {
 };
 
 const GA4_EVENTS = buildEventVocabulary([...GA4_STANDARD_EVENT_NAMES]);
+const TIKTOK_EVENTS_V3 = buildEventVocabulary([
+  ...TIKTOK_STANDARD_EVENTS.values(), "Purchase", "Lead", "Schedule", "StartTrial",
+  "SubmitApplication", "CustomizeProduct", "FindLocation", "ApplicationApproval"
+]);
 
 const PINTEREST_EVENTS = buildEventVocabulary([
   "pagevisit",
@@ -277,7 +283,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
   const path = parsed.pathname;
   const pathLower = path.toLowerCase();
   const params = parsed.searchParams;
@@ -297,6 +303,12 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
   }
 
   // 2. GA4 on Google or other hosts
+  const collection = googleCollectionRouteV3(host, pathLower);
+  if (collection === "unread") {
+    onUnread?.();
+    return null;
+  }
+
   if (pathLower.endsWith("/g/collect") && params.get("v") === "2") {
     const tid = params.get("tid") ?? "";
     const isGoogleHost = hostMatches(host, "google-analytics.com") || hostMatches(host, "analytics.google.com") || hostMatches(host, "doubleclick.net");
@@ -314,10 +326,11 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
   // Neither establishes a conversion or membership in an audience.
   const remarketing = host === "www.google.com" && input.method === "POST" && /^\/rmkt\/collect\/\d+\/$/.test(path);
   const userList = host === "www.google.com" && input.method === "GET" && /^\/pagead\/1p-user-list\/\d+\/$/.test(path);
-  if (conversionPath || remarketing || userList) {
+  if (conversionPath || remarketing || userList || collection === "ads") {
     const { params: fields, complete } = pixelFields(params, input);
     const gcm = parseGoogleConsentMode(fields);
-    const event = remarketing ? "Remarketing request" : userList ? "User list request"
+    const identifiers = googleAdsFields(fields);
+    const event = collection === "ads" ? "Collection request" : remarketing ? "Remarketing request" : userList ? "User list request"
       : fields.get("label")?.trim() ? "Conversion" : null;
     return {
       platform: "Google Ads",
@@ -329,8 +342,8 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
       events: pixelEvents(event, "Remarketing", input),
       scrollDepths: [],
       consentModeSignals: gcm ? [gcm] : [],
-      identifierCategories: extractIdentifiersFromParams(fields),
-      complete
+      identifierCategories: identifiers.categories,
+      complete: collection !== "ads" && complete && identifiers.complete
     };
   }
 
@@ -349,7 +362,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
   }
 
   // 6. X (Twitter) Pixel
-  if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && matchesEndpoint(pathLower, "/i/adsct")) {
+  if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && /^\/(?:1\/)?i\/adsct\/?$/.test(pathLower)) {
     const { params: fields, complete } = pixelFields(params, input);
     const sale = Number(fields.get("tw_sale_amount") ?? "0");
     const qty = Number(fields.get("tw_order_quantity") ?? "0");
@@ -509,21 +522,48 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
   return null;
 }
 
-/** Aggregate decoded beacons grouped by `(platform, endpointHost)` in deterministic order. */
-export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[], onUnread?: () => void): BeaconEventSummaryV3[] {
-  const groups = new Map<string, BeaconEventSummaryV3>();
+// Time qualifies a signal for the consent verdict only through a lower
+// cutoff. On overflow the most recent observation for each state preserves
+// every qualifying vote, including disagreements after the cap.
+const MAX_CONSENT_SIGNALS = 256;
+class ConsentSignals {
+  readonly rows = new Map<string, GoogleConsentModeSignalV3>();
+  compact = false;
 
+  add(signal: GoogleConsentModeSignalV3) {
+    if (!this.compact) {
+      this.rows.set(JSON.stringify(signal), signal);
+      if (this.rows.size <= MAX_CONSENT_SIGNALS) return;
+      const rows = [...this.rows.values()];
+      this.compact = true;
+      this.rows.clear();
+      for (const row of rows) this.add(row);
+      return;
+    }
+    const key = JSON.stringify([signal.adStorage, signal.analyticsStorage, signal.adUserData, signal.adPersonalization]);
+    const last = this.rows.get(key);
+    if (!last || (signal.startedAtMs ?? -1) > (last.startedAtMs ?? -1)) this.rows.set(key, signal);
+  }
+}
+
+/** Aggregate decoded beacons grouped by (platform, endpointHost) in deterministic order. */
+export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[], onUnread?: () => void): BeaconEventSummaryV3[] {
+  const groups = new Map<string, { row: BeaconEventSummaryV3; signals: ConsentSignals }>();
   for (const input of inputs) {
     const decoded = decodeBeaconRequestV3(input, onUnread);
     if (!decoded) continue;
     const key = `${decoded.platform}|${decoded.endpointHost}`;
-    const phaseGcm: GoogleConsentModeSignalV3[] = decoded.consentModeSignals.map((gcm) => ({
-      ...gcm,
-      phase: input.phase,
-      ...(typeof input.startedAtMs === "number" ? { startedAtMs: input.startedAtMs } : {})
-    }));
-    const existing = groups.get(key);
-    if (existing) {
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        row: { ...decoded, phases: [input.phase], events: [...new Set(decoded.events)],
+          scrollDepths: [...new Set(decoded.scrollDepths)], identifierCategories: [...new Set(decoded.identifierCategories)],
+          consentModeSignals: [], requests: 1 },
+        signals: new ConsentSignals()
+      };
+      groups.set(key, group);
+    } else {
+      const existing = group.row;
       existing.requests += 1;
       existing.complete = existing.complete && decoded.complete;
       existing.serverSideTagging = existing.serverSideTagging || decoded.serverSideTagging;
@@ -531,39 +571,20 @@ export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[], onUnre
       for (const ev of decoded.events) addUnique(existing.events, ev);
       for (const sd of decoded.scrollDepths) addUnique(existing.scrollDepths, sd);
       for (const id of decoded.identifierCategories) addUnique(existing.identifierCategories, id);
-      for (const gcm of phaseGcm) {
-        if (!existing.consentModeSignals.some((c) => JSON.stringify(c) === JSON.stringify(gcm))) {
-          existing.consentModeSignals.push(gcm);
-        }
-      }
-    } else {
-      const dedupedGcm: GoogleConsentModeSignalV3[] = [];
-      for (const gcm of phaseGcm) {
-        if (!dedupedGcm.some((c) => JSON.stringify(c) === JSON.stringify(gcm))) {
-          dedupedGcm.push(gcm);
-        }
-      }
-      groups.set(key, {
-        platform: decoded.platform,
-        product: decoded.product,
-        format: decoded.format,
-        endpointHost: decoded.endpointHost,
-        firstPartyEndpoint: decoded.firstPartyEndpoint,
-        serverSideTagging: decoded.serverSideTagging,
-        phases: [input.phase],
-        events: [...new Set(decoded.events)],
-        scrollDepths: [...new Set(decoded.scrollDepths)],
-        consentModeSignals: dedupedGcm,
-        identifierCategories: [...new Set(decoded.identifierCategories)],
-        requests: 1,
-        complete: decoded.complete
+    }
+    for (const signal of decoded.consentModeSignals) {
+      group.signals.add({
+        ...signal, phase: input.phase,
+        ...(Number.isFinite(input.startedAtMs) ? { startedAtMs: input.startedAtMs } : {})
       });
     }
   }
 
   return [...groups.values()]
-    .map((entry) => ({
+    .map(({ row: entry, signals }) => ({
       ...entry,
+      consentModeSignals: [...signals.rows.values()],
+      complete: entry.complete && !signals.compact,
       events: [...entry.events].sort((a, b) => a.localeCompare(b)),
       scrollDepths: [...entry.scrollDepths].sort((a, b) => a - b),
       identifierCategories: [...entry.identifierCategories].sort(
@@ -619,7 +640,7 @@ function decodeGa4(
     // GA4 uses ep. for string event parameters and up. for user properties.
     // Keep abbreviated keys from other protocols out of these namespaces.
     for (const [key, value] of params) {
-      if (!value.trim()) continue;
+      if (!populatedIdentifierField(value)) continue;
       if (key.startsWith("ep.") || key.startsWith("up.")) {
         const field = key.slice(3);
         if (Object.hasOwn(PROFILE_KEYS, field)) ids.add(PROFILE_KEYS[field]);
@@ -722,8 +743,8 @@ function decodeMeta(host: string, query: URLSearchParams, input: BeaconInputV3):
 
   const ids = new Set<IdentifierCategoryV3>();
   for (const [key, value] of params) {
-    if (!value.trim()) continue;
-    const ud = /^ud\[([^\]]+)\]$/i.exec(key);
+    if (!populatedIdentifierField(value)) continue;
+    const ud = /^ud(?:ff)?\[([^\]]+)\]$/i.exec(key);
     const mapped = lookupIdentifierKey(ud ? ud[1] : key);
     if (mapped) ids.add(mapped);
   }
@@ -761,13 +782,14 @@ function decodeTikTok(
     }
     const rec = obj as Record<string, unknown>;
     const rawName = firstString(rec, isTikTokHost ? ["event", "event_type", "type"] : ["event", "event_type"]);
-    const label = rawName && isSafeEventToken(rawName) ? catalogEventName(rawName, TIKTOK_STANDARD_EVENTS) : CUSTOM_EVENT_LABEL;
+    const label = rawName && isSafeEventToken(rawName) ? catalogEventName(rawName, TIKTOK_EVENTS_V3) : CUSTOM_EVENT_LABEL;
     // Outside TikTok's hosts, require a standard event or a named event
     // with its own pixel code. A sibling in a batch cannot supply the match.
     if (isTikTokHost || (rawName && (label !== CUSTOM_EVENT_LABEL || populatedString(rec.pixel_code)))) {
       if (rawName) events.push(label);
-      extractIdentifiersFromObject(rec.user, ids);
-      if (isRecord(rec.context)) extractIdentifiersFromObject(rec.context.user, ids);
+      const keys = isTikTokHost ? TIKTOK_PROFILE_KEYS : IDENTIFIER_KEY_MAP;
+      extractIdentifiersFromObject(rec.user, ids, keys);
+      if (isRecord(rec.context)) extractIdentifiersFromObject(rec.context.user, ids, keys);
     }
     for (const batchKey of ["batch", "events", "data", "messages"]) {
       if (Array.isArray(rec[batchKey])) inspectObj(rec[batchKey], depth + 1);
@@ -889,11 +911,11 @@ function decodeSnap(
 ): DecodedBeacon {
   const json = safeParseJson(input.postData);
   const { params, complete } = isRecord(json) ? { params: query, complete: true } : pixelFields(query, input);
-  const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(params));
+  const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(params, SNAP_PROFILE_KEYS));
   const rawEv = params.get("ev")?.trim() || params.get("event_type")?.trim() ||
     (isRecord(json) ? firstString(json, ["ev", "event_type"]) : null);
   const event = !rawEv ? null : isSafeEventToken(rawEv) ? catalogEventName(rawEv, SNAP_EVENTS) : CUSTOM_EVENT_LABEL;
-  extractIdentifiersFromObject(json, ids);
+  extractIdentifiersFromObject(json, ids, SNAP_PROFILE_KEYS);
   return {
     platform: "Snap",
     product: "Snap Pixel",
@@ -914,7 +936,13 @@ function decodePinterest(host: string, query: URLSearchParams, input: BeaconInpu
   const rawEv = params.get("event") ?? "";
   const event = rawEv && isSafeEventToken(rawEv) ? catalogEventName(rawEv, PINTEREST_EVENTS) : null;
   const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(params));
-  if (params.getAll("pd[em]").some(populatedString)) ids.add("email");
+  if (params.getAll("pd[em]").some(populatedIdentifierField)) ids.add("email");
+  let fieldsRead = complete;
+  for (const field of params.getAll("pd")) {
+    const profile = safeParseJson(field);
+    if (isRecord(profile)) extractIdentifiersFromObject(profile, ids);
+    else if (populatedIdentifierField(field)) fieldsRead = false;
+  }
   return {
     platform: "Pinterest",
     product: "Pinterest Tag",
@@ -926,7 +954,7 @@ function decodePinterest(host: string, query: URLSearchParams, input: BeaconInpu
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete
+    complete: fieldsRead
   };
 }
 
@@ -964,9 +992,9 @@ function decodeSegment(
     } else {
       events.push(type);
     }
-    if (typeof msg.userId === "string" && msg.userId.trim()) ids.add("external_id");
+    if (populatedIdentifierField(msg.userId)) ids.add("external_id");
     extractIdentifiersFromObject(msg.traits, ids, type === "identify" ? SEGMENT_IDENTIFY_KEYS : IDENTIFIER_KEY_MAP);
-    if (type === "identify" && isRecord(msg.traits) && isRecord(msg.traits.address) && populatedString(msg.traits.address.street)) {
+    if (type === "identify" && isRecord(msg.traits) && isRecord(msg.traits.address) && populatedIdentifierField(msg.traits.address.street)) {
       ids.add("address");
     }
   }
@@ -1191,7 +1219,7 @@ function decodeZaraz(
         const category = lookupIdentifierKey(key, PROFILE_KEYS);
         if (category) {
           for (const item of Array.isArray(field) ? field : [field]) {
-            if (populatedString(item)) ids.add(category);
+            if (populatedIdentifierField(item)) ids.add(category);
             else if (item !== null && typeof item !== "string") complete = false;
           }
         }
@@ -1232,10 +1260,49 @@ function lookupIdentifierKey(key: string, keys: IdentifierKeys = IDENTIFIER_KEY_
   return Object.hasOwn(keys, lower) ? keys[lower] : undefined;
 }
 
+const SNAP_PROFILE_KEYS: IdentifierKeys = { ...IDENTIFIER_KEY_MAP, u_hem: "email", u_hpn: "phone" };
+const TIKTOK_PROFILE_KEYS: IdentifierKeys = { ...IDENTIFIER_KEY_MAP, auto_email: "email", auto_phone_number: "phone" };
+
+// Google documents an empty tv.1 envelope and per-field error codes.
+// https://support.google.com/google-ads/answer/15097349
+function googleAdsFields(params: URLSearchParams) {
+  const ids = new Set<IdentifierCategoryV3>();
+  let complete = true;
+  for (const [key, value] of params) {
+    if (!populatedIdentifierField(value)) continue;
+    if (key.trim().toLowerCase() !== "em") {
+      const category = lookupIdentifierKey(key);
+      if (category) ids.add(category);
+      continue;
+    }
+    const [version, ...fields] = value.trim().split("~");
+    if (version !== "tv.1") {
+      complete = false;
+      continue;
+    }
+    for (const field of fields) {
+      const dot = field.indexOf(".");
+      if (dot < 1) {
+        complete = false;
+        continue;
+      }
+      const content = field.slice(dot + 1).trim();
+      if (!populatedIdentifierField(content) || /^e\d+$/i.test(content)) continue;
+      const name = field.slice(0, dot);
+      if (name === "em") ids.add("email");
+      else if (name === "pn") ids.add("phone");
+      else if (/^(?:fn|ln)\d*$/.test(name)) ids.add("name");
+      else if (/^sa\d*$/.test(name)) ids.add("address");
+      else complete = false;
+    }
+  }
+  return { categories: [...ids], complete };
+}
+
 function extractIdentifiersFromParams(params: URLSearchParams, keys?: IdentifierKeys): IdentifierCategoryV3[] {
   const ids = new Set<IdentifierCategoryV3>();
   for (const [key, value] of params) {
-    if (!value.trim()) continue;
+    if (!populatedIdentifierField(value)) continue;
     const mapped = lookupIdentifierKey(key, keys);
     if (mapped) ids.add(mapped);
   }
@@ -1250,7 +1317,7 @@ function extractIdentifiersFromObject(obj: unknown, out: Set<IdentifierCategoryV
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
   for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
     const mapped = lookupIdentifierKey(key, keys);
-    if (mapped && (populatedString(value) || (Array.isArray(value) && value.some(populatedString)))) {
+    if (mapped && (populatedIdentifierField(value) || (Array.isArray(value) && value.some(populatedIdentifierField)))) {
       out.add(mapped);
     }
   }

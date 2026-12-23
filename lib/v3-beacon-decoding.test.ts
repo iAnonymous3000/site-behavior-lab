@@ -721,3 +721,103 @@ test("Segment short and long endpoint names supply matching event labels when th
     assert.deepEqual(report.leadArm.beacons[0].events, [expected]);
   }
 });
+
+const ads = "https://www.google.com/pagead/1p-user-list/123/";
+const hit = (url: string): BeaconInputV3 => ({ url, method: "GET", phase: "passive-load", thirdParty: true });
+
+test("an Ads envelope reports only populated fields, never a version or diagnostic code", () => {
+  for (const [em, expected] of [
+    ["tv.1", []], ["null", []], ["undefined", []], ["tv.1~em.e1~em.e0~em.e3~pn.e2", []],
+    ["tv.1~em.~pn.sample", ["phone"]], ["tv.1~em.sample~fn0.sample~ln1.sample", ["email", "name"]],
+    ["tv.1~em.null~pn.undefined~ln.sample", ["name"]]
+  ] as const) {
+    const [row] = summarizeBeaconEventsV3([hit(ads + "?em=" + encodeURIComponent(em))]);
+    assert.deepEqual(row.identifierCategories, expected);
+    assert.equal(row.complete, true);
+    assert.ok(!JSON.stringify(row).includes("sample"));
+  }
+  const [unknown] = summarizeBeaconEventsV3([hit(ads + "?em=tv.2~em.future&phone=sample")]);
+  assert.equal(unknown.complete, false);
+  assert.deepEqual(unknown.identifierCategories, ["phone"]);
+});
+
+test("stored Ads email labels remain in original evidence but cannot support a current finding or a pass", () => {
+  const rows = summarizeBeaconEventsV3([hit(ads + "?em=tv.1~em.sample")]);
+  const r = visit(rows, coverage(rows).beacons, ads);
+  r.provenance.scannerVersion = "sbl-v3.32.0";
+  const shown = toPublicScanReportV3(r, "display");
+  assert.deepEqual(shown.leadArm.beacons[0].identifierCategories, []);
+  assert.equal(shown.leadArm.probes.beacons.status, "partial");
+  assert.ok(!shown.highlights.some(h => h.id === "beacon-identifiers"));
+  assert.ok(!toPublicScanReportV3(r, "json").highlights.some(h => h.id === "beacon-identifiers"));
+  assert.deepEqual(rows[0].identifierCategories, ["email"]);
+  const gate = evaluatePolicyGatesV3(r, null, ["beacon-pii"]);
+  assert.equal(gate.decisions[0].kind, "insufficient-evidence");
+  assert.ok(!reportToSarifV3(r, null, undefined, gate).runs[0].results.some(f => f.ruleId === "SBL-BEACON-PII"));
+  r.provenance.scannerVersion = "sbl-v3.33.0";
+  assert.deepEqual(toPublicScanReportV3(r, "display").leadArm.beacons[0].identifierCategories, ["email"]);
+});
+
+test("opaque Google collection routes are coverage gaps, including in stored visits", () => {
+  for (const url of ["https://www.google-analytics.com/g/s/collect", "https://region.analytics.google.com/g/s/collect",
+    "https://www.google.com/ccm/collect", "https://ad.doubleclick.net/ccm/s/collect",
+    "https://www.googleadservices.com/ccm/conversion/12/", "https://www.google.com/pagead/form-data/123",
+    "https://www.google.com/ccm/form-data/123"]) {
+    let unread = false;
+    const rows = summarizeBeaconEventsV3([hit(url)], () => { unread = true; });
+    if (url.includes("/g/s/")) assert.ok(unread && !rows.length);
+    else assert.ok(rows.length && !rows[0].complete && rows[0].events[0] === "Collection request");
+    const r = visit([], { status: "complete" }, url);
+    r.provenance.scannerVersion = "sbl-v3.32.0";
+    assert.equal(toPublicScanReportV3(r, "display").leadArm.probes.beacons.status, "partial");
+    for (const control of [{ ...hit(url), method: "OPTIONS" }, hit(url.replace(".com/", ".com.invalid/").replace(".net/", ".net.invalid/"))]) {
+      assert.deepEqual(summarizeBeaconEventsV3([control], () => assert.fail("not a candidate")), []);
+    }
+  }
+});
+
+test("consent compaction keeps late contradictory votes and reports partial coverage", () => {
+  const url = "https://www.google-analytics.com/g/collect?v=2&en=purchase&gcs=G111";
+  const events = Array.from({ length: 2000 }, (_, i) => ({ ...hit(url), startedAtMs: i }));
+  const [row] = summarizeBeaconEventsV3([...events, { ...hit(url.replace("G111", "G100")), startedAtMs: 2001 }, events[11]]);
+  assert.equal(row.requests, 2002);
+  assert.equal(row.complete, false);
+  assert.equal(coverage([row]).beacons.status, "partial");
+  assert.deepEqual(row.consentModeSignals.map(s => [s.gcs, s.startedAtMs]), [["G111", 1999], ["G100", 2001]]);
+});
+
+test("vendor-like traffic off the named service hosts receives a pattern label in both columns", () => {
+  for (const [name, route, payload] of [
+    ["Segment", "segment.io.invalid/v1/t", { event: "Page", anonymousId: "a" }],
+    ["PostHog", "example.test/e", { event: "Page", api_key: "phc_sample" }],
+    ["Amplitude", "notamplitude.com/2/httpapi", { events: [{ event_type: "page_view" }], api_key: "sample" }]
+  ] as const) {
+    const [row] = summarizeBeaconEventsV3([{ ...mixpanel, url: "https://" + route, postData: JSON.stringify(payload) }]);
+    assert.equal(row.platform, name + " request pattern");
+    assert.equal(row.product, row.platform);
+  }
+});
+
+test("vendor-specific wire fields expose only categories, and empty placeholders do not count", () => {
+  const tiktok = "https://analytics.tiktok.com/api/v2/pixel";
+  checkContacts(tiktok, { event: "Purchase", context: { user: { auto_email: email, auto_phone_number: "fixture" } } }, ["email", "phone"]);
+  for (const key of ["Purchase", "Lead", "Schedule", "StartTrial", "SubmitApplication", "CustomizeProduct", "FindLocation", "ApplicationApproval"]) {
+    const [row] = summarizeBeaconEventsV3([{ ...mixpanel, url: tiktok, postData: JSON.stringify({ event: key }) }]);
+    assert.deepEqual(row.events, [key]);
+  }
+  for (const url of ["https://www.facebook.com/tr/?id=123&ev=PageView&udff[em]=fixture",
+    "https://ct.pinterest.com/v3/?pd=" + encodeURIComponent(JSON.stringify({ em: "fixture" })),
+    "https://tr.snapchat.com/p?u_hem=fixture"]) {
+    const [row] = summarizeBeaconEventsV3([hit(url)]);
+    assert.deepEqual(row.identifierCategories, ["email"]);
+    assert.ok(!JSON.stringify(row).includes("fixture"));
+  }
+  assert.deepEqual(summarizeBeaconEventsV3([hit("https://tr.snapchat.com/p?u_hpn=fixture")])[0].identifierCategories, ["phone"]);
+  assert.equal(summarizeBeaconEventsV3([hit("https://t.co/1/i/adsct")])[0].format, "x-adsct");
+  for (const empty of ["null", "UNDEFINED", " ", "d41d8cd98f00b204e9800998ecf8427e",
+    "2BE88CA4242C76E8253AC62474851065032D6833", "eb045d78d273107348b0300c01d29b7552d622abbc6faf81b3ec55359aa9950c"]) {
+    const [row] = summarizeBeaconEventsV3([hit("https://www.facebook.com/tr/?id=123&ev=PageView&ud[em]=" + empty)]);
+    assert.deepEqual(row.identifierCategories, []);
+    checkContacts(tiktok, { event: "Purchase", context: { user: { email: [empty] } } }, []);
+  }
+});

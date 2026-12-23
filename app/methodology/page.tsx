@@ -549,6 +549,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             carried by requests, and the known consent-platform cookies that belong to the scanned site and apply to
             the page. The scanner looks for agreement in applicable TCF readings, supported cookies or settled
             Google Consent Mode messages. A matching signal could already have been the default.
+            Messages from embedded frames count too. They can reflect a different site’s choice.
             The totals include activity before the click. Public visits observe controls without selecting them.
             Detection is heuristic and covers a limited set of languages. The reader withholds earlier
             TCF, OneTrust and Cookiebot judgments when it cannot reconstruct their inputs.
