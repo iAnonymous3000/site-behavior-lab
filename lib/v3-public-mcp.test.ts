@@ -76,7 +76,10 @@ test("a coverage gap never starts a visit or points to a similar site, and tool 
   const secret = "private-note";
   for (const query of [secret + ".com Google Analytics", "x.cdc.gov cookies", "example.net cdc.gov", "user@cdc.gov",
     "https://cdc.gov/account?" + secret, "cdc.gov." + secret + ".com", "https://127.0.0.1/"]) {
-    assert.deepEqual(await invoke("search", { query }), { results: [] });
+    const result = await invoke("search", { query });
+    assert.deepEqual(result.results, []);
+    assert.equal(result.total, 0);
+    assert.ok(!JSON.stringify(result).includes(secret));
   }
   const gap = await invoke("lookup", { domain: secret + ".com" });
   assert.equal(gap.coverage, "no-baseline");
@@ -187,5 +190,29 @@ test("only bounded JSON-RPC is accepted and browser origins are checked before t
   assert.equal((await post(rpc, { accept: "text/html" })).status, 406);
   for (const body of ["{", '{"id":1,"id":2}', [rpc], { ...rpc, id: null }, { ...rpc, result: {} }]) {
     assert.equal((await post(body)).status, 400);
+  }
+});
+
+test("provider search reaches late responses, reports truncation and keeps punctuation inside the domain scope", async () => {
+  const matches = await invoke("search", { query: "DoubleVerify" });
+  assert.equal(matches.total, 3);
+  assert.match(matches.scope, /outside 2xx/);
+  const found = [];
+  for (const entry of matches.results) {
+    const doc = await invoke("fetch", { id: entry.id });
+    found.push(doc.metadata.domain);
+    const row = doc.metadata.destinations.find((d: { label: string }) => d.label.includes("DoubleVerify"));
+    assert.ok(row && doc.text.includes(row.pointer));
+    assert.match(row.pointer, /^\/leadArm\/network\/\d+$/);
+  }
+  assert.deepEqual(found.sort(), ["bbc.com", "target.com", "webmd.com"]);
+  const broad = await invoke("search", { query: "cookies" });
+  assert.equal(broad.results.length, 10);
+  assert.ok(broad.total > broad.results.length);
+  for (const query of ["Does ‘cdc.gov’ use Google Analytics?", "U.S. sites. cdc.gov: cookies vs. signals?",
+    "What about cdc.gov’s cookies? Also, GPC."]) {
+    const { results } = await invoke("search", { query });
+    assert.ok(results.length > 0, query);
+    for (const ref of results) assert.equal((await invoke("fetch", { id: ref.id })).metadata.domain, "cdc.gov");
   }
 });

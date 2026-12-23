@@ -69,6 +69,7 @@ function Baseline({ item, base }: { item: Published; base: string }) {
     <h2>Public scan of {item.domain}</h2>
     <p className={s.muted}>Site Behavior Lab · {item.measured.slice(0, 10)} UTC · {item.scanner} · One desktop baseline</p>
     <p>{item.summary}</p>
+    {item.analyticsNote && <p className={s.notice}>{item.analyticsNote}</p>}
     {item.coverageNote && <p className={s.notice}>{item.coverageNote}</p>}
     <p>The baseline left choices untouched. It cannot show what changes after a saved refusal.</p>
     <div className={c.baseline}>

@@ -5,8 +5,9 @@ import { loadCorpusOverview } from "../../corpus-overview";
 import { buildDirectorySites } from "../../directory-view";
 import { parseCorrectionsLedger, reportCorrections } from "../../corrections-ledger-model";
 import { parseStrictJson } from "../../strict-json";
-import { examples } from "./examples";
+import { catalogDestinations, examples } from "./examples";
 import { readPublishedStudy, readPublishedManifest } from "../agent-reports";
+import { resolveBeaconCoverageV3 } from "../count-format";
 import { visitSentence, type findingsV3 } from "../findings";
 import { cases } from "./questions";
 import type { Earlier } from "./library";
@@ -58,6 +59,14 @@ export async function compilePublications(prior: Record<string, Earlier>, commit
     if (!study) throw new Error("Missing publication");
     const { visits, comparisons } = JSON.parse(study.findings) as ReturnType<typeof findingsV3>;
     const first = visits[0];
+    const { scannerVersion, engineVersions } = study.report.provenance;
+    const arm = qualifyRecordedVisitV3(study.report.leadArm, scannerVersion, engineVersions.entityCatalogDigest);
+    const reason = resolveBeaconCoverageV3(arm.probes.beacons, arm.beacons).reason;
+    const analyticsNote = first.analytics.complete ? "" : first.analytics.unsupported
+      ? "The recorded hosts could not support the analytics count."
+      : reason === "payload-inspection-incomplete"
+        ? "The analytics count is incomplete because some outgoing messages could not be fully inspected."
+        : "The visit did not establish a complete analytics count.";
     const earlier = prior[entry.canonicalDomain] ?? null;
     if (earlier) {
       approval(earlier.id);
@@ -66,14 +75,16 @@ export async function compilePublications(prior: Record<string, Earlier>, commit
     return {
       id: entry.reportId, domain: entry.canonicalDomain, measured: entry.scannedAt,
       scanner: study.entry.scannerVersion, sha256: entry.sha256!, revision: commit, events,
+      analyticsNote, destinations: catalogDestinations(arm, engineVersions.entityCatalogDigest),
       summary: visitSentence(first), networkTotalsComplete: first.networkComplete, ...baselineCoverage(study.report),
       questions: first.questions.map(q => ({ ...q, examples: examples(study.report, q) })), earlier,
       comparisons: comparisons.map(item => {
         const v = visits[item.visit - 1];
         const condition = v.gpcRequested ? "GPC" : v.shields === "standard" ? "Simulated blocking" : "Other";
+        const signal = v.questions.find(q => q.topic === "signals")?.answer;
         return { condition, supported: item.comparable && item.answer !== null,
           answer: item.answer ?? "Insufficient comparable evidence for a same-site analytics contrast.",
-          evidence: item.evidence, signal: v.questions.find(q => q.topic === "signals")?.answer ?? null };
+          evidence: item.evidence, signal: signal ? "In the " + condition + " visit · " + signal : null };
       })
     };
   });

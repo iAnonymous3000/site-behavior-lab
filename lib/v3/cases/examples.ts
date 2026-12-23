@@ -1,7 +1,7 @@
 import { armCountDisplayV3 } from "../count-format";
 import { lookupEntityV3 } from "../entity-catalog";
-import type { VisitQuestion } from "../investigation-questions";
-import type { FingerprintSignalKindV3, ScanReportV3 } from "../schema";
+import { outsideResponse, type VisitQuestion } from "../investigation-questions";
+import type { FingerprintSignalKindV3, ScanArmV3, ScanReportV3 } from "../schema";
 
 const features: Record<FingerprintSignalKindV3, string> = {
   "canvas": "Canvas", "canvas-font": "Font checks on canvas", webgl: "WebGL", audio: "Audio",
@@ -15,18 +15,33 @@ const features: Record<FingerprintSignalKindV3, string> = {
 // Keep arbitrary hostnames, paths, cookie names, API arguments and page text
 // in the source file. A matched suffix never establishes the account or use.
 export type Example = { pointer: string; fact: string };
+function catalogLabel(domain: string, digest: ScanReportV3["provenance"]["engineVersions"]["entityCatalogDigest"]) {
+  const entity = lookupEntityV3(domain, digest);
+  if (domain === "dap.digitalgov.gov") return "dap.digitalgov.gov";
+  if (entity?.matchedDomain === "googletagmanager.com") return "Shared Google tag host · googletagmanager.com";
+  return entity ? entity.entity + " domain · " + entity.matchedDomain : null;
+}
+
+// Index every known outside label once. The first qualifying row supports
+// the match even when the reader's five illustrative hosts are different.
+export function catalogDestinations(arm: ScanArmV3, digest: ScanReportV3["provenance"]["engineVersions"]["entityCatalogDigest"]) {
+  const found = new Map<string, number>();
+  if (!armCountDisplayV3(arm, "network").label) arm.network.forEach((row, i) => {
+    if (!outsideResponse(row)) return;
+    const label = catalogLabel(row.domain, digest);
+    if (label && !found.has(label)) found.set(label, i);
+  });
+  return [...found].map(([label, i]) => ({ label, pointer: "/leadArm/network/" + i }));
+}
+
 export function examples(report: ScanReportV3, question: VisitQuestion): Example[] {
   const arm = report.leadArm;
   if (question.topic === "destinations") {
     const digest = report.provenance.engineVersions.entityCatalogDigest;
     return question.exampleRequests.map(i => {
       const r = arm.network[i];
-      if (!r.thirdParty || r.shields.blocked || r.fromServiceWorker || r.method === "OPTIONS" ||
-          !r.status || r.status < 200 || r.status >= 300) throw new Error("Expected an outside response");
-      const entity = lookupEntityV3(r.domain, digest);
-      const label = r.domain === "dap.digitalgov.gov" ? "dap.digitalgov.gov" :
-        entity?.matchedDomain === "googletagmanager.com" ? "Shared Google tag host · googletagmanager.com" :
-        entity ? entity.entity + " domain · " + entity.matchedDomain : "Outside host · see original";
+      if (!outsideResponse(r)) throw new Error("Expected an outside response");
+      const label = catalogLabel(r.domain, digest) ?? "Outside host · see original";
       const phase = r.phase === "passive-load" ? "initial load" : r.phase === "scroll-interaction" ? "scroll phase" : "other phase";
       return { pointer: "/leadArm/network/" + i,
         fact: label + " · Request " + r.id + " · " + phase + " · HTTP " + r.status };

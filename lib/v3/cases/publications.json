@@ -16,6 +16,8 @@
       "sha256": "7ee45ea0115f70dd54fb9505019dfe0fb6d845cfc6a1b214c3d24dcf4a1779c0",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [],
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -129,7 +131,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 2 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 2 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -140,7 +142,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 2 of 2 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 2 of 2 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -152,6 +154,13 @@
       "sha256": "4f84c033931a6e558386f1e1f1a851f5c8d91686473e319bb36baf3b04e0c3f9",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/49"
+        }
+      ],
       "summary": "8 same-site requests matched analytics or ad patterns. 1 third-party request was classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -291,18 +300,18 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 69 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 69 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
           "supported": true,
-          "answer": "Only visit 1 showed a same-site analytics pattern.",
+          "answer": "Only the baseline visit showed a same-site analytics pattern.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 56 of 56 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 56 of 56 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -314,6 +323,8 @@
       "sha256": "e23411bfb2bbfd1bdd3f6ec3dd21cbc2392bceb4994f52a5ee4e0a2cdb826c7d",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [],
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -427,7 +438,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 5 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 5 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -438,7 +449,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 5 of 5 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 5 of 5 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -450,6 +461,8 @@
       "sha256": "a3ab252f2a289e60ce1548ad68b0e433676449c572290c8183b0e6b5685a69b3",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [],
       "summary": "Same-site count unknown. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -563,7 +576,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 75 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 75 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -574,7 +587,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 75 of 75 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 75 of 75 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -586,6 +599,165 @@
       "sha256": "c72a50bc2c061264b20761e926a7b419051417fe353c3fafca1b641720883cd3",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [
+        {
+          "label": "Sourcepoint domain · privacy-mgmt.com",
+          "pointer": "/leadArm/network/101"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/103"
+        },
+        {
+          "label": "Comscore domain · scorecardresearch.com",
+          "pointer": "/leadArm/network/121"
+        },
+        {
+          "label": "Amazon Ads domain · amazon-adsystem.com",
+          "pointer": "/leadArm/network/124"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/125"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googleadservices.com",
+          "pointer": "/leadArm/network/126"
+        },
+        {
+          "label": "Permutive domain · permutive.app",
+          "pointer": "/leadArm/network/127"
+        },
+        {
+          "label": "Integral Ad Science (IAS) domain · adsafeprotected.com",
+          "pointer": "/leadArm/network/128"
+        },
+        {
+          "label": "ID5 domain · id5-sync.com",
+          "pointer": "/leadArm/network/132"
+        },
+        {
+          "label": "PubMatic domain · ads.pubmatic.com",
+          "pointer": "/leadArm/network/148"
+        },
+        {
+          "label": "Yahoo Advertising domain · analytics.yahoo.com",
+          "pointer": "/leadArm/network/149"
+        },
+        {
+          "label": "RTB House domain · creativecdn.com",
+          "pointer": "/leadArm/network/152"
+        },
+        {
+          "label": "Criteo domain · criteo.net",
+          "pointer": "/leadArm/network/153"
+        },
+        {
+          "label": "Lotame domain · crwdcntrl.net",
+          "pointer": "/leadArm/network/154"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/165"
+        },
+        {
+          "label": "Teads domain · a.teads.tv",
+          "pointer": "/leadArm/network/187"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/188"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/189"
+        },
+        {
+          "label": "Kargo domain · kargo.com",
+          "pointer": "/leadArm/network/190"
+        },
+        {
+          "label": "TripleLift domain · 3lift.com",
+          "pointer": "/leadArm/network/191"
+        },
+        {
+          "label": "The Trade Desk domain · adsrvr.org",
+          "pointer": "/leadArm/network/193"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
+          "pointer": "/leadArm/network/195"
+        },
+        {
+          "label": "Criteo domain · criteo.com",
+          "pointer": "/leadArm/network/196"
+        },
+        {
+          "label": "OpenX domain · openx.net",
+          "pointer": "/leadArm/network/198"
+        },
+        {
+          "label": "RTB House domain · rtbhouse.com",
+          "pointer": "/leadArm/network/214"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/226"
+        },
+        {
+          "label": "Criteo domain · gum.criteo.com",
+          "pointer": "/leadArm/network/236"
+        },
+        {
+          "label": "GumGum domain · gumgum.com",
+          "pointer": "/leadArm/network/248"
+        },
+        {
+          "label": "Ogury domain · presage.io",
+          "pointer": "/leadArm/network/250"
+        },
+        {
+          "label": "Seedtag domain · seedtag.com",
+          "pointer": "/leadArm/network/254"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · everesttech.net",
+          "pointer": "/leadArm/network/298"
+        },
+        {
+          "label": "LiveRamp domain · rlcdn.com",
+          "pointer": "/leadArm/network/324"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · smartadserver.com",
+          "pointer": "/leadArm/network/331"
+        },
+        {
+          "label": "Index Exchange domain · indexww.com",
+          "pointer": "/leadArm/network/459"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · demdex.net",
+          "pointer": "/leadArm/network/463"
+        },
+        {
+          "label": "LinkedIn domain · px.ads.linkedin.com",
+          "pointer": "/leadArm/network/469"
+        },
+        {
+          "label": "LiveIntent domain · liadm.com",
+          "pointer": "/leadArm/network/472"
+        },
+        {
+          "label": "Cloudflare Web Analytics domain · cloudflareinsights.com",
+          "pointer": "/leadArm/network/476"
+        },
+        {
+          "label": "Tapad domain · tapad.com",
+          "pointer": "/leadArm/network/551"
+        }
+      ],
       "summary": "0 same-site requests matched analytics or ad patterns. 315 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -733,14 +905,14 @@
       "comparisons": [
         {
           "condition": "Simulated blocking",
-          "supported": true,
-          "answer": "Neither visit showed a same-site analytics pattern.",
+          "supported": false,
+          "answer": "Insufficient comparable evidence for a same-site analytics contrast.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 274 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 274 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -751,7 +923,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 305 of 314 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 305 of 314 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -763,6 +935,105 @@
       "sha256": "1589a6e81c0cb3b8a4d25103a3fe1fd0b226acbcac017d22bf0ae136e7496cd4",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [
+        {
+          "label": "Piano / AT Internet domain · tinypass.com",
+          "pointer": "/leadArm/network/2"
+        },
+        {
+          "label": "Sourcepoint domain · privacy-mgmt.com",
+          "pointer": "/leadArm/network/112"
+        },
+        {
+          "label": "Optimizely domain · optimizely.com",
+          "pointer": "/leadArm/network/135"
+        },
+        {
+          "label": "mParticle domain · mparticle.com",
+          "pointer": "/leadArm/network/136"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/138"
+        },
+        {
+          "label": "Piano / AT Internet domain · piano.io",
+          "pointer": "/leadArm/network/140"
+        },
+        {
+          "label": "Chartbeat domain · chartbeat.com",
+          "pointer": "/leadArm/network/142"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/145"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/150"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/151"
+        },
+        {
+          "label": "Cloudflare CDN domain · cdnjs.cloudflare.com",
+          "pointer": "/leadArm/network/160"
+        },
+        {
+          "label": "Amazon Ads domain · amazon-adsystem.com",
+          "pointer": "/leadArm/network/172"
+        },
+        {
+          "label": "Permutive domain · permutive.app",
+          "pointer": "/leadArm/network/176"
+        },
+        {
+          "label": "DoubleVerify domain · doubleverify.com",
+          "pointer": "/leadArm/network/177"
+        },
+        {
+          "label": "Nielsen domain · imrworldwide.com",
+          "pointer": "/leadArm/network/196"
+        },
+        {
+          "label": "Comscore domain · scorecardresearch.com",
+          "pointer": "/leadArm/network/197"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googleadservices.com",
+          "pointer": "/leadArm/network/198"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/209"
+        },
+        {
+          "label": "ID5 domain · id5-sync.com",
+          "pointer": "/leadArm/network/220"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · 2mdn.net",
+          "pointer": "/leadArm/network/227"
+        },
+        {
+          "label": "Google ad traffic quality domain · adtrafficquality.google",
+          "pointer": "/leadArm/network/228"
+        },
+        {
+          "label": "TripleLift domain · 3lift.com",
+          "pointer": "/leadArm/network/242"
+        },
+        {
+          "label": "Yieldmo domain · yieldmo.com",
+          "pointer": "/leadArm/network/363"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
+          "pointer": "/leadArm/network/368"
+        }
+      ],
       "summary": "Same-site count unknown. At least 201 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "complete",
@@ -919,7 +1190,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 205 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 205 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -930,7 +1201,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 370 of 379 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 370 of 379 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -942,6 +1213,165 @@
       "sha256": "ada8b4d2f1feb65e3c08c0335561868b6c32a861e1fb06da89453882abdae064",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [
+        {
+          "label": "OneTrust domain · cookielaw.org",
+          "pointer": "/leadArm/network/1"
+        },
+        {
+          "label": "Stripe Fraud / Radar domain · js.stripe.com",
+          "pointer": "/leadArm/network/7"
+        },
+        {
+          "label": "OneTrust domain · onetrust.com",
+          "pointer": "/leadArm/network/18"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/19"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/23"
+        },
+        {
+          "label": "Amazon Ads domain · amazon-adsystem.com",
+          "pointer": "/leadArm/network/25"
+        },
+        {
+          "label": "Piano / AT Internet domain · piano.io",
+          "pointer": "/leadArm/network/27"
+        },
+        {
+          "label": "Akamai mPulse domain · go-mpulse.net",
+          "pointer": "/leadArm/network/28"
+        },
+        {
+          "label": "Criteo domain · gum.criteo.com",
+          "pointer": "/leadArm/network/69"
+        },
+        {
+          "label": "LiveRamp domain · rlcdn.com",
+          "pointer": "/leadArm/network/70"
+        },
+        {
+          "label": "Lotame domain · crwdcntrl.net",
+          "pointer": "/leadArm/network/71"
+        },
+        {
+          "label": "The Trade Desk domain · adsrvr.org",
+          "pointer": "/leadArm/network/72"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/94"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/95"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/97"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
+          "pointer": "/leadArm/network/103"
+        },
+        {
+          "label": "PubMatic domain · ads.pubmatic.com",
+          "pointer": "/leadArm/network/120"
+        },
+        {
+          "label": "OpenX domain · openx.net",
+          "pointer": "/leadArm/network/126"
+        },
+        {
+          "label": "RTB House domain · creativecdn.com",
+          "pointer": "/leadArm/network/155"
+        },
+        {
+          "label": "Criteo domain · criteo.net",
+          "pointer": "/leadArm/network/157"
+        },
+        {
+          "label": "Yahoo Advertising domain · analytics.yahoo.com",
+          "pointer": "/leadArm/network/158"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/205"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/210"
+        },
+        {
+          "label": "Criteo domain · criteo.com",
+          "pointer": "/leadArm/network/215"
+        },
+        {
+          "label": "ID5 domain · id5-sync.com",
+          "pointer": "/leadArm/network/222"
+        },
+        {
+          "label": "RTB House domain · rtbhouse.com",
+          "pointer": "/leadArm/network/252"
+        },
+        {
+          "label": "GumGum domain · gumgum.com",
+          "pointer": "/leadArm/network/263"
+        },
+        {
+          "label": "Seedtag domain · seedtag.com",
+          "pointer": "/leadArm/network/265"
+        },
+        {
+          "label": "LinkedIn domain · px.ads.linkedin.com",
+          "pointer": "/leadArm/network/360"
+        },
+        {
+          "label": "Sovrn domain · lijit.com",
+          "pointer": "/leadArm/network/368"
+        },
+        {
+          "label": "Tapad domain · tapad.com",
+          "pointer": "/leadArm/network/369"
+        },
+        {
+          "label": "TripleLift domain · 3lift.com",
+          "pointer": "/leadArm/network/377"
+        },
+        {
+          "label": "BidSwitch domain · bidswitch.net",
+          "pointer": "/leadArm/network/390"
+        },
+        {
+          "label": "Taboola domain · taboola.com",
+          "pointer": "/leadArm/network/393"
+        },
+        {
+          "label": "LiveIntent domain · liadm.com",
+          "pointer": "/leadArm/network/413"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · everesttech.net",
+          "pointer": "/leadArm/network/427"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · smartadserver.com",
+          "pointer": "/leadArm/network/435"
+        },
+        {
+          "label": "Improve Digital domain · 360yield.com",
+          "pointer": "/leadArm/network/437"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · sascdn.com",
+          "pointer": "/leadArm/network/508"
+        }
+      ],
       "summary": "0 same-site requests matched analytics or ad patterns. 359 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -1105,7 +1535,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 288 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 288 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -1116,7 +1546,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 647 of 675 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 647 of 675 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -1128,6 +1558,125 @@
       "sha256": "aff0cf8a76ea3a6781da25cace748ada5667345268fa860e35768f9d9f345ff3",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [
+        {
+          "label": "Amazon Ads domain · amazon-adsystem.com",
+          "pointer": "/leadArm/network/4"
+        },
+        {
+          "label": "Integral Ad Science (IAS) domain · adsafeprotected.com",
+          "pointer": "/leadArm/network/6"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/8"
+        },
+        {
+          "label": "Taboola domain · taboola.com",
+          "pointer": "/leadArm/network/10"
+        },
+        {
+          "label": "Criteo domain · gum.criteo.com",
+          "pointer": "/leadArm/network/21"
+        },
+        {
+          "label": "The Trade Desk domain · adsrvr.org",
+          "pointer": "/leadArm/network/22"
+        },
+        {
+          "label": "Teads domain · a.teads.tv",
+          "pointer": "/leadArm/network/27"
+        },
+        {
+          "label": "Media.net domain · media.net",
+          "pointer": "/leadArm/network/54"
+        },
+        {
+          "label": "Criteo domain · criteo.com",
+          "pointer": "/leadArm/network/57"
+        },
+        {
+          "label": "Comscore domain · scorecardresearch.com",
+          "pointer": "/leadArm/network/60"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/63"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/64"
+        },
+        {
+          "label": "Criteo domain · criteo.net",
+          "pointer": "/leadArm/network/66"
+        },
+        {
+          "label": "Yahoo Advertising domain · analytics.yahoo.com",
+          "pointer": "/leadArm/network/67"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/70"
+        },
+        {
+          "label": "Taboola domain · trc.taboola.com",
+          "pointer": "/leadArm/network/75"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/77"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/79"
+        },
+        {
+          "label": "ID5 domain · id5-sync.com",
+          "pointer": "/leadArm/network/88"
+        },
+        {
+          "label": "Sovrn domain · lijit.com",
+          "pointer": "/leadArm/network/92"
+        },
+        {
+          "label": "Mixpanel domain · mxpnl.com",
+          "pointer": "/leadArm/network/122"
+        },
+        {
+          "label": "OpenX domain · openx.net",
+          "pointer": "/leadArm/network/177"
+        },
+        {
+          "label": "TripleLift domain · 3lift.com",
+          "pointer": "/leadArm/network/208"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · smartadserver.com",
+          "pointer": "/leadArm/network/217"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/221"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/272"
+        },
+        {
+          "label": "Seedtag domain · seedtag.com",
+          "pointer": "/leadArm/network/336"
+        },
+        {
+          "label": "PubMatic domain · ads.pubmatic.com",
+          "pointer": "/leadArm/network/338"
+        },
+        {
+          "label": "Google ad traffic quality domain · adtrafficquality.google",
+          "pointer": "/leadArm/network/347"
+        }
+      ],
       "summary": "Same-site count unknown. 264 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -1291,7 +1840,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 110 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 110 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -1302,7 +1851,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 320 of 341 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 320 of 341 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -1314,6 +1863,189 @@
       "sha256": "3fc1f8a5b2ecb629bc35671307fb100ae16b3a4bdccdf88c822057b8f75cd0a1",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/1"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/2"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · adobedtm.com",
+          "pointer": "/leadArm/network/11"
+        },
+        {
+          "label": "Google Fonts / Static domain · gstatic.com",
+          "pointer": "/leadArm/network/55"
+        },
+        {
+          "label": "Amazon CloudFront domain · cloudfront.net",
+          "pointer": "/leadArm/network/56"
+        },
+        {
+          "label": "ID5 domain · id5-sync.com",
+          "pointer": "/leadArm/network/57"
+        },
+        {
+          "label": "DoubleVerify domain · doubleverify.com",
+          "pointer": "/leadArm/network/58"
+        },
+        {
+          "label": "Neustar / TransUnion domain · agkn.com",
+          "pointer": "/leadArm/network/59"
+        },
+        {
+          "label": "Media.net domain · media.net",
+          "pointer": "/leadArm/network/60"
+        },
+        {
+          "label": "Amazon Ads domain · amazon-adsystem.com",
+          "pointer": "/leadArm/network/61"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/73"
+        },
+        {
+          "label": "TrustArc domain · trustarc.com",
+          "pointer": "/leadArm/network/74"
+        },
+        {
+          "label": "TrustArc domain · truste.com",
+          "pointer": "/leadArm/network/75"
+        },
+        {
+          "label": "LiveRamp domain · rlcdn.com",
+          "pointer": "/leadArm/network/104"
+        },
+        {
+          "label": "LiveIntent domain · liadm.com",
+          "pointer": "/leadArm/network/105"
+        },
+        {
+          "label": "Google Fonts / Static domain · fonts.gstatic.com",
+          "pointer": "/leadArm/network/114"
+        },
+        {
+          "label": "Tapad domain · tapad.com",
+          "pointer": "/leadArm/network/158"
+        },
+        {
+          "label": "Lotame domain · crwdcntrl.net",
+          "pointer": "/leadArm/network/160"
+        },
+        {
+          "label": "Google ad traffic quality domain · adtrafficquality.google",
+          "pointer": "/leadArm/network/167"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · 2mdn.net",
+          "pointer": "/leadArm/network/168"
+        },
+        {
+          "label": "GumGum domain · gumgum.com",
+          "pointer": "/leadArm/network/176"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/178"
+        },
+        {
+          "label": "Ogury domain · presage.io",
+          "pointer": "/leadArm/network/179"
+        },
+        {
+          "label": "OpenX domain · openx.net",
+          "pointer": "/leadArm/network/181"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/183"
+        },
+        {
+          "label": "PubMatic domain · ads.pubmatic.com",
+          "pointer": "/leadArm/network/184"
+        },
+        {
+          "label": "Yieldmo domain · yieldmo.com",
+          "pointer": "/leadArm/network/185"
+        },
+        {
+          "label": "Kargo domain · kargo.com",
+          "pointer": "/leadArm/network/201"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
+          "pointer": "/leadArm/network/231"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · everesttech.net",
+          "pointer": "/leadArm/network/264"
+        },
+        {
+          "label": "Criteo domain · criteo.com",
+          "pointer": "/leadArm/network/294"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/296"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · smartadserver.com",
+          "pointer": "/leadArm/network/302"
+        },
+        {
+          "label": "Media.net domain · contextual.media.net",
+          "pointer": "/leadArm/network/313"
+        },
+        {
+          "label": "Seedtag domain · seedtag.com",
+          "pointer": "/leadArm/network/347"
+        },
+        {
+          "label": "Epsilon / Conversant domain · dotomi.com",
+          "pointer": "/leadArm/network/354"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/368"
+        },
+        {
+          "label": "TripleLift domain · 3lift.com",
+          "pointer": "/leadArm/network/401"
+        },
+        {
+          "label": "BidSwitch domain · bidswitch.net",
+          "pointer": "/leadArm/network/414"
+        },
+        {
+          "label": "Taboola domain · taboola.com",
+          "pointer": "/leadArm/network/417"
+        },
+        {
+          "label": "LinkedIn domain · px.ads.linkedin.com",
+          "pointer": "/leadArm/network/439"
+        },
+        {
+          "label": "Google Analytics domain · analytics.google.com",
+          "pointer": "/leadArm/network/505"
+        },
+        {
+          "label": "Improve Digital domain · 360yield.com",
+          "pointer": "/leadArm/network/528"
+        },
+        {
+          "label": "Equativ (Smart AdServer) domain · sascdn.com",
+          "pointer": "/leadArm/network/591"
+        },
+        {
+          "label": "Yahoo Advertising domain · sp.analytics.yahoo.com",
+          "pointer": "/leadArm/network/668"
+        }
+      ],
       "summary": "At least 2 same-site requests matched analytics or ad patterns. 573 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -1468,7 +2200,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 117 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 117 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -1479,7 +2211,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 604 of 622 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 604 of 622 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -1491,6 +2223,21 @@
       "sha256": "01885f9c54430f17c6922ba94aafee5536cd1ae362c1ab4ad4335a31cc5aa0be",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [
+        {
+          "label": "OneTrust domain · cookielaw.org",
+          "pointer": "/leadArm/network/60"
+        },
+        {
+          "label": "OneTrust domain · onetrust.com",
+          "pointer": "/leadArm/network/99"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/123"
+        }
+      ],
       "summary": "0 same-site requests matched analytics or ad patterns. 5 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -1645,7 +2392,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 131 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 131 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -1656,7 +2403,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 153 of 153 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 153 of 153 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -1668,6 +2415,25 @@
       "sha256": "e30f8fa73829c5ae6fc8c585371491809df1f6a5c3191bf940050b6de878a968",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The visit did not establish a complete analytics count.",
+      "destinations": [
+        {
+          "label": "Adobe Experience Cloud domain · adobedtm.com",
+          "pointer": "/leadArm/network/25"
+        },
+        {
+          "label": "Optimizely domain · optimizely.com",
+          "pointer": "/leadArm/network/26"
+        },
+        {
+          "label": "Cloudflare Web Analytics domain · cloudflareinsights.com",
+          "pointer": "/leadArm/network/28"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · demdex.net",
+          "pointer": "/leadArm/network/55"
+        }
+      ],
       "summary": "Same-site count unknown. At least 11 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "partial",
@@ -1822,7 +2588,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 53 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 53 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -1833,7 +2599,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 57 of 57 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 57 of 57 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -1845,6 +2611,21 @@
       "sha256": "7465eb15ef8398ffe935f303ee4dc96b95e02629357a93f110c546864fa82964",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [
+        {
+          "label": "dap.digitalgov.gov",
+          "pointer": "/leadArm/network/45"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/46"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/48"
+        }
+      ],
       "summary": "0 same-site requests matched analytics or ad patterns. 4 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -1996,7 +2777,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 49 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 49 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -2007,7 +2788,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 51 of 51 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 51 of 51 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -2019,6 +2800,25 @@
       "sha256": "2a7ef9516377d9f859c21f96691b1e87a161f7d62e5bbd1ea9097b9336fb974c",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The visit did not establish a complete analytics count.",
+      "destinations": [
+        {
+          "label": "dap.digitalgov.gov",
+          "pointer": "/leadArm/network/12"
+        },
+        {
+          "label": "Parse.ly domain · parsely.com",
+          "pointer": "/leadArm/network/50"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/60"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/85"
+        }
+      ],
       "summary": "Same-site count unknown. At least 10 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "partial",
@@ -2186,7 +2986,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 97 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 97 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -2197,7 +2997,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 96 of 96 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 96 of 96 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -2209,6 +3009,25 @@
       "sha256": "0d8951d2e2e8489186f6ca3dcfc42b9debd0e33abf3065a7a08cd43a77b97927",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [
+        {
+          "label": "dap.digitalgov.gov",
+          "pointer": "/leadArm/network/12"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/16"
+        },
+        {
+          "label": "YouTube domain · youtube.com",
+          "pointer": "/leadArm/network/36"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/46"
+        }
+      ],
       "summary": "0 same-site requests matched analytics or ad patterns. 6 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -2370,7 +3189,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 41 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 41 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -2381,7 +3200,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 48 of 48 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 48 of 48 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -2393,6 +3212,117 @@
       "sha256": "24a28be233a011413e7d02970d416d0e3025756c0deae503d6c7dceb2995cc6c",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The visit did not establish a complete analytics count.",
+      "destinations": [
+        {
+          "label": "YouTube domain · youtube.com",
+          "pointer": "/leadArm/network/41"
+        },
+        {
+          "label": "Tealium domain · tiqcdn.com",
+          "pointer": "/leadArm/network/42"
+        },
+        {
+          "label": "dap.digitalgov.gov",
+          "pointer": "/leadArm/network/73"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/74"
+        },
+        {
+          "label": "Nextdoor services domain · nextdoor.com",
+          "pointer": "/leadArm/network/76"
+        },
+        {
+          "label": "Tealium domain · tealiumiq.com",
+          "pointer": "/leadArm/network/77"
+        },
+        {
+          "label": "Magnite domain · rubiconproject.com",
+          "pointer": "/leadArm/network/78"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/80"
+        },
+        {
+          "label": "Microsoft Advertising domain · bat.bing.com",
+          "pointer": "/leadArm/network/83"
+        },
+        {
+          "label": "Microsoft Advertising domain · adnxs.com",
+          "pointer": "/leadArm/network/85"
+        },
+        {
+          "label": "LinkedIn domain · snap.licdn.com",
+          "pointer": "/leadArm/network/89"
+        },
+        {
+          "label": "The Trade Desk domain · adsrvr.org",
+          "pointer": "/leadArm/network/90"
+        },
+        {
+          "label": "Meta Pixel / Facebook domain · connect.facebook.net",
+          "pointer": "/leadArm/network/91"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/99"
+        },
+        {
+          "label": "New Relic domain · newrelic.com",
+          "pointer": "/leadArm/network/110"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · adservice.google.com",
+          "pointer": "/leadArm/network/117"
+        },
+        {
+          "label": "New Relic domain · nr-data.net",
+          "pointer": "/leadArm/network/120"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · demdex.net",
+          "pointer": "/leadArm/network/132"
+        },
+        {
+          "label": "Nextdoor domain · flask.nextdoor.com",
+          "pointer": "/leadArm/network/140"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/144"
+        },
+        {
+          "label": "Yahoo Advertising domain · sp.analytics.yahoo.com",
+          "pointer": "/leadArm/network/149"
+        },
+        {
+          "label": "New Relic domain · bam.nr-data.net",
+          "pointer": "/leadArm/network/168"
+        },
+        {
+          "label": "Index Exchange domain · casalemedia.com",
+          "pointer": "/leadArm/network/170"
+        },
+        {
+          "label": "PubMatic domain · pubmatic.com",
+          "pointer": "/leadArm/network/174"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · adobedc.net",
+          "pointer": "/leadArm/network/206"
+        },
+        {
+          "label": "Google Fonts / Static domain · fonts.googleapis.com",
+          "pointer": "/leadArm/network/239"
+        },
+        {
+          "label": "Google Fonts / Static domain · fonts.gstatic.com",
+          "pointer": "/leadArm/network/246"
+        }
+      ],
       "summary": "At least 6 same-site requests matched analytics or ad patterns. At least 126 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "partial",
@@ -2572,7 +3502,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 140 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 140 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -2583,7 +3513,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 249 of 272 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 249 of 272 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -2595,6 +3525,85 @@
       "sha256": "6653ab42fd71682dbfbcc71c72d38f05bf89d0d4a0cf5f2c76eab71762f62066",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [
+        {
+          "label": "DoubleVerify domain · doubleverify.com",
+          "pointer": "/leadArm/network/2"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/3"
+        },
+        {
+          "label": "HUMAN Security (PerimeterX) domain · px-cloud.net",
+          "pointer": "/leadArm/network/25"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · adobedtm.com",
+          "pointer": "/leadArm/network/115"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · demdex.net",
+          "pointer": "/leadArm/network/168"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googlesyndication.com",
+          "pointer": "/leadArm/network/178"
+        },
+        {
+          "label": "Attentive domain · attn.tv",
+          "pointer": "/leadArm/network/184"
+        },
+        {
+          "label": "HUMAN Security (PerimeterX) domain · px-cdn.net",
+          "pointer": "/leadArm/network/190"
+        },
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/192"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/194"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · googleadservices.com",
+          "pointer": "/leadArm/network/220"
+        },
+        {
+          "label": "Google Fonts / Static domain · fonts.googleapis.com",
+          "pointer": "/leadArm/network/241"
+        },
+        {
+          "label": "Google Fonts / Static domain · fonts.gstatic.com",
+          "pointer": "/leadArm/network/244"
+        },
+        {
+          "label": "Attentive domain · attentivemobile.com",
+          "pointer": "/leadArm/network/246"
+        },
+        {
+          "label": "Adobe Experience Cloud domain · adobedc.net",
+          "pointer": "/leadArm/network/248"
+        },
+        {
+          "label": "FullStory domain · edge.fullstory.com",
+          "pointer": "/leadArm/network/296"
+        },
+        {
+          "label": "HUMAN Security (PerimeterX) domain · px-client.net",
+          "pointer": "/leadArm/network/303"
+        },
+        {
+          "label": "Google ad traffic quality domain · adtrafficquality.google",
+          "pointer": "/leadArm/network/316"
+        },
+        {
+          "label": "FullStory domain · fullstory.com",
+          "pointer": "/leadArm/network/317"
+        }
+      ],
       "summary": "Same-site count unknown. 91 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -2761,7 +3770,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 320 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 320 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -2772,7 +3781,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 354 of 391 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 354 of 391 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -2784,6 +3793,41 @@
       "sha256": "f0cdb415a07707f53af57a6d5ae997e6ab0acee650b49e8920f3faf4c01a0fad",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/12"
+        },
+        {
+          "label": "TrustArc domain · trustarc.com",
+          "pointer": "/leadArm/network/13"
+        },
+        {
+          "label": "Transcend domain · transcend-cdn.com",
+          "pointer": "/leadArm/network/99"
+        },
+        {
+          "label": "Meta Pixel / Facebook domain · connect.facebook.net",
+          "pointer": "/leadArm/network/167"
+        },
+        {
+          "label": "Stripe Fraud / Radar domain · js.stripe.com",
+          "pointer": "/leadArm/network/170"
+        },
+        {
+          "label": "mParticle domain · mparticle.com",
+          "pointer": "/leadArm/network/181"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/182"
+        },
+        {
+          "label": "Google Fonts / Static domain · gstatic.com",
+          "pointer": "/leadArm/network/184"
+        }
+      ],
       "summary": "Same-site count unknown. At least 10 third-party requests were classified as tracking.",
       "networkTotalsComplete": false,
       "networkStatus": "complete",
@@ -2948,7 +3992,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 205 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 205 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -2959,7 +4003,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 174 of 199 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 174 of 199 recorded request rows. The page changed during the visit, so its GPC signal could not be verified. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -2971,6 +4015,21 @@
       "sha256": "a5f9b203a93366c21713fcfd4fcd20615bf4fa3755cffcdb24866f394adbd10c",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/36"
+        },
+        {
+          "label": "Google Analytics domain · google-analytics.com",
+          "pointer": "/leadArm/network/122"
+        },
+        {
+          "label": "Sentry domain · sentry.io",
+          "pointer": "/leadArm/network/125"
+        }
+      ],
       "summary": "0 same-site requests matched analytics or ad patterns. 5 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3115,14 +4174,14 @@
       "comparisons": [
         {
           "condition": "Simulated blocking",
-          "supported": true,
-          "answer": "Neither visit showed a same-site analytics pattern.",
+          "supported": false,
+          "answer": "Insufficient comparable evidence for a same-site analytics contrast.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 188 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 188 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -3133,7 +4192,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 196 of 198 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 196 of 198 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -3145,6 +4204,8 @@
       "sha256": "042a973f6d263ba13ce23459b4a6b305eb5f5a7fc96b2095c6b27040c20bcabb",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [],
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3258,7 +4319,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 23 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 23 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -3269,7 +4330,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 23 of 23 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 23 of 23 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -3281,6 +4342,13 @@
       "sha256": "5b2c33a5c778e532d6c701b9694fd7af1efe37b93f3cc9ed7d86f98f4a726fdf",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [
+        {
+          "label": "Google Fonts / Static domain · ajax.googleapis.com",
+          "pointer": "/leadArm/network/7"
+        }
+      ],
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3408,7 +4476,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 32 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 32 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -3419,7 +4487,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 32 of 32 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 32 of 32 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -3431,6 +4499,8 @@
       "sha256": "3489a6efaefddc4dcdb1281d53f3d98aeb5f612e255ba81daf2fbb551aa39c0e",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [],
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3549,7 +4619,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 49 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 49 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -3560,7 +4630,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 49 of 49 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 49 of 49 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -3572,6 +4642,25 @@
       "sha256": "eea97786bea10f22a821e31e467652c7a7a31a47845c34f2de0ef2b725a1ac47",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [
+        {
+          "label": "Shared Google tag host · googletagmanager.com",
+          "pointer": "/leadArm/network/2"
+        },
+        {
+          "label": "Google services domain · google.com",
+          "pointer": "/leadArm/network/35"
+        },
+        {
+          "label": "Google Analytics domain · analytics.google.com",
+          "pointer": "/leadArm/network/37"
+        },
+        {
+          "label": "Google Ads / DoubleClick domain · doubleclick.net",
+          "pointer": "/leadArm/network/38"
+        }
+      ],
       "summary": "Same-site count unknown. 10 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3739,7 +4828,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 35 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 35 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -3750,7 +4839,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 44 of 44 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 44 of 44 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -3762,6 +4851,8 @@
       "sha256": "0b78867347f89d1328f622c9f75372f106fd27b86ab074b6f3fc89e9582402c6",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [],
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -3875,7 +4966,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 31 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 31 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -3886,7 +4977,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 31 of 31 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 31 of 31 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -3898,6 +4989,8 @@
       "sha256": "35f4ceccbeae943ede66d7bc05f7257ec9c401b5d25c27047a9e304374a08e22",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "The analytics count is incomplete because some outgoing messages could not be fully inspected.",
+      "destinations": [],
       "summary": "Same-site count unknown. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -4016,7 +5109,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 18 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 18 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -4027,7 +5120,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 18 of 18 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 18 of 18 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -4039,6 +5132,8 @@
       "sha256": "524873e04ed11c79e32ef9081913e727372d5374e1b95506088fca28ab05dbe8",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [],
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -4157,7 +5252,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 16 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 16 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -4168,7 +5263,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 16 of 16 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 16 of 16 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     },
@@ -4180,6 +5275,8 @@
       "sha256": "8e45adde7de0067faea9567f9d086835778a5b9ad4f13c027561d5898e163604",
       "revision": "428fb9a9130b360108ce1e53db4ebf87a5c89d58",
       "events": [],
+      "analyticsNote": "",
+      "destinations": [],
       "summary": "0 same-site requests matched analytics or ad patterns. 0 third-party requests were classified as tracking.",
       "networkTotalsComplete": true,
       "networkStatus": "complete",
@@ -4293,7 +5390,7 @@
             "/comparisonArms/0/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 0 of 6 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
+          "signal": "In the Simulated blocking visit · Sec-GPC was set to 1 on 0 of 6 recorded request rows. The page signal was off or absent. Worker scripts were not checked for this signal."
         },
         {
           "condition": "GPC",
@@ -4304,7 +5401,7 @@
             "/comparisonArms/1/beacons",
             "/comparisons"
           ],
-          "signal": "Sec-GPC was set to 1 on 6 of 6 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
+          "signal": "In the GPC visit · Sec-GPC was set to 1 on 6 of 6 recorded request rows. The page reported GPC on. Worker scripts were not checked for this signal."
         }
       ]
     }

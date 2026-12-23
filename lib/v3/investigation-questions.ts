@@ -8,6 +8,11 @@ import { isConsentClickTimeUnavailableV3, type ScanArmV3 } from "./schema";
 import { typingEvidenceV3 } from "./typing-evidence";
 
 type Topic = "destinations" | "before-choice" | "consent" | "storage" | "typing" | "signals" | "api" | "alias";
+export function outsideResponse(r: ScanArmV3["network"][number]) {
+  return r.thirdParty && !r.shields.blocked && !r.fromServiceWorker && r.method !== "OPTIONS" &&
+    r.status !== null && r.status >= 200 && r.status < 300;
+}
+
 export type VisitQuestion = {
   topic: Topic;
   question: string;
@@ -37,8 +42,7 @@ export function investigationQuestions(arm: ScanArmV3, path: string, eligible: b
   const reached = new Map<string,number>();
   const before = new Map<string,number>();
   if(!armCountDisplayV3(arm,"network").label) arm.network.forEach((r,i)=>{
-    if (!r.thirdParty || r.shields.blocked || r.fromServiceWorker || r.method==="OPTIONS" ||
-        r.status===null || r.status<200 || r.status>=300) return;
+    if (!outsideResponse(r)) return;
     if(!reached.has(r.domain)) reached.set(r.domain,i);
     if(click!==null && r.startedAtMs<click && !before.has(r.domain)) before.set(r.domain,i);
   });

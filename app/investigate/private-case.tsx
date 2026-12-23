@@ -71,6 +71,8 @@ function custodyHint(action: Action) {
   }
 }
 
+const hiddenNotice = "The original notice may contain hidden control characters. Removing them changes the text and can prevent a digest match.";
+
 const NoticeMatch = memo(function NoticeMatch({ study, document, copy }: { study: Original; document: number; copy: string }) {
   try {
     const review = snapshotReview(study.bundle, document, copy);
@@ -78,7 +80,7 @@ const NoticeMatch = memo(function NoticeMatch({ study, document, copy }: { study
       {review.clauses.length > 0 && " Matching passages · " + review.clauses.join(", ") + "."}
       {review.stated && " Copy says " + review.stated.label + " " + review.stated.day + "."}</p>;
   } catch {
-    return <p>Check the document and remove hidden controls from the copy.</p>;
+    return <p>Check the document and pasted text. {hiddenNotice}</p>;
   }
 });
 
@@ -109,7 +111,7 @@ function Annotation({ book, index, change, draft, onDraft }: {
       onDraft(emptyDraft); setMessage("Added to the local history. Save the case to keep this entry.");
     } catch {
       setMessage(transfer ? "Check the independently received checkpoint, different sending and receiving roles, and your handoff note." :
-        snapshot ? "Check for hidden characters. A case can hold up to " + SNAPSHOTS + " snapshots and 100 entries." :
+        snapshot ? hiddenNotice + " A case can hold up to " + SNAPSHOTS + " snapshots and 100 entries." :
         key ? "No key match recorded. Check the independent fingerprint and the study signature." :
         "Check the entry, date or digest. Use plain text without hidden controls. A case can hold 100 entries.");
     }

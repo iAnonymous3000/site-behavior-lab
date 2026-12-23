@@ -19,7 +19,7 @@ const list: Entry[] = [];
 function citation(report: Published) {
   const { id, domain, measured, scanner, sha256, revision, events, networkStatus, visitGaps, networkTotalsComplete, coverageNote } = report;
   return { id, domain, measured, scanner, sha256, revision, manifestSha256: manifestDigest, source: sourceUrl(report),
-    corrections: { events, ledger }, networkStatus, visitGaps, networkTotalsComplete, coverageNote };
+    corrections: { events, ledger }, networkStatus, visitGaps, networkTotalsComplete, coverageNote, analyticsNote: report.analyticsNote };
 }
 
 function review(item: PublicCase, q: EvidenceQuestion) {
@@ -43,17 +43,19 @@ for (const p of publications) {
   const ref = { id: p.id, title: p.domain + " · Desktop baseline · " + p.measured.slice(0, 10),
     url: base + "/v3/summaries/" + p.id + "/report.md" };
   list.push({ domain: p.domain, ref, topics: ["baseline analytics cookies consent typing GPC blocking signals",
+      ...p.destinations.map(row => row.label),
     ...p.questions.flatMap(q => q.examples.map(row => row.fact))].join(" "),
     read() {
       const text = ["One baseline with no choice saved · " + p.measured + " · " + p.scanner,
         p.coverageNote,
-        p.summary, ...p.questions.map(q => [q.question, q.answer,
+        p.summary, p.analyticsNote, ...p.questions.map(q => [q.question, q.answer,
           ...q.examples.map(row => "Example · " + row.fact + " · " + row.pointer),
           q.limit, q.evidence.join(", ")].join("\n")),
+        ...p.destinations.map(d => "Catalog match · " + d.label + " · " + d.pointer),
         "Examples are selected rows. A domain can serve several products. A cookie name cannot establish who set it.",
         "An observation on one visit cannot establish a trend, compliance or a personal experience.",
         sourceUrl(p), "Check corrections · " + ledger].filter(Boolean).join("\n\n");
-      return { ...ref, text, metadata: { ...citation(p), examples: p.questions.flatMap(q => q.examples) } };
+      return { ...ref, text, metadata: { ...citation(p), destinations: p.destinations, examples: p.questions.flatMap(q => q.examples) } };
     } });
 }
 
@@ -67,15 +69,20 @@ const gap = "No matching baseline in this edition. A gap says nothing about priv
 
 // Domain-bearing searches are always scoped. Unknown domains never fall
 // back to a similarly named site or unrelated keyword matches.
+const searchScope = "Topic matches include what a study tested. Provider names cover known catalog labels for outside 2xx responses on the baseline visit. Missing matches cannot establish absence.";
 function search(raw: string) {
-  const query = raw.toLowerCase().trim().replace(/[?!]$/, "");
-  const host = isDomain(query);
-  if (!host && /[@/\\?#=&:\u0000-\u001f]/.test(query)) return [];
-  const tokens = query.replace(/\.$/, "").split(/[\s,()]+/);
-  const domains = tokens.filter(t => t.includes("."));
-  if (!host && (domains.length > 1 || domains.some(t => !isDomain(t)))) return [];
-  const domain = host || (domains.length ? isDomain(domains[0]) : null);
-  const terms = new Set(words(host ? "" : tokens.filter(t => !t.includes(".")).join(" ")).filter(t =>
+  const empty = { results: [], total: 0, scope: searchScope };
+  const input = raw.trim().toLowerCase();
+  const query = isDomain(input) || input;
+  const tokens = query.split(/[\s,()]+/).map(s => s.replace(/^["'“‘]+|[.?!:;"'”’]+$/gu, "")
+    .replace(/['’]s$/u, "")).filter(Boolean);
+  if (/[\u0000-\u001f]/.test(raw) || tokens.some(t => /[@/\\?#=&:]/.test(t))) return empty;
+  // Keep a dotted host as a mandatory scope. Abbreviations like U.S. are
+  // not hosts. A malformed path or second host cannot broaden a search.
+  const domains = tokens.filter(t => t.includes(".") && !/^(?:[a-z]\.)+[a-z]$/i.test(t));
+  const domain = domains.length === 1 ? isDomain(domains[0]) : null;
+  if (domains.length && !domain) return empty;
+  const terms = new Set(words(tokens.filter(t => !t.includes(".")).join(" ")).filter(t =>
     !["did", "does", "how", "the", "are", "why", "and", "where", "what", "for", "was", "use"].includes(t)));
   const matches = list.flatMap(item => {
     if (domain && !matchesDomain(domain, item.domain)) return [];
@@ -85,7 +92,9 @@ function search(raw: string) {
     for (const term of terms) score += title.has(term) ? 4 : topics.has(term) ? 1 : 0;
     return domain || score ? [{ item, score }] : [];
   });
-  return matches.sort((a, b) => b.score - a.score).slice(0, 10).map(row => row.item.ref);
+  const results = matches.sort((a, b) => b.score - a.score || (a.item.ref.id < b.item.ref.id ? -1 : a.item.ref.id > b.item.ref.id ? 1 : 0))
+    .slice(0, 10).map(row => row.item.ref);
+  return { results, total: matches.length, scope: searchScope };
 }
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -97,7 +106,7 @@ function tool(name: string, description: string, properties: Record<string, unkn
 const field = (description: string, maxLength: number) => ({ type: "string", minLength: 1, maxLength, description });
 const domainField = field("One public domain, e.g. cdc.gov. No path or private details.", 253);
 export const tools = [
-  tool("search", "Find up to ten published reviews or scan summaries by public domain or topic. Empty results mean no match. Use lookup to check coverage.", {
+  tool("search", "Find up to ten published reviews or scan summaries by public domain or topic, with a total match count. " + searchScope, {
     query: field("A public domain and optional topic words, or topic words only.", 300)
   }),
   tool("fetch", "Read a published item by its exact search or lookup ID, including source pointers and limits. No URL retrieval.", {
@@ -140,7 +149,7 @@ export function readPublicTool(name: string, args: Record<string, unknown>): Too
     const data = proposal(args.topic);
     return data ? { data } : invalid;
   }
-  if (name === "search") return { data: { results: search(String(args.query)) } };
+  if (name === "search") return { data: search(String(args.query)) };
   if (name === "fetch") {
     const record = list.find(x => x.ref.id === args.id);
     return record ? { data: record.read() } : { error: "No matching public item. Use search for a published ID." };

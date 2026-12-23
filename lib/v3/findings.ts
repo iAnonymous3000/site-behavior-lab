@@ -160,8 +160,10 @@ function comparisonAnswer(a: VisitFinding, b: VisitFinding) {
   const m = b.analytics.sameSiteRequests;
   if (n === null || m === null) return null;
   if (n && m) return "Same-site analytics patterns appeared in both visits.";
-  if (n) return "Only visit 1 showed a same-site analytics pattern.";
-  if (m) return "Only the comparison visit showed a same-site analytics pattern.";
+  if (n) return !a.gpcRequested && a.shields === "off" ? "Only the baseline visit showed a same-site analytics pattern." :
+    "Only the first visit showed a same-site analytics pattern.";
+  if (m) return b.gpcRequested ? "Only the GPC visit showed a same-site analytics pattern." :
+    "Only the comparison visit showed a same-site analytics pattern.";
   return "Neither visit showed a same-site analytics pattern.";
 }
 

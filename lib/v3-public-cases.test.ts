@@ -49,6 +49,23 @@ test("the browser and worker snapshot agrees with the validated public reports, 
     assert.equal(row.networkStatus, arm.probes.network.status);
     assert.equal(row.networkTotalsComplete, row.networkStatus === "complete" && row.visitGaps.length === 0);
     assert.equal(!row.coverageNote, row.networkTotalsComplete);
+    const seen = new Set<string>();
+    for (const destination of row.destinations) {
+      assert.ok(!seen.has(destination.label));
+      seen.add(destination.label);
+      assert.match(destination.pointer, /^\/leadArm\/network\/\d+$/);
+      const request = arm.network[Number(destination.pointer.split("/").at(-1))];
+      assert.ok(request.thirdParty && request.method !== "OPTIONS" && !request.shields.blocked && !request.fromServiceWorker);
+      assert.ok(request.status && request.status >= 200 && request.status < 300);
+      assert.doesNotMatch(destination.label, /https?:|[?#@]|\S\/|\/\S/);
+      const suffix = destination.label.split(" · ").at(-1);
+      assert.ok(request.domain === suffix || request.domain.endsWith("." + suffix));
+    }
+    if (arm.probes.beacons.reason === "payload-inspection-incomplete") assert.match(row.analyticsNote, /inspected/);
+    for (const c of row.comparisons) {
+      if (c.condition === "GPC" && c.signal) assert.match(c.signal, /^In the GPC visit/);
+      assert.doesNotMatch(c.answer, /Only visit 1/);
+    }
     for (const q of row.questions) {
       assert.ok(q.examples.length <= 5);
       for (const example of q.examples) {
