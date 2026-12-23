@@ -1,4 +1,5 @@
-// What the TLA+ worker-hold conformance suite and its export script share: a labeled graph, built
+// Commit 9fb380e7 retired the original worker-hold conformance suite.
+// This library retains the graph and digest operations for local replay
 // from the hand-written model (lib/fv-worker-model.ts) or from what TLC prints for the
 // specification (specs/worker-hold), and the digest that says whether two such graphs take the
 // same steps.
@@ -90,7 +91,7 @@ export const companionsOf = (rows) => [...new Set(rows.flatMap((row) => COMPANIO
  * switches there. Both exclusion rows are so in every world: from fingerprint-observer@14 no
  * shared worker is excluded, so NoWorkerExcluded is never reached. The export script holds each
  * entry to TLC (it runs each such companion with nothing assumed, and TLC must hold it) and to
- * the printed graph; the suite holds each entry to the hand-written model's own graph, and holds
+ * the printed graph; the retired suite held each entry to the hand-written model's own graph, and held
  * that no other row in any world is so. README.md says the same in sentences.
  */
 export const NOT_JUDGED = {
@@ -192,7 +193,7 @@ export function digests(graph) {
   return digest;
 }
 
-/** What the suite pins of a graph: its first state's digest, how many states it has once those that take the same steps are one, and its sizes as built. */
+/** What the retired suite pinned of a graph: its first state's digest, how many states it has once those that take the same steps are one, and its sizes as built. */
 export function summary(graph, digest = digests(graph)) {
   let edges = 0;
   for (const out of graph.edges) edges += out.length;

@@ -22,7 +22,7 @@
 // lib/finite-check.ts appends to when asked.
 //
 // The lane's verdict is not enough by itself. On the Node this repository
-// pins (26.15.0), as on 24.22.1 and 26.13.0, node exits 1 on a describe block
+// pins, as on 24.22.1 and 26.13.0, node exits 1 on a describe block
 // that fails as a block, but 24.14.1 (pinned before 26.14.0) exits 0, and the
 // lane passes, on one. All exit 0 on a test marked expectFailure whose body
 // throws and on a todo block with no test in it. The events show all three,

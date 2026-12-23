@@ -33,7 +33,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bindReal, CAPS, packCode, parseExportLine, PLAN_OPERATORS, PLANS, relationDigest, sha256Hex, stateLine, transitionClass } from "./tla-case-machine-lib.mjs";
-import { layout, pinArtifact, pinnedTools, option, provenanceOf, refuseDifferentExport, ROOT, runTlc, tupleLine } from "./tla-tools-lib.mjs";
+import { layout, pinArtifact, pinnedTools, option, selectedNames, provenanceOf, refuseDifferentExport, ROOT, runTlc, tupleLine } from "./tla-tools-lib.mjs";
 
 const SPEC_DIR = join(ROOT, "specs", "case-machine");
 const SPEC_FILES = ["CaseMachine.tla", "CaseMachineMC.tla", "CaseMachineExport.tla", "PurgeSlice.tla"];
@@ -268,7 +268,7 @@ async function exportPurge(tools) {
 async function main() {
   const { jar, java, jarSha256 } = pinnedTools();
   const check = process.argv.includes("--check");
-  const planNames = (option("--plans") ?? Object.keys(PLANS).join(",")).split(",");
+  const planNames = selectedNames("--plans", PLANS);
 
   const require = createRequire(join(ROOT, "package.json"));
   const dist = join(ROOT, ".investigation-test-dist", "investigation");
@@ -287,12 +287,10 @@ async function main() {
     const plans = {};
     for (const planName of Object.keys(PLANS)) {
       if (!planNames.includes(planName)) {
-        // A plan not asked for keeps what the committed file holds, if that was exported from these same files; the
-        // suite fails on a file with a plan missing.
-        if (previous.plans[planName] !== undefined) {
-          if (JSON.stringify({ producedBy: previous.producedBy, specification: previous.specification, configurations: previous.configurations, tla2tools: previous.tla2tools }) !== JSON.stringify(before)) throw new Error(`${planName} was exported by another script, or from another specification, configuration or jar: export every plan`);
-          plans[planName] = previous.plans[planName];
-        }
+        // Reuse an unselected plan only under the same inputs.
+        if (previous.plans[planName] === undefined) throw new Error(`Missing ${planName}: export every plan`);
+        if (JSON.stringify({ producedBy: previous.producedBy, specification: previous.specification, configurations: previous.configurations, tla2tools: previous.tla2tools }) !== JSON.stringify(before)) throw new Error(`${planName} was exported by another script, or from another specification, configuration or jar: export every plan`);
+        plans[planName] = previous.plans[planName];
         continue;
       }
       const started = Date.now();
@@ -315,7 +313,7 @@ async function main() {
     if (check) {
       const committed = existsSync(OUTPUT) ? readFileSync(OUTPUT, "utf8") : "";
       if (committed !== text) refuseDifferentExport("specs/case-machine/conformance.json", committed, text);
-      console.error("specs/case-machine/conformance.json is what TLC exports now.");
+      console.error(`TLC matched the committed case-machine export for plans ${planNames.join(", ")}.`);
     } else {
       writeFileSync(OUTPUT, text);
       pinArtifact("specs/case-machine/conformance.json", text);

@@ -36,7 +36,27 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { bindReal, CAPS, PLANS, sameEventSet, sha256Hex, transitionClass, walkReal } from "./tla-case-machine-lib.mjs";
-import { provenanceNow } from "./tla-tools-lib.mjs";
+import { provenanceNow, selectedNames } from "./tla-tools-lib.mjs";
+
+test("partial model checks reject unknown, duplicate and missing selections", () => {
+  const saved = process.argv;
+  const plans = { first: {}, second: {} };
+  const select = (...args) => {
+    process.argv = [saved[0], saved[1], ...args];
+    return selectedNames("--plans", plans);
+  };
+  try {
+    assert.deepEqual(select(), ["first", "second"]);
+    assert.deepEqual(select("--plans", "second"), ["second"]);
+    for (const input of ["", "first,", "first,other", "first,first", "toString", "--check"]) {
+      assert.throws(() => select("--plans", input), /--plans/);
+    }
+    assert.throws(() => select("--plans"), /--plans/);
+    assert.throws(() => select("--plans", "first", "--plans", "second"), /--plans/);
+  } finally {
+    process.argv = saved;
+  }
+});
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SPEC_DIR = join(ROOT, "specs", "case-machine");
@@ -318,12 +338,12 @@ const VARIANTS = [
   ["a cancel recorded as a deadline", [{ find: 'closeWith(state, "cancelled", "cancelled")', replace: 'closeWith(state, "cancelled", "deadline")' }]],
   ["a control cap gone", [{ find: 'if (state.controlMisses >= exports.MAX_CONTROL_MISSES)\n        return refuse("control-limit");', replace: "" }]],
   ["a finish keeping the retries", [{ find: "return accept(closeIfDone(withAttempt(state, index, { phase, startRetries: 0 })));", replace: "return accept(closeIfDone(withAttempt(state, index, { phase })));" }]],
-  ["a close keeping the gate", [{ find: "return Object.assign(Object.assign(Object.assign({}, state), GATE_AT_CLOSE), { closedBy, attempts:", replace: "return Object.assign(Object.assign({}, state), { closedBy, attempts:" }]],
+  ["a close keeping the gate", [{ find: "return {\n        ...state,\n        ...GATE_AT_CLOSE,\n        closedBy,\n        attempts:", replace: "return {\n        ...state,\n        closedBy,\n        attempts:" }]],
   ["no close when the last attempt ends", [{ find: "return accept(closeIfDone(withAttempt(state, index, { phase, startRetries: 0 })));", replace: "return accept(withAttempt(state, index, { phase, startRetries: 0 }));" }]],
-  ["reconcile confirming pending cleanup", [{ find: '(attempt.cleanup === "pending" ? Object.assign(Object.assign({}, attempt), { cleanup: "unconfirmed" }) : attempt)', replace: '(attempt.cleanup === "pending" ? Object.assign(Object.assign({}, attempt), { cleanup: "confirmed" }) : attempt)' }]],
+  ["reconcile confirming pending cleanup", [{ find: '(attempt.cleanup === "pending" ? { ...attempt, cleanup: "unconfirmed" } : attempt)', replace: '(attempt.cleanup === "pending" ? { ...attempt, cleanup: "confirmed" } : attempt)' }]],
   ["the instrumented arm not waiting", [{ find: 'if (attempt.arm === "instrumented" && state.baselineRule === "pending")\n        return refuse("baseline-rule-pending");', replace: "" }]],
   ["a control from another configuration", [{ find: 'const controlMet = event.configuration === state.configuration && event.result === "met";', replace: 'const controlMet = event.result === "met";' }]],
-  ["a slot closed unstarted with no configuration", [{ find: '{ phase: "not_started", configuration: state.configuration }', replace: '{ phase: "not_started" }' }]],
+  ["a slot closed unstarted with no configuration", [{ find: '{ ...attempt, phase: "not_started", configuration: state.configuration }', replace: '{ ...attempt, phase: "not_started" }' }]],
   ["terminal reading only the first attempt", [{ find: '!state.attempts.some((attempt) => attempt.cleanup === "pending")', replace: '!(state.attempts[0].cleanup === "pending")' }]]
 ];
 

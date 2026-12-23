@@ -14,21 +14,18 @@
 // caught by some other invariant (specs/case-machine/README.md names them).
 //
 // Most faults edit the machine: a guard of Accepts, a field of After, the purge reducer. Three
-// edit a view an invariant reads and not the machine (the last three before the purge slice's),
+// instead change a view read by ContinuationReads, DenominatorAdds or TerminalIsQuiet,
 // because those invariants restate the view in whole or in part; README.md classes each
 // invariant. Where such an invariant has a conjunct a machine fault can break, a machine fault is
 // listed for it as well. The plan "purge-slice" runs PurgeSlice.tla from its two first states.
 //
 // Usage: node scripts/tla-case-machine-mutations.mjs --jar <tla2tools.jar> [--java <java>]
 
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { CAPS, PLAN_OPERATORS, sha256Hex } from "./tla-case-machine-lib.mjs";
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { join } from "node:path";
+import { CAPS, PLAN_OPERATORS } from "./tla-case-machine-lib.mjs";
+import { pinnedTools, ROOT, runTlc } from "./tla-tools-lib.mjs";
 const SPEC_DIR = join(ROOT, "specs", "case-machine");
 
 /** [what the fault is, the invariant that must catch it alone, the plan, the text to find, its replacement]; the last two may be lists, edit for edit. */
@@ -83,17 +80,8 @@ export const MUTATIONS = [
   ["a wrong value: a path read absent is recorded under a status no rule names", "SummaryOnlyExactly", "purge-slice", "StatusNamed(type) == IF type = \"purge-path-absent\" THEN \"absent\" ELSE \"remains\"", "StatusNamed(type) == IF type = \"purge-path-absent\" THEN \"gone\" ELSE \"remains\""]
 ];
 
-function option(name) {
-  const at = process.argv.indexOf(name);
-  return at < 0 ? undefined : process.argv[at + 1];
-}
-
-function main() {
-  const jar = option("--jar");
-  const java = option("--java") ?? "java";
-  if (jar === undefined || !existsSync(jar)) throw new Error("Give the pinned tla2tools.jar with --jar <path>");
-  const pins = JSON.parse(readFileSync(join(ROOT, "specs", "tla-tools.json"), "utf8"));
-  if (sha256Hex(readFileSync(jar)) !== pins.tla2tools.sha256) throw new Error("The jar is not the one specs/tla-tools.json pins");
+async function main() {
+  const { jar, java } = pinnedTools();
   const source = readFileSync(join(SPEC_DIR, "CaseMachine.tla"), "utf8");
   const scratch = mkdtempSync(join(tmpdir(), "tla-case-machine-mutations-"));
   let failed = 0;
@@ -105,19 +93,20 @@ function main() {
       // The purge slice is its own module, from its own first states, with every manifest, as purge-slice.cfg has it.
       const slice = plan === "purge-slice";
       const constants = ["CONSTANTS", `  Plan <- ${PLAN_OPERATORS[slice ? "one-each" : plan]}`, ...Object.entries(CAPS).map(([name, value]) => `  ${name} = ${value}`), `  HeldManifests = "${slice ? "all" : "two"}"`];
-      writeFileSync(join(scratch, "one.cfg"), [...constants, slice ? "INIT SliceInit" : "INIT Init", slice ? "NEXT SliceNext" : "NEXT Next", "INVARIANTS", `  ${invariant}`, ""].join("\n"));
-      const result = spawnSync(java, ["-XX:+UseParallelGC", "-Xmx1g", "-cp", jar, "tlc2.TLC", "-workers", "1", "-deadlock", "-metadir", join(scratch, `states-${label}`), "-config", "one.cfg", slice ? "PurgeSlice" : "CaseMachineMC"], { cwd: scratch, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-      return `${result.stdout}\n${result.stderr}`;
+      const config = [...constants, slice ? "INIT SliceInit" : "INIT Init", slice ? "NEXT SliceNext" : "NEXT Next",
+        "INVARIANTS", `  ${invariant}`, ""].join("\n");
+      return runTlc({ java, jar, scratch, specDir: scratch, module: slice ? "PurgeSlice" : "CaseMachineMC",
+        name: `${invariant}-${plan}-${label}`, config, heap: "1g" });
     };
     // The specification as committed passes each invariant alone, so a violation below is the fault's.
     for (const [invariant, plan] of [...new Set(MUTATIONS.map(([, invariant, plan]) => `${invariant} ${plan}`))].map((pair) => pair.split(" "))) {
-      const output = run(source, invariant, plan, "clean");
-      if (!output.includes("Model checking completed. No error has been found.")) {
+      const output = await run(source, invariant, plan, "clean");
+      if (!output.clean) {
         failed += 1;
         console.log(`FAILED  the committed specification does not pass ${invariant} on ${plan}`);
       }
     }
-    MUTATIONS.forEach(([what, invariant, plan, find, replace], at) => {
+    faults: for (const [at, [what, invariant, plan, find, replace]] of MUTATIONS.entries()) {
       // An entry holds one edit, or a list of texts to find beside a list of their replacements.
       const finds = Array.isArray(find) ? find : [find];
       const replacements = Array.isArray(replace) ? replace : [replace];
@@ -127,17 +116,16 @@ function main() {
         if (occurrences !== 1) {
           failed += 1;
           console.log(`FAILED  ${what}: its edit lands ${occurrences} times`);
-          return;
+          continue faults;
         }
         mutated = mutated.replace(finds[edit], () => replacements[edit]);
       }
-      const output = run(mutated, invariant, plan, String(at));
-      // TLC words a violation in the first state differently.
-      const caught = output.includes(`Invariant ${invariant} is violated.`) || output.includes(`Invariant ${invariant} is violated by the initial state`);
-      const depth = /The depth of the complete state graph search is (\d+)/.exec(output)?.[1] ?? "?";
+      const output = await run(mutated, invariant, plan, String(at));
+      const caught = output.violated === invariant;
       if (!caught) failed += 1;
-      console.log(`${caught ? "caught " : "FAILED "} ${invariant.padEnd(18)} ${plan.padEnd(9)} ${what}${caught ? "" : `\n${output.split("\n").slice(-12).join("\n")}`}${caught ? ` (trace of ${(output.match(/^State \d+:/gm) ?? []).length} states)` : ` depth ${depth}`}`);
-    });
+      const detail = caught ? `trace of ${output.traceStates} states` : `depth ${output.depth}, violation ${output.violated}`;
+      console.log(`${caught ? "caught " : "FAILED "} ${invariant.padEnd(18)} ${plan.padEnd(9)} ${what} (${detail})`);
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -145,4 +133,4 @@ function main() {
   if (failed > 0) process.exitCode = 1;
 }
 
-main();
+await main();

@@ -586,7 +586,7 @@ test("a passing run is written whole for the exact commit: node's counts, each t
 // Two rows below are held exactly on the pinned Node only, because what node does with their
 // fixtures differs by version, in two ways this file has run on both sides of:
 //
-// - A describe block that fails as a block. 26.15.0 (pinned) counts no failure and exits 1,
+// - A describe block that fails as a block. The pinned Node counts no failure and exits 1,
 //   so the lane's verdict joins the block's own event among the reasons. 24.14.1 (pinned
 //   before 26.14.0) counts no failure either and exits 0, so the lane passes and the block's
 //   own event is all that refuses the run.

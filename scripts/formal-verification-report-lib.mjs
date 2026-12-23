@@ -15,7 +15,7 @@
 // of it is a count, and that no entry names two different properties.
 //
 // node's counts leave three things out, and its exit status leaves out two of
-// them on the Node this repository pins (26.15.0) and all three on some other
+// them on the pinned Node and all three on some other
 // versions, so each would let a run that did not hold stand as one that did.
 // A describe block that fails as a block (a hook of its own throws) is listed
 // under failing tests while node counts no failure; the pinned Node then exits
@@ -376,6 +376,7 @@ export function formalVerificationReportTotals(report) {
 // its events (classname, entryFile, parentId, tags and testId), which this
 // reading does not read. All 52 tests passed on 26.14.0.
 //
+// On 2026-12-23 (darwin/arm64), all 52 tests passed on 26.15.1.
 // On 2026-12-12 (darwin/arm64), all 52 tests passed on 26.15.0. The 19
 // fixtures that leave the checkout unchanged produced the same 457 events
 // as 26.14.0, excluding durations and stack traces. The exit codes and

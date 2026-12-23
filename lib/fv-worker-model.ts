@@ -1,6 +1,9 @@
+// Historical model. Commit 9fb380e7 removed the original model and readout
+// suites. Their results describe those revisions. Current replay covers the
+// exported traces and does not repeat the full search.
 // A hand-written model of the shared-worker hold and the readout over it, with no
-// dependency, explored by breadth-first search. lib/fv-worker-model.test.ts holds it to
-// its properties and replays its traces through the real attacher thread.
+// dependency, explored by breadth-first search. lib/fv-worker-model.test.ts held it to
+// its properties and replayed its traces through the real attacher thread.
 //
 // What it is. Every process below is restated here: the browser and the worker, the
 // attacher's thread (sharedWorkerAttacherThread in lib/shared-worker-attacher.ts), the
@@ -15,13 +18,12 @@
 //
 // The ground truth is the world's own. RAN and RANU move only when the worker runs in the
 // world's process, and no field the mirror or the classifier reads writes them, so a
-// property that compares a term with them compares two independent things. The test holds
+// property that compares a term with them compares two independent things. The test held
 // that to a fold of the labels alone.
 //
 // What the replay of it cannot say. The kernels are the real ones on both sides, so replaying
-// a trace compares production's classification with itself. That evidence is in
-// lib/fv-worker-readout.test.ts, and restating the kernels a third time here would be its own
-// defect. The @11 reference below has a second copy in that suite, and nothing binds the two.
+// a trace compares production's classification with itself. The retired
+// lib/fv-worker-readout.test.ts compared it with another implementation.
 //
 // No time passes. A bound is an event that may fire anywhere, unless an assumption says
 // otherwise, but for one bound the model leaves out: a command's own timeout. When a held
@@ -1909,7 +1911,7 @@ export class SharedWorkerModel {
 
 // ---------------------------------------------------------------------------------------
 // fingerprint-observer@11, for the direction property. Spelled out, as lib/fv-worker-readout.test.ts
-// spells it, from `git show b3f740da^:lib/worker-fingerprint-realm.ts`. It restates an old rule,
+// spelled it, from `git show b3f740da^:lib/worker-fingerprint-realm.ts`. It restates an old rule,
 // so it catches the code drifting from what @12 said it changed, not a wrong rule at @11.
 // ---------------------------------------------------------------------------------------
 

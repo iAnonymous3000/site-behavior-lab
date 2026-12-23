@@ -1,3 +1,5 @@
+// The broad replay and readout suites were retired in 9fb380e7. The current
+// regression test exercises the committed coverage traces against the attacher.
 // Replays the traces of lib/fv-worker-model.ts through the real code: the attacher's thread
 // over a scripted browser, the real mirror, the real installer and its real readout.
 //
@@ -7,10 +9,10 @@
 // answers when a trace says to, and each bound fires when a trace says to. Each step ends with
 // the loop run empty, so what a step did is all done before the next begins, and its results are
 // compared with what the model said of that step. A real socket can hand the thread two frames
-// in one task, which this cannot: lib/fv-worker-model.test.ts says what that moves.
+// in one task, which this cannot: lib/fv-worker-model.test.ts described what that moves.
 //
 // A mismatch is a counterexample by the property `replay-*`. Nothing about it says which layer
-// is wrong: lib/fv-worker-model.test.ts holds the classifications.
+// is wrong: lib/fv-worker-model.test.ts held the classifications.
 import { createHook } from "node:async_hooks";
 import { DedicatedWorkerAttachSession, type DevtoolsChannel, type DevtoolsEvent } from "./devtools-worker-channel";
 import { holds } from "./finite-check";
@@ -252,6 +254,8 @@ function sendsOf(frames: readonly Frame[]): string[] {
 function paramsAreRight(frame: Frame, binding: { sinkName: string }): boolean {
   const asked = JSON.stringify(frame.params);
   switch (frame.method) {
+    case "Debugger.getScriptSource":
+      return asked === JSON.stringify({ scriptId: "0" });
     case "Debugger.setInstrumentationBreakpoint":
       return asked === JSON.stringify({ instrumentation: "beforeScriptExecution" });
     case "Debugger.setBreakpointByUrl":
@@ -404,10 +408,7 @@ export class ThreadSide {
   private answerFirst(sessionId: string | undefined, method: string, result: Record<string, unknown>): void {
     const frame = this.frames.find((candidate) => candidate.sessionId === sessionId && candidate.method === method && !candidate.answered);
     if (!frame) return;
-    frame.answered = true;
-    this.deliver(frame.method === "Debugger.getScriptSource"
-      ? { id: frame.id, sessionId: frame.sessionId, error: { code: -32000, message: "Debugger agent is not enabled" } }
-      : { id: frame.id, result });
+    this.answer(frame, result);
   }
 
   private lastFrame(sessionId: string, method: string, which: (frame: Frame) => boolean = () => true): Frame | undefined {
@@ -421,7 +422,9 @@ export class ThreadSide {
   private answer(frame: Frame | undefined, result: Record<string, unknown>): void {
     if (!frame) return;
     frame.answered = true;
-    this.deliver({ id: frame.id, result });
+    this.deliver(frame.method === "Debugger.getScriptSource"
+      ? { id: frame.id, sessionId: frame.sessionId, error: { code: -32000, message: "Debugger agent is not enabled" } }
+      : { id: frame.id, result });
   }
 
   private emitBinding(w: number, sequence: number, word: "open" | "closed"): void {

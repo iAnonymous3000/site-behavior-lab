@@ -30,7 +30,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { option, pinnedTools, ROOT, runTlc } from "./tla-tools-lib.mjs";
+import { selectedNames, pinnedTools, ROOT, runTlc } from "./tla-tools-lib.mjs";
 import { WORLDS } from "./tla-worker-hold-lib.mjs";
 
 const SPEC_DIR = join(ROOT, "specs", "worker-hold");
@@ -153,8 +153,9 @@ function configuration(world, assumed, invariant) {
 
 async function main() {
   const { jar, java } = pinnedTools();
-  const worlds = (option("--worlds") ?? Object.keys(WORLDS).join(",")).split(",");
+  const worlds = selectedNames("--worlds", WORLDS);
   const mutations = MUTATIONS.filter(([, , world]) => worlds.includes(world));
+  if (!mutations.length) throw new Error("No fault cases for the selected worlds");
   const source = readFileSync(join(SPEC_DIR, "WorkerHold.tla"), "utf8");
   const scratch = mkdtempSync(join(tmpdir(), "tla-worker-hold-mutations-"));
   let failed = 0;

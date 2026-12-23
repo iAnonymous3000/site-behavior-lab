@@ -1,7 +1,6 @@
-// What the TLA+ export scripts share: the pinned jar, one way of running TLC and reading what it
-// prints, and the layout of the files they write. Nothing here runs in the unit tests: the
-// conformance suites read the files these scripts write and never start Java. The workflow
-// tla-checks.yml runs the export and fault scripts on a hosted runner.
+// Shared by the local TLA+ model checks and export scripts. The hosted
+// tla-checks.yml workflow was removed in 2bffb6d1. Unit tests use the
+// committed exports without launching Java.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -17,7 +16,24 @@ export const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("he
 
 export function option(name) {
   const at = process.argv.indexOf(name);
-  return at < 0 ? undefined : process.argv[at + 1];
+  if (at < 0) return undefined;
+  const value = process.argv[at + 1];
+  if (!value || value.startsWith("--") || process.argv.lastIndexOf(name) !== at) {
+    throw new Error(`Supply exactly one value for ${name}`);
+  }
+  return value;
+}
+
+/** Restrict a partial run to named entries. Never silently reuse an old
+ * export when the operator asked to check a misspelled plan or world. */
+export function selectedNames(flag, definitions) {
+  const value = option(flag);
+  if (value === undefined) return Object.keys(definitions);
+  const names = value.split(",");
+  if (names.some(name => !Object.hasOwn(definitions, name)) || new Set(names).size !== names.length) {
+    throw new Error(`Invalid ${flag}. Select distinct names from ${Object.keys(definitions).join(", ")}`);
+  }
+  return names;
 }
 
 /** The jar and the Java to run it with, from the command line, held to the SHA-256 specs/tla-tools.json pins. */
@@ -27,7 +43,7 @@ export function pinnedTools() {
   const pins = JSON.parse(readFileSync(PINS, "utf8"));
   const digest = sha256Of(readFileSync(jar));
   if (digest !== pins.tla2tools.sha256) throw new Error(`The jar's SHA-256 is ${digest}, and specs/tla-tools.json pins ${pins.tla2tools.sha256}`);
-  return { jar, java: option("--java") ?? "java", pins, jarSha256: digest };
+  return { jar: resolve(jar), java: option("--java") ?? "java", pins, jarSha256: digest };
 }
 
 /**
@@ -67,7 +83,7 @@ export async function runTlc({ java, jar, scratch, specDir, module, name, config
   writeFileSync(configPath, config);
   const child = spawn(java, ["-XX:+UseParallelGC", `-Xmx${heap}`, "-cp", jar, "tlc2.TLC", "-workers", String(workers), "-deadlock", "-metadir", join(scratch, `${name}-states`), "-config", configPath, module], { cwd: specDir, stdio: ["ignore", "pipe", "pipe"] });
   const tail = [];
-  const summary = { generated: null, distinct: null, depth: null, clean: false, violated: null };
+  const summary = { generated: null, distinct: null, depth: null, clean: false, violated: null, traceStates: 0 };
   let failure = null;
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   lines.on("line", (line) => {
@@ -83,6 +99,7 @@ export async function runTlc({ java, jar, scratch, specDir, module, name, config
       if (counts !== null) Object.assign(summary, { generated: Number(counts[1]), distinct: Number(counts[2]) });
       const depth = /^The depth of the complete state graph search is (\d+)\.$/.exec(line);
       if (depth !== null) summary.depth = Number(depth[1]);
+      if (/^State \d+:/.test(line)) summary.traceStates += 1;
       const violated = /^Error: Invariant (\S+) is violated/.exec(line);
       if (violated !== null) summary.violated = violated[1];
       if (line === "Model checking completed. No error has been found.") summary.clean = true;
@@ -95,8 +112,12 @@ export async function runTlc({ java, jar, scratch, specDir, module, name, config
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
-  const code = await new Promise((done) => child.on("close", done));
+  const code = await new Promise((done, reject) => {
+    child.once("error", reject);
+    child.once("close", done);
+  });
   if (failure !== null) throw failure;
+  if (summary.clean && (code !== 0 || summary.violated !== null)) throw new Error(`TLC returned conflicting results on ${name}`);
   if (!summary.clean && summary.violated === null) throw new Error(`TLC neither finished clean nor named a violated invariant on ${name} (exit ${String(code)}):\n${tail.join("\n")}\n${stderr}`);
   return summary;
 }

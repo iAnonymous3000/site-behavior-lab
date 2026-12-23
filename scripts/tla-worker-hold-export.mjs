@@ -5,8 +5,8 @@
 // The shared-worker scanner and its conformance suite were retired in 9fb380e7. This
 // script reproduces the historical model locally. For each world it runs these checks:
 // - WorkerHoldExport, with nothing assumed: every state and every move, folded into the digest
-//   the suite compares with the hand-written model's (lib/fv-worker-model.ts). The script makes
-//   that comparison itself too, and on a difference prints the labels that lead to it.
+//   the retired suite compared with the hand-written model's (lib/fv-worker-model.ts). This
+//   script still compares the graphs and reports the path to any difference.
 // - WorkerHoldTable: every pair of a state and the switches a path to it broke, which gives each
 //   row's verdict under every set of switches from one search, and the forms of the named trace.
 // - WorkerHold, once for each set of switches the register names: TLC's own verdict on each row
@@ -20,7 +20,7 @@
 //   own word that the row's subject, or what would break it, occurs on no path. NoWorkerExcluded
 //   is one of them in every world: from fingerprint-observer@14 no shared worker is excluded, and
 //   a specification that excluded one again is refused here.
-// From the first run's graph it also keeps traces for the suite to replay through the real
+// The first graph retains the traces the historical suite replayed through the
 // thread, mirror and readout: one for every label the world takes under the plan's axioms with
 // C1 and D1, one that breaks each row the register says fails, and one for each form and cause of
 // the named trace, for each way its hold stood when the readout ended (released, or still held at
@@ -45,7 +45,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseTlaValue } from "./tla-case-machine-lib.mjs";
-import { layout, option, pinArtifact, pinnedTools, provenanceOf, refuseDifferentExport, ROOT, runTlc, sha256Of, tupleLine } from "./tla-tools-lib.mjs";
+import { layout, option, selectedNames, pinArtifact, pinnedTools, provenanceOf, refuseDifferentExport, ROOT, runTlc, sha256Of, tupleLine } from "./tla-tools-lib.mjs";
 import { COMPANION_REACHED_BY, COMPANIONS, companionsOf, digests, EXCLUDED_TERMS, firstDifference, landedLabel, modelGraph, NAMED_TERM, newGraph, NOT_JUDGED, PLAN_AXIOMS, ROWS, specLabel, summary, SWITCHES, WORLDS } from "./tla-worker-hold-lib.mjs";
 
 const SPEC_DIR = join(ROOT, "specs", "worker-hold");
@@ -341,8 +341,8 @@ async function exportWorld(tools, world, fv, kernels) {
   // heard the release ("released": it holds it before the last step, or the last step is the mirror hearing it), or it
   // still showed the worker held at the bound ("held"). The two ends go through different lines of the readout's
   // classification, which is why both are kept: a worker frozen as held goes through HeldBy either way, one frozen as
-  // reaching and released through ReachingBy, and one read by the second pass and released through AtFreeze. The suite
-  // seeds a fault in each of those three lines of the real readout and holds each to the traces that go through it.
+  // reaching and released through ReachingBy, and one read by the second pass and released through AtFreeze. The former suite
+  // seeded a fault in each of those three lines of the real readout and held each to the traces that go through it.
   const RELEASE_HEARD = /^mirror-hears:0:released(:@\d+)?\|/;
   const endOf = (state, label) => (RELEASE_HEARD.test(labels[label].split("&").pop()) ? "released" : codeOf[state].mirror[0][1]);
   const named = [];
@@ -510,7 +510,7 @@ async function exportWorld(tools, world, fv, kernels) {
 async function main() {
   const tools = pinnedTools();
   const check = process.argv.includes("--check");
-  const worldNames = (option("--worlds") ?? Object.keys(WORLDS).join(",")).split(",");
+  const worldNames = selectedNames("--worlds", WORLDS);
   const require = createRequire(join(ROOT, "package.json"));
   const dist = join(ROOT, ".unit-test-dist", "lib");
   if (!existsSync(join(dist, "fv-worker-model.js"))) throw new Error("Compile the library first: node node_modules/typescript/bin/tsc -p tsconfig.test.json");
@@ -525,13 +525,11 @@ async function main() {
     const previous = existsSync(OUTPUT) ? JSON.parse(readFileSync(OUTPUT, "utf8")) : { worlds: {} };
     const worlds = {};
     for (const world of Object.keys(WORLDS)) {
-      // A world not asked for keeps what the committed file holds, if that was exported from these same files; the suite
-      // fails on a file with a world missing.
+      // Unselected worlds must already exist and have identical inputs.
       if (!worldNames.includes(world)) {
-        if (previous.worlds[world] !== undefined) {
-          if (JSON.stringify({ producedBy: previous.producedBy, specification: previous.specification, configurations: previous.configurations, tla2tools: previous.tla2tools }) !== JSON.stringify(before)) throw new Error(`${world} was exported by another script, or from another specification, configuration or jar: export every world`);
-          worlds[world] = previous.worlds[world];
-        }
+        if (previous.worlds[world] === undefined) throw new Error(`Missing ${world}: export every world`);
+        if (JSON.stringify({ producedBy: previous.producedBy, specification: previous.specification, configurations: previous.configurations, tla2tools: previous.tla2tools }) !== JSON.stringify(before)) throw new Error(`${world} was exported by another script, or from another specification, configuration or jar: export every world`);
+        worlds[world] = previous.worlds[world];
         continue;
       }
       worlds[world] = await exportWorld({ java: tools.java, jar: tools.jar, scratch, workers: Number(option("--workers") ?? "2") }, world, fv, kernels);
@@ -547,7 +545,7 @@ async function main() {
     if (check) {
       const committed = existsSync(OUTPUT) ? readFileSync(OUTPUT, "utf8") : "";
       if (committed !== text) refuseDifferentExport("specs/worker-hold/conformance.json", committed, text);
-      console.error("specs/worker-hold/conformance.json is what TLC exports now.");
+      console.error(`TLC matched the committed worker-hold export for worlds ${worldNames.join(", ")}.`);
     } else {
       writeFileSync(OUTPUT, text);
       pinArtifact("specs/worker-hold/conformance.json", text);

@@ -55,7 +55,7 @@ the function, so only TLC checks it.
 ## Run
 
 ```sh
-node scripts/tla-turnstile-probe-cache.mjs --jar tla2tools.jar [--java /path/to/java] [--workers 4]
+node scripts/tla-turnstile-probe-cache.mjs --jar "$PWD/tla2tools.jar" --workers 2
 ```
 
 It runs TLC once per form and property (36 runs) and fails unless every
@@ -83,5 +83,5 @@ table and the runner's `EXPECTED` array.
 e328da39445061e7285b016cd4a8ece3e7aa9de8c24e1bf260f5253a2e9c6124  specs/turnstile-probe-cache/TurnstileProbeCache.tla
 5691b1f67c035affa35626a68d119cd8a3f6ad78179ac8839644b78c322b5d00  specs/turnstile-probe-cache/current.cfg
 ea464e09736c9b261f4ccf4c659f02800dc7e420a7bc83cfc355bf5106a32a5d  scripts/tla-turnstile-probe-cache.mjs
-c858c384124d90cf73f71d9ab1bb114e77de75d3258a48faf309639b2f8d590d  scripts/tla-tools-lib.mjs
+ecff9d7ecd3a98d5a5988c9c4313e7804284c4cb2ba2b991845343975fd10bb5  scripts/tla-tools-lib.mjs
 ```

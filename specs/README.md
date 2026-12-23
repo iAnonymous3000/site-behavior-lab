@@ -8,7 +8,7 @@ each model.
 | Specification | What the checks cover |
 | --- | --- |
 | [Case machine](case-machine/README.md) | The investigation workspace's case and attempt transitions, authority checks and purge rules on five plans. CI compares the real machine with the committed export. |
-| [Turnstile probe cache](turnstile-probe-cache/README.md) | The public ingress preflight cache. The unit suite checks four observable properties. Only TLC checks the internal count of running probes. |
+| [Turnstile probe cache](turnstile-probe-cache/README.md) | The public ingress preflight cache. The unit suite checks five observable properties. Only TLC checks the internal count of running probes. |
 | [Shared-worker hold](worker-hold/README.md) | Historical browser observation model. Commit `9fb380e7` retired the scanner that used it, the replay suite and the TLA-HOLD rows. The model and its export remain available for reproduction. |
 
 The [formal verification register](../docs/formal-verification.md) describes
@@ -26,7 +26,10 @@ exporter also compares every state and event directly with the real machine.
 
 The separate `.github/workflows/tla-checks.yml` workflow was removed in
 commit `2bffb6d1`. It used to run TLC and sign a receipt. A green CI run
-today does not mean TLC ran again.
+today does not mean TLC ran again. The retired hosted receipt tool and its Linux runtime
+pin are available in that workflow's last revision. Local runs share the
+jar check in `scripts/tla-tools-lib.mjs`. A partial check reports only the
+selected plans or worlds and refuses unknown names.
 
 ## Reproduce an export
 
