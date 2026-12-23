@@ -258,10 +258,8 @@ export function buildVendorFootprintFromSnapshotV3(
         canonicalDomain: row.canonicalDomain,
         reportId: row.reportId,
         scannedAt: row.scannedAt,
-        category: stat.category ?? "tracked",
         requestCount: stat.requests,
-        ...(stat.requestIds ? { requestIds: stat.requestIds } : { requestCountApproximate: true }),
-        domainCount: stat.domains
+        ...(stat.requestIds ? { requestIds: stat.requestIds } : { requestCountApproximate: true })
       };
     })
     .filter((s): s is NonNullable<typeof s> => s !== null)

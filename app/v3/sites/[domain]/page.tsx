@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { partyKey } from "@/lib/domain-utils";
 import { notFound } from "next/navigation";
 import { staticAssetPath } from "@/app/client-runtime";
 import { SiteChrome } from "@/app/_components/site-chrome";
@@ -23,7 +24,7 @@ function safeDecodeDomain(raw: string): string | null {
     return null;
   }
   const normalized = decoded.trim().toLowerCase();
-  return isSiteHistoryDomainV3(normalized) ? normalized : null;
+  return isSiteHistoryDomainV3(normalized) ? partyKey(normalized) : null;
 }
 
 export async function generateMetadata(context: {

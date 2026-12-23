@@ -239,12 +239,9 @@ export class ReportIndexQueries {
     }
 
     if (filters.query && filters.query.trim()) {
-      const normalized = escapeLikePattern(normalizeSearchDomain(filters.query.slice(0, 128)));
-      clauses.push(
-        `(r.canonical_domain LIKE ? ESCAPE '\\' OR r.final_url LIKE ? ESCAPE '\\')`
-      );
-      const pat = `%${normalized}%`;
-      params.push(pat, pat);
+      const normalized = normalizeSearchDomain(filters.query.slice(0, 128));
+      clauses.push("(instr(r.canonical_domain, ?) > 0 OR instr(lower(r.final_url), ?) > 0)");
+      params.push(normalized, normalized);
     }
     if (filters.entity?.trim()) {
       const names = corpusVendorNamesV3(filters.entity);
@@ -405,9 +402,9 @@ export class ReportIndexQueries {
          )
          AND (lower(e.entity) = lower(?) OR (${supportedFootprintParent.sql} AND lower(e.parent_org) = lower(?)))
        ), totals AS (
-         SELECT canonical_domain, report_id, scanned_at, MIN(category) AS category,
+         SELECT canonical_domain, report_id, scanned_at,
                 json_group_array(DISTINCT entity) AS entities,
-                SUM(domain_count) AS domain_count, SUM(request_count) AS legacy_count,
+                SUM(request_count) AS legacy_count,
                 MIN(CASE WHEN json_array_length(request_ids) = request_count THEN 1 ELSE 0 END) AS has_ids
          FROM matched
          GROUP BY canonical_domain, report_id, scanned_at
@@ -429,13 +426,11 @@ export class ReportIndexQueries {
       canonicalDomain: String(r.canonical_domain),
       reportId: String(r.report_id),
       scannedAt: String(r.scanned_at),
-      category: String(r.category),
       requestCount: Number(r.request_count),
       matchedEntities: (JSON.parse(String(r.entities)) as string[]).sort(),
       ...(typeof r.request_ids === "string"
         ? { requestIds: (JSON.parse(r.request_ids) as number[]).sort((a, b) => a - b) }
-        : { requestCountApproximate: true }),
-      domainCount: Number(r.domain_count)
+        : { requestCountApproximate: true })
     }));
 
     return {
@@ -597,10 +592,6 @@ export class ReportIndexQueries {
       }))
     };
   }
-}
-
-function escapeLikePattern(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
 
 function normalizeSearchDomain(raw: string): string {

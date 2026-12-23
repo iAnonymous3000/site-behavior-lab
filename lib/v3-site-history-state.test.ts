@@ -97,12 +97,15 @@ test("the corpus route looks up the entire history domain, never a truncated pre
     }
   });
   const request = (name: string) => new Request("https://scanner.example/api/v3/corpus?domain=" + name);
-  const response = await route.GET(request(domain.toUpperCase()));
-  assert.deepEqual(await response.json(), { ok: true, domain, history: [], total: 0 });
+  const expected = [domain.split(".").slice(-2).join("."), "example.org", "tenant.github.io", "192.0.2.1"];
+  for (const [index, host] of [domain.toUpperCase(), "www.shop.example.org", "blog.tenant.github.io", "192.0.2.1"].entries()) {
+    const response = await route.GET(request(host));
+    assert.deepEqual(await response.json(), { ok: true, domain: expected[index], history: [], total: 0 });
+  }
   for (const invalid of [domain + "e", "", "%20", "empty..label", "site.-invalid", "a".repeat(64) + ".example"]) {
     assert.equal((await route.GET(request(invalid))).status, 400);
   }
-  assert.deepEqual(lookups, [domain, domain]);
+  assert.deepEqual(lookups, expected.flatMap(name => [name, name]));
 });
 
 test("history matches the stored domain case-insensitively, as the index does", async () => {

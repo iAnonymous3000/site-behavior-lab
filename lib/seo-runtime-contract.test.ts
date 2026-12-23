@@ -174,7 +174,7 @@ test("under the container build's settings the dynamic v3 pages' social cards na
   assert.equal(missing.alternates?.canonical, null);
 
   const sitesPage = loadTsxModule<PageMetadataModule<{ domain: string }>>("app/v3/sites/[domain]/page.tsx");
-  const site = await sitesPage.generateMetadata({ params: Promise.resolve({ domain: "Shop.Example" }) });
+  const site = await sitesPage.generateMetadata({ params: Promise.resolve({ domain: "www.store.Shop.Example" }) });
   assert.equal(site.alternates?.canonical, null);
   assert.equal(site.openGraph?.url, "https://scan.sitebehavior.org/v3/sites/shop.example");
   assert.equal(site.openGraph?.title, site.title);

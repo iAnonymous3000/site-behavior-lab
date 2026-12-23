@@ -14,7 +14,7 @@ function footprint(name: string, domain: string, requestIds: number[]): EntityFo
     name, corpusSites: 1, totalSites: 1, prevalencePct: 100,
     sites: [{
       canonicalDomain: domain, reportId: `report-${domain}`, scannedAt: "2026-12-16T00:00:00Z",
-      category: "analytics", domainCount: 1, requestCount: requestIds.length, requestIds
+      requestCount: requestIds.length, requestIds
     }]
   };
 }

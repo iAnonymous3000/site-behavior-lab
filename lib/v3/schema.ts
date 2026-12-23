@@ -2095,12 +2095,10 @@ export type EntityFootprintResultV3 = {
     reportId: string;
     scannedAt: string;
     matchedEntities?: string[];
-    category: string;
     requestCount: number;
     /** Distinct request rows within this report, when available. */
     requestIds?: number[];
     requestCountApproximate?: boolean;
-    domainCount: number;
   }[];
 };
 

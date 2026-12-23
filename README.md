@@ -464,10 +464,16 @@ The retired `POST /api/scan` returns `410 Gone`.
 | GET route | Response |
 |---|---|
 | `/api/v3/reports/:id` and `/api/v3/reports/:id/pdf` | Report JSON and printable PDF |
-| `/api/v3/corpus` | Published reports. Add `?domain=example.org` for site history or `?view=stats` for totals. |
+| `/api/v3/corpus` | Published reports. Use `?domain=example.org` for site history, `?view=stats` for totals or `?footprint=Alphabet` for vendor coverage. |
 | `/api/v3/watches/diff?previous=<id>&current=<id>` | Differences between two saved reports |
 | `/api/reports/:id` and `/api/reports/:id/pdf` | Historical v1/v2 report JSON and PDF |
 | `/api/health` | Scanner readiness and build revision |
+
+History groups hosts by registrable site, including private hosting suffixes.
+Check the returned `domain` to see which site was queried. For a partial host
+search, use `?q=shop`. The API rejects unknown, repeated or incompatible
+filters with HTTP 400. Vendor coverage lists matched services and request
+counts. It omits the ambiguous per-site category and domain total.
 
 ## The command line
 

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { partyKey } from "@/lib/domain-utils";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
@@ -33,6 +34,31 @@ const VALID_SORTS = new Set<NonNullable<CorpusQueryFiltersV3["sort"]>>([
   "cookies"
 ]);
 
+const FLAG_FILTERS = new Set(["allHistory", "keystrokes", "cname", "sgtm", "fingerprinting"]);
+const LIST_FILTERS = new Set(["q", "entity", "parentOrg", "region", "category", "sort", "limit", "offset",
+  "minThirdPartyDomains", ...FLAG_FILTERS]);
+
+// Each view has its own parameters. Never present an unfiltered answer as
+// the result of a misspelled, repeated or incompatible filter.
+function validQuery(params: URLSearchParams): boolean {
+  const allowed = params.has("view") ? new Set(["view"])
+    : params.has("domain") ? new Set(["domain", "limit", "offset"])
+    : params.has("footprint") ? new Set(["footprint", "limit"]) : LIST_FILTERS;
+  const seen = new Set<string>();
+  for (const [key, raw] of params) {
+    if (seen.has(key) || !allowed.has(key)) return false;
+    seen.add(key);
+    if (key === "view" && raw !== "stats") return false;
+    if (key === "footprint" && !raw.trim()) return false;
+    if (key === "category" && !VALID_CATEGORIES.has(raw.trim() as ServiceCategoryV3)) return false;
+    if (key === "sort" && !VALID_SORTS.has(raw.trim() as NonNullable<CorpusQueryFiltersV3["sort"]>)) return false;
+    if (FLAG_FILTERS.has(key) && raw !== "1" && raw !== "0") return false;
+    if ((key === "limit" || key === "minThirdPartyDomains") &&
+        (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || (key === "limit" && !Number(raw)))) return false;
+  }
+  return true;
+}
+
 export function OPTIONS(request: Request): Response {
   return corsPreflight(request);
 }
@@ -49,6 +75,11 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
     const offset = Number(offsets[0] ?? 0);
     if (offsets.length > 1 || (offsets.length && !/^[0-9]+$/.test(offsets[0])) || !Number.isSafeInteger(offset)) {
       return NextResponse.json({ ok: false, error: "The offset must be a single non-negative safe integer." }, {
+        status: 400, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" }
+      });
+    }
+    if (!validQuery(params)) {
+      return NextResponse.json({ ok: false, error: "Invalid corpus filter or view." }, {
         status: 400, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" }
       });
     }
@@ -81,11 +112,12 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
       return NextResponse.json({ ok: true, footprint });
     }
 
-    const domain = params.get("domain")?.trim().toLowerCase();
-    if (domain !== undefined) {
-      if (!isSiteHistoryDomainV3(domain)) {
+    const requestedHost = params.get("domain")?.trim().toLowerCase();
+    if (requestedHost !== undefined) {
+      if (!isSiteHistoryDomainV3(requestedHost)) {
         return NextResponse.json({ ok: false, error: "Invalid site history domain." }, { status: 400 });
       }
+      const domain = partyKey(requestedHost);
       const limit = parsePositiveInt(params.get("limit"), 25, 100);
       const now = new Date().toISOString();
       const [history, total] = await Promise.all([
@@ -95,17 +127,8 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
       return NextResponse.json({ ok: true, domain, history, total });
     }
 
-    const rawCategory = params.get("category")?.trim();
-    const category =
-      rawCategory && VALID_CATEGORIES.has(rawCategory as ServiceCategoryV3)
-        ? (rawCategory as ServiceCategoryV3)
-        : undefined;
-
-    const rawSort = params.get("sort")?.trim();
-    const sort =
-      rawSort && VALID_SORTS.has(rawSort as NonNullable<CorpusQueryFiltersV3["sort"]>)
-        ? (rawSort as NonNullable<CorpusQueryFiltersV3["sort"]>)
-        : "newest";
+    const category = params.get("category")?.trim() as ServiceCategoryV3 | undefined;
+    const sort = (params.get("sort")?.trim() ?? "newest") as NonNullable<CorpusQueryFiltersV3["sort"]>;
 
     const filters: CorpusQueryFiltersV3 = {
       query: params.get("q")?.trim().slice(0, 128) || undefined,
@@ -118,7 +141,7 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
       hasCnameCloaks: params.get("cname") === "1",
       hasServerSideTagging: params.get("sgtm") === "1",
       hasFingerprinting: params.get("fingerprinting") === "1",
-      minThirdPartyDomains: parseOptionalInt(params.get("minThirdPartyDomains")),
+      minThirdPartyDomains: params.has("minThirdPartyDomains") ? Number(params.get("minThirdPartyDomains")) : undefined,
       sort,
       limit: parsePositiveInt(params.get("limit"), 50, 200),
       offset
@@ -135,14 +158,5 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
 }
 
 function parsePositiveInt(raw: string | null, fallback: number, max: number): number {
-  if (!raw) return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 1) return fallback;
-  return Math.min(max, Math.floor(n));
-}
-
-function parseOptionalInt(raw: string | null): number | undefined {
-  if (!raw) return undefined;
-  const n = Number(raw);
-  return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+  return raw === null ? fallback : Math.min(max, Number(raw));
 }

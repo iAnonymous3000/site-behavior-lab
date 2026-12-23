@@ -22,6 +22,15 @@ test("unrepresentable corpus offsets are refused before hydration or SQLite", as
       assert.match((await res.json()).error, /offset/i);
     }
   }
+  for (const query of [
+    "category=bogus", "sort=bogus", "view=unknown", "fingerprinting=true", "keystrokes=2", "cname=",
+    "sgtm=00", "allHistory=no", "minThirdPartyDomains=-1", "minThirdPartyDomains=1e2", "limit=0",
+    "category=other&category=analytics", "view=stats&q=shop", "notAFilter=1", "domain=shop.example&keystrokes=1"
+  ]) {
+    const response = await route.GET(new Request("https://scanner.example/api/v3/corpus?" + query));
+    assert.equal(response.status, 400, query);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  }
   assert.equal(opens, 0);
 });
 
@@ -70,7 +79,7 @@ test("snapshot filters and order match the live corpus route over the same sites
   };
   for (const q of [
     "  HTTPS://www.Shop.example:443/other/path?q=1#part  ", "www.news.example", "SHOP", "under_score",
-    "under%score", "underXscore", "example https", "https://", "missing.example",
+    "a".repeat(97), "%_".repeat(61), "under%score", "underXscore", "example https", "https://", "missing.example",
     "shop.example".padEnd(128) + "ignored by the API"
   ]) await check({ q });
   for (const sort of ["newest", "tracking-requests", "third-parties", "cookies"]) await check({ sort });
