@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // Temporary, token-gated scanner for measurement comparisons and durable
-  // replay canaries. Keep public scans disabled and storage isolated.
+  // Temporary, token-gated scanner for measurement comparisons.
+  // Keep public scans disabled and storage isolated.
   "name": "site-behavior-lab-scanner-staging",
   "main": "cloudflare/container-worker.ts",
   "compatibility_date": "2026-06-19",

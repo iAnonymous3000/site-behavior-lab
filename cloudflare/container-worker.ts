@@ -83,7 +83,6 @@ import {
   encryptedWatchAccessTokenIsIsolated,
   encryptedWatchAccessTokenMatches,
   encryptedWatchPayloadFromPreparation,
-  isEncryptedWatchCreationBody,
   parseEncryptedWatchPublicPath
 } from "../lib/encrypted-watch-edge-wiring";
 import {
@@ -227,7 +226,6 @@ import {
   type PublicScanRateLimitResult
 } from "../lib/public-scan-rate-limit-store";
 import {
-  awaitDurableScanJobAdmissionStep,
   chooseDurableScanJobPumpWakeAt,
   DurableScanJobAdmissionTimeoutError,
   durablePumpReuseNeedsAlarmKick,
@@ -1880,7 +1878,7 @@ export class ScannerContainer extends Container<Env> {
       throwIfDurablePumpAborted(context.signal);
     } catch (error) {
       if (context.signal.aborted) throw durablePumpAbortReason(context.signal);
-      await this.failEncryptedWatchClaim(claim, "payload-invalid", context.signal);
+      await this.failEncryptedWatchClaim(claim, context.signal);
       return false;
     }
 
@@ -1893,7 +1891,7 @@ export class ScannerContainer extends Container<Env> {
       );
     } catch (error) {
       if (context.signal.aborted) throw durablePumpAbortReason(context.signal);
-      await this.failEncryptedWatchClaim(claim, "prepare-unavailable", context.signal);
+      await this.failEncryptedWatchClaim(claim, context.signal);
       return false;
     }
     let preparation: DurableScanJobPreparation | null;
@@ -1903,7 +1901,7 @@ export class ScannerContainer extends Container<Env> {
       throwIfDurablePumpAborted(context.signal);
     } catch (error) {
       if (context.signal.aborted) throw durablePumpAbortReason(context.signal);
-      await this.failEncryptedWatchClaim(claim, "prepare-invalid", context.signal);
+      await this.failEncryptedWatchClaim(claim, context.signal);
       return false;
     }
     const retained = preparation ? encryptedWatchPayloadFromPreparation(preparation) : null;
@@ -1913,7 +1911,7 @@ export class ScannerContainer extends Container<Env> {
       !retained ||
       JSON.stringify(retained) !== JSON.stringify(payload)
     ) {
-      await this.failEncryptedWatchClaim(claim, "prepare-refused", context.signal);
+      await this.failEncryptedWatchClaim(claim, context.signal);
       return false;
     }
 
@@ -1958,14 +1956,13 @@ export class ScannerContainer extends Container<Env> {
       if (context.signal.aborted) throw durablePumpAbortReason(context.signal);
       if (error instanceof EncryptedWatchStateError && error.code === "lease-invalid") return false;
       if (error instanceof DurableAdmittedAtSkewError) refuseDurableAdmittedAtSkew(error);
-      await this.failEncryptedWatchClaim(claim, "admission-refused", context.signal);
+      await this.failEncryptedWatchClaim(claim, context.signal);
       return false;
     }
   }
 
   private async failEncryptedWatchClaim(
     claim: EncryptedWatchClaim,
-    _errorCode: string,
     signal?: AbortSignal
   ): Promise<void> {
     try {
@@ -2873,22 +2870,24 @@ export default {
       return privateRouteNotFound();
     }
 
-    // A fault-enabled staging origin is gated as one unit, not merely at scan
-    // and status routes. Reject untrusted health/report/asset traffic before
-    // any getContainer call so outside requests cannot wake a past-due alarm
-    // during the canary's deliberate no-request window. Private coordinator
-    // callbacks were authenticated above and never use this public token.
+    // This HEAD-only Worker check returns coarse location and never touches
+    // a container. The scanner cannot send a staging credential to it.
+    if (decodedPathname === EXIT_PATH) return exitResponse(request, request.cf);
+
+    // Keep the staging access gate ahead of every container-backed route.
     if (durableReplayFaultIngressIntent(env)) {
-      if (durableReplayFaultConfig(env).status !== "ready") {
-        return durableUnavailableResponse(request, env);
+      const config = durableReplayFaultConfig(env);
+      if (config.status !== "ready") {
+        console.error("Staging access gate is not fully configured.", config.status === "disabled"
+          ? ["SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULTS must be enabled on this staging origin."]
+          : config.reasons);
+        return stagingUnavailableResponse(request, env);
       }
       const expectedToken = env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim() ?? "";
       if (!(await scanAccessTokenMatches(request.headers, expectedToken))) {
         return gateErrorResponse(new EdgeScanGateError("Unauthorized staging request.", 401), request, env);
       }
     }
-
-    if (decodedPathname === EXIT_PATH) return exitResponse(request, request.cf);
 
     // The public evidence catalogue never needs a scanner or a Durable
     // Object. Also terminate unsupported methods and subpaths at the edge.
@@ -3255,13 +3254,7 @@ function requireDurableScanJobInternalToken(env: Env): string {
 async function handleEncryptedWatchCreation(request: Request, env: Env): Promise<Response> {
   try {
     return await withDurableScanJobAdmissionDeadline(
-      (signal, commitNotAfter) =>
-        handleEncryptedWatchCreationWithinDeadline(
-          request,
-          env,
-          signal,
-          commitNotAfter
-        ),
+      (signal) => handleEncryptedWatchCreationWithinDeadline(request, env, signal),
       { signal: request.signal }
     );
   } catch (error) {
@@ -3283,8 +3276,7 @@ async function handleEncryptedWatchCreation(request: Request, env: Env): Promise
 async function handleEncryptedWatchCreationWithinDeadline(
   request: Request,
   env: Env,
-  signal: AbortSignal,
-  commitNotAfter: number
+  signal: AbortSignal
 ): Promise<Response> {
   throwIfDurableScanJobAdmissionAborted(signal);
   // Public self-service creation uses the ordinary scan gate below. A staging
@@ -3369,233 +3361,9 @@ async function handleEncryptedWatchCreationWithinDeadline(
   } catch {
     return encryptedWatchUnavailableResponse(request, env);
   }
-  // Recovery is the only thing creation does while the feature is off. The
-  // deployment can never commit a new watch, so it must not redeem the
-  // caller's one-shot Turnstile token, preflight quota, or parse the body.
-  if (encryptedWatchesFlagState(env[ENCRYPTED_WATCHES_ENV]) !== "enabled") {
-    return encryptedWatchNotFoundResponse(request, env);
-  }
-
-  const body = await readRequestBodyWithinLimit(request, MAX_BODY_BYTES, {
-    signal,
-    timeoutMs: REQUEST_BODY_OPERATION_TIMEOUT_MS
-  });
-  if (body === null) {
-    return gateErrorResponse(new EdgeScanGateError("The scheduled-rescan request is too large.", 413), request, env);
-  }
-  let creation: unknown;
-  try {
-    creation = JSON.parse(body);
-  } catch {
-    creation = null;
-  }
-  if (!isEncryptedWatchCreationBody(creation)) {
-    return gateErrorResponse(
-      new EdgeScanGateError("Scheduled rescans require one URL, device, and GPC setting with no comparisons.", 400),
-      request,
-      env
-    );
-  }
-  const requestedPayload: EncryptedWatchPayload = {
-    version: 1,
-    target: { url: creation.url },
-    options: {
-      device: creation.device,
-      gpcEnabled: creation.gpcEnabled,
-      reportMode: "r2",
-      comparison: "none"
-    }
-  };
-
-  let rateLimit: PublicScanRateLimitCharge | null;
-  try {
-    rateLimit = await gateScanRequest(request, body, env, "defer", signal);
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return gateErrorResponse(error, request, env);
-  }
-  if (!rateLimit || rateLimit.cost !== 1) return encryptedWatchUnavailableResponse(request, env);
-
-  // Import long-lived Worker-only keys only after access, human challenge, and
-  // quota preflight. Tokenless traffic must not reach WebCrypto/config work.
-  let config: DurableScanJobConfig;
-  try {
-    config = requireDurableScanJobConfig(env);
-    const watchConfig = requireEncryptedWatchConfig(env);
-    await Promise.all([
-      importDurableScanJobEncryptionKey(config.encryptionKey),
-      importEncryptedWatchKeyring(watchConfig)
-    ]);
-  } catch {
-    if (signal.aborted) throw durableAdmissionAbortReason(signal);
-    return encryptedWatchUnavailableResponse(request, env);
-  }
-  throwIfDurableScanJobAdmissionAborted(signal);
-
-  let preparedResponse: Response;
-  try {
-    const prepareUrl = new URL(request.url);
-    prepareUrl.pathname = `${DURABLE_SCAN_JOB_NODE_PATH_PREFIX}/prepare-watch`;
-    prepareUrl.search = "";
-    preparedResponse = await awaitDurableScanJobAdmissionStep(
-      () =>
-        forwardToContainer(
-          new Request(prepareUrl, {
-            method: "POST",
-            // Access, Turnstile, capability, forwarding, and declared-length
-            // headers terminate at the edge. The private Node boundary receives
-            // only this content type plus the server-injected internal token.
-            headers: { "content-type": "application/json; charset=utf-8" },
-            body: JSON.stringify(requestedPayload),
-            signal
-          }),
-          env,
-          config.internalToken
-        ),
-      signal
-    );
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return encryptedWatchUnavailableResponse(request, env);
-  }
-  const preparation = readDurableScanJobPreparation(preparedResponse);
-  const payload = preparation ? encryptedWatchPayloadFromPreparation(preparation) : null;
-  const nodeStatus = preparedResponse.status;
-  let nodeBody: Uint8Array;
-  try {
-    nodeBody = await awaitDurableScanJobAdmissionStep(
-      () => readDurableScanJobInternalResponseBytes(preparedResponse, signal),
-      signal
-    );
-  } catch (error) {
-    if (signal.aborted) throw error;
-    nodeBody = new Uint8Array();
-  }
-  throwIfDurableScanJobAdmissionAborted(signal);
-  if (
-    nodeStatus !== 202 ||
-    !preparation ||
-    !payload ||
-    JSON.stringify(payload) !== JSON.stringify(requestedPayload)
-  ) {
-    // Public validation errors from the same Node gate remain useful, but the
-    // private preparation header and internal credential never cross back.
-    if (nodeStatus >= 400 && nodeStatus < 500) {
-      const headers = new Headers({
-        ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store"
-      });
-      return new Response(new Uint8Array(nodeBody), { status: nodeStatus, headers });
-    }
-    return encryptedWatchUnavailableResponse(request, env);
-  }
-
-  let result: EncryptedWatchAdmissionResult;
-  try {
-    result = await awaitDurableScanJobAdmissionStep<EncryptedWatchAdmissionResult>(
-      () =>
-        scanner.admitEncryptedWatchPreparation(
-          preparation,
-          payload,
-          rateLimit,
-          capabilityToken,
-          commitNotAfter
-        ) as unknown as PromiseLike<EncryptedWatchAdmissionResult>,
-      signal
-    );
-  } catch (error) {
-    if (signal.aborted) throw error;
-    // The caller already holds the exact capability material. Recover a lost
-    // RPC response only from an exact authoritative watch/job linkage; unlike
-    // minting solely inside the DO, a committed watch can never become an
-    // inaccessible 30-day orphan merely because the response was lost.
-    try {
-      const recovered = await scanner.findEncryptedWatch(edgeCredential.watchId, edgeCredential.tokenHash);
-      if (!recovered) {
-        return encryptedWatchUnavailableResponse(request, env);
-      }
-      return encryptedWatchJsonResponse(
-        publicEncryptedWatchSnapshot(recovered, edgeCredential.token),
-        201,
-        request,
-        env
-      );
-    } catch {
-      return encryptedWatchUnavailableResponse(request, env);
-    }
-  }
-  if (result.status === "rate-limited") {
-    try {
-      const existing = await scanner.findEncryptedWatch(edgeCredential.watchId, edgeCredential.tokenHash);
-      if (existing) {
-        return encryptedWatchJsonResponse(
-          publicEncryptedWatchSnapshot(existing, capabilityToken),
-          201,
-          request,
-          env
-        );
-      }
-    } catch {
-      // Preserve the authoritative quota result when no exact recovery exists.
-    }
-    return gateErrorResponse(new DurableScanJobRateLimitError(rateLimit.scope, result.retryAfterSeconds), request, env);
-  }
-  if (result.status === "expired") {
-    return encryptedWatchUnavailableResponse(request, env);
-  }
-  if (result.status === "refused") {
-    try {
-      const existing = await scanner.findEncryptedWatch(edgeCredential.watchId, edgeCredential.tokenHash);
-      if (existing) {
-        return encryptedWatchJsonResponse(
-          publicEncryptedWatchSnapshot(existing, capabilityToken),
-          201,
-          request,
-          env
-        );
-      }
-    } catch {
-      // Fall through to the same generic refusal below.
-    }
-    return encryptedWatchUnavailableResponse(request, env);
-  }
-  if (
-    result.capability !== edgeCredential.token ||
-    !encryptedWatchAdmissionProofMatches(result.snapshot, preparation, edgeCredential.watchId)
-  ) {
-    return encryptedWatchUnavailableResponse(request, env);
-  }
-  return encryptedWatchJsonResponse(
-    publicEncryptedWatchSnapshot(result.snapshot, edgeCredential.token),
-    201,
-    request,
-    env
-  );
-}
-
-function encryptedWatchAdmissionProofMatches(
-  snapshot: EncryptedWatchSnapshot | null,
-  preparation: DurableScanJobPreparation,
-  watchId: string
-): snapshot is EncryptedWatchSnapshot {
-  if (
-    !snapshot ||
-    snapshot.watchId !== watchId ||
-    snapshot.createdAt !== preparation.payload.admittedAt ||
-    snapshot.runCount < 1
-  ) {
-    return false;
-  }
-  const initial = snapshot.history[0];
-  return Boolean(
-    initial &&
-      initial.runNumber === 1 &&
-      initial.outcome === "admitted" &&
-      initial.jobId === preparation.submission.jobId &&
-      initial.reportId === preparation.submission.reportId &&
-      initial.admittedAt === preparation.payload.admittedAt
-  );
+  // Only an existing capability can be recovered. No flag may create a
+  // new job, spend a Turnstile token or forward a body to a retired route.
+  return encryptedWatchNotFoundResponse(request, env);
 }
 
 async function handleEncryptedWatchItem(
@@ -3893,8 +3661,8 @@ function privateControlResponse(status: number): Response {
   return new Response(null, { status, headers: { "cache-control": "no-store" } });
 }
 
-function durableUnavailableResponse(request: Request, env: Env): Response {
-  return new Response(JSON.stringify({ ok: false, error: "Durable scan jobs are temporarily unavailable." }), {
+function stagingUnavailableResponse(request: Request, env: Env): Response {
+  return new Response(JSON.stringify({ ok: false, error: "The staging access gate is not fully configured." }), {
     status: 503,
     headers: {
       ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
@@ -4213,18 +3981,14 @@ async function patchHealthResponse(response: Response, env: Env, signal?: AbortS
       }
       health.checks = {
         ...(typeof health.checks === "object" && health.checks ? health.checks : {}),
-        durableJobs: durableJobs.check,
-        encryptedWatches: encryptedWatches.check
+        // The legacy readiness fields describe configuration and are still
+        // consumed by the measurement canary. They cannot enable admission.
+        durableJobs: { ...durableJobs.check, retired: true },
+        encryptedWatches: { ...encryptedWatches.check, retired: true }
       };
       health.capabilities = {
         ...(typeof health.capabilities === "object" && health.capabilities ? health.capabilities : {}),
-        // The public browser has no operator secret. Keep its creation surface
-        // hidden on a canary/operator deployment that requires the optional
-        // watch-only second factor; external canaries can still exercise it.
-        scheduledRescans:
-          encryptedWatches.check.readiness === "ready" &&
-          encryptedWatches.check.creationAuthorization === "public" &&
-          refusals.length === 0
+        scheduledRescans: false
       };
       if (refusals.length > 0) {
         health.status = "degraded";
@@ -4571,27 +4335,26 @@ async function gateScanRequest(
   request: Request,
   body: string,
   env: Env,
-  chargeMode: "charge" | "defer" | "investigate",
+  chargeMode: "charge" | "investigate",
   signal: AbortSignal
 ): Promise<PublicScanRateLimitCharge | null> {
   // The attempt ceiling applies even to rejected bodies. Validate the hosted
   // plan before redeeming a challenge, spending visit quota or forwarding.
-  // Deferred jobs use the separate historical admission format.
   const investigating = chargeMode === "investigate";
   const plan = investigating ? parseInvestigation(body)
-    : chargeMode === "charge" ? parseHostedScanPlan(body, Boolean(env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim())) : null;
-  if (plan && !plan.ok) {
+    : parseHostedScanPlan(body, Boolean(env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim()));
+  if (!plan.ok) {
     const key = env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim();
     if (key && !(await scanAccessTokenMatches(request.headers, key))) {
       throw new EdgeScanGateError("Unauthorized scan request.", 401, "access-key-required");
     }
     throw new EdgeScanGateError(plan.message, plan.status, plan.cause);
   }
-  const payload: ScanGatePayload = plan ? plan.raw : parseScanGatePayload(body);
+  const payload: ScanGatePayload = plan.raw;
   // Hosted plans validate comparison limits before reaching this point.
   // Investigations and scheduled rescans accept only their own closed shapes.
   const clientHash = await publicClientHash(request.headers);
-  const cost = investigating ? INVESTIGATION_COST : scanTokenCost(plan && "request" in plan ? plan.request : payload);
+  const cost = investigating ? INVESTIGATION_COST : scanTokenCost("request" in plan ? plan.request : payload);
   const expectedMonitorToken = env.SITE_BEHAVIOR_LAB_SYNTHETIC_MONITOR_TOKEN?.trim();
   const suppliedMonitorToken = request.headers.get(SYNTHETIC_MONITOR_TOKEN_HEADER)?.trim();
   if (
@@ -4602,18 +4365,7 @@ async function gateScanRequest(
     if (investigating || !isProductionSyntheticScanPayload(payload)) {
       throw new EdgeScanGateError("The synthetic monitor credential is limited to its fixed scan contract.", 400);
     }
-    if (chargeMode === "charge") return null;
-    // A future durable production lane charges the monitor like other trusted
-    // operator traffic, never against a visitor's public quota.
-    const rateLimit: PublicScanRateLimitCharge = {
-      scope: "authenticated",
-      clientHash,
-      cost,
-      perMinute: AUTHENTICATED_SCAN_RATE_LIMIT_PER_MINUTE,
-      perDay: null
-    };
-    await assertScanRateLimitAvailable(rateLimit, env);
-    return rateLimit;
+    return null;
   }
   const expectedToken = env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim();
   if (expectedToken) {
@@ -4621,9 +4373,7 @@ async function gateScanRequest(
       throw new EdgeScanGateError("Unauthorized scan request.", 401, "access-key-required");
     }
     if (chargeMode === "charge") return null;
-    // The non-durable token path continues to use Node's process-local limiter.
-    // Durable admission needs the equivalent policy inside the authoritative DO
-    // transaction, with no daily window (matching the prior Node semantics).
+    // Authenticated investigations still use their own quota transaction.
     const rateLimit: PublicScanRateLimitCharge = {
       scope: "authenticated",
       clientHash,
@@ -4631,8 +4381,6 @@ async function gateScanRequest(
       perMinute: AUTHENTICATED_SCAN_RATE_LIMIT_PER_MINUTE,
       perDay: null
     };
-    if (investigating) return rateLimit;
-    await assertScanRateLimitAvailable(rateLimit, env);
     return rateLimit;
   }
 
@@ -4680,11 +4428,6 @@ async function gateScanRequest(
     );
   }
 
-  if (chargeMode === "defer") {
-    if (!secret) await assertScanRateLimitAvailable(rateLimit, env);
-    return rateLimit;
-  }
-
   // The caller charges the investigation immediately and keeps the
   // transaction receipt on the Worker until the scanner responds.
   if (investigating) return rateLimit;
@@ -4729,17 +4472,6 @@ async function assertScanRateLimitAvailable(
   }
 }
 
-function parseScanGatePayload(body: string): ScanGatePayload {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    return parsed && typeof parsed === "object" ? (parsed as ScanGatePayload) : {};
-  } catch {
-    // A malformed body cannot scan; the container returns the proper 400. Treat it
-    // as a minimum-cost request with no Turnstile token for gating purposes.
-    return {};
-  }
-}
-
 function gateErrorResponse(error: unknown, request: Request, env: Env): Response {
   const publicError = toPublicError(error);
   // The Worker and the Node route are two producers of one contract. Both emit
@@ -4779,10 +4511,6 @@ function assertDurableAdmissionCommitActive(commitNotAfter: number, now = Date.n
     throw new Error("Invalid durable scan-job admission clock.");
   }
   if (now >= commitNotAfter) throw new DurableScanJobAdmissionDeadlineExpiredError();
-}
-
-function durableAdmissionAbortReason(signal: AbortSignal): unknown {
-  return signal.reason ?? new DOMException("The durable admission operation was aborted.", "AbortError");
 }
 
 function durablePumpRequestSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {

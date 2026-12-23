@@ -445,13 +445,12 @@ test("Worker keeps the durable coordinator and pump separate from public scan su
   assert.doesNotMatch(source, /\.findStagingDurableReplayFault\(/);
 });
 
-test("public v3 scans charge up front and only watch creation defers the charge", async () => {
+test("public v3 scans charge up front and retired watch lookups never spend a token", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
   const fetchHandler = sliceBetween(source, "export default", "type DurableScanJobConfig", "source");
-  const gate = sliceBetween(source, "async function gateScanRequest", "function parseScanGatePayload", "source");
-  const watch = sliceBetween(source, "async function handleEncryptedWatchCreationWithinDeadline(", "function encryptedWatchAdmissionProofMatches(", "source");
+  const gate = sliceBetween(source, "async function gateScanRequest", "function gateErrorResponse", "source");
 
-  assert.equal(source.match(/\bawait gateScanRequest\(/g)?.length, 2, "recheck every submission path");
+  assert.equal(source.match(/\bawait gateScanRequest\(/g)?.length, 1, "recheck every submission path");
   const gateChecked = requireIndex(fetchHandler, 'await gateScanRequest(request, body, env, investigation ? "investigate" : "charge", request.signal)');
   const charged = requireIndex(fetchHandler, "charge = await checkInvestigationQuota(env, rateLimit, true)");
   const admitted = requireIndex(fetchHandler, "admitted = { scope: plan.intent.version !== LEGACY_VERSION ? plan.intent : null, charge }");
@@ -460,19 +459,10 @@ test("public v3 scans charge up front and only watch creation defers the charge"
     "v3 must gate the submission before binding the admitted investigation scope and forwarding");
   assert.ok(source.includes("issueAtEnd(response, investigationAdmitted.scope,"),
     "the issuer must check the scope recorded at admission");
-  assert.ok(
-    requireIndex(watch, 'await gateScanRequest(request, body, env, "defer", signal)') <
-      requireIndex(watch, "new Request(prepareUrl"),
-    "watch creation must preflight quota before requesting preparation"
-  );
   assert.match(gate, /if \(chargeMode === "charge"\) return null/);
   assert.match(
     gate,
     /scope: "authenticated",[\s\S]*cost,[\s\S]*perMinute: AUTHENTICATED_SCAN_RATE_LIMIT_PER_MINUTE,[\s\S]*perDay: null/
-  );
-  assert.match(
-    gate,
-    /scope: "public"[\s\S]*if \(chargeMode === "defer"\) \{[\s\S]*await assertScanRateLimitAvailable\(rateLimit, env\);[\s\S]*return rateLimit/
   );
   assert.ok(
     requireIndex(gate, "if (token) {", "gate") <
@@ -481,14 +471,10 @@ test("public v3 scans charge up front and only watch creation defers the charge"
       requireIndex(gate, "else await assertScanRateLimitAvailable(rateLimit, env)", "gate") &&
     requireIndex(gate, "else await assertScanRateLimitAvailable(rateLimit, env)", "gate") <
       requireIndex(gate, "await assertTurnstileToken(", "gate") &&
-    requireIndex(gate, "await assertTurnstileToken(", "gate") < requireIndex(gate, 'if (chargeMode === "defer")', "gate") &&
-    requireIndex(gate, 'if (chargeMode === "defer")', "gate") < requireIndex(gate, "chargePublicScanRateLimit(rateLimit)", "gate"),
-    "check available quota before redemption, then charge atomically unless watch creation owns the charge"
+    requireIndex(gate, "await assertTurnstileToken(", "gate") < requireIndex(gate, "chargePublicScanRateLimit(rateLimit)", "gate"),
+    "check available quota before redemption, then charge atomically"
   );
-  assert.match(
-    gate,
-    /scope: "authenticated"[\s\S]*await assertScanRateLimitAvailable\(rateLimit, env\);[\s\S]*return rateLimit/
-  );
+  assert.doesNotMatch(gate, /"defer"/);
   assert.match(
     gate,
     /async function assertScanRateLimitAvailable[\s\S]*try \{[\s\S]*peekPublicScanRateLimit\(rateLimit\)[\s\S]*catch \(error\)[\s\S]*Could not check scan quota\.[\s\S]*Scan quota is temporarily unavailable\.[\s\S]*503/
@@ -498,9 +484,8 @@ test("public v3 scans charge up front and only watch creation defers the charge"
     /catch \(error\)[\s\S]*throw error/,
     "DO quota preflight failures must never expose raw storage or RPC errors"
   );
-  assert.match(watch, /result\.status === "rate-limited"/);
-  assert.match(watch, /return gateErrorResponse\(new DurableScanJobRateLimitError\(rateLimit\.scope, result\.retryAfterSeconds\), request, env\)/);
 });
+
 
 test("DO scan-admission recovery helper charges its dedicated limiter before capability lookup", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
@@ -508,13 +493,12 @@ test("DO scan-admission recovery helper charges its dedicated limiter before cap
   assert.match(containerMethod, /transactionSync\([\s\S]*findScanAdmissionRateLimited\(/);
 });
 
-test("active scan, watch, and private coordinator body reads are finite and caller-cancellable", async () => {
+test("active scan and private coordinator body reads are finite and caller-cancellable", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
   const fetchHandler = sliceBetween(source, "export default", "type DurableScanJobConfig", "source");
-  const watchCreation = sliceBetween(source, "async function handleEncryptedWatchCreationWithinDeadline(", "function encryptedWatchAdmissionProofMatches(", "source");
   const coordinator = sliceBetween(source, "async function handleDurableScanJobCoordinatorRequest(", "function durableCoordinatorOwner(", "source");
 
-  for (const section of [fetchHandler, watchCreation, coordinator]) {
+  for (const section of [fetchHandler, coordinator]) {
     assert.match(
       section,
       /readRequestBodyWithinLimit\([\s\S]*signal(?:: request\.signal)?,[\s\S]*timeoutMs: REQUEST_BODY_OPERATION_TIMEOUT_MS/
@@ -678,7 +662,7 @@ test("Worker health performs the edge key upgrade and fail-closed downgrade", as
   );
   assert.match(
     fetchHandler,
-    /durableReplayFaultIngressIntent\(env\)[\s\S]*durableReplayFaultConfig\(env\)\.status !== "ready"[\s\S]*scanAccessTokenMatches\(request\.headers, expectedToken\)/
+    /durableReplayFaultIngressIntent\(env\)[\s\S]*const config = durableReplayFaultConfig\(env\)[\s\S]*config\.status !== "ready"[\s\S]*scanAccessTokenMatches\(request\.headers, expectedToken\)/
   );
   const healthCheck = sliceBetween(source, "export async function durableJobsEdgeHealthCheck", "async function gateScanRequest", "source");
   assert.ok(
@@ -742,7 +726,7 @@ test("both a quota preflight and a concurrent charge refusal carry Retry-After",
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
   const rateError = sliceBetween(source, "class DurableScanJobRateLimitError", "class DurableScanJobAdmissionDeadlineExpiredError", "source");
   assert.match(rateError, /429,\s*"request-limit",\s*retryAfterSeconds/);
-  const quota = sliceBetween(source, "async function gateScanRequest", "function parseScanGatePayload", "source");
+  const quota = sliceBetween(source, "async function gateScanRequest", "function gateErrorResponse", "source");
   assert.match(quota, /if \(!decision\.allowed\)[\s\S]*new DurableScanJobRateLimitError\(rateLimit.scope, decision.retryAfterSeconds\)/);
   assert.match(quota, /if \(!charge\.allowed\)[\s\S]*429,\s*"request-limit",\s*charge.retryAfterSeconds/);
   const gate = sliceBetween(source, "function gateErrorResponse(", "function refuseDurableAdmittedAtSkew(", "source");

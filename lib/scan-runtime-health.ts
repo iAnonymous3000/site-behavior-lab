@@ -79,6 +79,8 @@ export type ScanRuntimeHealth = {
      * before upgrading the effective posture to `ready`.
      */
     durableJobs?: {
+      /** Retired public admission. Remaining fields describe legacy configuration. */
+      retired?: true;
       requested: boolean;
       enabled: boolean;
       readiness: DurableScanJobsReadiness;
@@ -98,6 +100,8 @@ export type ScanRuntimeHealth = {
      * scheduling state before advertising `ready`.
      */
     encryptedWatches?: {
+      /** Retired public admission. Remaining fields describe legacy configuration. */
+      retired?: true;
       requested: boolean;
       enabled: boolean;
       readiness: EncryptedWatchesReadiness;
@@ -240,6 +244,7 @@ function isChecks(value: unknown): value is NonNullable<ScanRuntimeHealth["check
   }
   if (value.durableJobs !== undefined) {
     if (!isRecord(value.durableJobs)) return false;
+    if (value.durableJobs.retired !== undefined && value.durableJobs.retired !== true) return false;
     if (typeof value.durableJobs.requested !== "boolean" || typeof value.durableJobs.enabled !== "boolean") {
       return false;
     }
@@ -297,6 +302,7 @@ function isChecks(value: unknown): value is NonNullable<ScanRuntimeHealth["check
   if (value.encryptedWatches !== undefined) {
     if (!isRecord(value.encryptedWatches)) return false;
     if (
+      (value.encryptedWatches.retired !== undefined && value.encryptedWatches.retired !== true) ||
       typeof value.encryptedWatches.requested !== "boolean" ||
       typeof value.encryptedWatches.enabled !== "boolean"
     ) {

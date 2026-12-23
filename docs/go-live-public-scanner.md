@@ -1133,9 +1133,8 @@ sentence is kept for the PDF's per-client cap. Refusals on the two API routes
 carry the scan API's CORS headers, so the static site reads a 429 as a 429,
 and those headers expose `Retry-After`, so it can read how long to wait.
 `OPTIONS` on those routes is answered at the edge with the same preflight Node
-gives, and any other method is answered 405 there. The Worker's own reads of a
-saved report (job status recovery) and the PDF renderer's loopback read of the
-printable page do not pass through these quotas. Node keeps its separate
+gives, and any other method is answered 405 there. The PDF renderer's loopback
+read of the printable page does not pass through these quotas. Node keeps its separate
 per-client limiters for the JSON and the PDF behind the edge. The static Pages
 export is intentionally different: it pre-renders only committed corpus
 reports, which have repository-controlled retention and no runtime-store

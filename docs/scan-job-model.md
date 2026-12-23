@@ -9,6 +9,11 @@ to route. A live scan now runs in one synchronous `POST /api/v3/scan`
 request. This note is kept as the design record, and its present tense
 describes the design as it stood before those routes were removed.
 
+The Worker's `durableJobs` and `encryptedWatches` health checks now carry
+`retired: true`. The old readiness and fault-injection fields describe
+configuration for historical checks. They cannot establish that a job or
+watch will run. A staging credential is still required for container access.
+
 ## Retirement checklist
 
 - [x] Retire the public job, cancellation, admission-recovery and restart
@@ -25,6 +30,9 @@ describes the design as it stood before those routes were removed.
   pending jobs, leases, prepared results, restart controls, retry alarms or
   retained admissions require them. Record counts and expiry windows without
   capabilities or targets. A disabled feature flag cannot establish this.
+  Count `scan_admissions`, `durable_preparations` and `durable_preparation_refusals`
+  separately. Their old purge triggers no longer run. Include explicit deletion
+  of expired rows in the reviewed migration and verify the resulting counts.
 - [ ] Rehearse migration and rollback with disposable state. Verify existing
   report reads, watch read and deletion, quota accounting and cleanup after
   a restart. Keep any required keys and storage until the last supported

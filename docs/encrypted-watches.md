@@ -2,13 +2,15 @@
 
 ## Status and scope
 
-Encrypted watches no longer run. Creating a watch and running a due watch
-both ask the scanner's private Node route
-`/api/internal/durable-scans/prepare-watch` to prepare the target, and that
-route was removed with the retired `POST /api/scan` route. Each run also ran
-as a durable job, and the private Node route that executed durable jobs was
-removed at the same time. So no watch can be created or run, even with
-`SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=1`.
+Encrypted watches no longer run. A valid creation request can recover an
+existing watch by capability. A miss returns 404 after the lookup, before
+reading a body or spending a verification token. No feature flag can create
+a new watch. The private preparation and execution routes needed to run
+a due watch were removed with the retired `POST /api/scan` route.
+
+Worker health marks the job and watch checks `retired: true`. Their legacy
+readiness fields still describe configuration. The public capability
+`scheduledRescans` stays false even when both configurations are ready.
 
 Encrypted watches were the post-durability retention feature. The repository
 still ships the Worker-side storage, scheduling, health, and API code behind

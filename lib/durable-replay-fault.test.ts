@@ -26,6 +26,9 @@ import {
 const TOKEN_HASH = Uint8Array.from({ length: 32 }, () => 7).buffer;
 const OTHER_TOKEN_HASH = Uint8Array.from({ length: 32 }, () => 9).buffer;
 
+import { loadTsxModule } from "./v3-test-render";
+import { EXIT_COUNTRY, EXIT_HEADER, EXIT_PATH } from "./v3/online/location";
+
 const READY_ENV = {
   SITE_BEHAVIOR_LAB_DEPLOYMENT_ENVIRONMENT: "staging",
   SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULTS: "1",
@@ -468,3 +471,31 @@ function normalizeSqliteRow(
     ])
   );
 }
+
+test("the exit check works without staging credentials and never opens the container", async t => {
+  const errors = t.mock.method(console, "error", () => {});
+  let opened = 0;
+  const { default: worker } = loadTsxModule<{ default: { fetch(request: Request, env: object): Promise<Response> } }>(
+    "cloudflare/container-worker.ts", { "@cloudflare/containers": {
+      Container: class {}, getContainer: () => { opened++; throw new Error("unexpected container call"); }
+    } }
+  );
+  const send = (path: string, env: object, headers: Record<string, string> = {}) => {
+    const request = new Request("https://staging.example" + path, { method: "HEAD", headers });
+    Object.defineProperty(request, "cf", { value: { country: "US", regionCode: "CA" } });
+    return worker.fetch(request, env);
+  };
+  const check = { [EXIT_HEADER]: "1" };
+  const ok = await send(EXIT_PATH, READY_ENV, check);
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get(EXIT_COUNTRY), "US");
+  assert.equal((await send(EXIT_PATH, READY_ENV, { ...check, cookie: "private=1" })).status, 404);
+  assert.equal((await send("/api/health", READY_ENV, check)).status, 401);
+  const closed = await send("/api/health", { ...READY_ENV, SITE_BEHAVIOR_LAB_DURABLE_JOBS: "0" });
+  assert.equal(closed.status, 503);
+  assert.match(await closed.text(), /staging access gate/i);
+  const diagnostics = JSON.stringify(errors.mock.calls.map(call => call.arguments));
+  assert.match(diagnostics, /SITE_BEHAVIOR_LAB_DURABLE_JOBS/);
+  assert.ok(!diagnostics.includes(READY_ENV.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN));
+  assert.equal(opened, 0);
+});

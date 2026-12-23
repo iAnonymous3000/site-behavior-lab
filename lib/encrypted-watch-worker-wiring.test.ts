@@ -29,13 +29,13 @@ test("watch creation commits quota, first job, shard, watch, and history under o
   );
 });
 
-test("creation resolves any optional endpoint second factor before capability, DO, quota, and key work", async () => {
+test("recovery resolves any optional endpoint second factor before capability, DO, quota, and key work", async () => {
   const source = await workerSource();
   const creation = "handleEncryptedWatchCreationWithinDeadline";
   const handler = sliceBetween(
     source,
     "async function handleEncryptedWatchCreationWithinDeadline(",
-    "function encryptedWatchAdmissionProofMatches(",
+    "async function handleEncryptedWatchItem(",
     WORKER
   );
   assert.match(handler, /optionalEncryptedWatchAccessToken/);
@@ -45,35 +45,11 @@ test("creation resolves any optional endpoint second factor before capability, D
   assertOrdered(handler, ["encryptedWatchAccessTokenMatches", "chargeEncryptedWatchReadRateLimit"], creation);
   assertOrdered(handler, ["constantTimeEqual(capabilityToken, watchCreationAccessToken)", "getContainer(env.SCANNER)"], creation);
   assert.match(handler, /authorization and management capabilities must be distinct/);
-  assertOrdered(
-    handler,
-    ["chargeEncryptedWatchReadRateLimit", "findEncryptedWatch", "gateScanRequest", "importEncryptedWatchKeyring"],
-    creation
-  );
-  assertOrdered(handler, ["gateScanRequest", "admitEncryptedWatchPreparation"], creation);
-  assert.match(handler, /prepareUrl\.pathname = `\$\{DURABLE_SCAN_JOB_NODE_PATH_PREFIX\}\/prepare-watch`/);
-  assert.match(handler, /headers: \{ "content-type": "application\/json; charset=utf-8" \}/);
-  assert.doesNotMatch(
-    sliceBetween(handler, "prepareUrl.pathname", "const preparation =", creation),
-    /headers: request\.headers/
-  );
-  assert.match(handler, /createEncryptedWatchCredentialFromToken/);
-  assert.match(handler, /admitEncryptedWatchPreparation\([\s\S]*capabilityToken/);
-  assert.match(handler, /readRequestBodyWithinLimit\([\s\S]*signal[\s\S]*REQUEST_BODY_OPERATION_TIMEOUT_MS/);
-  assert.match(handler, /gateScanRequest\(request, body, env, "defer", signal\)/);
-  assert.match(handler, /awaitDurableScanJobAdmissionStep/);
-  assert.match(handler, /readDurableScanJobInternalResponseBytes\(preparedResponse, signal\)/);
-  assert.match(handler, /admitEncryptedWatchPreparation\([\s\S]*commitNotAfter/);
-  assert.match(handler, /catch \{[\s\S]*scanner\.findEncryptedWatch\(/);
-  assert.match(handler, /encryptedWatchAdmissionProofMatches/);
-  assert.match(handler, /result\.status === "refused"[\s\S]*scanner\.findEncryptedWatch/);
+  assertOrdered(handler, ["chargeEncryptedWatchReadRateLimit", "findEncryptedWatch", "encryptedWatchNotFoundResponse"], creation);
+  assert.doesNotMatch(handler, /gateScanRequest|readRequestBodyWithinLimit|admitEncryptedWatchPreparation|prepare-watch/);
 });
 
-test("creation with the feature off recovers only, and never redeems Turnstile, preflights quota, or reads the body", { timeout: 45_000 }, async () => {
-  // Production and staging both commit SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES="0".
-  // A direct API caller used to reach Siteverify (spending its one-shot token)
-  // and the quota preflight before the flag was read, then got a 503 claiming a
-  // temporary outage.
+test("creation under every flag recovers only, and never redeems Turnstile, preflights quota, or reads the body", { timeout: 45_000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-watch-flag-runtime-"));
   const outbound: string[] = [];
   let mf: Miniflare | undefined;
@@ -97,7 +73,7 @@ test("creation with the feature off recovers only, and never redeems Turnstile, 
       }
     });
     const capability = Buffer.alloc(32, 7).toString("base64url");
-    for (const flag of ["0", "misconfigured"]) {
+    for (const flag of ["0", "1", "misconfigured"]) {
       const response = await mf.dispatchFetch("https://scan.sitebehavior.org/api/watches", {
         method: "POST",
         headers: {
@@ -128,7 +104,7 @@ test("creation with the feature off recovers only, and never redeems Turnstile, 
   }
 });
 
-test("scheduled-rescan creation has one caller-composed deadline through its final commit", async () => {
+test("watch lookup keeps its caller deadline and the legacy RPC retains its commit fence", async () => {
   const source = await workerSource();
   const wrapper = sliceBetween(
     source,
@@ -138,7 +114,7 @@ test("scheduled-rescan creation has one caller-composed deadline through its fin
   );
   const method = sliceToNext(source, "async admitEncryptedWatchPreparation(", "findEncryptedWatch(", WORKER);
   assert.match(wrapper, /withDurableScanJobAdmissionDeadline/);
-  assert.match(wrapper, /handleEncryptedWatchCreationWithinDeadline\([\s\S]*signal,[\s\S]*commitNotAfter/);
+  assert.match(wrapper, /handleEncryptedWatchCreationWithinDeadline\(request, env, signal\)/);
   assert.match(wrapper, /\{ signal: request\.signal \}/);
   assert.match(method, /assertDurableAdmissionCommitActive\(commitNotAfter, now\)/);
   assert.ok(
@@ -214,7 +190,7 @@ test("watch capabilities terminate at the edge and watch drift does not disable 
     "export async function durableJobsEdgeHealthCheck(",
     WORKER
   );
-  assert.match(health, /encryptedWatches\.check\.readiness === "ready"[\s\S]*encryptedWatches\.check\.creationAuthorization === "public"[\s\S]*refusals\.length === 0/);
+  assert.match(health, /scheduledRescans: false/);
   assert.match(
     health,
     /encryptedWatches\.check\.readiness === "ready"[\s\S]*ensureEncryptedWatchPumpWake\(\)/
@@ -263,15 +239,14 @@ test("watch auth and health coexist with the open public scanner contract", asyn
   const creation = sliceBetween(
     source,
     "async function handleEncryptedWatchCreationWithinDeadline(",
-    "function encryptedWatchAdmissionProofMatches(",
+    "async function handleEncryptedWatchItem(",
     WORKER
   );
   assert.doesNotMatch(creation, /SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS/);
   assert.match(creation, /Unauthorized scheduled-rescan creation\./);
   assert.match(creation, /else if \(presentedWatchAccessToken !== null\)/);
   assert.match(creation, /creation authorization is not configured\./);
-  assert.match(creation, /gateScanRequest\(request, body, env, "defer", signal\)/);
-  assert.match(creation, /rateLimit\.cost !== 1/);
+  assert.doesNotMatch(creation, /gateScanRequest/);
 
   const healthPatch = sliceBetween(
     source,
@@ -279,7 +254,7 @@ test("watch auth and health coexist with the open public scanner contract", asyn
     "export async function durableJobsEdgeHealthCheck(",
     WORKER
   );
-  assert.match(healthPatch, /encryptedWatches\.check\.creationAuthorization === "public"/);
+  assert.match(healthPatch, /encryptedWatches: \{ \.\.\.encryptedWatches.check, retired: true \}/);
   const watchMisconfiguration = sliceBetween(
     healthPatch,
     'if (encryptedWatches.check.readiness === "misconfigured")',

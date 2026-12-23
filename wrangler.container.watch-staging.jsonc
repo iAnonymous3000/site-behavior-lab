@@ -1,8 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // Temporary open/Turnstile staging used only for the encrypted-watch
-  // coexistence canary. It is distinct from both production and the
-  // whole-origin-token-gated durable replay staging deployment.
+  // Retired watch canary. Retained to inventory existing deployments and
+  // verify cleanup. This file cannot enable new scheduled rescans.
   "name": "site-behavior-lab-watch-staging",
   "main": "cloudflare/container-worker.ts",
   "compatibility_date": "2026-06-19",

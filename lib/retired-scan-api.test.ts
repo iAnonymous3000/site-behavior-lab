@@ -251,8 +251,8 @@ test("the text that calls the old job features retired holds only while the code
     assert.deepEqual(namedOutside(sources, rpc, ["cloudflare/container-worker.ts"]), [], `new ${rpc} consumer: ${pages}`);
   }
 
-  // Three Durable Object methods can commit a job. The old scan RPC has no
-  // caller and both watch paths require the unserved prepare-watch route.
+  // The old job and new-watch RPCs have no callers. The legacy alarm
+  // still requires the retired private preparation route.
   const commits = worker.split("admitDurableScanJob(this.ctx.storage.sql,").length - 1;
   const committers = [
     ["admitDurablePreparation", bodyOf(worker, "  async admitDurablePreparation(", "  ")],
@@ -263,7 +263,6 @@ test("the text that calls the old job features retired holds only while the code
   assert.equal(commits, 3, `durable jobs are committed in ${commits} places: ${pages} say restart-safe jobs no longer run`);
   assert.equal(committed, commits, `a durable job is committed outside the three known methods: ${pages} say restart-safe jobs no longer run`);
   const callers: Array<[string, number, string]> = [
-    [".admitEncryptedWatchPreparation(", 1, bodyOf(worker, "async function handleEncryptedWatchCreationWithinDeadline(")],
     ["this.admitEncryptedWatchClaim(", 1, worker]
   ];
   for (const [call, expectedCount, home] of callers) {
@@ -271,7 +270,9 @@ test("the text that calls the old job features retired holds only while the code
     assert.equal(total, expectedCount, `${call} is reached from ${total} places: ${pages} say restart-safe jobs and scheduled rescans no longer run`);
     assert.ok(home.includes(call), `${call} moved out of its known caller: re-check this guard`);
   }
-  assert.ok(bodyOf(worker, "async function handleEncryptedWatchCreationWithinDeadline(").includes("/prepare-watch"), "watch creation no longer needs the private prepare-watch route: re-check this guard");
+  assert.doesNotMatch(worker, /\.admitEncryptedWatchPreparation\(/);
+  assert.doesNotMatch(bodyOf(worker, "async function handleEncryptedWatchCreationWithinDeadline("),
+    /prepare-watch|gateScanRequest|readRequestBodyWithinLimit/);
   assert.ok(committers[2][1].includes("privateEncryptedWatchPreparationRequest("), "a due watch run no longer needs the private prepare-watch route: re-check this guard");
 });
 
