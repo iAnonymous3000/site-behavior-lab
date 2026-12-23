@@ -119,3 +119,48 @@ test("an external v1 upload stays readable but gains no redaction attestation", 
   assert.equal(JSON.stringify(downloadable).includes("anna"), false);
   assert.equal("redactionVersion" in downloadable, false);
 });
+
+test("exports preserve the variant instant across redacted locale redirects", () => {
+  const baseline = rawSingle();
+  const variant = rawSingle();
+  variant.conditions.scannedAt = "2026-07-10T12:00:00Z";
+  variant.conditions.finalUrl = "https://de.example.com/";
+  variant.summary.firstPartyDomain = "de.example.com";
+  const pair = createGpcComparisonReport(baseline, variant);
+  const projected = toPublicScanReportV1(pair);
+  assert.ok(projected.reportType === "comparison");
+  assert.equal(projected.scannedAt, "2026-07-10T12:00:00.000Z");
+  assert.equal(projected.variant.summary.firstPartyDomain, "{label}.example.com");
+  assert.equal(readScanTransportPayload(projected).kind, "report");
+  variant.conditions.finalUrl = "https://de.other.com/";
+  variant.summary.firstPartyDomain = "de.other.com";
+  assert.notEqual(readScanTransportPayload(toPublicScanReportV1(createGpcComparisonReport(baseline, variant))).kind, "report");
+});
+
+test("a readable v1 import cannot silently export invented measurements or drop results", () => {
+  const changes: ((r: ScanResult) => void)[] = [
+    r => { r.conditions.scannedAt = "unknown"; },
+    r => { r.conditions.viewport.width = 20_000; },
+    r => { r.privacyPolicy = { url: "https://example.com/", claims: [], mentionedEntities: [], unmentionedEntities: [], policyTextLength: 300 }; },
+    r => { r.pixelEvents = [{ platform: "Unknown", product: "Unknown", requests: 1, events: [], advancedMatching: [] }]; }
+  ];
+  for (const change of changes) {
+    const report = rawSingle();
+    change(report);
+    const read = readScanTransportPayload(report);
+    assert.ok(read.kind === "report");
+    assert.throws(() => publicWireForExportOrPersistence(read.loaded), /Keep the original/);
+  }
+});
+
+test("a date alone cannot exempt a v1 comparison from pixel reconciliation", () => {
+  const baseline = rawSingle();
+  const variant = rawSingle();
+  variant.conditions.scannedAt = "2026-06-25T18:32:01.895Z";
+  baseline.pixelEvents = [{ platform: "Meta", product: "Meta Pixel", requests: 1, events: ["PageView"], advancedMatching: [] }];
+  const report = createGpcComparisonReport(baseline, variant);
+  assert.equal(readScanTransportPayload(report).kind, "report");
+  assert.ok(report.diff.removedPixelEvents);
+  delete report.diff.removedPixelEvents;
+  assert.notEqual(readScanTransportPayload(report).kind, "report");
+});

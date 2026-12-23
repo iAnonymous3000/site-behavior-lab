@@ -125,7 +125,27 @@ export function publicWireForExportOrPersistence(
   loaded: LoadedReport
 ): ScanReport | PublicScanReportV2 | PublicScanReportV2R2 {
   if (loaded.source === "v2-ephemeral" || loaded.source === "v2-r2-ephemeral") return loaded.public;
-  if (loaded.source === "v1") return toPublicScanReportV1(loaded.wire);
+  if (loaded.source === "v1") {
+    const result = toPublicScanReportV1(loaded.wire);
+    const visits = (report: ScanReport) => report.reportType === "comparison"
+      ? [report.baseline, report.variant] : [report];
+    const output = visits(result);
+    for (const [i, before] of visits(loaded.wire).entries()) {
+      const after = output[i];
+      const { scannedAt, viewport } = before.conditions;
+      // A tolerant import is still readable. Do not offer a new evidence
+      // file with fallback dates or dimensions, or with whole results lost.
+      if (
+        (scannedAt !== after.conditions.scannedAt && scannedAt !== after.conditions.scannedAt.replace(".000Z", "Z")) ||
+        viewport.width !== after.conditions.viewport.width || viewport.height !== after.conditions.viewport.height ||
+        (before.privacyPolicy && !after.privacyPolicy) ||
+        before.pixelEvents?.length !== after.pixelEvents?.length
+      ) {
+        throw new Error("Export would change visit details or discard policy or pixel evidence in this older report. Keep the original file.");
+      }
+    }
+    return result;
+  }
   return loaded.wire;
 }
 

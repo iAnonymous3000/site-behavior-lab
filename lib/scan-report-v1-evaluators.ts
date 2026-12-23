@@ -15,6 +15,8 @@
 import { compareScanResults } from "./compare-reports";
 import { COMPARISON_REQUEST_CAP } from "./comparison-eligibility";
 import { partyKey, summarizeDomains } from "./domain-utils";
+import { publicRegistrableDomain } from "./redaction-v2";
+import { sha256Hex } from "./sha256";
 import { canonicalJson } from "./scan-report-v2-fingerprints";
 import type { ComparisonDiff, DomainSummary, ScanReport, ScanResult } from "./types";
 
@@ -29,7 +31,7 @@ const INVALID_HOST_MARKER = "{invalid-host}";
 const REDACTION_SENTINELS = new Set([INVALID_URL_MARKER, INVALID_HOST_MARKER]);
 
 function canonicalSort<T>(values: readonly T[]): T[] {
-  return [...values].sort((left, right) => canonicalJson(left).localeCompare(canonicalJson(right)));
+  return [...values].sort((left, right) => canonicalJson(left).localeCompare(canonicalJson(right), "en-US"));
 }
 
 /**
@@ -171,6 +173,22 @@ function runViolations(run: ScanResult, label: string): string[] {
   return violations;
 }
 
+// Four published reports from aa704daa captured per-visit pixels before
+// 65bfd8aa added the corresponding diff fields. Pin their canonical content
+// without the optional locator. A claimed date or report ID is insufficient.
+const BEFORE_PIXEL_DIFF = new Set([
+  "5172055e74bf51c582db327f736493ff12b72deb379156756a2fabef79a5c7d5",
+  "a8036192af90f2678c2643a5d94a9ff81e83bed3cddcde52278daa8152813c47",
+  "0cc8f56d3a32cae2a7a253665e95d9bf74fb65151d2d22b35612127440824c61",
+  "72de1f0e7df2715b42dae3be237ea39a18d804ccd65dee5c22731fc0c13477f3"
+]);
+
+function finalSite(host: string): string {
+  // Resolve a hidden subdomain without turning a hidden private-suffix
+  // tenant into the name of a real tenant.
+  return host.includes("{label}") ? publicRegistrableDomain(host) ?? host : partyKey(host);
+}
+
 /** Empty means the structurally valid v1 report is internally consistent. */
 export function scanReportV1SemanticViolations(report: ScanReport): string[] {
   if (report.reportType !== "comparison") return runViolations(report, "run");
@@ -197,10 +215,21 @@ export function scanReportV1SemanticViolations(report: ScanReport): string[] {
   // locale subdomains, and similar), but the two arms must still finish on the
   // same registrable site. Otherwise a self-consistent second site's evidence
   // can be smuggled into a comparison labeled with the root subject.
-  if (partyKey(report.baseline.summary.firstPartyDomain) !== partyKey(report.variant.summary.firstPartyDomain)) {
+  if (finalSite(report.baseline.summary.firstPartyDomain) !== finalSite(report.variant.summary.firstPartyDomain)) {
     violations.push("comparison: runs do not share the same final site");
   }
   const derivedDiff = compareScanResults(report.baseline, report.variant);
+  if (
+    report.scannedAt.startsWith("2026-06-25T") &&
+    report.diff.addedPixelEvents === undefined && report.diff.removedPixelEvents === undefined &&
+    (derivedDiff.addedPixelEvents || derivedDiff.removedPixelEvents)
+  ) {
+    const { share: _share, ...content } = report;
+    if (BEFORE_PIXEL_DIFF.has(sha256Hex(canonicalJson(content)))) {
+      delete derivedDiff.addedPixelEvents;
+      delete derivedDiff.removedPixelEvents;
+    }
+  }
   if (canonicalJson(normalizedDiff(report.diff)) !== canonicalJson(normalizedDiff(derivedDiff))) {
     violations.push("comparison: diff does not reconcile with the two runs");
   }

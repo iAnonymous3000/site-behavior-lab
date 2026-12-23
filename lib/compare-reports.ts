@@ -22,6 +22,10 @@ import type {
 import { catalogEntitySummaries } from "./report-insights";
 import { SCAN_REPORT_SCHEMA_VERSION } from "./types";
 
+// Tie order decides which entries survive the v1 wire cap. Match the
+// publishing locale even when a saved comparison is opened in another one.
+const compareLabels = new Intl.Collator("en-US").compare;
+
 /**
  * Upper bound on entries kept in each diff list, keeping stored comparison
  * JSON and rendered DOM bounded. Entries are sorted by request volume first,
@@ -441,7 +445,7 @@ function domainChanges(before: DomainSummary[], after: DomainSummary[], limit: n
       requests: domain.requests,
       tracker: domain.tracker
     }))
-    .sort((a, b) => b.requests - a.requests || a.domain.localeCompare(b.domain))
+    .sort((a, b) => b.requests - a.requests || compareLabels(a.domain, b.domain))
     .slice(0, limit);
 }
 
@@ -467,7 +471,7 @@ function entityChanges(
       requests: summary.requests,
       domains: summary.domains
     }))
-    .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity))
+    .sort((a, b) => b.requests - a.requests || compareLabels(a.entity, b.entity))
     .slice(0, limit);
 }
 
@@ -486,7 +490,7 @@ function cookieChanges(before: CookieRecord[], after: CookieRecord[], limit: num
   return changes
     .sort(
       (a, b) =>
-        Number(b.thirdParty) - Number(a.thirdParty) || a.domain.localeCompare(b.domain) || a.name.localeCompare(b.name)
+        Number(b.thirdParty) - Number(a.thirdParty) || compareLabels(a.domain, b.domain) || compareLabels(a.name, b.name)
     )
     .slice(0, limit);
 }
@@ -508,7 +512,7 @@ function storageKeyChanges(before: StorageRecord[], after: StorageRecord[], limi
   }
 
   return changes
-    .sort((a, b) => a.area.localeCompare(b.area) || a.key.localeCompare(b.key))
+    .sort((a, b) => compareLabels(a.area, b.area) || compareLabels(a.key, b.key))
     .slice(0, limit);
 }
 
@@ -526,7 +530,7 @@ function fingerprintingChanges(
   return (after ?? [])
     .filter((detection) => !beforeKinds.has(detection.kind))
     .map((detection) => ({ kind: detection.kind, heuristic: detection.heuristic, count: detection.count }))
-    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind))
+    .sort((a, b) => b.count - a.count || compareLabels(a.kind, b.kind))
     .slice(0, limit);
 }
 
@@ -554,7 +558,7 @@ function pixelEventChanges(
     }
   }
 
-  return changes.sort((a, b) => a.platform.localeCompare(b.platform)).slice(0, limit);
+  return changes.sort((a, b) => compareLabels(a.platform, b.platform)).slice(0, limit);
 }
 
 function onlyIn<T>(values: T[], exclude: T[] | undefined): T[] {
@@ -581,7 +585,7 @@ function provenanceChanges(before: NetworkRequestRecord[], after: NetworkRequest
   return Array.from(provenanceRequestMap(after).entries())
     .filter(([key]) => !beforeKeys.has(key))
     .map(([, change]) => change)
-    .sort((a, b) => b.requests - a.requests || a.domain.localeCompare(b.domain))
+    .sort((a, b) => b.requests - a.requests || compareLabels(a.domain, b.domain))
     .slice(0, limit);
 }
 

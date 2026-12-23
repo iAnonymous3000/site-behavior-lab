@@ -28,6 +28,12 @@ test("independent unzip and SHA-256 recover the original binary PDF and exact JS
       assert.equal(manifest.files[file].sha256, sha);
       assert.ok(get("SHA256SUMS").toString().includes(`${sha}  ${file}\n`));
     }
+    assert.ok(get("README.txt").toString().includes(`Get-FileHash report.pdf,${reportName},corrections.json -Algorithm SHA256`));
+    writeFileSync(path.join(dir, "document.zip"), reportDocumentBundle({
+      id: "archive", pdf, wire, corrections, provenanceWire: "{}",
+      exportedAt: "2026-09-06T00:00:00Z", rendererCommit: null, reportUrl: "https://example.com/"
+    }));
+    assert.ok(get("README.txt").toString().includes("Get-FileHash report.pdf,archive.json,corrections.json,archive.provenance.json -Algorithm SHA256"));
     assert.equal(manifest.rendererCommit, "a".repeat(40));
     assert.match(get("README.txt").toString(), /do not prove who created it/);
     // Public text carries no em or en dash; the title joins with a colon.

@@ -1,5 +1,6 @@
 import { legacyComparisonDecision, v2ComparisonDecision } from "./comparison-decision";
 import { createTemporalComparisonReport, orderTemporalPair } from "./compare-reports";
+import { requestedHostIsGeneralized } from "./corpus-site-domain";
 import { comparableSubjectHosts } from "./comparison-eligibility";
 import { withoutReportShare } from "./report-locator";
 import type { LoadedReport } from "./scan-report-view";
@@ -85,6 +86,16 @@ export function createLoadedTemporalComparison(
   }
   const leftRunView = representativeRunView(left);
   const rightRunView = representativeRunView(right);
+  if ([leftRunView, rightRunView].some(({ conditions }) =>
+    requestedHostIsGeneralized(conditions.requestedUrl) ||
+    [conditions.requestedUrl, conditions.finalUrl].some(url => /\{invalid-(?:host|url)\}/i.test(url))
+  )) {
+    return {
+      ok: false,
+      code: "subject-mismatch",
+      message: "The exact host was withheld. These files cannot establish that both visits were to the same site."
+    };
+  }
   if (!comparableSubjectHosts(leftRunView.domain, rightRunView.domain)) {
     return {
       ok: false,

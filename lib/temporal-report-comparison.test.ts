@@ -209,3 +209,22 @@ test("the archive picker withholds exactly the reports Compare refuses for corre
   assert.match(gallery, /\{correctedReportsWithheld && \(\s*<p className="static-compare-note">\{CORRECTED_REPORTS_WITHHELD_NOTE\}<\/p>\s*\)\}/);
   assert.match(gallery, /Reports with a published correction or clarification are not offered here/);
 });
+
+test("redacted placeholders cannot establish a new shared temporal subject", () => {
+  function single() {
+    const wire = makeScanReportV1();
+    return { source: "v1", wire, view: viewFromV1Report(wire) } as const;
+  }
+  for (const create of [single, () => loadedR2(makePublicSingleReportV2R2())]) {
+    for (const marker of ["https://{label}.example.com/", "{invalid-url}", "https://{invalid-host}/"]) {
+      const left = create();
+      left.view.runs[0].conditions.requestedUrl = marker;
+      for (const [a, b] of [[left, create()], [create(), left], [left, left]]) {
+        const result = createLoadedTemporalComparison(a, b);
+        assert.ok(!result.ok);
+        assert.equal(result.code, "subject-mismatch");
+        assert.match(result.message, /withheld/);
+      }
+    }
+  }
+});

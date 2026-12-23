@@ -837,10 +837,8 @@ test("a v1 comparison's title and root time are held to what its producer wrote"
     "a title no producer wrote is refused"
   );
 
-  // The root time is the variant's. The sanitizer copies it through as it is,
-  // so the fixed point does not tie the two; the v1 evaluator the reader runs
-  // does (scan-report-v1-evaluators.ts). This pins that refusal for a root
-  // that differs, or spells the same instant another way.
+  // Export now normalizes the root from the variant. Managed reads must
+  // still reject conflicting input before redaction can mask the discrepancy.
   for (const [label, scannedAt] of [
     ["one millisecond off the variant's", "2026-07-09T10:01:00.001Z"],
     ["the same instant spelled another way", "2026-07-09T10:01:00Z"],
@@ -850,11 +848,9 @@ test("a v1 comparison's title and root time are held to what its producer wrote"
     if (misdated.reportType !== "comparison") throw new Error("expected a comparison");
     assert.equal(misdated.variant.conditions.scannedAt, "2026-07-09T10:01:00.000Z");
     misdated.scannedAt = scannedAt;
-    assert.equal(
-      JSON.stringify(redactScanReportV1(misdated).report),
-      JSON.stringify(misdated),
-      `a root time ${label} must survive the sanitizer for this test to mean anything`
-    );
+    const sanitized = redactScanReportV1(misdated).report;
+    assert.ok(sanitized.reportType === "comparison");
+    assert.equal(sanitized.scannedAt, misdated.variant.conditions.scannedAt, label);
     assert.deepEqual(
       readWithOwnSidecar(misdated),
       {
@@ -880,4 +876,28 @@ test("an unknown producer is diagnosed separately from unsafe report bytes", () 
     sidecarContents: JSON.stringify(sidecar), retention: RETENTION });
   assert.equal(read.ok, false);
   if (!read.ok) assert.equal(read.reason, "producer-contract-mismatch");
+});
+
+test("managed v1 requires a screenshot-free named-field projection throughout", () => {
+  const original = redactScanReportV1(makeScanReportV1() as ScanResult).report;
+  original.share = buildStaticReportShare(REPORT_ID);
+  original.fingerprintDetections = [{
+    kind: "canvas-fingerprinting", heuristic: "openwpm-canvas-v1", count: 1,
+    evidence: { readApis: ["canvas.getImageData"], maxCanvasWidth: 200, maxCanvasHeight: 60,
+      maxDistinctTextCharacters: 16, maxTextWriteCalls: 1 }
+  }];
+  assert.ok(readWithOwnSidecar(original).ok);
+  const changes: ((r: ScanResult) => void)[] = [
+    r => { r.screenshot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="; },
+    r => { Object.assign(r.share!, { extra: "synthetic" }); },
+    r => { Object.assign(r.fingerprintDetections![0], { extra: "synthetic" }); },
+    r => { Object.assign(r.fingerprintDetections![0].evidence, { extra: "synthetic" }); }
+  ];
+  for (const change of changes) {
+    const r = structuredClone(original);
+    change(r);
+    const result = readWithOwnSidecar(r);
+    assert.ok(!result.ok);
+    assert.equal(result.reason, "redaction-not-idempotent");
+  }
 });

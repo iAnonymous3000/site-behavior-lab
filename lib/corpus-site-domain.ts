@@ -44,7 +44,7 @@ export function corpusSiteKeyForRun(run: SiteKeySubject): string {
   return requestedHostIsGeneralized(run.conditions.requestedUrl) ? "" : corpusSiteDomainKey(run.domain);
 }
 
-function requestedHostIsGeneralized(requestedUrl: string): boolean {
+export function requestedHostIsGeneralized(requestedUrl: string): boolean {
   // Read the authority textually: a marker host is not a hostname the URL
   // parser is guaranteed to keep verbatim, and a parse failure must not turn
   // into an attributed site.

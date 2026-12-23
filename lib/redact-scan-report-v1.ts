@@ -2,6 +2,7 @@ import {
   PAGE_SUBJECT_UNVERIFIED_WARNING,
   SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_WARNING
 } from "./bot-wall-classifier";
+import { copyDetection } from "./copy-v1-detection";
 import { compareScanResults } from "./compare-reports";
 import {
   CONSENT_CMP_SELECTORS,
@@ -655,7 +656,7 @@ export function redactScanReportV1<T extends ScanReport>(report: T): RedactedV1<
         }
       : {}),
     requestedUrl: pass.url(report.requestedUrl, false),
-    scannedAt: report.scannedAt,
+    scannedAt: variant.report.conditions.scannedAt,
     device: report.device,
     baseline: baseline.report,
     variant: variant.report,
@@ -1070,7 +1071,9 @@ function legacyNodeScannerDisclosure(
 
 function canonicalTimestamp(value: string): string | null {
   const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value ? value : null;
+  if (!Number.isFinite(parsed)) return null;
+  const iso = new Date(parsed).toISOString();
+  return value === iso || value === iso.replace(".000Z", "Z") ? iso : null;
 }
 
 function boundedViewportDimension(value: number, fallback: number): number {
@@ -1218,7 +1221,7 @@ export function redactFingerprintDetection(
   detection: FingerprintDetectionSummary,
   pass: RedactionPass
 ): FingerprintDetectionSummary | null {
-  const copied = cloneJson(detection);
+  const copied = copyDetection(detection);
   copied.count = safeCount(copied.count);
   if (copied.kind === "canvas-fingerprinting") {
     copied.evidence.readApis = closedEvidenceValues(copied.evidence.readApis, CANVAS_READ_APIS);
@@ -1555,7 +1558,7 @@ export function redactPixelEvents(events: PixelEventSummary[]): PixelEventSummar
 
 function copyValidatedShare(share: ReportShare | undefined): { share?: ReportShare } {
   if (!share || !isCanonicalReportShare(share)) return {};
-  return { share: { ...share } };
+  return { share: { id: share.id, path: share.path, jsonPath: share.jsonPath } };
 }
 
 /**
@@ -1705,8 +1708,4 @@ function normalizePublicText(value: string): string {
 function capCharacters(value: string, maxChars: number): string {
   const characters = Array.from(value);
   return characters.length <= maxChars ? value : characters.slice(0, maxChars).join("");
-}
-
-function cloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
 }

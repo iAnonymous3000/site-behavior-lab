@@ -1,7 +1,8 @@
 import { publicReportDigest } from "./canonical-json";
 import { isCanonicalTimestamp } from "./canonical-timestamp";
 import { producerComparisonTitles } from "./compare-reports";
-import { publicStringPolicyInputs, redactScanReportV1 } from "./redact-scan-report-v1";
+import { publicStringPolicyInputs } from "./redact-scan-report-v1";
+import { toPublicScanReportV1 } from "./scan-report-v1-projection";
 import { REDACTION_VERSION } from "./redaction-v2";
 import {
   SERVER_STORED_PROVENANCE_SIDECAR_MAX_BYTES,
@@ -164,7 +165,9 @@ export function readManagedReport(input: {
   if (reportRead.stored.schemaVersion === 1) {
     let redactedDigest: string;
     try {
-      redactedDigest = publicReportDigest(redactScanReportV1(reportRead.stored.report).report);
+      // The immediate-result sanitizer can keep a submitter screenshot.
+      // Require the named-field storage projection, including nested evidence.
+      redactedDigest = publicReportDigest(toPublicScanReportV1(reportRead.stored.report));
     } catch (error) {
       // The reader above declines a report that carries the mark of a visit
       // a private capture was connected to, in the places its check looks.

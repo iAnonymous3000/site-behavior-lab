@@ -81,11 +81,9 @@ before Chromium is installed or started, and startup health must independently
 report `checks.chromiumSandbox=enabled`. Acquisition can emit only a bounded
 data artifact containing JSON reports, provenance sidecars, the report index,
 corpus statistics, and a digest manifest tied to the exact source SHA.
-For r2, successful preflight also sets the server-only
-`SITE_BEHAVIOR_LAB_REPORT_ACQUISITION=ci-workflow` process setting. The scan API
-accepts that provenance label only with `CI=1`, r2, sandboxing, and the
-operator-attested controlled self-hosted egress facts; request bodies and
-headers cannot select it. The publisher then requires every primary and
+The legacy r2 preflight emits
+`SITE_BEHAVIOR_LAB_REPORT_ACQUISITION=ci-workflow`. The current v3 scan API
+does not read that setting. The historical publisher required every primary and
 embedded supporting run to carry that exact acquisition label and source SHA.
 
 A separate `ubuntu-24.04` publisher receives the minimum repository and

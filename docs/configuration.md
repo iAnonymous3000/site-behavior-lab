@@ -128,7 +128,7 @@ configuration. For the v3 storage and scan settings, use the
 | `SITE_BEHAVIOR_LAB_REPORT_STORE_OPERATION_TIMEOUT_MS` | `30000` | Legacy report store. Deadline for a save, prune or publication pass, capped at `120000` milliseconds. |
 | `SITE_BEHAVIOR_LAB_DEPLOYMENT_ENVIRONMENT`, `SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULTS`, `SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN`, `SITE_BEHAVIOR_LAB_DURABLE_RESTART_TOKEN` | unset | Staging-only fault injection for the durable replay canaries. The front Worker honours the fault and restart headers only when the environment is exactly `staging`, the coordinator hostname is not the production scanner, the bucket is not the production bucket, durable jobs are enabled, and both tokens are at least 32 characters. The committed production configuration sets none of them, so the headers are inert there. |
 | `SITE_BEHAVIOR_LAB_REQUIRE_EGRESS_REGION` | unset | Legacy r2 producer and health checks. With `SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS=1`, setting this to `1` requires an explicit egress region or complete Cloudflare placement tuple. |
-| `SITE_BEHAVIOR_LAB_REPORT_ACQUISITION` | unset | Legacy r2 corpus collection only. The [historical collection workflow](featured-corpus-r2-rollout.md) required an attested self-hosted runner for `ci-workflow`. Leave unset on public scanners. The v3 scan route sets `live-api` directly. |
+| `SITE_BEHAVIOR_LAB_REPORT_ACQUISITION` | unset | **No longer read.** Legacy r2 preflight emits this setting. The v3 scan route sets `live-api` directly. |
 
 ## Set by the build, not by you
 
@@ -151,7 +151,7 @@ supplied above and computes these additional values for the client bundle.
 | `CLOUDFLARE_REGION`, `CLOUDFLARE_LOCATION`, `CLOUDFLARE_COUNTRY_A2` | injected by Cloudflare Containers | The placement tuple the egress region falls back to (see `SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION`). |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, `CLOUDFLARE_D1_API_TOKEN` | unset | Optional Cloudflare D1 HTTP REST credentials for the Site Behavior Lab v3 metadata index. When all three are set (only standalone Node accepts `CLOUDFLARE_API_TOKEN` as a fallback), v3 corpus/history/footprint queries persist in Cloudflare D1 across container restarts instead of container-local SQLite. |
 | `CLOUDFLARE_BROWSER_RENDERING_API_TOKEN`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_API_BASE_URL` | unset | Use a dedicated Browser Rendering token for PDF offload. The Worker never forwards the general API token or base URL override. Those two are standalone Node options. Only permanent corpus PDFs can persist in R2. |
-| `CI`, `RUNNER_ENVIRONMENT`, `FEATURED_R2_EGRESS_ATTESTED` | unset | Read only to accept `SITE_BEHAVIOR_LAB_REPORT_ACQUISITION=ci-workflow`. |
+| `RUNNER_ENVIRONMENT`, `FEATURED_R2_EGRESS_ATTESTED` | unset | Historical collection preflights and controlled study scripts check runner placement and egress attestation. |
 
 The scan browser and the PDF renderer do not inherit the server's environment.
 Chromium is launched with an allow-list (`lib/browser-process-env.ts`):
