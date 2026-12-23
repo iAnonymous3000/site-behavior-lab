@@ -13,6 +13,8 @@ import {
 import { normalizeFirstPartyRegV3, visitFirstPartyV3 } from "./entity-evidence";
 import { contactedRequestV3, isFinalHopTrackingV3, isThirdPartyTrackingRequestV3 } from "./summary-evidence";
 import {
+  AFTER_CHECKS_V3,
+  incompleteStackV3,
   isAdblockListsUnavailableV3,
   type EntityRegionV3,
   type NetworkRequestV3,
@@ -119,6 +121,7 @@ const PHASE_LABELS: Record<ScanPhaseName, string> = {
  */
 export function rootInitiatorDomainV3(req: NetworkRequestV3): string {
   const init = req.initiator;
+  if (incompleteStackV3(init)) return UNKNOWN_INITIATOR_KEY_V3;
   const stack = init?.callStack ?? [];
   const rootFrame = stack.length > 0 ? stack[stack.length - 1] : null;
   const sourceDomain = rootFrame?.domain?.trim() || init?.scriptDomain?.trim();
@@ -186,7 +189,7 @@ export function buildInitiatorCausalityTreeV3(
     const scriptUrl = rootFrame?.url || init?.scriptUrl || null;
     const scriptDomain = rootInitiatorDomainV3(req);
     const initType = init?.type ?? "other";
-    const line = typeof rootFrame?.line === "number" ? rootFrame.line : null;
+    const line = !incompleteStackV3(init) && typeof rootFrame?.line === "number" ? rootFrame.line : null;
     const attribution: InitiatorAttributionKindV3 =
       scriptDomain === UNKNOWN_INITIATOR_KEY_V3
         ? "unknown"
@@ -218,7 +221,7 @@ export function buildInitiatorCausalityTreeV3(
         attribution === "parser"
           ? "HTML Document Parser"
           : attribution === "unknown"
-            ? "Unknown initiator (no source recorded)"
+            ? "Unknown initiator (source missing or incomplete)"
             : displayPath
               ? `${scriptDomain}${displayPath}`
               : `${scriptDomain} (${initType})`;
@@ -269,7 +272,7 @@ export function buildInitiatorCausalityTreeV3(
       addService(req.domain, req.registrableDomain, req.entity, isFinalHopTrackingV3(req));
     }
     for (const hop of contact.redirectHops) {
-      const entity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
+      const entity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain, catalogDigest });
       addService(hop.host, hop.registrableDomain, entity, Boolean(entity && isTrackingCategoryV3(entity.category)));
     }
   }
@@ -280,7 +283,7 @@ export function buildInitiatorCausalityTreeV3(
         .map((e) => ({
           entity: e.entity,
           attributed: Boolean(e.attribution),
-          parentOrg: e.attribution?.parentOrg ?? "Independent / Unattributed",
+          parentOrg: e.attribution?.parentOrg ?? "Owner not identified",
           category: e.attribution?.category ?? "other",
           requests: e.requests.size,
           trackingRequests: e.trackingRequests.size,
@@ -355,7 +358,7 @@ export function buildPhaseTimelineV3(
 
     return {
       phase: name,
-      label: PHASE_LABELS[name] ?? name,
+      label: name === "active-input" && !arm.conditions.activeInputProbe ? AFTER_CHECKS_V3 : PHASE_LABELS[name] ?? name,
       totalRequests,
       thirdPartyRequests,
       trackingRequests,
@@ -413,10 +416,11 @@ export function buildDeveloperRuleBreakdownV3(arm: ScanArmV3): DeveloperShieldsR
   >();
 
   for (const req of arm.network) {
-    if (!req.shields.matched && !req.shields.rewrittenUrl) continue;
+    if (req.preflightAnsweredLocally || (!req.shields.matched && !req.shields.rewrittenUrl)) continue;
     const rule = req.shields.rule ?? "(matched filter rule)";
     const list = req.shields.list ?? "Brave Filter Lists";
-    const key = `${list}|${rule}|${req.shields.exception ?? ""}`;
+    const key = JSON.stringify([list, rule, req.shields.exception, req.shields.shouldBlockStandard,
+      req.shields.shouldBlockAggressive, req.shields.redirect, req.shields.important]);
 
     let row = byRule.get(key);
     if (!row) {

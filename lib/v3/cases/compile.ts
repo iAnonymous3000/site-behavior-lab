@@ -16,7 +16,7 @@ import { formatProbeReasonV3, visitEvidenceGapsV3, type ScanReportV3 } from "../
 // A complete request log can still describe an incomplete visit. Keep
 // the probe's own status separate from eligibility to report a total.
 export function baselineCoverage(report: ScanReportV3) {
-  const arm = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion);
+  const arm = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest);
   const network = arm.probes.network;
   const visitGaps = visitEvidenceGapsV3(arm);
   const labels: Record<string, string> = {

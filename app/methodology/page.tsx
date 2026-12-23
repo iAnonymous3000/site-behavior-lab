@@ -340,11 +340,14 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             third-party totals include earlier third-party
             contacts in that chain, even when the final address is first-party. The request counts once.
             A request can count even if Chromium recorded no response from the final server.
-            In those cases the report cannot confirm delivery.
+            In those cases the report cannot confirm delivery. Chromium can also report that an attempt failed
+            before connecting. The log omits those attempts. Since sbl-v3.33.0, the report gives their count
+            separately without retaining the failed addresses. Isolated frames, worklets and new windows can
+            run outside the measured page. The scanner marks possible gaps and tries to close new windows.
             Older reports keep their recorded totals. When counting rules may differ, site history uses
             the same rule for both visits if both have the underlying request records.
             Each row keeps a fixed allowlist of request and response header facts and the initiator
-            Chromium reported, with the script and call stack for a request made by script.
+            Chromium reported, with up to ten script frames. A shortened stack may omit the starting script.
           </li>
           <li>
             <strong>Workers.</strong> The scanner records requests from dedicated workers. Service Workers are allowed
@@ -775,6 +778,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
         <p>
           Aggressive mode applies blocking rules to eligible first-party and third-party requests.
+          From sbl-v3.33.0, Chromium performs the server’s cross-origin permission checks during filtering.
+          Earlier simulations could approve those checks locally, allowing a request the server would have refused.
           Standard mode applies a blocking rule only when the request is third-party, the matching rule comes from Brave&apos;s
           first-party list, or the rule itself targets first-party requests. The simulation applies network rules
           in Chromium and omits cosmetic filtering. Brave applies protections that no filter list

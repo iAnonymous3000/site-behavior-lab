@@ -2,7 +2,9 @@ import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../privacy-policy";
 import { isPrivacyTopicPathV3 } from "./probes/policy-probe";
 import { qualifyLegacyTypingV3 } from "./typing-evidence";
 import { resolveBeaconCoverageV3 } from "./count-format";
-import { isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, type ScanArmV3 } from "./schema";
+import { extractAllArmEntitiesWithOwnershipV3, summarizeArmEntitiesV3, visitFirstPartyV3 } from "./entity-evidence";
+import { countThirdPartyTrackingRequestsV3, recomputeContactedNetworkCountsV3, recordedShieldsCountsV3 } from "./visit-evidence";
+import { hasSimulatedPreflightsV3, isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, type ScanArmV3 } from "./schema";
 
 type DocumentRow = {
   resourceType: string;
@@ -51,12 +53,44 @@ export function qualifyPageSubjectV3(arm: ScanArmV3, scannerVersion: string): Sc
   };
 }
 
+// Playwright answered these locally. Any later sends remain observations,
+// but the server might have denied permission in an ordinary browser.
+function qualifyPermissionChecks(arm: ScanArmV3, version: string, catalogDigest?: string): ScanArmV3 {
+  if (!hasSimulatedPreflightsV3(arm, version)) return arm;
+  // Keep row positions stable for evidence pointers and local inspection.
+  const network = arm.network.map(r => r.method === "OPTIONS" && r.initiator?.type === "preflight"
+    ? { ...r, preflightAnsweredLocally: true as const, entity: null } : r);
+  const simulatedPreflights = network.filter(row => row.preflightAnsweredLocally).length;
+  if (!simulatedPreflights) return arm;
+  // Stored typing matches lack request IDs. A preflight repeats the URL,
+  // including its query, but never transmits the POST body.
+  const uncertain = new Set(arm.network.filter(r => r.method === "OPTIONS" && r.initiator?.type === "preflight" &&
+    r.phase === "active-input").map(r => r.domain));
+  const leaks = arm.keystrokes.leaks.filter(l => l.transport !== "http-url" || !uncertain.has(l.domain));
+  const firstPartyDomain = visitFirstPartyV3(arm, "");
+  const entities = extractAllArmEntitiesWithOwnershipV3({ ...arm, network, firstPartyDomain, catalogDigest });
+  const probes = { ...arm.probes };
+  for (const key of ["network", "beacons", "keystrokes", "cname"] as const) {
+    if (probes[key].status === "complete") probes[key] = { status: "partial", reason: "simulated-preflight" };
+  }
+  probes.network = { ...probes.network, simulatedPreflights };
+  return {
+    ...arm, network, probes, keystrokes: { ...arm.keystrokes, leaks },
+    summary: {
+      ...arm.summary, keystrokeLeaksCount: leaks.length,
+      ...recomputeContactedNetworkCountsV3(network, firstPartyDomain),
+      ...summarizeArmEntitiesV3(entities), ...recordedShieldsCountsV3({ network }),
+      trackingRequests: countThirdPartyTrackingRequestsV3(network, firstPartyDomain, catalogDigest)
+    }
+  };
+}
+
 /** Reinterpret evidence that older captures cannot establish. Keep the
  * recorded JSON, provenance and direct observations available for replay. */
-export function qualifyRecordedVisitV3(input: ScanArmV3, version: string): ScanArmV3 {
+export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalogDigest?: string): ScanArmV3 {
   const old = isPreV331ScannerVersionV3(version);
   const subject = qualifyPageSubjectV3(input, version);
-  const arm = old ? qualifyLegacyTypingV3(subject) : subject;
+  const arm = qualifyPermissionChecks(old ? qualifyLegacyTypingV3(subject) : subject, version, catalogDigest);
   const topic = arm.policy && URL.canParse(arm.policy.url) && isPrivacyTopicPathV3(new URL(arm.policy.url).pathname);
   const policyGap = topic ? "policy-destination-unverified" :
     isPreV332ScannerVersionV3(version) && arm.policy && arm.policy.textLength < POLICY_SHELL_SUSPECT_MAX_CHARS

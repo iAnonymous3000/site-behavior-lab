@@ -282,8 +282,8 @@ export function evaluateDiffComparabilityV3(
   current: ScanReportV3,
   mapping?: PageMappingV3
 ): DiffComparabilityV3 {
-  const prevArm = qualifyRecordedVisitV3(previous.leadArm, previous.provenance.scannerVersion);
-  const currArm = qualifyRecordedVisitV3(current.leadArm, current.provenance.scannerVersion);
+  const prevArm = qualifyRecordedVisitV3(previous.leadArm, previous.provenance.scannerVersion, previous.provenance.engineVersions.entityCatalogDigest);
+  const currArm = qualifyRecordedVisitV3(current.leadArm, current.provenance.scannerVersion, current.provenance.engineVersions.entityCatalogDigest);
   const globalReasons = visitPairIssuesV3(previous, current, mapping);
   const basis = mapping ? "mapped-pages" : "same-page";
   const notes: string[] = [];

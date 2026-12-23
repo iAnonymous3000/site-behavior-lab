@@ -478,7 +478,7 @@ test("v3 initiator attribution preserves unknown initiators, reserves parser for
   assert.equal(parserNode.totalRequests, 1);
 
   assert.ok(unknownNode);
-  assert.equal(unknownNode.label, "Unknown initiator (no source recorded)");
+  assert.equal(unknownNode.label, "Unknown initiator (source missing or incomplete)");
   assert.equal(unknownNode.attribution, "unknown");
   assert.equal(unknownNode.isFirstPartyScript, false);
   assert.equal(unknownNode.totalRequests, 1);

@@ -8,6 +8,9 @@ import {
   type ScanArmV3
 } from "./schema";
 
+export const SCRIPT_NAME_LIMIT_V3 =
+  "A script can choose the name shown in a browser stack. A recorded name alone cannot identify its author or operator.";
+
 export const FINGERPRINT_COUNT_SCOPE_V3 =
   "Counts are grouped by signal for this visit. A listed script domain may account for only part of the activity.";
 

@@ -29,14 +29,14 @@ export const UNCONFIRMED_DELIVERY_NOTE_V3 =
 /** A request can lack a recorded response even if it was sent. On a
  * redirect chain the saved headers can belong to an earlier response. */
 export function hasUnconfirmedDeliveryV3(req: NetworkRequestV3): boolean {
-  return !req.shields.blocked && !req.fromServiceWorker && !req.status &&
+  return !req.preflightAnsweredLocally && !req.shields.blocked && !req.fromServiceWorker && !req.status &&
     !req.encodedBytes && (Boolean(req.redirectChain?.length) || Object.keys(req.responseHeaders ?? {}).length === 0);
 }
 
 /** A blocked destination can still have a contacted third-party redirect.
  * A response fulfilled by a service worker is not a server contact. */
 export function contactedRequestV3(req: NetworkRequestV3, firstPartyReg: string | null) {
-  if (req.fromServiceWorker) return null;
+  if (req.fromServiceWorker || req.preflightAnsweredLocally) return null;
   const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
   if (req.shields.blocked && redirectHops.length === 0) return null;
   const finalThirdPartyContact = !req.shields.blocked && req.thirdParty;
@@ -92,7 +92,7 @@ function hasTrackingRedirectHopV3(
 }
 
 export function isFinalHopTrackingV3(req: NetworkRequestV3): boolean {
-  return !req.fromServiceWorker && !req.shields.blocked && req.thirdParty &&
+  return !req.preflightAnsweredLocally && !req.fromServiceWorker && !req.shields.blocked && req.thirdParty &&
     (req.shields.shouldBlockAggressive || Boolean(req.entity && isTrackingCategoryV3(req.entity.category)));
 }
 
@@ -166,12 +166,12 @@ export function recordedCookieCountsV3(arm: Pick<RecordedRows, "cookies">) {
 
 /** Use the stored decisions and observations. Reclassifying a tracker today
  * could rewrite a historical result after a list or catalog update. */
-export function recordedVisitCountsV3(arm: RecordedRows) {
+export function recordedShieldsCountsV3(arm: Pick<RecordedRows, "network">) {
   let shieldsMatchedRequests = 0;
   let shieldsBlockedStandard = 0;
   let shieldsBlockedAggressive = 0;
   for (const req of arm.network) {
-    if (req.fromServiceWorker) continue;
+    if (req.fromServiceWorker || req.preflightAnsweredLocally) continue;
     if (req.shields.matched) shieldsMatchedRequests++;
     if (req.shields.shouldBlockStandard) shieldsBlockedStandard++;
     if (req.shields.shouldBlockAggressive) shieldsBlockedAggressive++;
@@ -179,7 +179,13 @@ export function recordedVisitCountsV3(arm: RecordedRows) {
   return {
     shieldsMatchedRequests,
     shieldsBlockedStandard,
-    shieldsBlockedAggressive,
+    shieldsBlockedAggressive
+  };
+}
+
+export function recordedVisitCountsV3(arm: RecordedRows) {
+  return {
+    ...recordedShieldsCountsV3(arm),
     ...recordedCookieCountsV3(arm),
     storageKeysTotal: arm.storage.length,
     websocketsTotal: arm.websockets.length,

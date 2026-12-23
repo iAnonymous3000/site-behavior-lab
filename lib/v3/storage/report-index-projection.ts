@@ -72,7 +72,7 @@ export function prepareIndexedReportWrite(
     : countElevatedFingerprintKindsV3(report.leadArm.fingerprinting);
   // The typing test is withheld before sbl-v3.2.0, when its completeness rule changed.
   const typingWithheld = isTypingTestWithheldV3(report.provenance.scannerVersion);
-  const view = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion);
+  const view = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest);
   const indexedKeystrokeLeaksCount = typingWithheld ? 0 : view.summary.keystrokeLeaksCount;
   const indexedKeystrokeFieldsTyped = typingWithheld ? 0 : report.leadArm.keystrokes.fieldsTyped;
   const indexedKeystrokeProbeStatus: ProbeCoverageStatus | null = typingWithheld

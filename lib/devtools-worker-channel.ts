@@ -259,7 +259,7 @@ export class DedicatedWorkerAttachSession {
    * Attach to the measured page target and turn on paused auto-attach for its
    * target tree. Everything after this call is event-driven.
    */
-  async attachToPage(pageTargetId: string): Promise<void> {
+  async attachToPage(pageTargetId: string): Promise<string> {
     const attached = await this.channel.send("Target.attachToTarget", {
       targetId: pageTargetId,
       flatten: true
@@ -271,6 +271,7 @@ export class DedicatedWorkerAttachSession {
     }
     this.pageSessionId = sessionId;
     await this.enableAutoAttach(sessionId);
+    return sessionId;
   }
 
   /**

@@ -19,16 +19,17 @@ import {
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS } from "./v3/scanner/cdp-session";
 import { validateScanReportV3 } from "./v3/schema";
+import { rootInitiatorDomainV3, UNKNOWN_INITIATOR_KEY_V3 } from "./v3/dev-mode";
 
 const canary = "sblcanary1122334455667788";
 const encodings = buildSentinelEncodingsV3(canary);
 const target = "https://tracker.example/g/collect?v=2&en=page_view";
 const firstParty = "https://shop.example/v1/t";
 
-function capture() {
+function capture(maxRequests?: number) {
   const collector = new CdpSessionCollectorV3({
     page: {} as Page, context: {} as BrowserContext,
-    firstPartyHost: "shop.example", shieldsMode: "standard", adblockEngine: null, startedAtEpochMs: Date.now()
+    firstPartyHost: "shop.example", shieldsMode: "standard", adblockEngine: null, maxRequests, startedAtEpochMs: Date.now()
   });
   collector.setPhase("active-input");
   const send = (event: string, params: Record<string, unknown>) =>
@@ -865,4 +866,92 @@ test("the loopback proxy refuses an alternate HTTP host without creating a typin
   assert.equal(arm.probes.keystrokes.reason, "typing-dispatch-unconfirmed");
   assert.deepEqual(evaluateFailOnRulesV3(report, null, ["keystrokes"]).map(v => v.kind), ["insufficient-evidence"]);
   assert.ok(!JSON.stringify(report).includes("sblcanary"));
+});
+
+test("redirects of a capped request count once, including one first seen mid-chain", () => {
+  const trial = capture(1);
+  trial.post("ok", firstParty, "page");
+  for (let i = 0; i < 4; i++) trial.post("", target, "same", i > 0);
+  trial.post("", target, "later", true);
+  assert.equal(trial.collector.getOmittedRequestCount(), 2);
+});
+
+test("internal upgrades produce no HTTP hop, even when a test value is in the original URL", () => {
+  for (const internal of [true, false]) {
+    const trial = capture();
+    const url = target.replace("https:", "http:");
+    trial.post(canary, url);
+    trial.send("Network.requestWillBeSent", {
+      requestId: "post", type: "Fetch", request: { url: target, method: "GET" },
+      redirectHasExtraInfo: !internal,
+      redirectResponse: {
+        status: 307, headers: { "Non-Authoritative-Reason": "HSTS" },
+        remoteIPAddress: internal ? "" : "192.0.2.1"
+      }
+    });
+    trial.send("Network.responseReceived", { requestId: "post", response: { status: 200 } });
+    const [row] = trial.collector.buildNetworkRequests(firstParty);
+    assert.deepEqual(row.redirectChain, internal ? [] : [url]);
+    assert.equal(trial.collector.buildBeaconInputs().length, internal ? 1 : 2);
+    assert.equal(trial.inspect().leaks.length, internal ? 0 : 1);
+  }
+});
+
+test("a response takes precedence over connection errors in either event order", () => {
+  for (const late of [true, false]) {
+    const trial = capture();
+    trial.post(canary);
+    const response = () => trial.send("Network.responseReceivedExtraInfo", {
+      requestId: "post", statusCode: 302, headers: {}
+    });
+    if (!late) response();
+    trial.send("Network.loadingFailed", { requestId: "post", errorText: "net::ERR_INVALID_URL" });
+    if (late) response();
+    assert.equal(trial.collector.preconnectionFailureCount(), 0);
+    assert.equal(trial.collector.buildNetworkRequests(firstParty)[0].status, 302);
+    assert.equal(trial.inspect().leaks.length, 1);
+  }
+});
+
+test("bounded call stacks preserve both ends without attributing an incomplete root", () => {
+  for (const count of [10, 11, 30]) {
+    const trial = capture();
+    const callFrames = Array.from({ length: count }, (_, i) => ({ url: `https://s${i}.example/main.js` }));
+    trial.send("Network.requestWillBeSent", {
+      requestId: "one", type: "Fetch", request: { url: target, method: "GET" },
+      initiator: { type: "script", stack: { callFrames } }
+    });
+    const [row] = trial.collector.buildNetworkRequests(firstParty);
+    const init = row.initiator!;
+    assert.equal(init.callStack?.length, 10);
+    assert.equal(init.callStack?.at(-1)?.domain, `s${count - 1}.example`);
+    assert.equal(init.callStackTruncated, count > 10);
+    assert.equal(rootInitiatorDomainV3(row), count > 10 ? UNKNOWN_INITIATOR_KEY_V3 : "s9.example");
+    delete init.callStackTruncated;
+    assert.equal(rootInitiatorDomainV3(row), UNKNOWN_INITIATOR_KEY_V3);
+  }
+});
+
+test("missing body reads need a bounded browser length and never follow a reused redirect ID", async () => {
+  for (const length of [undefined, "0", "e4", "64001", String(canary.length)]) {
+    const { collector, send, post } = capture();
+    let reads = 0;
+    const pending = Promise.withResolvers<Record<string, unknown>>();
+    const channel = {
+      send: async () => { reads++; return pending.promise; }, onEvent() {}, onClose() {}, close() {}
+    };
+    post();
+    collector.handleWorkerNetworkEvent("s1", "dedicated", "Network.requestWillBeSentExtraInfo", {
+      requestId: "post", headers: { "Content-Length": length }
+    }, channel);
+    assert.equal(reads, Number(length === String(canary.length)));
+    const before = collector.buildBeaconInputs();
+    assert.equal(before[0].incompleteBody, true);
+    post(undefined, firstParty, "post", true);
+    pending.resolve({ postData: canary });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(collector.buildBeaconInputs().every(r => r.postData !== canary));
+    assert.equal(before[0].incompleteBody, true);
+    send("Network.loadingFailed", { requestId: "post", errorText: "net::ERR_FAILED" });
+  }
 });

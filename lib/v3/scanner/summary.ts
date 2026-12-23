@@ -51,6 +51,7 @@ import {
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
+  hasSimulatedPreflightsV3,
   isPreV36ScannerVersionV3,
   withholdConsentVerdictV3,
   isPreV323ScannerVersionV3,
@@ -362,7 +363,7 @@ function sameEntities(stored: string[], expected: string[]): boolean {
 }
 
 /** Match a stored delta to a unique pair and keep only claims supported by both visits. */
-export function resolveArmComparisonsV3(report: ScanReportV3, purpose: "current" | "validate-stored" = "current") {
+export function resolveArmComparisonsV3(report: ScanReportV3, purpose: "current" | "validate-stored" | "published" = "current") {
   const { leadArm, comparisonArms, comparisons } = report;
   const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
   const legacy = isPreV34ScannerVersionV3(report.provenance.scannerVersion);
@@ -381,7 +382,10 @@ export function resolveArmComparisonsV3(report: ScanReportV3, purpose: "current"
   }
   return comparisonArms.map((arm) => {
     const version = report.provenance.scannerVersion;
-    if (purpose === "current" && [leadArm, arm].some(a =>
+    if (purpose === "current" && [leadArm, arm].some(a => hasSimulatedPreflightsV3(a, version))) {
+      return { arm, delta: null, reason: "cross-origin permission checks were answered locally" };
+    }
+    if (purpose !== "validate-stored" && [leadArm, arm].some(a =>
       a.conditions.consentMode !== "observe" && withholdConsentVerdictV3(version, a.consent.verification))) {
       return { arm, delta: null, reason: "older or unrecognized scanner version" };
     }

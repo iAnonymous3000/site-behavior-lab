@@ -182,7 +182,7 @@ export function extractAllArmEntitiesWithOwnershipV3(input: {
   const validIds = input.network.every(req => Number.isSafeInteger(req.id)) &&
     new Set(input.network.map(req => req.id)).size === input.network.length;
   for (const [index, req] of input.network.entries()) {
-    if (req.fromServiceWorker) continue;
+    if (req.fromServiceWorker || req.preflightAnsweredLocally) continue;
     const requestId = validIds ? req.id : index;
     if (aliasRequests.size) {
       for (const host of cnameHostsForRequestV3(req, firstPartyReg)) aliasRequests.get(host)?.add(requestId);

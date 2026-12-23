@@ -1,10 +1,39 @@
 import { PUBLISHED_CATALOG_DIGEST_V3 } from "./published-catalog";
-import type { ScanReportV3 } from "./schema";
+import { partyKey } from "../domain-utils";
+import { visitFirstPartyV3 } from "./entity-evidence";
+import { hasSimulatedPreflightsV3, incompleteStackV3, type ScanReportV3 } from "./schema";
 
 // Keep the original observations and identifiers reproducible. Publish
 // corrections separately and only when the affected label was recorded.
 export function readerNoticesV3(report: ScanReportV3): string[] {
   const notices = new Set<string>();
+  const { scannerVersion, engineVersions } = report.provenance;
+  const browser = Number(engineVersions.chromium?.split(".")[0]);
+  const requested = URL.canParse(report.targetUrl) ? new URL(report.targetUrl).hostname : "";
+  let repeated = 0;
+  for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    if (hasSimulatedPreflightsV3(arm, scannerVersion)) {
+      notices.add("Earlier Shields simulations answered cross-origin permission checks locally. The display excludes these checks from contacts and withholds affected comparisons. A later request could have gone through even if the server would have refused permission.");
+    }
+    const site = visitFirstPartyV3(arm, report.canonicalDomain);
+    if (requested && partyKey(requested) !== site &&
+        arm.network.some(r => r.redirectChain.some(url => URL.canParse(url) && new URL(url).hostname === requested))) {
+      notices.add(`A visit starting at ${requested} landed on ${site}. Third-party counts for that visit include the starting site.`);
+    }
+    if (arm.network.some(r => incompleteStackV3(r.initiator))) {
+      notices.add("Some recorded call stacks may omit callers. The starting script is unknown for those requests.");
+    }
+    if (browser !== 159 && browser !== 160) continue;
+    const transferred = new Set<string>();
+    for (const row of arm.network) {
+      if (row.method === "OPTIONS" || row.fromServiceWorker || row.shields.blocked) continue;
+      if (row.encodedBytes > 0) transferred.add(row.url);
+      else if (row.status === 200 && row.durationMs === 0 && transferred.has(row.url)) repeated++;
+    }
+  }
+  if (repeated) {
+    notices.add(`In this report, ${repeated} zero-byte repeat${repeated === 1 ? "" : "s"} may reflect browser cache reuse. The original transfers establish host contact. Request totals may include local reads.`);
+  }
   if (report.provenance.engineVersions.entityCatalogDigest === PUBLISHED_CATALOG_DIGEST_V3) {
     for (const arm of [report.leadArm, ...report.comparisonArms]) {
       for (const { entity } of arm.network) {

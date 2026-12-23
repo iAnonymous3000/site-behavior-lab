@@ -128,7 +128,7 @@ test("a pending redirect preserves only the contacted hop until the final reply 
   const frozen = structuredClone(pending);
   assert.equal(pending.unresolvedServiceInterception, true);
   assert.deepEqual(pending.network.map(r => [r.url, r.method, r.status, r.redirectChain]), [[first, "POST", 307, []]]);
-  assert.deepEqual(collector.buildAttemptedFailedRequests(), []);
+  assert.equal(collector.preconnectionFailureCount(), 0);
   assertRecipients(pending, first);
 
   cdp.emit("Network.responseReceived", { requestId: "post", response: { status: 204 } });

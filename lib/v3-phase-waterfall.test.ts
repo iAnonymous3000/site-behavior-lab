@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildInitiatorCausalityTreeV3, buildPhaseTimelineV3 } from "./v3/dev-mode";
+import { PUBLISHED_CATALOG_DIGEST_V3 } from "./v3/published-catalog";
+import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3, buildPhaseTimelineV3 } from "./v3/dev-mode";
 import type { NetworkRequestV3, ScanArmV3 } from "./v3/schema";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageMatchV3, assertPageNoMatchV3, renderTsxComponent } from "./v3-test-render";
@@ -115,12 +116,14 @@ test("the waterfall and script cards count contacted redirects once and attribut
     ["Google Analytics", 3, 3], ["fonts.example", 1, 0], ["relay.example", 1, 0]
   ]);
   assert.deepEqual(root.entities[0].domains, ["region1.google-analytics.com", "www.google-analytics.com"]);
-  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
-    report: makeSyntheticReportV3({ leadArm: arm })
-  });
+  const report = makeSyntheticReportV3({ leadArm: arm });
+  const render = () => renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+  assertPageNoMatchV3(render(), /catalog\/\?entity=Google%20Analytics#vendor-simulator/);
+  report.provenance.engineVersions.entityCatalogDigest = PUBLISHED_CATALOG_DIGEST_V3;
+  const html = render();
   assertPageMatchV3(html, /catalog\/\?entity=Google%20Analytics#vendor-simulator/);
-  assertPageMatchV3(html, /fonts\.example \(Independent \/ Unattributed\) · 1/);
-  assertPageMatchV3(html, /relay\.example \(Independent \/ Unattributed\) · 1/);
+  assertPageMatchV3(html, /fonts\.example \(Owner not identified\) · 1/);
+  assertPageMatchV3(html, /relay\.example \(Owner not identified\) · 1/);
   assertPageNoMatchV3(html, /catalog\/\?entity=(fonts|relay)\.example/);
   arm.probes.adblockLists = { status: "unavailable" };
   for (const row of [buildPhaseTimelineV3(arm)[0], buildInitiatorCausalityTreeV3(arm)[0]]) {
@@ -145,4 +148,22 @@ test("a list attribution keeps the vendor link even if an earlier request only s
   });
   assertPageMatchV3(html, /catalog\/\?entity=fonts\.example#vendor-simulator/);
   assertPageMatchV3(html, /fonts\.example \(fonts\.example\) · 2/);
+});
+
+test("redirect classification follows the recorded catalog and withholds unknown ownership", () => {
+  const arm = makeSyntheticArmV3();
+  arm.network = [request(FIRST_PARTY, 1, { redirectChain: ["https://cdn.shopify.com/a.js"] })];
+  const source = (digest: string) => buildInitiatorCausalityTreeV3(arm, "shop.example", digest)[0].entities[0];
+  assert.equal(source(PUBLISHED_CATALOG_DIGEST_V3).attributed, true);
+  assert.equal(source("0".repeat(64)).parentOrg, "Owner not identified");
+});
+
+test("a single rule keeps distinct first- and third-party filtering outcomes", () => {
+  const arm = makeSyntheticArmV3();
+  arm.network = [false, true].map((standard, i) => request(standard ? TRACKING : FIRST_PARTY, i + 1, {
+    shields: { ...TRACKING.shields, matched: true, shouldBlockStandard: standard, shouldBlockAggressive: true }
+  }));
+  const rows = buildDeveloperRuleBreakdownV3(arm);
+  assert.deepEqual(rows.map(r => r.shouldBlockStandard).sort(), [false, true]);
+  assert.ok(rows.every(r => r.matchedRequests === 1));
 });

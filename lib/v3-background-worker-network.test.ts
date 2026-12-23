@@ -169,7 +169,7 @@ test("foreign contexts cannot enable capture or contribute service or shared req
   f.discovery.emit("Network.responseReceived", {}, "shared-session");
   f.discovery.emit("Target.detachedFromTarget", { sessionId: "shared-session" });
   f.discovery.emit("Network.loadingFinished", {}, "shared-session");
-  assert.deepEqual(f.captured, [["shared-session", "shared", "Network.responseReceived", {}]]);
+  assert.deepEqual(f.captured, [["shared-session", "shared", "Network.responseReceived", {}, f.discovery.transport]]);
   assert.equal(f.observer.hasGap(empty), true);
 });
 

@@ -31,6 +31,8 @@ type NetworkCoverageInput = {
   incompleteBeaconPayload: boolean;
   beacons?: readonly BeaconEventSummaryV3[];
   cacheDisableFailed: boolean;
+  preconnectionFailures?: number;
+  childTargetGap?: string;
   hasUnobservedWorkers: boolean;
   workerChannelUnavailable: boolean;
   unresolvedServiceInterception?: boolean;
@@ -39,6 +41,7 @@ type NetworkCoverageInput = {
 };
 
 function workerGap(input: NetworkCoverageInput): string | undefined {
+  if (input.childTargetGap) return input.childTargetGap;
   if (input.hasUnobservedWorkers) return "worker-requests-unobserved";
   if (input.workerChannelUnavailable) return "worker-channel-unavailable";
 }
@@ -62,6 +65,7 @@ export function resolveNetworkCoverageV3(probes: Probes, input: NetworkCoverageI
     // Omitted requests are counted once. We cannot infer how many were beacons or typing events.
     markIncomplete(next, networkDependents, reason);
   }
+  if (input.preconnectionFailures) next.network = { ...next.network, preconnectionFailures: input.preconnectionFailures };
   if (omittedWs > 0 && isMeasured(next.websockets)) {
     next.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
   }

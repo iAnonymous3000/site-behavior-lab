@@ -265,14 +265,14 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
 export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "display" | "seed" = "json"): ScanReportV3 {
   const projectArm = (arm: ScanArmV3) => {
     const projected = sanitizeArm(arm, report, view === "display" ? "display" : "json");
-    return view === "display" ? qualifyRecordedVisitV3(projected, report.provenance.scannerVersion) : projected;
+    return view === "display" ? qualifyRecordedVisitV3(projected, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest) : projected;
   };
   const leadArm = projectArm(report.leadArm);
   const comparisonArms = report.comparisonArms.map(projectArm);
   // There is no null representation for the request deltas. Omit unsupported
   // rows in every public format, preserving both visit order and stored delta order.
   const eligible = new Map<string, ComparisonDeltaV3>();
-  for (const { delta } of resolveArmComparisonsV3({ ...report, leadArm, comparisonArms })) {
+  for (const { delta } of resolveArmComparisonsV3({ ...report, leadArm, comparisonArms }, view === "display" ? "current" : "published")) {
     if (delta) eligible.set(delta.variantArmId, delta);
   }
   const comparisons = report.comparisons.flatMap((delta) => {
@@ -291,7 +291,7 @@ export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "displ
     comparisonArms,
     comparisons,
     highlights: buildReportHighlightsV3(
-      view === "json" ? qualifyRecordedVisitV3(leadArm, report.provenance.scannerVersion) : leadArm,
+      view === "json" ? qualifyRecordedVisitV3(leadArm, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest) : leadArm,
       report.canonicalDomain,
       view === "seed" && report.provenance.acquisition === "ci-corpus" ? report.provenance.scannerVersion : undefined,
       report.provenance.engineVersions.entityCatalogDigest

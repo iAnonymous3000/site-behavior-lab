@@ -2591,12 +2591,11 @@ test("consent click timing uses the CDP monotonic clock and ignores page Date.no
   });
   const beaconInputs = collector.buildBeaconInputs();
   const lateBeacon = beaconInputs.find((b) => b.url.includes("tid=G-LATE"));
-  assert.ok(lateBeacon);
-  assert.equal(
-    lateBeacon.startedAtMs,
-    50,
-    `late-arriving CDP event must use CDP timestamp (50ms), not Node arrival time (~5080ms), got ${lateBeacon.startedAtMs}`
-  );
+  assert.ok(lateBeacon?.startedAtMs !== undefined);
+  const firstRequest = beaconInputs.find(b => b.url === "https://shop.example/");
+  assert.ok(firstRequest?.startedAtMs !== undefined && firstRequest.startedAtMs >= 5000, "clock includes setup");
+  assert.equal(lateBeacon.startedAtMs - firstRequest.startedAtMs, 50,
+    "CDP event spacing must ignore the 80ms receive delay");
 });
 
 test("fingerprint realms come from the readout and never guess dedicated-worker from API names or default to main", async (t) => {
@@ -3768,9 +3767,7 @@ test("confirmed preconnection DNS failures stay separate from contact totals, be
 
   const network = collector.buildNetworkRequests("https://shop.example/");
   assert.equal(network.length, 0, "preconnection DNS failure must not count as a contacted request");
-  const attempted = collector.buildAttemptedFailedRequests();
-  assert.equal(attempted.length, 1);
-  assert.equal(attempted[0].errorText, "net::ERR_NAME_NOT_RESOLVED");
+  assert.equal(collector.preconnectionFailureCount(), 1);
   assert.equal(collector.buildBeaconInputs().length, 0);
   const leaks = detectKeystrokeLeaksV3(buildSentinelEncodingsV3(canary), collector.buildKeystrokeCandidates());
   assert.equal(leaks.length, 0, "preconnection DNS failure must not produce a typing transmission finding");
@@ -4533,7 +4530,6 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
   });
   await new Promise<void>((resolve) => swShieldsServer.listen(0, "127.0.0.1", () => resolve()));
   const swShieldsPort = (swShieldsServer.address() as { port: number }).port;
-  const browser = await chromium.launch({ headless: true });
   try {
     const customShieldsEngine = {
       check: (url: string) => url.includes("a.localhost") && url.includes("/g/collect"),
@@ -4557,29 +4553,17 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
         });
       }
     };
-    const blockedArmResult = await runScanArmV3({
-      browser,
-      targetUrl: `http://127.0.0.1:${swShieldsPort}/`,
-      armId: "shields-standard",
-      label: "Brave Shields (Standard)",
-      conditions: {
-        device: "desktop",
-        gpcEnabled: false,
-        shieldsMode: "standard",
-        consentMode: "observe",
-        scrollCheck: false,
-        activeInputProbe: true,
-        policyCheck: false
-      },
-      locale: "en-US",
-      timezone: "America/New_York",
+    const blockedArmResult = await scanSiteV3({
+      url: `http://127.0.0.1:${swShieldsPort}/`,
+      shieldsMode: "standard", scrollCheck: false, activeInputProbe: true, policyCheck: false
+    }, {
       adblockEngine: customShieldsEngine as unknown as NonNullable<Parameters<typeof runScanArmV3>[0]["adblockEngine"]>,
       allowLoopbackFixture: true,
       passiveDwellMs: 500,
       inputDwellMs: 500,
       resolveCnameChain: async () => ({ chain: [], terminated: true })
     });
-    const blockedArm = blockedArmResult.arm;
+    const blockedArm = blockedArmResult.leadArm;
     assert.ok(blockedArm.serviceWorkers.length >= 1, "active Service Worker must be observed in Shields arm");
     assert.equal(hitsA.length, 0, "Shields-blocked request must never reach a.localhost");
     const blockedNetworkRows = blockedArm.network.filter(
@@ -4600,7 +4584,6 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
     assert.equal(blockedArm.keystrokes.fieldsTyped, 1);
     assert.equal(blockedArm.keystrokes.leaks.length, 0, "blocked typing request must contribute zero confirmed typing recipients");
   } finally {
-    await browser.close();
     await new Promise<void>((resolve) => swShieldsServer.close(() => resolve()));
   }
 });

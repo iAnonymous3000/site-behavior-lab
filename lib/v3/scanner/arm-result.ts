@@ -38,11 +38,12 @@ export function buildUnstartedArmV3(
   options: ArmIdentity,
   probes: ScanArmV3["probes"],
   durationMs: number,
-  reason: "arm-deadline-exceeded" | "adblock-engine-unavailable"
+  reason: "arm-deadline-exceeded" | "adblock-engine-unavailable" | "shields-filter-unavailable"
 ): ScanArmV3 {
   const timeout = reason === "arm-deadline-exceeded";
   const unavailable = { ...probes };
   for (const key of Object.keys(unavailable) as (keyof typeof unavailable)[]) {
+    if (key === "adblockLists" && reason === "shields-filter-unavailable") continue;
     if (timeout || probes[key]?.status !== "skipped") unavailable[key] = { status: "unavailable", reason };
   }
   const evidence = emptyArmEvidenceV3(options.conditions);

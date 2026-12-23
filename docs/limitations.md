@@ -103,6 +103,40 @@ distinguishes a failed load from a measurement that did not run.
    giving the scanner another chance to block it. A filter rule can
    match that destination even though the scanner did not block it.
 
+### Filtering and network coverage in v3.33
+
+In older Shields simulations, Playwright could approve a cross-origin
+permission check locally. A recorded 204 on that check does not establish
+contact. A later upload may have reached the server even if the server
+would have refused permission. The reader identifies those rows, keeps
+their positions for inspection, excludes them from contact totals and
+withholds the affected comparisons. Original JSON retains the measurements.
+New simulations use Chromium's own permission exchange. Filtering applies
+to the measured page and attached frames, including eligible redirects.
+The separate policy lookup is outside this simulation. A shared worker can
+already be running when observed. Its traffic makes the visit partial.
+
+The scanner tries to collect traffic from isolated frames and worklets.
+Attachment can miss early traffic, so a separate target still makes network
+coverage partial. A new window can send data before the scanner closes it.
+A browser-generated HTTP upgrade does not count as a remote redirect.
+When a server answers with a redirect the browser cannot follow, the source
+can still have received data. The contact log excludes attempts Chromium
+identified as failing before connection and reports an aggregate count.
+
+Missing bodies, including some Blob uploads, can sometimes be read back from
+Chromium. The scanner checks a browser-reported length, skips multipart
+recovery and limits follow-up reads to 64 per visit, 64,000 bytes each,
+within the same 12 MiB transient budget. Unresolved payloads keep partial
+coverage. A stalled field read can leave evidence of a send without a
+confirmed field count.
+
+Before v3.33, HTTP times usually start at browser attachment while socket
+times include setup. New HTTP offsets include setup too. Socket times
+use the scanner's receipt of events, so close timings cannot prove order.
+In Chromium 159 and 160, repeated rows with zero bytes and zero duration
+can reflect reuse across frames. Earlier positive transfers still count.
+
 ### Gaps in a v3 recording
 
 - **Network.** A visit records up to 1,500 requests. The visits share

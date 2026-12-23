@@ -33,7 +33,8 @@ import type {
 } from "../schema";
 import { CdpCookiesV3 } from "./cdp-cookies";
 import type { BackgroundWorkerNetworkV3 } from "./background-worker-network";
-import { CdpNetworkV3, type AttemptedFailedRequestV3, type CdpNetworkOptionsV3 } from "./cdp-network";
+import type { DevtoolsChannel } from "../../devtools-worker-channel";
+import { CdpNetworkV3, type CdpNetworkOptionsV3 } from "./cdp-network";
 import { raceTimeout, type CdpReadSourceV3 } from "./cdp-read";
 import { CdpStorageV3, type StorageReadCoverageV3 } from "./cdp-storage";
 import { CdpWorkersV3 } from "./cdp-workers";
@@ -44,8 +45,7 @@ export { MAX_V3_COOKIES } from "./cdp-cookies";
 export {
   MAX_V3_REQUESTS,
   MAX_V3_WEBSOCKETS,
-  isConfirmedPreconnectionFailureV3,
-  type AttemptedFailedRequestV3
+  isConfirmedPreconnectionFailureV3
 } from "./cdp-network";
 export { MAX_V3_STORAGE, type StorageFamilyReadStatsV3, type StorageReadCoverageV3 } from "./cdp-storage";
 
@@ -155,6 +155,10 @@ export class CdpSessionCollectorV3 {
 
   noteRouteGap() { this.network.noteRouteGap(); }
 
+  noteChildTarget(kind: "iframe" | "worklet" | "popup" | "crash") {
+    this.workers.noteChildTarget(kind);
+  }
+
   markRouteBlocked(url: string, method: string, service = false): void {
     this.network.markRouteBlocked(url, method, service);
   }
@@ -233,11 +237,12 @@ export class CdpSessionCollectorV3 {
    */
   handleWorkerNetworkEvent(
     sessionId: string,
-    workerType: "dedicated" | "shared" | "service",
+    workerType: "dedicated" | "shared" | "service" | undefined,
     method: string,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    channel?: DevtoolsChannel
   ): void {
-    this.network.handleWorkerNetworkEvent(sessionId, workerType, method, params);
+    this.network.handleWorkerNetworkEvent(sessionId, workerType, method, params, channel);
   }
 
   async attach(signal?: AbortSignal): Promise<boolean> {
@@ -347,6 +352,9 @@ export class CdpSessionCollectorV3 {
     });
 
     const isCurrent = () => this.cdp === cdp;
+    cdp.on("Page.windowOpen", () => {
+      if (isCurrent()) this.noteChildTarget("popup");
+    });
     this.workers.bindTargetEvents(cdp, isCurrent);
     this.network.bindEvents(cdp, isCurrent);
     this.workers.bindRegistrationEvents(cdp, isCurrent);
@@ -377,6 +385,7 @@ export class CdpSessionCollectorV3 {
       network,
       shieldsMatchHost: this.network.cnameMatcher(sourcePageUrl, unresolved),
       cookieResponses,
+      preconnectionFailures: this.preconnectionFailureCount(),
       omittedRequests: this.getOmittedRequestCount(),
       beaconInputs: this.network.buildBeaconInputs(unresolved),
       incompleteBeaconPayload: this.network.hasIncompleteBeaconPayload(unresolved),
@@ -389,6 +398,7 @@ export class CdpSessionCollectorV3 {
       dedicatedWorkersObserved: this.getObservedDedicatedWorkerCount(),
       sharedWorkersObserved: this.getObservedSharedWorkerCount(),
       unresolvedServiceInterception: unresolved.size > 0,
+      childTargetGap: this.workers.childTargetGap,
       unresolvedRoute: this.network.hasUnresolvedRoute(),
       cacheDisableFailed: this.getCacheDisableFailed(),
       keystrokeCandidates: includeTyping ? this.network.buildKeystrokeCandidates(unresolved) : [],
@@ -402,9 +412,8 @@ export class CdpSessionCollectorV3 {
     return this.network.buildNetworkRequests(sourcePageUrl);
   }
 
-  /** Separate record of requests that failed before connecting (e.g. DNS failure) and were excluded from contacts. */
-  buildAttemptedFailedRequests(): AttemptedFailedRequestV3[] {
-    return this.network.buildAttemptedFailedRequests();
+  preconnectionFailureCount(): number {
+    return this.network.preconnectionFailureCount();
   }
 
   buildBeaconInputs(): BeaconInputV3[] {

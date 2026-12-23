@@ -12,7 +12,7 @@ import { LOCAL_RECORDING, recordedVisit, type ScriptActivity } from "./local-rec
 import { reportSiteDomainV3, toPublicScanReportV3 } from "./public-report";
 import { redactScanReportV3, redactUrlV3 } from "./redaction";
 import { hasUnconfirmedDeliveryV3, validateReportEvidenceV3 } from "./summary-evidence";
-import { isConsentClickTimeUnavailableV3, type NetworkRequestV3, type ScanArmV3, type ScanReportV3 } from "./schema";
+import { AFTER_CHECKS_V3, isConsentClickTimeUnavailableV3, type NetworkRequestV3, type ScanArmV3, type ScanReportV3 } from "./schema";
 import { publicDiffV3 } from "./runtime/public-diff";
 import { diffScanReportsV3 } from "./runtime/watch-diff";
 import { extractThirdPartyRedirectHopsV3 } from "./entity-evidence";
@@ -22,7 +22,7 @@ export type JourneyFile = { journey: Journey; sha256: string };
 export type InspectionRow = ReturnType<typeof inspectRequests>[number];
 export type InspectionFilter = typeof FILTERS[number];
 export const FILTERS = [
-  "All", "Third party", "Redirects", "Script stack", "Blocked", "Unconfirmed", "No status", "Service worker",
+  "All", "Third party", "Redirects", "Script stack", "Blocked", "Unconfirmed", "No status", "Service worker", "Local permission check",
   "Set-Cookie", "Rejected cookie", "No service label", "Filter match", "Before click sample", "After click sample"
 ] as const;
 export const PHASE_LABELS = {
@@ -30,7 +30,8 @@ export const PHASE_LABELS = {
   "active-input": "Typing", "policy-check": "Policy"
 } as const;
 
-export function phaseLabel(phase: string) {
+export function phaseLabel(phase: string, arm?: ScanArmV3) {
+  if (phase === "active-input" && arm?.conditions.activeInputProbe === false) return AFTER_CHECKS_V3;
   return Object.hasOwn(PHASE_LABELS, phase) ? PHASE_LABELS[phase as keyof typeof PHASE_LABELS] : "Unspecified";
 }
 
@@ -129,6 +130,7 @@ export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">
 }
 
 function outcome(row: NetworkRequestV3) {
+  if (row.preflightAnsweredLocally) return "Local permission check";
   if (row.fromServiceWorker) return "Service worker";
   if (row.shields.blocked) return "Blocked";
   if (hasUnconfirmedDeliveryV3(row)) return "Unconfirmed";
@@ -216,7 +218,7 @@ export function inspectionNotes(arm: ScanArmV3, visit: number, rows: readonly In
     network: countProbeStatusV3(arm.probes.network),
     recordedRows: arm.network.length,
     selected: rows.map(({ request, index, result, timing, viaThirdParty }) => ({
-      position: index + 1, phase: phaseLabel(request.phase), outcome: result,
+      position: index + 1, phase: phaseLabel(request.phase, arm), outcome: result,
       thirdPartyDestination: request.thirdParty, thirdPartyRedirect: viaThirdParty,
       redirectCount: request.redirectChain.length, clickTiming: timing, stackFrames: request.initiator?.callStack?.length ?? 0
     }))

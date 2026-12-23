@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CDPSession } from "playwright";
+import type { DevtoolsChannel } from "../../devtools-worker-channel";
 import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../../adblock-engine";
 import { partyKey } from "../../domain-utils";
 import { unansweredPlainHttpV3 } from "../typing-evidence";
@@ -52,7 +53,6 @@ const PRECONNECTION_FAILURE_ERRORS_V3 = new Set<string>([
   "net::ERR_BLOCKED_BY_CLIENT",
   "net::ERR_BLOCKED_BY_ADMINISTRATOR",
   "net::ERR_UNSAFE_PORT",
-  "net::ERR_UNSAFE_REDIRECT",
   "net::ERR_INVALID_URL",
   "net::ERR_DISALLOWED_URL_SCHEME",
   "net::ERR_UNKNOWN_URL_SCHEME"
@@ -106,17 +106,6 @@ export function isConfirmedPreconnectionFailureV3(
   return false;
 }
 
-export type AttemptedFailedRequestV3 = {
-  id: number;
-  phase: ScanPhaseName;
-  url: string;
-  domain: string;
-  registrableDomain: string;
-  method: string;
-  resourceType: string;
-  thirdParty: boolean;
-  errorText: string;
-};
 
 type RedirectedHopSnapshot = {
   rawUrl: string;
@@ -145,7 +134,6 @@ type MutableRequest = {
   resourceType: string;
   status: number | null;
   completed: boolean;
-  failedReason: string | null;
   preconnectionFailed: boolean;
   lastRedirectedHop: RedirectedHopSnapshot | null;
   rolledBackKeystrokeHop: boolean;
@@ -172,12 +160,14 @@ type MutableRequest = {
   responseExtraInfoCount: number;
   extraResponseStatus?: number;
   priorExtraInfoPairs: number;
+  bodyBytes?: number;
+  bodyReadStarted?: boolean;
 };
 
 type CookieDecision = { names: string[]; blocked: number };
 type EarlyExtraInfo = Pick<MutableRequest,
   "requestExtraInfoCount" | "responseExtraInfoCount" | "extraResponseStatus" | "requestHeaders" | "responseHeaders"
-> & { cookies?: CookieDecision };
+> & { cookies?: CookieDecision; bodyBytes?: number };
 
 function httpOrigin(value: unknown): string | null {
   if (typeof value !== "string" || !URL.canParse(value)) return null;
@@ -248,6 +238,7 @@ export class CdpNetworkV3 {
   private nextRequestSeq = 1;
   private nextWsSeq = 1;
   private omittedRequests = 0;
+  private readonly omittedRequestIds = new Set<string>();
   private omittedWebSockets = 0;
   private omittedActiveInputWsOpenings = 0;
   private omittedSocketTraffic = false;
@@ -255,6 +246,8 @@ export class CdpNetworkV3 {
   private omittedUntrackedActiveInputWsFrames = 0;
   private omittedRedirectKeystrokeHops = 0;
   private retainedPostDataBytes = 0;
+  private pendingPostDataBytes = 0;
+  private bodyReads = 0;
   private retainedUrlChars = 0;
   private incompleteRedirectBeacon = false;
   private readonly requestsByCdpId = new Map<string, MutableRequest>();
@@ -330,13 +323,16 @@ export class CdpNetworkV3 {
     return this.documentStatuses.get(JSON.stringify([this.mainFrameId, this.committedLoaderId])) ?? null;
   }
 
-  setClockOrigin(originSec: number): void {
-    this.cdpClockOriginSec = originSec;
+  setClockOrigin(originSec: number): number {
+    // Map the browser's monotonic timestamps onto the arm clock used for
+    // phase boundaries and socket notifications (including setup time).
+    this.cdpClockOriginSec = originSec - Math.max(0, Date.now() - this.startedAtEpochMs) / 1000;
+    return this.cdpClockOriginSec;
   }
 
   relativeTimestampMs(ts: number): number {
-    if (this.cdpClockOriginSec === null) this.cdpClockOriginSec = ts;
-    return Math.max(0, Math.round((ts - this.cdpClockOriginSec) * 1000));
+    const origin = this.cdpClockOriginSec ?? this.setClockOrigin(ts);
+    return Math.max(0, Math.round((ts - origin) * 1000));
   }
 
   // A route may run before CDP observes its request. Keep bounded,
@@ -420,15 +416,16 @@ export class CdpNetworkV3 {
    */
   handleWorkerNetworkEvent(
     sessionId: string,
-    workerType: "dedicated" | "shared" | "service",
+    workerType: "dedicated" | "shared" | "service" | undefined,
     method: string,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    channel?: DevtoolsChannel
   ): void {
     if (this.signal.aborted) return;
     if (workerType === "service") this.serviceObserved = true;
     const rawReqId = params.requestId;
     const scopedParams =
-      typeof rawReqId === "string" && rawReqId.length > 0
+      typeof rawReqId === "string" && rawReqId.length > 0 && (workerType || !this.requestsByCdpId.has(rawReqId))
         ? { ...params, requestId: `${sessionId}:${rawReqId}` }
         : params;
 
@@ -456,6 +453,11 @@ export class CdpNetworkV3 {
       const id = String(scopedParams.requestId ?? "");
       const ws = this.websocketsById.get(id);
       if (ws) ws.closedAtMs = Math.max(0, Date.now() - this.startedAtEpochMs);
+    }
+    if (channel && typeof rawReqId === "string" &&
+        (method === "Network.requestWillBeSent" || method === "Network.requestWillBeSentExtraInfo")) {
+      this.readMissingBody(String(scopedParams.requestId),
+        () => channel.send("Network.getRequestPostData", { requestId: rawReqId }, sessionId));
     }
   }
 
@@ -493,10 +495,12 @@ export class CdpNetworkV3 {
         this.committedLoaderId = null;
       }
       this.onRequestWillBeSent(params as Record<string, unknown>);
+      this.readMissingBody(params.requestId, () => cdp.send("Network.getRequestPostData", { requestId: params.requestId }));
     });
     cdp.on("Network.requestWillBeSentExtraInfo", (params) => {
       if (!isCurrent()) return;
       this.onRequestExtraInfo(params as Record<string, unknown>);
+      this.readMissingBody(params.requestId, () => cdp.send("Network.getRequestPostData", { requestId: params.requestId }));
     });
     cdp.on("Network.responseReceived", (params) => {
       if (!isCurrent()) return;
@@ -551,9 +555,36 @@ export class CdpNetworkV3 {
     if (this.retainedPostDataBytes >= MAX_TOTAL_POST_DATA_BYTES) return null;
     const clipped = postData.slice(0, MAX_TRANSIENT_BODY_CHARS);
     const byteLen = Buffer.byteLength(clipped, "utf8");
-    if (this.retainedPostDataBytes + byteLen > MAX_TOTAL_POST_DATA_BYTES) return null;
+    if (this.retainedPostDataBytes + this.pendingPostDataBytes + byteLen > MAX_TOTAL_POST_DATA_BYTES) return null;
     this.retainedPostDataBytes += byteLen;
     return clipped;
+  }
+
+  // A Blob can be absent from the initial CDP event. Only Chromium's own
+  // send headers can authorize a bounded follow-up. The command has no
+  // range parameter. Missing length, files, redirects and late replies
+  // therefore leave the payload unresolved. No body goes into the log.
+  private readMissingBody(id: string, read: () => Promise<{ postData?: unknown }>): void {
+    const entry = this.requestsByCdpId.get(id);
+    const bytes = entry?.bodyBytes;
+    if (!entry || !entry.incompleteBody || entry.rawPostData !== null || !bytes ||
+        bytes > MAX_TRANSIENT_BODY_CHARS || entry.bodyReadStarted || entry.requestExtraInfoCount !== 1 ||
+        entry.redirectChain.length || entry.priorExtraInfoPairs || entry.lastRedirectedHop ||
+        entry.blockedByRoute || entry.fromServiceWorker || entry.preconnectionFailed ||
+        /^multipart\//i.test(entry.rawContentType ?? "") || this.signal.aborted ||
+        this.bodyReads >= 64 || this.retainedPostDataBytes + this.pendingPostDataBytes + bytes > MAX_TOTAL_POST_DATA_BYTES) return;
+    this.bodyReads++;
+    entry.bodyReadStarted = true;
+    this.pendingPostDataBytes += bytes;
+    const url = entry.rawUrl;
+    void read().then(({ postData }) => {
+      this.pendingPostDataBytes -= bytes;
+      if (this.signal.aborted || this.requestsByCdpId.get(id) !== entry || entry.rawUrl !== url ||
+          entry.redirectChain.length || entry.requestExtraInfoCount !== 1 || entry.lastRedirectedHop ||
+          typeof postData !== "string" || postData.length > bytes || Buffer.byteLength(postData) !== bytes) return;
+      entry.rawPostData = this.retainPostData(postData);
+      entry.incompleteBody = entry.rawPostData === null;
+    }, () => { this.pendingPostDataBytes -= bytes; });
   }
 
   private captureBody(req: Record<string, unknown> | undefined) {
@@ -598,7 +629,12 @@ export class CdpNetworkV3 {
 
     const existing = this.requestsByCdpId.get(requestId);
     const redirectResponse = params.redirectResponse as Record<string, unknown> | undefined;
-    if ((existing && redirectResponse && existing.redirectChain.length >= 20) || !this.retainUrl(rawUrl)) {
+    if (this.omittedRequestIds.has(requestId)) return;
+    if ((!existing && this.orderedRequests.length >= this.maxRequests) ||
+        (existing && redirectResponse && existing.redirectChain.length >= 20) || !this.retainUrl(rawUrl)) {
+      // Count omitted rows once across redirects. Bound even the bookkeeping
+      // for a page that keeps issuing requests past the visit cap.
+      if (this.omittedRequestIds.size < MAX_V3_REQUESTS) this.omittedRequestIds.add(requestId);
       this.omittedRequests++;
       this.earlyExtraInfo.delete(requestId);
       if (existing && redirectResponse) {
@@ -622,11 +658,13 @@ export class CdpNetworkV3 {
       // A redirect can arrive after the document was replaced. Never infer
       // control from a different loader or from the destination URL.
       if (existing.clientOrigin !== this.clientOrigin(params)) existing.clientOrigin = null;
-      if (redirectFromSw) {
-        this.serviceObserved = true;
+      const redirectHeaders = normalizeHeaderMap(redirectResponse.headers);
+      const internal = params.redirectHasExtraInfo === false && !redirectResponse.remoteIPAddress &&
+        redirectResponse.status === 307 && Boolean(redirectHeaders["non-authoritative-reason"]);
+      if (redirectFromSw || internal) {
+        if (redirectFromSw) this.serviceObserved = true;
         existing.clientOrigin = null;
-        // A Service Worker locally synthesized this redirect; the named hop
-        // never received an upstream HTTP request on this page session.
+        // A service worker redirect or browser upgrade has no network hop.
         existing.rawUrl = rawUrl;
         const host = safeHostname(rawUrl);
         if (host) {
@@ -642,7 +680,6 @@ export class CdpNetworkV3 {
       }
       existing.redirectChain.push(existing.rawUrl);
       existing.redirectMethods.push(existing.method);
-      const redirectHeaders = normalizeHeaderMap(redirectResponse.headers);
       // Every unblocked redirect hop (both GET query URLs and POST bodies)
       // reached the hop that answered with the redirect, not only the final
       // destination this record is about to name. Keep it with that hop for
@@ -718,10 +755,6 @@ export class CdpNetworkV3 {
       return;
     }
 
-    if (this.orderedRequests.length >= this.maxRequests) {
-      this.omittedRequests += 1;
-      return;
-    }
 
     const host = safeHostname(rawUrl);
     if (!host) return;
@@ -764,7 +797,6 @@ export class CdpNetworkV3 {
       resourceType,
       status: null,
       completed: false,
-      failedReason: null,
       preconnectionFailed: false,
       lastRedirectedHop: null,
       rolledBackKeystrokeHop: false,
@@ -793,6 +825,7 @@ export class CdpNetworkV3 {
       blockedByRoute: false,
       fromServiceWorker: false,
       clientOrigin: workerType ? null : this.clientOrigin(params),
+      bodyBytes: early?.bodyBytes,
       requestExtraInfoCount: early?.requestExtraInfoCount ?? 0,
       responseExtraInfoCount: early?.responseExtraInfoCount ?? 0,
       extraResponseStatus: early?.extraResponseStatus,
@@ -829,6 +862,7 @@ export class CdpNetworkV3 {
     const entry = this.countExtraInfo(String(params.requestId ?? ""), "requestExtraInfoCount");
     if (!entry) return;
     const headers = normalizeHeaderMap(params.headers);
+    if (/^[1-9]\d{0,5}$/.test(headers["content-length"])) entry.bodyBytes = Number(headers["content-length"]);
     if (!("id" in entry)) {
       entry.requestHeaders = extractAllowlistedRequestHeaders(headers);
       return;
@@ -887,6 +921,7 @@ export class CdpNetworkV3 {
     const code = params.statusCode;
     if (typeof code === "number" && Number.isInteger(code) && code >= 100 && code <= 999) {
       entry.extraResponseStatus = code;
+      if ("id" in entry && entry.responseExtraInfoCount > entry.priorExtraInfoPairs) entry.preconnectionFailed = false;
     }
     if ("id" in entry) this.cookieResponses.delete(entry.id);
     else delete entry.cookies;
@@ -958,8 +993,7 @@ export class CdpNetworkV3 {
     if (!entry) return;
     const errorText = typeof params.errorText === "string" ? params.errorText.trim() : "";
     const blockedReason = typeof params.blockedReason === "string" ? params.blockedReason.trim().toLowerCase() : "";
-    if (errorText) entry.failedReason = errorText;
-    else if (blockedReason) entry.failedReason = `blocked:${blockedReason}`;
+
     if (entry.completed || entry.status !== null) return;
 
     const routeAbort = errorText === "net::ERR_BLOCKED_BY_CLIENT" ||
@@ -977,6 +1011,9 @@ export class CdpNetworkV3 {
     }
 
     const cors = params.corsErrorStatus as { corsError?: string } | undefined;
+    // A received response outweighs a later failure to follow a redirect.
+    // Request headers alone do not prove that a connection succeeded.
+    if (entry.responseExtraInfoCount > entry.priorExtraInfoPairs && entry.extraResponseStatus) return;
     if (!entry.blockedByRoute && isConfirmedPreconnectionFailureV3(errorText, blockedReason, cors?.corsError)) {
       if (entry.redirectChain.length === 0) {
         entry.preconnectionFailed = true;
@@ -1246,21 +1283,8 @@ export class CdpNetworkV3 {
     });
   }
 
-  /** Separate record of requests that failed before connecting (e.g. DNS failure) and were excluded from contacts. */
-  buildAttemptedFailedRequests(): AttemptedFailedRequestV3[] {
-    return this.orderedRequests
-      .filter((entry) => entry.preconnectionFailed)
-      .map((entry) => ({
-        id: entry.id,
-        phase: entry.phase,
-        url: entry.rawUrl,
-        domain: entry.domain,
-        registrableDomain: entry.registrableDomain,
-        method: entry.method,
-        resourceType: entry.resourceType,
-        thirdParty: entry.thirdParty,
-        errorText: entry.failedReason ?? "net::ERR_FAILED"
-      }));
+  preconnectionFailureCount(): number {
+    return this.orderedRequests.reduce((n, entry) => n + Number(entry.preconnectionFailed), 0);
   }
 
   private canInspectPayload(entry: MutableRequest, unresolved: ReadonlySet<number>): boolean {
@@ -1427,15 +1451,21 @@ function parseInitiator(raw: unknown, frameId?: string): RequestInitiatorV3 | nu
   const frames: CallStackFrameV3[] = [];
   let stack = rec.stack as Record<string, unknown> | undefined;
   let depth = 0;
-  while (stack && depth < 4 && frames.length < 10) {
+  let truncated = false;
+  while (stack && depth < 4) {
     const callFrames = Array.isArray(stack.callFrames) ? stack.callFrames : [];
     for (const f of callFrames) {
-      if (frames.length >= 10) break;
       const frame = f as Record<string, unknown>;
       const url = typeof frame.url === "string" ? frame.url : "";
       if (!url || url.length > 8_192 || (!url.startsWith("http://") && !url.startsWith("https://"))) continue;
       const domain = safeHostname(url);
       if (!domain) continue;
+      // Preserve both ends of a long stack. Missing intermediate or
+      // asynchronous ancestors make a causal root attribution unsafe.
+      if (frames.length === 10) {
+        frames.pop();
+        truncated = true;
+      }
       frames.push({
         url,
         domain,
@@ -1444,6 +1474,7 @@ function parseInitiator(raw: unknown, frameId?: string): RequestInitiatorV3 | nu
         ...(typeof frame.functionName === "string" && frame.functionName ? { functionName: frame.functionName.slice(0, 64) } : {})
       });
     }
+    if (stack.parentId && !stack.parent) truncated = true;
     stack = stack.parent as Record<string, unknown> | undefined;
     depth += 1;
   }
@@ -1455,7 +1486,7 @@ function parseInitiator(raw: unknown, frameId?: string): RequestInitiatorV3 | nu
     type,
     ...(directUrl ? { scriptUrl: directUrl } : {}),
     ...(directDomain ? { scriptDomain: directDomain } : {}),
-    ...(frames.length > 0 ? { callStack: frames } : {}),
+    ...(frames.length > 0 ? { callStack: frames, callStackTruncated: truncated || !!stack } : {}),
     ...(frameId ? { frameId } : {})
   };
 }

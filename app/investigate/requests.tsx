@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FILTERS, address, filterRequests, inspectionNotes, label, phaseLabel, type InspectionFilter, type InspectionRow
 } from "@/lib/v3/inspect";
-import { formatProbeReasonV3, type ScanArmV3 } from "@/lib/v3/schema";
+import { incompleteStackV3, formatProbeReasonV3, type ScanArmV3 } from "@/lib/v3/schema";
 import { downloadJson } from "./findings";
 import s from "./investigate.module.css";
 
@@ -12,7 +12,7 @@ function downloadNotes(arm: ScanArmV3, visit: number, rows: InspectionRow[]) {
   downloadJson(inspectionNotes(arm, visit, rows), "visit-request-notes.json");
 }
 
-function Details({ row, search }: { row: InspectionRow; search: (text: string) => void }) {
+function Details({ row, search, arm }: { arm: ScanArmV3; row: InspectionRow; search: (text: string) => void }) {
   const { request, index, result, url, script, timing } = row;
   const { requestHeaders: sent, responseHeaders: response, initiator, entity, shields, redirectChain } = request;
   const policies = [
@@ -21,7 +21,7 @@ function Details({ row, search }: { row: InspectionRow; search: (text: string) =
     response.permissionsPolicyPresent && "Permissions-Policy"
   ].filter(Boolean).join(", ");
   return <>
-    <div className={s.kicker}>Request #{index + 1} · {phaseLabel(request.phase)}</div>
+    <div className={s.kicker}>Request #{index + 1} · {phaseLabel(request.phase, arm)}</div>
     <h4>{label(request.method)} · {label(request.resourceType)} · {result} {request.status || ""}</h4>
     <div className={s.muted}>Start {request.startedAtMs} ms · {request.durationMs === null ? "Duration unknown" :
       request.durationMs + " ms elapsed"}{timing && " · " + timing}</div>
@@ -31,6 +31,7 @@ function Details({ row, search }: { row: InspectionRow; search: (text: string) =
         <div className={s.address} dir="ltr">{script || label(initiator?.scriptDomain) || "No script address supplied"}</div>
         {initiator?.callStack?.length ? <details>
           <summary>{initiator.callStack.length} stack {initiator.callStack.length === 1 ? "frame" : "frames"}</summary>
+          {incompleteStackV3(initiator) && <p>This stack may omit callers. The starting script is uncertain.</p>}
           {initiator.callStack.map((frame, i) =>
             <div key={i} className={s.frame}>
               <bdi>{label(frame.functionName) || "Unnamed frame"}</bdi>
@@ -74,6 +75,7 @@ function Details({ row, search }: { row: InspectionRow; search: (text: string) =
       </dl>
     </details>
     {redirectChain.length > 0 && <p>Headers may describe an earlier hop. A blocked destination does not rule out earlier contact.</p>}
+    {result === "Local permission check" && <p>The browser automation answered this check locally. The row cannot establish server contact.</p>}
     {result === "Service worker" && <p>A service worker answered this request. It may have used a local response.</p>}
     <p className={s.muted}>Different scripts can share a redacted address. A stack cannot prove intent.
       Headers alone cannot show whether a cookie was stored.</p>
@@ -116,13 +118,13 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
       {arm.phases.map((p, i) =>
         <button key={i} type="button" aria-pressed={phase === p.name}
           onClick={() => { setPhase(phase === p.name ? "" : p.name); firstPage(); }}>
-          <b>{phaseLabel(p.name)}</b>
+          <b>{phaseLabel(p.name, arm)}</b>
           <span>{p.startedAtMs}–{p.endedAtMs} ms</span>
           <span>{p.status} · {rows.filter(r => r.request.phase === p.name).length} rows</span>
         </button>)}
     </div>
     {arm.phases.filter(p => p.status !== "completed" && p.reason).map((p, i) =>
-      <div key={i} className={s.muted}>{phaseLabel(p.name)} · {label(formatProbeReasonV3(p.reason) || p.status)}</div>)}
+      <div key={i} className={s.muted}>{phaseLabel(p.name, arm)} · {label(formatProbeReasonV3(p.reason) || p.status)}</div>)}
     {rows.some(r => r.timing) && <div className={s.notice}>
       The scanner sampled the clock after consent activation at {arm.consent.interaction.clickedAtMs} ms.
       Request timing is approximate and cannot establish what caused a request.</div>}
@@ -164,7 +166,7 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
                 if (window.matchMedia("(max-width: 840px)").matches) details.current?.focus();
               }}>
               <span className={s.rowMeta}>
-                <b>#{row.index + 1}</b> {r.startedAtMs} ms <span>{phaseLabel(r.phase)}</span>
+                <b>#{row.index + 1}</b> {r.startedAtMs} ms <span>{phaseLabel(r.phase, arm)}</span>
               </span>
               <span className={s.name} dir="ltr">{label(r.domain)}</span>
               <span className={s.rowMeta}>{row.result} {r.status || ""} · {label(r.resourceType)}
@@ -186,7 +188,7 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
       </div>
       <div ref={details} tabIndex={0} role="region" aria-label="Request details" className={s.detail}>
         <button className={s.back} type="button" onClick={() => current.current?.focus()}>↑ Back to requests</button>
-        <Details key={active.index} row={active} search={text => {
+        <Details arm={arm} key={active.index} row={active} search={text => {
           clear();
           setQuery(text);
           search.current?.focus();

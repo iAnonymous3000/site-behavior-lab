@@ -37,7 +37,7 @@ export function visitIdentity(report: ScanReportV3) {
 // describe the evidence a proposed study would need from a single baseline.
 // A later study must still establish an independent reference for each label.
 export function gaps(report: ScanReportV3, family: Family) {
-  const arm = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion);
+  const arm = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest);
   const reasons = visitEvidenceGapsV3(arm);
   const requireProbe = (name: keyof ScanArmV3["probes"]) => {
     const probe = arm.probes[name];

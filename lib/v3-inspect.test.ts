@@ -134,3 +134,30 @@ test("file comparison refuses the same report and suppresses only unsupported me
   assert.equal(partial.cookies, null);
   assert.ok(partial.comparability.families.cookies.reasons.length);
 });
+
+test("only earlier Shields preflights are identified as local and excluded from contacts", () => {
+  for (const [version, mode, simulated] of [
+    ["sbl-v3.32.0", "standard", true], ["sbl-v3.33.0", "standard", false], ["sbl-v3.32.0", "off", false]
+  ] as const) {
+    const source = makeSyntheticReportV3();
+    source.provenance.scannerVersion = version;
+    const arm = source.leadArm;
+    arm.conditions.shieldsMode = mode;
+    const before = arm.network.length;
+    const check = arm.network[before - 1];
+    check.method = "OPTIONS";
+    check.initiator = { type: "preflight" };
+    check.status = 204;
+    const display = prepareInspection(source);
+    const visit = display.leadArm;
+    assert.equal(visit.network.length, before);
+    assert.equal(!!visit.network[before - 1].preflightAnsweredLocally, simulated);
+    assert.equal(check.preflightAnsweredLocally, undefined);
+    if (simulated) {
+      assert.equal(visit.probes.network.status, "partial");
+      assert.equal(visit.probes.network.simulatedPreflights, 1);
+      assert.equal(visit.summary.totalRequests, before - 1);
+      assert.equal(inspectRequests(display, visit).find(r => r.index === before - 1)?.result, "Local permission check");
+    }
+  }
+});

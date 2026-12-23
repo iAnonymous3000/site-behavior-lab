@@ -56,7 +56,7 @@ function measure(value: number, usable: boolean, complete: boolean) {
 }
 
 function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
-  const arm = qualifyRecordedVisitV3(recorded, report.provenance.scannerVersion);
+  const arm = qualifyRecordedVisitV3(recorded, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest);
   const path = i === 0 ? "/leadArm" : "/comparisonArms/" + (i - 1);
   const site = visitFirstPartyV3(arm, report.canonicalDomain);
   const eligible = !visitEvidenceGapsV3(arm).length;

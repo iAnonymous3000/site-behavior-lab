@@ -47,6 +47,10 @@ export type ProbeCoverageV3 = {
   status: ProbeCoverageStatus;
   reason?: string;
   omittedCount?: number;
+  /** Network only. Excluded before contact. No failed URLs are retained. */
+  preconnectionFailures?: number;
+  /** Display projection only. Original JSON retains the browser rows. */
+  simulatedPreflights?: number;
 };
 
 const SCROLL_TIMEOUT_POINTS_V3 = [
@@ -136,9 +140,17 @@ export type RequestInitiatorV3 = {
   scriptUrl?: string;
   scriptDomain?: string;
   callStack?: CallStackFrameV3[];
+  /** Absent on earlier captures, including those cut off at ten frames. */
+  callStackTruncated?: boolean;
   workerType?: "dedicated" | "shared" | "service";
   frameId?: string;
 };
+
+export function incompleteStackV3(initiator: RequestInitiatorV3 | null): boolean {
+  return initiator?.callStackTruncated ?? (initiator?.callStack?.length ?? 0) >= 10;
+}
+
+export const AFTER_CHECKS_V3 = "After the last check (typing disabled)";
 
 export type AllowlistedResponseHeadersV3 = {
   setCookieCount?: number;
@@ -176,6 +188,7 @@ export type NetworkRequestV3 = {
   thirdParty: boolean;
   protocol: string | null;
   encodedBytes: number;
+  /** Since arm start in v3.33+. Earlier visits used the CDP attachment clock. */
   startedAtMs: number;
   durationMs: number | null;
   redirectChain: string[];
@@ -186,6 +199,8 @@ export type NetworkRequestV3 = {
   initiator: RequestInitiatorV3 | null;
   /** True when Chromium reported the response was fulfilled by a local Service Worker rather than directly over the network. */
   fromServiceWorker?: boolean;
+  /** Historical display only. The original local status remains inspectable. */
+  preflightAnsweredLocally?: true;
 };
 
 export type WebSocketRecordV3 = {
@@ -202,6 +217,7 @@ export type WebSocketRecordV3 = {
   bytesSent: number;
   bytesReceived: number;
   entity: EntityAttributionV3 | null;
+  /** Socket notifications use arm-relative arrival time, including setup. */
   startedAtMs: number;
   closedAtMs: number | null;
 };
@@ -430,6 +446,12 @@ export function isPreV333ScannerVersionV3(scannerVersion: string | undefined | n
   return isScannerVersionBeforeV3(scannerVersion, 33);
 }
 
+export function hasSimulatedPreflightsV3(arm: ScanArmV3, version: string): boolean {
+  return isPreV333ScannerVersionV3(version) && arm.conditions.shieldsMode !== "off" &&
+    (!!arm.probes.network.simulatedPreflights ||
+     arm.network.some(r => r.method === "OPTIONS" && r.initiator?.type === "preflight"));
+}
+
 export function completedPhaseV3(arm: Pick<ScanArmV3, "phases">, name: ScanPhaseName): boolean {
   const phases = arm.phases.filter(phase => phase.name === name);
   return phases.length === 1 && phases[0].status === "completed" && phases[0].reason === undefined;
@@ -536,6 +558,12 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "observer-read-timeout": "the fingerprinting check ran out of time before its results could be read",
   "probe-disabled": "this check was disabled for this visit",
   "request-cap-reached": "the per-visit request recording limit was reached",
+  "simulated-preflight": "this older Shields simulation answered cross-origin permission checks locally",
+  "shields-filter-unavailable": "the browser could not start the requested Shields simulation",
+  "page-crashed": "the page crashed during observation",
+  "iframe-outside-page": "an isolated frame ran separately and some of its traffic may be missing",
+  "worklet-outside-page": "a worklet ran separately and some of its traffic may be missing",
+  "popup-outside-page": "the page requested a separate window outside capture",
   "worker-requests-unobserved": "one or more background workers ran outside network capture",
   "route-outcome-unresolved": "the browser could not confirm a filtering decision against the recorded request",
   "service-worker-response-unresolved": "the browser could not confirm whether a service worker handled a page request locally",
@@ -854,7 +882,7 @@ export type KeystrokeSummaryV3 = {
 
 /** A field can send a test value and clear it before the scanner reads it back. */
 export function hasTransmissionWithoutReadbackV3(arm: ScanArmV3): boolean {
-  return arm.probes.keystrokes.status === "partial" && arm.probes.keystrokes.reason === "input-readback-failed" &&
+  return arm.probes.keystrokes.status === "partial" &&
     arm.keystrokes.fieldsTyped === 0 && arm.keystrokes.leaks.length > 0;
 }
 
@@ -1500,6 +1528,11 @@ function validateArm(
         typeof req.thirdParty !== "boolean"
       ) {
         issues.push(`${prefix}.network[${i}] must include url, domain, registrableDomain, method, resourceType, phase, and thirdParty`);
+      }
+      if (req.preflightAnsweredLocally !== undefined && (req.preflightAnsweredLocally !== true ||
+          !isPreV333ScannerVersionV3(scannerVersion) || arm.conditions?.shieldsMode === "off" ||
+          req.method !== "OPTIONS" || !isPlainObjectV3(req.initiator) || req.initiator.type !== "preflight")) {
+        issues.push(`${prefix}.network[${i}] has an inconsistent local permission check`);
       }
       if (req.status !== null &&
           (!Number.isInteger(req.status) || Number(req.status) < 100 || Number(req.status) > 999)) {

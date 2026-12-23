@@ -139,7 +139,7 @@ function Stored({ report, arm, locate }: { report: ScanReportV3; arm: ScanArmV3;
       const hints = c.observations;
       const index = hints?.responseId === undefined ? -1 : arm.network.findIndex(r => r.id === hints.responseId);
       return <article key={i} className={s.card}>
-        <div className={s.kicker}>{phaseLabel(c.phase)} · {c.thirdParty ? "Third party" : "Same site"}</div>
+        <div className={s.kicker}>{phaseLabel(c.phase, arm)} · {c.thirdParty ? "Third party" : "Same site"}</div>
         <h4><bdi>{label(c.name)}</bdi> · <bdi>{label(c.domain)}</bdi></h4>
         <div className={s.muted}>Path <bdi>{label(c.path) || "unknown"}</bdi>
           {c.partitionKey && <> · Partition <bdi>{label(c.partitionKey)}</bdi></>}</div>
@@ -148,7 +148,7 @@ function Stored({ report, arm, locate }: { report: ScanReportV3; arm: ScanArmV3;
           {c.sameSite && " · SameSite " + label(c.sameSite)}
           {c.session ? " · Session" : c.ttlDays === 0 ? " · Non-session, rounded to 0 days" : c.ttlDays !== null && " · " + c.ttlDays + " days"}</div>
         {hints?.scriptAttempt && <div>JavaScript attempted a same-name write on this host.</div>}
-        {hints?.changedIn && <div>First changed sample · {phaseLabel(hints.changedIn)} (snapshot label).</div>}
+        {hints?.changedIn && <div>First changed sample · {phaseLabel(hints.changedIn, arm)} (snapshot label).</div>}
         {index >= 0 && <button type="button" onClick={() => locate(index)}>
           Same-name Set-Cookie on request #{index + 1} →</button>}
       </article>;
@@ -157,7 +157,7 @@ function Stored({ report, arm, locate }: { report: ScanReportV3; arm: ScanArmV3;
     <div className={s.muted}><Coverage name="Storage capture" probe={arm.probes.storage} /> · {arm.storage.length} recorded rows</div>
     {sizes && <p>{sizes}</p>}
     {arm.storage.map((v, i) => <div key={i} className={s.card}>
-      <div className={s.kicker}>{phaseLabel(v.phase)} · {label(v.area)}</div>
+      <div className={s.kicker}>{phaseLabel(v.phase, arm)} · {label(v.area)}</div>
       <h4><bdi>{label(v.keyOrStore)}</bdi> · <bdi>{label(v.origin) || label(v.domain)}</bdi></h4>
       <span>{v.thirdParty ? "Third party" : "Same site"} · {v.valueBytes === null ? "Size unknown" : v.valueBytes + " bytes"}</span>
     </div>)}

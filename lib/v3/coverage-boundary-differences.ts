@@ -78,11 +78,11 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "script-to-request-causality",
     note:
-      "A v3 report records more of the initiator that Chromium reported for a request: its type, and for a request made by script the address and domain of the script and up to ten frames of its call stack, with the line, column, and function name of each frame. It also records the frame the request came from and, for a request made by a dedicated worker, that a worker made it. That is still attribution and not causation, for the reasons the entry gives: a script on the stack may have been told what to fetch by another script.",
+      "A v3 report records more of the initiator that Chromium reported for a request: its type, and for a request made by script the address and domain of the script and up to ten frames of its call stack, with the line, column, and function name of each frame. From v3.33, the scanner marks shortened stacks. Earlier stacks with ten frames can omit the starting script. It also records the frame the request came from and, for a request made by a dedicated worker, that a worker made it. That is still attribution and not causation, for the reasons the entry gives: a script on the stack may have been told what to fetch by another script.",
     evidence: [
       { file: CDP_NETWORK, text: "function parseInitiator(raw: unknown, frameId?: string): RequestInitiatorV3 | null {" },
-      { file: CDP_NETWORK, text: "while (stack && depth < 4 && frames.length < 10) {" },
-      { file: CDP_NETWORK, text: "...(frames.length > 0 ? { callStack: frames } : {})," },
+      { file: CDP_NETWORK, text: "while (stack && depth < 4) {" },
+      { file: CDP_NETWORK, text: "...(frames.length > 0 ? { callStack: frames, callStackTruncated: truncated || !!stack } : {})," },
       { file: CDP_NETWORK, text: "return parsed ? { ...parsed, workerType } : { type: \"other\" as const, workerType };" }
     ]
   },

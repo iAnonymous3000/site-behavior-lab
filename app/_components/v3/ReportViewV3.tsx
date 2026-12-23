@@ -10,7 +10,7 @@ import { formatDeltaV3 } from "@/lib/v3/count-format";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3, matchedWithoutBlockV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
 import {
   describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3,
-  FINGERPRINT_COUNT_SCOPE_V3, policyExcerptsV3
+  FINGERPRINT_COUNT_SCOPE_V3, SCRIPT_NAME_LIMIT_V3, policyExcerptsV3
 } from "@/lib/v3/report-evidence";
 import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence, visitFindings, printedFindings } from "@/lib/v3/findings";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
@@ -53,6 +53,7 @@ import {
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   policyNamesMayBeCappedV3,
+  AFTER_CHECKS_V3,
   hasTransmissionWithoutReadbackV3,
   type ProbeCoverageV3,
   type ReportHighlightV3,
@@ -170,6 +171,8 @@ export function ReportViewV3({
 
   const activeArmIndex = selectedArmIndex < allArms.length ? selectedArmIndex : 0;
   const activeArm = allArms[activeArmIndex];
+  const stageLabel = (name: string) => name === "active-input" && !activeArm.conditions.activeInputProbe
+    ? AFTER_CHECKS_V3 : name;
   const privacy = useMemo(() => findingsV3(report), [report]);
   const observation = privacy.visits[activeArmIndex];
   const s = activeArm.summary;
@@ -308,13 +311,17 @@ export function ReportViewV3({
     setReqPage(1);
   }
 
+  const ruleKey = (row: DeveloperShieldsRuleRowV3) => JSON.stringify([
+    row.list, row.rule, row.exception, row.shouldBlockStandard, row.shouldBlockAggressive, row.redirect, row.important
+  ]);
+
   function ruleCell(row: DeveloperShieldsRuleRowV3, kind: "target hosts" | "recorded initiators") {
     const hosts = kind === "target hosts";
     const sample = hosts ? row.sampleDomains : row.initiatorScripts;
     const more = hosts ? row.additionalDomains : row.additionalInitiators;
     if (!more?.length) return <td className={styles.mono}>{sample.join(", ")}</td>;
 
-    const key = JSON.stringify([row.list, row.rule, row.exception, kind]);
+    const key = ruleKey(row) + kind;
     const expanded = expandedRuleCells.has(key);
     const label = expanded ? "Show fewer" : `+${more.length} more`;
     return (
@@ -896,7 +903,7 @@ export function ReportViewV3({
             </h2>
             {causalityRoots.length > 0 && (
               <p className={styles.subtitle}>
-                Choose a script or tag manager to see the requests it started in the table below.
+                Choose a script or tag manager to see requests linked to it. {SCRIPT_NAME_LIMIT_V3}
               </p>
             )}
           </div>
@@ -1005,7 +1012,7 @@ export function ReportViewV3({
                 </thead>
                 <tbody>
                   {devRules.map((r) => (
-                    <tr key={`${r.list}-${r.rule}-${r.exception ?? ""}`}>
+                    <tr key={ruleKey(r)}>
                       <td className={styles.mono}>
                         {r.rule}
                         {r.exception ? <div style={{ color: "var(--a-prussian)" }}>Exception: {r.exception}</div> : null}
@@ -1081,6 +1088,9 @@ export function ReportViewV3({
                 <> {unmatchedBlocks} recorded {unmatchedBlocks === 1 ? "row matched" : "rows matched"} the {shields} rules without a recorded block.</>
               )}
             </p>
+            {!!activeArm.probes.network.preconnectionFailures && (
+              <p>{activeArm.probes.network.preconnectionFailures} attempted requests failed before connection and are excluded from the log.</p>
+            )}
             {countProbeStatusV3(activeArm.probes.network) !== "complete" && (
               <div className={styles.highlightItem} style={{ marginBottom: 12 }}>
                 Network capture coverage: <strong>{countProbeStatusV3(activeArm.probes.network)}</strong>
@@ -1117,7 +1127,7 @@ export function ReportViewV3({
                   <option value="passive-load">Passive Load</option>
                   <option value="consent-choice">Consent Choice</option>
                   <option value="scroll-interaction">Scroll</option>
-                  <option value="active-input">Typing Test</option>
+                  <option value="active-input">{activeArm.conditions.activeInputProbe ? "Typing Test" : stageLabel("active-input")}</option>
                   <option value="policy-check">Policy Check</option>
                 </select>
               </label>
@@ -1183,7 +1193,7 @@ export function ReportViewV3({
                   {pageRequests.map(({ req, redirects }) => (
                     <tr key={req.id}>
                       <td className={styles.mono}>
-                        {req.method} {req.status ?? "-"}
+                        {req.method} {req.status ?? "-"}{req.preflightAnsweredLocally ? " (local permission check)" : ""}
                         {hasUnconfirmedDeliveryV3(req) && <div>Delivery unconfirmed</div>}
                         <div style={{ color: "var(--a-slate)" }}>{req.resourceType}</div>
                       </td>
@@ -1213,7 +1223,7 @@ export function ReportViewV3({
                           </span>
                         )}
                       </td>
-                      <td className={styles.mono}>{req.phase}</td>
+                      <td className={styles.mono}>{stageLabel(req.phase)}</td>
                       <td className={styles.mono}>
                         {req.shields.matched ? (
                           <>
@@ -1431,7 +1441,7 @@ export function ReportViewV3({
                       <td className={styles.mono}>{st.area}</td>
                       <td className={styles.mono}>{st.origin}</td>
                       <td className={styles.mono}>{st.keyOrStore}</td>
-                      <td className={styles.mono}>{st.phase}</td>
+                      <td className={styles.mono}>{stageLabel(st.phase)}</td>
                       <td className={styles.num}>{storageMeasurement(st, legacyStorageUnits)}</td>
                     </tr>
                   ))}
@@ -1465,7 +1475,7 @@ export function ReportViewV3({
                           {ws.thirdParty ? "Third-party" : "First-party"}
                           {ws.entity ? ` · ${ws.entity.entity}` : ""}
                         </td>
-                        <td className={styles.mono}>{ws.phase}</td>
+                        <td className={styles.mono}>{stageLabel(ws.phase)}</td>
                         <td className={styles.num}>
                           {ws.framesSent} / {ws.framesReceived}
                         </td>
@@ -1633,7 +1643,7 @@ export function ReportViewV3({
             {activeArm.fingerprinting.length > 0 && (
               <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Fingerprinting and replay signals" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Fingerprinting &amp; DOM Replay Signals</h3>
-                <p className={reportStyles.evidenceIntro}>{FINGERPRINT_COUNT_SCOPE_V3}</p>
+                <p className={reportStyles.evidenceIntro}>{FINGERPRINT_COUNT_SCOPE_V3} {SCRIPT_NAME_LIMIT_V3}</p>
                 <table className={`${styles.table} ${reportStyles.fingerprintTable}`}>
                   <thead>
                     <tr>

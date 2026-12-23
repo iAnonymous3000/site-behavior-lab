@@ -9,12 +9,6 @@ import {
 import type { FingerprintRealmV3, ServiceWorkerRecordV3 } from "../schema";
 import { raceTimeout, safeHostname } from "./cdp-read";
 
-type AttachedWorkerSession = {
-  sessionId: string;
-  targetType: string;
-  realm: FingerprintRealmV3;
-};
-
 /** Worker instrumentation, service worker registrations and their interception counts. */
 export class CdpWorkersV3 {
   private readonly swScopeByRegistrationId = new Map<string, string>();
@@ -22,7 +16,11 @@ export class CdpWorkersV3 {
     registrationId: string;
     versions: Map<string, string>;
   }>();
-  private readonly attachedWorkers = new Map<string, AttachedWorkerSession>();
+  childTargetGap?: string;
+  noteChildTarget(kind: "iframe" | "worklet" | "popup" | "crash") {
+    if (kind === "crash") this.childTargetGap = "page-crashed";
+    else this.childTargetGap ??= `${kind}-outside-page`;
+  }
   private observedDedicatedWorkerCount = 0;
   private observedSharedWorkerCount = 0;
   private observedServiceWorkerCount = 0;
@@ -77,28 +75,12 @@ export class CdpWorkersV3 {
     cdp.on("Target.attachedToTarget", (params) => {
       if (!isCurrent()) return;
       const type = String(params.targetInfo?.type ?? "");
-      const sessionId = String(params.sessionId ?? "");
-      if (!sessionId) return;
-      if (type === "worker" || type === "shared_worker" || type === "service_worker") {
-        const realm: FingerprintRealmV3 =
-          type === "shared_worker"
-            ? "shared-worker"
-            : type === "service_worker"
-              ? "service-worker"
-              : "dedicated-worker";
-        if (type === "shared_worker") this.observedSharedWorkerCount += 1;
-        else if (type === "service_worker") {
-          this.observedServiceWorkerCount++;
-          this.serviceWorkerTargetIds.add(String(params.targetInfo.targetId ?? ""));
-        }
-        this.attachedWorkers.set(sessionId, { sessionId, targetType: type, realm });
+      if (type === "iframe" || type === "worklet") this.noteChildTarget(type);
+      if (type === "shared_worker") this.observedSharedWorkerCount++;
+      if (type === "service_worker") {
+        this.observedServiceWorkerCount++;
+        this.serviceWorkerTargetIds.add(String(params.targetInfo.targetId ?? ""));
       }
-    });
-
-    cdp.on("Target.detachedFromTarget", (params) => {
-      if (!isCurrent()) return;
-      const sessionId = String(params.sessionId ?? "");
-      if (sessionId) this.attachedWorkers.delete(sessionId);
     });
   }
 

@@ -3,12 +3,12 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { after, test, type TestContext } from "node:test";
-import { closeSharedBrowserV3, scanSiteV3, type ScanRequestV3 } from "./v3/scanner";
+import { closeSharedBrowserV3, scanSiteV3, type ScanRequestV3, type ScanSiteV3Deps } from "./v3/scanner";
 
 // Only scripted, local actions. The HTTP receiver supplies the observations
 // independently of CDP, the report, detector helpers and the public corpus.
-type Receipt = { host: string; path: string; method: string; body: string; gpc?: string };
-type Reply = { status?: number; script?: string; html?: string; location?: string };
+type Receipt = { host: string; path: string; method: string; body: string; hasQuery?: true; gpc?: string };
+type Reply = { isolate?: boolean; status?: number; script?: string; html?: string; location?: string };
 
 after(closeSharedBrowserV3);
 
@@ -16,7 +16,9 @@ async function visit(
   t: TestContext,
   options: Omit<ScanRequestV3, "url">,
   html: (port: number) => string,
-  reply?: (path: string, port: number) => Reply | undefined
+  reply?: (path: string, port: number) => Reply | undefined,
+  expectedGap?: string,
+  filter?: ScanSiteV3Deps["adblockEngine"]
 ) {
   const receipts: Receipt[] = [];
   let port: number;
@@ -25,7 +27,7 @@ async function visit(
     let body = "";
     req.setEncoding("utf8").on("data", chunk => { body += chunk; });
     req.on("end", () => {
-      receipts.push({ host: url.hostname, path: url.pathname, method: req.method!, body, gpc: req.headers["sec-gpc"]?.toString() });
+      receipts.push({ host: url.hostname, path: url.pathname, method: req.method!, body, ...(url.search ? { hasQuery: true as const } : {}), gpc: req.headers["sec-gpc"]?.toString() });
       res.setHeader("Cache-Control", "no-store");
       if (url.pathname === "/") {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -34,6 +36,7 @@ async function visit(
         return;
       }
       const response = reply?.(url.pathname, port);
+      if (response?.isolate) res.setHeader("Origin-Agent-Cluster", "?1");
       if (response?.html) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(response.html);
         return;
@@ -59,13 +62,19 @@ async function visit(
   const report = await scanSiteV3(
     { url: `http://127.0.0.1:${port}/`, scrollCheck: false, activeInputProbe: false, policyCheck: false, ...options },
     {
-      allowLoopbackFixture: true, passiveDwellMs: 500, inputDwellMs: 750, adblockEngine: engine,
+      allowLoopbackFixture: true, passiveDwellMs: 500, inputDwellMs: 750, adblockEngine: filter ?? engine,
       resolveCnameChain: async () => ({ chain: [], terminated: true })
     }
   );
   const arm = report.leadArm;
   assert.equal(arm.loadOutcome, "ok");
-  assert.equal(arm.probes.network.status, "complete");
+  if (expectedGap) {
+    for (const name of ["network", "websockets", "beacons", "cname"] as const) {
+      if (name === "websockets" && ["route-outcome-unresolved", "request-cap-reached"].includes(expectedGap)) continue;
+      assert.equal(arm.probes[name].status, "partial", name);
+      assert.equal(arm.probes[name].reason, expectedGap, name);
+    }
+  } else assert.equal(arm.probes.network.status, "complete");
   return { arm, receipts, report };
 }
 
@@ -388,4 +397,87 @@ test("a rule match after a redirect only counts as blocked if the receiver saw n
   assert.equal(paths.includes("/executed"), delivered);
   assert.equal(redirected.shields.blocked, !delivered);
   assert.equal(arm.summary.thirdPartyRequests, delivered ? 1 : 0);
+});
+
+for (const shieldsMode of ["off", "standard"] as const) {
+  test(`isolated child recovers requests and discloses possible gaps (${shieldsMode})`, async t => {
+    const { receipts, arm } = await visit(t, { shieldsMode },
+      port => `<iframe src="http://frame.localhost:${port}/isolated"></iframe>`,
+      (url, port) => url === "/isolated" ? {
+        isolate: true,
+        html: `<script src="http://reader.localhost:${port}/fixture-reader.js"></script>
+          <script>fetch("/g/collect?v=2&en=page_view")</script>`
+      } : undefined, "iframe-outside-page");
+    const delivered = receipts.filter(r => r.path === "/fixture-reader.js").length;
+    assert.equal(delivered, shieldsMode === "standard" ? 0 : 1);
+    const [reader] = arm.network.filter(row => row.domain === "reader.localhost");
+    assert.equal(reader.shields.blocked, !delivered);
+    assert.equal(receipts.filter(r => r.path === "/g/collect").length, 1);
+    assert.equal(arm.beacons[0]?.requests, 1);
+  });
+}
+
+test("a popup leaves a visible gap in the measured visit", async t => {
+  await visit(t, {}, () => '<script>open("/separate")</script>', undefined, "popup-outside-page");
+});
+
+test("a server response that Chromium refuses to follow still establishes contact", async t => {
+  const { receipts, arm } = await visit(t, {},
+    port => `<img src="http://redirect.localhost:${port}/g/collect?v=2&en=page_view">`,
+    url => url === "/g/collect" ? { status: 302, location: "about:blank" } : undefined);
+  assert.equal(receipts.filter(r => r.path === "/g/collect").length, 1);
+  assert.equal(arm.network.filter(r => r.domain === "redirect.localhost").length, 1);
+  assert.equal(arm.beacons[0]?.requests, 1);
+});
+
+test("a Blob send with a known length is checked transiently for the typing value", async t => {
+  const { receipts, arm, report } = await visit(t, { activeInputProbe: true }, port => `
+    <input type="text" name="contact"><script>
+    document.querySelector("input").oninput = ({target}) => {
+      navigator.sendBeacon("http://blob.localhost:${port}/event", new Blob([target.value], { type: "text/plain" }));
+    };</script>`);
+  const sent = receipts.filter(r => r.path === "/event");
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].body, /^sblcanary[0-9a-f]{16}$/);
+  assert.ok(!JSON.stringify(report).includes(sent[0].body));
+  assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.transport]), [["blob.localhost", "beacon"]]);
+});
+
+test("a page that stalls after a confirmed send keeps partial coverage and the positive evidence", async t => {
+  const { receipts, arm, report } = await visit(t, { activeInputProbe: true }, port => `
+    <input type="text" name="contact"><script>
+    document.querySelector("input").oninput = ({target}) => {
+      navigator.sendBeacon("http://sent.localhost:${port}/send", target.value);
+      const until = performance.now() + 5200;
+      while (performance.now() < until) { /* outlast the five-second readback */ }
+    };</script>`);
+  const sent = receipts.find(r => r.path === "/send")!;
+  assert.match(sent.body, /^sblcanary[0-9a-f]{16}$/);
+  assert.ok(!JSON.stringify(report).includes(sent.body));
+  assert.equal(arm.probes.keystrokes.status, "partial");
+  assert.equal(arm.keystrokes.fieldsTyped, 0);
+  assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.transport]), [["sent.localhost", "beacon"]]);
+});
+
+test("filter failures abort that request while a query rewrite still reaches the receiver", async t => {
+  let failed = false;
+  const { receipts } = await visit(t, { shieldsMode: "standard" },
+    () => '<script>fetch("/strip?marker=synthetic"); fetch("/abort").catch(() => {})</script>',
+    undefined, "route-outcome-unresolved", {
+      check: () => false,
+      checkDetailed: url => {
+        if (url.endsWith("/abort") && !failed) throw new Error("fixture filter failure");
+        return JSON.stringify({ rewrittenUrl: url.includes("/strip?") ? url.split("?")[0] : null });
+      },
+      checkWithMethod: () => { failed = true; throw new Error("fixture fallback failure"); }
+    });
+  assert.ok(failed);
+  assert.equal(receipts.filter(r => r.path === "/abort").length, 0);
+  assert.deepEqual(receipts.filter(r => r.path === "/strip").map(r => !!r.hasQuery), [false]);
+});
+
+test("the filter rejects an oversized URL and keeps the omission visible", async t => {
+  const { receipts } = await visit(t, { shieldsMode: "standard" },
+    () => '<script>fetch("/large?" + "x".repeat(270000)).catch(() => {})</script>', undefined, "request-cap-reached");
+  assert.equal(receipts.some(r => r.path === "/large"), false);
 });

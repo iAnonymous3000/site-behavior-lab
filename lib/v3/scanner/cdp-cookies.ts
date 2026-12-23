@@ -56,7 +56,7 @@ export class CdpCookiesV3 {
     }
     if (!isCurrent()) return false;
     for (const cookie of cookies.slice(0, MAX_V3_COOKIES)) {
-      if (!cookie.name || !cookie.domain) continue;
+      if (typeof cookie.name !== "string" || !cookie.domain) continue;
       this.observe(cookie, phase);
     }
     return true;
@@ -150,7 +150,9 @@ export class CdpCookiesV3 {
 
     const omittedCookies = Math.max(0, jar.length - MAX_V3_COOKIES);
     for (const raw of jar.slice(0, MAX_V3_COOKIES)) {
-      const name = String(raw.name ?? "");
+      // A Set-Cookie token without '=' can produce an empty name. Never
+      // use its value as a substitute name or as a key in exported data.
+      const name = raw.name === "" ? "[unnamed]" : raw.name;
       const domain = String(raw.domain ?? "").replace(/^\./, "").toLowerCase();
       if (!name || !domain) continue;
       const reg = partyKey(domain).toLowerCase();

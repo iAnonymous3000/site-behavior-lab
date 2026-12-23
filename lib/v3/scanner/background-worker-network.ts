@@ -126,7 +126,7 @@ export class BackgroundWorkerNetworkV3 {
         this.count(target.script, request.method, request.url, 1);
       }
     }
-    this.collector.handleWorkerNetworkEvent(sessionId, "service", method, params);
+    this.collector.handleWorkerNetworkEvent(sessionId, "service", method, params, this.pageChannel);
   }
 
   private onDiscoveryEvent({ method, params, sessionId }: DevtoolsEvent): void {
@@ -148,7 +148,7 @@ export class BackgroundWorkerNetworkV3 {
     } else if (method === "Target.detachedFromTarget") {
       this.sharedSessions.delete(String(params.sessionId));
     } else if (sessionId && this.sharedSessions.has(sessionId) && method.startsWith("Network.")) {
-      this.collector.handleWorkerNetworkEvent(sessionId, "shared", method, params);
+      this.collector.handleWorkerNetworkEvent(sessionId, "shared", method, params, this.discovery);
     }
   }
 

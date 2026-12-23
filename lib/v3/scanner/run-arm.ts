@@ -12,10 +12,9 @@
  */
 
 import type { Browser, BrowserContext, Page } from "playwright";
-import { MAX_CAPTURE_URL_CHARS, publicRequestMethodV3 } from "../capture-limits";
-import { shieldsReplacementV3 } from "./shields-replacement";
+import { VisitTargetsV3 } from "./visit-targets";
 import { lacksPageContentV3, minimalDocumentIssueV3 } from "../page-subject";
-import { checkAdblockDetailed, mapRequestType } from "../../adblock-engine";
+import type { checkAdblockDetailed } from "../../adblock-engine";
 import {
   classifyPageSubject,
   PAGE_SUBJECT_UNVERIFIED_STATE,
@@ -270,7 +269,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     throw new Error("Scan arm aborted before browser context creation");
   }
 
-  const unstarted = (reason: "arm-deadline-exceeded" | "adblock-engine-unavailable"): RunArmResultV3 => ({
+  const unstarted = (reason: Parameters<typeof buildUnstartedArmV3>[3]): RunArmResultV3 => ({
     arm: buildUnstartedArmV3(options, probes, elapsed(), reason),
     sentinelsUsed: []
   });
@@ -338,6 +337,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       maxRequests: options.maxRequests
     });
 
+    page.on("popup", popup => {
+      collector?.noteChildTarget("popup");
+      void popup.close().catch(() => {});
+    });
+    page.on("crash", () => collector?.noteChildTarget("crash"));
     const dedicatedWorkerWitness = new DedicatedWorkerWitness();
     page.on("worker", (worker) => {
       dedicatedWorkerWitness.observe(worker.url());
@@ -358,7 +362,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           options.devtoolsPort,
           workerRealmInstallers,
           collector,
-          stopped.signal
+          stopped.signal,
+          new VisitTargetsV3(collector, options.targetUrl, options.conditions.shieldsMode, options.adblockEngine)
         );
         workerRealmSession = established.session;
         serviceWorkerNetworkObserver = established.serviceWorkerObserver;
@@ -383,96 +388,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       }
     }
 
-    // Optional Shields enforcement route at BrowserContext level (Standard vs
-    // Aggressive + $removeparam rewriting) so ServiceWorker fetches and the
-    // separate privacy-policy page are also covered.
-    if (options.conditions.shieldsMode !== "off" && options.adblockEngine) {
-      const activeCollector = collector;
-      await waitForSetup(() => context.route("**/*", async (route) => {
-        try {
-          const req = route.request();
-          const url = req.url();
-          if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            await route.continue();
-            return;
-          }
-          let isMainNav = false;
-          let isSubFrame = false;
-          const service = req.serviceWorker();
-          // Service Worker traffic is observed by the context's worker
-          // session. Its requests have no Frame. Keep policy pages out of
-          // the visit even when another frame requests the same URL.
-          let fromVisit = Boolean(service);
-          let sourceUrl = service?.url() || options.targetUrl;
-          let unknownOwner = false;
-          if (!service) {
-            try {
-              const frame = req.frame();
-              const ownerPage = frame.page();
-              fromVisit = ownerPage === page;
-              isMainNav = req.resourceType() === "document" && frame === ownerPage.mainFrame();
-              isSubFrame = frame !== ownerPage.mainFrame();
-              const source = req.isNavigationRequest() ? frame.parentFrame() ?? frame : frame;
-              sourceUrl = [source.url(), ownerPage.url()].find(value => /^https?:\/\//.test(value)) ?? sourceUrl;
-            } catch {
-              // An early navigation may have no frame yet. Do not turn an
-              // ambiguous local response into an apparent network contact.
-              const pages = context.pages();
-              fromVisit = pages.length === 1 && pages[0] === page;
-              unknownOwner = !fromVisit;
-            }
-          }
-          if (url.length > MAX_CAPTURE_URL_CHARS) {
-            // CDP records the omission. Do not silently bypass filtering.
-            await route.abort("blockedbyclient");
-            return;
-          }
-          if (isMainNav) {
-            await route.continue();
-            return;
-          }
-          const adblockType = mapRequestType(req.resourceType(), { subFrame: isSubFrame });
-          const method = publicRequestMethodV3(req.method());
-          const detailed = checkAdblockDetailed(options.adblockEngine, url, sourceUrl, adblockType, method);
-          const block =
-            options.conditions.shieldsMode === "standard"
-              ? detailed.shouldBlockStandard
-              : detailed.shouldBlockAggressive;
-          if (block) {
-            if (unknownOwner) {
-              activeCollector.noteRouteGap();
-              await route.abort("blockedbyclient");
-              return;
-            }
-            const local = shieldsReplacementV3(detailed.redirect, method);
-            if (local) {
-              const marker = fromVisit ? activeCollector.localResponseMarker(url, method, Boolean(service)) : null;
-              if (!fromVisit || marker) {
-                await route.fulfill({
-                  ...local,
-                  headers: { ...local.headers, ...(marker ? { "x-sbl-local-response": marker } : {}) }
-                });
-                return;
-              }
-            }
-            // Fulfillments carry a one-use response marker. A pending abort
-            // for the same URL could mislabel an unrelated network failure.
-            if (fromVisit) activeCollector.markRouteBlocked(url, method, Boolean(service));
-            await route.abort("blockedbyclient");
-            return;
-          }
-          if (detailed.rewrittenUrl && detailed.rewrittenUrl !== url) {
-            await route.continue({ url: detailed.rewrittenUrl });
-            return;
-          }
-          await route.continue();
-        } catch {
-          activeCollector.noteRouteGap();
-          // Fail closed on a filter or local response error. The page may
-          // already have closed, in which case aborting can also reject.
-          await route.abort("failed").catch(() => {});
-        }
-      }));
+    if (options.conditions.shieldsMode !== "off" && (!workerRealmSession || !cdpAttached)) {
+      return unstarted("shields-filter-unavailable");
     }
 
     // Align party classification with the browser after redirects and later
@@ -508,8 +425,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
       // Input can reach the wire before the frame acknowledges the field.
       // Keep candidates transient even if the page cleared every field.
-      const includeTyping = keystrokes.fieldsTyped > 0 || probes.keystrokes.reason === "input-readback-failed" ||
-        (deadlineExceeded && sentinelsUsed.length > 0);
+      const includeTyping = keystrokes.fieldsTyped > 0 || sentinelsUsed.length > 0;
       const captured = activeCollector.snapshotNetworkEvidence(finalUrl, includeTyping, serviceWorkerNetworkObserver);
       const dedicatedWorkersObserved = Math.max(
         dedicatedWorkerWitness.count(),
@@ -532,6 +448,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       let incompleteBeaconPayload = captured.incompleteBeaconPayload;
       evidence.beacons = summarizeBeaconEventsV3(captured.beaconInputs, () => { incompleteBeaconPayload = true; });
       const coverage = {
+        preconnectionFailures: captured.preconnectionFailures,
         omittedRequests: captured.omittedRequests,
         omittedWs: captured.omittedWs,
         omittedSocketTraffic: captured.omittedSocketTraffic,
@@ -541,6 +458,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         omittedRedirectHops: captured.omittedRedirectHops,
         incompleteBeaconPayload,
         beacons: evidence.beacons,
+        childTargetGap: captured.childTargetGap,
         hasUnobservedWorkers,
         workerChannelUnavailable: workerChannelUnavailable || captured.serviceWorkerDiscoveryFailed || !serviceWorkerNetworkObserver ||
           serviceWorkerNetworkObserver.isChannelLost(),
@@ -978,6 +896,7 @@ class WorkerTelemetryInstallerV3 implements WorkerRealmInstaller {
 class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
   readonly workerKinds = ["dedicated"] as const;
   private readonly collector: CdpSessionCollectorV3;
+  private channel?: DevtoolsChannel;
   private readonly capturedSessions = new Set<string>();
   private readonly liveCapturedSessions = new Set<string>();
   private readonly failedSessions = new Set<string>();
@@ -990,6 +909,7 @@ class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
 
   async install(worker: AttachedWorker, channel: DevtoolsChannel): Promise<void> {
     if (worker.kind !== "dedicated") return;
+    this.channel = channel;
     if (!worker.waitingForDebugger) {
       this.failedSessions.add(worker.sessionId);
       return;
@@ -1031,7 +951,7 @@ class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
     }
     if (!event.sessionId || !this.capturedSessions.has(event.sessionId)) return;
     if (!event.method.startsWith("Network.")) return;
-    this.collector.handleWorkerNetworkEvent(event.sessionId, "dedicated", event.method, event.params);
+    this.collector.handleWorkerNetworkEvent(event.sessionId, "dedicated", event.method, event.params, this.channel);
   }
 
   onChannelClosed(): void {
@@ -1060,7 +980,8 @@ export async function establishWorkerRealmSessionV3(
   devtoolsPort: number,
   installers: readonly WorkerRealmInstaller[],
   collector: CdpSessionCollectorV3,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  targets?: VisitTargetsV3
 ): Promise<{
   session: DedicatedWorkerAttachSession;
   serviceWorkerObserver: BackgroundWorkerNetworkV3 | null;
@@ -1100,7 +1021,8 @@ export async function establishWorkerRealmSessionV3(
     signal?.throwIfAborted();
     await waitForScanOperationV3(session.watchSharedWorkers(browserContextId), signal);
     signal?.throwIfAborted();
-    await waitForScanOperationV3(session.attachToPage(pageTargetId), signal);
+    const sessionId = await waitForScanOperationV3(session.attachToPage(pageTargetId), signal);
+    if (targets) await waitForScanOperationV3(targets.start(channel, sessionId, browserContextId), signal);
     try {
       const swChannel = await openChannel();
       serviceWorkerObserver = new BackgroundWorkerNetworkV3(channel, swChannel, context, browserContextId, collector);

@@ -176,6 +176,7 @@ function methodologyProblems(
 }
 
 const RUN_ARM_FILE = "lib/v3/scanner/run-arm.ts";
+const VISIT_TARGETS_FILE = "lib/v3/scanner/visit-targets.ts";
 const SCANNER_FILE = "lib/v3/scanner/index.ts";
 const CDP_SESSION_FILE = "lib/v3/scanner/cdp-session.ts";
 const CONSENT_PHASE_FILE = "lib/v3/scanner/consent-phase.ts";
@@ -467,14 +468,14 @@ const METHODOLOGY_FACTS: {
     { statement: /\bService Workers are allowed\s+to run\b/, file: RUN_ARM_FILE, text: 'serviceWorkers: "allow",', label: "Service Worker policy" },
     {
       statement: /\bWebSocket connections are not evaluated or\s+blocked\b/,
-      file: RUN_ARM_FILE,
-      text: 'if (!url.startsWith("http://") && !url.startsWith("https://")) {\n            await route.continue();',
+      file: VISIT_TARGETS_FILE,
+      text: 'if (!/^https?:\\/\\//.test(url)) return allow();',
       label: "Shields route passing non-HTTP requests through"
     },
     {
       statement: /inert local replacement/,
-      file: RUN_ARM_FILE,
-      text: "const local = shieldsReplacementV3(detailed.redirect, method);",
+      file: VISIT_TARGETS_FILE,
+      text: "const local = shieldsReplacementV3(detail.redirect, method);",
       label: "local replacement of supported blocked requests"
     },
     {

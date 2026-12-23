@@ -91,7 +91,7 @@ test("cookie observations distinguish swapped writers while keeping setter ident
 test("value changes require the same cookie scope and no value or digest enters the record", async () => {
   let phase: ScanPhaseName = "passive-load";
   const item = { name: "alpha", domain: "shop.example", path: "/", value: "private-one", httpOnly: false, expires: -1 };
-  const jar = [item, { ...item, path: "/other" }, { ...item, name: "bravo", domain: ".shop.example" }];
+  const jar = [item, { ...item, path: "/other" }, { ...item, name: "bravo", domain: ".shop.example" }, { ...item, name: "" }];
   const reader = new CdpCookiesV3({
     context: { cookies: async () => jar } as unknown as BrowserContext,
     page: { url: () => "https://shop.example/" } as Page,
@@ -108,8 +108,9 @@ test("value changes require the same cookie scope and no value or digest enters 
   const { cookies } = await reader.collect();
   assert.deepEqual(cookies.map(c => [c.phase, c.observations]), [
     ["passive-load", { changedIn: "scroll-interaction" }], ["passive-load", undefined],
-    ["scroll-interaction", undefined]
+    ["scroll-interaction", undefined], ["passive-load", undefined]
   ]);
+  assert.equal(cookies[3].name, "[unnamed]");
   for (const value of ["private-one", "private-two"]) {
     assert.ok(!JSON.stringify(cookies).includes(value));
     assert.ok(!JSON.stringify(cookies).includes(sha256Hex(value)));

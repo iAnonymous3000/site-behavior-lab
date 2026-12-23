@@ -11,6 +11,14 @@ API, and a release tag never declares one.
   within the same scanner version. The guarded proxy distinguishes DNS
   failures from absent names, bounds plain HTTP headers and can try another
   verified address before sending data. Older measurements stay unchanged.
+- The same scanner version preserves the browser's cross-origin permission
+  checks during Shields simulations, captures traffic in isolated frames
+  when possible and distinguishes local upgrades from answered redirects.
+  It reports coverage gaps for separate targets, aligns HTTP time offsets
+  with the visit and checks bounded Blob bodies and sends before stalled
+  readback. The reader identifies earlier simulated checks, flags possible
+  cache reuse and withholds comparisons affected by simulated checks.
+  See [measurement limits](docs/limitations.md#filtering-and-network-coverage-in-v333).
 
 Historical reader review on 2026-12-23
 

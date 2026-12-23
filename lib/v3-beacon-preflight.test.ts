@@ -4,7 +4,7 @@ import { test, type TestContext } from "node:test";
 import { evaluatePolicyGatesV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 
-async function visit(t: TestContext, allow: boolean) {
+async function visit(t: TestContext, allow: boolean, shieldsMode: "standard" | "off" = "off") {
   const receipts: { method: string; typed: boolean }[] = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url!, "http://localhost");
@@ -42,7 +42,7 @@ async function visit(t: TestContext, allow: boolean) {
   });
   const port = (server.address() as { port: number }).port;
   const report = await scanSiteV3(
-    { url: `http://127.0.0.1:${port}/`, scrollCheck: false, activeInputProbe: !allow, policyCheck: false },
+    { url: `http://127.0.0.1:${port}/`, shieldsMode, scrollCheck: false, activeInputProbe: !allow, policyCheck: false },
     {
       allowLoopbackFixture: true, disableBrowserRetry: true, passiveDwellMs: 600, inputDwellMs: 500,
       adblockEngine: { check: () => false, checkWithMethod: () => false },
@@ -74,4 +74,16 @@ test("a successful preflight keeps both identical analytics POSTs without adding
   assert.equal(receipts.filter(r => r.method === "POST").length, 2);
   assert.deepEqual(arm.beacons.map(b => [b.format, b.requests, b.events]), [["ga4", 2, ["page_view"]]]);
   assert.equal(arm.probes.beacons.status, "complete");
+});
+
+test("Shields preserves a server's refusal of the typed cross-origin request", async t => {
+  const { arm, receipts } = await visit(t, false, "standard");
+  assert.deepEqual(receipts, [{ method: "OPTIONS", typed: true }]);
+  assert.deepEqual(arm.beacons, []);
+});
+
+test("Shields counts only real permission checks and transmitted analytics events", async t => {
+  const { arm, receipts } = await visit(t, true, "standard");
+  assert.ok(receipts.some(r => r.method === "OPTIONS"));
+  assert.deepEqual(arm.beacons.map(b => b.requests), [2]);
 });

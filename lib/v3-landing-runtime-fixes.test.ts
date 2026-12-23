@@ -1234,7 +1234,7 @@ for (const [stage, stop] of [
   ["second script", "caller abort"],
   ["consent reader", "caller abort"],
   ["GPC script", "arm deadline"],
-  ["route", "scan deadline"],
+  ["CDP connection", "scan deadline"],
   ["navigation", "arm deadline"],
   ["navigation", "scan deadline"]
 ] as const) {
@@ -1249,13 +1249,14 @@ for (const [stage, stop] of [
     };
     const context = {
       addInitScript: () => step(["first script", "second script", "consent reader", "GPC script"][calls.length]),
-      newPage: async () => ({ on() {}, goto: () => step("navigation") }),
-      route: () => step("route"),
+      newPage: async () => ({ on() {}, workers: () => [], goto: () => step("navigation") }),
+      on() {}, serviceWorkers: () => [],
+      newCDPSession: () => step("CDP connection"),
       close: () => step("close")
     } as unknown as BrowserContext;
     const browser = createMockSharedBrowser({ id: 1, onNewContext: async () => context });
     let settled = false;
-    const scan = scanSiteV3({ url: "http://127.0.0.1:9/", gpcEnabled: true, shieldsMode: "standard" }, {
+    const scan = scanSiteV3({ url: "http://127.0.0.1:9/", gpcEnabled: true, shieldsMode: stage === "navigation" ? "off" : "standard" }, {
       browser, signal: caller.signal, allowLoopbackFixture: true,
       adblockEngine: { check: () => false, checkWithMethod: () => false },
       armDeadlineMs: stop === "arm deadline" ? 5 : 20,

@@ -11,6 +11,7 @@ import { findingsMarkdown } from "../findings";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
 import { qualifyRecordedVisitV3 } from "../page-subject";
+import { SCRIPT_NAME_LIMIT_V3 } from "../report-evidence";
 import { readerNoticesV3 } from "../reader-notices";
 import { reportSiteDomainV3, toPublicScanReportV3 } from "../public-report";
 import {
@@ -303,7 +304,7 @@ export function evaluatePolicyGatesV3(
   // A comparison row can legitimately be withheld while the visit still
   // contains direct evidence. Read the visits themselves for every check.
   const visits = (scope === "all" ? [report.leadArm, ...report.comparisonArms] : [report.leadArm])
-    .map(arm => qualifyRecordedVisitV3(arm, report.provenance.scannerVersion));
+    .map(arm => qualifyRecordedVisitV3(arm, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest));
   const missing = scope === "all" ? requestedArmIds.filter(id => !report.comparisonArms.some(a => a.armId === id)) : [];
   const decisions: PolicyGateDecisionV3[] = [];
   for (const rawRule of rules) {
@@ -381,6 +382,9 @@ export function formatReportMarkdownV3(
   const beaconsCell = beacons.label ?? `${beacons.format(s.beaconPlatforms)} (${beacons.format(sgtmEndpoints)})`;
   lines.push(`| Third-party domains | ${domainsCell} |`);
   lines.push(`| Tracking / total requests | ${requestsCell} |`);
+  if (arm.probes.network.preconnectionFailures) {
+    lines.push(`| Attempts excluded before connection | ${arm.probes.network.preconnectionFailures} |`);
+  }
   lines.push(`| Shields matched (Std / Agg) | ${shieldsCell} |`);
   lines.push(`| Cookies (>30d / CHIPS) | ${cookiesCell} |`);
   lines.push(`| Beacon platforms (first-party analytics patterns) | ${beaconsCell} |`);
@@ -412,7 +416,7 @@ export function formatReportMarkdownV3(
       : !comparison.baseline.showCounts
         ? "Not measured"
         : hasTransmissionWithoutReadbackV3(arm)
-          ? `${typingCount} (no field retained the test value)`
+          ? `${typingCount} (${arm.probes.keystrokes.reason === "input-readback-failed" ? "no field retained the test value" : "field readback unconfirmed"})`
           : fields === 0
             ? "not tested (0 fields)"
             : `${typingCount} (${fields} ${fields === 1 ? "field" : "fields"})`;
@@ -483,7 +487,7 @@ export function formatReportMarkdownV3(
   const roots = network.label ? [] : buildInitiatorCausalityTreeV3(arm, reportSiteDomainV3(report, arm), report.provenance.engineVersions.entityCatalogDigest).slice(0, 5);
   if (roots.length > 0) {
     lines.push("");
-    lines.push("### Top Recorded Request Initiators");
+    lines.push("### Top Recorded Request Initiators", "", SCRIPT_NAME_LIMIT_V3, "");
     for (const r of roots) {
       const trackingLabel =
         lists.label ? `tracking ${lists.label.toLowerCase()}` : `${lists.format(r.trackingRequests)} tracking`;
