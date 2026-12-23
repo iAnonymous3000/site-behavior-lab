@@ -125,10 +125,18 @@ private also yields `false`.
 
 On 2026-12-12, the Rust header was updated to describe this rule. Two
 clean builds on each of native Apple silicon and emulated Linux x86-64
-produced the same 24,243 bytes as the vendored module. The
+produced the same 24,243 bytes at that revision. On 2026-12-21, commit
+`c1552610` separated the test harness from the production exports. The
 [reproducibility contract](../tools/trust-kernel/reproducibility-contract.json)
-records the updated source digest and the environments used for these
-builds. The previous hosted observation applies to the earlier source.
+now records 886 bytes on both hosts for the two value functions. The older
+size describes the harness, and previous hosted observations apply only
+to their own inputs.
+
+The pinned manifest and source comments still mention the retired encoder
+and an earlier comparison script name. Refresh them with the next kernel
+rebuild. The current checks are in
+[the address differential](../scripts/trust-kernel-address-differential.mjs)
+and [the verifier](../scripts/trust-kernel-verus.mjs).
 
 ## What these criteria do not show
 

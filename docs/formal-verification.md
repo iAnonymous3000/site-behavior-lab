@@ -142,17 +142,20 @@ and nothing a run can observe. The gate checks execution of the required
 files. Reviewers must compare the scope of the claims here with the source. A signed report adds nothing to the domain,
 bounds or assumptions of a row.
 
-The gate's execution report runs the unit suite's files. It runs neither TLC
-nor Verus. What a `machine-checked argument` row rests on is a hosted workflow
-run at a commit: `trust-kernel.yml` passes or fails. For TLC there is no
-hosted run now: `tla-checks.yml`, which wrote and signed a receipt, was removed in commit `2bffb6d1`, so a `model checked` row
-rests on the committed export and on any run of that workflow made before the
-removal. No release gate reads either. A reader who wants the tool's verdict for a
-release looks for those runs at the release's commit.
+The execution report runs the unit suite. Verus runs separately in
+`trust-kernel.yml`. For a release, check the most recent Trust Kernel run
+on its main ancestry, including any failures, and compare the checked
+inputs with the release. Path filtering can leave a release commit without
+its own run.
+
+The hosted `tla-checks.yml` workflow was removed in commit `2bffb6d1`.
+For TLC, check the versioned export and its inputs, then rerun the relevant
+model locally. Earlier signed receipts apply to the revisions they name.
+The release gate reads neither workflow.
 
 ## What this register does not claim
 
-- That a browser behaves as an axiom states. Each axiom stays a question for measurement, and the amd64 hold rate is among what is not yet measured.
+- That a browser behaves as a model assumes. Each assumption still needs measurement.
 - How often an input in a domain, or an open finding, occurs in a browser.
 - Anything about an input outside a row's domain or past its bounds.
 - That a restated oracle states the right rule.
@@ -909,7 +912,7 @@ outcome.record === "agreed"`), failing closed on any load failure, reader
 mismatch, or disagreement while counting where they differ. The rows below
 state what Verus accepted for the Rust value functions alone; URL parsing,
 DNS resolution, redirects, browser egress, and the TypeScript spelling checks
-lie outside these rows. Nothing calls the kernel's canonical JSON.
+lie outside these rows.
 
 ### TK-A4. An IPv4 value is public exactly when the written table says so
 

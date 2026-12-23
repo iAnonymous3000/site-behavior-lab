@@ -7,6 +7,10 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- Correction to the 1.0.0-rc.1 address-check entry. The TypeScript policy in
+  `lib/ip-safety.ts` still runs. Both that policy and the WebAssembly classifier
+  must allow a public address. Verus checks the Rust value functions only.
+
 - The v3 corpus API and snapshot omit `sitesWithFingerprinting`. A complete
   network log cannot establish whether the fingerprint check finished.
   Individual recorded matches remain searchable. Site and vendor summaries

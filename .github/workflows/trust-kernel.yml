@@ -1,7 +1,7 @@
 name: Trust Kernel
 
-# The Rust trust kernel in tools/trust-kernel: canonical JSON (phase 0 of
-# the language plan) and the Verus-checked address classifier. The live scan
+# The Rust trust kernel in tools/trust-kernel contains the address classifier.
+# Verus checks the two value functions. The live scan
 # path calls the compiled WebAssembly module in lib/trust-kernel-wasm via
 # isPublicIpAddressCompared() in lib/url-safety.ts and lib/public-scan-proxy.ts.
 #

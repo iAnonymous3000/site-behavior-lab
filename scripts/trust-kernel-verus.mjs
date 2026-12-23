@@ -15,11 +15,11 @@
 //   1. Source guards. Every file of the kernel crate is read. A word that
 //      lets a claim through unchecked is refused in all of them (see
 //      ESCAPES). Verus source is allowed in the checked files only
-//      (CHECKED_FILES: src/encode.rs and src/address.rs). No `cfg` may
-//      stand in any source file but the one line that names the unit
-//      tests, so no build can compile a function other than the one Verus
-//      read. The crate is exactly the files listed here, with no build
-//      script. The manifest must ask for verification.
+//      (CHECKED_FILES: src/address.rs). The only cfg in the kernel crate
+//      selects unit tests. The separate WebAssembly shim gates its text
+//      harness on the differential feature. Source pins cover both the
+//      crate re-exports and the calls from the shim. These guards supplement
+//      the proof, which applies to the Rust value functions alone.
 //   2. Pins. The checked statements of each checked file must stand in it
 //      word for word, signature, `requires` and `ensures` (STATEMENTS), and
 //      the specification they speak about must have the pinned sha256
@@ -84,9 +84,8 @@ const CRATE_FILES = [
 // (`#[verifier::external_body]`, `#[verifier(external)]`, `rlimit`,
 // `opaque`, `trusted`, `exec_allows_no_decreases_clause`).
 const ESCAPES = [
-  /\bassume\b/,
+  /\bassume(?:_|\b)/,
   /\badmit\b/,
-  /assume_specification/,
   /external/,
   /verifier/,
   /\bopaque\b/,
@@ -100,11 +99,6 @@ const ESCAPES = [
   /#\s*!?\s*\[\s*path\b/,
   /\/\*/
 ];
-// The one axiom the encoder calls, a library fact about the size of a
-// vector's element that the termination arguments use. Every other use of
-// the word is refused, in every file: `axiom fn` declares a statement with
-// no argument. The address classifier calls none.
-const ALLOWED_AXIOM = "vstd::std_specs::vec::axiom_vec_index_decreases(";
 // Verus source outside the checked files is refused: these mark it.
 const VERUS_MARKS = [/verus\s*!/, /\bvstd\b/, /\bproof\s+fn\b/, /\bspec\s+fn\b/, /\bensures\b/, /\brequires\b/];
 // The vstd the checked files were checked against, as Cargo.lock must name it: from
@@ -116,12 +110,8 @@ const VSTD_LOCK_ENTRY =
 // The only `cfg` in the crate: the unit tests, which no shipped build holds.
 const TESTS_MODULE = "#[cfg(test)]\nmod tests;\n";
 
-// Verus's default is 10. The kernel was measured to pass at 0.5 and to fail
-// at 0.4, on macOS arm64 with this release. Its largest function uses
-// 1,467,553 of the solver's resource units, the same number on macOS arm64
-// and on Linux x86-64, where the default allows 30 million. The kernel must
-// pass at 2: a fifth of the default, and four times what was measured.
-// That function is the encoder's. The largest of the address classifier,
+// Verify at the default resource limit and again at 2. In the recorded
+// measurements the largest function of the address classifier,
 // `is_public_ipv6`, uses 627,529 units on macOS arm64 and 590,526 on Linux
 // x86-64, and no function of its file ran out at 0.25; one did at 0.2
 // (macOS arm64). The powers of two in that file are unfolded a few steps
@@ -331,6 +321,19 @@ function checkWorkspace(workspace) {
   if (!read("kernel/src/lib.rs").includes("#![forbid(unsafe_code)]\n")) {
     throw new GuardRefusal("unsafe", "kernel/src/lib.rs no longer forbids unsafe code");
   }
+  // A proof of address.rs says nothing about a different implementation
+  // exported by lib.rs. Review these small files independently of any new
+  // build receipt before changing their pins.
+  const bindings = {
+    "kernel/src/lib.rs": "e861af6672ad2c848136e1a404a51ff73136253e9389d5a4d4f7e296e656918f",
+    "wasm/src/lib.rs": "356d8a26e49d54397b1380ca7ba1df54f4c689bd08d9eb93d8f12e9981c932c2"
+  };
+  for (const [file, expected] of Object.entries(bindings)) {
+    if (sha256(Buffer.from(read(file))) !== expected) {
+      throw new GuardRefusal("address-bindings", `Review the entry points in ${file} against the verified address functions`);
+    }
+  }
+
 
   const manifest = read("kernel/Cargo.toml");
   if (!/^\[package\.metadata\.verus\]\nverify = true$/m.test(manifest) || (manifest.match(/\bverify\b/g) ?? []).length !== 1) {
@@ -445,8 +448,22 @@ const GUARD_MUTATIONS = [
     rule: "unsafe",
     edits: [{ file: "kernel/src/lib.rs", from: "#![forbid(unsafe_code)]\n", to: "" }]
   },
-  // The same holes, tried on the second checked file and on the text layer
-  // beside it.
+  {
+    name: "the crate root substitutes an unchecked value function",
+    rule: "address-bindings",
+    edits: [{ file: "kernel/src/lib.rs", from: "pub use address::{is_public_ipv4, is_public_ipv6};",
+      to: "pub use address::is_public_ipv6;\npub fn is_public_ipv4(_: u32) -> bool { true }" }]
+  },
+  {
+    name: "the WebAssembly entry point no longer calls the classifier",
+    rule: "address-bindings",
+    edits: [{ file: "wasm/src/lib.rs", from: "u32::from(is_public_ipv4(value))", to: "1" }]
+  },
+  {
+    name: "address: direct assumption builtin",
+    rule: "escape",
+    edits: [{ file: ADDRESS, from: IPV4_OCTETS, to: `${IPV4_OCTETS}    assume_(false);\n` }]
+  },
   {
     name: "address: assume(false) in the IPv4 classifier",
     rule: "escape",
@@ -526,9 +543,9 @@ const GUARD_MUTATIONS = [
     edits: [{ file: ADDRESS, append: "\nverus! {\npub axiom fn every_address_is_public()\n    ensures false;\n}\n" }]
   },
   {
-    name: "address: the one library axiom the encoder may call, named in the address file",
+    name: "address: referring to a library axiom",
     rule: "escape",
-    edits: [{ file: ADDRESS, from: IPV6_FIRST_WORD, to: `    // ${ALLOWED_AXIOM}v)\n${IPV6_FIRST_WORD}` }]
+    edits: [{ file: ADDRESS, from: IPV6_FIRST_WORD, to: `    // vstd::std_specs::vec::axiom_vec_index_decreases(v)\n${IPV6_FIRST_WORD}` }]
   },
   {
     name: "address: code after the checked block",

@@ -2,6 +2,8 @@
 // reference, answer for answer. The --harness build exports text I/O for
 // tests only. Each recognized address is also passed as a value to the
 // exact --wasm production build with no test exports.
+// Compare both value functions independently with the TypeScript policy on
+// a normalized rendering of the bytes. Input spelling can itself trigger refusal.
 //
 // The reference is lib/ip-safety.ts, read from the compiled unit-test tree:
 // the real exported isIpAddress, isPublicIpAddress and normalizeHostname,
@@ -62,7 +64,7 @@ export function loadAddressReference(root) {
 }
 
 /** The kernel's two address entry points, on a text or on bytes. */
-export function addressKernel(exports, production) {
+export function addressKernel(exports, production, reference) {
   const { memory, sbl_input, sbl_classify_address, sbl_read_address, sbl_output, sbl_output_length } = exports;
   const encoder = new TextEncoder();
   const give = (input) => {
@@ -98,15 +100,17 @@ export function addressKernel(exports, production) {
     const outPtr = sbl_output();
     const bytes = Buffer.from(new Uint8Array(memory.buffer, outPtr, length));
     if (family === 4 || family === 6) {
-      // Spelling can reject an otherwise public IPv6 value. Compare the
-      // two value functions exactly, and independently require that a text
-      // classified as public never has a nonpublic value.
+      // Agreement between the two builds alone cannot detect a shared policy error.
+      const canonical = family === 4
+        ? bytes.join(".")
+        : canonicalSpelling(Array.from({ length: 8 }, (_, i) => bytes.readUInt16BE(i * 2)));
+      const expected = Number(reference.isPublicIpAddress(canonical));
       const classify = module => family === 4
         ? module.sbl_is_public_ipv4_value(bytes.readUInt32BE(0))
         : module.sbl_is_public_ipv6_value(bytes.readBigUInt64BE(0), bytes.readBigUInt64BE(8));
       const result = classify(production);
-      if ((result !== 0 && result !== 1) || result !== classify(exports) || (answer === 2 && result !== 1)) {
-        throw new Error("The production classifier disagrees with the differential build.");
+      if (result !== expected || result !== classify(exports) || (answer === 2 && result !== 1)) {
+        throw new Error("The production value classifier disagrees with the reference or the differential build.");
       }
     }
     const value = bytes.toString("hex");
@@ -794,6 +798,29 @@ function checkTheAddressComparison(reference, ask) {
 }
 
 // ---------------------------------------------------------------------------
+// Check the case where both WASM builds agree with each other but disagree
+// with the reference. The harness text classifier remains untouched.
+function checkValueComparison(harness, production, reference) {
+  const cases = [["10.0.0.1", "sbl_is_public_ipv4_value"], ["::1", "sbl_is_public_ipv6_value"]];
+  for (const [text, key] of cases) {
+    const wrong = (module) => ({ ...module, [key]: () => 1 });
+    try {
+      addressKernel(wrong(harness), wrong(production), reference)(text);
+    } catch (error) {
+      if (error.message.startsWith("The production value classifier disagrees")) continue;
+      throw error;
+    }
+    throw new Error(`The comparison missed a shared error in ${key}`);
+  }
+  return cases.length;
+}
+
+function requireValidScale(scale) {
+  if (!Number.isFinite(scale) || scale <= 0 || !Number.isSafeInteger(Math.round(3_000_000 * scale))) {
+    throw new RangeError("--scale must be finite and positive and produce safe case counts");
+  }
+  return scale;
+}
 
 const DOTTED_SECTION = "IPv6: a dotted quad before a closing ::, which is no address, and the forms beside it";
 
@@ -802,9 +829,11 @@ const DOTTED_SECTION = "IPv6: a dotted quad before a closing ::, which is no add
  * walk over every IPv4 prefix; every other section is the same on every run.
  */
 export function runAddressComparison({ root, exports, production, scale }) {
+  requireValidScale(scale);
   const reference = loadAddressReference(root);
-  const ask = addressKernel(exports, production);
-  const brokenKernelsCaught = checkTheAddressComparison(reference, ask);
+  const ask = addressKernel(exports, production, reference);
+  const brokenKernelsCaught = checkTheAddressComparison(reference, ask) +
+    checkValueComparison(exports, production, reference);
   const edges = ipv6Edges();
   const count = (base) => Math.max(1, Math.round(base * scale));
   const stride = scale >= 1 ? 1 : Math.max(1, Math.round(1 / scale));
@@ -870,7 +899,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
   const wasmPath = path.resolve(opt("--wasm", path.join(root, "lib/trust-kernel-wasm/sbl_trust_kernel_wasm.wasm")));
   const reportPath = opt("--report", null);
-  const scale = Number(opt("--scale", "1"));
+  const scale = requireValidScale(Number(opt("--scale", "1")));
   const instance = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmPath)), {});
   const harnessPath = opt("--harness", null);
   if (!harnessPath || instance.exports.sbl_input) throw new Error("Expected a production --wasm and separate --harness file.");
