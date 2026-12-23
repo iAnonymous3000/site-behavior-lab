@@ -60,7 +60,9 @@ test("an old completion and finally block cannot overwrite or clear a newer oper
       if (owner.release(old)) state.loading = false;
     });
 
-  const newer = owner.supersede("cancel");
+  owner.cancel(old);
+  const newer = owner.claim("cancel");
+  assert.ok(newer);
   state.loaded = "new-result";
   state.loading = true;
   state.currentJob = "job-new";
@@ -77,7 +79,7 @@ test("a superseded callback cannot mutate recovery persistence", () => {
   const owner = new ClientOperationOwner<Kind>();
   const stale = owner.claim("submit") as ClientOperationLease<Kind>;
   const storedCapabilities: string[] = [];
-  owner.supersede("cancel");
+  owner.cancel(stale);
 
   assert.throws(
     () => {
@@ -92,7 +94,9 @@ test("a superseded callback cannot mutate recovery persistence", () => {
 test("exact-lease cancellation cannot abort a newer owner", () => {
   const owner = new ClientOperationOwner<Kind>();
   const first = owner.claim("resume") as ClientOperationLease<Kind>;
-  const second = owner.supersede("cancel");
+  assert.equal(owner.cancel(first), true);
+  const second = owner.claim("cancel");
+  assert.ok(second);
 
   assert.equal(owner.cancel(first), false);
   assert.equal(second.controller.signal.aborted, false);
@@ -109,7 +113,9 @@ test("synchronous abort listeners cannot claim an ownership handoff gap", () => 
     reentrantClaim = owner.claim("submit");
   });
 
-  const second = owner.supersede("cancel");
+  assert.equal(owner.cancel(first), true);
+  const second = owner.claim("cancel");
+  assert.ok(second);
   assert.equal(reentrantClaim, null);
   assert.equal(owner.current(), second);
 

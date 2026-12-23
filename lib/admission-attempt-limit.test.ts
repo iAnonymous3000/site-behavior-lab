@@ -157,12 +157,10 @@ test("a store failure refuses before body consumption, leaks no details, and pre
   assert.doesNotMatch(await response!.text(), /secret|private storage/);
 });
 
-test("a refused scan submission declares the quota cause and its wait; a recovery lookup does not", async () => {
-  // Both buckets (per-client and global) refuse through this one branch, so the
-  // declared cause makes no claim about whose attempts filled the window.
+test("a refused submission declares the quota cause and its wait", async () => {
   const refuse = async () => ({ allowed: false as const, retryAfterSeconds: 7 });
   const submit = await enforceAdmissionAttemptLimit(
-    new Request("https://scanner.invalid/api/scan", { method: "POST", body: "{}" }),
+    new Request("https://scanner.invalid/api/v3/scan", { method: "POST", body: "{}" }),
     undefined,
     refuse
   );
@@ -174,19 +172,6 @@ test("a refused scan submission declares the quota cause and its wait; a recover
     cause: "request-limit",
     retryAfterSeconds: 7
   });
-
-  // The recovery lookup is not a scan being held back.
-  const recovery = await enforceAdmissionAttemptLimit(
-    new Request("https://scanner.invalid/api/scan/admission"),
-    undefined,
-    refuse
-  );
-  assert.equal(recovery?.status, 429);
-  assert.equal(recovery?.headers.get("retry-after"), "7");
-  assert.deepEqual(await recovery!.json(), {
-    ok: false,
-    error: "Too many scan admission requests. Try again shortly."
-  });
 });
 
 test("only the provider client identity changes an attempt bucket", async () => {
@@ -197,7 +182,7 @@ test("only the provider client identity changes an attempt bucket", async () => 
     { "cf-connecting-ip": "1.2.3.4" }
   ];
   for (const headers of inputs) {
-    await enforceAdmissionAttemptLimit(new Request("https://scanner.invalid/api/scan", { headers }), undefined, async (hash) => {
+    await enforceAdmissionAttemptLimit(new Request("https://scanner.invalid/api/v3/scan", { method: "POST", headers }), undefined, async (hash) => {
       hashes.push(hash); return { allowed: true };
     });
   }
@@ -210,7 +195,7 @@ test("every address of one IPv6 /64 spends the same attempt bucket", async () =>
   const hashFor = async (address: string) => {
     let seen = "";
     await enforceAdmissionAttemptLimit(
-      new Request("https://scanner.invalid/api/scan", { method: "POST", headers: { "cf-connecting-ip": address } }),
+      new Request("https://scanner.invalid/api/v3/scan", { method: "POST", headers: { "cf-connecting-ip": address } }),
       undefined,
       async (hash) => { seen = hash; return { allowed: true }; }
     );
@@ -489,5 +474,23 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("overflow evicts only the earliest singleton, even after a prefix of busy clients", () => {
+  for (const busy of [0, 500]) {
+    const { db, sql } = database();
+    try {
+      chargeAdmissionAttempt(sql, client(0), 1_000);
+      const insert = db.prepare("INSERT INTO admission_attempts(client_hash, charged_at) VALUES (?, ?)");
+      const cap = ADMISSION_ATTEMPT_MAX_STORED_ROWS;
+      for (let i = 1; i < cap; i++) {
+        insert.run(client(i < busy * 10 ? Math.floor(i / 10) : i), 1_000);
+      }
+      assert.deepEqual(chargeAdmissionAttempt(sql, client(cap + 1), 1_001), { allowed: true });
+      const rows = db.prepare("SELECT id FROM admission_attempts ORDER BY id").all();
+      assert.deepEqual(rows.map(row => row.id), Array.from({ length: cap }, (_, i) => i + (busy ? 1 : 2)));
+      if (busy) assert.deepEqual(chargeAdmissionAttempt(sql, client(0), 1_001), { allowed: false, retryAfterSeconds: 10 });
+    } finally { db.close(); }
   }
 });

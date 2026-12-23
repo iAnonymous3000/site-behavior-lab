@@ -108,10 +108,7 @@ export function publicErrorBody(publicError: ReturnType<typeof toPublicError>): 
  * unsniffed: a refusal answered at the edge never passes next.config's /api
  * headers, so these travel with the body instead. A refusal whose body
  * carries a wait also sends it as Retry-After, from the same field, so the
- * two cannot disagree. The browser's status poller honors only that header:
- * without it a fixed-minute quota refusal left the poller three short
- * backoffs that ended inside the same minute, and it gave up while the wait
- * still ran.
+ * two cannot disagree. The investigation client also reads this header.
  */
 export function publicErrorHeaders(publicError: ReturnType<typeof toPublicError>): Record<string, string> {
   return {

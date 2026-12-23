@@ -10,11 +10,6 @@ export const MAX_CONCURRENT_SCANS = 2;
 // The live route charges at admission. Bound the total number of requests
 // waiting for slots across all clients, including those within their limits.
 export const MAX_QUEUED_SCANS = MAX_CONCURRENT_SCANS * 4;
-// Aggregate admission cap for the ASYNC job queue, across ALL clients. The
-// per-client rate limit cannot bound the queue when many distinct clients each
-// submit within their own allowance. Sized so the last admitted job still runs
-// before the 60-minute job expiry at two workers and two runs per comparison.
-export const MAX_QUEUED_JOBS = 32;
 // PDF rendering runs a SECOND Chromium in the same instance, so its cap is
 // derived from the scan cap rather than chosen: standard-2 is 6 GiB and the
 // scanner's browser already accounts for ~2 GB of it (wrangler.container.jsonc).
@@ -75,13 +70,6 @@ const scanTimestampsByClient = pool.timestamps;
 const reportReadTimestampsByClient = pool.reads;
 const reportPdfTimestampsByClient = pool.pdfs;
 const queue = pool.queue;
-
-export function assertRequestBodySize(request: Request): void {
-  const contentLength = Number(request.headers.get("content-length") || "0");
-  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    throw new PublicScanError("Request body is too large.", 413, "request-rejected");
-  }
-}
 
 export function peekRateLimit(clientKey: string, now = Date.now(), cost = 1): void {
   sweepRateLimitState(scanTimestampsByClient, now, RATE_LIMIT_WINDOW_MS, pool.lastRateLimitSweepMs, (value) => {
@@ -294,7 +282,12 @@ function ensureRateLimitCapacity(
   const charge = Math.max(1, Math.floor(cost));
 
   if (current.length + charge > max) {
-    throw new PublicScanError(message, 429, failureCause);
+    // A comparison may need several tokens to expire before it fits.
+    const waitFor = current.length + charge - max;
+    const expires = failureCause && waitFor <= current.length
+      ? current.sort((a, b) => a - b)[waitFor - 1] + windowMs : undefined;
+    const retryAfter = expires === undefined ? undefined : Math.max(1, Math.ceil((expires - now) / 1_000));
+    throw new PublicScanError(message, 429, failureCause, retryAfter);
   }
 }
 

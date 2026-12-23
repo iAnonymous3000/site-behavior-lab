@@ -7,11 +7,9 @@ import { publicErrorBody } from "./public-errors";
 import type { PublicScanRateLimitResult } from "./public-scan-rate-limit-store";
 import { sha256Hex } from "./sha256";
 
-// Per-client rolling ceiling applied BEFORE body parsing, capability lookup
-// and Siteverify. Unlike the old global 100-attempt bucket, one group of
-// abusive IPs can never deny service to unrelated legitimate visitors; SQLite
-// storage stays strictly bounded by per-call expiry pruning plus oldest-row
-// LRU eviction at ADMISSION_ATTEMPT_MAX_STORED_ROWS.
+// Per-client rolling ceiling before body parsing, capability lookup and
+// Siteverify. On overflow, prefer clients with the fewest live attempts,
+// breaking ties by the oldest charge. Storage and CPU remain shared.
 export const ADMISSION_ATTEMPT_WINDOW_MS = 10_000;
 export const ADMISSION_ATTEMPT_CLIENT_LIMIT = 10;
 export const ADMISSION_ATTEMPT_MAX_STORED_ROWS = 5_000;
@@ -101,25 +99,37 @@ export function chargeAdmissionAttempt(
     .toArray()[0];
   const overflow = (totalRow?.count ?? 0) - ADMISSION_ATTEMPT_MAX_STORED_ROWS;
   if (overflow > 0) {
-    // Evict expired rows first; if still over cap, evict single-shot noise rows
-    // before active high-rate client buckets so an IPv6 rotating flood cannot
-    // reset a throttled client's rolling window.
+    // Prefer expired rows. In normal operation one insert can put the
+    // table at most one row over its cap.
     sql.exec("DELETE FROM admission_attempts WHERE charged_at <= ?", cutoff);
     const remainingRow = sql
       .exec<{ count: number }>("SELECT COUNT(*) AS count FROM admission_attempts")
       .toArray()[0];
     const stillOver = (remainingRow?.count ?? 0) - ADMISSION_ATTEMPT_MAX_STORED_ROWS;
+    if (stillOver === 1) {
+      // A singleton is the minimum possible count. Look only at a short
+      // indexed prefix so a stream of new clients usually needs no ranking.
+      const singleton = sql.exec<{ id: number }>(
+        `SELECT a.id FROM (
+           SELECT id, client_hash, charged_at FROM admission_attempts
+           ORDER BY charged_at, id LIMIT 32
+         ) a WHERE NOT EXISTS (
+           SELECT 1 FROM admission_attempts b WHERE b.client_hash = a.client_hash AND b.id <> a.id
+         ) ORDER BY a.charged_at, a.id LIMIT 1`
+      ).toArray()[0];
+      if (singleton) {
+        sql.exec("DELETE FROM admission_attempts WHERE id = ?", singleton.id);
+        return { allowed: true };
+      }
+    }
     if (stillOver > 0) {
       sql.exec(
         `DELETE FROM admission_attempts WHERE id IN (
-          SELECT a.id FROM admission_attempts a
-          ORDER BY (
-            SELECT COUNT(*) FROM admission_attempts b
-            WHERE b.client_hash = a.client_hash AND b.charged_at > ?
-          ) ASC, a.charged_at ASC, a.id ASC
-          LIMIT ?
+          SELECT a.id FROM (
+            SELECT client_hash, COUNT(*) AS attempts FROM admission_attempts GROUP BY client_hash
+          ) c JOIN admission_attempts a ON c.client_hash = a.client_hash
+          ORDER BY c.attempts, a.charged_at, a.id LIMIT ?
         )`,
-        cutoff,
         stillOver
       );
     }
@@ -162,17 +172,12 @@ export async function enforceAdmissionAttemptLimit(
     return refusal(request, allowedOrigin, 503, "Scan admission is temporarily unavailable.", 5);
   }
   if (decision.allowed) return null;
-  // The per-client bucket refuses here. The declared cause names the quota
-  // and its wait, not the attempts that filled the window. Only the scan
-  // submission declares it: the GET recovery lookup is not a scan being held
-  // back, matching the uncaused recovery refusal in the Worker.
   return refusal(
     request,
     allowedOrigin,
     429,
     "Too many scan admission requests. Try again shortly.",
-    decision.retryAfterSeconds,
-    request.method === "POST" ? "request-limit" : undefined
+    decision.retryAfterSeconds
   );
 }
 
@@ -181,14 +186,13 @@ function refusal(
   allowedOrigin: string | undefined,
   status: 429 | 503,
   error: string,
-  retryAfter: number,
-  cause?: "request-limit"
+  retryAfter: number
 ): Response {
   const retryAfterSeconds = Math.max(1, Math.ceil(retryAfter));
   return new Response(JSON.stringify(publicErrorBody({
     message: error,
     status,
-    ...(cause === undefined ? {} : { cause, retryAfterSeconds })
+    ...(status === 429 ? { cause: "request-limit" as const, retryAfterSeconds } : {})
   })), {
     status,
     headers: {

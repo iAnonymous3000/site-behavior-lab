@@ -19,7 +19,6 @@ import { PUBLIC_STRING_POLICY_VERSION } from "./redact-scan-report-v1";
 import {
   MAX_BODY_BYTES,
   MAX_CONCURRENT_SCANS,
-  MAX_QUEUED_JOBS,
   MAX_QUEUED_SCANS,
   QUEUE_TIMEOUT_MS,
   RATE_LIMIT_MAX,
@@ -407,19 +406,7 @@ test("the README limits table carries the bounds the Node scanner enforces", () 
     `${MAX_CONCURRENT_SCANS}, ${MAX_QUEUED_SCANS}, ${seconds(QUEUE_TIMEOUT_MS)}`
   );
   // The async job queue ran only behind the retired POST /api/scan route.
-  // MAX_QUEUED_JOBS is still exported but nothing reads it, so the table no
-  // longer lists a bound that no scan meets. A reader coming back must bring
-  // the row back too.
   assert.equal([...rows.keys()].filter((bound) => /^Async job queue/.test(bound)).length, 0, "the README lists the retired async job queue again");
-  const queueReaders = ["app", "lib", "cloudflare"]
-    .flatMap((dir) => readdirRecursive(path.join(root, dir)))
-    .filter((file) => /\.(?:ts|tsx|mjs|js)$/.test(file) && !/\.test\.(?:ts|tsx|mjs|js)$/.test(file))
-    .filter((file) => !file.endsWith(path.join("lib", "scan-limits.ts")))
-    .filter((file) => /\bMAX_QUEUED_JOBS\b/.test(readFileSync(file, "utf8")))
-    .map((file) => path.relative(root, file));
-  assert.deepEqual(queueReaders, [], `MAX_QUEUED_JOBS (${MAX_QUEUED_JOBS}) has a reader again: restore its row in the README limits table`);
-  const ownUses = readFileSync(path.join(root, "lib", "scan-limits.ts"), "utf8").match(/\bMAX_QUEUED_JOBS\b/g) ?? [];
-  assert.equal(ownUses.length, 1, "lib/scan-limits.ts uses MAX_QUEUED_JOBS beyond its export: restore its row in the README limits table");
   assert.equal(value(/^Scan request body$/), `${MAX_BODY_BYTES / 1024} KiB`);
   assert.ok(
     value(/^Report JSON reads, PDF renders, per client per minute$/).startsWith(
@@ -783,7 +770,8 @@ test("the README and the job design notes say the retired job features no longer
       flat(readFileSync(path.join(root, "docs/encrypted-watches.md"), "utf8")),
       [
         "Encrypted watches no longer run.",
-        "So no watch can be created or run, even with `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=1`.",
+        "No feature flag can create a new watch.",
+        "A valid creation request can recover an existing watch by capability.",
         "Reading or deleting a watch with its capability still answers while the flag is off."
       ],
       ["ships the storage, scheduling, private preparation, health, and API foundation", "Do not activate production until durable jobs"]

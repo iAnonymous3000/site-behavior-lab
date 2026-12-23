@@ -400,3 +400,13 @@ test("resetScanLimitStateForTests settles parked waiters instead of stranding th
   assert.equal(scanLimitStateForTests().queuedScans, 0);
   releases.forEach((release) => release());
 });
+
+test("comparison retry waits for enough tokens, rounds up and admits at the advertised time", () => {
+  assertRateLimit("multi", 1_000, 1);
+  assertRateLimit("multi", 4_123, RATE_LIMIT_MAX - 1);
+  assert.throws(() => assertRateLimit("multi", 5_000, 2), (error) =>
+    error instanceof PublicScanError && error.failureCause === "request-limit" && error.retryAfterSeconds === 60);
+  assert.throws(() => assertRateLimit("multi", 64_122, 2), (error) =>
+    error instanceof PublicScanError && error.retryAfterSeconds === 1);
+  assertRateLimit("multi", 64_123, 2);
+});

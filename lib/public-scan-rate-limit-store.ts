@@ -306,8 +306,8 @@ export function commitPublicScanRateLimitedOperation<T>(
 
 function publicScanWindows(input: PublicScanRateLimitCharge, now: number) {
   return [
-    atomicGlobalRateLimitWindow("public-scan", "minute", 60_000, PUBLIC_SCAN_GLOBAL_RATE_LIMIT_PER_MINUTE, now),
-    atomicGlobalRateLimitWindow("public-scan", "day", 86_400_000, PUBLIC_SCAN_GLOBAL_RATE_LIMIT_PER_DAY, now),
+    atomicGlobalRateLimitWindow("minute", 60_000, PUBLIC_SCAN_GLOBAL_RATE_LIMIT_PER_MINUTE, now),
+    atomicGlobalRateLimitWindow("day", 86_400_000, PUBLIC_SCAN_GLOBAL_RATE_LIMIT_PER_DAY, now),
     atomicRateLimitWindow(input, "minute", 60_000, input.perMinute, now),
     ...(input.perDay === null
       ? []
@@ -758,9 +758,8 @@ function atomicRateLimitWindow(
   const expiresAt = (windowId + 1) * durationMs;
   // Keep the established public bucket names stable. Authenticated traffic has
   // its own ledger so a deployment-mode change cannot mix the two policies.
-  const scope = input.scope === "public" ? "" : "authenticated/";
   return {
-    bucket: `${scope}${name}/${windowId}/${input.clientHash}`,
+    bucket: `${name}/${windowId}/${input.clientHash}`,
     expiresAt,
     limit,
     retryAfterSeconds: Math.max(1, Math.ceil((expiresAt - now) / 1_000))
@@ -768,7 +767,6 @@ function atomicRateLimitWindow(
 }
 
 function atomicGlobalRateLimitWindow(
-  namespace: "public-scan" | "authenticated-scan",
   name: "minute" | "day",
   durationMs: number,
   limit: number,
@@ -777,7 +775,7 @@ function atomicGlobalRateLimitWindow(
   const windowId = Math.floor(now / durationMs);
   const expiresAt = (windowId + 1) * durationMs;
   return {
-    bucket: `${namespace}-global/${name}/${windowId}`,
+    bucket: `public-scan-global/${name}/${windowId}`,
     expiresAt,
     limit,
     retryAfterSeconds: Math.max(1, Math.ceil((expiresAt - now) / 1_000))

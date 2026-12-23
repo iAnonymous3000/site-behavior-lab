@@ -28,18 +28,6 @@ export class ClientOperationOwner<Kind extends string = string> {
     return lease;
   }
 
-  /** Abort and fence the old owner before installing a newer operation. */
-  supersede(kind: Kind): ClientOperationLease<Kind> {
-    const previous = this.currentLease;
-    // Install the newer owner before abort dispatch, which is synchronous and
-    // can invoke listeners. Re-entrant claims therefore stay blocked and no
-    // listener can occupy the handoff gap.
-    const lease = this.createLease(kind);
-    this.currentLease = lease;
-    previous?.controller.abort();
-    return lease;
-  }
-
   owns(lease: ClientOperationLease<Kind>): boolean {
     return this.currentLease === lease && this.currentLease.token === lease.token;
   }
@@ -55,8 +43,7 @@ export class ClientOperationOwner<Kind extends string = string> {
   cancel(lease: ClientOperationLease<Kind>): boolean {
     if (!this.owns(lease)) return false;
     lease.controller.abort();
-    // Abort listeners cannot claim while this lease remains installed. A
-    // deliberate listener-side supersede is allowed and must not be cleared.
+    // An abort listener may have released this lease and claimed another.
     if (this.currentLease === lease) this.currentLease = null;
     return true;
   }
