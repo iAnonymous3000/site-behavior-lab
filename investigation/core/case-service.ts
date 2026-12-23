@@ -291,8 +291,10 @@ export function caseCommandsOver(world: CaseServiceWorld): CaseCommands {
   };
 }
 
-export type CaseRunnerWorld = CaseServiceWorld &
+export type CaseRunnerWorld = AccessWorld &
   Readonly<{
+    /** The hosted head checks revocation again in the transaction that publishes the command. */
+    storesFor: (caseId: string, holder: TokenHolder) => LogStores | null;
     /** Whom a token speaks for, from the object's own table, or null for a token it does not hold. */
     holderOf: (token: unknown) => Promise<TokenHolder | null>;
   }>;
@@ -330,7 +332,8 @@ export function caseRunnerOver(world: CaseRunnerWorld): CaseRunner {
       if (holder === null) return TOKEN_REFUSED;
       if (!isEventOf(RUNNER_EVENT_TYPES, event)) return { ok: false, refusal: "not-a-runner-event" };
       if (slotOfRunnerEvent(event) !== holder.slot) return { ok: false, refusal: "not-this-attempt" };
-      const result = await openedIn(world, caseId);
+      const scoped = { ...world, storesFor: (id: string) => world.storesFor(id, holder) };
+      const result = await openedIn(scoped, caseId);
       if (!result.ok) return result;
       const attempt = result.case.state?.machine.attempts.find(({ slot }) => slot === holder.slot);
       // A second wall: the object's table holds only this case's planned attempts, so no test reaches it.
@@ -342,7 +345,7 @@ export function caseRunnerOver(world: CaseRunnerWorld): CaseRunner {
       if (event.type === "instrument-recorded" && result.case.state.record.instruments.filter(({ slot }) => slot === holder.slot).length >= MAX_RUNNER_ROWS_PER_ATTEMPT) return { ok: false, refusal: "row-bound" };
       const runner = runnerActorFrom(holder.attemptId);
       if (runner === null) return TOKEN_REFUSED;
-      return writeOpened(world, runner, result, viewedHead, event);
+      return writeOpened(scoped, runner, result, viewedHead, event);
     }
   };
 }

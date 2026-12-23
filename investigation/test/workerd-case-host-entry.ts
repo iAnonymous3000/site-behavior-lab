@@ -122,7 +122,7 @@ function keySetFor(issuer: string): AccessKeySet {
 }
 
 /** The bucket, counting its reads, and failing an entry's write while the marker is there. */
-function plantable(bucket: HostBucket, counts: { gets: number }): HostBucket {
+function plantable(bucket: HostBucket, counts: { gets: number }, beforeWrite?: (key: string) => void): HostBucket {
   return {
     head: (key) => bucket.head(key),
     get: (key, options) => {
@@ -131,6 +131,7 @@ function plantable(bucket: HostBucket, counts: { gets: number }): HostBucket {
     },
     put: async (key, value, options) => {
       if (key.includes("/entries/") && (await bucket.head(FAULT_KEY)) !== null) throw new Error("The test's planted store failure");
+      beforeWrite?.(key);
       // Held back while the second marker exists, so two commands that read one head are both past that read before either swaps it.
       if (key.includes("/entries/") && (await bucket.head(SLOW_KEY)) !== null) await new Promise((resolve) => setTimeout(resolve, 150));
       // A create held here has passed its own look at whether the case was abandoned, and has not yet started its log.
@@ -230,6 +231,8 @@ export class InvestigationCase {
   private readonly container: StandInContainer | null;
   private readonly handler: HandlerExport | null;
   private readonly pins: LaunchPins | null;
+  private stopOnEntry: SlotName | null = null;
+  private pendingUploads: number | null = null;
   private registered: HandlerProps | null = null;
 
   constructor(state: ObjectState, env: TestEnv) {
@@ -254,7 +257,15 @@ export class InvestigationCase {
             },
       name: state.id.name,
       storage: state.storage,
-      env: { ...env, INVESTIGATION_OBJECTS: plantable(this.bucket, { gets: 0 }) },
+      env: { ...env, INVESTIGATION_OBJECTS: plantable(this.bucket, { gets: 0 }, (key) => {
+        if (this.stopOnEntry !== null && key.includes("/entries/")) {
+          runnerCredentialsOver(this.storage, Date.now).recordStop(this.stopOnEntry);
+          this.stopOnEntry = null;
+        }
+        if (key.includes("/evidence/")) {
+          this.pendingUploads = Number(sql.exec("SELECT count(*) AS n FROM runner_objects WHERE digest = ?", key.split("/").at(-1)!).toArray()[0].n);
+        }
+      }) },
       keySetFor,
       now: Date.now,
       deadlines: env.TEST_DEADLINES === undefined ? undefined : (JSON.parse(env.TEST_DEADLINES) as Deadlines),
@@ -274,6 +285,11 @@ export class InvestigationCase {
     const { sql } = this.storage;
     if (call.call === "test-probe-stores") return Response.json(await probeStores(this.storage, this.bucket));
     if (call.call === "test-seed-head") return Response.json({ ok: await sqlHeadStore(this.storage).compareAndSwap(null, call.head as string) });
+    if (call.call === "test-stop-on-entry") {
+      this.stopOnEntry = "B1";
+      return Response.json({ ok: true });
+    }
+    if (call.call === "test-upload-reservation") return Response.json({ pending: this.pendingUploads });
     if (call.call === "test-marks") {
       return Response.json({
         marks: sql.exec("SELECT kind, slot, due_at_ms, flagged_at_ms FROM due_marks ORDER BY kind, slot").toArray(),
@@ -355,6 +371,7 @@ export class InvestigationCase {
         const response = await this.answer(sent.request);
         answers.push({ status: response.status, answer: await response.json(), pulled: sent.body.counted.pulled });
       }
+      if ((call as { stop?: boolean }).stop) runnerCredentialsOver(this.storage, Date.now).recordStop("B1");
       held.body.release();
       const response = await pending;
       return Response.json({ startedReading, during: answers, first: { status: response.status, answer: await response.json(), pulled: held.body.counted.pulled } });

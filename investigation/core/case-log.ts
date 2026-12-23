@@ -357,14 +357,18 @@ export async function readPurgeHistory(stores: LogStores, caseId: string, manife
 }
 
 /** Store one evidence object, ahead of the command that will name it. Unnamed, it changes nothing about any log. */
-export async function putEvidence(
+export async function putEvidence<R extends string = never>(
   stores: LogStores,
-  bytes: Uint8Array
-): Promise<Readonly<{ ok: true; digest: string }> | Refused<"evidence-too-large" | "object-collision">> {
+  bytes: Uint8Array,
+  reserve?: (digest: string, size: number) => R | null
+): Promise<Readonly<{ ok: true; digest: string }> | Refused<"evidence-too-large" | "object-collision" | R>> {
   if (bytes.length > MAX_EVIDENCE_BYTES) return refuse("evidence-too-large");
   // The awaits below yield, and the caller still holds its buffer. What is hashed and what is stored must be one thing.
   const own = new Uint8Array(bytes);
   const digest = await sha256Hex(own);
+  // No await between admission and issuing the create. Check the exact bytes to be written.
+  const denied = reserve?.(digest, own.byteLength);
+  if (denied != null) return refuse(denied);
   if (!(await createVerified(stores.evidence, digest, own))) return refuse("object-collision", digest);
   return { ok: true, digest };
 }
@@ -417,9 +421,9 @@ export async function checkFirstEntry(stores: LogStores, { caseId, actor, events
  * A clock that stepped back is refused rather than recorded, so the times in a log only
  * rise. The command can simply be tried again once the clock has caught up.
  *
- * The chain is walked but evidence already in the log is not read again, because a
- * command should not cost a re-hash of every capture. Opening checks all of it, and
- * what this command names is checked here.
+ * This walks the chain and checks what the command names. The case service
+ * already read and hashed existing evidence when it opened the case for this call.
+ * Avoid checking those objects a second time here.
  */
 export async function appendCommand(stores: LogStores, command: AppendCommand): Promise<AppendResult> {
   const { caseId, actor, events, evidence, expectedHead, now } = command;

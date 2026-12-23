@@ -79,7 +79,7 @@ import { runnerCredentialsOver, runnerObjectsOver, tokenRefusalFor, type HandOut
 import { isContainerSeam, runnerRunsOver, type HandlerProps } from "./case-container";
 import { readBounded, RUNNER_CALL_CAPS, RUNNER_CALL_HEADER, RUNNER_CASE_HEADER, RUNNER_DIGEST_HEADER, RUNNER_TOKEN_HEADER } from "./runner-handler";
 import { createCase, mintedSlots, openCase } from "./case-store";
-import { hostedStores, isHostBucket, isHostStorage } from "./case-host-stores";
+import { hostedStores, isHostBucket, isHostStorage, sqlHeadStore } from "./case-host-stores";
 import { mintAttemptId, mintCaseId } from "./ids";
 import { isRunningPhase, plannedState, SLOT_NAMES, type SlotName } from "./case-machine";
 import { workspaceConfigFrom, type WorkspaceEnv } from "./workspace-config";
@@ -298,7 +298,13 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
   const commands = caseCommandsOver(serviceWorld);
   const credentials = runnerCredentialsOver(own, world.now);
   const objects = runnerObjectsOver(own, world.now);
-  const runner = caseRunnerOver({ ...serviceWorld, holderOf: credentials.holderOf });
+  const currentHead = (head: string) => own.sql.exec("SELECT slot FROM log_head WHERE slot = 0 AND value = ?", head).toArray().length === 1;
+  const runner = caseRunnerOver({
+    ...access, holderOf: credentials.holderOf,
+    storesFor: (caseId, holder) => caseId !== name ? null : {
+      ...stores, head: sqlHeadStore(own, { allow: () => !credentials.revoked(holder.slot) })
+    }
+  });
   const stopRunner = async (slot: SlotName): Promise<void> => {
     // Recorded first, so the token is revoked whatever the destroy after it does.
     credentials.recordStop(slot);
@@ -486,13 +492,14 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
       if (bytes === "too-large") return jsonResponse(413, { ok: false, refusal: "body-too-large" });
       if (bytes === "length-required") return jsonResponse(411, { ok: false, refusal: "length-required" });
       if (bytes === "length-mismatch") return jsonResponse(400, { ok: false, refusal: "body-length-mismatch" });
-      const digest = await sha256Hex(bytes);
-      if (given !== null && given !== digest) return jsonResponse(200, { ok: false, refusal: "digest-mismatch" });
-      const admission = objects.admit(holder.slot, digest, bytes.byteLength);
-      if (admission === "object-bound") return jsonResponse(200, { ok: false, refusal: "object-bound" });
-      const put = await putEvidence(stores, bytes);
-      if (!put.ok) return jsonResponse(200, { ok: false, refusal: put.refusal });
-      objects.count(holder.slot, put.digest, bytes.byteLength);
+      const put = await putEvidence(stores, bytes, (digest, size) => {
+        if (!currentHead(opened.case.head) || credentials.revoked(holder.slot)) return "token-refused";
+        if (given !== null && given !== digest) return "digest-mismatch";
+        if (objects.admit(holder.slot, digest, size) === "object-bound") return "object-bound";
+        objects.count(holder.slot, digest, size);
+        return null;
+      });
+      if (!put.ok) return refuse(200, put.refusal);
       return jsonResponse(200, { ok: true, digest: put.digest });
     } finally {
       objectInFlight = false;

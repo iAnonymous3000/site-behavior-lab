@@ -85,6 +85,8 @@ export type RunnerCredentials = Readonly<{
   handOut(slot: SlotName, attemptId: string): Promise<HandOut>;
   /** Whom this token speaks for, or null for anything the table does not hold. */
   holderOf(token: unknown): Promise<TokenHolder | null>;
+  /** Re-read the revocation records immediately before committing a write. */
+  revoked(slot: SlotName): boolean;
   /** Record that this slot's runner was stopped. A second stop finds it recorded and is done. */
   recordStop(slot: SlotName): void;
   /** Record that this slot's environment was destroyed. A second record finds the first and is done. */
@@ -124,6 +126,10 @@ export function runnerCredentialsOver(storage: HostStorage, now: () => number): 
   };
 
   return {
+    revoked(slot) {
+      const records = recordsOf(slot);
+      return records.stopped || records.destroyed || records.requestedTwice;
+    },
     async handOut(slot, attemptId) {
       const token = mintRunnerToken();
       const digest = await digestOf(token);
@@ -186,16 +192,15 @@ export const MAX_RUNNER_OBJECT_BYTES_PER_ATTEMPT = 128 * 1024 * 1024;
 export type ObjectAdmission = "new" | "again" | "object-bound";
 
 export type RunnerObjects = Readonly<{
-  /** Whether this slot may store one more object of this digest and size: again for a digest it stored before, which counts once. */
+  /** Whether this slot may store one more object of this digest and size: again for a digest it reserved before, which counts once. */
   admit(slot: SlotName, digest: string, bytes: number): ObjectAdmission;
-  /** Count a stored object for this slot. A digest already counted is not counted twice. */
+  /** Reserve the upload before the bucket call. Each digest counts once even after a failed write. */
   count(slot: SlotName, digest: string, bytes: number): void;
 }>;
 
 /**
- * Each object a runner stored, by slot. An object stored and never named by a row stays in the
- * bucket, named by nothing, as an abandoned create's do; this table lists it so a later purge can
- * find it. Nothing here removes one.
+ * Intended uploads, by slot, including interrupted writes and objects no row names.
+ * A reservation helps locate potential leftovers. It does not establish that an object exists.
  */
 export function runnerObjectsOver(storage: HostStorage, now: () => number): RunnerObjects {
   const { sql } = storage;

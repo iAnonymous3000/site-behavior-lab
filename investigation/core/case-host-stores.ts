@@ -51,7 +51,11 @@ export function isHostBucket(value: unknown): value is HostBucket {
 }
 
 /** The head of the one log this object holds, in a table of one row. */
-export function sqlHeadStore(storage: HostStorage): HeadStore {
+export function sqlHeadStore(storage: HostStorage, hooks: {
+  /** Synchronous with the head write, including any changes to its supervision. */
+  allow?: () => boolean;
+  committed?: () => void;
+} = {}): HeadStore {
   storage.sql.exec("CREATE TABLE IF NOT EXISTS log_head (slot INTEGER PRIMARY KEY CHECK (slot = 0), value TEXT NOT NULL)").toArray();
   return {
     async read(maxChars) {
@@ -63,12 +67,15 @@ export function sqlHeadStore(storage: HostStorage): HeadStore {
     },
     async compareAndSwap(expected, next) {
       return storage.transactionSync(() => {
+        if (hooks.allow && !hooks.allow()) return false;
         const written =
           expected === null
             ? storage.sql.exec("INSERT INTO log_head (slot, value) VALUES (0, ?) ON CONFLICT (slot) DO NOTHING", next)
             : storage.sql.exec("UPDATE log_head SET value = ? WHERE slot = 0 AND value = ?", next, expected);
         written.toArray();
-        return written.rowsWritten > 0;
+        if (written.rowsWritten === 0) return false;
+        hooks.committed?.();
+        return true;
       });
     }
   };

@@ -563,3 +563,29 @@ test("19. one object at a time: while one is read, another is refused object-in-
   assert.deepEqual(await straight(caseId, whole(caseId, token, 64, 0x69)), { status: 200, answer: { ok: true, digest: sha256(new Uint8Array(64).fill(0x69)) }, pulled: 64 });
   assert.equal((await storageOf(caseId)).runner_objects.length, 3);
 });
+
+test("revocation between entry creation and the head swap refuses the runner command", async () => {
+  const { caseId, token } = await withToken();
+  const head = (await opened(caseId)).head;
+  await world.direct(CASES_BINDING, caseId, { call: "test-stop-on-entry" });
+  const { answer } = await write(caseId, token, "capture-began", { slot: "B1" });
+  assert.equal(answer.ok, false);
+  assert.equal((await opened(caseId)).head, head);
+});
+
+test("revocation while reading a body keeps it out of storage", async () => {
+  const { caseId, token } = await withToken();
+  const before = await world.keys(`cases/${caseId}/evidence/`);
+  const first = { headers: objectHeaders(caseId, token), declared: 4096, first: 1024, rest: 3072, byte: 0x66 };
+  const { answer } = await world.direct(CASES_BINDING, caseId, { call: "test-objects-in-flight", first, during: [], stop: true });
+  assert.equal(answer.startedReading, 1024);
+  assert.deepEqual((answer.first as StraightAnswer).answer, { ok: false, refusal: "token-refused" });
+  assert.deepEqual(await world.keys(`cases/${caseId}/evidence/`), before);
+  assert.deepEqual((await storageOf(caseId)).runner_objects, []);
+});
+
+test("an upload is accounted for before its bytes reach storage", async () => {
+  const { caseId, token } = await withToken();
+  assert.equal((await storeObject(caseId, token, { length: 1000, byte: 0x61 })).answer.ok, true);
+  assert.deepEqual((await world.direct(CASES_BINDING, caseId, { call: "test-upload-reservation" })).answer, { pending: 1 });
+});
