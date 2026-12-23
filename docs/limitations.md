@@ -112,7 +112,12 @@ redirect, the report keeps the last observed web destination. A change of
 document still limits coverage.
 
 Secret-like host labels, relative addresses inside storage keys and long
-cookie paths lose detail during redaction. A literal `null` origin header
+cookie paths lose detail during redaction. Starting with `sbl-v3.33.0`, the
+writer also masks encoded nested addresses with credentials, a search or a
+fragment, segments still encoded after three passes and more email addresses
+using non-ASCII letters. Path, cookie and storage key comparisons across this
+boundary can therefore differ. Earlier reports can still contain these
+strings. Check paths and keys before sharing a file. A literal `null` origin header
 is distinct from a missing header. The verifier checks build and list
 identifier syntax. Older archives with informal local build labels can
 still be opened. Neither syntax nor a digest supplied with the report

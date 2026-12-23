@@ -338,7 +338,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <li>
             <strong>Requests.</strong> Up to 1,500 requests per visit: the address with its query string and
             fragment removed, domain, method, resource type, status, protocol, size, timing, first or third party,
-            and the phase in which the request was made. A redirected request is one row with its chain of earlier
+            and the phase in which the request was made. Paths can contain sensitive text. From sbl-v3.33.0,
+            the scanner also masks recognized encoded addresses containing credentials, a query or a fragment
+            inside a path, cookie name or storage key. Check older files before sharing.
+            A redirected request is one row with its chain of earlier
             addresses. HTTP totals exclude WebSocket traffic. Starting with scanner sbl-v3.4.0,
             third-party totals include earlier third-party
             contacts in that chain, even when the final address is first-party. The request counts once.

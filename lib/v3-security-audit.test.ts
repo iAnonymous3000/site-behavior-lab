@@ -218,6 +218,19 @@ test("C3: Redaction blocks raw gcs secrets, %40 emails, JWTs, highlight query le
   assert.equal(validGcm?.adStorage, "denied");
 
   // Percent-encoded email, embedded UUID, JWT in path
+  for (const address of [
+    "https://user:pass@host/a?draft=private#mark", "//host/a?draft=private", "wss://host/#private",
+    "https://user:private@node", "https://host/a#private"
+  ]) {
+    let nested = address;
+    for (let depth = 1; depth <= 4; depth++) {
+      nested = encodeURIComponent(nested);
+      assert.equal(redactUrlV3(`https://app.example/cb/go=${nested}/next`), "https://app.example/cb/[redacted-token]/next");
+    }
+  }
+  for (const address of ["é@shop.example", "user@例子.测试", "a@école.example", "字@shop.example"]) {
+    assert.equal(redactUrlV3("https://app.example/u/" + encodeURIComponent(address)), "https://app.example/u/[redacted-email]");
+  }
   assert.equal(redactUrlV3("https://app.example/users/alice%40example.com/profile"), "https://app.example/users/[redacted-email]/profile");
   assert.equal(
     redactUrlV3("https://app.example/u/user_123e4567-e89b-12d3-a456-426614174000"),
@@ -1599,6 +1612,10 @@ test("Mixed storage keys and cookie names keep token checks before URL or length
   const cases = [
     ["cache:/account/settings?private-key=private-value", "cache:/account/settings"],
     ["store/path#private-value", "store/path"],
+    [encodeURIComponent("https://user:private@host/a"), "[redacted-token]"],
+    [`item:${encodeURIComponent(encodeURIComponent(asset))}`, "[redacted-token]"],
+    [encodeURIComponent("https://host/a#private"), "[redacted-token]"],
+    [encodeURIComponent("字@shop.example"), "[redacted-email]"],
     ['https://cdn.example/offer"today?private-value', "https://cdn.example/offer%22today"],
     [`item:${uuid}:${asset}`, "[redacted-token]"],
     [`item:${"z".repeat(100)}:${uuid}:${asset}`, "[redacted-token]"],
