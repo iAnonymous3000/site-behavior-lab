@@ -115,7 +115,7 @@ export function renderVisitComparisonsHtmlV3(
   const delivery = (visit: typeof comparison.baseline) =>
     visit.deliveryUnconfirmed ? " Delivery unconfirmed for some requests." : "";
   const visits = comparison.rows.map(({ heading, visit, note, arm }) =>
-    `<li><strong>${escape(heading)}</strong> · ${escape(visit.description)} ${escape(visit.gpcEvidence)}${delivery(visit)}` +
+    `<li><strong>${escape(heading)}</strong> · ${escape(visit.description)}. ${escape(visit.gpcEvidence)}${delivery(visit)}` +
     (arm.consent.mode !== "observe" ? ` ${escape(describeConsentEvidenceV3(arm.consent))}` : "") +
     `${note ? `<br />${escape(note)}` : ""}</li>`
   ).join("");
@@ -126,7 +126,7 @@ export function renderVisitComparisonsHtmlV3(
   return `<section class="comparisons">
     <h2>Visit comparisons</h2>
     <p><strong>${escape(comparison.summary)}</strong> ${escape(comparison.limits)}</p>
-    <ul><li><strong>Baseline</strong> · ${escape(comparison.baseline.description)} ${escape(comparison.baseline.gpcEvidence)}${delivery(comparison.baseline)}</li>${visits}</ul>
+    <ul><li><strong>Baseline</strong> · ${escape(comparison.baseline.description)}. ${escape(comparison.baseline.gpcEvidence)}${delivery(comparison.baseline)}</li>${visits}</ul>
     ${rows ? `<table><caption>Differences from baseline and requests blocked by Shields during each comparison visit</caption>
     <thead><tr><th>Setting</th><th class="num">Requests Δ</th><th class="num">Third-party domains Δ</th><th class="num">Cookies Δ</th><th class="num">Shields blocked</th></tr></thead>
     <tbody>${rows}</tbody></table>` : ""}

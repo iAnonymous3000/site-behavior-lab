@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
+import { GLOBAL_ENTITY_CATALOG_V3, GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -12,6 +12,7 @@ import {
   D1ReportIndexStoreV3, entityFootprintRowsV3, openNodeSqliteReportIndex
 } from "./v3/storage/report-index";
 
+const parents = new Map(GLOBAL_ENTITY_CATALOG_V3.map(e => [e.entity.toLowerCase(), e.parentOrg.toLowerCase()]));
 const { buildVendorSnapshotV3 } = require(path.resolve("scripts/seed-v3-corpus.mjs"));
 
 test("the same request can match a child, its parent and a CNAME alias without increasing the parent count", async t => {
@@ -40,7 +41,7 @@ test("the same request can match a child, its parent and a CNAME alias without i
     const live = await store.getEntityFootprint(name);
     assert.deepEqual(live.sites[0].requestIds, [request.id, 3], name);
     assert.equal(live.sites[0].requestCount, 2, name);
-    assert.deepEqual(buildVendorFootprintFromSnapshotV3(snapshot, name), live);
+    assert.deepEqual(buildVendorFootprintFromSnapshotV3(snapshot, name, parents), live);
   }
 });
 
@@ -63,9 +64,15 @@ test("the committed catalog and live index count the same report-local request I
   }
   const names = new Set([...Object.keys(rebuilt.entitySiteStats), ...Object.keys(rebuilt.parentOrgSiteStats)]);
   assert.ok(names.size > 0);
+
   for (const name of names) {
     const live = await store.getEntityFootprint(name, 500);
-    const saved = buildVendorFootprintFromSnapshotV3(snapshot, name);
+    const saved = buildVendorFootprintFromSnapshotV3(snapshot, name, parents);
+    assert.equal(saved.incompleteNetworkSites, live.incompleteNetworkSites);
+    if (["Criteo", "Outbrain"].includes(name)) {
+      assert.deepEqual(saved.sites.map(s => s.matchedEntities), live.sites.map(s => s.matchedEntities));
+      assert.ok(saved.sites.some(s => s.matchedEntities?.length && !s.matchedEntities.includes(name)));
+    }
     const counts = (sites: typeof live.sites) => sites.map(s => [s.reportId, s.requestCount, s.requestIds]);
     assert.deepEqual(counts(live.sites), counts(saved.sites), name);
   }

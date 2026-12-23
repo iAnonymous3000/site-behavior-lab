@@ -50,7 +50,14 @@ export function catalogImpactV3(
     domain,
     reportId,
     requests: distinctRequests(rows),
-    vendors: [...rows.keys()]
+    vendors: [...rows].map(([query, site]) => {
+      const names = site.matchedEntities;
+      if (!Array.isArray(names) || !names.length || !names.every(n => typeof n === "string" && n.trim())) {
+        return query;
+      }
+      return names.length === 1 && names[0].toLowerCase() === query.toLowerCase()
+        ? names[0] : query + " group (" + names.join(", ") + ")";
+    })
   })).sort((a, b) => (b.requests ?? -1) - (a.requests ?? -1) || a.domain.localeCompare(b.domain));
   const hasTruncatedDetail = effective.some((fp) => fp.totalSites > fp.sites.length);
   const impactedSiteCount = Math.max(impactedSites.length, ...effective.map((fp) => fp.totalSites));
@@ -60,6 +67,7 @@ export function catalogImpactV3(
   );
   return {
     corpusSites,
+    incompleteNetworkSites: effective[0]?.incompleteNetworkSites,
     impactedSites,
     impactedSiteCount,
     isExactSiteCount: !hasTruncatedDetail || effective.length === 1,

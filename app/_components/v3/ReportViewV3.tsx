@@ -26,7 +26,7 @@ import {
   buildPhaseTimelineV3,
   type DeveloperShieldsRuleRowV3
 } from "@/lib/v3/dev-mode";
-import { armCountDisplayV3, countProbeStatusV3 } from "@/lib/v3/count-format";
+import { armCountDisplayV3, countProbeStatusV3, serviceCountDisplayV3, trackingCountDisplayV3 } from "@/lib/v3/count-format";
 import { normalizeFirstPartyRegV3 } from "@/lib/v3/entity-evidence";
 import { hasUnconfirmedDeliveryV3, UNCONFIRMED_DELIVERY_NOTE_V3 } from "@/lib/v3/summary-evidence";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
@@ -167,6 +167,7 @@ export function ReportViewV3({
   const [reqOnlyShields, setReqOnlyShields] = useState(false);
   const [reqPhase, setReqPhase] = useState<ScanPhaseName | "all">("all");
   const [reqInitiatorFilter, setReqInitiatorFilter] = useState<string>("");
+  const [allInitiators, setAllInitiators] = useState(false);
   const [reqPage, setReqPage] = useState(1);
 
   const activeArmIndex = selectedArmIndex < allArms.length ? selectedArmIndex : 0;
@@ -179,8 +180,10 @@ export function ReportViewV3({
   const activeVisit = activeArmIndex === 0 ? comparison.baseline : comparison.rows[activeArmIndex - 1].visit;
   const network = armCountDisplayV3(activeArm, "network");
   const lists = armCountDisplayV3(activeArm, "adblockLists");
+  const services = serviceCountDisplayV3(activeArm);
+  const tracking = trackingCountDisplayV3(activeArm);
   const cookies = armCountDisplayV3(activeArm, "cookies");
-  const unknownTracking = lists.partial && s.trackingRequests === 0;
+  const unknownTracking = tracking.partial && s.trackingRequests === 0;
   const requestTotalNote = network.partial && s.totalRequests === 0
     ? "The total request count is also unknown."
     : `The scanner recorded ${network.format(s.totalRequests)} ${s.totalRequests === 1 ? "request" : "requests"}.`;
@@ -197,12 +200,14 @@ export function ReportViewV3({
   const activeConsentDeadline =
     activeArm.probes.consent.status === "partial" && activeArm.probes.consent.reason === "arm-deadline-exceeded";
   const deadlineWords = formatProbeReasonV3("arm-deadline-exceeded") ?? "";
-  const activeConsentIncompleteSentence = activeConsentDeadline
+  const consentWithheld = activeArm.loadOutcome !== "ok" && activeArm.probes.consent.status === "complete";
+  const activeConsentIncompleteSentence = consentWithheld
+    ? "Consent result withheld because the requested page was not confirmed" : activeConsentDeadline
     ? deadlineWords.charAt(0).toUpperCase() + deadlineWords.slice(1)
     : activeArm.probes.consent.status === "partial"
       ? "Consent check did not finish"
       : "Consent check did not run";
-  const activeConsentIncompleteLabel = activeConsentDeadline
+  const activeConsentIncompleteLabel = activeConsentDeadline || consentWithheld
     ? activeConsentIncompleteSentence
     : activeArm.probes.consent.status === "partial"
       ? "Check did not finish"
@@ -218,6 +223,8 @@ export function ReportViewV3({
     () => activeVisit.showCounts ? buildInitiatorCausalityTreeV3(activeArm, siteDomain, catalogDigest) : [],
     [activeArm, activeVisit.showCounts, siteDomain, catalogDigest]
   );
+  const initiatorLimit = devMode ? 25 : 8;
+  const shownRoots = allInitiators ? causalityRoots : causalityRoots.slice(0, initiatorLimit);
   const selectedInitiator = causalityRoots.find((root) => root.rootId === reqInitiatorFilter);
   const devRules = useMemo(() => devMode ? buildDeveloperRuleBreakdownV3(activeArm) : [], [activeArm, devMode]);
   const computedHighlights = useMemo(
@@ -305,6 +312,7 @@ export function ReportViewV3({
   function selectVisit(index: number) {
     if (index !== activeArmIndex) {
       setReqInitiatorFilter("");
+      setAllInitiators(false);
       setExpandedRuleCells(new Set());
     }
     setSelectedArmIndex(index);
@@ -642,16 +650,17 @@ export function ReportViewV3({
           <div className={styles.kpiSub}>
             {!activeVisit.showCounts
               ? `Outcome: ${formatLoadOutcomeV3(activeArm.loadOutcome)}`
-              : network.partial && s.distinctEntities === 0 && s.distinctParentOrgs === 0
-                ? "The network log is incomplete. Service and owner counts are unknown."
-                : `${network.format(s.distinctEntities)} identified ${s.distinctEntities === 1 ? "service" : "services"} · ${network.format(s.distinctParentOrgs)} parent ${s.distinctParentOrgs === 1 ? "organization" : "organizations"}`}
+              : services.partial && s.distinctEntities === 0 && s.distinctParentOrgs === 0
+                ? network.partial ? "The network log is incomplete. Service and owner counts are unknown."
+                  : "Service and owner coverage is incomplete. Counts are unknown."
+                : `${services.format(s.distinctEntities)} services or filter-listed domains · ${services.format(s.distinctParentOrgs)} identified parent ${s.distinctParentOrgs === 1 ? "organization" : "organizations"} in this visit`}
           </div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {lists.label || unknownTracking
-              ? lists.format(s.trackingRequests)
-              : `${lists.format(s.trackingRequests)} of ${network.format(s.totalRequests)}`}
+            {tracking.label || unknownTracking
+              ? tracking.format(s.trackingRequests)
+              : `${tracking.format(s.trackingRequests)} of ${network.format(s.totalRequests)}`}
           </div>
           <div className={styles.kpiLabel}>Requests classified as tracking</div>
           <div className={styles.kpiSub}>
@@ -691,7 +700,7 @@ export function ReportViewV3({
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {activeArm.consent.banner.detected
+            {consentWithheld ? "Withheld" : activeArm.consent.banner.detected
               ? "Found"
               : activeConsentComplete
                 ? "None"
@@ -701,7 +710,7 @@ export function ReportViewV3({
           </div>
           <div className={styles.kpiLabel}>Consent Controls</div>
           <div className={styles.kpiSub}>
-            {activeArm.consent.banner.detected
+            {consentWithheld ? activeConsentIncompleteSentence : activeArm.consent.banner.detected
               ? activeArm.consent.banner.cmp ?? "Consent control detected"
               : activeConsentComplete
                 ? "Not detected by this scanner"
@@ -904,6 +913,15 @@ export function ReportViewV3({
             {causalityRoots.length > 0 && (
               <p className={styles.subtitle}>
                 Choose a script or tag manager to see requests linked to it. {SCRIPT_NAME_LIMIT_V3}
+                {causalityRoots.length > initiatorLimit && (
+                  <>
+                    {" "}Showing {shownRoots.length} of {causalityRoots.length} initiators, most tracking requests first.{" "}
+                    <button type="button" className={styles.btn} aria-expanded={allInitiators}
+                      onClick={() => setAllInitiators(value => !value)}>
+                      {allInitiators ? "Show fewer initiators" : "Show all initiators"}
+                    </button>
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -929,7 +947,7 @@ export function ReportViewV3({
           </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>
-            {causalityRoots.slice(0, devMode ? 25 : 8).map((root) => (
+            {shownRoots.map((root) => (
               <div key={root.rootId} className={styles.causalityCard}>
                 <div className={styles.causalityHead}>
                   <div>
@@ -1544,7 +1562,7 @@ export function ReportViewV3({
             <div className={styles.causalityCard}>
               <strong>
                 Consent Controls (
-                {activeArm.consent.banner.detected
+                {consentWithheld ? "withheld" : activeArm.consent.banner.detected
                   ? activeArm.consent.banner.cmp ?? "consent control detected"
                   : activeConsentComplete
                     ? "not detected by this scanner"
@@ -1560,55 +1578,57 @@ export function ReportViewV3({
                   ; consent control observations may be incomplete.
                 </p>
               )}
-              <div className={styles.chipsRow}>
-                <span className={styles.chip}>
-                  Consent control:{" "}
-                  {activeArm.consent.banner.detected
-                    ? "Found"
-                    : activeConsentComplete
-                      ? "Not detected by this scanner"
-                      : activeConsentIncompleteLabel}
-                </span>
-                <span className={styles.chip}>
-                  Accept control:{" "}
-                  {activeArm.consent.banner.hasFirstLayerAccept
-                    ? "Found"
-                    : activeConsentComplete
-                      ? "Not detected by this scanner"
-                      : activeConsentIncompleteLabel}
-                </span>
-                <span className={styles.chip}>
-                  Reject control:{" "}
-                  {activeArm.consent.banner.hasFirstLayerReject
-                    ? "Found"
-                    : activeConsentComplete
-                      ? "Not detected by this scanner"
-                      : activeConsentIncompleteLabel}
-                </span>
-                <span className={styles.chip}>
-                  Settings entry:{" "}
-                  {activeArm.consent.banner.hasSettingsEntry
-                    ? "Found"
-                    : activeConsentComplete
-                      ? "Not detected by this scanner"
-                      : activeConsentIncompleteLabel}
-                </span>
-                <span className={styles.chip}>
-                  Verification:{" "}
-                  {isWithheldOlderScannerReasonV3(activeArm.consent.verification.reason) ? (
-                    activeArm.consent.mode === "observe"
-                      ? "not checked (observe-only visit); TCF and GPP readings withheld (older or unrecognized scanner version)"
-                      : "withheld (older or unrecognized scanner version)"
-                  ) : (
-                    <>
-                      {activeArm.consent.mode === "observe"
-                          ? "not checked (observe-only visit)"
-                          : describeConsentEvidenceV3(activeArm.consent)}{" "}
-                      (TCF:{activeArm.consent.verification.tcf.state}, GPP:{activeArm.consent.verification.gpp.state})
-                    </>
-                  )}
-                </span>
-              </div>
+              {consentWithheld ? <p>{activeConsentIncompleteSentence}.</p> : (
+                <div className={styles.chipsRow}>
+                  <span className={styles.chip}>
+                    Consent control:{" "}
+                    {activeArm.consent.banner.detected
+                      ? "Found"
+                      : activeConsentComplete
+                        ? "Not detected by this scanner"
+                        : activeConsentIncompleteLabel}
+                  </span>
+                  <span className={styles.chip}>
+                    Accept control:{" "}
+                    {activeArm.consent.banner.hasFirstLayerAccept
+                      ? "Found"
+                      : activeConsentComplete
+                        ? "Not detected by this scanner"
+                        : activeConsentIncompleteLabel}
+                  </span>
+                  <span className={styles.chip}>
+                    Reject control:{" "}
+                    {activeArm.consent.banner.hasFirstLayerReject
+                      ? "Found"
+                      : activeConsentComplete
+                        ? "Not detected by this scanner"
+                        : activeConsentIncompleteLabel}
+                  </span>
+                  <span className={styles.chip}>
+                    Settings entry:{" "}
+                    {activeArm.consent.banner.hasSettingsEntry
+                      ? "Found"
+                      : activeConsentComplete
+                        ? "Not detected by this scanner"
+                        : activeConsentIncompleteLabel}
+                  </span>
+                  <span className={styles.chip}>
+                    Verification:{" "}
+                    {isWithheldOlderScannerReasonV3(activeArm.consent.verification.reason) ? (
+                      activeArm.consent.mode === "observe"
+                        ? "not checked (observe-only visit); TCF and GPP readings withheld (older or unrecognized scanner version)"
+                        : "withheld (older or unrecognized scanner version)"
+                    ) : (
+                      <>
+                        {activeArm.consent.mode === "observe"
+                            ? "not checked (observe-only visit)"
+                            : describeConsentEvidenceV3(activeArm.consent)}{" "}
+                        (TCF:{activeArm.consent.verification.tcf.state}, GPP:{activeArm.consent.verification.gpp.state})
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
 
             {activeCnameCloaks.length > 0 && (
@@ -1785,6 +1805,9 @@ export function ReportViewV3({
                     </ul>
                   </div>
                 )}
+                {activeArm.policy.truncated && (
+                  <p>Only the first part of this policy was read. An unlisted name could appear later in the policy.</p>
+                )}
                 {policyNamesMayBeCappedV3(activeArm.policy) && (
                   <p className={styles.subtitle}>
                     This scan recorded up to 30 missing service names. More may have been missing.
@@ -1796,7 +1819,7 @@ export function ReportViewV3({
                       Mentioned: {m}
                     </span>
                   ))}
-                  {activeArm.policy.unmentionedEntities.map((u) => (
+                  {!activeArm.policy.truncated && activeArm.policy.unmentionedEntities.map((u) => (
                     <span key={u} className={`${styles.chip} ${styles.chipWarn}`}>
                       Not found in page: {u}
                     </span>

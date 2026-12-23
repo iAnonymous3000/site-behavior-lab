@@ -27,7 +27,7 @@ export function AnalyticsComparison({ visits, index, answer }: {
   if (!answer) return <p>Analytics comparison withheld. Check the visit, network and beacon evidence.</p>;
   const [a,b] = [visits[0], visits[index]];
   return <p><strong>{answer}</strong> Same-site matches {a.analytics.sameSiteRequests} → {b.analytics.sameSiteRequests}.
-    {" "}All analytics and ad matches {a.analytics.allRequests} → {b.analytics.allRequests}.</p>;
+    {" "}Requests matched by message decoders {a.analytics.allRequests} → {b.analytics.allRequests}.</p>;
 }
 
 export function Findings({ report, visit, openHost, openRequest, show, digest, root }: {

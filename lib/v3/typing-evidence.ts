@@ -62,7 +62,10 @@ export function typingScopeV3(arm: ScanArmV3): string {
   if (arm.probes.keystrokes.reason === "recorded-by-older-scanner") return "";
   if (!arm.conditions.activeInputProbe) return "Typing was disabled for this visit.";
   const lines: string[] = [];
-  if (visitGaps.includes("load")) lines.push("The initial load did not complete with HTTP 200.");
+  if (visitGaps.includes("load")) {
+    const unverified = arm.httpStatus === 200 && ["bot-wall", "consent-wall", "page-unverified"].includes(arm.loadOutcome);
+    lines.push(unverified ? "The requested page was not confirmed." : "The initial load did not complete with HTTP 200.");
+  }
   if (visitGaps.includes("no-requests")) lines.push("The network trace was empty.");
   if (visitGaps.includes("cache")) lines.push("The scanner could not disable caching.");
   if (discovery) {

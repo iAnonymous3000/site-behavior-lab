@@ -7,6 +7,9 @@
  */
 
 import { ReportPdfUnavailableError } from "../../report-pdf-unavailable";
+import { SITE_SCOPE_CAVEAT } from "../../site-navigation";
+import { buildReportHighlightsV3 } from "../scanner/summary";
+import { parseReportExpiryMsV3 } from "../report-expiry";
 import { REPORT_PDF_MAX_BYTES } from "../../report-pdf-limits";
 import { readUpstreamV3 } from "../runtime/upstream-response";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
@@ -17,7 +20,7 @@ import { readerNoticesV3 } from "../reader-notices";
 import { toPublicScanReportV3 } from "../public-report";
 import { redactScanReportV3, snapshotStoredReportV3, storedReportV3Digest } from "../redaction";
 import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
-import { armCountDisplayV3, countProbeStatusV3, formatEntityCountsV3 } from "../count-format";
+import { trackingCountDisplayV3, armCountDisplayV3, countProbeStatusV3, formatEntityCountsV3 } from "../count-format";
 import { UNCONFIRMED_DELIVERY_NOTE_V3 } from "../summary-evidence";
 import {
   beaconDisplayNamesV3,
@@ -27,6 +30,9 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasTransmissionWithoutReadbackV3,
+  hasIncompleteScrollV3,
+  visitEvidenceGapsV3,
+  type ScanArmV3,
   type ScanReportV3
 } from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
@@ -37,7 +43,12 @@ export type CloudflareBrowserRenderingConfig = {
   endpointBase?: string;
 };
 
-export type RenderPdfOptionsV3 = {
+type Availability = {
+  /** Null marks a permanent public report. Do not print temporary share URLs. */
+  expiresAt?: string | null;
+};
+
+export type RenderPdfOptionsV3 = Availability & {
   cacheStore?: BlobStoreV3;
   /** Charge this request after the initial cache miss, even when joining another caller. */
   onCacheMiss?: () => void;
@@ -63,63 +74,37 @@ export type RenderPdfResultV3 = {
  * Render a self-contained, strict-CSP, XSS-escaped print HTML document for a
  * `ScanReportV3` suitable for Cloudflare Browser Rendering or browser print.
  */
-export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
-  return printHtml(snapshotStoredReportV3(rawReport));
+export function renderReportV3PrintHtml(rawReport: ScanReportV3, options: Availability = {}): string {
+  return printHtml(snapshotStoredReportV3(rawReport), options.expiresAt);
 }
 
-function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReportV3>): string {
-  const source = JSON.parse(canonical) as ScanReportV3;
-  // Bind the exact JSON API representation separately from the redacted
-  // evidence behind the cache key. Display-only qualifications are neither.
-  const publicDigest = storedReportV3Digest(toPublicScanReportV3(source));
-  // The text still passes through the current writer before presentation.
-  // Neither the API digest nor the immutable cache key may depend on it.
-  const report = toPublicScanReportV3(redactScanReportV3(source), "display");
-  const arm = report.leadArm;
-  const s = arm.summary;
-  const computedHighlights = printedFindings(arm, report.highlights);
-  const comparison = describeVisitComparisonsV3(report);
-  const storageNote = describeUnknownStorageSizesV3(arm, report.provenance.scannerVersion);
-  const excerpts = policyExcerptsV3(arm);
-
-  const highlightRows = computedHighlights
+function findingList(arm: ScanArmV3, highlights: ScanReportV3["highlights"]): string {
+  return printedFindings(arm, highlights)
     .map(
       (h) =>
         `<li class="hl"><strong>${esc(h.title)}</strong><div>${esc(h.detail)}</div></li>`
     )
     .join("");
+}
 
-  const network = armCountDisplayV3(arm, "network");
-  const entityCounts = formatEntityCountsV3(arm);
-  const entityRows = s.topEntities
-    .map(
-      (e) =>
-        `<tr><td>${esc(e.entity)}</td><td>${esc(e.parentOrg)}</td><td>${esc(e.category)}</td><td class="num">${esc(network.format(e.requests))}</td><td class="num">${esc(network.format(e.domains))}</td></tr>`
-    )
-    .join("");
-
-  const beaconRows = report.leadArm.beacons
-    .map((b) => {
-      const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
-      const endpointMode = beaconEndpointModeLabelV3(b);
-      const empty = b.complete ? "none" : "Not fully read";
-      return `<tr><td>${esc(beaconDisplayNamesV3(b).platform)}</td><td>${esc(b.endpointHost)}</td><td>${esc(endpointMode)}</td><td>${esc(b.events.join(", ") || empty)}</td><td>${esc(contactIds.join(", ") || empty)}</td></tr>`;
-    })
-    .join("");
-
-  const banner = report.leadArm.consent.banner;
+function coverageForVisit(arm: ScanArmV3, version: string, comparison = false) {
+  const storageNote = describeUnknownStorageSizesV3(arm, version);
+  const banner = arm.consent.banner;
   const consentComplete = arm.loadOutcome === "ok" && arm.probes.consent.status === "complete";
   const consentPartial = arm.probes.consent.status === "partial";
   // A late arm deadline marks a consent check that ran as partial; say why.
   const consentDeadline = consentPartial && arm.probes.consent.reason === "arm-deadline-exceeded";
-  const consentCardValue = banner.detected
+  const consentWithheld = arm.loadOutcome !== "ok" && arm.probes.consent.status === "complete";
+  const consentCardValue = consentWithheld ? "Withheld" : banner.detected
     ? (banner.cmp ?? "Consent control detected")
     : consentComplete
       ? "None detected"
       : consentPartial
         ? "Incomplete"
         : "Not run";
-  const consentControlsLine = banner.detected
+  const consentControlsLine = consentWithheld
+    ? "Consent controls were checked, but the result is withheld because the requested page was not confirmed."
+    : banner.detected
     ? `Consent controls (${banner.cmp ?? "unidentified control"}): accept control ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject control ${banner.hasFirstLayerReject ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, settings entry ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}.`
     : consentComplete
       ? "Consent controls: none detected by this scanner."
@@ -129,8 +114,8 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
           ? "Consent controls: the consent check did not finish during this visit."
           : "Consent controls: the consent check did not run during this visit.";
 
-  const ks = report.leadArm.keystrokes;
-  const ksProbe = report.leadArm.probes.keystrokes;
+  const ks = arm.keystrokes;
+  const ksProbe = arm.probes.keystrokes;
   const keystrokeCoverageLine =
     ksProbe.reason === "recorded-by-older-scanner"
       ? "The typing test: withheld (recorded by an older or unrecognized scanner version)."
@@ -151,24 +136,92 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
           ? incompleteTypingNoticeV3(arm)
           : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission transmission observed).`;
 
-  const nonCompleteProbes = Object.entries(report.leadArm.probes)
+  const nonCompleteProbes = Object.entries(arm.probes)
+    .filter(([name, probe]) => !(comparison && name === "policy" && probe?.status === "skipped" && !arm.conditions.policyCheck))
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && countProbeStatusV3(entry[1]) !== "complete")
     .map(([name, p]) => {
       const reasonText = formatProbeReasonV3(p.reason);
       return `<li>${esc(formatProbeNameV3(name))}: <strong>${esc(countProbeStatusV3(p) ?? "unknown")}</strong>${reasonText ? ` (${esc(reasonText)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`;
     })
     .join("");
+  const scroll = !arm.conditions.scrollCheck ? "Scrolling was turned off for this visit."
+    : hasIncompleteScrollV3(arm) ? "The scroll check did not finish." : "";
+  const summary = !scroll && !comparison && !visitEvidenceGapsV3(arm).length
+    ? `<p>All ${Object.keys(arm.probes).length} checks reported complete coverage for this visit.</p>` : "";
+  return {
+    consentCardValue,
+    html: `<div class="coverage">
+    <p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
+    ${storageNote ? `<p>${esc(storageNote)}</p>` : ""}
+    <p>${esc(typingSummaryV3(arm, keystrokeCoverageLine))}</p>
+    ${scroll ? `<p>${scroll}</p>` : ""}
+    ${nonCompleteProbes ? `<ul>${nonCompleteProbes}</ul>` : summary}
+    </div>`
+  };
+}
 
-  const lists = armCountDisplayV3(arm, "adblockLists");
+function availability(report: ScanReportV3, expiresAt?: string | null): string {
+  if (expiresAt === null) {
+    return `<p>Permanent report on the publishing server · /v3/reports/${esc(encodeURIComponent(report.reportId))}</p>`;
+  }
+  const expiry = parseReportExpiryMsV3(expiresAt);
+  return Number.isFinite(expiry)
+    ? `<p>The online copy expires at ${new Date(expiry).toISOString()}. Save the JSON before then.</p>` : "";
+}
+
+function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReportV3>, expiresAt?: string | null): string {
+  const source = JSON.parse(canonical) as ScanReportV3;
+  // Bind the exact JSON API representation separately from the redacted
+  // evidence behind the cache key. Display-only qualifications are neither.
+  const publicDigest = storedReportV3Digest(toPublicScanReportV3(source));
+  // The text still passes through the current writer before presentation.
+  // Neither the API digest nor the immutable cache key may depend on it.
+  const report = toPublicScanReportV3(redactScanReportV3(source), "display");
+  const arm = report.leadArm;
+  const s = arm.summary;
+  const comparison = describeVisitComparisonsV3(report);
+  const excerpts = policyExcerptsV3(arm);
+  const version = report.provenance.scannerVersion;
+  const baseline = coverageForVisit(arm, version);
+  const additionalVisits = comparison.rows.map(({ arm: other, heading }, index) => {
+    const highlights = buildReportHighlightsV3(other, report.canonicalDomain, undefined,
+      report.provenance.engineVersions.entityCatalogDigest);
+    return `<section class="other">
+      <h2>${esc(heading)} · Findings</h2>
+      <ul class="hl-list">${findingList(other, highlights)}</ul>
+      <h3>Visit ${index + 2} check coverage</h3>
+      ${coverageForVisit(other, version, true).html}
+    </section>`;
+  }).join("");
+
+  const network = armCountDisplayV3(arm, "network");
+  const entityCounts = formatEntityCountsV3(arm);
+  const entityRows = s.topEntities
+    .map(
+      (e) =>
+        `<tr><td>${esc(e.entity)}</td><td>${esc(e.parentOrg)}</td><td>${esc(e.category)}</td><td class="num">${esc(network.format(e.requests))}</td><td class="num">${esc(network.format(e.domains))}</td></tr>`
+    )
+    .join("");
+
+  const beaconRows = report.leadArm.beacons
+    .map((b) => {
+      const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
+      const endpointMode = beaconEndpointModeLabelV3(b);
+      const empty = b.complete ? "none" : "Not fully read";
+      return `<tr><td>${esc(beaconDisplayNamesV3(b).platform)}</td><td>${esc(b.endpointHost)}</td><td>${esc(endpointMode)}</td><td>${esc(b.events.join(", ") || empty)}</td><td>${esc(contactIds.join(", ") || empty)}</td></tr>`;
+    })
+    .join("");
+
   const cookies = armCountDisplayV3(arm, "cookies");
   const thirdPartyDomainsLabel = network.format(s.thirdPartyDomains);
-  const requestsLabel = network.label ?? `${lists.format(s.trackingRequests)} / ${network.format(s.totalRequests)}`;
+  const requestsLabel = network.label ?? `${trackingCountDisplayV3(arm).format(s.trackingRequests)} / ${network.format(s.totalRequests)}`;
   const cookiesLabel = cookies.label ?? `${cookies.format(s.cookiesTotal)} (${cookies.format(s.longLivedCookies)} >30d)`;
 
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />
 <title>Site Behavior Lab Report: ${esc(report.canonicalDomain)}</title>
 <style>
@@ -192,7 +245,19 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
   th { background: #f3f4f6; font-weight: 600; }
   th.endpoint { min-width: 16ch; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  tr, li.hl, .comparisons, .coverage { break-inside: avoid; }
+  tr, li.hl, .coverage, footer { break-inside: avoid; }
+  h3 { break-after: avoid; font-size: 12px; margin: 10px 0 4px; }
+  p, li { widows: 2; orphans: 2; }
+  @media screen {
+    body { margin: 16px auto; padding: 0 12px; max-width: 780px; font-size: 14px; }
+    table { table-layout: fixed; font-size: 12px; }
+    th.endpoint { min-width: 0; }
+  }
+  @media screen and (max-width: 540px) {
+    .grid { grid-template-columns: repeat(2, 1fr); }
+    td, th { padding: 4px 2px; }
+    td.num, th.num { white-space: normal; }
+  }
   .comparisons li { margin-bottom: 4px; }
   caption { text-align: left; margin-bottom: 4px; }
   footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #d1d5db; font-size: 9px; color: #6b7280; }
@@ -205,6 +270,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
       Report ID: ${esc(report.reportId)} · Scanned: ${esc(report.scannedAt)} · Region: ${esc(report.provenance.egressRegion)} · Device: ${esc(report.leadArm.conditions.device)}
     </div>
     <div class="meta">Final URL: ${esc(report.finalUrl)} · Outcome: ${esc(formatLoadOutcomeV3(report.leadArm.loadOutcome))} (HTTP ${report.leadArm.httpStatus ?? "n/a"})</div>
+${report.provenance.pageIdentityReduced ? "<p>The stored address omits parts of the visited URL. It may represent more than one page.</p>" : ""}
     <div class="meta">${comparison.rows.length ? "Baseline visit" : esc(comparison.summary)} · ${esc(comparison.baseline.description)}</div>
     ${comparison.rows.length ? "" : `<div class="meta">${esc(comparison.baseline.gpcEvidence)}</div>`}
   </header>${readerNoticesV3(report).map(note => `<p>${esc(note)}</p>`).join("")}
@@ -213,15 +279,15 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
     <div class="card"><div class="val">${esc(thirdPartyDomainsLabel)}</div><div class="lbl">Third-Party Domains</div></div>
     <div class="card"><div class="val">${esc(requestsLabel)}</div><div class="lbl">Tracking / Total Req</div></div>
     <div class="card"><div class="val">${esc(cookiesLabel)}</div><div class="lbl">Cookies</div></div>
-    <div class="card"><div class="val">${esc(consentCardValue)}</div><div class="lbl">Consent Controls</div></div>
+    <div class="card"><div class="val">${esc(baseline.consentCardValue)}</div><div class="lbl">Consent Controls</div></div>
   </section>${comparison.baseline.deliveryUnconfirmed ? `<p>${esc(UNCONFIRMED_DELIVERY_NOTE_V3)}</p>` : ""}
 
   <h2>Analytics across visits</h2>
   <p>${esc(TRACKING_SCOPE)}</p>
   ${findingsV3(report).visits.map(v => `<p>Visit ${v.visit} · ${esc(visitSentence(v))}</p>`).join("")}
   <p>${esc(BEACON_LIMIT)}</p>
-  <h2>Key Observed Behaviors</h2>
-  <ul class="hl-list">${highlightRows}</ul>
+<h2>${comparison.rows.length ? "Baseline · " : ""}Key Observed Behaviors</h2>
+<ul class="hl-list">${findingList(arm, report.highlights)}</ul>
 
   ${
     entityRows
@@ -238,30 +304,23 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
   }
 
   ${excerpts.length ? `<h2>Policy excerpts</h2>
-  <p>The scanner matched these passages in the policy page it read.</p>
+<p>These passages describe the policy. This visit cannot establish compliance.</p>
   <ul>${excerpts.map((quote) => `<li>“${esc(quote)}”</li>`).join("")}</ul>` : ""}
 
-  ${renderVisitComparisonsHtmlV3(comparison, esc)}
-
-  <div class="coverage">
     <h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>
-    <p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
-    ${storageNote ? `<p>${esc(storageNote)}</p>` : ""}
-    <p>${esc(typingSummaryV3(arm, keystrokeCoverageLine))}</p>
-    ${
-      nonCompleteProbes
-        ? `<ul>${nonCompleteProbes}</ul>`
-        : `<p>All ${Object.keys(report.leadArm.probes).length} checks reported complete coverage for this visit.</p>`
-    }
+${baseline.html}
+${renderVisitComparisonsHtmlV3(comparison, esc)}
+${additionalVisits}
 
-    <footer>
+<footer>
+  <p>${esc(SITE_SCOPE_CAVEAT)} Missing observations cannot establish absence or compliance.</p>
+  ${availability(report, expiresAt)}
       Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
       Public JSON. Canonical SHA-256: ${esc(publicDigest)}.
       Redacted source report. Canonical SHA-256: ${esc(digest)}.
       These hashes cover canonical JSON. File formatting can change the byte hash.
       The report omits cookie values, storage values and URL query strings.
-    </footer>
-  </div>
+</footer>
 </body>
 </html>`;
 }
@@ -313,7 +372,8 @@ export async function renderReportV3Pdf(
   input: ScanReportV3,
   options: RenderPdfOptionsV3 = {}
 ): Promise<RenderPdfResultV3> {
-  const { cacheStore, onCacheMiss, signal } = options;
+  const { onCacheMiss, signal, expiresAt } = options;
+  const cacheStore = typeof expiresAt === "string" ? undefined : options.cacheStore;
   if (signal?.aborted) throw new Error("PDF render aborted by caller.");
   if (!cacheStore) onCacheMiss?.();
 
@@ -321,12 +381,13 @@ export async function renderReportV3Pdf(
   // starts a render needs to parse it, even if the input changes during I/O.
   const snapshot = snapshotStoredReportV3(input);
   const cacheKey = pdfBlobKeyV3(input.reportId, undefined, undefined, snapshot.digest);
+  const flightId = expiresAt === undefined ? cacheKey : `${cacheKey}|${expiresAt}`;
   const flights = pdfFlights(cacheStore);
-  const flight: PdfFlight = flights.get(cacheKey) ?? { users: 0 };
-  flights.set(cacheKey, flight);
+  const flight: PdfFlight = flights.get(flightId) ?? { users: 0 };
+  flights.set(flightId, flight);
   flight.users++;
   const release = () => {
-    if (--flight.users === 0) flights.delete(cacheKey);
+    if (--flight.users === 0) flights.delete(flightId);
   };
   try {
     if (cacheStore) {
@@ -365,12 +426,24 @@ export async function renderReportV3Pdf(
     }
     if (signal?.aborted) throw new Error("PDF render aborted by caller.");
     if (!flight.render) {
-      const html = printHtml(snapshot);
+      const html = printHtml(snapshot, expiresAt);
       // The fill owns a reference too, even after all callers disconnect.
       flight.users++;
-      const renderOptions = { ...options, cacheStore };
-      flight.render = Promise.resolve().then(() => renderPdf(html, cacheKey, renderOptions));
-      void flight.render.then(release, release);
+      const render = Promise.resolve().then(() => renderPdf(html, options));
+      // A local export can be followed by immediate process exit. For
+      // remote storage keep the result joinable during the bounded write
+      // without charging the download for an R2 round trip.
+      const fill = render.then(async ({ pdf }) => {
+        if (!cacheStore) return;
+        try {
+          await waitForPdfTask(cacheStore.putBinary(cacheKey, pdf, "application/pdf"), AbortSignal.timeout(15_000));
+        } catch {
+          console.error("PDF cache write failed.");
+        }
+      });
+      flight.render = cacheStore?.binaryBackend === "filesystem"
+        ? render.then(async result => { await fill; return result; }) : render;
+      void fill.then(release, release);
     }
     return waitForPdfTask(flight.render, signal);
   } finally {
@@ -380,7 +453,6 @@ export async function renderReportV3Pdf(
 
 async function renderPdf(
   html: string,
-  cacheKey: string,
   options: RenderPdfOptionsV3
 ): Promise<RenderPdfResultV3> {
   if (options.cloudflareBrowserRendering) {
@@ -398,6 +470,8 @@ async function renderPdf(
       body: JSON.stringify({
         html,
         pdfOptions: {
+          tagged: true,
+          outline: true,
           format: "a4",
           printBackground: true,
           preferCSSPageSize: true
@@ -407,9 +481,6 @@ async function renderPdf(
     }, "Cloudflare Browser Rendering PDF", REPORT_PDF_MAX_BYTES, "application/pdf");
     if (!isValidPdfBytes(pdf)) {
       throw new Error("Cloudflare Browser Rendering returned an invalid non-PDF payload");
-    }
-    if (options.cacheStore) {
-      await options.cacheStore.putBinary(cacheKey, pdf, "application/pdf").catch(() => {});
     }
     return { pdf, source: "cloudflare-browser-rendering" };
   }
@@ -421,9 +492,6 @@ async function renderPdf(
     const pdf = await waitForScanOperationV3(options.localHtmlToPdf(html, { signal: deadline }), deadline);
     if (!isValidPdfBytes(pdf)) {
       throw new Error("Local PDF renderer returned an invalid non-PDF payload");
-    }
-    if (options.cacheStore) {
-      await options.cacheStore.putBinary(cacheKey, pdf, "application/pdf").catch(() => {});
     }
     return { pdf, source: "local-fallback" };
   }

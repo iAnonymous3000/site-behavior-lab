@@ -6,7 +6,7 @@
 import { parseStrictJson } from "../../strict-json";
 import { typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { sha256Hex } from "../../sha256";
-import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, formatEntityCountsV3, resolveBeaconCoverageV3 } from "../count-format";
+import { trackingCountDisplayV3, armCountDisplayV3, countProbeStatusV3, formatDeltaV3, formatEntityCountsV3, resolveBeaconCoverageV3 } from "../count-format";
 import { findingsMarkdown } from "../findings";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
@@ -371,7 +371,7 @@ export function formatReportMarkdownV3(
   lines.push("| --- | ---: |");
   const domainsCell = network.label ??
     `**${network.format(s.thirdPartyDomains)}** (${formatEntityCountsV3(arm)})`;
-  const tracking = lists.label ?? `**${lists.format(s.trackingRequests)}**`;
+  const tracking = lists.label ?? `**${trackingCountDisplayV3(arm).format(s.trackingRequests)}**`;
   const requestsCell = network.label ?? `${tracking} / ${network.format(s.totalRequests)}`;
   const cookiesCell = cookies.label ??
     `${cookies.format(s.cookiesTotal)} (${cookies.format(s.longLivedCookies)} / ${cookies.format(s.partitionedCookies)})`;
@@ -396,7 +396,9 @@ export function formatReportMarkdownV3(
     consentPartial && arm.probes.consent.reason === "arm-deadline-exceeded"
       ? (formatProbeReasonV3("arm-deadline-exceeded") ?? "")
       : null;
-  const consentCell = banner.detected
+  const consentCell = arm.loadOutcome !== "ok" && arm.probes.consent.status === "complete"
+    ? "Result withheld because the requested page was not confirmed"
+    : banner.detected
     ? `${banner.cmp ?? "Consent control detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject: ${banner.hasFirstLayerReject ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, settings: ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"})`
     : consentComplete
       ? "None detected"

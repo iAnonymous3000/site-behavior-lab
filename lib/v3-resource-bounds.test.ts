@@ -144,3 +144,42 @@ test("a stalled PDF setup or render frees its slot, retires the launch and close
   }
   assert.equal(launches, 12);
 });
+
+test("hosted PDF requests ask for navigation and tags without uploading a temporary share address", async () => {
+  const report = makeSyntheticReportV3();
+  const expiry = "2026-12-30T12:00:00.000Z";
+  const result = await renderReportV3Pdf(report, {
+    cloudflareBrowserRendering: { accountId: "test", apiToken: "test" }, expiresAt: expiry,
+    fetchImpl: async (_url, options) => {
+      const { pdfOptions, html } = JSON.parse(String(options?.body));
+      assert.equal(pdfOptions.tagged, true);
+      assert.equal(pdfOptions.outline, true);
+      assert.ok(html.includes(expiry));
+      assert.ok(!html.includes("/v3/reports/"));
+      return new Response("%PDF-fixture", { headers: { "content-type": "application/pdf" } });
+    }
+  });
+  assert.equal(result.source, "cloudflare-browser-rendering");
+});
+
+test("a pending R2 write shares the finished PDF and failure logs no detail", { timeout: 4000 }, async t => {
+  const report = makeSyntheticReportV3();
+  const errors = t.mock.method(console, "error", () => {});
+  const write = Promise.withResolvers<void>();
+  let reads = 0, renders = 0;
+  const options = {
+    cacheStore: {
+      binaryBackend: "r2" as const, async getJson() { return null; }, async putJson() {}, async delete() {},
+      async getBinary() { reads++; return null; }, async putBinary() { await write.promise; }
+    },
+    async localHtmlToPdf() { renders++; return Buffer.from("%PDF-sample"); }
+  };
+  const first = await renderReportV3Pdf(report, options);
+  const second = await renderReportV3Pdf(report, options);
+  assert.equal(reads, 1);
+  assert.equal(renders, 1);
+  assert.deepEqual(second.pdf, first.pdf);
+  write.reject(new Error("private cache error"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(errors.mock.calls.map(call => call.arguments), [["PDF cache write failed."]]);
+});

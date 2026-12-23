@@ -27,7 +27,11 @@ function describeImpact(simulation: NonNullable<ReturnType<typeof catalogImpactV
   const { impactedSiteCount, corpusSites, pct, totalRequests, hasTruncatedDetail, impactedSites } = simulation;
   if (!corpusSites) return "No indexed baseline visits are available.";
   if (!impactedSiteCount) {
-    return `No vendor or parent matches in baseline visits to ${corpusSites} indexed ${corpusSites === 1 ? "site" : "sites"}.`;
+    const gaps = simulation.incompleteNetworkSites;
+    const note = gaps && gaps > 0 && gaps <= corpusSites
+      ? ` ${gaps} baseline ${gaps === 1 ? "visit lacks" : "visits lack"} a complete network log.` : "";
+    return `No vendor or parent matches in baseline visits to ${corpusSites} indexed ${corpusSites === 1 ? "site" : "sites"}.` + note +
+      " Incomplete visits can miss services. A missing match cannot establish absence.";
   }
   const qualifier = simulation.isExactSiteCount ? "" : "at least ";
   const sites = `Observed on ${qualifier}${impactedSiteCount} of ${corpusSites} indexed sites (${qualifier}${pct}%)`;
@@ -139,7 +143,7 @@ export function CatalogExplorerV3({
       const snapshot = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
       if (signal.aborted) return;
       const simulation = snapshot && catalogImpactV3(
-        new Map(selectedVendors.map((name) => [name, buildVendorFootprintFromSnapshotV3(snapshot, name)])),
+        new Map(selectedVendors.map((name) => [name, buildVendorFootprintFromSnapshotV3(snapshot, name, entityParentByLower)])),
         entityParentByLower
       );
       setLookup({ selection: selectedVendors, simulation, fromSnapshot: true });
@@ -234,6 +238,7 @@ export function CatalogExplorerV3({
 
           {simulation && simulation.impactedSites.length > 0 ? (
             <div className={styles.tableWrap}>
+              <p>A parent match can include other services. Older indexes may omit their names.</p>
               <table className={styles.table}>
                 <thead>
                   <tr>

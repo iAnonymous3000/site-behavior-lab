@@ -134,7 +134,7 @@ export function trackingCoverageV3(arm: ScanArmV3, site: string | null, catalogD
 
 // Final hops carry the recorded decision. Redirects carry only their URLs,
 // so after a catalog change they can widen the range by at most one per row.
-function trackingCountSupported(report: ScanReportV3, arm: ScanArmV3, site: string): boolean {
+export function trackingCountSupported(report: ScanReportV3, arm: ScanArmV3, site: string | null): boolean {
   const count = arm.summary.trackingRequests;
   if (!Number.isSafeInteger(count)) return false;
   const catalogDigest = report.provenance.engineVersions.entityCatalogDigest;

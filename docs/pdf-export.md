@@ -58,7 +58,16 @@ error or invalid PDF bytes, and the render through completion of the cache
 write. Each caller that encounters a miss uses its own render quota. One
 caller disconnecting leaves the others and an active cache fill running.
 
-Renderer v10 prevents reuse of PDFs that showed exact tracking counts when
+Renderer v25 adds visit-specific findings and gaps, scroll status, reduced
+address notices and the limits of a single visit. A permanent report prints
+the report path. An expiring one prints the deadline and omits its share
+address. Hosted and local requests ask for tags and bookmarks. The hosted
+response is independent of a slow R2 write. A local filesystem export waits
+for its write so that a process can exit immediately afterward. A failed
+write emits a fixed message with no report or request data. The current
+version and cleanup list are in [pdf-renderer-version.ts](../lib/v3/pdf-renderer-version.ts).
+
+Renderer v10 prevented reuse of PDFs that showed exact tracking counts when
 filter-list evidence was incomplete or unknown. Total request counts depend
 on network coverage independently. Renderer v9 prevented reuse of
 earlier PDFs that could attribute shared proxy

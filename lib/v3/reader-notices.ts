@@ -1,6 +1,7 @@
 import { PUBLISHED_CATALOG_DIGEST_V3 } from "./published-catalog";
 import { partyKey } from "../domain-utils";
-import { visitFirstPartyV3 } from "./entity-evidence";
+import { extractThirdPartyRedirectHopsV3, visitFirstPartyV3 } from "./entity-evidence";
+import { lookupEntityV3 } from "./entity-catalog";
 import { hasSimulatedPreflightsV3, incompleteStackV3, isPreV333ScannerVersionV3, type ScanReportV3 } from "./schema";
 
 // Keep the original observations and identifiers reproducible. Publish
@@ -43,7 +44,17 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
   }
   if (report.provenance.engineVersions.entityCatalogDigest === PUBLISHED_CATALOG_DIGEST_V3) {
     for (const arm of [report.leadArm, ...report.comparisonArms]) {
-      for (const { entity } of arm.network) {
+      const site = visitFirstPartyV3(arm, report.canonicalDomain);
+      const entities = arm.cnameCloaks.map(c => c.entity);
+      for (const row of arm.network) {
+        if (row.entity) entities.push(row.entity);
+        if (row.fromServiceWorker) continue;
+        for (const { host } of extractThirdPartyRedirectHopsV3(row, site)) {
+          const entity = lookupEntityV3(host, PUBLISHED_CATALOG_DIGEST_V3);
+          if (entity) entities.push(entity);
+        }
+      }
+      for (const entity of entities) {
         if (entity?.entity === "Criteo Retail / Impact / CJ Affiliate") {
           notices.add(entity.matchedDomain === "rakuten.com"
             ? "Catalog correction. The recorded Rakuten host was grouped with unrelated affiliates. Disregard the Publicis attribution and any tracking inference based only on that label."

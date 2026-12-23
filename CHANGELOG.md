@@ -36,7 +36,18 @@ API, and a release tag never declares one.
   controls without clicking them. Consent provider identification checks
   the applicability of cookies and recognizes more catalogued providers.
 
+- PDF renderer v25 prints findings and incomplete checks for each visit.
+  All 26 committed v3 reports gain comparison coverage and scope notes.
+  Temporary shares include the expiry but omit the access address. The
+  vendor explorer distinguishes group matches from individual services.
+
 Historical reader review on 2026-12-23
+
+- In 17 of the 26 committed v3 reports the lead footprint stops implying
+  that identified owners account for all third-party domains. Across two
+  reports, three visits with tracking matches but no decoded messages now
+  report both observations. Shields findings distinguish simulated blocks
+  from rules that matched requests left unblocked.
 
 - One of the 26 committed v3 reports changes its contact-field finding.
   In the BBC report `20261219-288d3c6905aa34c76cc717c3a49e0a2f`, three

@@ -74,10 +74,11 @@ async function handleReportPdfV3(
     // exit or late render completion can never orphan a finite-expiry PDF.
     const canCachePdfPersistently = visibility === "corpus" && expiresAt === null;
 
+    const availability = canCachePdfPersistently || expiresAt !== null ? { expiresAt } : {};
     if (isHtmlPreview) {
       // Pass the stored report so `renderReportV3PrintHtml` projects the body through
       // `toPublicScanReportV3` and prints both public and source identities.
-      const html = renderReportV3PrintHtml(report);
+      const html = renderReportV3PrintHtml(report, availability);
       const nowMs = Date.now();
       if (!isReportLiveV3(expiresAt, nowMs)) return reportNotFound();
       return new NextResponse(html, {
@@ -93,6 +94,7 @@ async function handleReportPdfV3(
     }
 
     const { pdf, source } = await renderReportV3Pdf(report, {
+      ...availability,
       cacheStore: canCachePdfPersistently ? ctx.blobStore : undefined,
       onCacheMiss: () => assertReportPdfRateLimit(clientKey),
       cloudflareBrowserRendering: ctx.browserRendering,

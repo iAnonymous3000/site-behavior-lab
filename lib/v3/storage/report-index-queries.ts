@@ -358,9 +358,15 @@ export class ReportIndexQueries {
     nowIso: string
   ): Promise<EntityFootprintResultV3> {
     const trimmed = name.trim().slice(0, 128);
-    const totalSitesRow = await this.db.first<{ cnt: number }>(
+    const totalSitesRow = await this.db.first<{ cnt: number; gaps: number }>(
       `WITH ${LIVE_REPORTS_CTE}
-       SELECT COUNT(DISTINCT canonical_domain) AS cnt FROM live WHERE visibility IN ('public', 'corpus')`,
+       SELECT COUNT(*) AS cnt, COUNT(CASE WHEN network_probe_status IS NOT 'complete' THEN 1 END) AS gaps
+       FROM (
+         SELECT network_probe_status, ROW_NUMBER() OVER (
+           PARTITION BY canonical_domain ORDER BY CASE WHEN visibility = 'corpus' THEN 0 ELSE 1 END, scanned_at DESC, report_id DESC
+         ) AS position
+         FROM live WHERE visibility IN ('public', 'corpus')
+       ) WHERE position = 1`,
       [nowIso]
     );
     const corpusSites = Number(totalSitesRow?.cnt ?? 0);
@@ -399,6 +405,7 @@ export class ReportIndexQueries {
          AND (lower(e.entity) = lower(?) OR (${supportedFootprintParent.sql} AND lower(e.parent_org) = lower(?)))
        ), totals AS (
          SELECT canonical_domain, report_id, scanned_at, MIN(category) AS category,
+                json_group_array(DISTINCT entity) AS entities,
                 SUM(domain_count) AS domain_count, SUM(request_count) AS legacy_count,
                 MIN(CASE WHEN json_array_length(request_ids) = request_count THEN 1 ELSE 0 END) AS has_ids
          FROM matched
@@ -423,6 +430,7 @@ export class ReportIndexQueries {
       scannedAt: String(r.scanned_at),
       category: String(r.category),
       requestCount: Number(r.request_count),
+      matchedEntities: (JSON.parse(String(r.entities)) as string[]).sort(),
       ...(typeof r.request_ids === "string"
         ? { requestIds: (JSON.parse(r.request_ids) as number[]).sort((a, b) => a - b) }
         : { requestCountApproximate: true }),
@@ -433,6 +441,7 @@ export class ReportIndexQueries {
       name: trimmed,
       totalSites,
       corpusSites,
+      incompleteNetworkSites: Number(totalSitesRow?.gaps ?? 0),
       prevalencePct: corpusSites > 0 ? Math.min(100, Math.round((totalSites / corpusSites) * 1000) / 10) : 0,
       sites
     };

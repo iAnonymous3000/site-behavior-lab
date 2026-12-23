@@ -11,6 +11,8 @@
 
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
 import { trackingCoverageV3 } from "./summary-evidence";
+import { hasEntityCatalogV3 } from "./entity-catalog";
+import { trackingCountSupported } from "./visit-evidence";
 import { qualifyRecordedVisitV3 } from "./page-subject";
 import { resolveBeaconCoverageV3 } from "./count-format";
 import { extractAllArmEntitiesWithOwnershipV3, projectedServicesV3, reportSiteDomainV3 } from "./entity-evidence";
@@ -237,7 +239,8 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
     policy: arm.policy,
     summary: sanitizeSummary(arm.summary, {
       trackingRequests:
-        arm.network.length > 0
+        arm.network.length > 0 && !(view === "json" && !hasEntityCatalogV3(engineVersions.entityCatalogDigest) &&
+        trackingCountSupported(report, arm, siteDomain))
           ? countThirdPartyTrackingRequestsV3(arm.network, siteDomain, engineVersions.entityCatalogDigest)
           : arm.summary.trackingRequests,
       distinctEntities: services.distinctEntities,
@@ -268,6 +271,12 @@ export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "displ
     return view === "display" ? qualifyRecordedVisitV3(projected, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest) : projected;
   };
   const leadArm = projectArm(report.leadArm);
+  // Preserve supported historical counts in JSON but qualify any derived
+  // interpretation that cannot resolve the original redirect catalog.
+  const digest = report.provenance.engineVersions.entityCatalogDigest;
+  const listCoverage = view === "json" ? trackingCoverageV3(leadArm, reportSiteDomainV3(report, leadArm), digest) : undefined;
+  const forHighlights = listCoverage && listCoverage !== leadArm.probes.adblockLists
+    ? { ...leadArm, probes: { ...leadArm.probes, adblockLists: listCoverage } } : leadArm;
   const comparisonArms = report.comparisonArms.map(projectArm);
   // There is no null representation for the request deltas. Omit unsupported
   // rows in every public format, preserving both visit order and stored delta order.
@@ -291,7 +300,7 @@ export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "displ
     comparisonArms,
     comparisons,
     highlights: buildReportHighlightsV3(
-      view === "json" ? qualifyRecordedVisitV3(leadArm, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest) : leadArm,
+      view === "json" ? qualifyRecordedVisitV3(forHighlights, report.provenance.scannerVersion, digest) : leadArm,
       report.canonicalDomain,
       view === "seed" && report.provenance.acquisition === "ci-corpus" ? report.provenance.scannerVersion : undefined,
       report.provenance.engineVersions.entityCatalogDigest

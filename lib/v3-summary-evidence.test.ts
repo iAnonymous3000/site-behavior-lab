@@ -173,6 +173,7 @@ test("a comparison landing on another site uses that visit's first party for red
 test("only a different historical catalog can leave tracking attribution for a redirect unresolved", () => {
   const report = makeSyntheticReportV3();
   const arm = report.leadArm;
+  arm.probes.adblockLists = { status: "complete" };
   arm.network[0].redirectChain = ["https://www.google-analytics.com/", "https://criteo.com/"];
   arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
   assert.equal(arm.summary.trackingRequests, 2);
@@ -181,6 +182,13 @@ test("only a different historical catalog can leave tracking attribution for a r
     arm.summary.trackingRequests = count;
     report.provenance.engineVersions.entityCatalogDigest = "older-catalog";
     assert.equal(trackingIssues().length, count === 1 || count === 2 ? 0 : 1);
+    if (count === 1 || count === 2) {
+      const json = toPublicScanReportV3(report, "json");
+      assert.equal(json.leadArm.summary.trackingRequests, count);
+      const display = toPublicScanReportV3(report, "display");
+      assert.equal(display.leadArm.summary.trackingRequests, 1);
+      assert.equal(display.leadArm.probes.adblockLists?.status, "partial");
+    }
     report.provenance.engineVersions.entityCatalogDigest = GLOBAL_ENTITY_CATALOG_V3_STATS.digest;
     assert.equal(trackingIssues().length, count === 2 ? 0 : 1);
   }

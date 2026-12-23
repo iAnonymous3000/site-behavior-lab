@@ -3,8 +3,8 @@
  * Site Behavior Lab v3.
  *
  * Covers entities across US, EU/UK, APAC (CN/JP/KR/IN/SEA), RU, LATAM,
- * and global infrastructure with explicit parent-organization rollups,
- * functional categories, and server-side tagging signatures.
+ * and global infrastructure with explicit parent-organization rollups
+ * and functional categories.
  */
 
 import { PUBLISHED_CATALOG_DIGEST_V3, PUBLISHED_CATALOG_V3 } from "./published-catalog";
@@ -473,51 +473,6 @@ export function isTrackingCategoryV3(category: ServiceCategoryV3): boolean {
   return isTrackingServiceCategoryV3(category);
 }
 
-/** Detect common server-side tagging URL / header / cookie signatures on a first-party host. */
-export function detectServerSideTaggingSignature(input: {
-  url: string;
-  firstParty: boolean;
-  responseHeaders?: Record<string, string>;
-}): { provider: string; product: string } | null {
-  if (!input.firstParty) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(input.url);
-  } catch {
-    return null;
-  }
-  const path = parsed.pathname.toLowerCase();
-  const params = parsed.searchParams;
-  if (path.startsWith("/cdn-cgi/zaraz/")) {
-    return { provider: "Cloudflare Zaraz", product: "Cloudflare Zaraz Server-Side Tagging" };
-  }
-  if (path.endsWith("/g/collect") && params.get("v") === "2") {
-    return { provider: "Google sGTM", product: "Server-Side Google Tag Manager (GA4)" };
-  }
-  if (path === "/tr" || path.startsWith("/tr/")) {
-    if (params.has("ev") && params.has("id")) {
-      return { provider: "Meta CAPI Gateway", product: "First-Party Meta Pixel / CAPI Gateway" };
-    }
-  }
-  if (/\/ee\/(?:v\d+|or\d+\/v\d+)\/interact\b/.test(path)) {
-    return { provider: "Adobe Edge", product: "First-Party Adobe Experience Platform Edge" };
-  }
-  if (path.includes("/b/ss/")) {
-    return { provider: "Adobe Analytics", product: "First-Party Adobe Analytics Beacon" };
-  }
-  const headers = input.responseHeaders ?? {};
-  for (const [k, v] of Object.entries(headers)) {
-    const lk = k.toLowerCase();
-    const lv = v.toLowerCase();
-    if (lk === "x-stape-region" || lv.includes("stape")) {
-      return { provider: "Stape", product: "Stape Server-Side Tagging" };
-    }
-    if (lk === "x-gtm-server-preview" || lk === "x-sgtm") {
-      return { provider: "Google sGTM", product: "Server-Side Google Tag Manager" };
-    }
-  }
-  return null;
-}
 
 function normalizeHost(host: string): string | null {
   const cleaned = host.trim().toLowerCase().replace(/^\.+|\.+$/g, "");

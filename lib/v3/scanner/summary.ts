@@ -34,7 +34,7 @@ export {
   extractThirdPartyRedirectHopsV3
 } from "../entity-evidence";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3 } from "../highlight-limits";
-import { armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "../count-format";
+import { trackingCountDisplayV3, armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "../count-format";
 import { checkedConsentSignalsV3 } from "../probes/consent-probe";
 import { filterTrackingCnameCloaksV3, inferFirstPartySiteDomainV3 } from "../cname-hosts";
 import {
@@ -56,6 +56,7 @@ import {
   isPreV36ScannerVersionV3,
   withholdConsentVerdictV3,
   isPreV323ScannerVersionV3,
+  isPreV333ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isElevatedFingerprintDetectionV3,
   isTypingTestWithheldV3,
@@ -455,6 +456,7 @@ export function buildReportHighlightsV3(
 ): ReportHighlightV3[] {
   const archived = publishedVersion !== undefined && isPreV323ScannerVersionV3(publishedVersion);
   const historicalJson = publishedVersion !== undefined && isPreV36ScannerVersionV3(publishedVersion);
+  const priorWording = publishedVersion !== undefined && isPreV333ScannerVersionV3(publishedVersion);
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
   const netStatus = historicalJson ? leadArm.probes.network.status : countProbeStatusV3(leadArm.probes.network);
@@ -470,10 +472,10 @@ export function buildReportHighlightsV3(
       severity: "info",
       category: "third-parties",
       title: "Recorded by an older or unrecognized scanner version",
-      // Name only what is withheld: before sbl-v3.1.0 all three checks, from
-      // sbl-v3.1.0 to sbl-v3.2.0 consent verification and the typing test
-      // (the public view withholds both below the same version).
-      detail: fingerprintingWithheld ? OLDER_SCANNER_WITHHELD_NOTICE_V3 : OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3
+      detail: fingerprintingWithheld ? OLDER_SCANNER_WITHHELD_NOTICE_V3
+        : priorWording || leadArm.probes.keystrokes.reason === "recorded-by-older-scanner"
+          ? OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3
+          : "Consent verification is withheld because the rules have changed since this visit."
     });
   }
 
@@ -722,8 +724,8 @@ export function buildReportHighlightsV3(
 
   if (s.thirdPartyDomains > 0) {
     const domainCount = formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
-    // The summary already reflects the writer's or the reader's service
-    // projection. Looking up redirects a second time could change ownership.
+    // The saved group count can include first-party services and excludes
+    // unidentified owners. It cannot partition the third-party domains.
     const identifiedParentOrgs = s.distinctParentOrgs;
     const orgCount = formatCountWithCoverageV3(identifiedParentOrgs, partialNetwork);
     const thirdPartyTracking =
@@ -736,7 +738,7 @@ export function buildReportHighlightsV3(
       leadArm.network.length > 0
         ? leadArm.network.filter((r) => !r.shields.blocked && !r.fromServiceWorker && r.thirdParty && r.shields.shouldBlockAggressive).length
         : s.shieldsBlockedAggressive;
-    const lists = armCountDisplayV3(leadArm, "adblockLists");
+    const lists = priorWording ? armCountDisplayV3(leadArm, "adblockLists") : trackingCountDisplayV3(leadArm);
     // Retain the original wording for archived corpus JSON only. The reader
     // qualifies both Shields counts and the tracking numerator independently.
     const recordedCount = (count: number) => archived && lists.partial && count === 0 ? "at least 0" : lists.format(count);
@@ -744,23 +746,32 @@ export function buildReportHighlightsV3(
     const standardCount = historicalJson ? thirdPartyStandard : recordedCount(thirdPartyStandard);
     const aggressiveCount = historicalJson ? thirdPartyAggressive : recordedCount(thirdPartyAggressive);
     const totalCount = formatCountWithCoverageV3(s.totalRequests, partialNetwork);
-    const ownershipSuffix =
+    const ownershipSuffix = !priorWording ? "" :
       identifiedParentOrgs > 0
         ? ` across ${orgCount} corporate ${plural(identifiedParentOrgs, "group")}`
         : " (no identified corporate groups)";
+    const blocked = leadArm.network.filter(r => r.thirdParty && r.shields.blocked && !r.fromServiceWorker).length;
+    const socket = !priorWording && leadArm.websockets.find(ws => ws.thirdParty);
+    const name = socket && socket.entity && socket.entity.confidence !== "shields-list" ? socket.entity.entity : null;
+    const socketNote = socket ? ` A separate third-party WebSocket was recorded${name ? " (" + name + ")" : ""}.` : "";
     // Preserve archived JSON. A missing response can support a recorded
     // request count without establishing that the final server received it.
     const unconfirmed = !historicalJson && leadArm.network.some(hasUnconfirmedDeliveryV3);
+    const blockNote = !priorWording && blocked
+      ? ` Shields blocked ${formatCountWithCoverageV3(blocked, partialNetwork)} third-party ${plural(blocked, "request")}.`
+      : "";
     highlights.push({
       id: "third-party-footprint",
       severity: s.thirdPartyDomains >= 25 ? "medium" : "info",
       category: "third-parties",
       title: `${unconfirmed ? "Recorded requests to" : "Contacted"} ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")}${ownershipSuffix}`,
-      detail: adblockUnavailable
+      detail: (blockNote && !thirdPartyStandard && !thirdPartyAggressive
+        ? `Recorded ${totalCount} HTTP requests.`
+        : adblockUnavailable
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
         : !historicalJson && lists.label
           ? `Recorded ${totalCount} total requests. Brave Shields filter-list matching: ${lists.label.toLowerCase()}.`
-          : `${trackingCount} of ${totalCount} ${unconfirmed ? "recorded" : "contacted"} requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${standardCount} standard / ${aggressiveCount} aggressive of the third-party requests).`
+          : `${trackingCount} of ${totalCount} ${unconfirmed ? "recorded" : "contacted"} requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${standardCount} standard / ${aggressiveCount} aggressive of the third-party requests).`) + blockNote + socketNote
     });
   } else if (isCompleteProbeV3(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument &&
       (publishedVersion !== undefined || !visitEvidenceGapsV3(leadArm).includes("load"))) {

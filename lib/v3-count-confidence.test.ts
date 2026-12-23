@@ -201,3 +201,51 @@ test("missing fingerprint or CNAME coverage cannot establish a zero", () => {
     for (const text of [markdown, page, pdf]) assert.doesNotMatch(text, /at least 0\b/);
   }
 });
+
+test("an incomplete alias check and incomplete scroll qualify different measurements across outputs", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.probes.cname = { status: "unavailable" };
+  arm.probes.adblockLists = { status: "complete" };
+  arm.conditions.scrollCheck = true;
+  arm.phases = arm.phases.filter(p => p.name !== "scroll-interaction");
+  const { page, card, printed, pdf, summary } = render(report);
+  assert.match(page, /at least 1 service/);
+  assert.match(card!, /at least 1/);
+  assert.match(printed!, /at least 1/);
+  assert.match(summary!, /at least 1/);
+  assert.match(pdf, /The scroll check did not finish/);
+  assert.doesNotMatch(pdf, /checks reported complete coverage/);
+  arm.conditions.scrollCheck = false;
+  assert.match(render(report).pdf, /Scrolling was turned off/);
+});
+
+test("a challenged HTTP 200 cannot turn a completed consent check into a skipped check", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.httpStatus = 200;
+  arm.loadOutcome = "page-unverified";
+  const { page, pdf, markdown } = render(report);
+  for (const text of [page, pdf, markdown]) {
+    assert.match(text, /withheld because the requested page was not confirmed/);
+    assert.doesNotMatch(text, /[Cc]onsent check did not run|load did not complete with HTTP 200|checks reported complete coverage/);
+  }
+});
+
+test("a footprint separates blocked destinations, owners and third-party sockets", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  const source = arm.network[1];
+  arm.probes.adblockLists = { status: "complete" };
+  arm.conditions.shieldsMode = "standard";
+  arm.network.push({ ...source, id: 99, shields: { ...source.shields, matched: true, blocked: true } });
+  arm.websockets = [{
+    ...arm.websockets[0], id: 1, phase: "passive-load", domain: source.domain, registrableDomain: source.registrableDomain,
+    thirdParty: true, url: "wss://" + source.domain + "/", framesSent: 1, framesReceived: 1, bytesSent: 1, bytesReceived: 1,
+    entity: source.entity
+  }];
+  const { pdf } = render(report);
+  assert.match(pdf, /Shields blocked 1 third-party request/);
+  assert.match(pdf, /separate third-party WebSocket was recorded/);
+  assert.doesNotMatch(pdf, /third-party domains? across/);
+});

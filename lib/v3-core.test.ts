@@ -13,7 +13,6 @@ import {
   GLOBAL_ENTITY_CATALOG_V3,
   GLOBAL_ENTITY_CATALOG_V3_STATS,
   attributeDomainV3,
-  detectServerSideTaggingSignature,
   lookupEntityV3
 } from "./v3/entity-catalog";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -79,18 +78,6 @@ test("global entity catalog covers 150+ multi-region entities with parent org ro
     registrableDomain: "unknown-tracker.example"
   });
   assert.equal(shieldsFallback?.confidence, "shields-list");
-
-  const sgtm = detectServerSideTaggingSignature({
-    url: "https://metrics.shop.example/g/collect?v=2&tid=G-ABC123",
-    firstParty: true
-  });
-  assert.equal(sgtm?.provider, "Google sGTM");
-
-  const zaraz = detectServerSideTaggingSignature({
-    url: "https://shop.example/cdn-cgi/zaraz/t",
-    firstParty: true
-  });
-  assert.equal(zaraz?.provider, "Cloudflare Zaraz");
 });
 
 test("unified beacon decoder handles first-party analytics patterns, Google Consent Mode, Adobe Web SDK, and other protocols", () => {

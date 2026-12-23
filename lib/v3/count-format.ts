@@ -1,4 +1,5 @@
 import {
+  hasIncompleteScrollV3,
   beaconEvidenceIssueV3,
   hasCurrentDerivedCountsV3,
   hasCurrentTypingCountsV3,
@@ -62,8 +63,21 @@ export function armCountDisplayV3(arm: ScanArmV3, name: keyof ScanArmV3["probes"
 }
 
 /** The PDF and command-line summaries use the same service totals and coverage limit. */
-export function formatEntityCountsV3(arm: ScanArmV3): string {
+// Missing alias checks can add services or owners. A recorded HTTP count
+// remains useful even when the alias probe did not run.
+export function serviceCountDisplayV3(arm: ScanArmV3) {
   const network = armCountDisplayV3(arm, "network");
+  return network.label || countProbeStatusV3(arm.probes.cname) === "complete"
+    ? network : countDisplay(arm.loadOutcome, "partial");
+}
+
+export function trackingCountDisplayV3(arm: ScanArmV3) {
+  const lists = armCountDisplayV3(arm, "adblockLists");
+  return lists.label || !hasIncompleteScrollV3(arm) ? lists : countDisplay(arm.loadOutcome, "partial");
+}
+
+export function formatEntityCountsV3(arm: ScanArmV3): string {
+  const network = serviceCountDisplayV3(arm);
   if (network.label) return network.label;
   const { distinctEntities, distinctParentOrgs } = arm.summary;
   return `${network.format(distinctEntities)} ${distinctEntities === 1 ? "entity" : "entities"} / ` +

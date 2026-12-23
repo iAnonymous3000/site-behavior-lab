@@ -127,7 +127,9 @@ function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
       : "This visit included same-site analytics patterns.")
     : allRequests ? "The scanner recognized analytics or advertising requests."
     : !enough ? "There is too little evidence to rule out analytics requests."
-    : "No recognized analytics or advertising request pattern appeared in this visit.";
+    : tracked ? `No analytics message was decoded. ${lists.format(tracked)} third-party ${tracked === 1 ? "request met" : "requests met"} the tracking criteria.`
+    : tracked === 0 ? "No matching analytics message was decoded and no third-party request met the tracking criteria."
+    : "No analytics message was decoded. The third-party tracking count is unknown.";
   const cookie = armCountDisplayV3(arm,"cookies");
   return {
     visit: i + 1, path, answer, eligible, questions: investigationQuestions(arm,path,eligible),

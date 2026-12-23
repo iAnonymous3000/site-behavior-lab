@@ -177,7 +177,8 @@ export function filterStaticCorpusSnapshotV3(
 
 export function buildVendorFootprintFromSnapshotV3(
   snapshot: StaticCorpusSnapshotV3,
-  vendorName: string
+  vendorName: string,
+  parentByEntity: ReadonlyMap<string, string> = new Map()
 ): EntityFootprintResultV3 {
   const target = vendorName.trim().toLowerCase();
   const byDomain = new Map(snapshot.items.map((row) => [row.canonicalDomain, row]));
@@ -223,11 +224,28 @@ export function buildVendorFootprintFromSnapshotV3(
     }
   }
 
+  // A parent lookup can include services with a different name. Only
+  // identify a child when the saved service's own request rows agree.
+  const candidates = Object.entries(snapshot.entitySiteStats ?? {}).filter(([name]) =>
+    name.toLowerCase() === target || parentByEntity.get(name.toLowerCase()) === target);
+  const parentDomains = new Set(Object.entries(snapshot.parentOrgSiteStats ?? {})
+    .flatMap(([name, entries]) => name.toLowerCase() === target ? entries.map(e => e.domain) : []));
   const sites = [...statByDomain.entries()]
     .map(([domain, stat]) => {
       const row = byDomain.get(domain);
       if (!row) return null;
+      const ids = new Set(stat.requestIds);
+      const covered = new Set<number>();
+      const parentMatch = parentDomains.has(domain);
+      const names = candidates.flatMap(([name, entries]) => {
+        const matched = entries.find(e => e.domain === domain);
+        if (!parentMatch && name.toLowerCase() === target && matched && !stat.requestIds) return [name];
+        if (!matched?.requestIds?.length || !matched.requestIds.every(id => ids.has(id))) return [];
+        for (const id of matched.requestIds) covered.add(id);
+        return [name];
+      }).sort();
       return {
+        ...(names.length && (!parentMatch || covered.size === stat.requests) ? { matchedEntities: names } : {}),
         canonicalDomain: row.canonicalDomain,
         reportId: row.reportId,
         scannedAt: row.scannedAt,
@@ -243,6 +261,7 @@ export function buildVendorFootprintFromSnapshotV3(
   const corpusSites = snapshot.items.length;
   return {
     name: vendorName.trim(),
+    incompleteNetworkSites: snapshot.items.filter(row => row.networkProbeStatus !== "complete").length,
     totalSites: sites.length,
     corpusSites,
     prevalencePct: corpusSites > 0 ? Math.min(100, Math.round((sites.length / corpusSites) * 1000) / 10) : 0,

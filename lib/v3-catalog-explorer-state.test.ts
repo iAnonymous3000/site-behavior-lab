@@ -77,6 +77,7 @@ test("an empty lookup only rules out indexed vendor matches in baseline visits",
   const markup = await view.waitFor((m) => !m.includes(QUERYING), "the lookup to settle");
   assert.equal(markup.includes(UNAVAILABLE), false);
   assert.ok(markup.includes(EMPTY_LINE));
+  assert.match(markup, /missing match cannot establish absence/);
   assert.match(markup, /excludes unattributed domains and comparison visits/);
   assert.doesNotMatch(markup, /currently contact|Observed on 0/);
   view.unmount();

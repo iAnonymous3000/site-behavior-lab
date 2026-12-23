@@ -97,6 +97,9 @@ test("answers project a closed vocabulary and point into the exact published evi
       assert.equal(v.path,i===0?"/leadArm":"/comparisonArms/"+(i-1));
       if(!v.analytics.complete)assert.notEqual(v.analytics.sameSiteRequests,0);
       if(!v.trackingComplete)assert.notEqual(v.tracked,0);
+      if(v.tracked && !v.analytics.allRequests && v.analytics.complete){
+        assert.ok(v.answer.includes(String(v.tracked)) && v.answer.includes("tracking criteria"));
+      }
       assert.ok(v.questions.length>=7);
       for(const q of v.questions){
         for(const path of q.evidence){

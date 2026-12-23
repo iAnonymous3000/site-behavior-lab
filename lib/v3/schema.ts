@@ -2051,11 +2051,13 @@ export type EntityFootprintResultV3 = {
   name: string;
   totalSites: number;
   corpusSites: number;
+  incompleteNetworkSites?: number;
   prevalencePct: number;
   sites: {
     canonicalDomain: string;
     reportId: string;
     scannedAt: string;
+    matchedEntities?: string[];
     category: string;
     requestCount: number;
     /** Distinct request rows within this report, when available. */
