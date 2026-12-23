@@ -251,10 +251,10 @@ test("SIGKILL at every step of creating a log leaves no log or a whole one, and 
 /** Written in place, with no temp file, so a kill mid-write leaves a torn object at its real name. */
 const WRITE_IN_PLACE: readonly SourceEdit[] = [
   {
-    find: "const temp = writeTemp(ops, root, bytes);\n    let created = true;\n    try {\n        ops.linkSync(temp, target);\n    }\n    catch (error) {\n        if (!isTaken(error))\n            throw error;\n        created = false;\n    }\n",
-    replace:
-      'let created = true;\n    try {\n        const handle = ops.openSync(target, "wx", 0o600);\n        let written = 0;\n        while (written < bytes.length)\n            written += ops.writeSync(handle, bytes, written);\n        ops.fsyncSync(handle);\n        ops.closeSync(handle);\n    }\n    catch (error) {\n        if (!isTaken(error))\n            throw error;\n        created = false;\n    }\n'
+    find: 'const handle = ops.openSync(temp, "wx", 0o600);',
+    replace: 'let handle; try { handle = ops.openSync(target, "wx", 0o600); } catch (error) { if (isTaken(error)) return false; throw error; }'
   },
+  { find: "ops.linkSync(temp, target);", replace: "" },
   { find: "ops.unlinkSync(temp);", replace: "" }
 ];
 

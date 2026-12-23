@@ -234,11 +234,11 @@ test("the file system calls happen in the stated order", async () => {
 const ORDER_PROPERTY = "the bytes are durable under a temp name before the real name appears, and the name is durable before the temp goes";
 
 for (const [name, property, edits] of [
-  ["the file's sync", ORDER_PROPERTY, [{ find: "ops.fsyncSync(handle);\n    ops.closeSync(handle);\n    return temp;", replace: "ops.closeSync(handle);\n    return temp;" }]],
+  ["the file's sync", ORDER_PROPERTY, [{ find: "ops.fsyncSync(handle);", replace: "" }]],
   ["the folder's sync", ORDER_PROPERTY, [{ find: "syncDirectory(ops, node_path_1.default.dirname(target));", replace: "" }]],
   ["the temp file's removal", ORDER_PROPERTY, [{ find: "ops.unlinkSync(temp);", replace: "" }]],
-  ["the sync coming before the link", ORDER_PROPERTY, [{ find: "    let created = true;\n    try {\n        ops.linkSync(temp, target);", replace: "    let created = true;\n    syncDirectory(ops, node_path_1.default.dirname(target));\n    try {\n        ops.linkSync(temp, target);" }, { find: "    syncDirectory(ops, node_path_1.default.dirname(target));\n    ops.unlinkSync(temp);", replace: "    ops.unlinkSync(temp);" }]],
-  ["the sync when a name is taken", "finding a name taken still syncs its folder, and leaves no temp", [{ find: "created = false;", replace: "ops.unlinkSync(temp);\n        return false;" }]]
+  ["the sync coming before the link", ORDER_PROPERTY, [{ find: "syncDirectory(ops, node_path_1.default.dirname(target));", replace: "" }, { find: "ops.linkSync(temp, target);", replace: "syncDirectory(ops, node_path_1.default.dirname(target)); ops.linkSync(temp, target);" }]],
+  ["the sync when a name is taken", "finding a name taken still syncs its folder, and leaves no temp", [{ find: "created = false;", replace: "return false;" }]]
 ] as const) {
   test(`removing ${name} is caught`, async () => {
     await assertCaughtBy(name, property, () => checkOrder(storeVariant(...edits)));
@@ -288,7 +288,7 @@ test("a short write is finished, not left short", async () => {
   };
   await check(productionStore);
   await assertCaughtBy("the write loop", "a short write is finished", () =>
-    check(storeVariant({ find: "while (written < bytes.length)\n        written += ops.writeSync(handle, bytes, written);", replace: "written += ops.writeSync(handle, bytes, written);" }))
+    check(storeVariant({ find: "while (written < bytes.length)", replace: "if (written < bytes.length)" }))
   );
 });
 
@@ -512,7 +512,7 @@ test("a failure of the disk is a failure, and is never read as an absent object 
 });
 
 for (const [name, property, edit] of [
-  ["the rethrow after a failed link", "a failed link is a failure, not a taken name", { find: "if (!isTaken(error))\n            throw error;", replace: "" }],
+  ["the rethrow after a failed link", "a failed link is a failure, not a taken name", { find: "if (!isTaken(error))\n                throw error;", replace: "" }],
   ["the rethrow after a failed read", "a failed read is a failure, not an absent object", { find: 'if (isNotOpenable(error))\n            return "not-an-object";\n        throw error;', replace: "return null;" }],
   ["a folder replaced by a file reading as absent", "a folder replaced by a file is a failure, not an absent object", { find: 'return error.code === "ENOENT";', replace: 'return error.code === "ENOENT" || error.code === "ENOTDIR";' }],
   ["the rethrow after a failed listing", "a failed listing is a failure, not an unset head", { find: "if (isMissing(error))\n                return null;\n            throw error;", replace: "return null;" }]
@@ -823,23 +823,23 @@ test("the slot just below the last one is still a slot, so the check is not earl
   });
 });
 
-test("a temp file left by a failed link does not stand in the way of the next write in this process", async () => {
+test("a temp file left by a failed unlink does not stand in the way of the next write in this process", async () => {
   const check = async (module: StoreModule) => {
     await withDirectory("leftover", async (root) => {
       module.prepareFsLogDirectory(root);
       let failed = false;
       const failingOnce: FsOps = {
         ...nodeFs,
-        linkSync: (from, to) => {
+        unlinkSync: (file) => {
           if (!failed) {
             failed = true;
             throw Object.assign(new Error("EIO"), { code: "EIO" });
           }
-          nodeFs.linkSync(from, to);
+          nodeFs.unlinkSync(file);
         }
       };
       const stores = module.fsLogStores(root, failingOnce);
-      await assert.rejects(() => stores.entries.createOnly(ONE, encode("first try")));
+      await assert.rejects(() => stores.entries.createOnly(TWO, encode("first try")));
       let second: unknown;
       try {
         second = await stores.entries.createOnly(ONE, encode("second try"));
@@ -868,4 +868,38 @@ test("prepare's first check is what keeps a refused link's target empty", async 
   await assertCaughtBy("no first check", "a refused prepare makes nothing first", () =>
     leavesTargetEmpty(storeVariant({ find: "// Before anything is made, so a link at the root leaves its target's contents alone.\n    refuseUnsafeFolders(ops, resolved);\n", replace: "" }))
   );
+});
+
+test("Failed local writes release file handles and remove only their own temporary bytes", async () => {
+  for (const fail of ["write", "file-sync", "link", "directory-sync", "no-progress"]) {
+    await withDirectory("failed-publish", async (root) => {
+      prepareFsLogDirectory(root);
+      const prior = path.join(root, "tmp", "earlier");
+      writeFileSync(prior, "earlier");
+      const opened = new Set<number>();
+      const ops: FsOps = {
+        ...nodeFs,
+        openSync: ((...args: Parameters<FsOps["openSync"]>) => {
+          const fd = nodeFs.openSync(...args);
+          opened.add(fd);
+          return fd;
+        }) as FsOps["openSync"],
+        closeSync(fd) { nodeFs.closeSync(fd); opened.delete(fd); },
+        writeSync: fail === "write" ? () => { throw new Error(fail); } : fail === "no-progress" ? () => 0 : nodeFs.writeSync,
+        fsyncSync(fd) {
+          if (fail === (nodeFs.fstatSync(fd).isDirectory() ? "directory-sync" : "file-sync")) throw new Error(fail);
+          nodeFs.fsyncSync(fd);
+        },
+        linkSync: fail === "link" ? () => { throw new Error(fail); } : nodeFs.linkSync
+      };
+      try {
+        await assert.rejects(fsLogStores(root, ops).evidence.createOnly(ONE, encode("one")), new RegExp(fail));
+        assert.deepEqual(readdirSync(path.join(root, "tmp")), ["earlier"]);
+        assert.equal(opened.size, 0);
+        assert.equal(existsSync(path.join(root, "evidence", ONE)), fail === "directory-sync");
+      } finally {
+        for (const fd of opened) nodeFs.closeSync(fd);
+      }
+    });
+  }
 });

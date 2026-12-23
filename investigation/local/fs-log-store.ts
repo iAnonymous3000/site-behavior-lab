@@ -10,7 +10,8 @@
 // Each write goes to a new temp file and is synced before it appears under its real
 // name, as M1 does, and the directory is synced after. A process killed at any
 // moment leaves either no trace under a real name or a complete file, and holds
-// nothing another process waits on.
+// nothing another process waits on. A hard kill can leave raw evidence in tmp/. When retiring a
+// local case, include that directory even if evidence/ is empty.
 //
 // M1 publishes with rename, and this does not, for a stated reason: rename replaces
 // its target, so it can give neither promise here. Create-only would overwrite an
@@ -67,37 +68,47 @@ function isNotOpenable(error: unknown): boolean {
 }
 
 function syncDirectory(ops: FsOps, directory: string): void {
-  const handle = ops.openSync(directory, "r");
-  ops.fsyncSync(handle);
-  ops.closeSync(handle);
+  const fd = ops.openSync(directory, "r");
+  try {
+    ops.fsyncSync(fd);
+  } finally {
+    ops.closeSync(fd);
+  }
 }
 
-/** A complete, synced temp file, ready to appear under its real name in one step. */
-function writeTemp(ops: FsOps, root: string, bytes: Uint8Array): string {
+function writeAndSync(ops: FsOps, handle: number, bytes: Uint8Array): void {
+  try {
+    let written = 0;
+    while (written < bytes.length) {
+      const count = ops.writeSync(handle, bytes, written);
+      if (count <= 0) throw new Error("Evidence write failed (no-progress)");
+      written += count;
+    }
+    ops.fsyncSync(handle);
+  } finally {
+    ops.closeSync(handle);
+  }
+}
+
+/** True when this call created the target. Never remove a file we failed to create. */
+function publish(ops: FsOps, root: string, target: string, bytes: Uint8Array): boolean {
   const temp = path.join(root, "tmp", `${process.pid}-${crypto.randomUUID()}`);
   const handle = ops.openSync(temp, "wx", 0o600);
-  let written = 0;
-  while (written < bytes.length) written += ops.writeSync(handle, bytes, written);
-  ops.fsyncSync(handle);
-  ops.closeSync(handle);
-  return temp;
-}
-
-/** True when this call created `target`. False when the name was taken, which changes nothing. */
-function publish(ops: FsOps, root: string, target: string, bytes: Uint8Array): boolean {
-  const temp = writeTemp(ops, root, bytes);
-  let created = true;
   try {
-    ops.linkSync(temp, target);
-  } catch (error) {
-    if (!isTaken(error)) throw error;
-    created = false;
+    writeAndSync(ops, handle, bytes);
+    let created = true;
+    try {
+      ops.linkSync(temp, target);
+    } catch (error) {
+      if (!isTaken(error)) throw error;
+      created = false;
+    }
+    // The writer that won the name may have died before syncing its directory.
+    syncDirectory(ops, path.dirname(target));
+    return created;
+  } finally {
+    ops.unlinkSync(temp);
   }
-  // Also when taken: the writer that created it may have died before this sync, and
-  // what this caller does next must not rest on a name a power loss could undo.
-  syncDirectory(ops, path.dirname(target));
-  ops.unlinkSync(temp);
-  return created;
 }
 
 /** The file's bytes, or null for nothing there, without holding more than the bound or waiting on anything. */
