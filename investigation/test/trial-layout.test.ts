@@ -171,8 +171,8 @@ test("a harness record or folder the listing met as a link is an attempt refused
 });
 
 test("an inspection call that exited non-zero or was stopped by a signal leaves no inventory, and an output from another provider is incompatible and taints the recorder's identity", async () => {
-  assert.deepEqual(await kind({ "out/alpha.test/rea-main-02-inspect-web-page.json.meta.json": call(1) }, 0, "script-inventory"), { status: "missing", reason: "the inspection call exited 1, so it left no output to read" });
-  assert.deepEqual(await kind({ "out/alpha.test/rea-main-02-inspect-web-page.json.meta.json": call(null, "SIGTERM") }, 0, "script-inventory"), { status: "missing", reason: "the inspection call exited null, so it left no output to read" });
+  assert.deepEqual(await kind({ "out/alpha.test/rea-main-02-inspect-web-page.json.meta.json": call(1) }, 0, "script-inventory"), { status: "missing", reason: "the inspection call exited 1, so its output was not used" });
+  assert.deepEqual(await kind({ "out/alpha.test/rea-main-02-inspect-web-page.json.meta.json": call(null, "SIGTERM") }, 0, "script-inventory"), { status: "missing", reason: "the inspection call recorded a signal, so its output was not used" });
   // A call record whose exit is not a number is a shape the survey does not know, not a call that exited.
   assert.deepEqual(await kind({ "out/alpha.test/rea-main-02-inspect-web-page.json.meta.json": utf8(JSON.stringify({ args: [], exit: "0", signal: null, ms: 1, stdoutBytes: 1 })) }, 0, "script-inventory"), { status: "incompatible", reason: "unknown-shape: folder 1/rea-main-02-inspect-web-page.json.meta.json: exit" });
   const foreign = json(envelope("rea.web-page-inspection", "inspect_web_page", { scripts: { items: [] }, frames: [], completeness: { excluded: [] } }, { id: "rea-cdp-browser", version: "3" }));
@@ -301,4 +301,58 @@ test("only the files the survey reads are asked for, never an analysis output, a
     "out/beta.test/rea-main-03-scripts/manifest.json"
   ]);
   assert.deepEqual(production.trialPathsNeeded({ files: ["out/../x/harness.json", "out/a/b/harness.json", "out/../harness.json", "out/./harness.json"], links: [] }), []);
+});
+
+test("missing inspection output distinguishes an unsuccessful call, a successful call and no record", async () => {
+  const output = "out/alpha.test/rea-main-02-inspect-web-page.json";
+  const meta = `${output}.meta.json`;
+  const listing = { ...LISTING, files: FILES.filter((path) => path !== output) };
+  for (const [record, reason] of [
+    [call(1), /exited 1/],
+    [call(null, "SIGTERM"), /signal/],
+    [call(null), /no exit status/],
+    [call(0), /exited 0.*absent/]
+  ] as const) {
+    const missing = await kind({ [meta]: record }, 0, "script-inventory", listing);
+    assert.equal(missing?.status, "missing");
+    assert.match(missing?.reason ?? "", reason);
+  }
+  const neither = { ...listing, files: listing.files.filter((path) => path !== meta) };
+  assert.match((await kind({}, 0, "script-inventory", neither))?.reason ?? "", /no inspection output or call record/);
+});
+
+test("empty visits and folders with evidence but no harness remain visible without exposing their names", async () => {
+  const missing = "out/beta.test/harness.json";
+  for (const leaf of ["harness-raw.json", "harness-raw-extra-0.json", "rea-main-02-inspect-web-page.json", "rea-main-02-inspect-web-page.json.meta.json", "rea-main-03-scripts/manifest.json"]) {
+    const listing = { files: ["out/alpha.test/harness.json", "out/beta.test/" + leaf, "out/other/analysis.json"], links: [] };
+    const survey = await production.surveyTrialRun(listing, filesFor(listing, { "out/alpha.test/harness.json": harness("alpha.test", []) }));
+    assert.deepEqual(survey.attempts.map(({ attempt, kinds }) => [attempt, kinds["attempt-identity"]?.status]), [["A01", "missing"], ["A02", "missing"]]);
+    assert.match(survey.attempts[0].kinds["attempt-identity"]?.reason ?? "", /no visit/);
+    assert.equal(production.trialPathNames(listing).get(listing.files[1]), `folder 2/${leaf}`);
+    assert.ok(!JSON.stringify(survey).includes(".test"));
+    assert.ok(!production.trialPathsNeeded(listing).includes(missing));
+  }
+});
+
+test("empty script sets and absent observer snapshots cannot establish inventory coverage", async () => {
+  const empty = inspection([{ id: "ROOTFRAME", url: TOP }], []);
+  const noSnapshot = harness("alpha.test", [{ frames: [], over: { frames: [{ url: TOP, parentUrl: null }] } }]);
+  const variants: Record<string, Uint8Array>[] = [{ "out/alpha.test/harness.json": noSnapshot }, { "out/alpha.test/rea-main-02-inspect-web-page.json": empty }];
+  for (const over of variants) {
+    assert.equal((await kind(over, 0, "script-inventory"))?.status, "missing");
+  }
+});
+
+test("dropped registrations, dangling stack references and empty frames cannot stand for complete logs", async () => {
+  const record = { type: "scroll", target: "window", sid: 0 };
+  const logKind = (log: Record<string, unknown>, name = "listener-registrations") =>
+    kind({ "out/alpha.test/harness-raw.json": raw([{ url: TOP, log: { installedAt: 1, records: [record], stacks: [STACK], ...log } }]) }, 0, name);
+  for (const [log, loss] of [[{ droppedRecords: 3 }, /3 .*dropped/], [{ records: [{ ...record, sid: 1 }] }, /1 .*stack/], [{ stacks: [] }, /1 .*stack/]] as const) {
+    const registration = await logKind(log);
+    assert.equal(registration?.status, "missing");
+    assert.match(registration?.reason ?? "", loss);
+  }
+  assert.equal((await logKind({ droppedRecords: -1 }))?.status, "incompatible");
+  assert.equal((await logKind({ records: [], stacks: [] }, "call-frames"))?.status, "missing");
+  assert.equal((await logKind({ records: [{ ...record, sid: 1 }] }, "call-frames"))?.status, "missing");
 });

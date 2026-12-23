@@ -58,7 +58,7 @@ export const TRIAL_LAYOUT = {
   recorder: RECORDER,
   shapes: {
     "out/<label>/harness.json": "trial harness 1: label, a parseable startedAt, visits of a parseable startedAt, status, finalUrl, a finite readAtMs of at least 0, frames of url, parentUrl, observerSnapshot",
-    "out/<label>/harness-raw.json": "trial raw reads 1: rawReads of url, parentUrl, observer of detections, events and listenerAttributionLost, log of a finite installedAt of at least 0, records and stacks",
+    "out/<label>/harness-raw.json": "trial raw reads 1: rawReads of url, parentUrl, observer of detections, events and listenerAttributionLost, log of a finite installedAt of at least 0, optional droppedRecords count, records with a sid into stacks, and stacks",
     "out/<label>/rea-main-02-inspect-web-page.json": RECORDER_SHAPES.inspect,
     "out/<label>/rea-main-03-scripts/manifest.json": RECORDER_SHAPES.scriptManifest,
     "out/<label>/rea-main-NN-<command>.json.meta.json": RECORDER_SHAPES.callRecord,
@@ -66,7 +66,8 @@ export const TRIAL_LAYOUT = {
   }
 } as const;
 
-const HARNESS = /^out\/([^/]+)\/harness\.json$/;
+const TRIAL_FILE = /^out\/([^/]+)\/(.+)$/;
+const RAW_NAME = /^harness-raw(?:-extra-\d+)?\.json$/;
 const FOLDER_LINK = /^out\/([^/]+)$/;
 /** The folder every attempt folder sits in: a link there hides them all. */
 const ATTEMPTS_FOLDER = "out";
@@ -81,16 +82,18 @@ const HTTP_FRAME = /^\s*at (?:.*\()?https?:\/\/[^\s)]+:\d+:\d+\)?$/;
 export type Listing = Readonly<{ files: readonly string[]; links: readonly string[] }>;
 export type Files = ReadonlyMap<string, Uint8Array | null>;
 
-/** Each attempt folder in the listing's order: a folder with a harness record, or one whose record or folder is a link. */
+/** A recognized file marks an attempt even if its harness is missing. A linked harness or folder blocks all reads there. */
 function foldersOf(listing: Listing): readonly Readonly<{ label: string; link: boolean }>[] {
   const labels = new Map<string, boolean>();
-  for (const path of listing.files) {
-    const match = HARNESS.exec(path);
-    if (match !== null && isInsidePath(path)) labels.set(match[1], false);
+  for (const path of [...listing.files, ...listing.links]) {
+    const match = TRIAL_FILE.exec(path);
+    if (match === null || !isInsidePath(path)) continue;
+    const [, label, name] = match;
+    if (name === "harness.json" || RAW_NAME.test(name) || name === INSPECT || name === `${INSPECT}.meta.json` || name === MANIFEST) labels.set(label, false);
   }
   for (const path of listing.links) {
-    const match = HARNESS.exec(path) ?? FOLDER_LINK.exec(path);
-    if (match !== null && isInsidePath(path) && !labels.has(match[1])) labels.set(match[1], true);
+    const match = FOLDER_LINK.exec(path) ?? /^out\/([^/]+)\/harness\.json$/.exec(path);
+    if (match !== null && isInsidePath(path)) labels.set(match[1], true);
   }
   return [...labels.keys()].sort().map((label) => ({ label, link: labels.get(label) as boolean }));
 }
@@ -108,10 +111,10 @@ export function trialPathsNeeded(listing: Listing): readonly string[] {
   };
   want(ATTESTATIONS);
   for (const { label, link } of foldersOf(listing)) {
-    if (link) continue;
+    if (link || !listed.has(`out/${label}/harness.json`)) continue;
     want(`out/${label}/harness.json`);
     for (const path of listing.files) {
-      if (path.startsWith(`out/${label}/harness-raw`) && /harness-raw(?:-extra-\d+)?\.json$/.test(path)) want(path);
+      if (path.startsWith(`out/${label}/`) && RAW_NAME.test(path.slice(`out/${label}/`.length))) want(path);
     }
     want(`out/${label}/${INSPECT}`);
     want(`out/${label}/${INSPECT}.meta.json`);
@@ -176,7 +179,8 @@ function readHarness(file: string, value: unknown): Harness | ShapeRefusal {
   return { startedAt: value.startedAt, visits };
 }
 
-type RawFrame = Readonly<{ url: string; observer: Readonly<{ keys: readonly string[] }> | null; log: Readonly<{ installedAt: number | null; records: number; stacks: readonly string[] }> | null }>;
+type TrialLog = Readonly<{ installedAt: number | null; dropped: number; missingStacks: number; hasPosition: boolean; unpositioned: number }>;
+type RawFrame = Readonly<{ url: string; observer: Readonly<{ keys: readonly string[] }> | null; log: TrialLog | null }>;
 
 function readRaw(file: string, value: unknown): readonly RawFrame[] | ShapeRefusal {
   if (isShapeRefusal(value)) return value;
@@ -188,13 +192,27 @@ function readRaw(file: string, value: unknown): readonly RawFrame[] | ShapeRefus
     if (observer !== null && observer !== undefined && (!isPlain(observer) || !Object.keys(observer).every((key) => OBSERVER_KEYS.includes(key)) || !Array.isArray(observer.detections))) return shapeRefusal(file, "rawReads.observer");
     if (log !== null && log !== undefined && (!isPlain(log) || !Array.isArray(log.records) || !Array.isArray(log.stacks) || !log.stacks.every((stack) => typeof stack === "string"))) return shapeRefusal(file, "rawReads.log");
     if (isPlain(log) && log.installedAt !== undefined && log.installedAt !== null && !isNonNegative(log.installedAt)) return shapeRefusal(file, "rawReads.log.installedAt");
-    for (const record of isPlain(log) ? (log.records as unknown[]) : []) {
-      if (!isPlain(record) || typeof record.type !== "string" || typeof record.target !== "string") return shapeRefusal(file, "rawReads.log.records");
+    let reading: TrialLog | null = null;
+    if (isPlain(log)) {
+      if (log.droppedRecords !== undefined && !isCount(log.droppedRecords)) return shapeRefusal(file, "rawReads.log.droppedRecords");
+      const stacks = log.stacks as string[];
+      const positioned = stacks.map((stack) => stack.split("\n").some(isHttpFrameLine));
+      let missingStacks = 0;
+      let unpositioned = 0;
+      for (const record of log.records as unknown[]) {
+        if (!isPlain(record) || typeof record.type !== "string" || typeof record.target !== "string") return shapeRefusal(file, "rawReads.log.records");
+        if (!isCount(record.sid) || !stacks[record.sid]?.trim()) missingStacks += 1;
+        if (!isCount(record.sid) || !positioned[record.sid]) unpositioned += 1;
+      }
+      reading = {
+        installedAt: isNonNegative(log.installedAt) ? log.installedAt : null,
+        dropped: log.droppedRecords ?? 0, missingStacks, unpositioned, hasPosition: positioned.some(Boolean)
+      };
     }
     frames.push({
       url: read.url,
       observer: isPlain(observer) ? { keys: Object.keys(observer) } : null,
-      log: isPlain(log) ? { installedAt: isNonNegative(log.installedAt) ? log.installedAt : null, records: (log.records as unknown[]).length, stacks: log.stacks as string[] } : null
+      log: reading
     });
   }
   return frames;
@@ -243,12 +261,14 @@ async function inventoryOf(folder: Folder, visit: Visit, files: Files, outputs: 
   for (const [wanted, name] of [[file, shown], [`${file}.meta.json`, `${shown}.meta.json`], [`out/${folder.label}/${MANIFEST}`, `${folder.name}/${MANIFEST}`]] as const) {
     if (isLinked(outputs.links, wanted)) return linkedStatus(name);
   }
-  if (!files.has(file)) return status("missing", "no inspection ran in this attempt");
   if (files.has(`${file}.meta.json`)) {
     const call = readCallRecord(`${shown}.meta.json`, decodeJson(`${shown}.meta.json`, files.get(`${file}.meta.json`)));
     if (isShapeRefusal(call)) return refused(call);
-    if (call.exit !== 0) return status("missing", `the inspection call exited ${String(call.exit)}, so it left no output to read`);
-  }
+    if (call.signal !== null) return status("missing", "the inspection call recorded a signal, so its output was not used");
+    if (call.exit === null) return status("missing", "the inspection call recorded no exit status");
+    if (call.exit !== 0) return status("missing", `the inspection call exited ${call.exit}, so its output was not used`);
+    if (!files.has(file)) return status("missing", "the inspection call exited 0 but its output file is absent");
+  } else if (!files.has(file)) return status("missing", "no inspection output or call record was kept for this attempt");
   const decoded = decodeJson(shown, files.get(file));
   const view = readInspectOutput(shown, decoded);
   const misnamed = isShapeRefusal(view) ? null : await checkEvidenceId(shown, decoded);
@@ -259,6 +279,8 @@ async function inventoryOf(folder: Folder, visit: Visit, files: Files, outputs: 
   }
   if (isShapeRefusal(view)) return refused(view);
   outputs.read += 1;
+  if (view.scripts.length === 0) return status("missing", "the inspection lists no scripts");
+  if (visit.frames.length === 0 || visit.frames.some(({ observerFlag }) => observerFlag === null)) return status("missing", "the observer kept no snapshot for one or more frames");
   const manifest = readScriptManifest(`${folder.name}/${MANIFEST}`, decodeJson(`${folder.name}/${MANIFEST}`, files.get(`out/${folder.label}/${MANIFEST}`)));
   if (isShapeRefusal(manifest)) return refused(manifest);
   const saved = new Set(manifest.map(({ scriptKey }) => scriptKey));
@@ -291,13 +313,22 @@ async function visitKinds(folder: Folder, index: number, visit: Visit, files: Fi
   } else {
     const observed = raw.filter(({ observer }) => observer !== null);
     const unlogged = observed.filter(({ log }) => log === null);
-    const logged = raw.filter(({ log }) => log !== null);
-    kinds["listener-registrations"] =
-      logged.length === 0 ? status("missing", "no frame holds the logger's records") : unlogged.length > 0 ? status("missing", `${unlogged.length} frames the observer read hold no logger records`) : status("present", "the logger's records of each registration, with a stack for each");
-    const unframed = logged.filter(({ log }) => log !== null && log.records > 0 && !log.stacks.some((stack) => stack.split("\n").some(isHttpFrameLine)));
-    kinds["call-frames"] = logged.length === 0 ? status("missing", "no logger stacks were kept") : unframed.length > 0 ? status("missing", `${unframed.length} logged frames keep no stack frame with a URL and a position`) : status("present", "the logger's stacks, whose frames carry a URL, a line and a column");
+    const logs = raw.flatMap(({ log }) => log === null ? [] : [log]);
+    const dropped = logs.reduce((sum, log) => sum + BigInt(log.dropped), BigInt(0));
+    const noStack = logs.reduce((sum, log) => sum + log.missingStacks, 0);
+    const losses = [];
+    if (logs.length === 0) losses.push("no frame holds the logger's records");
+    if (unlogged.length > 0) losses.push(`${unlogged.length} frames the observer read hold no logger records`);
+    if (dropped > 0) losses.push(`${dropped} registrations dropped`);
+    if (noStack > 0) losses.push(`${noStack} registrations have no saved stack`);
+    kinds["listener-registrations"] = losses.length > 0 ? status("missing", losses.join(". ")) : status("present", "the logger kept a stack for each recorded registration");
+    const unpositioned = logs.reduce((sum, log) => sum + log.unpositioned, 0);
+    kinds["call-frames"] = !logs.some(({ hasPosition }) => hasPosition)
+      ? status("missing", "no logged frame kept a stack with an HTTP address and position")
+      : unpositioned > 0 ? status("missing", `${unpositioned} registrations have no stack with an HTTP address and position`)
+      : status("present", "the logger's stacks include an HTTP address, a line and a column");
     kinds.window =
-      logged.length > 0 && logged.every(({ log }) => log !== null && log.installedAt !== null) && visit.readAtMs !== null
+      logs.length > 0 && logs.every(({ installedAt }) => installedAt !== null) && visit.readAtMs !== null
         ? status("present", "the logger's records from its install to the read, on the page's clock")
         : status("missing", "the logger's install time or the read time was not kept");
     kinds["observer-outcome"] =
@@ -340,6 +371,7 @@ export async function surveyTrialRun(listing: Listing, files: Files): Promise<Su
       attempts.push({ attempt: next(), kinds: { "attempt-identity": refused(harness) } });
       continue;
     }
+    if (harness.visits.length === 0) attempts.push({ attempt: next(), kinds: { "attempt-identity": status("missing", "the harness recorded no visit") } });
     for (const [index, visit] of harness.visits.entries()) {
       const id = next();
       attempts.push({ attempt: id, kinds: await visitKinds(folder, index, visit, files, outputs) });
