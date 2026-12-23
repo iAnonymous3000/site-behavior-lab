@@ -12,9 +12,9 @@ import "@/app/_design/pages.css";
 
 export const metadata: Metadata = publicPageMetadata({
   path: "/v3/explorer/",
-  title: "Deep-Signal Corpus Explorer",
+  title: "Search website privacy reports",
   description:
-    "Faceted search across Site Behavior Lab multi-arm scans with live concurrent Chromium scanning."
+    "Search recorded visits by website, service or tracking signal. Open a report to review requests, cookies and checks that could not finish."
 });
 
 export default function V3ExplorerPage() {

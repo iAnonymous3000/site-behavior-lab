@@ -29,7 +29,7 @@ function mountSearch(snapshot: unknown, name = "CorpusExplorerV3") {
       filterStaticCorpusSnapshotV3
     },
     "./ReportViewV3": { ReportViewV3: ({ embedded }: { embedded?: boolean }) => embedded ? "Embedded report" : "Standalone report" }
-  }, ["./useCorpusSearchV3"]);
+  }, ["./useCorpusSearchV3", "./useLoadMoreV3"]);
 }
 
 /**
@@ -240,7 +240,7 @@ test("the static explorer without a scanner links to published JSON and omits li
   const row = makeIndexedRow(1);
   const view = mountWithHooksV3("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", { initialItems: [row] }, {
     "@/app/client-runtime": { STATIC_EXPORT: true, LIVE_SCAN_API_BASE: "", STATIC_BASE_PATH: "/lab" }
-  }, ["./useCorpusSearchV3"]);
+  }, ["./useCorpusSearchV3", "./useLoadMoreV3"]);
   const markup = view.render();
   assert.ok(markup.includes(`href="/lab/v3/reports/${row.reportId}.json"`));
   assert.doesNotMatch(markup, /<form|Plan visit|\/v3\/sites\//);
@@ -456,7 +456,7 @@ test("the explorer can retry a failed viewer chunk without losing the unlisted l
           `Recovered ${report.reportId} with ${expiresAt}`;
       }
     }
-  }, ["./useCorpusSearchV3"]);
+  }, ["./useCorpusSearchV3", "./useLoadMoreV3"]);
   t.after(() => view.unmount());
   await view.waitFor(m => m.includes("Plan visit"), "available scanner");
   changeScanInput(view, "url", "example.org");
@@ -693,7 +693,7 @@ test("DeepCorpusSection keeps loading through snapshot fallback, avoids false ze
         filterStaticCorpusSnapshotV3: () => []
       }
     },
-    ["./useCorpusSearchV3"]
+    ["./useCorpusSearchV3", "./useLoadMoreV3"]
   );
   outageView.render();
   t.mock.timers.tick(150);
@@ -760,7 +760,7 @@ test("SiteHistoryViewV3 displays full snapshot total and loads snapshots past ro
     domain: "shop.example",
     history: initial30,
     totalHistoryCount: 35
-  });
+  }, {}, ["./useLoadMoreV3"]);
   const initialHtml = view.render();
   assert.match(initialHtml, /35 archived v3 snapshots \(showing 30\)/);
   assert.match(initialHtml, /Load more snapshots \(30 of 35 shown\)/);

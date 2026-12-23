@@ -163,11 +163,32 @@ button.ruleToggle:focus-visible {
 }
 
 @media print {
+  .screenOnly.screenOnly,
   .exports,
   .tools,
   .jumps,
   .counts summary {
     display: none;
+  }
+  .evidencePanel [role="region"] {
+    overflow: visible;
+  }
+
+  .evidencePanel table {
+    table-layout: fixed;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .evidencePanel th,
+  .evidencePanel td {
+    white-space: normal;
+    padding-inline-end: 6px;
+    font-size: 8pt;
+  }
+
+  .evidencePanel .redirects {
+    min-inline-size: 0;
   }
 
   .counts::details-content {

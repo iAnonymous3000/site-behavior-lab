@@ -581,3 +581,29 @@ test("the privacy tab distinguishes unread frames and workers from dropped finge
   assert.match(capped, /a document or worker reached its fingerprinting event limit/);
   assert.equal(note(resolveFingerprintingProbeCoverageV3(input)), "");
 });
+
+test("browser print expands provenance for every report and identifies only opened files as local", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const target = new EventTarget();
+  Object.defineProperty(globalThis, "window", { configurable: true, value: target });
+  try {
+    for (const localOnly of [true, false]) {
+      const report = makeSyntheticReportV3();
+      const view = mountWithHooksV3(component, "ReportViewV3", { report, localOnly });
+      const before = view.render();
+      assert.doesNotMatch(before, /Runtime &amp; Provenance/);
+      target.dispatchEvent(new Event("beforeprint"));
+      const print = view.render();
+      assert.match(print, /Runtime &amp; Provenance/);
+      assert.match(print, /Check Coverage/);
+      assert.ok(print.includes(`--print-report-id:"Report ${report.reportId}"`));
+      assert.equal(print.includes("Opened JSON · Canonical SHA-256"), localOnly);
+      target.dispatchEvent(new Event("afterprint"));
+      assert.equal(view.render(), before);
+      view.unmount();
+    }
+  } finally {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});

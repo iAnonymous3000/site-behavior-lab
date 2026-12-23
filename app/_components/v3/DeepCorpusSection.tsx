@@ -8,6 +8,7 @@ import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-ur
 import { displayHost } from "@/lib/text-format";
 import { formatEvidenceDate } from "@/lib/site-evidence-row";
 import { useCorpusSearchV3 } from "./useCorpusSearchV3";
+import { useLoadMoreV3 } from "./useLoadMoreV3";
 import { CorpusVendorInputV3 } from "./CorpusVendorInputV3";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/count-format";
@@ -52,6 +53,7 @@ export function DeepCorpusSection({
   const visible = query ? items.filter(({ canonicalDomain }) =>
     displayHost(canonicalDomain).toLowerCase().includes(query)
   ) : items;
+  const nextPage = useLoadMoreV3<HTMLOListElement>(visible.length, loadingMore, loadMore);
   const exact = query ? visible.find(({ canonicalDomain }) =>
     canonicalDomain.toLowerCase().replace(/^www\./, "") === query
   ) : undefined;
@@ -183,7 +185,7 @@ export function DeepCorpusSection({
             </div>
           )
         ) : (
-          <ol className={styles.corpusList}>
+          <ol ref={nextPage.rows} className={styles.corpusList}>
             {visible.map((row) => {
               const { href, jsonOnly } = publishedReportLink(row.reportId, V3_LOCATION);
               return (
@@ -214,11 +216,12 @@ export function DeepCorpusSection({
                   </div>
 
                   <div className={styles.corpusRowActions}>
-                    <a href={href} className={styles.link}>
+                    <a href={href} aria-label={`${jsonOnly ? "Open report JSON" : "Inspect report"} for ${displayHost(row.canonicalDomain)}`} className={styles.link}>
                       {jsonOnly ? "Open report JSON" : "Inspect report"}
                     </a>
                     {!jsonOnly && (
                       <a
+                        aria-label={`Visit history for ${displayHost(row.canonicalDomain)}`}
                         href={resolveV3DynamicPageUrl(
                           `/v3/sites/${encodeURIComponent(row.canonicalDomain)}`,
                           V3_LOCATION
@@ -239,8 +242,7 @@ export function DeepCorpusSection({
             <button
               type="button"
               className={styles.btn}
-              disabled={loadingMore}
-              onClick={loadMore}
+              {...nextPage.trigger}
             >
               {loadingMore
                 ? "Loading more sites…"

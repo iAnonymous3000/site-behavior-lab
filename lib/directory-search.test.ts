@@ -47,7 +47,7 @@ test("one local lookup filters loaded v3 pages without sending a pasted site to 
   const view = mountWithHooksV3(
     "app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", { directory },
     { "@/app/client-runtime": { STATIC_EXPORT: true, STATIC_BASE_PATH: "/lab", LIVE_SCAN_API_BASE: "" } },
-    ["./useCorpusSearchV3"]
+    ["./useCorpusSearchV3", "./useLoadMoreV3"]
   );
   t.after(() => view.unmount());
   assert.match(view.render(), /matches=null more=false shortcut=none/);

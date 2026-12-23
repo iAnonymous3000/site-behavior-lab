@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
+import { ResultStatusV3 } from "./ResultStatusV3";
+import { useLoadMoreV3 } from "./useLoadMoreV3";
 import { isRecord } from "@/lib/guards";
 import { fetchJsonResponseWithPolicy, fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
@@ -80,6 +82,8 @@ export function SiteHistoryViewV3({
     ? "Insufficient evidence. This comparison does not match the selected snapshots."
     : selected?.error;
 
+  const nextPage = useLoadMoreV3<HTMLTableSectionElement>(loadedHistory.length, loadingMore, loadMoreSnapshots);
+
   async function loadMoreSnapshots() {
     if (loadingMore || loadedHistory.length >= totalCount) return;
     setLoadingMore(true);
@@ -127,14 +131,6 @@ export function SiteHistoryViewV3({
   }
 
   useEffect(() => {
-    // The server result belongs only to its exact ordered pair. Keep it
-    // through hydration, including a later return to that selection.
-    if (initialDiff && hasDiffDisplayFields(initialDiff) &&
-        initialDiff.previousReportId === previousId && initialDiff.currentReportId === currentId &&
-        initialDiff.previousScannedAt === history[1]?.scannedAt && initialDiff.currentScannedAt === history[0]?.scannedAt) {
-      setResult((old) => old?.diff === initialDiff ? old : { previousId, currentId, diff: initialDiff });
-      return;
-    }
     setResult(null);
     if (!previousId || !currentId || previousId === currentId) return;
     const controller = new AbortController();
@@ -163,7 +159,7 @@ export function SiteHistoryViewV3({
     }
     void loadDiff();
     return () => controller.abort();
-  }, [previousId, currentId, initialDiff, history]);
+  }, [previousId, currentId]);
 
   return (
     <>
@@ -178,6 +174,11 @@ export function SiteHistoryViewV3({
           Unlisted scans do not appear here.
         </p>
 
+        <ResultStatusV3 message={loadingMore ? "Loading older snapshots…"
+          : `Showing ${loadedHistory.length} of ${totalCount} archived snapshots.`} />
+        <ResultStatusV3 message={diffLoading ? "Comparing the selected snapshots…" :
+          diff ? `Comparison ready. Evidence is ${diff.comparability.status}.` :
+          hasPair && !comparing ? "Choose two different scans to compare." : ""} />
         {hasPair && (
           <div className={styles.formGrid} style={{ marginTop: 14 }}>
             <label className={styles.fieldLabel}>
@@ -378,8 +379,8 @@ export function SiteHistoryViewV3({
                 <th>Actions</th>
               </tr>
             </thead>
-            <tbody>
-              {loadedHistory.map((row) => (
+            <tbody ref={nextPage.rows}>
+              {loadedHistory.map((row, index) => (
                 <tr key={row.reportId}>
                   <td>{formatUtcTimestamp(row.scannedAt)}</td>
                   <td className={styles.mono}>
@@ -389,7 +390,9 @@ export function SiteHistoryViewV3({
                   <td className={styles.num}>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
                   <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
                   <td>
-                    <a href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)} className={styles.btn}>
+                    <a href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)}
+                      aria-label={`Open Report ${index + 1} for ${domain}, ${formatUtcTimestamp(row.scannedAt)}, ${row.egressRegion}`}
+                      className={styles.btn}>
                       Open Report
                     </a>
                   </td>
@@ -408,8 +411,7 @@ export function SiteHistoryViewV3({
             <button
               type="button"
               className={styles.btn}
-              disabled={loadingMore}
-              onClick={() => void loadMoreSnapshots()}
+              {...nextPage.trigger}
             >
               {loadingMore
                 ? "Loading older snapshots…"

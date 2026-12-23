@@ -15,9 +15,9 @@ import "@/app/_design/pages.css";
 
 export const metadata: Metadata = publicPageMetadata({
   path: "/v3/",
-  title: "Multi-Arm Scanner & Signal Index",
+  title: "Compare website privacy across browser visits",
   description:
-    "Concurrent multi-arm Chromium privacy scanner and searchable deep-signal web behavior corpus."
+    "Explore public scans and compare what the browser recorded under different settings, including requests, cookies and tracking signals."
 });
 
 export default function V3HomePage() {
@@ -31,7 +31,7 @@ export default function V3HomePage() {
           <ol>
             <li><Link href="/">Home</Link></li>
             <li aria-hidden="true">/</li>
-            <li aria-current="page">Multi-arm scan &amp; signal index</li>
+            <li aria-current="page">Website privacy scans</li>
           </ol>
         </nav>
         <CorpusExplorerV3 published={{

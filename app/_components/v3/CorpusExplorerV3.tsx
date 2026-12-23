@@ -9,6 +9,8 @@ import {
 } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import formStyles from "./ScannerFormV3.module.css";
+import { ResultStatusV3 } from "./ResultStatusV3";
+import { useLoadMoreV3 } from "./useLoadMoreV3";
 import { BROWSER_PROFILE_LABELS, COMPARISON_DEFAULTS } from "@/lib/v3/browser-plans";
 import { VisitReview } from "../visit-review";
 import { ClientOperationOwner } from "@/lib/client-operation-ownership";
@@ -78,6 +80,9 @@ export function CorpusExplorerV3({
     return () => { active.cancelCurrent(); };
   }, []);
   const urlInput = useRef<HTMLInputElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const resultPanel = useRef<HTMLDivElement>(null);
+  const wasScanning = useRef(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [liveResult, setLiveResult] = useState<V3LiveScanResult | null>(null);
 
@@ -117,6 +122,7 @@ export function CorpusExplorerV3({
   const corpusError = filterError ?? (indexChanged ? "The index changed while you were browsing." : failed
     ? items.length ? "Could not load additional corpus rows." : "We couldn’t load the report index."
     : null);
+  const nextPage = useLoadMoreV3<HTMLTableSectionElement>(items.length, loadingMore, loadMore);
 
   const turnstileRequired = health?.scansAvailable && health.turnstileRequired;
   const turnstileSiteKeyConfigured = Boolean(LIVE_SCAN_TURNSTILE_SITE_KEY);
@@ -251,6 +257,17 @@ export function CorpusExplorerV3({
     }
   }
 
+  useEffect(() => {
+    const finished = wasScanning.current && !scanning;
+    wasScanning.current = scanning;
+    if (scanning) stopButton.current?.focus();
+    // The Stop button has disappeared. Leave readers who continued browsing alone.
+    if (finished && typeof document !== "undefined" && document.activeElement === document.body) {
+      const focus = scanError || notice ? urlInput : resultPanel;
+      focus.current?.focus();
+    }
+  }, [scanning, scanError, notice]);
+
   return (
     <>
       {/* Live v3 Scanner */}
@@ -384,7 +401,7 @@ export function CorpusExplorerV3({
               >
                 {scanning ? "Scanning…" : healthStatus === "loading" ? "Checking…" : "Plan visit"}
               </button>
-              {scanning && <button type="button" className={styles.btn} onClick={stopWaiting}>Stop waiting</button>}
+              {scanning && <button ref={stopButton} type="button" className={styles.btn} onClick={stopWaiting}>Stop waiting</button>}
             </div>
             {review && (
               <VisitReview
@@ -450,7 +467,7 @@ export function CorpusExplorerV3({
       </section>
 
       {liveResult && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div ref={resultPanel} role="region" aria-label="Scan result" tabIndex={-1} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className={`${styles.panel} ${formStyles.actions}`}>
             <strong role="status">
               {scanning || scanError || notice ? "Previous report" : "Live Scan Complete: Report"} {liveResult.report.reportId}
@@ -550,6 +567,9 @@ export function CorpusExplorerV3({
           </label>
         </div>
 
+        <ResultStatusV3 message={corpusError ? "" : loading ? "Searching the public index…"
+          : loadingMore ? "Loading more sites…" : items.length === 0 ? "No reports match these filters."
+          : `Showing ${items.length} of ${total} sites.`} />
         <div className={styles.tableWrap} style={{ marginTop: 14 }}>
           {fromSnapshot && <p role="status">Showing the published snapshot. The live index is unavailable.</p>}
           {corpusError && (
@@ -581,7 +601,7 @@ export function CorpusExplorerV3({
                   <th>Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody ref={nextPage.rows}>
                 {items.map((row) => {
                   const link = publishedReportLink(row.reportId, V3_LOCATION);
                   return (
@@ -604,12 +624,13 @@ export function CorpusExplorerV3({
                       </td>
                       <td>
                         <div className={styles.actionsRow}>
-                          <a href={link.href} className={styles.btn}>
+                          <a href={link.href} aria-label={`${link.jsonOnly ? "Report (JSON)" : "Report"} for ${row.canonicalDomain}`} className={styles.btn}>
                             {link.jsonOnly ? "Report (JSON)" : "Report"}
                           </a>
                           {!link.jsonOnly && (
                             <a
                               href={resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(row.canonicalDomain)}`, V3_LOCATION)}
+                              aria-label={`History for ${row.canonicalDomain}`}
                               className={styles.btn}
                             >
                               History
@@ -628,8 +649,7 @@ export function CorpusExplorerV3({
               <button
                 type="button"
                 className={styles.btn}
-                disabled={loadingMore}
-                onClick={loadMore}
+                {...nextPage.trigger}
               >
                 {loadingMore
                   ? "Loading more sites…"

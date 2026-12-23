@@ -437,3 +437,29 @@ test("ReportViewV3 updates highlights for selected arm, supports local-only expo
   assert.match(shieldsHtml, /ws\.tracker\.example/);
   assert.match(shieldsHtml, /https:\/\/shop\.example\/sw\.js/);
 });
+
+test("unlisted catalog link text stays out of headings and live queries", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  let queries = 0;
+  let snapshots = 0;
+  globalThis.fetch = async () => { queries++; throw new Error("unexpected query"); };
+  try {
+    for (const [name, invalid] of [["Synthetic unrecognized label", false], ["X".repeat(129), true]] as const) {
+      Object.defineProperty(globalThis, "window", { configurable: true,
+        value: { location: { search: "?entity=" + encodeURIComponent(name) } } });
+      const view = mountWithHooksV3("app/_components/v3/CatalogExplorerV3.tsx", "CatalogExplorerV3",
+        { entries: [], parentOrgs: [], totalDomains: 0 }, {
+          "@/lib/v3/corpus-snapshot-client": { loadStaticCorpusSnapshotV3: async () => { snapshots++; return null; } }
+        });
+      const html = await view.waitFor(text => text.includes(invalid ? "service link is invalid" : UNAVAILABLE), "catalog lookup");
+      assert.ok(!html.includes(name));
+      assert.equal(html.includes("Service not in the current catalog"), !invalid);
+      view.unmount();
+    }
+    assert.equal(queries, 0);
+    assert.equal(snapshots, 1);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});

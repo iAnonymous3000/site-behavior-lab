@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
+import { ResultStatusV3 } from "./ResultStatusV3";
 import { fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { catalogImpactV3 } from "@/lib/v3/catalog-impact";
 import { publishedReportLink, resolveV3ApiUrl } from "@/lib/v3/client-urls";
@@ -63,6 +64,9 @@ export function CatalogExplorerV3({
 
   // Reverse vendor lookup + multi-vendor block impact simulator
   const [selectedVendors, setSelectedVendors] = useState<string[]>(initialEntity ? [initialEntity] : []);
+  const [unlisted, setUnlisted] = useState<string | null>(null);
+  const [invalidLink, setInvalidLink] = useState(false);
+  const section = useRef<HTMLElement>(null);
   const liveCache = useRef(new Map<string, EntityFootprintResultV3>());
   const [lookup, setLookup] = useState<{
     selection: string[];
@@ -77,11 +81,21 @@ export function CatalogExplorerV3({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const entityParam = new URLSearchParams(window.location.search).get("entity")?.trim();
-    if (entityParam) {
-      setSelectedVendors((prev) => (prev.includes(entityParam) ? prev : [...prev, entityParam]));
+    const values = new URLSearchParams(window.location.search).getAll("entity");
+    const name = values[0]?.trim();
+    if (!name) return;
+    if (values.length !== 1 || name.length > 128 || /\p{C}/u.test(name)) {
+      setInvalidLink(true);
+      return;
     }
-  }, []);
+    // Send only catalog labels to the live index. Look up older names
+    // locally without repeating arbitrary link text on the page.
+    const labels = [...entries.map(row => row.entity), ...parentOrgs.map(row => row.parentOrg)];
+    const known = labels.find(label => label.toLowerCase() === name.toLowerCase());
+    const selection = known ?? name;
+    setUnlisted(known ? null : name);
+    setSelectedVendors(prev => prev.includes(selection) ? prev : [...prev, selection]);
+  }, [entries, parentOrgs]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -105,8 +119,10 @@ export function CatalogExplorerV3({
       const live = liveCache.current;
       // A subset can reuse the same lookup. Adding a vendor requires a
       // fresh batch even when the number of indexed sites has not changed.
+      const localOnly = unlisted !== null && selectedVendors.includes(unlisted);
       const sameBatch = selectedVendors.every(name => live.has(name));
       const results = await Promise.all(selectedVendors.map(async (name) => {
+        if (localOnly) return null;
         const cached = sameBatch ? live.get(name) : undefined;
         if (cached) return cached;
         try {
@@ -152,10 +168,16 @@ export function CatalogExplorerV3({
       if (!signal.aborted) setLookup({ selection: selectedVendors, simulation: null, fromSnapshot: false });
     });
     return () => controller.abort();
-  }, [selectedVendors, entityParentByLower, retryNonce]);
+  }, [selectedVendors, entityParentByLower, retryNonce, unlisted]);
 
   const isResolvingVendor = lookup?.selection !== selectedVendors;
   const simulation = isResolvingVendor ? null : lookup?.simulation;
+  const displayName = (name: string) => name === unlisted ? "Service not in the current catalog" : name;
+  const summary = isResolvingVendor ? "Querying corpus footprint…"
+    : simulation ? describeImpact(simulation) +
+      (lookup?.fromSnapshot ? " Using the saved corpus snapshot." : "") +
+      (simulation.includesExampleControl ? " The site count includes the example.com control page." : "")
+    : "Live corpus lookup is currently unavailable.";
 
   function toggleVendor(name: string) {
     setSelectedVendors((prev) =>
@@ -173,10 +195,11 @@ export function CatalogExplorerV3({
   return (
     <section
       className={embedded ? styles.section : styles.panel}
+      ref={section} tabIndex={-1}
       id="vendor-simulator"
       aria-labelledby="vendor-simulator-heading"
     >
-      <p className={styles.eyebrow}>Live scanner</p>
+      <p className={styles.eyebrow}>Used by live scans</p>
       {embedded ? (
         <h2 id="vendor-simulator-heading" className={styles.sectionTitle}>
           V3 service catalog and footprint estimates
@@ -207,23 +230,16 @@ export function CatalogExplorerV3({
         ))}
       </div>
 
-      {/* Reverse Vendor Lookup & Impact Simulator */}
+      {invalidLink && <p role="alert">This service link is invalid. Choose a service below.</p>}
+      <ResultStatusV3 message={selectedVendors.length ? summary : ""} />
       {selectedVendors.length > 0 && (
-        <div className={styles.calloutBand}>
+        <div id="catalog-impact" tabIndex={-1} className={styles.calloutBand}>
           <div className={styles.heroHeader}>
             <div>
               <SubHeading className={styles.subHeading} style={{ marginTop: 0 }}>
-                Block impact simulation: {selectedVendors.join(" + ")}
+                Recorded matches for {selectedVendors.map(displayName).join(" + ")}
               </SubHeading>
-              <p className={styles.subtitle} style={{ marginTop: 4 }}>
-                {isResolvingVendor
-                  ? "Querying corpus footprint…"
-                  : simulation
-                    ? describeImpact(simulation)
-                    : "Live corpus lookup is currently unavailable."}
-                {simulation && lookup?.fromSnapshot && " Using the saved corpus snapshot."}
-                {simulation?.includesExampleControl && " The site count includes the example.com control page."}
-              </p>
+              <p className={styles.subtitle} style={{ marginTop: 4 }}>{summary}</p>
             </div>
             <div className={styles.actionsRow}>
               {!simulation && !isResolvingVendor && (
@@ -231,7 +247,10 @@ export function CatalogExplorerV3({
                   Retry lookup
                 </button>
               )}
-              <button type="button" className={styles.btn} onClick={() => setSelectedVendors([])}>
+              <button type="button" className={styles.btn} onClick={() => {
+                section.current?.focus();
+                setSelectedVendors([]);
+              }}>
                 Clear selection
               </button>
             </div>
@@ -255,10 +274,10 @@ export function CatalogExplorerV3({
                     return (
                       <tr key={s.domain}>
                         <td className={styles.mono}>{s.domain}</td>
-                        <td>{s.vendors.join(", ")}</td>
+                        <td>{s.vendors.map(displayName).join(", ")}</td>
                         <td className={styles.num}>{s.requests === null ? "Unavailable" : s.requests.toLocaleString("en-US")}</td>
                         <td>
-                          <a href={href} className={styles.link}>{jsonOnly ? "Report JSON" : "Inspect report"}</a>
+                          <a href={href} aria-label={`${jsonOnly ? "Report JSON" : "Inspect report"} for ${s.domain}`} className={styles.link}>{jsonOnly ? "Report JSON" : "Inspect report"}</a>
                         </td>
                       </tr>
                     );
@@ -367,10 +386,13 @@ export function CatalogExplorerV3({
                         type="button"
                         className={`${styles.btn} ${active ? styles.btnActive : ""}`}
                         aria-pressed={active}
+                        aria-label={`${active ? "Selected" : "Simulate"} ${item.entity}`}
                         onClick={() => toggleVendor(item.entity)}
                       >
                         {active ? "Selected" : "Simulate"}
                       </button>
+                      {active && <div><a href="#catalog-impact" className={styles.link}
+                        aria-label={`View matches including ${item.entity}`}>View matches</a></div>}
                     </td>
                   </tr>
                 );

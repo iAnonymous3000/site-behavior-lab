@@ -42,7 +42,7 @@ function mountHistory(totalHistoryCount = 3) {
       makeIndexedRowV3({ reportId: ID_MIDDLE, scannedAt: "2026-11-25T12:00:00.000Z" }),
       makeIndexedRowV3({ reportId: ID_OLDEST, scannedAt: "2026-11-24T12:00:00.000Z" })
     ].slice(0, totalHistoryCount)
-  });
+  }, {}, ["./useLoadMoreV3"]);
 }
 
 function chooseBaseline(view: ReturnType<typeof mountHistory>, current: string, next: string): void {
@@ -67,7 +67,7 @@ test("public history offers comparison only when two scans are available", async
     assert.match(html, /Public scan history for shop\.example/);
     assert.match(html, /Unlisted scans do not appear here/);
     assert.equal(html.includes("<table"), count > 0);
-    assert.equal(html.match(/Open Report/g)?.length ?? 0, count);
+    assert.equal(html.match(/<a [^>]*aria-label="Open Report \d+ for shop\.example,[^"]*"[^>]*>Open Report<\/a>/g)?.length ?? 0, count);
     assert.equal(html.match(/<select /g)?.length ?? 0, count === 2 ? 2 : 0);
     if (count < 2) {
       assert.match(html, /A comparison needs two public scans/);

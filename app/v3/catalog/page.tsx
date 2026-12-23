@@ -15,7 +15,7 @@ export const metadata: Metadata = publicPageMetadata({
   path: "/v3/catalog/",
   title: "V3 service catalog and footprint estimates",
   description:
-    "Browse 180+ global tracking and infrastructure entities across US, EU, UK, APAC, CN, RU, and LATAM, run reverse corpus lookups, and simulate blocking vendor footprints."
+    "Find services and organizations in recorded visits. See which sites contacted them and why a match cannot predict the effect of blocking."
 });
 
 export default function V3CatalogPage() {

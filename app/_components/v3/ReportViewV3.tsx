@@ -6,6 +6,8 @@ import { flushSync } from "react-dom";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
+import { V3_REPORT_ID_RE } from "@/lib/v3/report-id";
+import { ResultStatusV3 } from "./ResultStatusV3";
 import { formatDeltaV3 } from "@/lib/v3/count-format";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3, matchedWithoutBlockV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
 import {
@@ -134,20 +136,22 @@ export function ReportViewV3({
     initialArmId ? Math.max(0, allArms.findIndex((arm) => arm.armId === initialArmId)) : 0
   );
   const [scopeOpen, setScopeOpen] = useState(initialScopeOpen);
-  const [printingDigest, setPrintingDigest] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
   // Compute only for print, including browser-initiated printing. Hash the
   // parsed input even when the current reader withholds an older field.
+  const printingDigest = useMemo(() => printing && localOnly ? storedReportV3Digest(rawReport) : null,
+    [printing, localOnly, rawReport]);
   useEffect(() => {
-    if (!localOnly || typeof window === "undefined") return;
-    const begin = () => flushSync(() => setPrintingDigest(storedReportV3Digest(rawReport)));
-    const end = () => setPrintingDigest(null);
+    if (typeof window === "undefined") return;
+    const begin = () => flushSync(() => setPrinting(true));
+    const end = () => setPrinting(false);
     window.addEventListener("beforeprint", begin);
     window.addEventListener("afterprint", end);
     return () => {
       window.removeEventListener("beforeprint", begin);
       window.removeEventListener("afterprint", end);
     };
-  }, [localOnly, rawReport]);
+  }, []);
   const [devMode, setDevMode] = useState(initialDevMode);
   const [investigating, setInvestigating] = useState(false);
   const [expandedRuleCells, setExpandedRuleCells] = useState<ReadonlySet<string>>(() => new Set());
@@ -306,6 +310,8 @@ export function ReportViewV3({
   const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
   const currentPage = Math.min(reqPage, totalPages);
   const pageRequests = filteredRequests.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const requestRange = `Showing ${filteredRequests.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1} to ` +
+    `${Math.min(currentPage * PAGE_SIZE, filteredRequests.length)} of ${filteredRequests.length} matching requests`;
   const filtersApplied = Boolean(reqQuery.trim() || reqOnly3p || reqOnlyShields || reqPhase !== "all" || selectedInitiator);
 
   function selectVisit(index: number) {
@@ -415,6 +421,8 @@ export function ReportViewV3({
 
   return (
     <>
+      {printing && V3_REPORT_ID_RE.test(report.reportId) &&
+        <style>{`:root{--print-report-id:"Report ${report.reportId}"}`}</style>}
       <section className={styles.panel} data-report-v3="true">
         <div className={styles.heroHeader}>
           <div className={reportStyles.overview}>
@@ -592,7 +600,7 @@ export function ReportViewV3({
           </span>
           <button
             type="button"
-            className={styles.btn}
+            className={`${styles.btn} ${reportStyles.screenOnly}`}
             onClick={() => setScopeOpen((v) => !v)}
             aria-expanded={scopeOpen}
           >
@@ -600,7 +608,7 @@ export function ReportViewV3({
           </button>
         </div>
 
-        {(scopeOpen || printingDigest) && (
+        {(scopeOpen || printing) && (
           <div className={styles.scopeDrawer}>
             <div>
               <strong>Runtime &amp; Provenance</strong>
@@ -918,7 +926,7 @@ export function ReportViewV3({
       </section>
 
       {/* Request Initiator Breakdown */}
-      <section className={styles.panel}>
+      <section className={styles.panel} tabIndex={-1} aria-label="Request initiators">
         <div className={styles.heroHeader}>
           <div>
             <h2 className={styles.sectionTitle}>
@@ -943,7 +951,8 @@ export function ReportViewV3({
             <button
               type="button"
               className={`${styles.btn} ${reportStyles.initiatorButton}`}
-              onClick={() => {
+              onClick={(event) => {
+                event.currentTarget.closest<HTMLElement>("section")?.focus();
                 setReqInitiatorFilter("");
                 setReqPage(1);
               }}
@@ -1075,7 +1084,7 @@ export function ReportViewV3({
 
       <section className={styles.panel}>
         <h2 className={styles.sectionTitle}>Evidence for this visit</h2>
-        <div className={styles.tabs} role="tablist" aria-label="Evidence sections" data-evidence-tabs ref={connectEvidenceTabs}>
+        <div className={`${styles.tabs} ${reportStyles.screenOnly}`} role="tablist" aria-label="Evidence sections" data-evidence-tabs ref={connectEvidenceTabs}>
           {evidenceTabs.map(([id, label], index) => (
             <button
               key={id}
@@ -1106,6 +1115,8 @@ export function ReportViewV3({
             </button>
           ))}
         </div>
+        {printing && <p>Printed evidence section · {evidenceTabs.find(([id]) => id === activeTab)?.[1]}.
+          Only the selected visit and section are expanded in this copy.</p>}
 
         <div role="tabpanel" id={`v3-panel-${activeTab}`} aria-labelledby={`v3-tab-${activeTab}`}
           tabIndex={0} className={reportStyles.evidencePanel}>
@@ -1133,7 +1144,7 @@ export function ReportViewV3({
                   : "."}
               </div>
             )}
-            <div className={styles.formGrid} style={{ marginBottom: 12 }}>
+            <div className={`${styles.formGrid} ${reportStyles.screenOnly}`} style={{ marginBottom: 12 }}>
               <label className={styles.fieldLabel}>
                 Search host, path, redirect, entity, or Shields rule
                 <input
@@ -1196,7 +1207,7 @@ export function ReportViewV3({
                 <span>{filteredRequests.length} of {activeArm.network.length} recorded rows match the filters.</span>
                 <button
                   type="button"
-                  className={styles.btn}
+                  className={`${styles.btn} ${reportStyles.screenOnly}`}
                   onClick={(event) => {
                     // This button disappears on reset. Leave focus in the same panel.
                     event.currentTarget.closest<HTMLElement>('[role="tabpanel"]')?.focus();
@@ -1207,6 +1218,8 @@ export function ReportViewV3({
                 </button>
               </div>
             )}
+            {printing && <p>{requestRange}. {filtersApplied ? "The request list is filtered." : ""}</p>}
+            <ResultStatusV3 message={requestRange} />
             <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Request log" tabIndex={0}>
               <table className={styles.table}>
                 <thead>
@@ -1298,17 +1311,13 @@ export function ReportViewV3({
             </div>
 
             <div className={styles.pagination}>
-              <span>
-                Showing {filteredRequests.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1} to{" "}
-                {Math.min(currentPage * PAGE_SIZE, filteredRequests.length)} of {filteredRequests.length} matching
-                requests
-              </span>
-              <div className={styles.actionsRow}>
+              <span>{requestRange}</span>
+              <div className={`${styles.actionsRow} ${reportStyles.screenOnly}`}>
                 <button
                   type="button"
                   className={styles.btn}
-                  disabled={currentPage <= 1}
-                  onClick={() => setReqPage((p) => Math.max(1, p - 1))}
+                  aria-disabled={currentPage <= 1}
+                  onClick={() => { if (currentPage > 1) setReqPage(currentPage - 1); }}
                 >
                   Prev
                 </button>
@@ -1318,8 +1327,8 @@ export function ReportViewV3({
                 <button
                   type="button"
                   className={styles.btn}
-                  disabled={currentPage >= totalPages}
-                  onClick={() => setReqPage((p) => Math.min(totalPages, p + 1))}
+                  aria-disabled={currentPage >= totalPages}
+                  onClick={() => { if (currentPage < totalPages) setReqPage(currentPage + 1); }}
                 >
                   Next
                 </button>
