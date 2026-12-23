@@ -368,11 +368,19 @@ export async function assertTurnstileToken(options: {
       options.signal?.aborted ? "Turnstile verification stopped because the request ended." :
         policyError ? `Turnstile verification is unavailable: ${error.message}` : "Turnstile verification is unavailable.",
       503,
-      "challenge-required"
+      "service-error"
     );
   }
 
-  if (!result || typeof result !== "object" || Array.isArray(result) || (result as { success?: unknown }).success !== true) {
+  const verification = result && typeof result === "object" && !Array.isArray(result)
+    ? result as Record<string, unknown> : null;
+  const codes = verification?.["error-codes"];
+  if (typeof verification?.success !== "boolean" ||
+      (codes !== undefined && (!Array.isArray(codes) || codes.some((code) =>
+        code !== "invalid-input-response" && code !== "missing-input-response" && code !== "timeout-or-duplicate")))) {
+    throw new EdgeScanGateError("Turnstile verification is unavailable.", 503, "service-error");
+  }
+  if (!verification.success || (Array.isArray(codes) && codes.length > 0)) {
     throw new EdgeScanGateError("Turnstile verification failed.", 403, "challenge-required");
   }
 
@@ -381,7 +389,7 @@ export async function assertTurnstileToken(options: {
     requestHost: options.requestHost
   });
   if (allowedHostnames !== null) {
-    const rawHostname = (result as { hostname?: unknown }).hostname;
+    const rawHostname = verification.hostname;
     const verifiedHostname = typeof rawHostname === "string" ? normalizeTurnstileHostname(rawHostname) : "";
     if (!verifiedHostname || !allowedHostnames.has(verifiedHostname)) {
       throw new EdgeScanGateError("Turnstile verification failed.", 403, "challenge-required");

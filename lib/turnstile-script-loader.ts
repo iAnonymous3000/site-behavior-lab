@@ -54,7 +54,10 @@ export function createTurnstileScriptLoader(src: string, host: () => TurnstileSc
       script.src = src;
       script.async = true;
       script.defer = true;
-      script.addEventListener("load", () => resolve(), { once: true });
+      script.addEventListener("load", () => {
+        if (active.loaded()) resolve();
+        else reject(new Error("Turnstile loaded without a working API."));
+      }, { once: true });
       script.addEventListener("error", () => reject(new Error("Turnstile failed to load.")), { once: true });
       active.document.head.appendChild(script);
     });

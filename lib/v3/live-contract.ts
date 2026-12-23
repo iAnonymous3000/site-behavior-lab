@@ -6,6 +6,12 @@ export const LIVE_RECEIPT_VERSION_V3 = 1;
 export const LIVE_SCAN_CONTRACT_V3 = {
   receiptVersion: LIVE_RECEIPT_VERSION_V3, scannerVersion: SCANNER_V3_VERSION
 } as const;
+export const LIVE_CLOCK_MESSAGE =
+  "Your device and the scanner show different times. Check your device’s date and time, then retry the status check. No visit started.";
+
+export function withinDispatchWindowV3(at: number, startedMs: number, receivedMs: number) {
+  return at >= startedMs - 60_000 && at <= receivedMs + 60_000;
+}
 
 export const LIVE_UPDATE_MESSAGE =
   "The scanner and this page are updating. No visit started. Refresh the page and try again shortly.";

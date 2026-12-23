@@ -1,10 +1,10 @@
 import { liveReportDigestV3, liveReportPathsV3 } from "./live-response";
 import { parseReportExpiryMsV3 } from "./report-expiry";
-import { LIVE_RECEIPT_VERSION_V3, supportsLiveReceiptV3 } from "./live-contract";
+import { LIVE_RECEIPT_VERSION_V3, supportsLiveReceiptV3, withinDispatchWindowV3 } from "./live-contract";
 import { DEFAULT_V3_REPORT_MAX_AGE_DAYS, latestShareExpiryMsV3 } from "./share-retention";
 import { validateReportEvidenceV3 } from "./summary-evidence";
 import { applyRegionalProfileV3 } from "./visit-plan";
-import { visitPlanIssuesV3, withinDispatchWindowV3 } from "./visit-match";
+import { visitPlanIssuesV3 } from "./visit-match";
 import type { ScanReportV3 } from "./schema";
 import type { buildV3ScanBody } from "./client-urls";
 

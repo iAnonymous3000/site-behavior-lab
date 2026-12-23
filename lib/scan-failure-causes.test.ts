@@ -205,18 +205,16 @@ test("a report the scanner would not publish is the scanner's limit, not the vis
 });
 
 test("a failed challenge tells the visitor to solve it again", () => {
-  // The client consumes and resets the token, so the challenge on screen is
-  // genuinely unsolved. Without this sentence the visitor has no way to know.
   const notice = scanFailureNotice("challenge-required");
-  assert.match(notice.action ?? "", /solve/i);
+  assert.match(notice.action ?? "", /plan the visit again and solve the new check/i);
   assert.equal(notice.retryable, true);
 });
 
 test("an open scanner never sends the visitor looking for an access key", () => {
   const gated = scanFailureText("access-key-required", "x", { openAccessScanner: false });
-  assert.match(gated.action ?? "", /access key/i);
+  assert.match(gated.action ?? "", /plan the visit again.*access key/i);
   const open = scanFailureText("access-key-required", "x", { openAccessScanner: true });
-  assert.doesNotMatch(open.action ?? "", /add the scanner access key/i);
+  assert.doesNotMatch(open.action ?? "", /enter the scanner access key/i);
 });
 
 test("toPublicError carries a declared cause and omits the key entirely otherwise", () => {

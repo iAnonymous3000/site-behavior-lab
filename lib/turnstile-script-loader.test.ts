@@ -70,6 +70,7 @@ test("a failed Turnstile load stays retryable instead of deadlocking the remount
     }
   );
   assert.equal(stub.injected.length, 2, "a retry must inject a fresh script, not listen to the dead one");
+  stub.succeed();
   stub.fire(1, "load");
   await second;
   assert.equal(settled, true);
@@ -82,10 +83,10 @@ test("concurrent callers share one in-flight load and a loaded script resolves a
   const a = load();
   const b = load();
   assert.equal(stub.injected.length, 1, "a second caller must not inject a second script");
+  stub.succeed();
   stub.fire(0, "load");
   await Promise.all([a, b]);
 
-  stub.succeed();
   await load();
   assert.equal(stub.injected.length, 1, "an already-loaded script needs no new tag");
 });
@@ -100,9 +101,10 @@ test("a loaded tag without a working API also permits another attempt", async ()
   const load = createTurnstileScriptLoader(SRC, stub.host);
   const first = load();
   stub.fire(0, "load");
-  await first;
+  await assert.rejects(first, /without a working API/);
   const next = load();
   assert.equal(stub.injected.length, 2);
+  stub.succeed();
   stub.fire(1, "load");
   await next;
 });

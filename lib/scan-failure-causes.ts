@@ -231,14 +231,13 @@ const NOTICES: Record<ScanFailureCause, ScanFailureNotice> = {
   },
   "challenge-required": {
     message: "The human-verification check didn't pass, so the scan wasn't started.",
-    // The token is single-use and the client resets it, so the challenge on
-    // screen is genuinely unsolved. This sentence is the whole fix.
-    action: "Solve the verification challenge above, then scan again.",
+    // Submission closes the review and consumes the single-use token.
+    action: "Plan the visit again and solve the new check.",
     retryable: true
   },
   "access-key-required": {
     message: "This scanner is gated, and the request carried no valid access key.",
-    action: "Add the scanner access key under More options, or ask whoever runs this instance.",
+    action: "Plan the visit again and enter the scanner access key, or ask whoever runs this instance.",
     retryable: false
   },
   "request-rejected": {

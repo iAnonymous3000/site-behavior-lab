@@ -1,4 +1,5 @@
 import { partyKey } from "../domain-utils";
+import { withinDispatchWindowV3 } from "./live-contract";
 import { normalizeHttpUrlInput } from "../url-normalization";
 import { redactUrlV3 } from "./redaction";
 import { parseReportExpiryMsV3 } from "./report-expiry";
@@ -28,10 +29,6 @@ export function visitMatchIssuesV3(
     issues.push("scannedAt falls outside the active dispatch window");
   }
   return issues;
-}
-
-export function withinDispatchWindowV3(at: number, startedMs: number, receivedMs: number) {
-  return at >= startedMs - 60_000 && at <= receivedMs + 60_000;
 }
 
 export function visitPlanIssuesV3(report: ScanReportV3, request: ScanRequestV3): string[] {

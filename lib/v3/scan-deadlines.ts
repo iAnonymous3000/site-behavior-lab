@@ -1,3 +1,5 @@
+import { QUEUE_TIMEOUT_MS } from "../scan-deadlines";
+
 /** One clock budget for local scans, regional dispatch and browser submission. */
 export const V3_SINGLE_SCAN_DEADLINE_MS = 170_000;
 export const V3_COMPARISON_SCAN_DEADLINE_MS = 290_000;
@@ -15,5 +17,5 @@ export function regionalDispatchDeadlineMsV3(comparisonsCount: number, overrideM
 }
 
 export function scanResponseDeadlineMsV3(comparisonsCount: number): number {
-  return resolveWholeScanDeadlineMsV3(comparisonsCount) + 10_000;
+  return resolveWholeScanDeadlineMsV3(comparisonsCount) + QUEUE_TIMEOUT_MS + 10_000;
 }

@@ -455,3 +455,24 @@ test("missing viewer code and canceled preparation cannot spend a visit", async 
   await Promise.resolve();
   assert.equal(submissions, 0);
 });
+
+test("the shared health check stops both forms before a visit the browser cannot verify", async (t) => {
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  for (const offset of [-300_000, -60_001, -60_000, 0, 60_000, 60_001, 300_000]) {
+    const timestamp = new Date(now + offset).toISOString();
+    const result = await fetchRuntimeScannerHealth({
+      resolveApiUrl: options.resolveApiUrl, fetcher: async () => Response.json({
+        ok: true, scansAvailable: true, timestamp, liveScan: { receiptVersion: 1, scannerVersion: "sbl-v3.23.0" }
+      })
+    });
+    if (Math.abs(offset) <= 60_000) {
+      assert.equal(result.health?.timestamp, timestamp);
+      assert.equal(result.error, null);
+    } else {
+      assert.equal(result.health, null);
+      assert.match(result.error ?? "", /date and time.*No visit started/);
+      assert.equal(liveScannerStatusLabel({ ...result, liveScanEnabled: true, staticExport: false }), "Check time");
+    }
+  }
+});

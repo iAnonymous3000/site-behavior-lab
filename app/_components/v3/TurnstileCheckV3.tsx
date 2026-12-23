@@ -34,7 +34,7 @@ const loadTurnstileScript = createTurnstileScriptLoader(TURNSTILE_SCRIPT_SRC, ()
     ? null
     : {
         document: document as unknown as TurnstileScriptDocument,
-        loaded: () => Boolean(getWindowTurnstile())
+        loaded: () => typeof getWindowTurnstile()?.render === "function"
       }
 );
 

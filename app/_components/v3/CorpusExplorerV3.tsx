@@ -12,7 +12,7 @@ import formStyles from "./ScannerFormV3.module.css";
 import { BROWSER_PROFILE_LABELS, COMPARISON_DEFAULTS } from "@/lib/v3/browser-plans";
 import { VisitReview } from "../visit-review";
 import { ClientOperationOwner } from "@/lib/client-operation-ownership";
-import { LIVE_UPDATE_MESSAGE } from "@/lib/v3/live-contract";
+import { LIVE_CLOCK_MESSAGE, LIVE_UPDATE_MESSAGE } from "@/lib/v3/live-contract";
 import { fetchRuntimeScannerHealth, friendlyScanError } from "@/lib/scan-client-orchestration";
 import { STOPPED_WAITING_V3, submitV3Visit, type V3LiveScanResult } from "@/lib/v3/client-scan";
 import { scanShareNotice } from "@/lib/known-site-evidence";
@@ -151,7 +151,7 @@ export function CorpusExplorerV3({
       });
       if (signal?.aborted) return;
       if (!data || typeof data.scansAvailable !== "boolean") {
-        setHealthError(error === LIVE_UPDATE_MESSAGE ? error : null);
+        setHealthError(error === LIVE_UPDATE_MESSAGE || error === LIVE_CLOCK_MESSAGE ? error : null);
         setHealthStatus("error");
         return;
       }

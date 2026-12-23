@@ -144,6 +144,7 @@ test("Turnstile verification bounds stalled headers, stalled bodies, and oversiz
     (error: unknown) =>
       error instanceof EdgeScanGateError &&
       error.status === 503 &&
+      error.failureCause === "service-error" &&
       /did not respond/.test(error.message)
   );
 
@@ -817,4 +818,16 @@ test("assertTurnstileToken refuses mismatched Siteverify hostnames with 403 and 
       requestHost: "127.0.0.1"
     })
   );
+});
+
+test("a verification outage does not blame the visitor or start a visit", async () => {
+  for (const code of ["internal-error", "invalid-input-secret", "missing-input-secret", "bad-request", "other",
+    "timeout-or-duplicate", "invalid-input-response"]) {
+    const challenge = code === "timeout-or-duplicate" || code === "invalid-input-response";
+    await assert.rejects(assertTurnstileToken({
+      secret: "fixture", token: "fixture",
+      fetchImpl: async () => Response.json({ success: false, "error-codes": [code] })
+    }), (error) => error instanceof EdgeScanGateError && error.status === (challenge ? 403 : 503) &&
+      error.failureCause === (challenge ? "challenge-required" : "service-error"));
+  }
 });

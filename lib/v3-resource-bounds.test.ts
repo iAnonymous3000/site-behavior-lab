@@ -8,6 +8,8 @@ import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderHtmlToPdfLocallyV3, renderReportV3Pdf } from "./v3/pdf/browser-rendering-pdf";
 import { dispatchScanV3 } from "./v3/runtime/worker-dispatch";
 import { regionalDispatchDeadlineMsV3, resolveWholeScanDeadlineMsV3, scanResponseDeadlineMsV3 } from "./v3/scan-deadlines";
+import { QUEUE_TIMEOUT_MS } from "./scan-deadlines";
+import { CONTAINER_FORWARD_OPERATION_TIMEOUT_MS } from "./container-forward-response";
 
 function regional(fetchImpl: typeof fetch, signal?: AbortSignal) {
   return dispatchScanV3({ url: "https://news.example/" }, {
@@ -83,7 +85,8 @@ test("regional scans get a bounded share of the client margin and respect shorte
     const ms = regionalDispatchDeadlineMsV3(arms);
     assert.equal(resolveWholeScanDeadlineMsV3(arms), arms ? 290_000 : 170_000);
     assert.ok(ms > resolveWholeScanDeadlineMsV3(arms));
-    assert.ok(ms < scanResponseDeadlineMsV3(arms));
+    assert.ok(ms + QUEUE_TIMEOUT_MS < scanResponseDeadlineMsV3(arms));
+    assert.ok(scanResponseDeadlineMsV3(arms) < CONTAINER_FORWARD_OPERATION_TIMEOUT_MS);
     assert.equal(regionalDispatchDeadlineMsV3(arms, 30_000), 30_000);
     assert.equal(regionalDispatchDeadlineMsV3(arms, 500_000), ms);
     for (const bad of [0, -1, NaN, Infinity]) assert.throws(() => regionalDispatchDeadlineMsV3(arms, bad));

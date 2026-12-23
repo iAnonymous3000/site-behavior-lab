@@ -2,7 +2,7 @@
  * Live submissions use the synchronous v3 endpoint in v3/client-scan.ts. */
 import { fetchJsonResponseWithPolicy } from "./client-fetch-policy";
 import { isRecord } from "./guards";
-import { LIVE_RECEIPT_VERSION_V3, LIVE_UPDATE_MESSAGE, supportsLiveReceiptV3 } from "./v3/live-contract";
+import { LIVE_CLOCK_MESSAGE, LIVE_RECEIPT_VERSION_V3, LIVE_UPDATE_MESSAGE, supportsLiveReceiptV3, withinDispatchWindowV3 } from "./v3/live-contract";
 import { scanFailureText, type ScanFailureNotice } from "./scan-failure-causes";
 import { isScanRuntimeHealth, shareReportMaxAgeDays, type ScanRuntimeHealth } from "./scan-runtime-health";
 
@@ -99,6 +99,7 @@ export async function fetchRuntimeScannerHealth(options: {
   timeoutMs?: number;
 }): Promise<{ health: ScanRuntimeHealth | null; error: string | null }> {
   const fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
+  const started = Date.now();
   try {
     const { payload } = await fetchJsonResponseWithPolicy(
       options.resolveApiUrl("/api/health"),
@@ -126,6 +127,10 @@ export async function fetchRuntimeScannerHealth(options: {
         !supportsLiveReceiptV3(payload.liveScan.scannerVersion))) {
       return { health: null, error: LIVE_UPDATE_MESSAGE };
     }
+    if (payload.scansAvailable && payload.timestamp !== undefined &&
+        !withinDispatchWindowV3(Date.parse(payload.timestamp), started, Date.now())) {
+      return { health: null, error: LIVE_CLOCK_MESSAGE };
+    }
     return { health: payload, error: null };
   } catch {
     return {
@@ -146,6 +151,7 @@ export function liveScannerStatusLabel(input: {
   staticExport: boolean;
 }): string {
   if (!input.liveScanEnabled) return input.staticExport ? "Evidence Library" : "Controlled";
+  if (input.error === LIVE_CLOCK_MESSAGE) return "Check time";
   if (input.error) return "Offline";
   if (!input.health) return "Checking";
   if (!acceptsVisits(input.health)) return "Offline";
