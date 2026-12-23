@@ -100,7 +100,7 @@ import {
 } from "./scan-report-v2";
 import { trackerCatalogMetadata } from "./tracker-catalog";
 import { findTrackerMatch } from "./tracker-catalog";
-import { MAX_RECORDED_REQUESTS } from "./scan-runtime";
+import { MAX_RECORDED_REQUESTS } from "./scan-capture-contract";
 import {
   isOpaqueProducerToken,
   NODE_R2_PUBLIC_LIMITS,

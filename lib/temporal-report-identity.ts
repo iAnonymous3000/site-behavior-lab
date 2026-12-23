@@ -11,7 +11,7 @@ import { safeNavigableHttpUrl, safeParseUrl } from "./report-url";
 import { canonicalJson } from "./scan-report-v2-fingerprints";
 import type { ScanRunV2R2 } from "./scan-report-v2-r2";
 import type { StoredScanReport } from "./scan-report-reader";
-import { comparisonArmViews, displayRunView, type ReportView } from "./scan-report-view";
+import { comparisonArmViews, displayRunView, type ReportView } from "./scan-report-views";
 import { sha256Hex } from "./sha256";
 
 const METRIC_CONTRACT_HISTORY_IDENTITY =

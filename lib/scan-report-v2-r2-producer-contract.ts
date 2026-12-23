@@ -11,7 +11,7 @@ import {
 } from "./detector-obligations";
 import { PHASE_OMISSION_CONTRACT_VERSION } from "./detector-phase-omission";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_SCANNER_METHODOLOGY_VERSION } from "./legacy-methodology";
-import { MAX_RECORDED_REQUESTS } from "./scan-runtime";
+import { MAX_RECORDED_REQUESTS } from "./scan-capture-contract";
 import {
   NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
   PAGEGRAPH_R2_NORMALIZATION_VERSION

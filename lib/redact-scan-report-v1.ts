@@ -72,7 +72,7 @@ import {
   POLICY_LINK_SEARCH_INCOMPLETE_WARNING,
   STORAGE_SNAPSHOT_CAPTURE_LOSS_WARNING,
   UNSETTLED_ROUTED_REQUEST_WARNING
-} from "./scan-runtime";
+} from "./scan-capture-contract";
 import { GPC_WORKER_CAPTURE_LOSS_WARNING } from "./gpc-injection";
 import {
   NODE_PLAYWRIGHT_VERSION,

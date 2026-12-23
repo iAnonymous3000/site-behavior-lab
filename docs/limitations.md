@@ -795,7 +795,7 @@ The historical scanner used Brave's open-source
 with a snapshot of the `default_enabled` lists from Brave's filter catalog.
 Use the report's own engine, Playwright and list versions when interpreting
 a match. The Node compatibility code in this checkout uses the base
-`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`.
+`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2`.
 The r2 producer adds the phase-kernel, boundary-state, consent,
 resource-budget, proxy-traffic, service-worker-block,
 detector-accountability, ServiceRole-taxonomy, GPC worker-application,

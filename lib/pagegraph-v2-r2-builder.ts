@@ -20,7 +20,7 @@ import {
   redactRequest,
   redactScannerWarnings
 } from "./redact-scan-report-v1";
-import { MAX_RECORDED_REQUESTS } from "./scan-runtime";
+import { MAX_RECORDED_REQUESTS } from "./scan-capture-contract";
 import { buildFingerprints } from "./scan-report-v2-fingerprints";
 import {
   R2_NAVIGATION_STATUS_UNREPRESENTABLE,
