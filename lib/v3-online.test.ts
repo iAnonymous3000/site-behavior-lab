@@ -1120,6 +1120,31 @@ test("a hosted stream cannot drop its proof, change it or silently fall back to 
   assert.equal(standalone.evidence.stop, "time");
   raw = signed + signed;
   await assert.rejects(run());
+
+  // Deliver the final frame before dropping the transport. A zero-sized
+  // queue makes the drop happen only when the caller requests another read.
+  let reset: "abort" | "drop" = "drop";
+  const disconnected = (wire: string) => {
+    const stop = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (reset === "abort") stop.abort();
+        controller.error(new Error("connection reset after last frame"));
+      },
+      start(controller) { controller.enqueue(new TextEncoder().encode(wire)); }
+    }, { highWaterMark: 0 });
+    t.mock.method(globalThis, "fetch", async () =>
+      new Response(body, { headers: { "content-type": "application/x-ndjson" } }));
+    return requestInvestigation(path => "https://scanner.invalid" + path, file.intent, "", "", stop.signal, () => {});
+  };
+  for (reset of ["drop", "abort"] as const) {
+    assert.deepEqual(await disconnected(signed), bundle);
+    assert.equal((await disconnected(pending)).evidence.stop, "interrupted");
+    await assert.rejects(disconnected(signed.replace(bundle.receipt.proof.signature, "0".repeat(128))));
+    await assert.rejects(disconnected(signed + "x"));
+    await assert.rejects(disconnected(signed + signed));
+    await assert.rejects(disconnected(pending.replace(/,"claim":\{[^\n]+\}\}\n$/, "}\n")));
+  }
 });
 
 test("a complete claim keeps its own subject, conditions, section and stated date distinct from retrieval", () => {

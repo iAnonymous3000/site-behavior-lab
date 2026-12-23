@@ -1,4 +1,4 @@
-import { fetchBytesResponseWithPolicy } from "../../client-fetch-policy";
+import { ClientResponseTooLargeError, fetchBytesResponseWithPolicy } from "../../client-fetch-policy";
 import { formatScanRetryWait, MAX_SCAN_RETRY_WAIT_SECONDS } from "../../scan-failure-causes";
 import { scannerSubmission } from "../client-scan";
 import { check } from "../journey/shape";
@@ -31,6 +31,7 @@ export async function requestInvestigation(resolveApiUrl: (path: string) => stri
     throw new InvestigationProblem(SIGNATURE_UNAVAILABLE);
   }
   const reader = readStream(intent, notify);
+  let received: Bundle;
   try {
     const submission = scannerSubmission({ ...intent, turnstileToken: token || undefined }, accessKey, signal);
     const { bytes } = await fetchBytesResponseWithPolicy(resolveApiUrl(INVESTIGATION_PATH), submission, {
@@ -38,17 +39,21 @@ export async function requestInvestigation(resolveApiUrl: (path: string) => stri
       acceptResponse: r => r.status === 200 && r.headers.get("content-type")?.split(";")[0] === "application/x-ndjson",
       httpError: refused, onChunk: reader.onChunk
     });
-    signal.throwIfAborted();
-    const file = await verifyReceipt(reader.finish(bytes));
-    // A hosted signed run must never silently downgrade to a standalone
-    // checksum. An interrupted prefix remains explicitly unsigned.
-    if (requireSignature && intent.version !== LEGACY_VERSION && file.evidence.stop !== "interrupted") check(file.receipt);
-    signal.throwIfAborted();
-    return file;
+    received = reader.finish(bytes);
   } catch (error) {
-    const prefix = reader.interrupted();
-    if (prefix) return prefix;
-    if (signal.aborted) throw new InvestigationProblem("Stopped waiting and requested cancellation. Some visits may already have run.");
-    throw error;
+    // A size violation happens before the last chunk reaches the reader.
+    if (error instanceof ClientResponseTooLargeError) throw error;
+    const retained = reader.interrupted();
+    if (!retained) {
+      if (signal.aborted) throw new InvestigationProblem("Stopped waiting and requested cancellation. Some visits may already have run.");
+      throw error;
+    }
+    received = retained;
   }
+  // Verify exactly once, even if the transport failed just after the proof
+  // arrived. Neither a bad proof nor a missing required signature can fall
+  // back to an unsigned copy. A partial capture is explicitly interrupted.
+  const file = await verifyReceipt(received);
+  if (requireSignature && intent.version !== LEGACY_VERSION && file.evidence.stop !== "interrupted") check(file.receipt);
+  return file;
 }

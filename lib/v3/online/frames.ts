@@ -147,7 +147,10 @@ function frames(intent: Intent, onUpdate: (p: Progress) => void,
     }
   }
   function interrupted() {
-    if (failed || (complete && !pendingClaim)) return null;
+    if (failed) return null;
+    // Never ignore bytes after a final frame. The caller still has to
+    // verify the signature, just as it would after a clean end of stream.
+    if (complete && !pendingClaim) return !used && !pending ? complete : null;
     return reader.partial();
   }
   function verifiedClaim() {
