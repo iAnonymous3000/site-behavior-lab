@@ -8,6 +8,9 @@ import {
   HEADLINE_PLATFORMS,
   fingerprintDetection,
   isTrackingEntity,
+  consentServiceMatches,
+  engineBlockNote,
+  respondedTrackerEntityNames,
   keystrokeForms,
   keystrokeFormsUnpaired,
   keystrokeLeakHashed,
@@ -16,6 +19,7 @@ import {
   trackerOwnershipBreakdown,
   trackerResponseQualification
 } from "./report-insights";
+import { requestedHostIsGeneralized } from "./corpus-site-domain";
 import { reviewedOwnershipRelationship } from "./reviewed-ownership";
 import { publishedReportCorrections } from "./published-report-corrections";
 import { displayHost, plural } from "./text-format";
@@ -232,7 +236,9 @@ function buildUncorrectedReportHeadline(
   const run = facts.run;
   const arms = comparisonArmViews(view);
   const axis = view.comparison?.axis ?? null;
-  const domain = friendlyDomain(run);
+  const stableDomain = friendlyDomain(run);
+  const domain = requestedHostIsGeneralized(run.conditions.requestedUrl)
+    ? displayHost(run.domain).replace(/^www\./, "") : stableDomain;
   const ownership = facts.identity.ownership;
   const entities = ownership.otherOrUnreviewed;
   const sameOrganizationEntities = ownership.sameOrganization;
@@ -404,7 +410,7 @@ function buildUncorrectedReportHeadline(
       subheadPrimaryClaim,
       caveat: reportCaveat,
       stats: resolvedStats,
-      domain,
+      domain: stableDomain,
       // A pair-framed sentence describes a difference between two visits, while
       // the chips are one arm's counts with no arm label. The page captions them
       // with its visit label; the share text travels alone, so it quotes none.
@@ -533,12 +539,13 @@ function buildUncorrectedReportHeadline(
     // Recipients and encodings are two separate lists; with several
     // recipients and both hashed and recoverable forms, no recipient is
     // credited with one form (the interim words until detections pair them).
+    const visitScope = extrasVisitLabel ? ` during ${visitPhrase}` : "";
     if (keystrokeFormsUnpaired(keystrokeExfil.evidence)) {
       const forms = keystrokeForms(keystrokeExfil.evidence.encodings);
       const recoverable = joinNames(forms.recoverable.map((form) => (form === "plain" ? "plain text" : form)));
       return finish(
         "alarm",
-        `${domain} sent synthetic form input to ${recipientCount} before submission, at least once as a one-way hash.`,
+        `${domain} sent synthetic form input to ${recipientCount} before submission${visitScope}, at least once as a one-way hash.`,
         `The scanner's unique test value appeared in requests to ${recipients} without form submission, as ${recoverable} and as a ${joinNames(forms.hashed)} hash. This report does not record which recipient received which form. The report does not establish whether transmission happened during typing, blur, or unload, what the recipient used it for, or whether real visitor input follows the same path.${recipientOwnershipNote}`,
         undefined,
         undefined,
@@ -548,7 +555,7 @@ function buildUncorrectedReportHeadline(
     return keystrokeLeakHashed(keystrokeExfil.evidence.encodings)
       ? finish(
           "alarm",
-          `${domain} sent a hashed form of synthetic input to ${recipientCount} before submission.`,
+          `${domain} sent a hashed form of synthetic input to ${recipientCount} before submission${visitScope}.`,
           `A one-way hash of the scanner's unique test value appeared in requests to ${recipients} without form submission. The report does not establish whether transmission happened during typing, blur, or unload, what the recipient used it for, or whether real visitor input follows the same path.${recipientOwnershipNote}`,
           undefined,
           undefined,
@@ -556,7 +563,7 @@ function buildUncorrectedReportHeadline(
         )
       : finish(
           "warn",
-          `${domain} sent synthetic form input to ${recipientCount} before submission.`,
+          `${domain} sent synthetic form input to ${recipientCount} before submission${visitScope}.`,
           `The scanner's unique test value appeared in requests to ${recipients} without form submission. The report does not establish whether transmission happened during typing, blur, or unload, why it was sent, or whether real visitor input follows the same path.${recipientOwnershipNote}`,
           undefined,
           undefined,
@@ -651,11 +658,9 @@ function buildUncorrectedReportHeadline(
     consentChoiceVerified(arms.baseline.consent) &&
     consentChoiceVerified(arms.variant.consent)
   ) {
-    const rejectTracking = trackerOwnershipBreakdown(
-      arms.variant.evidence,
-      arms.variant.domain
-    ).otherOrUnreviewed.filter(isTrackingEntity);
+    const { outside: rejectTracking, context: rejectContext } = consentServiceMatches(arms.variant);
     const rejectResponded = reportFacts.arms?.variant.identity.respondedEntities ?? new Set<string>();
+    const rejectAction = rejectTracking.every(e => rejectResponded.has(e.entity)) ? "contacted" : "sent requests to";
     // Both consent headlines describe the Reject-all (variant) visit, so the
     // stat chips and share text must quote that run too, not the Accept-all
     // baseline the report otherwise leads with. "In the visit where the
@@ -683,7 +688,7 @@ function buildUncorrectedReportHeadline(
         const preClickNote = consentPreClickOnlyNote(arms.variant);
         return finish(
           "info",
-          `${domain} contacted ${plural(rejectTracking.length, "distinct catalogued tracking-related service")} before the scanner clicked Reject all.`,
+          `${domain} ${rejectAction} ${plural(rejectTracking.length, "distinct catalogued tracking-related service")} before the scanner clicked Reject all.`,
           `${preClickLead} ${registration} ${preClickNote}`,
           buildStats(reportFacts.arms?.variant ?? facts, rejectTracking.length),
           "variant",
@@ -706,7 +711,7 @@ function buildUncorrectedReportHeadline(
         "warn",
         rejectRequestsCensored
           ? `${domain}'s retained request log for the visit that clicked Reject all includes ${plural(rejectTracking.length, "distinct catalogued tracking-related service")}.`
-          : `${domain} ${classificationDeltasUsable ? "still contacted" : "contacted"} ${plural(rejectTracking.length, "distinct catalogued tracking-related service")} in the visit that clicked Reject all.`,
+          : `${domain} ${rejectAction} ${plural(rejectTracking.length, "distinct catalogued tracking-related service")} in the visit that clicked Reject all.`,
         `${rejectLead} ${registration} ${CONSENT_WHOLE_VISIT_CAVEAT}${
           classificationDeltasUsable
             ? " The diff lists the services that appeared only in the visit that clicked Accept all."
@@ -731,6 +736,16 @@ function buildUncorrectedReportHeadline(
     // only when the Accept-all visit had catalogued trackers: that is the case
     // where falling through would present those trackers as "this visit"
     // above a clean Reject-all card.
+    if (rejectContext) {
+      return finish(
+        "info",
+        `${domain} recorded a match worth reviewing in the visit that clicked Reject all.`,
+        `${rejectContext} ${registration} ${CONSENT_WHOLE_VISIT_CAVEAT}`,
+        buildStats(reportFacts.arms?.variant ?? facts, 0),
+        "variant",
+        { story: "consent", runScope: "variant" }
+      );
+    }
     if (
       trackingEntities.length > 0 &&
       reportFacts.arms?.variant.claims["third-party-services"].allowed === true
@@ -782,9 +797,13 @@ function buildUncorrectedReportHeadline(
       arms.variant.domain
     ).otherOrUnreviewed.filter(isTrackingEntity);
     if (classificationDeltasUsable && gpcOnTracking.length > 0 && after > 0 && reductionPct < 25) {
+      const answered = respondedTrackerEntityNames(arms.variant.evidence);
+      const action = gpcOnTracking.every(e => answered.has(e.entity)) ? "contacted" : "sent requests to";
+      const sameNames = trackingNames.length === gpcOnTracking.length &&
+        gpcOnTracking.every(e => trackingNames.includes(e.entity));
       return finish(
         "alarm",
-        `${domain} still contacted ${plural(gpcOnTracking.length, "distinct catalogued tracking-related service")} with a privacy signal configured.`,
+        `${domain} ${sameNames ? "still " : ""}${action} ${plural(gpcOnTracking.length, "distinct catalogued tracking-related service")} with a privacy signal configured.`,
         // Adds to the headline rather than restating it. The headline above
         // already names the service count and the configured signal, and
         // repeating both cost 125 characters against a 300-character card
@@ -803,10 +822,12 @@ function buildUncorrectedReportHeadline(
           after,
           "third-party request"
         )}, versus ${n(before)} without the signal. ${
-          after === before
-            ? "No difference between this pair of visits"
-            : "An observed difference for this pair of visits"
-        }; request counts cannot show whether data sales stopped, only what was requested.`,
+            after !== before
+              ? "An observed difference for this pair of visits."
+              : sameNames
+                ? "Both visits had the same request count and matched service names."
+                : "The request counts were equal, but the matched service names differed."
+          } Request counts cannot show whether data sales stopped, only what was requested.`,
         buildStats(reportFacts.arms?.variant ?? facts, gpcOnTracking.length),
         "variant",
         {
@@ -850,18 +871,12 @@ function buildUncorrectedReportHeadline(
       // can still call that visit worth checking.
       const baselineSignal = reportFacts.arms ? carriesReviewSignal(reportFacts.arms.baseline) : null;
       const variantSignal = reportFacts.arms ? carriesReviewSignal(reportFacts.arms.variant) : null;
-      const reviewSignalNote =
-        baselineSignal === null || variantSignal === null
-          ? pairFacts.some(carriesReviewSignal)
-            ? " At least one visit recorded review-worthy activity of its own; the cards below describe what remained."
-            : " The visit without the signal still made off-site requests; the cards below describe each visit."
-          : baselineSignal && variantSignal
-            ? " Both visits still recorded review-worthy activity of their own; the cards below describe what remained."
-            : baselineSignal
-              ? " The visit without the signal recorded review-worthy activity; the cards below describe each visit."
-              : variantSignal
-                ? " The visit with the signal recorded review-worthy activity; the cards below describe each visit."
-                : " The visit without the signal still made off-site requests; the cards below describe each visit.";
+      const scope = baselineSignal === null || variantSignal === null
+        ? pairFacts.some(carriesReviewSignal) ? "At least one visit" : ""
+        : baselineSignal && variantSignal ? "Both visits" : baselineSignal
+          ? "The visit without the signal" : variantSignal ? "The visit with the signal" : "";
+      const reviewSignalNote = (scope ? ` ${scope} recorded activity worth reviewing.` : "") +
+        ' Cards show the visit without the signal. Switch visits in "Evidence shown".';
       // Pair-framed: the stat chips stay on the lead (baseline) run, so the
       // evidence switcher default stays there too (no focusArm).
       return finish(
@@ -870,7 +885,7 @@ function buildUncorrectedReportHeadline(
         // requests the page made to other sites, not requests the site got.
         // The counts travel with the percentage: a pair-scope share text quotes no chips.
         `${domain} made ${reductionPct}% fewer off-site requests (${n(before)} → ${n(after)}) in the visit configured with a privacy signal.`,
-        `In the visit configured with Global Privacy Control, off-site requests were ${reductionPct}% lower (${n(before)} → ${n(after)}). An observed difference for this pair of visits, not proof the site honors or received the signal.${reviewSignalNote}`,
+        `With Global Privacy Control configured, off-site requests were ${reductionPct}% lower (${n(before)} → ${n(after)}). This is not proof the site honors or received the signal.${reviewSignalNote}`,
         undefined,
         undefined,
         { story: "comparison", runScope: "pair" }
@@ -883,40 +898,14 @@ function buildUncorrectedReportHeadline(
     const after = arms.variant.counts.thirdPartyRequests;
     const removed = Math.max(0, before - after);
     const total = arms.baseline.counts.totalRequests;
-    // The engine-blocked count (block simulation, variant run) and the total
-    // third-party reduction are DIFFERENT measurements: blocking one script
-    // also prevents its follow-on requests from ever starting, so the
-    // reduction usually exceeds the direct blocks. Say both, never blend them.
     const engineBlocks = shieldsRunMeasurement(arms.variant);
     if (removed > 0) {
-      // "The remaining difference" exists only while the reduction is at
-      // least the direct blocks. A visit can also record MORE direct blocks
-      // than its net reduction (a blocked request retried, or other requests
-      // appearing in the blocking visit); there the residual is negative and
-      // the sentence must say how, not point at a remainder that is not there.
-      const engineNote =
-        engineBlocks && engineBlocks.kind === "engine-blocked"
-          ? engineBlocks.count < removed
-            ? ` The blocker directly stopped ${plural(engineBlocks.count, "request")}; the remaining difference may include follow-on requests that never started once their sources were blocked, plus run-to-run variance.`
-            : ` The blocker directly stopped ${plural(engineBlocks.count, "request")}, ${
-                engineBlocks.count === removed ? "as many as" : "more than"
-              } the net difference: a blocked request can be retried or replaced by another, and counts vary from run to run.`
-          : "";
-      // The social card's note follows the same three cases: a remainder
-      // exists only while the direct blocks are fewer than the reduction.
-      const compactEngineNote =
-        engineBlocks && engineBlocks.kind === "engine-blocked"
-          ? engineBlocks.count < removed
-            ? ` The engine directly stopped ${plural(
-                engineBlocks.count,
-                "request"
-              )}; the difference may also include prevented follow-on requests and run-to-run variance.`
-            : ` The engine directly stopped ${plural(engineBlocks.count, "request")}, ${
-                engineBlocks.count === removed ? "as many as" : "more than"
-              } the net difference; counts also vary from run to run.`
-          : " This is an observed difference between two visits and may include run-to-run variance.";
+      const engineNote = engineBlockNote(engineBlocks);
+      const compactEngineNote = engineBlocks?.kind === "engine-blocked" && engineBlocks.count > 0
+        ? ` The engine directly blocked ${plural(engineBlocks.count, "request")} across all hosts. Third-party totals also reflect run-to-run variance.`
+        : engineNote || " Visit totals can vary between runs.";
       const compactSubhead =
-        `Brave-list block simulation in this scanner, not a live Brave-browser visit: ` +
+        `Brave-list simulation, not a live Brave-browser visit: ` +
         `${plural(total, "request")} without blocking; ${plural(
           removed,
           "fewer third-party request"
@@ -953,29 +942,28 @@ function buildUncorrectedReportHeadline(
     }
   }
 
-  // A recorded response qualifies delivery of a request, but neither dispatch
-  // nor response establishes the request's purpose or payload meaning.
-  const receiptClause = (names: string, total: number, answeredCount: number): string =>
-    requestState === "censored"
-      ? `Retained request rows include ${names}; ${answeredCount} of the retained service matches recorded responses`
-      : answeredCount === total
-      ? `${names} recorded responses`
-      : answeredCount > 0
-        ? `${names} had requests dispatched (${answeredCount} recorded responses; the rest recorded no response)`
-        : `${names} had requests dispatched, though no response was recorded`;
+  const answeredCount = trackingEntities.filter(e => respondedEntities.has(e.entity)).length;
+  const serviceAction = answeredCount === trackingEntities.length ? "contacted" : "sent requests to";
+  const receipt = (names: string) =>
+    `${requestState === "censored" ? "Retained rows" : "Requests"} matched ${names}. ` +
+    `Responses were recorded for ${n(answeredCount)} of ${plural(trackingEntities.length, "service")}.` +
+    (answeredCount < trackingEntities.length ? " Other deliveries are unconfirmed." : "");
+  const visitTotals = () =>
+    `Across all destinations, this visit recorded ${retainedCountPhrase(
+      run.counts.thirdPartyRequests, "cross-site request", "cross-site requests", requestState
+    )} to ${retainedCountPhrase(run.counts.thirdPartyDomains, "host", "hosts", requestState)}.`;
+
+  const compactMatches = phaseNotes.note ? undefined :
+    `${requestState === "censored" ? "In the retained log, responses" : "Responses"} were recorded for ${n(answeredCount)} of ${plural(trackingEntities.length, "matched service")}. ` +
+    "Catalog matches alone cannot establish purpose or delivery." +
+    (sameOrganizationNote ? " The count excludes services grouped with the site by ownership." : "");
 
   if (platforms.length > 0) {
-    const answeredPlatforms = platforms.filter((platform) => respondedEntities.has(platform));
-    const clause =
-      trackingEntities.length > 0
-        ? receiptClause(
-            plural(trackingEntities.length, "distinct catalogued tracking-service entity", "distinct catalogued tracking-service entities"),
-            trackingEntities.length,
-            trackingEntities.filter((entity) => respondedEntities.has(entity.entity)).length
-          )
-        : receiptClause("Catalogued platform domains", platforms.length, answeredPlatforms.length);
-    // A named platform whose every row came during the typing test, while
-    // others' rows came in page load, is named apart (H-15.1, walgreens).
+    const clause = receipt(plural(trackingEntities.length, "distinct catalogued tracking-related service"));
+    const platformDomains = (names: string[]) => names.length <= 3
+      ? `${joinNames(names)} domains`
+      : `domains of ${joinNames(names.slice(0, 3))} and ${n(names.length - 3)} more ${names.length === 4 ? "platform" : "platforms"}`;
+    const action = platforms.every(p => respondedEntities.has(p)) ? "contacted" : "sent requests to";
     const probeOnlyPlatforms = platforms.filter((platform) => {
       const split = phaseNotes.perPlatform.get(platform);
       return split !== undefined && allDuringProbe(split);
@@ -984,27 +972,23 @@ function buildUncorrectedReportHeadline(
     return finish(
       platforms.length >= 3 ? "alarm" : "warn",
       requestState === "censored"
-        ? `${domain}'s retained request log includes catalogued ${joinNames(platforms)} domains.`
-        : unknownLead(`catalogued ${joinNames(platforms)} domains`) ??
+        ? `${domain}'s retained request log includes catalogued ${platformDomains(platforms)}.`
+        : unknownLead(`catalogued ${platformDomains(platforms)}`) ??
           (allDuringProbe(phaseNotes.platforms)
-            ? `${domain}'s requests to catalogued ${joinNames(platforms)} domains were all recorded during the scanner's typing test.`
+            ? `${domain}'s requests to catalogued ${platformDomains(platforms)} were all recorded during the scanner's typing test.`
             : probeOnlyPlatforms.length > 0 && pageLoadPlatforms.length > 0
-              ? `${domain} contacted catalogued ${joinNames(pageLoadPlatforms)} domains during ${visitPhrase}, and ${joinNames(probeOnlyPlatforms)} domains only during the scanner's typing test.`
-              : `${domain} contacted catalogued ${joinNames(platforms)} domains during ${visitPhrase}.`),
-      withPhaseNote(`${clause} across ${retainedCountPhrase(
-        run.counts.thirdPartyDomains,
-        "cross-site domain",
-        "cross-site domains",
-        requestState
-      )}. A catalog match identifies the service domain, not why the request occurred or what it carried.${sameOrganizationNote}${extraNote}`),
+              ? `${domain} ${action} catalogued ${platformDomains(pageLoadPlatforms)} during ${visitPhrase}, and ${platformDomains(probeOnlyPlatforms)} only during the scanner's typing test.`
+              : `${domain} ${action} catalogued ${platformDomains(platforms)} during ${visitPhrase}.`),
+      withPhaseNote(`${clause} ${visitTotals()} A catalog match identifies the service domain, not why the request occurred or what it carried.${sameOrganizationNote}${extraNote}`),
       undefined,
       undefined,
-      { countsCrossSite: true }
+      { countsCrossSite: true },
+      compactMatches
     );
   }
 
   if (trackingEntities.length > 0) {
-    const answeredCount = trackingEntities.filter((entity) => respondedEntities.has(entity.entity)).length;
+
     return finish(
       trackingEntities.length >= 6 ? "warn" : "info",
       requestState === "censored"
@@ -1018,32 +1002,15 @@ function buildUncorrectedReportHeadline(
                 trackingEntities.length,
                 "distinct catalogued tracking-related service"
               )} were all recorded during the scanner's typing test.`
-            : `${domain} contacted ${plural(
+            : `${domain} ${serviceAction} ${plural(
                 trackingEntities.length,
                 "distinct catalogued tracking-related service"
               )} during ${visitPhrase}.`),
-      withPhaseNote(`${
-        requestState === "censored"
-          ? `Retained rows include ${joinNames(trackingNames)} (${answeredCount} recorded responses)`
-          : answeredCount === trackingEntities.length
-          ? `${joinNames(trackingNames)} recorded responses`
-          : answeredCount > 0
-            ? `${joinNames(trackingNames)} had requests dispatched (${answeredCount} recorded responses; the rest recorded no response)`
-            : `${joinNames(trackingNames)} had requests dispatched with no recorded response`
-      }: ${retainedCountPhrase(
-        run.counts.thirdPartyRequests,
-        "request",
-        "requests",
-        requestState
-      )} went to ${retainedCountPhrase(
-        run.counts.thirdPartyDomains,
-        "cross-site domain",
-        "cross-site domains",
-        requestState
-      )}. Catalog labels do not prove the purpose of an individual request or that profiling occurred.${sameOrganizationNote}${extraNote}`),
+      withPhaseNote(`${receipt(joinNames(trackingNames))} ${visitTotals()} Catalog labels do not prove the purpose of an individual request or that profiling occurred.${sameOrganizationNote}${extraNote}`),
       undefined,
       undefined,
-      { countsCrossSite: true }
+      { countsCrossSite: true },
+      compactMatches
     );
   }
 
@@ -1068,11 +1035,11 @@ function buildUncorrectedReportHeadline(
             })
           )
             ? `${domain}'s requests to catalogued services on separate ${sameOrganization} domains were all recorded during the scanner's typing test.`
-            : `${domain} contacted catalogued services on separate ${sameOrganization} domains.`),
+            : `${domain} ${sameOrganizationTrackingEntities.every(e => respondedEntities.has(e.entity)) ? "contacted" : "sent requests to"} catalogued services on separate ${sameOrganization} domains.`),
       `${requestState === "censored" ? "At least " : ""}${plural(
         ownership.sameOrganizationDomainCount,
-        "request destination"
-      )} crossed a registrable-domain boundary, but the reviewed ownership map groups the destination with the site's own organization. This is not evidence of disclosure to an outside company, and the catalog label does not prove request purpose.${extraNote}`
+        "catalogued cross-site host"
+      )} crossed a registrable-domain boundary, but the reviewed ownership map groups ${ownership.sameOrganizationDomainCount === 1 ? "it" : "them"} with the site's own organization. This is not evidence of disclosure to an outside company, and the catalog label does not prove request purpose.${extraNote}`
     );
   }
 
@@ -1229,7 +1196,7 @@ function buildUncorrectedReportHeadline(
                 run.counts.thirdPartyDomains,
                 "host"
               )}, not classified as tracking.`
-            : `${domain} contacted ${plural(
+            : `${domain} ${new Set(run.evidence.requests.filter(r => r.thirdParty && r.status !== null).map(r => r.domain)).size === run.counts.thirdPartyDomains ? "contacted" : "sent requests to"} ${plural(
                 run.counts.thirdPartyDomains,
                 "cross-site host"
               )} that the service catalog did not classify as tracking.`),
@@ -1271,7 +1238,7 @@ function buildUncorrectedReportHeadline(
   ) {
     completedAbsenceClaims.push("third-party-services", "named-platforms");
     completedAbsenceParts.push(
-      "the request log recorded no cross-site hosts or catalogued tracking-related services"
+      "the request log recorded no cross-site hosts"
     );
   }
   if (
@@ -1358,7 +1325,7 @@ function buildUncorrectedReportHeadline(
         : undefined;
     return finish(
       "info",
-      completedAbsenceParts.length > 0
+      completedAbsenceParts.length > 0 && facts.strongestObservedSeverity === "ok"
         ? `${domain}'s completed measurements recorded no listed activity, but another check is incomplete.`
         : `${domain}'s scan completed some measurements, but another check is incomplete.`,
       `${completedAbsenceSentence ? `${completedAbsenceSentence} ` : ""}${
@@ -1463,18 +1430,11 @@ function buildUncorrectedReportHeadline(
   }
 
   const calmStats: ReportHeadlineStat[] = stats.length > 0 ? stats : [{ label: "third-party requests", value: "0", emphasis: true }];
-  const rawFingerprintNote =
-    run.counts.fingerprintEvents > 0
-      ? ` The observer recorded ${plural(
-          run.counts.fingerprintEvents,
-          "browser-API event used by the fingerprinting heuristics",
-          "browser-API events used by the fingerprinting heuristics"
-        )}, but none met a detector's fingerprinting threshold.`
-      : "";
+
   return finish(
     "calm",
     `${domain} showed few catalogued or fingerprint-like signals in ${visitPhrase}.`,
-    `${observedAbsence}.${rawFingerprintNote || " No fingerprint-observer events showed up either."}`,
+    `${observedAbsence}. No fingerprint-observer events showed up either.`,
     calmStats,
     undefined,
     {
@@ -1523,7 +1483,7 @@ function buildStats(facts: RunFacts, trackingCount: number): ReportHeadlineStat[
     });
   } else if (run.counts.thirdPartyDomains > 0) {
     stats.push({
-      label: run.counts.thirdPartyDomains === 1 ? "cross-site domain" : "cross-site domains",
+      label: run.counts.thirdPartyDomains === 1 ? "cross-site host" : "cross-site hosts",
       value: retainedCountLabel(run.counts.thirdPartyDomains, requestState),
       emphasis: true
     });

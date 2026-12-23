@@ -706,7 +706,7 @@ test("the incomplete-checks sentences stay within 30 words whatever checks a vis
   const words = (text: string) => (text.match(/\S+/g) ?? []).length;
   const arm = (label: string, runLabel: "baseline" | "variant" | "single", lost: ReadonlySet<string>): ArmRun => ({
     label,
-    run: { label: runLabel, warnings: [] } as unknown as ArmRun["run"],
+    run: { label: runLabel, warnings: [], evidence: { requests: [] } } as unknown as ArmRun["run"],
     facts: {
       claims: Object.fromEntries(claims.map((claim) => [claim, { blockers: lost.has(claim) ? ["family-censored"] : [] }]))
     } as unknown as ArmRun["facts"]
@@ -773,4 +773,17 @@ test("the visit summary stays on the server, out of every client bundle", () => 
     assert.match(source, /from "@\/lib\/report-visit-summary"/, route);
     assert.match(source, /from "@\/app\/_components\/report-visit-summary-block"/, route);
   }
+});
+
+test("the visit limit identifies unfinished network activity and missing responses by arm", () => {
+  const page = v1Result(["The page did not reach network idle before the scan window ended."]);
+  const view = viewFromV1Report(shieldsPair(page, v1Result([])));
+  view.runs[1].evidence.requests.push({
+    id: 1, domain: "{invalid-host}", method: "GET", url: "{invalid-url}", thirdParty: true,
+    status: null, resourceType: "script", startedAtMs: 0, tracker: null
+  });
+  const text = visitLimitText(summaryFor(view).limits.find(limit => limit.id === "page-activity")!);
+  assert.match(text, /network went quiet in the .+ visit/);
+  assert.match(text, /1 of 1 unblocked request rows had no recorded response/);
+  assert.match(text, /hosts in the .+ visit were withheld/);
 });

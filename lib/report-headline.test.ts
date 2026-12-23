@@ -146,7 +146,7 @@ test("escalates to alarm when three or more major platforms appear", () => {
 
   const headline = buildReportHeadline(viewFromV1Report(result));
   assert.equal(headline.tone, "alarm");
-  assert.match(headline.headline, /news\.example contacted catalogued Google, Meta and TikTok, \+1 more domains during this visit\./);
+  assert.match(headline.headline, /news\.example contacted catalogued domains of Google, Meta and TikTok and 1 more platform during this visit\./);
 });
 
 test("falls back to a tracking-company count when no major platform matches", () => {
@@ -345,7 +345,7 @@ test("a GPC pair that did not move says so, instead of claiming a difference", (
 
   const headline = buildReportHeadline(viewFromV1Report(gpcPair(same(), same())));
   assert.match(headline.subhead, /4 third-party requests, versus 4 without the signal/);
-  assert.match(headline.subhead, /No difference between this pair of visits/);
+  assert.match(headline.subhead, /Both visits had the same request count and matched service names/);
   assert.doesNotMatch(
     headline.subhead,
     /An observed difference/,
@@ -353,7 +353,7 @@ test("a GPC pair that did not move says so, instead of claiming a difference", (
   );
   assert.match(
     headline.subhead,
-    /request counts cannot show whether data sales stopped/,
+    /Request counts cannot show whether data sales stopped/,
     "the limitation is the half that must survive in both branches"
   );
 });
@@ -394,7 +394,7 @@ test("a GPC comparison that pulled back keeps its number but never reassures ove
     "respectful.example made 100% fewer off-site requests (100 → 0) in the visit configured with a privacy signal."
   );
   assert.match(headline.subhead, /not proof the site honors or received the signal/);
-  assert.match(headline.subhead, /The visit without the signal still made off-site requests/);
+  assert.match(headline.subhead, /Cards show the visit without the signal/);
   assert.ok(headline.subhead.length <= 300, `subhead must fit the social card: ${headline.subhead.length}`);
 
   const withCorpus = validateReportPresentation(view, makeCorpus(60));
@@ -429,7 +429,7 @@ test("a large GPC reduction over a still-loud pair is not reassuring", () => {
   assert.match(headline.headline, /made 75% fewer off-site requests \(400 → 100\) in the visit configured with a privacy signal\./);
   assert.equal(headline.tone, "info");
   assert.equal(headline.semantic.reassuring, false);
-  assert.match(headline.subhead, /Both visits still recorded review-worthy activity of their own/);
+  assert.match(headline.subhead, /Both visits recorded activity worth reviewing/);
   assertPairShareTextCarriesNoChips(headline);
 });
 
@@ -454,13 +454,13 @@ test("a GPC reduction says \"Both visits\" only when each visit carries a review
     });
 
   const baselineOnly = buildReportHeadline(viewFromV1Report(gpcPair(loud(), quiet(0))));
-  assert.match(baselineOnly.subhead, /The visit without the signal recorded review-worthy activity;/);
+  assert.match(baselineOnly.subhead, /The visit without the signal recorded activity worth reviewing/);
   // No claim about the other visit either way: its board weighs cards this sentence does not read.
   assert.doesNotMatch(baselineOnly.subhead, /Both visits|Only the visit/);
   assert.ok(baselineOnly.subhead.length <= 300, `subhead must fit the social card: ${baselineOnly.subhead.length}`);
 
   const both = buildReportHeadline(viewFromV1Report(gpcPair(loud(), { ...loud(), summary: { ...loud().summary, thirdPartyRequests: 100 } })));
-  assert.match(both.subhead, /Both visits still recorded review-worthy activity of their own/);
+  assert.match(both.subhead, /Both visits recorded activity worth reviewing/);
   assert.ok(both.subhead.length <= 300, `subhead must fit the social card: ${both.subhead.length}`);
 });
 
@@ -491,7 +491,8 @@ test("the GPC alarm counts tracking companies from the GPC-on visit, not the bas
   // bound. Pointing the negative assertion at the subhead too would have left a
   // pattern that can no longer appear there, i.e. a guard that passes because
   // it cannot fail.
-  assert.match(headline.headline, /still contacted 1 distinct catalogued tracking-related service\b/);
+  assert.match(headline.headline, /contacted 1 distinct catalogued tracking-related service\b/);
+  assert.doesNotMatch(headline.headline, /still/);
   assert.doesNotMatch(headline.headline, /3 distinct catalogued tracking-related services/);
   // The stat chips and share text sit next to the sentence, so they must quote
   // the same GPC-on visit, not the baseline's three companies.
@@ -587,17 +588,17 @@ test("a Shields headline names no remaining difference when direct blocks exceed
   };
   const headline = buildReportHeadline(viewFromV1Report(shieldsPair(baseline, variant)));
   assert.match(headline.headline, /7 fewer third-party requests/);
-  assert.match(headline.subhead, /directly stopped 24 requests, more than the net difference/);
+  assert.match(headline.subhead, /directly blocked 24 requests across all hosts/);
   assert.doesNotMatch(headline.subhead, /the remaining difference/);
   // The social card carries the same case, not the remainder wording.
-  assert.match(headline.compactSubhead ?? "", /directly stopped 24 requests, more than the net difference; counts also vary/);
+  assert.match(headline.compactSubhead ?? "", /directly blocked 24 requests across all hosts/);
   assert.doesNotMatch(headline.compactSubhead ?? "", /may also include prevented follow-on requests/);
 
   // Equal: the remainder is zero, so neither surface points at one.
   variant.summary = { ...variant.summary, shieldsBlockedRequests: 7 };
   const equal = buildReportHeadline(viewFromV1Report(shieldsPair(baseline, variant)));
-  assert.match(equal.subhead, /directly stopped 7 requests, as many as the net difference/);
-  assert.match(equal.compactSubhead ?? "", /directly stopped 7 requests, as many as the net difference/);
+  assert.match(equal.subhead, /directly blocked 7 requests across all hosts/);
+  assert.match(equal.compactSubhead ?? "", /directly blocked 7 requests across all hosts/);
   assert.doesNotMatch(`${equal.subhead} ${equal.compactSubhead}`, /remaining difference|may also include prevented/);
 });
 
@@ -625,7 +626,7 @@ test("a Shields comparison names the direct engine blocks separately from the re
   assert.match(headline.headline, /55 fewer third-party requests/);
   // The direct-abort count and the total reduction are different measurements
   // and must appear as two separately-labeled numbers, never blended.
-  assert.match(headline.subhead, /directly stopped 12 requests/);
+  assert.match(headline.subhead, /directly blocked 12 requests/);
   // The residual is NOT established to be follow-on prevention: it can also be
   // ordinary run variance, so the wording must stay hedged.
   assert.match(headline.subhead, /may include follow-on requests/);
@@ -1006,7 +1007,7 @@ test("an unverified legacy consent pair keeps unanswered traffic in raw send-onl
 
   const headline = buildReportHeadline(viewFromV1Report(consentPair(acceptRun, rejectRun)));
   assert.equal(headline.headline, "The log of the shop.example visit labeled Accept-all click, which included a consent click, lists 1 distinct catalogued tracking-related service.");
-  assert.match(headline.subhead, /had requests dispatched with no recorded response/);
+  assert.match(headline.subhead, /Responses were recorded for 0 of 1 service/);
   assert.doesNotMatch(`${headline.headline} ${headline.subhead}`, /received requests|still reached|Reject all|Accept all/);
 });
 
@@ -1138,7 +1139,7 @@ test("tracker requests the report's own phase tags place before the click are wo
   assert.equal(beforeCard.level, "info");
   assert.equal(
     beforeCard.title,
-    "1 distinct catalogued tracking-related service was contacted before the click in the visit that clicked Reject all"
+    "Requests to 1 distinct catalogued tracking-related service preceded the click in the visit that clicked Reject all"
   );
 
   // One request in the phase where the scanner clicked: "before" is no longer shown, and the whole-visit wording stands.
@@ -1201,12 +1202,12 @@ test("the same-organization headline words an incomplete request log as retained
   });
   const complete = buildReportHeadline(viewFromV1Report(result));
   assert.equal(complete.headline, "youtube.com contacted catalogued services on separate Google domains.");
-  assert.match(complete.subhead, /^1 request destination crossed/);
+  assert.match(complete.subhead, /^1 catalogued cross-site host crossed/);
 
   result.warnings = ["Blocked a request that could not be verified as public: http://example.com/{seg}"];
   const incomplete = buildReportHeadline(viewFromV1Report(result));
   assert.equal(incomplete.headline, "youtube.com's retained request log includes catalogued services on separate Google domains.");
-  assert.match(incomplete.subhead, /^At least 1 request destination crossed/);
+  assert.match(incomplete.subhead, /^At least 1 catalogued cross-site host crossed/);
 });
 
 test("a denied pair never tells the consent story, even with both clicks verified", () => {
@@ -1255,7 +1256,7 @@ test("a verified consent pair leads with the Reject-all visit when only the clas
 
   const allowedView = verifiedConsentView({ acceptTrackers: true, rejectTrackers: true, classification: true });
   const allowed = buildReportHeadline(allowedView);
-  assert.match(allowed.headline, /^example\.com still contacted 1 distinct/);
+  assert.match(allowed.headline, /^example\.com contacted 1 distinct/);
   assert.match(allowed.subhead, /The diff lists the services that appeared only in the visit that clicked Accept all\.$/);
   // Under that family the card states the Accept-all count in a sentence of
   // its own. As a second parenthetical after the response qualification's
@@ -1891,8 +1892,8 @@ test("platforms whose requests all went unanswered get attempt wording, not rece
   });
 
   const headline = buildReportHeadline(viewFromV1Report(result));
-  assert.match(headline.headline, /shop\.example contacted catalogued Google and Meta domains during this visit\./);
-  assert.match(headline.subhead, /had requests dispatched, though no response was recorded/);
+  assert.match(headline.headline, /shop\.example sent requests to catalogued Google and Meta domains during this visit\./);
+  assert.match(headline.subhead, /Responses were recorded for 0 of 2 services/);
 });
 
 test("a mixed answered/unanswered platform set names only the answered platforms as told", () => {
@@ -1907,8 +1908,8 @@ test("a mixed answered/unanswered platform set names only the answered platforms
   });
 
   const headline = buildReportHeadline(viewFromV1Report(result));
-  assert.match(headline.headline, /shop\.example contacted catalogued Google and Meta domains during this visit\./);
-  assert.match(headline.subhead, /1 recorded responses; the rest recorded no response/);
+  assert.match(headline.headline, /shop\.example sent requests to catalogued Google and Meta domains during this visit\./);
+  assert.match(headline.subhead, /Responses were recorded for 1 of 2 services/);
 });
 
 test("unanswered tracking companies get sent-not-shared wording", () => {
@@ -1922,8 +1923,8 @@ test("unanswered tracking companies get sent-not-shared wording", () => {
   });
 
   const headline = buildReportHeadline(viewFromV1Report(result));
-  assert.match(headline.headline, /shop\.example contacted 1 distinct catalogued tracking-related service during this visit\./);
-  assert.match(headline.subhead, /had requests dispatched with no recorded response/);
+  assert.match(headline.headline, /shop\.example sent requests to 1 distinct catalogued tracking-related service during this visit\./);
+  assert.match(headline.subhead, /Responses were recorded for 0 of 1 service/);
 });
 
 test("reportPageTitle prefixes the domain only when the headline does not already name the site", () => {
@@ -2010,8 +2011,51 @@ test("a GPC pair with requests left never reads 100% fewer, and its lead carries
   const lead = (before: number, after: number) => buildReportHeadline(viewFromV1Report(gpcPair(visit(before), visit(after))));
   const capped = lead(250, 1);
   assert.equal(capped.headline, "example.com made 99% fewer off-site requests (250 → 1) in the visit configured with a privacy signal.");
-  assert.match(capped.subhead, /^In the visit configured with Global Privacy Control, off-site requests were 99% lower \(250 → 1\)\./);
+  assert.match(capped.subhead, /^With Global Privacy Control configured, off-site requests were 99% lower \(250 → 1\)\./);
   assert.ok(capped.shareText.startsWith(capped.headline), "the share text travels with the counts");
   assert.match(lead(200, 1).headline, /made 99% fewer off-site requests \(200 → 1\)/);
   assert.match(lead(100, 0).headline, /made 100% fewer off-site requests \(100 → 0\)/);
+});
+
+test("an equal GPC request count does not establish equal service identities", () => {
+  const arm = (name: string) => makeResult({
+    domains: [makeTrackerDomain("cdn.example", 4, name, "analytics")],
+    thirdPartyRequests: 4, thirdPartyDomains: 1
+  });
+  const report = buildReportHeadline(viewFromV1Report(gpcPair(arm("First"), arm("Second"))));
+  assert.doesNotMatch(report.headline, /still/);
+  assert.match(report.subhead, /matched service names differed/);
+});
+
+test("a Reject-all alias or own-organization match precludes a clean absence", () => {
+  for (const alias of [true, false]) {
+    const view = verifiedConsentView({ acceptTrackers: true, rejectTrackers: !alias, classification: true });
+    const reject = view.runs[1];
+    if (alias) {
+      reject.evidence.cnameCloaks = [{
+        host: "metrics.example.org", cname: "tracker.example.net",
+        tracker: makeTrackerDomain("tracker.example.net", 1, "Tracker", "analytics").tracker!
+      }];
+    } else {
+      reject.domain = "google.com";
+    }
+    const headline = buildReportHeadline(view);
+    const card = buildFindings(view, null, undefined, "variant").find(c => c.id === "consent-comparison")!;
+    const context = alias ? /DNS alias/ : /own organization/;
+    assert.match(headline.subhead, context);
+    assert.ok(!headline.semantic.absenceClaims.includes("third-party-services"));
+    assert.match(card.lead, context);
+    assert.equal(card.level, "info");
+  }
+});
+
+test("cross-site totals belong to the whole visit and a service without a response is an attempt", () => {
+  const result = makeResult({
+    domains: [makeTrackerDomain("analytics.example", 1, "Example", "analytics")],
+    thirdPartyRequests: 15, thirdPartyDomains: 4
+  });
+  result.requests.forEach(r => { r.status = null; });
+  const { headline, subhead } = buildReportHeadline(viewFromV1Report(result));
+  assert.match(headline, /sent requests to/);
+  assert.match(subhead, /0 of 1 service\. Other deliveries are unconfirmed\. Across all .*15 cross-site requests to 4 hosts/);
 });

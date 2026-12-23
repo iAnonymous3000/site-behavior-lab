@@ -593,13 +593,31 @@ Advertising-pixel event decoding reads the events Meta/TikTok/X pixels fire from
 
 ### The privacy-policy cross-check
 
+Historical reads made between `dca67976` (24 July 2026 UTC) and
+`f7370fb5` (23 September) could include script, style, template and
+noscript text. A loader can name a company without a reader seeing that
+name. The stored match lists and quotes cannot identify where a match
+came from. For visits in that interval before detector @7, the reader
+withholds the cross-check when it sees positive name or statement matches.
+This affects 220 policy cards in the 23 December review, including 218
+that previously counted companies as named. It does not establish that
+any particular match came from code.
+
+A separate caution applies when another visit in the report read more
+than twice as much policy text at the same displayed address. The reader
+withholds the shorter read's cross-check. The ratio is a conservative
+review threshold. Redacted URLs can coincide and pages can change, so
+the difference alone cannot prove a partial load. A check of a selling
+or sharing statement also needs usable pixel evidence before it can
+report no observed contradiction.
+
 In the Node measurement pipeline, `policy-text-cross-check@16` treats
 consecutive spaces, tabs and line breaks as a single space when matching
 service names. A PDF can split a name into several text items. HTML can
 also contain more whitespace than a reader sees. Earlier summaries retain
 the match lists without the full text. If a service could have been named
 by a multiword alias, an earlier non-match is unknown. Positive matches
-remain visible. The new rule changes neither the recorded length nor the
+remain visible subject to the historical exceptions above. The new rule changes neither the recorded length nor the
 limit on the original text. Compare detector findings only within the
 same detector version. This change is separate from v3 policy discovery.
 
@@ -650,6 +668,17 @@ Brave's actual blocking would require paired browser measurements.
 It is Site Behavior Lab's list-based simulation, and on a page's requests to its own site it can differ from Brave Standard. The simulation applies every list to every request. Brave's default Standard setting drops the matches of its two large default lists (Brave Default Adblock Filters and Brave Default Privacy Filters) for a request that is same-site with the document that made it, and keeps three small lists on for such requests (Brave First Party Adblock Filters, the cookie notice blocker and the mobile app promo blocker), per brave-core at `c664e847` (`components/brave_shields/content/browser/ad_block_engine_wrapper.cc`, with the `kBraveAdblockDefault1pBlocking` feature disabled by default). Brave's published policy says Standard applies no network-level list blocking to first-party requests at all; its Aggressive setting applies the lists to them. In the last 300 committed reports by name (2026-09-07 to 2026-10-19), 1,205 of 13,874 matched requests (8.7%, in 168 reports) were to the page's own site, and in 39 reports they were the only matches. On everydayhealth.com on 2026-10-25, Brave Stable 1.98.60 in Standard mode loaded the site's own `gtm.js`, `gtag/js` and five GA4 beacons, all of which the simulation's engine would block. Report counts are not adjusted for this difference. The snapshot also includes "Brave IOS-Specific Filters", a default-enabled list that Brave loads only on iOS and never on desktop; none of 22,298 matches in local measurements depended on it.
 
 ### What a result does not generalize to
+
+A completed visit can end before network activity settles. The reader
+flags the scanner's time-window warning and visits where more than half
+of retained unblocked requests have no recorded response. A withheld
+host label can stand for different destinations. Even a successful
+response does not recover the name. A count of cross-site hosts uses
+the labels the visit retained, including distinct subdomains. The count
+of service matches may cover only part of that traffic. Ownership groups
+now include linkedin.com and licdn.com, based on [LinkedIn Engineering's
+account of its CDN](https://www.linkedin.com/blog/engineering/archive/connection-coalescing).
+These domains still count as crossing a registrable-domain boundary.
 
 Differences in either comparison can also reflect timing, experiments, cache state, consent state, or bot detection. Comparisons count as two rate-limit tokens and hold one scan slot until both visits finish. Results are not universal claims about what every visitor will receive. Sites can vary behavior by browser, region, IP reputation, account state, consent state, automation detection, or time.
 

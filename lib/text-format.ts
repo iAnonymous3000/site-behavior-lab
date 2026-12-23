@@ -43,7 +43,7 @@ export function humanList(items: string[], limit = 3): string {
  * wire keeps the exact recorded shape.
  */
 export function displayHost(host: string): string {
-  if (host.toLowerCase() === "{invalid-host}") return "host unavailable";
+  if (host.toLowerCase() === "{invalid-host}") return "host withheld";
   return host.replace(/\{label\}/gi, "*");
 }
 

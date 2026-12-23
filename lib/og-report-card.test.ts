@@ -105,8 +105,8 @@ test("an over-limit Shields OG report keeps its complete qualification in bounde
   assert.match(subhead, new RegExp(`${arms.baseline.counts.totalRequests.toLocaleString("en-US")} requests? without blocking`));
   assert.match(subhead, new RegExp(`${removed.toLocaleString("en-US")} fewer third-party requests?`));
   if (engineBlocks?.kind === "engine-blocked") {
-    assert.match(subhead, new RegExp(`directly stopped ${engineBlocks.count.toLocaleString("en-US")} requests?`));
-    assert.match(subhead, /prevented follow-on requests/);
+    assert.match(subhead, new RegExp(`directly blocked ${engineBlocks.count.toLocaleString("en-US")} requests?`));
+    assert.match(subhead, /across all hosts/);
   }
   assert.match(subhead, /run-to-run variance/);
   assert.ok(subhead.length <= og.OG_REPORT_SUBHEAD_MAX_CHARACTERS);

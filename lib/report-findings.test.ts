@@ -463,8 +463,8 @@ test("receipt wording attributes a shared-host response to its exact request ent
   const view = viewFromV1Report(read.stored.report);
 
   const headline = buildReportHeadline(view);
-  assert.match(headline.headline, /contacted catalogued Pinterest domains/);
-  assert.match(headline.subhead, /had requests dispatched, though no response was recorded/);
+  assert.match(headline.headline, /sent requests to catalogued Pinterest domains/);
+  assert.match(headline.subhead, /Responses were recorded for 0 of 1 service/);
   assert.doesNotMatch(headline.subhead, /Pinterest recorded responses/);
 
   const services = byId(buildFindings(view, null), "third-party-services");
@@ -1163,7 +1163,7 @@ test("a board that names no major platform carries the approved no-platform sent
   // would print no limit, and a check of only the limits a card does print
   // would not see it.
   const sentence =
-    "Major-platform domains were not observed in this single visit; interaction-gated requests could still load for real users.";
+    "Requests to catalogued major-platform domains were absent from this log, but could load after interaction.";
   assert.equal(WHOLE_FINDING_LIMITS.platformsNoneRecorded, sentence);
   const card = byId(buildFindings(viewFromV1Report(makeResult({ firstPartyDomain: "quiet.example" })), null), "named-platforms");
   assert.equal(cardSentences(card.detail)[0], sentence, "the card's string opens with the sentence");
@@ -2309,7 +2309,7 @@ test("a flat Shields result applies only to the selected metrics even when total
   assert.equal(card.title, "No change observed in the selected metrics for Brave-list blocking");
   assert.match(card.lead, /Total requests and direct blocks are separate measures\./);
   assert.match(card.lead, /matching counts for third-party requests, third-party cookies and tracking-related service requests\./);
-  assert.match(card.detail, /directly blocked 13 requests\./);
+  assert.match(card.detail, /directly blocked 13 requests across all hosts\./);
   assertWholeLimit(card, WHOLE_FINDING_LIMITS.shieldsComparisonNoChange);
 });
 
@@ -2337,9 +2337,9 @@ test("the Shields card names no remaining difference when direct blocks exceed t
   assert.match(card.title, /Lower values observed across comparable metrics/);
   assert.match(card.lead, /7 fewer third-party requests/);
   assertWholeLimit(card, WHOLE_FINDING_LIMITS.shieldsComparisonChanged);
-  assert.match(card.detail, /directly blocked 24 requests\./);
+  assert.match(card.detail, /directly blocked 24 requests across all hosts\./);
   assert.doesNotMatch(card.detail, /the remaining difference/);
-  assert.match(card.detail, /can offset or outweigh what blocking removed/);
+  assert.match(card.detail, /The difference covers third-party traffic only/);
 });
 
 test("the Shields comparison card hedges the residual beyond the direct engine blocks", () => {
@@ -3686,7 +3686,7 @@ test("frozen-v1 unclassified services cannot create a tracking-company policy cl
   assert.equal(card.claim?.mode, "unavailable");
 });
 
-test("reports a clean policy check at ok level", () => {
+test("a clean selling or sharing check requires a recorded pixel detector", () => {
   const result = makeResult({});
   result.privacyPolicy = {
     url: "https://example.com/privacy",
@@ -3696,6 +3696,11 @@ test("reports a clean policy check at ok level", () => {
     policyTextLength: 5000
   };
 
+  const limited = byId(buildFindings(viewFromV1Report(result), null), "privacy-policy");
+  assert.equal(limited.level, "info");
+  assert.equal(limited.claim?.mode, "qualified-absence");
+  assert.match(limited.detail, /Pixel evidence was incomplete/);
+  result.pixelEvents = [];
   const card = byId(buildFindings(viewFromV1Report(result), null), "privacy-policy");
   assert.equal(card.level, "ok");
   assert.match(card.title, /no checked statement contradicted/);
@@ -3819,7 +3824,7 @@ test("a policy with no checkable statement never reads as a clean comparison", (
   assert.equal(card.level, "info");
   assert.doesNotMatch(card.title, /no checked statement contradicted/);
   assert.match(card.title, /no statement this scan can check/);
-  assert.match(card.lead, /nothing was compared against this visit's evidence/);
+  assert.match(card.lead, /No policy statement was compared against this visit's evidence/);
   assert.match(card.lead, /not a finding about the site either way/);
   // The honest count stays visible alongside the corrected headline.
   assert.match(card.evidence, /0 checkable statements matched/);
@@ -3891,7 +3896,7 @@ test("an honored-GPC claim is never contradicted by request counts", () => {
   assert.equal(card.methodology, true);
   assert.match(card.title, /it made no statement this scan can check/);
   assert.match(card.evidence, /0 checkable statements matched/);
-  assert.match(card.lead, /nothing was compared against this visit's evidence/);
+  assert.match(card.lead, /No policy statement was compared against this visit's evidence/);
 });
 
 test("a claim kind the board never compares is never counted as checkable", () => {
@@ -4552,7 +4557,7 @@ test("a fingerprint observer that never read a frame cannot publish a clean abse
   );
   assert.equal(card.lead, "The retained evidence holds no calls to the instrumented high-entropy browser APIs.");
   assert.equal(card.claim?.leadScope, "retained-evidence");
-  assert.equal(clean.lead, "The scan did not observe the instrumented high-entropy browser APIs.");
+  assert.equal(clean.lead, "This visit did not observe the instrumented high-entropy browser APIs.");
   assert.equal(clean.claim?.leadScope, "categorical");
   const bottomLine = byId(buildFindings(view, null), "bottom-line");
   assert.doesNotMatch(bottomLine.title, /activity evidence was cut short/);
@@ -5944,6 +5949,7 @@ test("the Tag Manager card names its subject, and the policy card's limit follow
   // contradicted, the limit is how little is checked, in front of all of it.
   const policyResult = (claims: NonNullable<ScanResult["privacyPolicy"]>["claims"]) => {
     const result = makeResult({});
+    result.pixelEvents = [];
     result.privacyPolicy = {
       url: "https://example.com/privacy",
       claims,
@@ -6309,7 +6315,7 @@ test("no card title or sentence opens with a lower-case count phrase", () => {
     "shields-blocked: At least N retained requests matched Brave Shields filter lists",
     "bottom-line: At least N retained requests observed in one controlled visit.",
     "named-platforms: At least N retained requests to these platforms.",
-    "named-platforms: At least N retained cross-site domains seen overall.",
+    "named-platforms: At least N retained cross-site hosts seen overall.",
     "named-platforms: At least N retained cross-site requests mapped to a reviewed same-organization domain family."
   ]) {
     assert.ok(shapes.has(expected), `${expected}\n${[...shapes].join("\n")}`);
@@ -6420,4 +6426,28 @@ test("the reader's cap is the producer's one historical constant, not a copy", (
   const source = readFileSync(path.join(process.cwd(), "lib", "report-findings.ts"), "utf8");
   assert.match(source, /import \{ HISTORICAL_MAX_UNMENTIONED_ENTITIES, MAX_POLICY_TEXT_CHARS, policyEntityAliases \} from "\.\/privacy-policy";/);
   assert.doesNotMatch(source, /unmentionedEntities\.length === 12\b|at most 12 unnamed/);
+});
+
+test("historic page code and substantially shorter paired reads cannot substantiate policy claims", () => {
+  const first = makeResult({ domains: [makeTrackerDomain("analytics.example", 1, "Google", "analytics")] });
+  first.conditions.scannedAt = "2026-08-02T00:00:00.000Z";
+  first.privacyPolicy = {
+    url: "https://example.com/privacy", claims: [], mentionedEntities: ["Google"],
+    unmentionedEntities: [], policyTextLength: 6514
+  };
+  const code = byId(buildFindings(viewFromV1Report(first), null), "privacy-policy");
+  assert.equal(code.claim?.mode, "unavailable");
+  assert.match(code.lead, /page code/);
+  first.conditions.scannedAt = "2026-10-02T00:00:00.000Z";
+  assert.doesNotMatch(byId(buildFindings(viewFromV1Report(first), null), "privacy-policy").lead, /page code/);
+  first.privacyPolicy.mentionedEntities = [];
+  first.privacyPolicy.unmentionedEntities = ["Google"];
+  const second = structuredClone(first);
+  second.privacyPolicy!.policyTextLength = 74081;
+  const pair = viewFromV1Report(gpcPair(first, second));
+  const short = byId(buildFindings(pair, null, undefined, "baseline"), "privacy-policy");
+  assert.equal(short.claim?.mode, "unavailable");
+  assert.match(short.lead, /74,081 characters/);
+  assert.match(short.evidence, /6,514 characters/);
+  assert.doesNotMatch(short.title, /does not appear to name/);
 });

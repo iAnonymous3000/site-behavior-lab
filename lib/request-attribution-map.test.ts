@@ -745,7 +745,7 @@ test("a third-party actor is not the site's", () => {
 test("an unidentifiable host is not the site's", () => {
   for (const marker of ["{invalid-host}", "{INVALID-HOST}"]) {
     const run = partyView("www.site.com", [ownRow(1, "www.site.com"), ownRow(2, marker), attributedTo(3, marker)]);
-    assert.equal(attributionSourceIsSite(run, "host unavailable"), false, `${marker} is drawn as the site's`);
+    assert.equal(attributionSourceIsSite(run, "host withheld"), false, `${marker} is drawn as the site's`);
   }
 });
 

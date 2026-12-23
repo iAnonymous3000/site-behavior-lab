@@ -37,16 +37,19 @@ test("ownership never infers an outside organization from an unreviewed domain",
 });
 
 test("ownership records retain authoritative sources and explicit mapping limits", () => {
-  assert.equal(REVIEWED_OWNERSHIP_VERSION, "reviewed-ownership-v1");
+  assert.equal(REVIEWED_OWNERSHIP_VERSION, "reviewed-ownership-v2");
   const records = reviewedOwnershipRecords();
-  assert.equal(records.length, 2);
+  assert.equal(records.length, 3);
   assert.deepEqual(
     records.map((record) => record.source.url),
     [
       "https://support.google.com/youtube/answer/69961?hl=en",
-      "https://help.x.com/en/using-x/x-videos"
+      "https://help.x.com/en/using-x/x-videos",
+      "https://www.linkedin.com/blog/engineering/archive/connection-coalescing"
     ]
   );
   assert.equal(records.every((record) => record.limitations.includes("maintainer-reviewed mapping")), true);
-  assert.equal(records.every((record) => record.reviewedAt === "2026-07-28"), true);
+  assert.deepEqual(records.map(r => r.reviewedAt), ["2026-07-28", "2026-07-28", "2026-12-23"]);
+  assert.equal(reviewedOwnershipRelationship("www.linkedin.com", "static.licdn.com").kind, "same-organization");
+  assert.equal(reviewedOwnershipRelationship("www.linkedin.com", "licdn.com.example").kind, "unreviewed");
 });

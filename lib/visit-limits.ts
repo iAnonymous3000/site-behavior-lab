@@ -22,6 +22,7 @@ export type ReportVisitLimitId =
   | "other-visitors"
   | "after-interaction"
   | "catalog"
+  | "page-activity"
   | "incomplete-checks";
 
 /** A limit as this module builds it; the report page's summary may add an entry to it. */
@@ -111,6 +112,22 @@ export function visitLimits(
 ): VisitLimit[] {
   const out: VisitLimit[] = [];
   const policyRead = arms.some((arm) => arm.run.warnings.some((warning) => POLICY_READ_DISCLOSURE.test(warning)));
+  const activity: ReportVisitTextSegment[] = [];
+  for (const arm of arms) {
+    const { run } = arm;
+    const visit = comparison ? theVisit(arm) : "this visit";
+    if (run.warnings.some(w => /^The page did not reach network idle before the (?:Cloudflare )?scan window ended\.$/.test(w))) {
+      activity.push({ text: `The scanner stopped before the network went quiet in ${visit}. Later activity may be missing.` });
+    }
+    const requests = run.evidence.requests.filter(request => !request.blockedByShields);
+    const unanswered = requests.filter(request => request.status === null).length;
+    if (unanswered > requests.length / 2) {
+      activity.push({ text: `In ${visit}, ${unanswered.toLocaleString("en-US")} of ${requests.length.toLocaleString("en-US")} unblocked request rows had no recorded response. Their delivery is uncertain.` });
+    }
+    if (run.evidence.requests.some(request => request.domain === "{invalid-host}")) {
+      activity.push({ text: `Some hosts in ${visit} were withheld. Different hosts can share that label even when the log recorded responses.` });
+    }
+  }
   out.push({
     id: "other-pages",
     lead: "Other pages on this site.",
@@ -122,6 +139,9 @@ export function visitLimits(
       }
     ]
   });
+  if (activity.length) {
+    out.push({ id: "page-activity", lead: "Limits of the request log.", body: [{ text: activity.map(a => a.text).join(" ") }] });
+  }
   if (
     everyRunCarries(arms, (warning) => warning.includes(OTHER_VISITORS_CLAUSE)) &&
     everyRunCarries(arms, (warning) => warning.includes(FIXED_PROFILE_CLAUSE))

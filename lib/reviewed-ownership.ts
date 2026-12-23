@@ -13,7 +13,7 @@
  * every domain below.
  */
 
-export type ReviewedOrganization = "Google" | "X";
+export type ReviewedOrganization = "Google" | "LinkedIn" | "X";
 
 export type ReviewedOwnershipRecord = {
   organization: ReviewedOrganization;
@@ -44,7 +44,7 @@ export type ReviewedOwnershipRelationship =
       recipientOrganization: ReviewedOrganization | null;
     };
 
-export const REVIEWED_OWNERSHIP_VERSION = "reviewed-ownership-v1";
+export const REVIEWED_OWNERSHIP_VERSION = "reviewed-ownership-v2";
 
 const DOMAIN_MAPPING_LIMITATION =
   "The official source establishes the named corporate relationship. Individual domain-family membership is a maintainer-reviewed mapping and the source is not asserted to enumerate every suffix.";
@@ -86,6 +86,18 @@ const OWNERSHIP_RECORDS: readonly ReviewedOwnershipRecord[] = [
       kind: "official",
       title: "X Help: X videos and twimg.com",
       url: "https://help.x.com/en/using-x/x-videos"
+    },
+    limitations: DOMAIN_MAPPING_LIMITATION
+  },
+  {
+    organization: "LinkedIn",
+    domains: ["linkedin.com", "licdn.com"],
+    reviewedAt: "2026-12-23",
+    reviewer: "Site Behavior Lab maintainers",
+    source: {
+      kind: "official",
+      title: "LinkedIn Engineering on static and media asset downloads",
+      url: "https://www.linkedin.com/blog/engineering/archive/connection-coalescing"
     },
     limitations: DOMAIN_MAPPING_LIMITATION
   }

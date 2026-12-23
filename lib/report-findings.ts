@@ -33,6 +33,8 @@ import {
   detectionLabel,
   fingerprintDetection,
   isTrackingEntity,
+  consentServiceMatches,
+  engineBlockNote,
   isTrackingTrackerMatch,
   displayKeystrokeEncodings,
   keystrokeForms,
@@ -520,16 +522,6 @@ function limited(
 }
 
 /**
- * The cohort a ranked bottom line's percentiles come from, and that cohort's
- * coverage, for the methodology block and the evidence receipt.
- *
- * Both used to sit inside the bottom-line card, in the middle of one 88-word
- * sentence on 880 committed reports. The card keeps the two things a reader
- * needs beside the verdict (the corpus is not a random sample, and each
- * percentile card names its own denominator); this states the rest, in
- * sentences, wherever the report states its method.
- */
-/**
  * Stated with every percentile, whatever else the scope says. A visit whose
  * request log was capped or incomplete is left out of its cohort's
  * distribution, and that happens most to the pages that do the most, so the
@@ -543,6 +535,16 @@ function limited(
 const PERCENTILE_INCOMPLETE_VISITS_NOTE =
   " Visits with capped or incomplete request evidence are left out of each mark. They tend to be the heaviest pages, so a mark can sit lower than the cohort's true mark.";
 
+/**
+ * The cohort a ranked bottom line's percentiles come from, and that cohort's
+ * coverage, for the methodology block and the evidence receipt.
+ *
+ * Both used to sit inside the bottom-line card, in the middle of one 88-word
+ * sentence on 880 committed reports. The card keeps the two things a reader
+ * needs beside the verdict (the corpus is not a random sample, and each
+ * percentile card names its own denominator); this states the rest, in
+ * sentences, wherever the report states its method.
+ */
 function corpusBenchmarkScope(corpus: CorpusStats): string {
   const coverage = corpus.coverageSiteCount;
   const coverageStated = typeof coverage === "number" && coverage > corpus.sampleSize;
@@ -886,6 +888,8 @@ export function buildFindings(
       HEADLINE_PLATFORMS.includes(organization) &&
       !cataloguedHeadlineNames.has(organization)
   );
+  const otherPlatformNote = uncataloguedPlatformOrganizations.length > 0
+    ? ` The ownership map also identified ${humanList(uncataloguedPlatformOrganizations)} on domains outside the catalog.` : "";
   const sameOrganizationPlatformRequests =
     sameOrganizationPlatformRequestRows.length;
   const headlineRequests = headlineRequestRows.length;
@@ -1105,6 +1109,11 @@ export function buildFindings(
   // shell, whose silence about a company says nothing about the policy. It
   // supports neither an omission nor a statement, so it takes the site-root
   // card's shape.
+  const otherPolicy = reportFacts.runs.find(other => other.run !== run)?.run.evidence.privacyPolicy;
+  // The URL is a public projection. Matching strings cannot prove that two
+  // bodies were the same, but a large disparity makes an omission unsafe.
+  const shorterRead = policy && otherPolicy && policy.url === otherPolicy.url &&
+    policy.policyTextLength * 2 < otherPolicy.policyTextLength;
   const policyFacts = facts.signals.policy;
   if (policy && policyFacts.read === "shell-suspected") {
     findings.push(limited({
@@ -1113,7 +1122,7 @@ export function buildFindings(
       methodology: true,
       level: "info",
       title: "Privacy-policy cross-check not established",
-      lead: `The page this scan read as the privacy policy held ${policy.policyTextLength.toLocaleString()} characters of text, short enough to be the page before its policy loaded. As a result, no policy text was compared against this visit's evidence. That is a limit of the automated check, not a finding about the site either way.`,
+      lead: `The page this scan read as the privacy policy held ${policy.policyTextLength.toLocaleString("en-US")} characters of text, short enough to be the page before its policy loaded. As a result, no policy text was compared against this visit's evidence. That is a limit of the automated check, not a finding about the site either way.`,
       detail: "The scanner that recorded this visit read a policy page a fixed second after it began loading. Some pages render their policy later, and some had requests refused by the scan's own traffic budget. A short read can therefore be the page around a policy that never arrived. Company mentions and policy statements recorded from it are not used; later scanner versions wait for the page to settle and withhold such a read.",
       evidence: `Page recorded as the policy: ${displayPublicUrl(policy.url)} (${plural(policy.policyTextLength, "character")} of text); no policy text compared.`,
       claim: findingClaim(facts, "privacy-policy", "unavailable")
@@ -1139,6 +1148,22 @@ export function buildFindings(
         policyReadNoteShown ? " The measurement note that the privacy policy was read refers to this homepage text." : ""
       }`,
       evidence: `Page recorded as the policy: ${displayPublicUrl(policy.url)} (the site root); no policy text compared.`,
+      claim: findingClaim(facts, "privacy-policy", "unavailable")
+    }, [WHOLE_FINDING_LIMITS.policySiteRoot]));
+  } else if (policy && (shorterRead || policyFacts.read === "code-possible")) {
+    const observations = [
+      shorterRead && otherPolicy
+        ? `The other visit read ${plural(otherPolicy.policyTextLength, "character")} at the same displayed address. This shorter read may be incomplete.`
+        : "",
+      policyFacts.read === "code-possible"
+        ? "This older scanner could count names or sentences in page code as policy text. It did not retain enough context to distinguish them." : ""
+    ].filter(Boolean);
+    findings.push(limited({
+      id: "privacy-policy", icon: "file-text", methodology: true, level: "info",
+      title: "Privacy-policy cross-check not established",
+      lead: observations.join(" "),
+      detail: "Company mentions and policy statements recorded from that text are not used. Check the original document before drawing conclusions.",
+      evidence: `Policy at ${displayPublicUrl(policy.url)}. This visit read ${plural(policy.policyTextLength, "character")}.`,
       claim: findingClaim(facts, "privacy-policy", "unavailable")
     }, [WHOLE_FINDING_LIMITS.policySiteRoot]));
   } else if (policy) {
@@ -1335,14 +1360,14 @@ export function buildFindings(
           : unmentionedTrackingEntities.length > 0
             ? `${humanList(unmentionedTrackingEntities)} ${unmentionedTrackingEntities.length === 1 ? "was" : "were"} sent requests during this visit. However, the policy text matched none of the names this scan knows ${unmentionedTrackingEntities.length === 1 ? "that company" : "those companies"} by.${uncheckedNote}`
             : noCheckableClaims
-              ? `None of the statements this scan knows how to check appear in the policy text. As a result, nothing was compared against this visit's evidence (${coverage}).${unknownPolicyMentionsNote} That is a limit of the automated check, not a finding about the site either way.`
+              ? `None of the statements this scan knows how to check appear in the policy text. No policy statement was compared against this visit's evidence. Company check: ${coverage}.${unknownPolicyMentionsNote} That is a limit of the automated check, not a finding about the site either way.`
               : policyAbsence.lead,
       detail:
         conflicts.length > 0 || conditionalConflicts.length > 0
           ? `Matched policy wording: ${quotes.map((quote) => `"${quote}"`).join(" / ")}. This is an automated sentence match against the policy's own text, quoted so it can be verified in context. The match reads one sentence at a time, so a limit stated in a nearby sentence is not applied. Policies can define terms narrowly (such as what counts as selling or sharing), so treat this as a documented discrepancy to review, not a legal conclusion.`
           : unmentionedTrackingEntities.length > 0
             ? `Policies often disclose vendor categories rather than company names, so an unnamed vendor is a transparency gap worth reviewing, not automatically a violation.${namedCount > 0 ? ` Named in the policy: ${humanList(mentionedTrackingEntities)}.` : ""}`
-            : `Statements checked automatically: blanket no-cookie claims, third-party-cookie claims, and combined do-not-sell-or-share claims against advertising-pixel identifier fields. Global Privacy Control claims are never checked against request counts, which cannot show whether selling or sharing stopped.${policyEvidenceCensored ? CENSORED_ABSENCE_NOTE : ""}`,
+            : `Statements checked automatically: blanket no-cookie claims, third-party-cookie claims, and combined do-not-sell-or-share claims against advertising-pixel identifier fields. Global Privacy Control claims are never checked against request counts, which cannot show whether selling or sharing stopped.${noSellingOrSharing && !facts.claims["pixel-events"].allowed ? " Pixel evidence was incomplete or unavailable for the selling or sharing check." : ""}${policyEvidenceCensored ? CENSORED_ABSENCE_NOTE : ""}`,
       evidence: `Policy at ${displayPublicUrl(policy.url)}; ${plural(checkablePolicyClaims.length, "checkable statement")} matched; ${coverage}.${unknownPolicyMentionsNote}${uncheckedNote}`,
       claim: findingClaim(
         facts,
@@ -1383,7 +1408,7 @@ export function buildFindings(
 
   const servicesAbsence = absenceCopy(facts, "third-party-services", {
     title: "No known services matched",
-    lead: "This scan did not match any third-party domains to the service catalog or another identity source.",
+    lead: "This visit did not match any third-party domains to the service catalog or another identity source.",
     retainedEvidenceLead:
       "No third-party domain in the retained evidence matched the service catalog or another identity source."
   });
@@ -1592,14 +1617,14 @@ export function buildFindings(
             : platformsAbsence.lead,
     detail:
       headlineNames.length > 0
-        ? `The domain matches identify services, not the requests' purpose, payload, or whether any profile linking occurred.${sameOrganizationNote}`
+        ? `The domain matches identify services, not the requests' purpose, payload, or whether any profile linking occurred.${sameOrganizationNote}${otherPlatformNote}`
         : cataloguedNonTrackingHeadlineNames.length > 0
-          ? "Identification and functional classification are separate. These domain matches remain visible, but an operational or unclassified role is not enough to label the requests tracking-related."
+          ? "Identification and functional classification are separate. These domain matches remain visible, but an operational or unclassified role is not enough to label the requests tracking-related." + otherPlatformNote
         : sameOrganizationPlatformNames.length > 0
-          ? "Cross-registrable-domain traffic remains counted in the report, but this reviewed ownership relationship does not support an outside-recipient disclosure claim. Naming the operator also does not prove request purpose."
+          ? "Cross-registrable-domain traffic remains counted in the report, but this reviewed ownership relationship does not support an outside-recipient disclosure claim. Naming the operator also does not prove request purpose." + otherPlatformNote
           : uncataloguedPlatformOrganizations.length > 0
             ? `Asset and font hosts reach this state often: the ownership map establishes who operates the domain, and nothing here establishes the request's purpose or payload. These domains are not counted as catalog-matched requests.${requestsCensored ? CENSORED_ABSENCE_NOTE : ""}`
-            : `Major-platform domains were not observed in this single visit; interaction-gated requests could still load for real users.${requestsCensored ? CENSORED_ABSENCE_NOTE : ""}`,
+            : `Requests to catalogued major-platform domains were absent from this log, but could load after interaction.${requestsCensored ? CENSORED_ABSENCE_NOTE : ""}`,
     evidence:
       headlineNames.length > 0
         ? `${capitalizeSentence(retainedCountPhrase(
@@ -1624,8 +1649,8 @@ export function buildFindings(
             ))} mapped to a reviewed same-organization domain family.`
           : `${capitalizeSentence(retainedCountPhrase(
               run.counts.thirdPartyDomains,
-              "cross-site domain",
-              "cross-site domains",
+              "cross-site host",
+              "cross-site hosts",
               facts.evidence.requests.state
             ))} seen overall.`
     ,
@@ -1921,7 +1946,8 @@ export function buildFindings(
         : "",
       sessionReplayNames.length > 0 ? `Known session-replay vendor(s): ${humanList(sessionReplayNames)}.` : ""
     ].filter(Boolean);
-    const replayCorroborated = Boolean(sessionRecordingDetection && sessionReplayNames.length > 0);
+    const replayCorroborated = Boolean(sessionRecordingDetection) &&
+      sessionReplayNames.some(name => facts.identity.respondedEntities.has(name));
     // "Third-party script" only when the report attributes at least one
     // retained origin to an operator other than the site's (reviewed
     // ownership or a catalog match). A site's own asset domain is a different
@@ -1937,7 +1963,13 @@ export function buildFindings(
     const scriptNoun = outsideOperatorAttributed ? "a third-party script" : "a script from another domain";
     const scriptPhrase = outsideOperatorAttributed ? "a third-party script" : "a script served from another registrable domain";
     // Its own sentence: as a relative clause it ran the lead to 38 words.
-    const scriptOperatorNote = outsideOperatorAttributed ? "" : " This scan did not establish the operator of that script.";
+    const hosts = listenerOrigins.map(normalizeOriginHost);
+    const sameOwner = hosts.length > 0 && hosts.every(host =>
+      reviewedOwnershipRelationship(run.domain, host).kind === "same-organization");
+    const scriptOperatorNote = sameOwner
+      ? " The reviewed ownership map groups the script domain with the site."
+      : hosts.some(host => !facts.identity.identifiedHosts.includes(host)) && !outsideOperatorAttributed
+        ? " This scan did not establish the operator of that script." : "";
     // Named from this detection's own event types, never from the vocabulary
     // the gate draws on, so the lead cannot claim coverage of an event class
     // no listener in this visit was registered for.
@@ -2068,7 +2100,7 @@ export function buildFindings(
       )}; no exact API-family total is available.`;
   const fingerprintAbsence = absenceCopy(facts, "fingerprint-apis", {
     title: "No fingerprint-like API calls observed",
-    lead: "The scan did not observe the instrumented high-entropy browser APIs.",
+    lead: "This visit did not observe the instrumented high-entropy browser APIs.",
     retainedEvidenceLead: "The retained evidence holds no calls to the instrumented high-entropy browser APIs."
   });
   findings.push(limited({
@@ -2232,27 +2264,7 @@ export function buildFindings(
         .filter((delta) => delta.value !== 0)
         .map((delta) => `${Math.abs(delta.value).toLocaleString("en-US")} ${delta.value < 0 ? "fewer" : "more"} ${Math.abs(delta.value) === 1 ? delta.singular : delta.label}`);
       const removedEntityNames = classificationAllowed ? entitiesOnlyIn(arms.baseline, arms.variant) : [];
-      // The direct engine-block count is a different measurement from the total
-      // reduction: blocking one script prevents its follow-on requests from
-      // ever starting, so the reduction usually exceeds the direct blocks.
-      // It is the variant run's OWN recorded measurement, not a pair delta,
-      // so it renders regardless of the family gates.
-      const engineBlocks = shieldsRunMeasurement(arms.variant);
-      // "The remaining difference" only describes a reduction: on a mixed,
-      // increased, or flat pair the residual sentence must explain how totals
-      // can hold steady or rise despite direct blocks, not imply a reduction
-      // that is not there.
-      // The same holds inside a reduction when the direct blocks reach or
-      // exceed the third-party request reduction: there is no remaining
-      // difference to explain, and the offset sentence is the true one.
-      const thirdPartyReduction =
-        arms.baseline.counts.thirdPartyRequests - arms.variant.counts.thirdPartyRequests;
-      const engineNote =
-        engineBlocks && engineBlocks.kind === "engine-blocked"
-          ? direction === "decreased" && engineBlocks.count < thirdPartyReduction
-            ? ` The blocking visit's engine directly blocked ${plural(engineBlocks.count, "request")}; the remaining difference may include follow-on requests that never started once their sources were blocked.`
-            : ` The blocking visit's engine directly blocked ${plural(engineBlocks.count, "request")}. Ad rotation, experiments, or caching between the two visits can offset or outweigh what blocking removed, which is how totals can hold steady or rise despite direct blocks.`
-          : "";
+      const engineNote = engineBlockNote(shieldsRunMeasurement(arms.variant));
 
       if (signedDeltas.length === 0) {
         findings.unshift(
@@ -2644,7 +2656,9 @@ export function buildFindings(
       // The catalog count is run-wide: it is a separate labeling layer, not a
       // proven subset of the Shields-matched requests, so the sentence must
       // not chain the two sets together.
-      evidence: `The hand-curated service catalog separately matched ${retainedCountPhrase(
+      evidence: requestState === "censored" && run.counts.knownTrackerRequests === 0
+        ? "The hand-curated service catalog matched no retained request rows. The request log is incomplete."
+        : `The hand-curated service catalog separately matched ${retainedCountPhrase(
         run.counts.knownTrackerRequests,
         "request row",
         "request rows",
@@ -2655,7 +2669,7 @@ export function buildFindings(
     }, [WHOLE_FINDING_LIMITS.shieldsMatches]));
   }
 
-  const censorshipNotes = runCensorshipNotes(run);
+  const censorshipNotes = runCensorshipNotes(run).flatMap(note => note.replace(/^detector output evidence was censored before completion: /, "").split("; "));
   // One sentence per recorded cause: two causes joined with "and" made a
   // sentence of about 60 words.
   const recordedCauses = [
@@ -2781,14 +2795,14 @@ export function buildFindings(
       : unsupportedQuiet
         ? `Request evidence was recorded, but ${humanList(unsupportedFamilies)} evidence is unsupported by this producer. Those zero-valued fields are unavailable measurements, not observed absences.`
       : detectorQuiet
-        ? `The automated visit did not observe known third-party services, third-party cookies, or instrumented fingerprint-like calls. A detector did not finish, so that absence is not established for its scope; its own card states what was retained.${recordedCauses}`
+        ? `The automated visit did not observe known third-party services, third-party cookies, or instrumented fingerprint-like calls. A detector did not finish, so that absence is not established for its scope; the recorded causes follow.${recordedCauses}`
       : quietEnough
         ? `The automated visit did not observe known third-party services, third-party cookies, or instrumented fingerprint-like calls.${recordedCauses}`
         : `The scan observed signals a non-expert should not have to decode from raw request tables.${
             activityEvidenceCensored
               ? ` Some activity evidence was also incomplete: ${activityCensoringEffects}.`
               : censorshipNotes.length > 0
-                ? " Some detector evidence was incomplete; each affected detector card states its own retained or unavailable scope, while completed request, cookie, and storage measurements keep their recorded exactness."
+              ? ` Some detector evidence was incomplete.${recordedCauses}`
               : ""
           }`,
     detail: benchmarkScope !== null
@@ -2919,10 +2933,7 @@ function buildConsentComparisonFinding(
     baseline.evidence,
     baseline.domain
   ).otherOrUnreviewed.filter(isTrackingEntity);
-  const rejectTracking = trackerOwnershipBreakdown(
-    variant.evidence,
-    variant.domain
-  ).otherOrUnreviewed.filter(isTrackingEntity);
+  const { outside: rejectTracking, context: rejectContext } = consentServiceMatches(variant);
   const rejectResponded = respondedTrackerEntityNames(variant.evidence);
   const requestsBefore = baseline.counts.thirdPartyRequests;
   const requestsAfter = variant.counts.thirdPartyRequests;
@@ -2995,9 +3006,7 @@ function buildConsentComparisonFinding(
       id: "consent-comparison",
       icon: "cookie",
       level: "info",
-      title: `${plural(rejectTracking.length, "distinct catalogued tracking-related service")} ${
-        rejectTracking.length === 1 ? "was" : "were"
-      } contacted before the click in the visit that clicked Reject all`,
+      title: `Requests to ${plural(rejectTracking.length, "distinct catalogued tracking-related service")} preceded the click in the visit that clicked Reject all`,
       lead: `In the visit that clicked Reject all, every recorded request to ${humanList(
         rejectTracking.map((entity) => entity.entity)
       )} came during page load, before the click.${
@@ -3054,6 +3063,15 @@ function buildConsentComparisonFinding(
   const rejectEvidenceCensored = familyCensoredOnRun(variant, "requests");
   const rejectChoiceVerified = variant.consent?.choiceState === "verified";
   const reassuring = !rejectEvidenceCensored && rejectChoiceVerified;
+  if (rejectContext) {
+    return {
+      id: "consent-comparison", icon: "alert", level: "info", arm: "variant",
+      title: "Matches to review in the visit that clicked Reject all",
+      lead: rejectContext,
+      detail: `${registration} ${CONSENT_WHOLE_VISIT_CAVEAT}${rejectEvidenceCensored ? CENSORED_ABSENCE_NOTE : ""}`,
+      evidence
+    };
+  }
   return {
     id: "consent-comparison",
     icon: reassuring ? "shield-check" : "alert",

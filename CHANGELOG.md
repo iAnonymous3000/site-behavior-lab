@@ -7,6 +7,21 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+Historical reader review on 2026-12-23
+
+- Corrected how the reader attributes service responses, labels hosts and
+  interprets policy and comparison evidence. Of 1,029 committed historical
+  reports, 1,022 have a changed finding or headline presentation. The
+  gallery updates 44 headlines and four severity labels. No recorded visit,
+  report ID, evidence digest or provenance sidecar changed.
+- Clarified the coverage of older policy reads and of visits that ended
+  before the network settled. See the [historical limits](docs/limitations.md#historical-v1v2-measurements).
+- Restore opening of four saved v1 comparisons published before the pixel
+  diff fields. Rebuild capped lists with the publishing locale. New temporal
+  comparisons require enough information to identify the subject. A v1
+  export that would silently invent visit details or discard policy or pixel
+  evidence is refused. Keep the original file.
+
 ### Added
 
 - The [investigation desk](docs/investigate.md) traces service names to

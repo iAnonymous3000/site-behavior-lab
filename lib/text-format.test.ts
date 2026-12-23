@@ -31,7 +31,7 @@ test("privacy-reduced URLs use reader notation instead of wire tokens", () => {
   );
   assert.equal(displayPublicUrl("{invalid-url}"), "URL unavailable");
   assert.equal(displayPublicUrl("not a public URL"), "URL unavailable");
-  assert.equal(displayHost("{invalid-host}"), "host unavailable");
+  assert.equal(displayHost("{invalid-host}"), "host withheld");
 });
 
 test("privacy markers render as explained, distinct evidence rows while reviewed names stay exact", () => {

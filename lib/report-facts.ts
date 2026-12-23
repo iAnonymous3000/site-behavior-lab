@@ -224,7 +224,7 @@ export type RunPolicyFacts = {
    * homepage recorded as the policy, and "shell-suspected" a read short
    * enough to be the page before its policy loaded; neither is compared.
    */
-  read: "none" | "site-root" | "shell-suspected" | "compared";
+  read: "none" | "site-root" | "shell-suspected" | "code-possible" | "compared";
   /** The stored statements this reader still compares; empty unless the read is compared. */
   checkableClaims: PrivacyPolicyClaim[];
   /**
@@ -535,6 +535,16 @@ export function buildRunFacts(run: RunView): RunFacts {
       claimEligibility(run, subject, evidence, REPORT_CLAIM_REQUIREMENTS[claim])
     ])
   ) as Record<ReportClaimId, ClaimEligibility>;
+  // Only a selling/sharing comparison depends on the pixel detector.
+  // A missing detector cannot substantiate a clean result for that claim.
+  if (signals.policy.checkableClaims.some(claim => claim.kind === "no-selling-or-sharing")) {
+    const pixel = claims["pixel-events"];
+    const policy = claims["privacy-policy"];
+    policy.allowed = policy.allowed && pixel.allowed;
+    policy.blockers = [...new Set([...policy.blockers, ...pixel.blockers])];
+    policy.detectors = [...new Set([...policy.detectors, ...pixel.detectors])];
+    policy.families = [...new Set([...policy.families, ...pixel.families])];
+  }
   const strongestObservedSeverity = observedSeverity(run, identity, signals);
   const calmClaimIds: ReportClaimId[] = [
     "third-party-services",
@@ -1077,7 +1087,8 @@ function observedSeverity(
   const thirdPartyHosts = run.counts.thirdPartyDomains;
   const cookieCount = run.counts.thirdPartyCookies;
   const listenerCorroborated =
-    Boolean(signals.fingerprint.sessionRecording) && signals.fingerprint.sessionReplayNames.length > 0;
+    Boolean(signals.fingerprint.sessionRecording) &&
+    signals.fingerprint.sessionReplayNames.some(name => identity.respondedEntities.has(name));
   const keystroke = fingerprintDetection(run.evidence, "keystroke-exfiltration");
   const pixelIdentifiers = run.evidence.pixelEvents.some((pixel) => pixel.advancedMatching.length > 0);
   const levels: ReportSeverity[] = [
@@ -1136,6 +1147,15 @@ function policyFacts(run: RunView): RunPolicyFacts {
     policy.policyTextLength < POLICY_SHELL_SUSPECT_MAX_CHARS
   ) {
     return { read: "shell-suspected", checkableClaims: [], countConflicts: [] };
+  }
+  // dca67976 through the fix in f7370fb5. v1 has no detector version,
+  // and the fix landed inside an unreleased v2 detector version. Use the
+  // recorded visit time, never a download date or user-supplied locator.
+  const time = Date.parse(run.startedAt ?? "");
+  if (time >= Date.parse("2026-07-24T06:18:34Z") && time < Date.parse("2026-09-23T11:41:27Z") &&
+      policyCrossCheckOrdinal(run.detectors?.["privacy-policy"]?.version) < 7 &&
+      (policy.mentionedEntities.length > 0 || policy.claims.length > 0)) {
+    return { read: "code-possible", checkableClaims: [], countConflicts: [] };
   }
   const checkableClaims = policy.claims.filter(isCurrentlyCheckablePolicyClaim);
   const countConflicts: PolicyCountConflict[] = [];

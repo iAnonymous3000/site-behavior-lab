@@ -241,6 +241,29 @@ export function trackerResponseQualification(
 }
 
 /** An entity whose catalog roles are explicitly tracking-related. */
+/** Request rows, reviewed ownership and DNS observations are separate evidence. */
+export function consentServiceMatches(run: {
+  domain: string;
+  evidence: Pick<ScanResult, "requests"> & Required<Pick<ScanResult, "cnameCloaks">>;
+}) {
+  const ownership = trackerOwnershipBreakdown(run.evidence, run.domain);
+  const own = ownership.sameOrganization.filter(isTrackingEntity);
+  const aliases = run.evidence.cnameCloaks.filter(alias => isTrackingTrackerMatch(alias.tracker));
+  const notes = [
+    own.length ? "The visit recorded requests to catalogued services on other domains of the site's own organization." : "",
+    aliases.length ? "A first-party DNS alias matched a tracking check. DNS evidence alone cannot establish delivery." : ""
+  ].filter(Boolean);
+  return { outside: ownership.otherOrUnreviewed.filter(isTrackingEntity), context: notes.join(" ") };
+}
+
+export function engineBlockNote(measurement: ShieldsRunMeasurement | null): string {
+  if (measurement?.kind !== "engine-blocked") return "";
+  const count = measurement.count;
+  return count === 0
+    ? " The engine recorded no direct blocks. Visit totals can vary between runs."
+    : ` The engine directly blocked ${plural(count, "request")} across all hosts. The difference covers third-party traffic only. It may include follow-on requests and run-to-run variance.`;
+}
+
 export function isTrackingEntity(entity: TrackerEntitySummary): boolean {
   return hasTrackingRelatedServiceRole(entity.categories);
 }

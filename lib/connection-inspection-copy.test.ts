@@ -171,7 +171,7 @@ test("a worker-only connection is not the did-not-recur state", () => {
 test("every count reads in the plural and in the singular, and hosts read as the report shows them", () => {
   assert.equal(
     inspectionGroupSentence({ count: 1_200, hosts: ["{label}.example.com", "{invalid-host}"] }),
-    "1,200 requests. Scripts on the call stack, innermost first: *.example.com then host unavailable."
+    "1,200 requests. Scripts on the call stack, innermost first: *.example.com then host withheld."
   );
   assert.equal(
     inspectionWithoutStackSentence(3),
