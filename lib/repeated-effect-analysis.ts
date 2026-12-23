@@ -18,8 +18,9 @@ import {
 import { evaluateComparabilityR2 } from "./scan-report-v2-r2-evaluators";
 import type { PublicComparisonReportV2R2, ScanRunV2R2 } from "./scan-report-v2-r2";
 import { readStoredScanReport, type ReadStoredScanReportError } from "./scan-report-reader";
+import { v2ComparisonDecision } from "./comparison-decision";
 
-export const REPEATED_EFFECT_ANALYSIS_VERSION = "repeated-effect-analysis-v1" as const;
+export const REPEATED_EFFECT_ANALYSIS_VERSION = "repeated-effect-analysis-v2" as const;
 export const REPEATED_EFFECT_MAX_PAIRS = 256;
 
 export type RepeatedEffectMetricId =
@@ -36,6 +37,7 @@ export type RepeatedEffectMetricId =
 export type RepeatedEffectExclusionReason =
   | ComparabilityReason
   | "intervention-unverified"
+  | "reader-withheld"
   | "metric-unavailable";
 
 export type RepeatedPairMetricObservation = {
@@ -43,6 +45,8 @@ export type RepeatedPairMetricObservation = {
   order: "AB" | "BA";
   eligible: boolean;
   reasons: RepeatedEffectExclusionReason[];
+  /** Why the current reader withholds a historically eligible comparison. */
+  readerReasons?: string[];
   baseline: number | null;
   variant: number | null;
   /** variant - baseline; null whenever this pair is ineligible. */
@@ -216,16 +220,8 @@ function analyzeIntervention(report: PublicComparisonReportV2R2): RepeatedEffect
   const abPairs = pairs.filter((pair) => pair.order === "AB").length;
   const baPairs = pairs.length - abPairs;
   const counterbalanced = abPairs > 0 && baPairs > 0;
-  const metrics = METRICS.map((metric) =>
-    analyzeMetric(
-      metric,
-      pairs,
-      experiment.axis,
-      report.comparability.metricRegistryVersion,
-      report.comparability.evaluatorVersion,
-      counterbalanced
-    )
-  );
+  const evaluated = pairs.map((pair) => evaluatePair(pair, experiment.axis, report.comparability));
+  const metrics = METRICS.map((metric) => analyzeMetric(metric, evaluated, counterbalanced));
 
   const reasons: RepeatedEffectAnalysisReason[] = [];
   if (pairs.length < 2) reasons.push("requires-at-least-two-pairs");
@@ -258,34 +254,40 @@ function analyzeIntervention(report: PublicComparisonReportV2R2): RepeatedEffect
   };
 }
 
+/** Evaluate each pair once and apply the same historical corrections as
+ * the report reader before including any metric in the denominator. */
+function evaluatePair(pair: Pair, axis: InterventionAxis, versions: PublicComparisonReportV2R2["comparability"]) {
+  const experiment: InterventionExperiment = {
+    kind: "intervention",
+    axis,
+    pairId: pair.pairId,
+    order: pair.order,
+    verification: pair.verification,
+    evidence: { pairs: 1, counterbalanced: false, strength: "observed-difference" }
+  };
+  const comparability = evaluateComparabilityR2(
+    experiment, pair.baseline, pair.variant,
+    // readStoredScanReport has checked both version vocabularies.
+    versions.metricRegistryVersion as Parameters<typeof evaluateComparabilityR2>[3],
+    versions.evaluatorVersion as Parameters<typeof evaluateComparabilityR2>[4]
+  );
+  const decision = v2ComparisonDecision({ baseline: pair.baseline, variant: pair.variant, experiment, comparability });
+  return { pair, comparability, decision };
+}
+
 function analyzeMetric(
   metric: MetricDefinition,
-  pairs: Pair[],
-  axis: InterventionAxis,
-  metricRegistryVersion: string,
-  evaluatorVersion: string,
+  evaluated: ReturnType<typeof evaluatePair>[],
   counterbalanced: boolean
 ): RepeatedEffectMetricAnalysis {
-  const observations = pairs.map((pair): RepeatedPairMetricObservation => {
-    const experiment: InterventionExperiment = {
-      kind: "intervention",
-      axis,
-      pairId: pair.pairId,
-      order: pair.order,
-      verification: pair.verification,
-      evidence: { pairs: 1, counterbalanced: false, strength: "observed-difference" }
-    };
-    const comparability = evaluateComparabilityR2(
-      experiment,
-      pair.baseline,
-      pair.variant,
-      metricRegistryVersion as Parameters<typeof evaluateComparabilityR2>[3],
-      evaluatorVersion as Parameters<typeof evaluateComparabilityR2>[4]
-    );
+  const observations = evaluated.map(({ pair, comparability, decision }): RepeatedPairMetricObservation => {
     const family = comparability.perMetric[metric.family];
     const baseline = metric.value(pair.baseline);
     const variant = metric.value(pair.variant);
     const reasons: RepeatedEffectExclusionReason[] = [...family.reasons];
+    const ruling = decision.families[metric.family];
+    const withheld = family.eligible && ruling.mode !== "comparable";
+    if (withheld) reasons.push("reader-withheld");
     if (comparability.interventionVerified !== true) reasons.push("intervention-unverified");
     if (baseline === null || variant === null) reasons.push("metric-unavailable");
     const uniqueReasons = [...new Set(reasons)];
@@ -295,6 +297,7 @@ function analyzeMetric(
       order: pair.order,
       eligible,
       reasons: uniqueReasons,
+      ...(withheld ? { readerReasons: ruling.reasons } : {}),
       baseline: eligible ? baseline : null,
       variant: eligible ? variant : null,
       delta: eligible ? variant! - baseline! : null

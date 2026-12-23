@@ -64,7 +64,7 @@ export type CompatibilityFingerprint = {
   origin: "recorded" | "legacy-derived";
   baseline: string | null;
   variant: string | null;
-  /** Digest equality; null when either side is unprovable. */
+  /** Equality of known measurement environments. Missing inputs are inconclusive. */
   matched: boolean | null;
 };
 
@@ -445,7 +445,13 @@ export function describeComparabilityReason(reason: string, labels?: ComparisonL
   }
   const runFailed = reason.match(/^run-failed:(.+)$/);
   if (runFailed) {
-    return `The ${comparabilityArmName(runFailed[1], labels)} did not complete, and a failed load reflects an error page, not the site.`;
+    return `The ${comparabilityArmName(runFailed[1], labels)} did not complete a verified load of the requested page, so the visits cannot be compared.`;
+  }
+  const detector = reason.match(/^(unknown-dimension|dependency-version-mismatch):detectorStatus\.(.+)$/);
+  if (detector) {
+    return detector[1] === "unknown-dimension"
+      ? `The ${detector[2]} detector failed in at least one visit, so its results cannot be compared.`
+      : `The ${detector[2]} detector did not complete comparable checks in both visits.`;
   }
   const unknown = reason.match(/^unknown-dimension:(.+)$/);
   if (unknown) {
@@ -492,8 +498,13 @@ function describeComparabilityReasons(reasons: readonly string[], labels?: Compa
   return [...new Set(reasons.map(reason => describeComparabilityReason(reason, labels)))];
 }
 
+type V2DecisionInput = Pick<
+  Extract<PublicScanReportV2 | PublicScanReportV2R2, { reportType: "comparison" }>,
+  "baseline" | "variant" | "experiment" | "comparability"
+>;
+
 function describeMetricComparabilityReasons(
-  report: Extract<PublicScanReportV2 | PublicScanReportV2R2, { reportType: "comparison" }>,
+  report: V2DecisionInput,
   family: MetricFamily,
   reasons: readonly string[],
   labels?: ComparisonLabels
@@ -516,11 +527,10 @@ function describeMetricComparabilityReasons(
         if (unsupported.length > 0) {
           return `The ${comparabilityArmName(arm, labels)}'s PageGraph producer did not capture ${joinEvidenceFamilies(unsupported)} evidence, so this metric family is unavailable rather than an observed zero or comparable delta.`;
         }
-        const capped =
-          run.qualityFacts.budgetsExhausted.length > 0 ||
-          run.qualityFacts.captureLoss.some(
-            (loss) => evidenceFamilies.includes(loss.family) && loss.kind === "cap"
-          );
+        const capped = run.qualityFacts.captureLoss.some(
+          (loss) => evidenceFamilies.includes(loss.family) &&
+            (loss.kind === "cap" || (loss.detail !== undefined && run.qualityFacts.budgetsExhausted.includes(loss.detail)))
+        );
         return capped
           ? `The ${comparabilityArmName(arm, labels)}'s collection was cut short by a recording cap, so its numbers are floors, not totals.`
           : describeComparabilityReason(reason, labels);
@@ -548,7 +558,7 @@ function joinEvidenceFamilies(families: readonly string[]): string {
  * remain on the wire for tooling.
  */
 export function v2ComparisonDecision(
-  report: Extract<PublicScanReportV2 | PublicScanReportV2R2, { reportType: "comparison" }>,
+  report: V2DecisionInput,
   labels?: ComparisonLabels
 ): ComparisonDecision {
   const comparability = report.comparability;
@@ -633,7 +643,12 @@ export function v2ComparisonDecision(
       origin: "recorded",
       baseline,
       variant,
-      matched: baseline === variant
+      // Detector activity is not a measurement-environment input. Every
+      // other unknown dimension makes equality unprovable, even if the same
+      // missing value contributed to both recorded digests.
+      matched: Object.values(comparability.perMetric).some(({ reasons }) =>
+        reasons.some((reason) => reason.startsWith("unknown-dimension:") && !reason.startsWith("unknown-dimension:detectorStatus."))
+      ) ? null : baseline === variant
     },
     families
   };

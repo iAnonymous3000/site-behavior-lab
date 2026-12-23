@@ -1,3 +1,4 @@
+import { analyzeRepeatedEffects } from "./repeated-effect-analysis";
 /**
  * Exact revision dispatch and revision-aware projectors/views (RFC 14.4/14.5):
  * v2/r1 and v2/r2 each validate under their own revision, r3+ is a typed
@@ -94,6 +95,9 @@ test("the reader dispatches each revision to its own validator and evaluator", (
 test("registry-1 Shields reports stay readable but cannot expose a mixed-quantity delta", () => {
   const historical = registry1ShieldsReport();
   assert.equal(historical.comparability.perMetric["shields-simulation"].eligible, true);
+  const repeated = analyzeRepeatedEffects(historical).metrics.find((metric) => metric.family === "shields-simulation");
+  assert.ok(repeated && repeated.pairs[0].reasons.includes("reader-withheld"));
+  assert.equal(repeated.pairs[0].delta, null);
 
   const read = readStoredScanReport(historical);
   assert.equal(read.ok, true, JSON.stringify(!read.ok ? read.violations : []));

@@ -7,6 +7,13 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- All 63 published revision-2 comparisons omit the network region. The
+  compatibility match in corpus exports is now unknown (JSON null, empty
+  CSV field), even where the stored digests agree. Lead request figures
+  draw just the described visit when the request-count comparison is
+  unavailable. Both visits and their original evidence remain accessible.
+  Repeated-effect analysis v2 applies the same reader exclusions.
+
 - `sbl-v3.33.0` records additional network coverage limits. Compare results
   within the same scanner version. The guarded proxy distinguishes DNS
   failures from absent names, bounds plain HTTP headers and can try another

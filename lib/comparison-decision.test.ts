@@ -446,7 +446,7 @@ test("v2 decision reasons are reader-facing sentences, never recorded tokens", (
 
   assert.equal(decision.mode, "raw-only");
   assert.deepEqual(decision.reasons, [
-    "The variant visit did not complete, and a failed load reflects an error page, not the site."
+    "The variant visit did not complete a verified load of the requested page, so the visits cannot be compared."
   ]);
   assert.deepEqual(decision.families["raw-counts"].reasons, [
     "The pair did not record the network egress region for both visits, and an unrecorded condition never counts as matching.",
@@ -456,7 +456,7 @@ test("v2 decision reasons are reader-facing sentences, never recorded tokens", (
     "The two visits used different versions of the filter-list snapshot, so their numbers measure different things."
   ]);
   assert.deepEqual(decision.families["detector-findings"].reasons, [
-    "The privacy-policy detector's status differed between the two visits, so their numbers measure different things."
+    "The privacy-policy detector did not complete comparable checks in both visits."
   ]);
   // No raw vocabulary token may reach a reader through the decision.
   for (const family of Object.values(decision.families)) {
@@ -522,6 +522,31 @@ test("an unrecognized recorded reason token is quoted, never guessed at", () => 
   );
   assert.equal(
     describeComparabilityReason("unknown-dimension:detectorStatus.pixel-events"),
-    "The pair did not record the pixel-events detector's status for both visits, and an unrecorded condition never counts as matching."
+    "The pixel-events detector failed in at least one visit, so its results cannot be compared."
   );
+});
+
+test("unknown environments cannot prove a fingerprint match; detector failures do not change the environment", () => {
+  const report = makeTemporalComparisonReportV2();
+  const family = report.comparability.perMetric["detector-findings"];
+  family.eligible = false;
+  family.reasons = ["unknown-dimension:detectorStatus.pixel-events"];
+  assert.equal(v2ComparisonDecision(report).compatibility.matched, true);
+  family.reasons = ["unknown-dimension:egress.region"];
+  assert.equal(v2ComparisonDecision(report).compatibility.matched, null);
+});
+
+test("a budget on unrelated evidence is not the cause of this family's loss", () => {
+  const report = makeTemporalComparisonReportV2();
+  report.comparability.perMetric["tracker-classification"] = { eligible: false, reasons: ["family-censored:baseline"] };
+  const facts = report.baseline.qualityFacts;
+  facts.budgetsExhausted = ["public-cookie-final"];
+  facts.captureLoss = [
+    { family: "cookies", phaseId: null, kind: "cap", detail: "public-cookie-final", count: 1 },
+    { family: "requests", phaseId: null, kind: "dropped", count: 1 }
+  ];
+  const reason = () => v2ComparisonDecision(report).families["tracker-classification"].reasons.join(" ");
+  assert.doesNotMatch(reason(), /recording cap/);
+  facts.captureLoss[1].kind = "cap";
+  assert.match(reason(), /recording cap/);
 });

@@ -208,7 +208,7 @@ export function buildRequestFigure(
   let visits: RequestFigureVisit[];
   let lead: string | null = null;
   if (facts.arms && labels && evidenceArm) {
-    if (view.claims.pairComparison?.allowed === true && !options.describedVisitOnly) {
+    if (view.claims.pairComparison?.allowed === true && view.claims.familyDeltas?.["raw-counts"]?.allowed === true && !options.describedVisitOnly) {
       visits = [visitFigure(facts.arms.baseline, labels.baseline), visitFigure(facts.arms.variant, labels.variant)];
       lead = REQUEST_FIGURE_COPY.bothVisitsLead;
     } else {

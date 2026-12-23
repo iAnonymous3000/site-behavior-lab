@@ -260,3 +260,16 @@ test("an uncounterbalanced corpus is reported as uncounterbalanced", () => {
     );
   }
 });
+
+test("guard refusals exclude request metrics in supporting pairs too", () => {
+  const report = makeSupportingPairInterventionReportV2R2();
+  supportingPair(report).variant.warnings.push("Blocked additional requests that could not be verified as public.");
+  assert.ok(readStoredScanReport(report).ok);
+  const analysis = analyzeRepeatedEffects(report);
+  const raw = byMetric(analysis, "raw.totalRequests");
+  assert.equal(raw.status, "ineligible");
+  assert.equal(raw.pairs[0].eligible, true);
+  assert.ok(raw.pairs[1].reasons.includes("reader-withheld"));
+  assert.match(raw.pairs[1].readerReasons!.join(" "), /network guard/);
+  assert.equal(raw.pairs[1].delta, null);
+});

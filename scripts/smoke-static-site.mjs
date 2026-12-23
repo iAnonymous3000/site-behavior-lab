@@ -703,7 +703,8 @@ async function main() {
       !recordedConsentChoiceStates.includes(phaseReportExportRow.variantConsentChoiceState) ||
       !["comparable", "raw-only"].includes(phaseReportExportRow.comparisonDecisionMode) ||
       phaseReportExportRow.compatibilityFingerprintOrigin !== "recorded" ||
-      typeof phaseReportExportRow.compatibilityFingerprintMatched !== "boolean" ||
+      // This published pair has no recorded egress region.
+      phaseReportExportRow.compatibilityFingerprintMatched !== null ||
       !sha256Pattern.test(phaseReportExportRow.trackerCatalogDigest) ||
       phaseReportExportRow.trackerCatalogOrigin !== "recorded" ||
       typeof phaseReportExportRow.serviceRoleTaxonomyVersion !== "string" ||

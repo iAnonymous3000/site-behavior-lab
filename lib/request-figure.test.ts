@@ -79,7 +79,7 @@ test("every committed report's figure draws one mark per retained request row, f
     const expected =
       view.reportType !== "comparison"
         ? [facts.display]
-        : view.claims.pairComparison?.allowed === true
+        : view.claims.pairComparison?.allowed === true && view.claims.familyDeltas?.["raw-counts"]?.allowed === true
           ? [facts.arms!.baseline, facts.arms!.variant]
           : [facts.arms![evidenceArm!]];
     assert.equal(figure.visits.length, expected.length, id);
@@ -642,7 +642,7 @@ test("a figure asked for the described visit only draws that one visit of an all
     assert.equal(one.caption, `${REQUEST_FIGURE_COPY.visitLead(label)} ${REQUEST_FIGURE_COPY.markUnit}`, id);
     // The legend explains the open box exactly when this one visit draws it.
     assert.equal(one.legend.lowerBound !== null, one.visits[0].lowerBound, id);
-    if (view.claims.pairComparison?.allowed === true) {
+    if (view.claims.pairComparison?.allowed === true && view.claims.familyDeltas?.["raw-counts"]?.allowed === true) {
       assert.equal(figure.visits.length, 2, id);
       seen.allowedPair += 1;
     } else {

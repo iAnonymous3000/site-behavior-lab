@@ -648,7 +648,9 @@ no recorded verifier state; v1 therefore never acquires a derived state.
 
 Comparison rows also carry the pair-level `comparison_decision_mode`,
 `compatibility_fingerprint_origin`, and tri-state
-`compatibility_fingerprint_matched` verdict. Pair-level comparability never
+`compatibility_fingerprint_matched` verdict. Missing environment inputs
+make the match unknown even when two stored digests agree. Detector activity
+is evaluated separately from detector version. Pair-level comparability never
 substitutes for the per-family gates in the linked report. The flattened corpus
 deliberately omits the raw baseline/variant digests: the linked full report
 already carries them, and repeating stable digests in the corpus adds
