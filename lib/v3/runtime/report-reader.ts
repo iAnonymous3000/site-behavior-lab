@@ -233,10 +233,13 @@ async function loadVerifiedReportV3(
       loadIndexedPrimaryReportV3(ctx.blobStore, reportId, meta.r2Key),
       checkLease ? readShareLeaseV3(ctx.blobStore, reportId, nowMs) : null
     ]);
-    if (!stored) return null;
     if (checkLease) {
       if (!lease || (lease.expires !== Infinity && lease.expires !== parseReportExpiryMsV3(meta.expiresAt))) return null;
       if (lease.commit && lease.commit !== shareCommitFromDigest(reportId, new Date(lease.expires).toISOString(), meta.reportDigest)) return null;
+    }
+    if (!stored) {
+      console.error("An indexed v3 report is missing from storage.");
+      return null;
     }
     if (stored.reportId !== reportId || storedReportV3Digest(stored) !== meta.reportDigest) {
       throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against index metadata.`);

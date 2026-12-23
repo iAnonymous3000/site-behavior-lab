@@ -615,3 +615,16 @@ test("a malformed orphan lease fails maintenance without deleting uncertain evid
   assert.equal(v3MaintenanceStatus().cleanup.consecutiveFailures, 0);
   for (const key of [report, pdf, lease]) assert.ok(!data.has(key(id(1))));
 });
+
+test("a backward wall-clock correction cannot defer cleanup beyond one interval", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  resetV3ExpiredPruneForTests();
+  t.after(resetV3ExpiredPruneForTests);
+  t.after(close);
+  const { blobs, share } = memoryBucket();
+  const ctx = { reportIndex: store, blobStore: blobs } as V3RuntimeContext;
+  await maybePruneExpiredV3Reports(ctx, Date.parse(later));
+  share(1);
+  assert.equal(await maybePruneExpiredV3Reports(ctx, Date.parse(later) + 1), 0);
+  assert.equal(await maybePruneExpiredV3Reports(ctx, Date.parse(now)), 1);
+});

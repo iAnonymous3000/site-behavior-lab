@@ -82,11 +82,16 @@ async function publishedFiles(id: string, { visibility, expiresAt, report }: Ser
 
 const loadCachedReportV3 = cache(async (id: string) => {
   if (!V3_REPORT_ID_RE.test(id)) return null;
-  const ctx = await getV3RuntimeContext();
-  const servable = await loadServableReportV3(ctx, id);
-  if (!servable || !isReportLiveV3(servable.expiresAt, Date.now())) return null;
-  const files = await publishedFiles(id, servable);
-  return { report: toPublicScanReportV3(servable.report), expiresAt: servable.expiresAt, files };
+  try {
+    const ctx = await getV3RuntimeContext();
+    const servable = await loadServableReportV3(ctx, id);
+    if (!servable || !isReportLiveV3(servable.expiresAt, Date.now())) return null;
+    const files = await publishedFiles(id, servable);
+    return { report: toPublicScanReportV3(servable.report), expiresAt: servable.expiresAt, files };
+  } catch {
+    // Page rendering can log the thrown error, including a storage key or path.
+    throw new Error("Could not read the saved report.");
+  }
 });
 
 // Metadata and page rendering can consume the same projection at different times.

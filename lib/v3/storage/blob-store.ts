@@ -14,7 +14,7 @@
 import { V3_REPORT_ID_RE } from "../report-id";
 import { parseStrictJson } from "../../strict-json";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AwsClient } from "aws4fetch";
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
@@ -562,7 +562,21 @@ export function createFsBlobStoreV3(rootDir: string): BlobStoreV3 {
       }
     },
     async delete(key) {
-      await rm(safeResolve(key), { force: true });
+      const fullPath = safeResolve(key);
+      await rm(fullPath, { force: true });
+      // A process that died before rename could leave the full report in
+      // a sibling. Only claim this writer's exact temporary filename.
+      const directory = path.dirname(fullPath);
+      const prefix = path.basename(fullPath) + ".";
+      try {
+        for await (const entry of await opendir(directory)) {
+          if (entry.isFile() && entry.name.startsWith(prefix) && /^[a-f0-9]{12}\.tmp$/.test(entry.name.slice(prefix.length))) {
+            await rm(path.join(directory, entry.name), { force: true });
+          }
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+      }
     },
     async listKeys(prefix, options) {
       const rootResolved = path.resolve(rootDir);

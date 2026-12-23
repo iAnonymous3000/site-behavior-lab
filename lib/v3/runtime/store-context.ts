@@ -125,7 +125,9 @@ export async function maybePruneExpiredV3Reports(ctx: V3RuntimeContext, nowMs = 
   // Startup schedules a pass after hydration. An early save must not start
   // cleanup while the seed pass is still reading or updating the same rows.
   if (state?.seedPass || state?.closing) return 0;
-  if (runtime.running || nowMs < runtime.nextPrune) return 0;
+  // A clock correction must not park cleanup behind a stale future deadline.
+  const remaining = runtime.nextPrune - nowMs;
+  if (runtime.running || (remaining > 0 && remaining <= EXPIRED_PRUNE_INTERVAL_MS)) return 0;
   const pass = new RetentionPassV3();
   runtime.running = pass;
   let task: Promise<number> | undefined;
@@ -251,7 +253,10 @@ export async function persistFreshReportV3(
       }
     }
     // A missing JSON blob alone cannot establish that rollback finished.
-    if (wroteLease && reportDeleted && rowsDeleted) {
+    // A timed-out PUT may arrive after a successful DELETE. Preserve the
+    // pending lease for another deletion at expiry in that case.
+    const uploadUnconfirmed = saveAttempted && r2Key === null;
+    if (wroteLease && reportDeleted && rowsDeleted && !uploadUnconfirmed) {
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
     throw error;

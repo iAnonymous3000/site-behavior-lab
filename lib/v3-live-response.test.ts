@@ -46,7 +46,8 @@ test("an ID, path, digest, lease or request mismatch never supplies a link", () 
     }
   }
   const changed = structuredClone(receipt);
-  changed.report.provenance.buildCommit = "d".repeat(40);
+  changed.report.provenance.buildCommit = (receipt.report.provenance.buildCommit === "d".repeat(40) ? "c" : "d").repeat(40);
+  assert.notEqual(changed.report.provenance.buildCommit, receipt.report.provenance.buildCommit);
   assert.throws(() => read(changed), /did not match/);
 });
 

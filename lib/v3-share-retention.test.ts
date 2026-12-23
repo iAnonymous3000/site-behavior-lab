@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -20,6 +20,7 @@ import {
 } from "./v3/runtime/store-context";
 import { resolveV3SharePolicy, V3ShareCapacityError } from "./v3/share-retention";
 import {
+  createFsBlobStoreV3,
   expiringRetentionBlobKeyV3,
   legacyPdfBlobKeyV3,
   reportBlobKeyV3,
@@ -591,4 +592,97 @@ test("the v3 PDF endpoint returns a bounded retry for renderer overload and time
   assert.equal(unavailable.headers.get("x-sbl-pdf-failure-stage"), "report-load");
   assert.equal(unavailable.headers.get("retry-after"), null);
   assert.equal(unavailable.headers.get("cache-control"), "no-store");
+});
+
+test("a delayed PUT cannot outlive the expiry pass after an ambiguous save failure", async t => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  const item = report(93);
+  const key = reportBlobKeyV3(item.reportId);
+  const lease = expiringRetentionBlobKeyV3(item.reportId);
+  let delayed = "";
+  const blobStore = { ...ctx.blobStore, async putJson(k: string, value: string) {
+    if (k !== key) return ctx.blobStore.putJson(k, value);
+    delayed = value;
+    throw new Error("unknown outcome");
+  } };
+  await assert.rejects(persistFreshReportV3({ ...ctx, blobStore }, item, {
+    visibility: "unlisted", expiresAt: deadline
+  }), /unknown outcome/);
+  assert.ok(delayed);
+  assert.ok(await ctx.blobStore.getJson(lease));
+  assert.equal(await ctx.reportIndex.getReportMeta(item.reportId), null);
+  await ctx.blobStore.putJson(key, delayed);
+  assert.equal(await loadServableReportV3(ctx, item.reportId, start), null);
+  await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, deadline);
+  assert.equal(await ctx.blobStore.getJson(key), null);
+  assert.equal(await ctx.blobStore.getJson(lease), null);
+});
+
+test("expiry removes only the exact atomic-write remnants of the deleted file", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "sbl-expiry-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const blobs = createFsBlobStoreV3(root);
+  const key = reportBlobKeyV3(report(94).reportId);
+  await blobs.putJson(key, "{}");
+  const keep = [".backup.0123456789ab.tmp", ".0123456789ab.tmp.bak", ".0123456789ax.tmp", "2.0123456789ab.tmp"];
+  for (const suffix of [...keep, ".a0123456789b.tmp", ".000000000000.tmp"]) {
+    await writeFile(path.join(root, key + suffix), "fixture");
+  }
+  await blobs.delete(key);
+  await blobs.delete(key);
+  assert.deepEqual((await readdir(path.dirname(path.join(root, key)))).sort(),
+    keep.map(x => path.basename(key) + x).sort());
+});
+
+test("page and metadata errors omit private report identifiers and storage details", async () => {
+  const id = report(95).reportId;
+  for (const atOpen of [false, true]) {
+    const fail = () => { throw new Error("private path " + id); };
+    const page = loadTsxModule<{ default(params: ReportParams): Promise<unknown>;
+      generateMetadata(params: ReportParams): Promise<unknown> }>("app/v3/reports/[id]/page.tsx", {
+      "@/lib/v3/runtime/store-context": {
+        getV3RuntimeContext: atOpen ? fail : async () => ({}), loadServableReportV3: fail
+      }
+    });
+    for (const load of [page.default, page.generateMetadata]) {
+      await assert.rejects(load({ params: Promise.resolve({ id }) }), (error: Error) =>
+        error.message === "Could not read the saved report." && !error.cause && !error.stack?.includes(id));
+    }
+  }
+});
+
+test("missing report bytes after a completed save produce an anonymous warning", async t => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  const item = report(96);
+  const key = await persistFreshReportV3(ctx, item, { visibility: "unlisted", expiresAt: deadline });
+  await ctx.blobStore.delete(key);
+  const errors = t.mock.method(console, "error", () => {});
+  assert.equal(await loadServableReportV3(ctx, item.reportId, start), null);
+  assert.equal(await loadServableReportV3(ctx, item.reportId, start + day), null);
+  assert.deepEqual(errors.mock.calls.map(c => c.arguments), [["An indexed v3 report is missing from storage."]]);
+});
+
+test("SQLite sets its busy deadline before initialization and closes a failed open", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "sbl-closed-index-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "broken.sqlite");
+  await writeFile(file, "invalid database file ".repeat(200));
+  const close = t.mock.method(DatabaseSync.prototype, "close");
+  await assert.rejects(openNodeSqliteReportIndex(file));
+  assert.equal(close.mock.callCount(), 1);
+  const exec = DatabaseSync.prototype.exec;
+  let timeout: unknown;
+  let secureDelete: unknown;
+  t.mock.method(DatabaseSync.prototype, "exec", function(this: DatabaseSync, sql: string) {
+    if (sql.includes("journal_mode")) timeout = this.prepare("PRAGMA busy_timeout").get()?.timeout;
+    exec.call(this, sql);
+    if (sql.includes("secure_delete")) secureDelete = this.prepare("PRAGMA secure_delete").get()?.secure_delete;
+  });
+  const db = await openNodeSqliteReportIndex(path.join(root, "valid.sqlite"));
+  db.close();
+  assert.equal(timeout, 5000);
+  assert.equal(secureDelete, 1);
+  assert.equal(close.mock.callCount(), 2);
 });

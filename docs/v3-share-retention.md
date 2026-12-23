@@ -107,9 +107,10 @@ unavailable. Restore the lease with the JSON when recovering a backup.
 A share created under a cap always requires a committed
 index row, even if a later configuration removes the cap.
 
-The scanner starts bounded cleanup at startup and after successful saves.
-An open server also checks every ten minutes without a new save. A stopped
-or suspended container resumes cleanup on the next start. It processes at
+The first v3 request that opens the store after startup starts bounded
+cleanup. Health checks alone do not open it. Successful saves also request
+a pass. An open server checks every ten minutes without a new save. A stopped
+or suspended container resumes when the store reopens. Each pass processes at
 most 100 reports per pass and resumes large backlogs across passes.
 A single pass has a budget of 384 object operations, including the shared
 checkpoint, and a 25-second abort signal. It inventories cached PDFs only
@@ -148,7 +149,21 @@ when testing in an isolated store.
   evidence from deletion rules and avoid bucket-wide expiry. A shorter
   application window does not shorten an external lifecycle rule.
 
+Local SQLite uses secure deletion for new changes. Expiry is a serving
+and application cleanup boundary. Old database pages, journals, write-ahead
+logs, backups or filesystem snapshots can retain site names, page addresses
+and report IDs. Protect those copies and apply a retention policy to them.
+
+If health reports `sqlite-unreadable` or `sqlite-corrupt`, stop the scanner,
+check access and free space, and restore the index from a known good backup.
+Preserve the original database and matching journal files during recovery.
+An empty database cannot recover all private links from stored blobs.
+
 ## Moving permanent evidence
+
+Permanent R2 saves need D1 or a retained SQLite volume. They have no recovery
+lease, so replacing a container-local index can lose the link while keeping
+the bytes.
 
 New permanent corpus objects and corrections use
 `v3/corpus/reports/<id>.<digest>.json`. Bundled examples still have a

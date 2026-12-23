@@ -483,10 +483,10 @@ export async function openNodeSqliteReportIndex(dbFilePath: string): Promise<{
     mkdirSync(path.dirname(dbFilePath), { recursive: true });
   }
   const { DatabaseSync } = await import("node:sqlite");
-  const sqlite = new DatabaseSync(dbFilePath);
+  const sqlite = new DatabaseSync(dbFilePath, { timeout: 5000 });
   if (dbFilePath !== ":memory:") {
     try {
-      sqlite.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+      sqlite.exec("PRAGMA journal_mode = WAL;");
     } catch {}
   }
   const executor: SqlExecutorV3 = {
@@ -509,6 +509,12 @@ export async function openNodeSqliteReportIndex(dbFilePath: string): Promise<{
     }
   };
   const store = new D1ReportIndexStoreV3(executor);
-  await store.init();
-  return { store, close: () => sqlite.close() };
+  try {
+    sqlite.exec("PRAGMA secure_delete = ON;");
+    await store.init();
+    return { store, close: () => sqlite.close() };
+  } catch (error) {
+    sqlite.close();
+    throw error;
+  }
 }

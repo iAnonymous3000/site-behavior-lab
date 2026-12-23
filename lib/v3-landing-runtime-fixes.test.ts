@@ -433,7 +433,13 @@ test("the production Worker refuses a scan with too many comparison arms before 
     assert.equal(uncertain.headers.get(marker), null);
     await uncertain.text();
     assert.equal((await investigate(intent, undefined, spoof)).status, 429);
-    const fallback = await investigate({},"/__harness/fallback");
+    const rejected = await investigate({}, "/__harness/fallback");
+    assert.equal(rejected.status, 405);
+    assert.equal(rejected.headers.get("allow"), "GET, HEAD, OPTIONS");
+    const fallback = await mf.dispatchFetch("https://scanner.invalid/__harness/fallback", {
+      headers: { "x-sbl-investigation-admitted": "spoofed" }
+    });
+    assert.equal(fallback.status, 200);
     assert.equal((await fallback.json() as {marker:string|null}).marker,null);
     const keyUrl = "https://scanner.invalid" + KEY_PATH;
     const keys = await Promise.all([1, 2, 3].map(async () => {
@@ -1598,7 +1604,7 @@ test("the /v3 and /v3/explorer form posts only the prepared address", async () =
     const markup = await readFile(page, "utf8");
     assert.match(markup, /<CorpusExplorerV3(?: published=\{\{[^{}]*\}\})? \/>/, page);
     if (page === "app/v3/page.tsx") {
-      assert.match(markup, /version: sample.scannerVersion, baselines: sample.baselines, partial: network.reported.partial/);
+      assert.match(markup, /version: sample.scannerVersion, baselines: sample.baselines, attempted: sample.selection\?.attempted, partial: network.reported.partial/);
     }
   }
   const form = await readFile("app/_components/v3/CorpusExplorerV3.tsx", "utf8");
