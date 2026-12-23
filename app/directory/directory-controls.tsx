@@ -1,12 +1,21 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { useAnnouncedValue } from "../_hooks/use-announced-value";
 import { normalizeDirectorySearchQuery } from "@/lib/directory-search";
 import type { SiteEvidenceRow } from "@/lib/site-evidence-row";
 import { displayHost, plural } from "@/lib/text-format";
 import { SiteEvidenceTable } from "../_components/site-evidence-table";
 import { DeepCorpusSection, type DirectoryReportMatches } from "../_components/v3/DeepCorpusSection";
 import styles from "./directory.module.css";
+
+function SearchStatus({ summary }: { summary: string }) {
+  const announced = useAnnouncedValue(summary);
+  return <>
+    <p id="directory-search-status">{summary}</p>
+    <span className="visually-hidden" role="status">{announced}</span>
+  </>;
+}
 
 export function DirectoryControls({
   rows,
@@ -25,6 +34,7 @@ export function DirectoryControls({
 }) {
   const [query, setQuery] = useState("");
   const normalizedQuery = normalizeDirectorySearchQuery(query);
+  const labels = useMemo(() => new Map(rows.map(row => [row.domain, row.categoryLabel])), [rows]);
   const historical = normalizedQuery ? rows.find((row) => row.domain === normalizedQuery) : null;
   const matching = normalizedQuery
     ? rows.filter((row) =>
@@ -69,10 +79,8 @@ export function DirectoryControls({
               <a href={historical.profileHref}>Historical profile for {displayHost(historical.domain)}</a>
             )}
           </div>
-          <p aria-live="polite" id="directory-search-status" role="status">
-            {reports}{" · "}{plural(matching, normalizedQuery ? "matching historical profile" : "historical profile")}
-            {more && ". Load more to expand the search."}
-          </p>
+          <SearchStatus summary={reports + " · " + plural(matching, normalizedQuery ? "matching historical profile" : "historical profile") +
+            (more ? ". Load more to expand the search." : "")} />
         </div>
         <nav className={styles.jumps} aria-label="Directory sections">
           <a href="#deep-signals">Current reports</a>
@@ -81,7 +89,7 @@ export function DirectoryControls({
         {/* Keep category links above the list that expands as reports arrive. */}
         {categories && (
           <div className={styles.categories}>
-            <p className="eyebrow">Historical profiles by category</p>
+            <p className="eyebrow">Sites compared, by category</p>
             {categories}
           </div>
         )}
@@ -91,7 +99,7 @@ export function DirectoryControls({
 
   return (
     <>
-      <DeepCorpusSection directory={{ query: normalizedQuery, renderLookup }} />
+      <DeepCorpusSection directory={{ query: normalizedQuery, categories: labels, renderLookup }} />
       <section id="historical-profiles" aria-labelledby="sites-title" tabIndex={-1}>
         <div className="page-section-heading">
           <div>

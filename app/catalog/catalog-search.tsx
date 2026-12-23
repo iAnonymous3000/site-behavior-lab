@@ -42,7 +42,7 @@ export function CatalogSearch({ records }: Props) {
         </label>
         <label>
           <span>Functional label</span>
-          <select value={category} onChange={(event) => setCategory(event.target.value)}>
+          <select autoComplete="off" value={category} onChange={(event) => setCategory(event.target.value)}>
             <option value="all">All labels</option>
             {categories.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>

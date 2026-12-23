@@ -315,7 +315,7 @@ export function CatalogExplorerV3({
           </label>
           <label className={styles.fieldLabel}>
             Region
-            <select
+            <select autoComplete="off"
               className={styles.select}
               value={region}
               onChange={(e) => setRegion(e.target.value as EntityRegionV3 | "ALL")}
@@ -333,7 +333,7 @@ export function CatalogExplorerV3({
           </label>
           <label className={styles.fieldLabel}>
             Category
-            <select
+            <select autoComplete="off"
               className={styles.select}
               value={category}
               onChange={(e) => setCategory(e.target.value as ServiceCategoryV3 | "ALL")}

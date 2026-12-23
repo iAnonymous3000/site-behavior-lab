@@ -17,6 +17,11 @@ import "@/app/_design/base.css";
 import "@/app/_design/components.css";
 import "@/app/_design/pages.css";
 
+export const directoryMetadata = {
+  title: "Directory of scanned sites",
+  description: "Find current v3 reports and historical site profiles. Filter by privacy signals or browse archived visits by category."
+};
+
 export async function DirectoryIndex({ page }: { page: number }) {
   const { entries } = await loadCorpusOverview();
   const sites = buildDirectorySites(entries);
@@ -45,13 +50,13 @@ export async function DirectoryIndex({ page }: { page: number }) {
           categories={categoryPages.length > 0 && (
             <nav className="category-chips" aria-label="Browse a category">
               {categoryPages.map((category) => (
-                <Link className="category-chip" href={`${category.path}/`} key={category.id}>
+                <a className="category-chip" href={`${pagesBasePath}${category.path}/`} key={category.id}>
                   {category.label}{" "}
                   <span>
                     {category.sites.length}
                     <span className="visually-hidden"> sites</span>
                   </span>
-                </Link>
+                </a>
               ))}
             </nav>
           )}
@@ -78,7 +83,7 @@ export async function DirectoryIndex({ page }: { page: number }) {
             </div>
             <div className={styles.categoryGrid}>
               {categoryPages.map((category) => (
-                <Link className={styles.categoryCard} href={`${category.path}/`} key={category.id}>
+                <a className={styles.categoryCard} href={`${pagesBasePath}${category.path}/`} key={category.id}>
                   <span className={styles.categoryTop}>
                     <strong>{category.label}</strong>
                     <small>{category.sites.length} {category.sites.length === 1 ? "site" : "sites"}</small>
@@ -88,7 +93,7 @@ export async function DirectoryIndex({ page }: { page: number }) {
                     <b>{category.rollup.medianTrackers.toLocaleString()}</b> third-party tracking-service requests
                   </span>
                   <small>Latest included visit on {formatEvidenceDate(category.lastScannedAt)}</small>
-                </Link>
+                </a>
               ))}
             </div>
           </section>

@@ -11,7 +11,8 @@ export function normalizeDirectorySearchQuery(value: string): string {
 
   const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(query);
   const isWwwHost = /^www\.[^/?#\s]+(?:[/?#]|$)/i.test(query);
-  if (!hasScheme && !isWwwHost) return query;
+  const hasHostAndPath = /^[^/?#\s.]+(?:\.[^/?#\s.]+)+[/?#]/.test(query);
+  if (!hasScheme && !isWwwHost && !hasHostAndPath) return query;
 
   try {
     const url = new URL(hasScheme ? query : `https://${query}`);

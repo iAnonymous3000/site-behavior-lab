@@ -23,11 +23,12 @@ export function CorpusVendorInputV3({ value, onChange, stats }: {
         onChange={(e) => onChange(e.target.value)}
         list={list}
         placeholder="e.g. Meta Pixel or Google Ads"
-        title="Enter one exact vendor name or choose a suggestion"
+        aria-describedby={`${list}-hint`}
       />
       <datalist id={list}>
         {Array.from(suggestions, (entity) => <option key={entity} value={entity} />)}
       </datalist>
+      <small id={`${list}-hint`} aria-hidden="true">Enter one exact vendor name or choose a suggestion.</small>
     </>
   );
 }

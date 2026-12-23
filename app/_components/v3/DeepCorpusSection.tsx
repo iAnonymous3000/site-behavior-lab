@@ -13,6 +13,7 @@ import { CorpusVendorInputV3 } from "./CorpusVendorInputV3";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import {
+  formatLoadOutcomeV3,
   type CorpusOverviewStatsV3,
   type IndexedReportRowV3
 } from "@/lib/v3/schema";
@@ -35,7 +36,7 @@ export function DeepCorpusSection({
   initialStats = null,
   directory
 }: {
-  directory?: { query: string; renderLookup: (matches: DirectoryReportMatches) => ReactNode };
+  directory?: { query: string; categories?: ReadonlyMap<string, string>; renderLookup: (matches: DirectoryReportMatches) => ReactNode };
   initialItems?: IndexedReportRowV3[];
   initialStats?: CorpusOverviewStatsV3 | null;
 } = {}) {
@@ -51,7 +52,8 @@ export function DeepCorpusSection({
   // pasted private URL, and the local snapshot and archive must match it too.
   const query = directory?.query;
   const visible = query ? items.filter(({ canonicalDomain }) =>
-    displayHost(canonicalDomain).toLowerCase().includes(query)
+    displayHost(canonicalDomain).toLowerCase().includes(query) ||
+    directory.categories?.get(canonicalDomain.toLowerCase().replace(/^www\./, ""))?.toLowerCase().includes(query)
   ) : items;
   const nextPage = useLoadMoreV3<HTMLOListElement>(visible.length, loadingMore, loadMore);
   const exact = query ? visible.find(({ canonicalDomain }) =>
@@ -101,7 +103,7 @@ export function DeepCorpusSection({
         </label>
         <label className={styles.fieldLabel}>
           Order by
-          <select className={styles.select} value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
+          <select autoComplete="off" className={styles.select} value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
             <option value="third-parties">Most third-party domains</option>
             <option value="newest">Most recent</option>
             <option value="tracking-requests">Most tracking requests</option>
@@ -142,7 +144,7 @@ export function DeepCorpusSection({
         loading,
         more: hasMore
       })}
-      <section id="deep-signals" aria-labelledby="deep-signals-title" tabIndex={-1}>
+      <section id="deep-signals" ref={nextPage.fallback} aria-labelledby="deep-signals-title" tabIndex={-1}>
         <div className="page-section-heading">
           <div>
             <p className="eyebrow">{directory ? "v3 visits" : "Multi-arm signal index"}</p>
@@ -152,7 +154,7 @@ export function DeepCorpusSection({
           </div>
           <p>
             {directory
-              ? "The latest published v3 visit for each indexed site. Open a report to check the requests, cookies and privacy signals recorded during that visit."
+              ? "The latest published v3 visit for each indexed site. Category matches use historical profile labels. Open a report to check the requests, cookies and privacy signals recorded during that visit."
               : "Filter visits by corporate parent, vendor, first-party analytics patterns, CNAME cloaking, typing test results or fingerprinting."}
           </p>
         </div>
@@ -167,13 +169,6 @@ export function DeepCorpusSection({
         ) : controls}
 
         {fromSnapshot && <p role="status">Showing the published snapshot. The live index is unavailable.</p>}
-        {listError && (
-          <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginBottom: 12 }}>
-            {listError}
-            {(indexChanged || (failed && !items.length)) && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
-          </div>
-        )}
-
         {loading ? (
           <div className={styles.emptyState}>Loading indexed multi-arm visits…</div>
         ) : visible.length === 0 ? (
@@ -194,22 +189,25 @@ export function DeepCorpusSection({
                     <a href={href} className={styles.corpusDomain}>
                       {displayHost(row.canonicalDomain)}
                     </a>
-                    {directory && <p className={styles.corpusHighlight}>{formatEvidenceDate(row.scannedAt)}</p>}
+                    {(directory || row.loadOutcome !== "ok") && <p className={styles.corpusHighlight}>
+                      {directory && formatEvidenceDate(row.scannedAt)}
+                      {row.loadOutcome !== "ok" && (directory ? " · " : "") + formatLoadOutcomeV3(row.loadOutcome)}
+                    </p>}
                   </div>
 
                   <div>
                     <div className={styles.corpusMetrics}>
                       <span>
                         <strong>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</strong>{" "}
-                        <span className={styles.corpusMetricLabel}>third-party domains</span>
+                        <span className={styles.corpusMetricLabel}>third-party domain{row.thirdPartyDomains !== 1 && "s"}</span>
                       </span>
                       <span>
                         <strong>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</strong>{" "}
-                        <span className={styles.corpusMetricLabel}>tracking requests</span>
+                        <span className={styles.corpusMetricLabel}>tracking request{row.trackingRequests !== 1 && "s"}</span>
                       </span>
                       <span>
                         <strong>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</strong>{" "}
-                        <span className={styles.corpusMetricLabel}>cookies</span>
+                        <span className={styles.corpusMetricLabel}>cookie{row.cookiesTotal !== 1 && "s"}</span>
                       </span>
                     </div>
                     <CorpusSignalsV3 row={row} marginTop={8} />
@@ -236,6 +234,17 @@ export function DeepCorpusSection({
               );
             })}
           </ol>
+        )}
+        {listError && (
+          <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 12 }}>
+            {listError}
+            {(indexChanged || (failed && !items.length)) && (
+              <button type="button" className={styles.btn} onClick={() => {
+                nextPage.fallback.current?.focus();
+                refresh();
+              }}>Refresh results</button>
+            )}
+          </div>
         )}
         {hasMore && (
           <div className={styles.actionsRow} style={{ marginTop: 12 }}>

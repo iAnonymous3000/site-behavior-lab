@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 export function useLoadMoreV3<T extends HTMLElement>(count: number, loading: boolean, load: () => void) {
   const rows = useRef<T>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const fallback = useRef<HTMLElement>(null);
   const pending = useRef<{ index: number; source: HTMLButtonElement } | null>(null);
 
   useEffect(() => {
@@ -13,12 +14,15 @@ export function useLoadMoreV3<T extends HTMLElement>(count: number, loading: boo
     pending.current = null;
     const active = source.ownerDocument.activeElement;
     if (active === source || (!source.isConnected && active === source.ownerDocument.body)) {
-      rows.current?.children[index]?.querySelector("a")?.focus();
+      const firstNewLink = rows.current?.children[index]?.querySelector("a");
+      if (firstNewLink) firstNewLink.focus();
+      else if (!source.isConnected) fallback.current?.focus();
     }
   }, [count, loading]);
 
   return {
     rows,
+    fallback,
     trigger: {
       ref: button,
       "aria-disabled": loading,

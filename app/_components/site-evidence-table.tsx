@@ -107,6 +107,9 @@ export function SiteEvidenceTable({
           { key, descending: key !== "domain" }
     );
   }
+  const order = sort.key === "domain" ? (sort.descending ? "Z to A" : "A to Z")
+    : sort.key === "scannedAt" ? (sort.descending ? "Newest first" : "Oldest first")
+    : sort.descending ? "Highest first" : "Lowest first";
 
   return (
     <div className={styles.tableSection}>
@@ -122,7 +125,7 @@ export function SiteEvidenceTable({
             />
           </label>
         )}
-        <p className={styles.tableCount} role="status">
+        <p className={styles.tableCount} role={externalQuery === undefined ? "status" : undefined}>
           {/* The noun follows the total it counts: a category with one site
               reads "1 site", never "1 sites". */}
           {visible.length === rows.length
@@ -144,7 +147,7 @@ export function SiteEvidenceTable({
       <div className={styles.mobileSort}>
         <label className={styles.mobileSortField}>
           <span>Sort by</span>
-          <select
+          <select autoComplete="off"
             value={sort.key}
             onChange={(event) => toggle(event.target.value as SortKey)}
           >
@@ -160,11 +163,11 @@ export function SiteEvidenceTable({
           className={styles.mobileSortDirection}
           // The visible label is the CURRENT order; the accessible name says
           // what pressing it does, because an icon alone cannot.
-          aria-label={`Sorted ${sort.descending ? "highest first" : "lowest first"}. Reverse the order.`}
+          aria-label={`Sorted ${order}. Reverse the order.`}
           onClick={() => setSort((current) => ({ ...current, descending: !current.descending }))}
         >
           {sort.descending ? <ArrowDown size={14} aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}
-          <span>{sort.descending ? "Highest first" : "Lowest first"}</span>
+          <span>{order}</span>
         </button>
       </div>
 
@@ -254,7 +257,9 @@ export function SiteEvidenceTable({
           </tbody>
         </table>
         {visible.length === 0 && (
-          <p className={styles.tableEmpty}>No scanned site matches &ldquo;{query}&rdquo;.</p>
+          <p className={styles.tableEmpty}>
+            {externalQuery === undefined ? "No listed site" : "No historical profile"} matches this search.
+          </p>
         )}
       </div>
     </div>

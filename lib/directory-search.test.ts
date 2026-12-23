@@ -17,6 +17,10 @@ test("directory search normalizes pasted full URLs to their host", () => {
 
 test("directory search accepts www host forms without a URL scheme", () => {
   assert.equal(normalizeDirectorySearchQuery("www.Example.com"), "example.com");
+  assert.equal(normalizeDirectorySearchQuery("WebMD.com/health/topic?ref=1"), "webmd.com");
+  assert.equal(normalizeDirectorySearchQuery("shop.example.org?campaign=a"), "example.org");
+  assert.equal(normalizeDirectorySearchQuery("example.org#section"), "example.org");
+  assert.equal(normalizeDirectorySearchQuery("News & media/TV"), "news & media/tv");
   assert.equal(normalizeDirectorySearchQuery("www.example.com/path?q=1"), "example.com");
 });
 
@@ -41,6 +45,7 @@ test("one local lookup filters loaded v3 pages without sending a pasted site to 
   };
   const directory = {
     query: normalizeDirectorySearchQuery("https://www.gov.uk/private?token=secret"),
+    categories: new Map([["gov.uk", "Government"]]),
     renderLookup: (result: { count: number | null; more: boolean; exact: { href: string } | null }) =>
       `matches=${result.count} more=${result.more} shortcut=${result.exact?.href ?? "none"}`
   };
@@ -65,7 +70,9 @@ test("one local lookup filters loaded v3 pages without sending a pasted site to 
   assert.ok(second.includes(`matches=1 more=false shortcut=${expectedHref}`));
   assert.match(second, /Open report JSON/);
   assert.doesNotMatch(second, /Visit history|shop\.example/);
+  directory.query = "govern";
+  assert.match(view.render(), /matches=1 more=false shortcut=none/);
   directory.query = "";
   assert.match(view.render(), /matches=2 more=false shortcut=none/);
-  assert.ok(requests.every((url) => !url.searchParams.has("q") && !/gov\.uk|private|secret/.test(url.href)));
+  assert.ok(requests.every((url) => !url.searchParams.has("q") && !/govern|gov\.uk|private|secret/.test(url.href)));
 });

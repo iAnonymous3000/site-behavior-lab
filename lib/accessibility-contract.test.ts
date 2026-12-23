@@ -121,12 +121,14 @@ test("directory input filters in place and never navigates on change", () => {
   const controls = source("app/directory/directory-controls.tsx");
   assert.doesNotMatch(controls, /useRouter|window\.location|<form/);
   assert.match(controls, /onChange=\{\(event\) => setQuery\(event\.target\.value\)\}/);
-  assert.match(controls, /<DeepCorpusSection directory=\{\{ query: normalizedQuery, renderLookup \}\} \/>/);
+  assert.match(controls, /<DeepCorpusSection directory=\{\{ query: normalizedQuery, categories: labels, renderLookup \}\} \/>/);
   assert.match(
     controls,
     /<SiteEvidenceTable\s+caption=\{caption\}\s+externalQuery=\{normalizedQuery\}\s+rows=\{rows\}\s+visitLabels=\{\{ column: "Latest archived visit", link: "Open archived report" \}\}\s*\/>/
   );
-  assert.match(controls, /id="directory-search-status" role="status"/);
+  assert.match(controls, /id="directory-search-status">\{summary\}/);
+  assert.match(controls, /const announced = useAnnouncedValue\(summary\)/);
+  assert.match(controls, /className="visually-hidden" role="status">\{announced\}/);
   assert.match(controls, /aria-describedby="directory-search-status"/);
   // Historical categories remain links, separate from current report filters.
   assert.match(source("app/directory/directory-index.tsx"), /<nav className="category-chips" aria-label="Browse a category">/);
@@ -991,7 +993,7 @@ test("the share survival time the privacy page and README state is the reference
   assert.equal(DURABLE_SCAN_JOB_REPORT_MIN_SURVIVAL_MS, minutes * 60_000, "the durable-job default");
   const readme = source("README.md").replace(/\s+/g, " ");
   assert.ok(
-    readme.includes(`keeps the newest ${DEFAULT_REPORT_MAX_COUNT} reports, though a report less than ${minutes} minutes old is never pruned to make room.`),
+    readme.includes(`keeps the newest ${DEFAULT_REPORT_MAX_COUNT} legacy v1/v2 shares. It protects shares less than ${minutes} minutes old from count pruning.`),
     "README states the survival time and the count from the shared values"
   );
   assert.doesNotMatch(readme, /whichever prunes first/, "README restates the count as a firm ceiling");

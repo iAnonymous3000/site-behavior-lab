@@ -4,7 +4,7 @@ import { loadCorpusOverview } from "@/lib/corpus-overview";
 import { buildDirectorySites, directoryPageCount } from "@/lib/directory-view";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { siteUrl } from "@/lib/site-url";
-import { DirectoryIndex, directoryPath } from "../../directory-index";
+import { DirectoryIndex, directoryMetadata, directoryPath } from "../../directory-index";
 
 export const dynamic = "force-static";
 export const dynamicParams = false;
@@ -29,8 +29,7 @@ export async function generateMetadata({ params }: { params: Promise<{ page: str
   // canonical is /directory/ rather than this slice's former URL.
   return {
     ...publicPageMetadata({
-      title: `Scanned sites directory, page ${page}`,
-      description: `Find current v3 reports and historical site profiles on directory page ${page}.`,
+      ...directoryMetadata,
       path: directoryPath(page)
     }),
     alternates: { canonical: siteUrl("/directory/") }

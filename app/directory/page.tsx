@@ -1,12 +1,10 @@
 import { publicPageMetadata } from "@/lib/seo-metadata";
-import { DirectoryIndex } from "./directory-index";
+import { DirectoryIndex, directoryMetadata } from "./directory-index";
 
 export const dynamic = "force-static";
 
 export const metadata = publicPageMetadata({
-  title: "Directory of scanned sites",
-  description:
-    "Find current v3 reports and historical site profiles. Filter by privacy signals or browse archived visits by category.",
+  ...directoryMetadata,
   path: "/directory/"
 });
 
