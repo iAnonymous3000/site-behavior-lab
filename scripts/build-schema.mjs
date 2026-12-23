@@ -18,7 +18,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGenerator } from "ts-json-schema-generator";
@@ -253,6 +253,14 @@ function main() {
         `${DETECTOR_CALIBRATION_V4_SCHEMA_SHA256}. New v4 drift requires an explicit schema revision.`
     );
     process.exit(1);
+  }
+
+  // TypeScript leaves deleted entry points in an existing output tree. A
+  // stale pruning command can still delete reports after an upgrade.
+  for (const retired of ["prune-static-reports", "featured-report-preflight"]) {
+    for (const suffix of [".js", ".d.ts", "-cli.js", "-cli.d.ts"]) {
+      rmSync(path.join(rootDir, "dist", "schema", "lib", retired + suffix), { force: true });
+    }
   }
 
   execFileSync(process.execPath, [path.join(rootDir, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.schema.json"], {

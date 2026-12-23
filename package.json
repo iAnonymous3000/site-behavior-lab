@@ -106,7 +106,6 @@
     "reports:publication-artifact": "node scripts/run-schema-cli.mjs report-publication-artifact",
     "reports:publication-archive": "node scripts/run-schema-cli.mjs report-publication-archive",
     "reports:controlled-publication-receipt": "node scripts/controlled-publication-receipt.mjs",
-    "reports:prune": "node scripts/prune-static-reports.mjs",
     "corrections:verify-history": "node scripts/run-schema-cli.mjs corrections-ledger-history",
     "featured:readjudication": "node scripts/featured-readjudication.mjs",
     "sbl": "node bin/sbl.mjs",

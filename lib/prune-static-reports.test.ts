@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { spawnSyncBounded } from "./bounded-spawn";
 import { CURRENT_MEASUREMENT_LINE_METHODOLOGY, REVIEWED_MEASUREMENT_LINES, corpusCohortIdentityForView } from "./corpus-cohort";
 import { buildCorpusStats } from "./corpus-stats-builder";
 import { createShieldsComparisonReport } from "./compare-reports";
@@ -25,14 +24,13 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 let reportsDir = "";
 let ledgerDir = "";
 /**
- * These tests drive the production entry point, so the corrections ledger is
- * real. It is written outside reportsDir because the report reader treats every
- * file in that directory as a static-report candidate.
+ * The ledger lives outside reportsDir because the reader treats every file
+ * in that directory as a static-report candidate.
  */
 let emptyLedgerPath = "";
 
 beforeEach(async () => {
-  reportsDir = await mkdtemp(path.join(tmpdir(), "sbl-prune-"));
+  reportsDir = await realpath(await mkdtemp(path.join(tmpdir(), "sbl-prune-")));
   ledgerDir = await mkdtemp(path.join(tmpdir(), "sbl-prune-ledger-"));
   emptyLedgerPath = path.join(ledgerDir, "corrections.json");
   await writeFile(
@@ -537,14 +535,12 @@ test("unknown provenance is retained while verified pruning removes the whole bu
 
 // A decided research package is built from committed reports, and its numbers
 // are true only while every one of them is committed. The calibration-censoring
-// package cites its inputs in a pin file the prune CLI reads, so retention can
-// never take one away. These tests drive the compiled CLI itself, in a scratch
-// repository root, so they cover the path the scan workflow runs.
+// package pins its inputs. Rehearse this protection in a scratch repository.
 const CENSUS_REPORT_ID = "20260714-be94cc2d911e26d027950a336147917e";
 const CENSUS_PIN_FILE = path.join("research", "calibration-censoring", "corpus-censoring-inputs.json");
 
-async function censusCliRoot(): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), "sbl-prune-cli-"));
+async function censusFixtureRoot(): Promise<string> {
+  const root = await mkdtemp(path.join(tmpdir(), "sbl-prune-census-"));
   await mkdir(path.join(root, "public", "reports"), { recursive: true });
   await mkdir(path.join(root, "research", "calibration-censoring"), { recursive: true });
   await writeFile(path.join(root, "public", "corrections.json"), await readFile(emptyLedgerPath, "utf8"));
@@ -562,45 +558,51 @@ async function writeCensusPins(root: string, reportIds: readonly string[]): Prom
   );
 }
 
-function runPruneCli(root: string) {
-  // Pure age pruning: nothing protects the July report except its pin.
-  return spawnSyncBounded(process.execPath, [path.join(__dirname, "prune-static-reports-cli.js")], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, SITE_BEHAVIOR_LAB_STATIC_REPORT_KEEP_PER_SITE: "0" }
-  });
+function pruneCensusFixture(root: string) {
+  return pruneStaticReportsWithCorrections(
+    path.join(root, "public", "reports"),
+    path.join(root, "public", "corrections.json"),
+    { maxAgeMs: DAY_MS, maxCount: 1_000, keepPerSite: 0, now: Date.parse("2026-08-01T00:00:00Z") },
+    DECIDED_PACKAGE_INPUT_FILES.map(file => path.join(root, file))
+  );
 }
 
-test("the prune CLI never removes a report the calibration-censoring package cites", async () => {
-  const root = await censusCliRoot();
+test("retention refuses a scratch path linked to a non-fixture directory before opening the ledger", async () => {
+  const target = await mkdtemp(path.join(tmpdir(), "sbl-archive-"));
+  try {
+    const link = path.join(reportsDir, "public", "reports");
+    await mkdir(path.dirname(link));
+    await symlink(target, link, "dir");
+    await assert.rejects(pruneCensusFixture(reportsDir), /disposable test directory/);
+    assert.deepEqual(await readdir(target), []);
+  } finally {
+    await rm(target, { recursive: true, force: true });
+  }
+});
+
+test("retention never removes a report the calibration-censoring package cites", async () => {
+  const root = await censusFixtureRoot();
   try {
     const reportPath = path.join(root, "public", "reports", `${CENSUS_REPORT_ID}.json`);
     await writeCensusPins(root, [CENSUS_REPORT_ID]);
-    const pinned = runPruneCli(root);
-    assert.equal(pinned.status, 0, pinned.stderr);
-    assert.match(pinned.stdout, /Pruned 0 static reports\./);
+    assert.deepEqual((await pruneCensusFixture(root)).removed, []);
     await access(reportPath);
     await access(path.join(root, "public", "reports", committedSidecarFilename(CENSUS_REPORT_ID)));
 
-    // Without the citation the same CLI ages the report out, so the pin, not
+    // Without the citation the same policy ages the report out, so the pin, not
     // some other protection, is what kept it.
     await writeCensusPins(root, []);
-    const unpinned = runPruneCli(root);
-    assert.equal(unpinned.status, 0, unpinned.stderr);
-    assert.match(unpinned.stdout, /Pruned 1 static report\./);
+    assert.equal((await pruneCensusFixture(root)).removed.length, 1);
     await assert.rejects(() => access(reportPath), /ENOENT/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("the prune CLI aborts before any removal when the census pin file is missing", async () => {
-  const root = await censusCliRoot();
+test("retention aborts before any removal when the census pin file is missing", async () => {
+  const root = await censusFixtureRoot();
   try {
-    const result = runPruneCli(root);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /corpus-censoring-inputs\.json/);
-    assert.doesNotMatch(result.stdout, /Pruned/);
+    await assert.rejects(pruneCensusFixture(root), /corpus-censoring-inputs\.json/);
     await access(path.join(root, "public", "reports", `${CENSUS_REPORT_ID}.json`));
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -608,14 +610,11 @@ test("the prune CLI aborts before any removal when the census pin file is missin
 });
 
 test("a census pin naming an absent bundle aborts the prune before any removal", async () => {
-  const root = await censusCliRoot();
+  const root = await censusFixtureRoot();
   const absentId = "20260714-ffffffffffffffffffffffffffffffff";
   try {
     await writeCensusPins(root, [CENSUS_REPORT_ID, absentId]);
-    const result = runPruneCli(root);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, new RegExp(`${absentId}.*pruning aborted`));
-    assert.doesNotMatch(result.stdout, /Pruned/);
+    await assert.rejects(pruneCensusFixture(root), new RegExp(`${absentId}.*pruning aborted`));
     await access(path.join(root, "public", "reports", `${CENSUS_REPORT_ID}.json`));
   } finally {
     await rm(root, { recursive: true, force: true });

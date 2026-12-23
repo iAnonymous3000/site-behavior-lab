@@ -268,10 +268,9 @@ This route exists only on the scanner.
 ### Historical transparency log
 
 - **A log entry outlives the report it names.** The transparency log is
-  append-only and report bundles are pruned on the corpus retention policy, so
-  the log always holds some ids whose bundles are no longer published (eleven
-  of 676 entries as of 2026-08-11, from the ordinary pruner). That count moves
-  with every prune, so re-derive it rather than trusting this sentence:
+  append-only. The former retention policy removed some report bundles.
+  The archive no longer prunes by age or count. To identify logged IDs
+  absent from this checkout, compare the log with the published files.
 
 ```bash
 jq -r '.entries[].reportId' public/transparency-log.json | while read -r id; do

@@ -44,6 +44,7 @@ test("every schema-artifact launcher honors the orchestrator's build flag", () =
     // Consumers RUN something out of dist/schema. scripts/build-schema.mjs
     // produces that artifact and must always compile, so it is not one.
     .filter((file) => {
+      if (file === "scripts/build-schema.mjs") return false;
       const source = readFileSync(path.join(root, file), "utf8");
       return source.includes("tsconfig.schema.json") && /"dist", "schema"/.test(source);
     });

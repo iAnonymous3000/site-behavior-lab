@@ -32,16 +32,14 @@ public/corrections.schema.json.
   values included, and release receipts and the transparency log keep its
   digests.
 - Every reportIds and replacementReportIds reference is a retention pin, except
-  an original removed for privacy. The static-report pruner keeps both the
-  questioned evidence and any replacement, even when either artifact is older
-  than the normal age limit or the pinned set exceeds the normal count limit.
-- Every pinned report must already resolve to a valid committed static
-  report plus provenance sidecar. A missing or unreadable pinned bundle
-  aborts pruning before unrelated reports are considered. An original removed
-  for privacy must have neither file.
-- Retention parses the entire ledger before it evaluates any deletion. A
-  missing, malformed, or contract-invalid ledger aborts pruning; it never falls
-  back to an empty pin set.
+  an original removed for privacy. Keep both the questioned evidence and any
+  replacement. The static archive has no scheduled or manual age or count
+  pruning command.
+- Every pinned report must resolve to a valid committed static report plus
+  provenance sidecar. An original removed for privacy must have neither file.
+- Tests rehearse the former retention policy only on temporary copies. They
+  check the full ledger and stop before removal if any pin is invalid or the
+  ledger is missing, malformed or violates its contract.
 - Use active when review found no artifact correction but a public
   clarification is warranted, corrected for a claim or metadata correction,
   superseded when newer evidence replaces the report, withdrawn when the

@@ -55,7 +55,12 @@ function referencedSchemaModules(): Map<string, string[]> {
     }
   }
   for (const file of files) {
-    const source = readFileSync(file, "utf8");
+    const raw = readFileSync(file, "utf8");
+    // The activation verifier checks a *past* workflow at its archived SHA.
+    // That one required literal is evidence, never a current invocation.
+    const source = file === path.join(ROOT, "scripts", "measurement-freeze-activation-lib.mjs")
+      ? raw.replace(/^    "run: node dist\/schema\/lib\/featured-report-preflight-cli\.js",$/m, "")
+      : raw;
     // Both spellings automation uses: the literal path an npm script or
     // workflow names, and the segmented `path.join(root, "dist", "schema",
     // "lib", "x.js")` a launcher builds. Only the first was matched, so every

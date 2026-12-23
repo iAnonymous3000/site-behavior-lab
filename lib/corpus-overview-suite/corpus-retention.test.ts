@@ -17,8 +17,7 @@ import { toReportView } from "../scan-report-view";
 import { listStaticReportCandidateIds, readStaticReportBundle } from "../static-report-files";
 
 /**
- * Retention against the committed corpus, run the way the scan workflow runs
- * it (lib/prune-static-reports-cli.ts) on a scratch copy.
+ * Rehearse the retired static retention policy on scratch copies only.
  *
  * What it holds is what the aggregate needs, not that every cohort survives:
  * the count cap is the storage bound and may still shrink an off-line cohort,
@@ -32,21 +31,7 @@ import { listStaticReportCandidateIds, readStaticReportBundle } from "../static-
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const execFileAsync = promisify(execFile);
 
-async function cliDefaults(): Promise<{ maxAgeDays: number; maxCount: number; keepPerSite: number }> {
-  // Read from the CLI source, so the scratch prune uses the workflow's policy
-  // and a change to it shows up here rather than in a silent mismatch.
-  const source = await readFile(path.join(process.cwd(), "lib", "prune-static-reports-cli.ts"), "utf8");
-  const literal = (name: string) => {
-    const match = new RegExp(`const ${name} = ([0-9_]+);`).exec(source);
-    assert.ok(match, `the CLI no longer declares ${name}`);
-    return Number(match[1].replaceAll("_", ""));
-  };
-  return {
-    maxAgeDays: literal("DEFAULT_MAX_AGE_DAYS"),
-    maxCount: literal("DEFAULT_MAX_COUNT"),
-    keepPerSite: literal("DEFAULT_KEEP_PER_SITE")
-  };
-}
+const historicalPolicy = { maxAgeDays: 7, maxCount: 1_000, keepPerSite: 2 };
 
 async function aggregateOf(reportsDir: string) {
   const accumulator = createCorpusStatsAccumulator(new Date(0));
@@ -173,7 +158,7 @@ function assertSnapshotFieldsAccounted(snapshot: Record<string, unknown>): void 
 }
 
 /**
- * One scratch copy of the committed corpus pruned as the workflow prunes it,
+ * One scratch copy of the committed corpus under the historical policy,
  * and one pruned the same way with no count cap. Computed once for the tests
  * below, since each prune walks every committed report.
  */
@@ -205,7 +190,7 @@ function prunedCopies() {
         await symlink(path.join(process.cwd(), ".unit-test-dist"), path.join(root, ".unit-test-dist"));
         await cp(path.join(process.cwd(), "public", "reports"), reportsDir, { recursive: true });
         const before = await aggregateOf(reportsDir);
-        const defaults = await cliDefaults();
+        const defaults = historicalPolicy;
         // A week after the newest report: everything older has aged out
         // unless retention protects it.
         const { removed } = await pruneStaticReportsWithCorrections(
@@ -304,7 +289,7 @@ function assertCapLeavesSelection(cap: string, pruned: Pruned, uncapped: Pruned)
 }
 
 // One test per cap, so the tightest cap's check runs even when the
-// workflow's cap fails first.
+// historical cap fails first.
 //
 // A firing veto joins the tier whether or not it decides the result. On the
 // committed corpus of 2026-11-18 none does (1.61.1 gpc-on vetoes a gpc-off
@@ -312,9 +297,9 @@ function assertCapLeavesSelection(cap: string, pruned: Pruned, uncapped: Pruned)
 // changes nothing these tests can see here; the vetoer fixture in
 // lib/prune-static-reports.test.ts is what holds that rule. That is the
 // stated cost of keeping every firing veto rather than only decisive ones.
-test("the count cap's trims outside the last-trimmed tier leave the selection's result as it is without them, at the workflow's cap", async () => {
+test("the count cap's trims outside the last-trimmed tier leave the selection's result as it is without them, at the historical cap", async () => {
   const { capped, uncapped } = await prunedCopies();
-  assertCapLeavesSelection("the workflow's cap", capped, uncapped);
+  assertCapLeavesSelection("the historical cap", capped, uncapped);
 });
 
 test("the count cap's trims outside the last-trimmed tier leave the selection's result as it is without them, at the tightest cap the tier fits", async () => {

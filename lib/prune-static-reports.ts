@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { readCorrectionsLedgerReportIds } from "./corrections-ledger";
 import { preferCorpusRepresentative } from "./corpus-representative";
@@ -16,10 +17,8 @@ import { consentClicksForView, temporalCohortForStoredReport } from "./temporal-
 import type { ComparisonType } from "./types";
 
 /**
- * Retention pruning for the committed report corpus (public/reports/). Ported
- * from the former MJS script so recognition goes through the canonical
- * version-aware deep reader (RFC 14.8) and the version-agnostic ReportView
- * instead of hand-parsed JSON.
+ * Historical retention policy, exercised on disposable test fixtures only.
+ * Published reports are immutable. No CLI or scan workflow runs this code.
  *
  * Retention policy: reports older than the max age are removed
  * unless they are one of the newest `keepPerSite` reports with the same site,
@@ -40,7 +39,7 @@ import type { ComparisonType } from "./types";
  * evidence it cannot understand. It is skipped with a warning and counts
  * toward nothing.
  *
- * Node-only module (filesystem); used by the CLI wrapper. Never imported by
+ * Node-only test support (filesystem). Never imported by
  * app, worker, or browser code.
  */
 
@@ -112,7 +111,7 @@ export async function readDecidedPackageReportIds(filePath: string): Promise<Rea
 }
 
 /**
- * Production retention entry point. The complete corrections ledger and every
+ * Fixture retention entry point. The complete corrections ledger and every
  * decided-package pin file are read before report discovery or deletion, so
  * invalid pin state aborts the operation without a partial prune.
  */
@@ -122,6 +121,14 @@ export async function pruneStaticReportsWithCorrections(
   options: Omit<PruneOptions, "pinnedReportIds" | "decidedPackageReportIds">,
   decidedPackageInputPaths: readonly string[] = []
 ): Promise<PruneResult> {
+  // Resolve symlinks first. Accept only our two scratch layouts, even if a
+  // stale launcher supplies a repository path or a link to public/reports.
+  reportsDir = await realpath(reportsDir);
+  const relative = path.relative(await realpath(tmpdir()), reportsDir).split(path.sep).join("/");
+  if (!/^sbl-prune-[\w-]+(?:\/public\/reports)?$/.test(relative) &&
+      !/^sbl-corpus-retention-[\w-]+\/(capped|uncapped|tight)\/public\/reports$/.test(relative)) {
+    throw new Error("Retention rehearsal requires a disposable test directory.");
+  }
   const pinnedReportIds = await readCorrectionsLedgerReportIds(correctionsLedgerPath);
   const decidedPackagePins = new Map<string, string>();
   for (const filePath of decidedPackageInputPaths) {
@@ -153,7 +160,7 @@ export async function pruneStaticReportsWithCorrections(
         );
       }
     }
-    return pruneStaticReportsUnderLock(reportsDir, {
+    return await pruneStaticReportsUnderLock(reportsDir, {
       ...options,
       pinnedReportIds,
       decidedPackageReportIds: new Set(decidedPackagePins.keys())

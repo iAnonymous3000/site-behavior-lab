@@ -11,7 +11,6 @@ import {
   entryEligibleForCorpusRollups,
   type DirectoryEntry
 } from "./corpus-overview";
-import { featuredReportPreflight } from "./featured-report-preflight";
 import { readManagedReport } from "./managed-report-reader";
 import {
   buildPageGraphScanReportV2R2,
@@ -29,7 +28,6 @@ import { trackingServiceRequests } from "./report-insights";
 import { loadedReportFromStored, type LoadedReport } from "./scan-report-view";
 import { readStoredScanReport, type StoredScanReport } from "./scan-report-reader";
 import {
-  CONTROLLED_SCANNER_EGRESS_ALIAS,
   DEFAULT_SCANNER_EGRESS_LABEL
 } from "./scanner-egress";
 import { scanMeasurementEnvelopeWithR2Run } from "./scan-report-v2-runtime-fixtures";
@@ -54,6 +52,14 @@ import {
 } from "./temporal-report-identity";
 
 const BUILD_COMMIT = "a".repeat(40);
+// The retired featured workflow supplied this exact producer environment.
+const featuredEnvironment = {
+  NODE_ENV: "test",
+  SITE_BEHAVIOR_LAB_BUILD_COMMIT: BUILD_COMMIT,
+  SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION: "1",
+  SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS: "1",
+  SITE_BEHAVIOR_LAB_REPORT_ACQUISITION: "ci-workflow"
+} as NodeJS.ProcessEnv;
 const WRITTEN_AT = "2026-07-22T12:00:00.000Z";
 const PAGEGRAPH_FIXTURE_DIR = path.join(process.cwd(), "lib", "__fixtures__", "pagegraph");
 const PAGEGRAPH_BYTES = new Uint8Array(
@@ -245,27 +251,6 @@ test("every active r2 producer lane survives managed reading, rendering, provena
     NODE_ENV: "test",
     SITE_BEHAVIOR_LAB_BUILD_COMMIT: BUILD_COMMIT
   } as NodeJS.ProcessEnv;
-  const featuredPlan = featuredReportPreflight({
-    mode: "r2",
-    eventName: "schedule",
-    eventCommit: BUILD_COMMIT,
-    checkoutCommit: BUILD_COMMIT,
-    worktreeClean: true,
-    compareGpc: "false",
-    compareShields: "false",
-    compareConsent: "false",
-    runnerEnvironment: "self-hosted",
-    egressLabel: CONTROLLED_SCANNER_EGRESS_ALIAS,
-    egressRegion: "iad-egress-1",
-    egressAttested: "1",
-    chromiumSandbox: "1",
-    controlledRunnerConfigured: true,
-    measurementFreeze: false
-  });
-  const featuredEnvironment = {
-    NODE_ENV: "test",
-    ...featuredPlan.environment
-  } as NodeJS.ProcessEnv;
 
   const lanes: ProducerLane[] = [
     {
@@ -314,9 +299,6 @@ test("every active r2 producer lane survives managed reading, rendering, provena
     }
   ];
 
-  assert.equal(featuredPlan.environment.SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS, "1");
-  assert.equal(featuredPlan.summary.some((line) => line.includes("operator-attested self-hosted")), true);
-
   for (const lane of lanes) {
     const { artifact } = lane;
     assert.equal(artifact.stored.schemaVersion, 2, lane.name);
@@ -354,24 +336,6 @@ test("each active producer supports its honest temporal diff surface and PageGra
     NODE_ENV: "test",
     SITE_BEHAVIOR_LAB_BUILD_COMMIT: BUILD_COMMIT
   } as NodeJS.ProcessEnv;
-  const featuredPlan = featuredReportPreflight({
-    mode: "r2",
-    eventName: "schedule",
-    eventCommit: BUILD_COMMIT,
-    checkoutCommit: BUILD_COMMIT,
-    worktreeClean: true,
-    compareGpc: "false",
-    compareShields: "false",
-    compareConsent: "false",
-    runnerEnvironment: "self-hosted",
-    egressLabel: CONTROLLED_SCANNER_EGRESS_ALIAS,
-    egressRegion: "iad-egress-1",
-    egressAttested: "1",
-    chromiumSandbox: "1",
-    controlledRunnerConfigured: true,
-    measurementFreeze: false
-  });
-  const featuredEnvironment = { NODE_ENV: "test", ...featuredPlan.environment } as NodeJS.ProcessEnv;
 
   const nodeTemporal = assertTemporalPath(
     managedArtifact(
