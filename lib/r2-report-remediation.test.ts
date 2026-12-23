@@ -191,6 +191,13 @@ test("legacy live shares plan a fixed-point v3 report and matching managed sidec
   if (!sidecarOnly.ok || sidecarOnly.action !== "rewrite") throw new Error("expected sidecar-only rewrite plan");
   assert.equal(sidecarOnly.reportChanged, false);
   assert.equal(sidecarOnly.reportWriteRequired, false);
+  assert.equal(sidecarOnly.digestMismatch, false);
+  const mismatch = planR2ReportRemediation({
+    reportId: REPORT_ID, reportContents: plan.reportWire,
+    sidecarContents: JSON.stringify({ ...JSON.parse(plan.sidecarWire), publicDigest: "0".repeat(64) }),
+    retentionSource: METADATA_SOURCE, writtenAt: WRITTEN_AT, now: WRITTEN_AT
+  });
+  assert.ok(mismatch.ok && mismatch.action === "rewrite" && mismatch.digestMismatch);
 });
 
 test("missing, partial, conflicting, and malformed retention metadata remain fail-closed", () => {
@@ -1464,4 +1471,15 @@ test("a stored share under the identity public-string-policy-v4 retired reads un
   // Not rewritten: the planner never re-sanitizes a report that declares the
   // current redaction version, so the share stays unserved until it expires.
   assert.deepEqual(outcome(affected), { read: "redaction-not-idempotent", plan: { issue: "redaction-not-idempotent" } });
+});
+
+test("retention debt blocks remediation separately from an unknown object", () => {
+  const debt = "reports/_retention-debt/" + REPORT_ID + ".json";
+  const other = "reports/_retention-debt-old/marker";
+  const plan = planR2RemediationInventory([debt, other]);
+  assert.deepEqual(plan.reports, []);
+  assert.deepEqual(plan.issues, [
+    { key: other, issue: "unrecognized-object" },
+    { key: debt, issue: "retention-cleanup-pending" }
+  ]);
 });

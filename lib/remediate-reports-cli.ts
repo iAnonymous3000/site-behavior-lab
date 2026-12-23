@@ -6,7 +6,10 @@ import { syncDirectory, writeNewFileDurably } from "./exact-atomic-file";
 import { publicReportDigest } from "./canonical-json";
 import { committedReportCreatedAt } from "./committed-report-created-at";
 import { readManagedReport, type ManagedReportReadFailureReason } from "./managed-report-reader";
+import { readCorrectionsLedgerReportIds } from "./corrections-ledger";
+import { parseTransparencyLog, verifyTransparencyLogChain } from "./publication-transparency-log";
 import {
+  TRANSPARENCY_LOG_JSON_MAX_BYTES,
   SERVER_STORED_PROVENANCE_SIDECAR_MAX_BYTES,
   SERVER_STORED_REPORT_JSON_MAX_BYTES
 } from "./report-resource-limits";
@@ -47,7 +50,7 @@ export type RemediationMode = "dry-run" | "apply" | "check";
 
 export type RemediationIssue = {
   reportId: string;
-  reason: ManagedReportReadFailureReason | "dangling-sidecar";
+  reason: ManagedReportReadFailureReason | "dangling-sidecar" | "published-report" | "published-sidecar";
 };
 
 export type RemediationSummary = {
@@ -56,7 +59,9 @@ export type RemediationSummary = {
   reports: number;
   reportChanges: number;
   sidecarsWritten: number;
+  /** Original managed-reader failures, including any repaired during apply. */
   issues: RemediationIssue[];
+  blockers: RemediationIssue[];
   transitionAudit: RedactionTransitionAudit;
 };
 
@@ -74,9 +79,7 @@ export class RemediationCheckError extends Error {
 export class RemediationPreflightError extends Error {
   constructor(readonly summary: RemediationSummary) {
     super(
-      `Report remediation refused to write with ${summary.issues.length} dangling sidecar(s): ${summary.issues
-        .map((issue) => issue.reportId)
-        .join(", ")}`
+      `Report remediation refused to write: ${summary.blockers.map(describeIssue).join(", ")}`
     );
     this.name = "RemediationPreflightError";
   }
@@ -104,9 +107,8 @@ type PlannedReport = {
   sidecarWire: string;
   createdAt: string;
   reportChanged: boolean;
-  sidecarContents: string | null;
   sidecarBytes: Buffer | null;
-  sidecarCurrent: boolean;
+  existingFailure: ManagedReportReadFailureReason | null;
   transitionAudit: RedactionTransitionAudit;
 };
 
@@ -115,8 +117,8 @@ type PlannedReport = {
  * historical sanitizer/rewrite behavior. Schema-r2 v3 reports migrate only
  * when an exact v3 sidecar proves their digest and immutable creation clock;
  * current v4 reports must already be sanitizer fixed points. Dry-run is the
- * default. Apply preflights the entire corpus, then atomically replaces each
- * changed report before atomically creating/replacing its provenance sidecar.
+ * default. Apply refuses changes to published bundles before writing any
+ * unpublished report or sidecar.
  */
 export async function remediateReports(input: {
   reportsDir: string;
@@ -166,44 +168,25 @@ async function remediateReportsUnlocked(
     return total;
   }, emptyRedactionTransitionAudit());
 
-  if (mode === "check") {
-    const issues = [...(await checkPlans(plans)), ...danglingIssues];
-    const summary: RemediationSummary = {
-      mode,
-      writtenAt,
-      reports: plans.length,
-      reportChanges,
-      sidecarsWritten: 0,
-      issues,
-      transitionAudit
-    };
-    if (issues.length > 0) throw new RemediationCheckError(summary);
-    return summary;
+  const issues: RemediationIssue[] = [...danglingIssues];
+  const blockers = [...danglingIssues];
+  const changes = plans.filter((plan) => plan.existingFailure || plan.reportChanged);
+  const published = mode !== "check" && changes.length ? await protectedReportIds() : null;
+  for (const plan of changes) {
+    const { reportId, existingFailure } = plan;
+    if (existingFailure) issues.push({ reportId, reason: existingFailure });
+    if (published?.has(reportId)) {
+      blockers.push({ reportId, reason: plan.reportChanged ? "published-report" : "published-sidecar" });
+    } else if (existingFailure === "invalid-sidecar-json") {
+      blockers.push({ reportId, reason: existingFailure });
+    }
   }
-
-  if (mode === "dry-run") {
-    return {
-      mode,
-      writtenAt,
-      reports: plans.length,
-      reportChanges,
-      sidecarsWritten: 0,
-      issues: [...(await checkPlans(plans)), ...danglingIssues],
-      transitionAudit
-    };
-  }
-
-  if (danglingIssues.length > 0) {
-    throw new RemediationPreflightError({
-      mode,
-      writtenAt,
-      reports: plans.length,
-      reportChanges,
-      sidecarsWritten: 0,
-      issues: danglingIssues,
-      transitionAudit
-    });
-  }
+  const summary: RemediationSummary = {
+    mode, writtenAt, reports: plans.length, reportChanges, sidecarsWritten: 0, issues, blockers, transitionAudit
+  };
+  if (mode === "check" && issues.length > 0) throw new RemediationCheckError(summary);
+  if (mode !== "apply") return summary;
+  if (blockers.length > 0) throw new RemediationPreflightError({ ...summary, issues: blockers });
 
   await input._testApplyHook?.({ stage: "after-plan" });
   let expectedInventory = initialInventory;
@@ -238,7 +221,7 @@ async function remediateReportsUnlocked(
       );
       await assertInventory(input.reportsDir, expectedInventory, `after report ${plan.reportId}`);
     }
-    if (!plan.sidecarCurrent || plan.reportChanged) {
+    if (plan.existingFailure || plan.reportChanged) {
       await input._testApplyHook?.({ stage: "before-sidecar-write", reportId: plan.reportId });
       await assertInventory(input.reportsDir, expectedInventory, `before sidecar ${plan.reportId}`);
       await assertExactObjectState(
@@ -271,15 +254,7 @@ async function remediateReportsUnlocked(
   await assertInventory(input.reportsDir, expectedInventory, "at final readback");
   for (const plan of plans) await verifyFinalPlan(plan);
 
-  return {
-    mode,
-    writtenAt,
-    reports: plans.length,
-    reportChanges,
-    sidecarsWritten,
-    issues: [],
-    transitionAudit
-  };
+  return { ...summary, sidecarsWritten };
 }
 
 export type PrivacyReplacementSummary = {
@@ -433,30 +408,41 @@ async function privacyReplaceReportUnlocked(
     if (await pathExists(file)) throw refuse(`${path.basename(file)} already exists`);
   }
   // Report first, sidecar second, as publication writes a new pair.
-  await writeNewFileDurably(replacementPath, replacementWire);
-  await writeNewFileDurably(replacementSidecarPath, replacementSidecarWire);
-  await input._testHook?.({ stage: "after-replacement-write" });
+  try {
+    await writeNewFileDurably(replacementPath, replacementWire);
+    await writeNewFileDurably(replacementSidecarPath, replacementSidecarWire);
+    await input._testHook?.({ stage: "after-replacement-write" });
 
-  const written = await readStaticReportBundle(reportsDir, replacementReportId);
-  if (
-    written.outcome !== "found" ||
-    written.wire !== replacementWire ||
-    written.sidecarWire !== replacementSidecarWire
-  ) {
-    throw new RemediationConflictError(
-      `${replacementReportId} did not read back as the planned managed bundle; ${reportId} was left in place`
+    const written = await readStaticReportBundle(reportsDir, replacementReportId);
+    if (
+      written.outcome !== "found" ||
+      written.wire !== replacementWire ||
+      written.sidecarWire !== replacementSidecarWire
+    ) {
+      throw new RemediationConflictError(
+        `${replacementReportId} did not read back as the planned managed bundle; ${reportId} was left in place`
+      );
+    }
+
+    await input._testHook?.({ stage: "before-original-removal" });
+    await assertExactObjectState(reportPath, originalReport.bytes, SERVER_STORED_REPORT_JSON_MAX_BYTES, `${reportId}.json`);
+    await assertExactObjectState(
+      sidecarPath,
+      originalSidecar!.bytes,
+      SERVER_STORED_PROVENANCE_SIDECAR_MAX_BYTES,
+      `${reportId}.provenance.json`
     );
+    await removeStaticReportBundleUnderLock(reportsDir, reportId);
+  } catch (error) {
+    // Creation or removal may have partially succeeded. Never try to clean up
+    // either name here, since another writer could have changed those bytes.
+    const recovery = `Inspect original ${reportId} and replacement ${replacementReportId} in public/reports before retrying. Replacement files may remain.`;
+    if (error instanceof RemediationConflictError) {
+      error.message += " " + recovery;
+      throw error;
+    }
+    throw new Error(`Privacy replacement interrupted. ${recovery}`, { cause: error });
   }
-
-  await input._testHook?.({ stage: "before-original-removal" });
-  await assertExactObjectState(reportPath, originalReport.bytes, SERVER_STORED_REPORT_JSON_MAX_BYTES, `${reportId}.json`);
-  await assertExactObjectState(
-    sidecarPath,
-    originalSidecar!.bytes,
-    SERVER_STORED_PROVENANCE_SIDECAR_MAX_BYTES,
-    `${reportId}.provenance.json`
-  );
-  await removeStaticReportBundleUnderLock(reportsDir, reportId);
 
   return {
     originalReportId: reportId,
@@ -624,25 +610,30 @@ async function planReport(
     sidecarWire,
     createdAt,
     reportChanged,
-    sidecarContents,
     sidecarBytes: sidecarSnapshot?.bytes ?? null,
-    sidecarCurrent: existingManaged.ok,
+    existingFailure: existingManaged.ok ? null : existingManaged.reason,
     transitionAudit: redactionTransitionAudit(read.stored.report, publicReport)
   };
 }
 
-async function checkPlans(plans: PlannedReport[]): Promise<RemediationIssue[]> {
-  const issues: RemediationIssue[] = [];
-  for (const plan of plans) {
-    const managed = readManagedReport({
-      reportId: plan.reportId,
-      reportContents: plan.originalWire,
-      sidecarContents: plan.sidecarContents,
-      retention: { createdAt: plan.createdAt, expiresAt: null }
-    });
-    if (!managed.ok) issues.push({ reportId: plan.reportId, reason: managed.reason });
-  }
-  return issues;
+/** IDs stay reserved even when an earlier report has been pruned. Check
+ * the repository's publication records, including when working on a copy. */
+async function protectedReportIds(): Promise<ReadonlySet<string>> {
+  const log = await readBoundedUtf8FileSnapshot(
+    path.resolve("public/transparency-log.json"), TRANSPARENCY_LOG_JSON_MAX_BYTES, "transparency log", false
+  );
+  const parsed = parseTransparencyLog(parseStrictJson(log.text, TRANSPARENCY_LOG_JSON_MAX_BYTES));
+  verifyTransparencyLogChain(parsed);
+  const ids = new Set(await readCorrectionsLedgerReportIds(path.resolve("public/corrections.json")));
+  for (const entry of parsed.entries) ids.add(entry.reportId);
+  return ids;
+}
+
+function describeIssue(issue: RemediationIssue): string {
+  const suffix = issue.reason === "published-report"
+    ? " — review --privacy-replace for eligible v1 reports or issue a new ID"
+    : issue.reason === "published-sidecar" ? " — recover the exact published bundle" : "";
+  return `${issue.reportId} (${issue.reason})${suffix}`;
 }
 
 type ReportDirectoryInventoryEntry = {
@@ -718,7 +709,7 @@ async function verifyFinalPlan(plan: PlannedReport): Promise<void> {
     false
   );
   const expectedSidecarBytes =
-    !plan.sidecarCurrent || plan.reportChanged
+    plan.existingFailure || plan.reportChanged
       ? Buffer.from(plan.sidecarWire, "utf8")
       : plan.sidecarBytes;
   if (
@@ -967,9 +958,16 @@ async function main(): Promise<void> {
   if (mode === "dry-run") {
     console.log(
       `Dry run: ${summary.reports} report(s), ${summary.reportChanges} report change(s), ` +
-        `${summary.issues.length} provenance issue(s). Re-run with --apply to write.`
+        `${summary.issues.length} provenance issue(s).`
     );
+    for (const issue of summary.issues) console.log(describeIssue(issue));
+    for (const blocker of summary.blockers) {
+      if (blocker.reason === "published-report" || blocker.reason === "published-sidecar") console.log(describeIssue(blocker));
+    }
+    if (summary.blockers.length) console.log("Apply blocked. Resolve the listed problems before retrying.");
+    else if (summary.issues.length || summary.reportChanges) console.log("Review these changes before running --apply.");
   } else if (mode === "apply") {
+    for (const issue of summary.issues) console.log("Re-attested " + describeIssue(issue));
     console.log(
       `Applied remediation to ${summary.reports} report(s): ${summary.reportChanges} report change(s), ` +
         `${summary.sidecarsWritten} sidecar(s), writtenAt ${summary.writtenAt}.`

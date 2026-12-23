@@ -90,6 +90,7 @@ export type R2ReportRemediationPlan =
       reportWire: string;
       sidecarWire: string;
       reportChanged: boolean;
+      digestMismatch: boolean;
       transitionAudit: RedactionTransitionAudit;
       /** Legacy metadata attachment requires a PUT even when bytes are already sanitized. */
       reportWriteRequired: boolean;
@@ -110,7 +111,7 @@ export type R2ReportRemediationPlan =
 
 export type R2RemediationInventory = {
   reports: Array<{ reportId: string; reportKey: string; sidecarKey: string; sidecarExists: boolean }>;
-  issues: Array<{ key: string; issue: "dangling-sidecar" | "unrecognized-object" }>;
+  issues: Array<{ key: string; issue: "dangling-sidecar" | "unrecognized-object" | "retention-cleanup-pending" }>;
 };
 
 /**
@@ -133,7 +134,7 @@ export function planR2RemediationInventory(keys: readonly string[]): R2Remediati
       sidecars.set(sidecar[1], key);
       continue;
     }
-    issues.push({ key, issue: "unrecognized-object" });
+    issues.push({ key, issue: key.startsWith("reports/_retention-debt/") ? "retention-cleanup-pending" : "unrecognized-object" });
   }
 
   for (const [reportId, key] of sidecars) {
@@ -202,8 +203,8 @@ export function planR2ReportRemediation(input: R2ReportRemediationInput): R2Repo
       // The sanitizer can still refuse, as a private capture's visit, a
       // stored shape the reader above passed: it makes the reader's check
       // again on each arm of a comparison. The plan then answers as it does
-      // when the reader declines, with the report's ID, so one such object
-      // cannot stop a run over the store without being named.
+      // when the reader declines. The plan holds the report ID internally.
+      // The Worker exposes aggregate counts only.
       if (error instanceof SeamVisitRefusal) return issue(input.reportId, "invalid-report", "invalid");
       throw error;
     }
@@ -319,6 +320,7 @@ export function planR2ReportRemediation(input: R2ReportRemediationInput): R2Repo
     reportWire,
     sidecarWire,
     reportChanged,
+    digestMismatch: !existing.ok && existing.reason === "digest-mismatch",
     reportWriteRequired: reportChanged || retentionOrigin === "legacy-uploaded",
     transitionAudit: redactionTransitionAudit(read.stored.report, publicReport)
   };

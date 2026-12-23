@@ -328,10 +328,17 @@ outside the preflight worklist.
    legacy population was being written, stop and establish object-specific
    evidence instead of applying one guessed lifetime to every object.
 
-With promotion and writers still gated, migrate the committed corpus first in
-the same maintenance window. Review the first command's exact report/sidecar
-counts before authorizing `--apply`; it performs no writes. After apply,
-regenerate every derived artifact and require the managed-reader check to pass:
+With promotion and writers still gated, inspect the corpus in the same
+maintenance window. The dry run prints each affected ID and its previous
+failure. If a published bundle differs, stop. Recover exact bytes for a broken
+sidecar or follow the [corrections process](corrections-ledger.md) for changed
+evidence. Use `--privacy-replace <report-id>` only for a reviewed eligible v1
+privacy correction. Inspect both named bundles before retrying an interruption.
+
+The following apply step is **only for unpublished bundles**. Review the
+reported differences and confirm their origin before applying. A new sidecar
+attests the current bytes even after a digest mismatch. Keep the receipt of
+previous failures, regenerate the derived artifacts and check the result.
 
 ```bash
 npm run reports:remediate
@@ -358,6 +365,13 @@ policy quotes scrubbed of an identifier, and checkable policy claims that the
 scrub made uncheckable. These are policy-transition counts, not additions to
 the frozen seven-field public privacy-counter vocabulary. A final `--check` must
 report zero for all six transition counts.
+
+The R2 receipt counts existing digest mismatches in `digestMismatches` and
+completed repairs in `digestMismatchesReattested`. Verify the origin of those
+differences before authorizing any write. Invalid UTF-8 and object limits
+block apply even for expired shares. For `retention-cleanup-pending`, check
+`/api/health`, let retention cleanup finish and rerun the dry run. Do not
+remove its markers by hand.
 
 The one-off operator Worker is never deployed: it runs through a remote
 Wrangler development session bound to the production bucket. `GET /` is

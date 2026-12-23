@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
+import { Script } from "node:vm";
+import ts from "@typescript/typescript6";
 import {
   accountR2RemediationInventoryPage,
   EMPTY_R2_REMEDIATION_INVENTORY_USAGE,
@@ -216,4 +218,52 @@ test("the privileged remediation Worker wires every R2 body read and list page t
     source,
     /reportContents !== expectedReportWire \|\| sidecarContents !== expectedSidecarWire/
   );
+});
+
+test("a blocked R2 preflight counts unreadable expired objects privately and never applies", async () => {
+  // Importing Worker globals into the unit TS program changes DOM types.
+  // Execute the real entry point with the same compiled lib modules instead.
+  const source = await readFile("cloudflare/r2-remediation-worker.ts", "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018 }
+  });
+  const exports: { default?: { fetch(request: Request, env: unknown): Promise<Response> } } = {};
+  new Script(`(function (require, exports) { ${outputText}\n})`).runInThisContext()(require, exports);
+  const worker = exports.default;
+  assert.ok(worker);
+  const report = (n: string) => "reports/20260601-" + n.repeat(32) + ".json";
+  const objects = new Map([
+    [report("a"), new Uint8Array([255])],
+    [report("b"), new Uint8Array([123, 125])],
+    [report("b") + ".provenance.json", new Uint8Array([254])],
+    [report("c"), new Uint8Array()],
+    ["reports/_retention-debt/private-marker", new Uint8Array()]
+  ]);
+  let writes = 0;
+  const bucket = {
+    list: async () => ({ objects: [...objects.keys()].map((key) => ({ key })), truncated: false }),
+    get: async (key: string) => {
+      const bytes = objects.get(key)!;
+      return {
+        key, size: bytes.length || Number.MAX_SAFE_INTEGER, arrayBuffer: async () => bytes.buffer,
+        uploaded: new Date(0), customMetadata: { "created-at": new Date(0).toISOString(), "expires-at": new Date(1).toISOString() }
+      };
+    },
+    put: async () => { writes++; }
+  };
+  const token = "fixture-".repeat(6);
+  for (const apply of [false, true]) {
+    const response = await worker.fetch(new Request("https://local.invalid/" + (apply ? "apply" : ""), {
+      method: apply ? "POST" : "GET", headers: { authorization: "Bearer " + token }
+    }), { REPORTS: bucket, SITE_BEHAVIOR_LAB_R2_REMEDIATION_APPLY_TOKEN: token });
+    assert.equal(response.status, apply ? 409 : 200);
+    const wire = await response.text();
+    assert.doesNotMatch(wire, /20260601-|reports\/|private-marker/);
+    const receipt = JSON.parse(wire);
+    assert.equal(receipt.ready, false);
+    assert.deepEqual(receipt.issueCounts, {
+      "report-invalid-utf8": 1, "sidecar-invalid-utf8": 1, "report-object-resource-limit": 1, "retention-cleanup-pending": 1
+    });
+  }
+  assert.equal(writes, 0);
 });

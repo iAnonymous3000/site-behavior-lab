@@ -18,6 +18,8 @@ import {
   EMPTY_R2_REMEDIATION_INVENTORY_USAGE,
   R2_REMEDIATION_LIST_PAGE_SIZE,
   readR2RemediationObjectText,
+  R2RemediationDecodeError,
+  R2RemediationResourceLimitError,
   type R2RemediationInventoryUsage
 } from "../lib/r2-remediation-resource-limits";
 import {
@@ -50,6 +52,7 @@ type PreflightRecord = {
   sidecarKey: string;
   action: "current" | "rewrite" | "expired";
   reportChanged: boolean;
+  digestMismatch: boolean;
   reportWriteRequired: boolean;
   retentionOrigin: "metadata" | "legacy-uploaded";
   retention: { createdAt: string; expiresAt: string };
@@ -108,10 +111,11 @@ export default {
       return json({ mode: "dry-run", ready: preflight.issues.length === 0, ...summary });
     }
     if (preflight.issues.length > 0) {
-      return json({ mode: "apply", ready: false, applied: 0, ...summary }, 409);
+      return json({ mode: "apply", ready: false, applied: 0, digestMismatchesReattested: 0, ...summary }, 409);
     }
 
     let applied = 0;
+    let digestMismatchesReattested = 0;
     try {
       // The runbook requires scanner writes to stay gated throughout apply.
       // This second full-prefix barrier detects a missed in-flight write or
@@ -121,6 +125,7 @@ export default {
         if (record.action !== "rewrite") continue;
         await applyOne(env.REPORTS, record, writtenAt, maxAgeDays);
         applied += 1;
+        if (record.digestMismatch) digestMismatchesReattested += 1;
       }
       // Per-object readback proves every rewrite. A complete postflight also
       // closes the prefix-level preflight race: no newly arrived legacy share
@@ -138,11 +143,11 @@ export default {
       // conflict therefore leaves that share unattested (or with an old
       // digest), which the production managed reader rejects fail-closed.
       return json(
-        { mode: "apply", ready: false, applied, error: safeError(error), ...summary },
+        { mode: "apply", ready: false, applied, digestMismatchesReattested, error: safeError(error), ...summary },
         error instanceof RemediationConflictError ? 409 : 500
       );
     }
-    return json({ mode: "apply", ready: true, applied, readbacks: applied, ...summary });
+    return json({ mode: "apply", ready: true, applied, digestMismatchesReattested, readbacks: applied, ...summary });
   }
 };
 
@@ -162,17 +167,28 @@ async function preflightAll(bucket: R2Bucket, writtenAt: string, maxAgeDays: num
       continue;
     }
     const retentionSource = r2ReportRetentionSource(report.customMetadata, uploadedAt(report), maxAgeDays);
-    const reportContents = await readR2RemediationObjectText(report, "report");
-
+    let reportContents: string;
     let sidecar: R2ObjectBody | null = null;
     let sidecarContents: string | null = null;
-    if (entry.sidecarExists) {
-      sidecar = await bucket.get(entry.sidecarKey);
-      if (!sidecar) {
-        issues.push({ reportId: entry.reportId, issue: "sidecar-disappeared-during-preflight" });
-        continue;
+    try {
+      reportContents = await readR2RemediationObjectText(report, "report");
+      if (entry.sidecarExists) {
+        sidecar = await bucket.get(entry.sidecarKey);
+        if (!sidecar) {
+          issues.push({ reportId: entry.reportId, issue: "sidecar-disappeared-during-preflight" });
+          continue;
+        }
+        sidecarContents = await readR2RemediationObjectText(sidecar, "sidecar");
       }
-      sidecarContents = await readR2RemediationObjectText(sidecar, "sidecar");
+    } catch (error) {
+      if (error instanceof R2RemediationDecodeError) {
+        issues.push({ reportId: entry.reportId, issue: `${error.kind}-invalid-utf8` });
+      } else if (error instanceof R2RemediationResourceLimitError) {
+        issues.push({ reportId: entry.reportId, issue: `${error.resource}-resource-limit` });
+      } else {
+        throw error;
+      }
+      continue;
     }
 
     const plan = planR2ReportRemediation({
@@ -191,6 +207,7 @@ async function preflightAll(bucket: R2Bucket, writtenAt: string, maxAgeDays: num
       reportId: entry.reportId,
       reportKey: entry.reportKey,
       sidecarKey: entry.sidecarKey,
+      digestMismatch: plan.action === "rewrite" && plan.digestMismatch,
       action: plan.action,
       reportChanged: plan.action === "rewrite" ? plan.reportChanged : false,
       reportWriteRequired: plan.action === "rewrite" ? plan.reportWriteRequired : false,
@@ -280,6 +297,7 @@ async function applyOne(
   if (
     !plan.ok ||
     plan.action !== "rewrite" ||
+    plan.digestMismatch !== expected.digestMismatch ||
     expected.action !== "rewrite" ||
     plan.reportChanged !== expected.reportChanged ||
     plan.reportWriteRequired !== expected.reportWriteRequired ||
@@ -499,6 +517,7 @@ function summarize(preflight: Preflight) {
       (record) => record.action === "rewrite" && record.reportWriteRequired
     ).length,
     reportChanges: preflight.records.filter((record) => record.action === "rewrite" && record.reportChanged).length,
+    digestMismatches: preflight.records.filter((record) => record.digestMismatch).length,
     expired: preflight.records.filter((record) => record.action === "expired").length,
     issues: preflight.issues.length,
     issueCounts,

@@ -77,12 +77,12 @@ Every step in `lib/` and `scripts/` that can turn a visit's result, or a JSON co
 
 `lib/runtime-boundaries.test.ts` reads this table against the code, both ways: the functions it lists are exactly the functions that call a helper of `lib/seam-visit-mark.ts`, and each test it names exists. A function that starts to call a helper without a row fails that test, and so does a row whose function no longer calls one. The test cannot hold that the table is complete as a list of publication paths. A new exporter that copies a result's fields and calls no helper fails nothing. Whoever adds a path that stores, publishes, exports or sends a result must put it behind one of these steps.
 
-The six functions in the first four rows take a value in the process and throw `SeamVisitRefusal`. The two readers take what was parsed from a file or a response, and answer as they answer for any payload that is not a report, so a viewer, a CLI or a Worker that meets a stored report with the key declines it by name and goes on.
+The six functions in the first four rows take a value in the process and throw `SeamVisitRefusal`. The two readers take what was parsed from a file or a response, and answer as they answer for any payload that is not a report, so a viewer, a CLI or a Worker that meets a stored report with the key declines it without treating it as public evidence. The local CLI names the report. The R2 Worker counts failures by issue and keeps IDs internal.
 
 The readers and the sanitizer do not look in the same places. A reader makes the check once, on the stored report. The sanitizer makes it on the report and again on each arm of a comparison. So the sanitizer still refuses one stored shape that both readers pass: a comparison whose arm has its own member named `baseline` or `variant`, holding an object that carries the key. No producer writes that shape; it takes write access to the store. So that it cannot stop a run without being named, each function that hands the sanitizer a stored report catches the refusal and gives its own declared failure:
 
 - `readManagedReport` answers `invalid-report`.
-- `planR2ReportRemediation` answers `invalid-report` with the report's ID.
+- `planR2ReportRemediation` answers `invalid-report` with the report's ID inside the plan. The Worker returns only aggregate counts.
 - `planPrivacyReplacement` answers `invalid-report`. Its callers hold the report's ID and name it: the corrections history gate says the original is not a frozen v1 report.
 - `planReport`, the remediation run's step for one committed file, stops with `Cannot remediate <file>: unreadable report (invalid).`
 

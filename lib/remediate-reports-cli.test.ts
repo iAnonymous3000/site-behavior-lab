@@ -1126,3 +1126,57 @@ function reportPath(reportsDir: string, id: string): string {
 function sidecarPath(reportsDir: string, id: string): string {
   return path.join(reportsDir, committedSidecarFilename(id));
 }
+
+test("a published ID blocks the entire apply, including sidecar-only changes", async () => {
+  const publishedId = "20260625-0169caf5443a4e427dcdd7db97d04523"; // sequence zero
+  for (const rewrite of [false, true]) {
+    const dir = await makeReportsDirectory();
+    const other = "20260601-" + "a".repeat(32);
+    await writeReport(dir, other, sensitiveSingle(other));
+    const report = rewrite ? sensitiveSingle(publishedId) : remediatedSingle(publishedId);
+    if (rewrite) await writeAttestedPair(dir, publishedId, report);
+    else await writeReport(dir, publishedId, report);
+    const before = await directorySnapshot(dir);
+    const dry = await remediateReports({ reportsDir: dir });
+    assert.deepEqual(dry.blockers, [{ reportId: publishedId, reason: rewrite ? "published-report" : "published-sidecar" }]);
+    await assert.rejects(() => remediateReports({ reportsDir: dir, mode: "apply" }), (error) => {
+      assert.ok(error instanceof RemediationPreflightError);
+      assert.ok(error.message.includes(publishedId));
+      assert.equal(error.message.includes("--privacy-replace"), rewrite);
+      return true;
+    });
+    assert.deepEqual(await directorySnapshot(dir), before);
+  }
+});
+
+test("an unpublished digest repair names the prior mismatch in the apply receipt", async () => {
+  const reportsDir = await makeReportsDirectory();
+  const id = reportId("a");
+  const report = remediatedSingle(id);
+  await writeReport(reportsDir, id, report);
+  const sidecar = currentSidecar(id, report, reportCreatedAt(report));
+  await writeFile(sidecarPath(reportsDir, id), JSON.stringify({ ...sidecar, publicDigest: "0".repeat(64) }));
+  const applied = await remediateReports({ reportsDir, mode: "apply" });
+  assert.deepEqual(applied.issues, [{ reportId: id, reason: "digest-mismatch" }]);
+  assert.equal(applied.sidecarsWritten, 1);
+  assert.deepEqual((await remediateReports({ reportsDir, mode: "check" })).issues, []);
+});
+
+test("an interrupted privacy replacement identifies both names before a retry", async () => {
+  const reportsDir = await makeReportsDirectory();
+  const id = reportId("3");
+  const replacement = reportId("4");
+  await writeAttestedPair(reportsDir, id, tenantShieldsComparison(id));
+  await assert.rejects(() => privacyReplaceReport({
+    reportsDir, reportId: id, _testReplacementReportId: replacement,
+    _testHook: async ({ stage }) => {
+      if (stage === "before-original-removal") throw new Error("private detail");
+    }
+  }), (error) => {
+    assert.ok(error instanceof Error);
+    assert.ok(error.message.includes(id) && error.message.includes(replacement));
+    assert.doesNotMatch(error.message, /private detail/);
+    return true;
+  });
+  assert.equal((await directorySnapshot(reportsDir))[replacement + ".json"] !== undefined, true);
+});
