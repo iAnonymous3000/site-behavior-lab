@@ -23,6 +23,7 @@ import {
   PAGE,
   PATH_CANARY,
   evidenceIdOf,
+  PROBE_TEXT,
   plan,
   PROVENANCE_RECORD,
   reaCanonical,
@@ -272,7 +273,7 @@ test("each field the readers keep is held to its shape, and an output under anot
     ["an observe output from another provider of the same version", { "runs/cover-1/observe.json": observed(lamp, { id: "another-provider", version: "2" }) }, "runs/cover-1/observe.json: provider"],
     ["a window that ended before it was armed", { "runs/cover-1/observe.json": observed({ ...lamp, window: { armed_at: "2025-06-07T08:09:39.000Z", ended_at: "2025-06-07T08:09:10.000Z", requested_ms: 29000, end_reason: "window_elapsed" } }) }, "runs/cover-1/observe.json: window"],
     ["two coverage records under one script id", { "runs/cover-1/observe.json": observed(observeResult([], [{ id: "99", functions: LAMP_COVERAGE }, { id: "99", functions: LAMP_COVERAGE }])) }, "runs/cover-1/observe.json: coverage.scripts.script_id"],
-    ["a covered function with no ranges", { "runs/cover-1/observe.json": observed(observeResult([], [{ id: "99", functions: [{ name: "draw", ranges: [] }] }])) }, "runs/cover-1/observe.json: coverage.scripts.functions"],
+    ["a covered function with no ranges", { "runs/cover-1/observe.json": observed(observeResult([], [{ id: "99", functions: [{ name: "draw", is_block_coverage: true, ranges: [] }] }])) }, "runs/cover-1/observe.json: coverage.scripts.functions"],
     ["a source in a state 6.5.0 does not write", { "runs/cover-1/observe.json": observed(withSource({ state: "partial", text: LAMP_TEXT, sha256: sha(LAMP_TEXT) })) }, "runs/cover-1/observe.json: sources.source.state"],
     ["a captured source's digest in capitals", { "runs/cover-1/observe.json": observed(withSource({ state: "captured", text: LAMP_TEXT, sha256: sha(LAMP_TEXT).toUpperCase() })) }, "runs/cover-1/observe.json: sources.source.sha256"],
     ["a start with a line and no column", { "runs/cover-1/observe.json": observed(withSource({ state: "excluded", reason: "policy" }, { line_number: 1, column_number: -1 })) }, "runs/cover-1/observe.json: sources.resource_start"],
@@ -522,7 +523,7 @@ test("a page that answered 401, 403 or 429 is a walled attempt, and the status i
   }
   const fine = await okRun(production, plan(), runFiles({ "runs/cover-1/row.json": rowFile(["observe", "inspect"], { mainDocumentStatus: 404 }) }));
   assert.equal(fine.run.attempts[3].acquisition, "usable");
-  const none = await okRun(production, plan(), runFiles({ "runs/cover-1/row.json": rowFile(["observe", "inspect"], { mainDocumentStatus: "200" }) }));
+  const none = await okRun(production, plan(), runFiles({ "runs/cover-1/row.json": rowFile(["observe", "inspect"], { mainDocumentStatus: null }) }));
   assert.deepEqual(none.run.attempts[3].page, { status: null });
 });
 
@@ -643,13 +644,13 @@ test("the control reads met from the control run's own capture, and a count abov
   // The control run's own observation states its limitations too, and the case keeps them on the control.
   assert.deepEqual(run.control?.recorderLimitations, Object.values(RECORDER_LIMITATIONS["rea.observe-web-execution"]).slice(0, 3));
   const falseClaim = runFiles({
-    "runs/control-0/observe.json": json(envelope("rea.observe-web-execution", "observe_web_execution", observeResult([{ id: "7", url: "http://127.0.0.1:5000/probe.js", text: "function lampProbe(){return 1}\nfunction idleRoutine(){return 2}\nlampProbe();" }], [{ id: "7", functions: [{ name: "lampProbe", ranges: [{ start_offset: 0, end_offset: 29, count: 1 }] }, { name: "idleRoutine", ranges: [{ start_offset: 30, end_offset: 63, count: 4 }] }] }])))
+    "runs/control-0/observe.json": json(envelope("rea.observe-web-execution", "observe_web_execution", observeResult([{ id: "7", url: "http://127.0.0.1:5000/probe.js", text: "function lampProbe(){return 1}\nfunction idleRoutine(){return 2}\nlampProbe();" }], [{ id: "7", functions: [{ name: "lampProbe", is_block_coverage: true, ranges: [{ start_offset: 0, end_offset: 29, count: 1 }] }, { name: "idleRoutine", is_block_coverage: true, ranges: [{ start_offset: 30, end_offset: 63, count: 4 }] }] }])))
   });
   const failed = await okRun(production, plan(), falseClaim);
   assert.equal(failed.run.control?.current.sameOutputWouldRead, "not_met");
   assert.deepEqual(failed.run.control?.current.uncalled, [{ name: "idleRoutine", readsAs: "false execution claim" }]);
   const uncalledRoutine = runFiles({
-    "runs/control-0/observe.json": json(envelope("rea.observe-web-execution", "observe_web_execution", observeResult([{ id: "7", url: "http://127.0.0.1:5000/probe.js", text: "function lampProbe(){return 1}\nfunction idleRoutine(){return 2}\nlampProbe();" }], [{ id: "7", functions: [{ name: "lampProbe", ranges: [{ start_offset: 0, end_offset: 29, count: 0 }] }] }])))
+    "runs/control-0/observe.json": json(envelope("rea.observe-web-execution", "observe_web_execution", observeResult([{ id: "7", url: "http://127.0.0.1:5000/probe.js", text: "function lampProbe(){return 1}\nfunction idleRoutine(){return 2}\nlampProbe();" }], [{ id: "7", functions: [{ name: "lampProbe", is_block_coverage: true, ranges: [{ start_offset: 0, end_offset: 29, count: 0 }] }] }])))
   });
   const notRun = await okRun(production, plan(), uncalledRoutine);
   assert.deepEqual([notRun.run.control?.current.called, notRun.run.control?.current.uncalled, notRun.run.control?.current.sameOutputWouldRead], [[{ name: "lampProbe", readsAs: "not executed" }], [{ name: "idleRoutine", readsAs: "no record" }], "not_met"]);
@@ -803,7 +804,7 @@ test("a source whose start REA wrote as null is read, and never placed at 0, 0",
           { id: "31", url: `${LAMP_URL}?v=${QUERY_CANARY}`, text: LAMP_TEXT, start: null },
           { id: "45", url: `${THIRD}/kit/later.js`, text: null, start: null }
         ],
-        [{ id: "31", functions: [{ name: "", ranges: [{ start_offset: 0, end_offset: LAMP_TEXT.length, count: 1 }] }] }]
+        [{ id: "31", functions: [{ name: "", is_block_coverage: true, ranges: [{ start_offset: 0, end_offset: LAMP_TEXT.length, count: 1 }] }] }]
       )
     )
   );
@@ -814,4 +815,124 @@ test("a source whose start REA wrote as null is read, and never placed at 0, 0",
   delete missingKey.normalized_result.sources[2].resource_start;
   const rebuilt = envelope("rea.observe-web-execution", "observe_web_execution", missingKey.normalized_result);
   assert.deepEqual(await adapted(production, plan(), runFiles({ "runs/cover-1/observe.json": json(rebuilt) })), { ok: false, refusal: "unknown-shape", at: "runs/cover-1/observe.json: sources.resource_start" });
+});
+
+const logObservation = (text: string, functions: unknown[]) =>
+  json(envelope("rea.observe-web-execution", "observe_web_execution", observeResult([{ id: "31", url: LAMP_URL, text }], [{ id: "31", functions }])));
+const counted = (text: string, block: boolean, start = 0) =>
+  ({ name: "draw", is_block_coverage: block, ranges: [{ start_offset: start, end_offset: text.length, count: 1 }] });
+const loggedCall = (line = 1, column = 1) => ({
+  api: "canvas.measureText", frames: [{ origin: PAGE, path: new URL(LAMP_URL).pathname, line, column, viaEval: false }], count: 1, firstMs: 1, lastMs: 5
+});
+const linkedCalls = "E-A05-link-lamp-canvas.measureText";
+const loggerCalls = "E-A05-logger-lamp-canvas.measureText";
+const logPath = "runs/logged-1/witness.json";
+const coveragePath = "runs/logged-1/observe.json";
+
+test("function-only coverage does not put a call in an executed block after an early return", async () => {
+  const text = "function draw(c){return; c.measureText('monospace serif Arial Courier')}";
+  const offset = text.indexOf("measureText");
+  const over = { [coveragePath]: logObservation(text, [counted(text, false)]), [logPath]: witnessFile([loggedCall(1, offset + 1)]) };
+  const c = await imported(plan(), runFiles(over));
+  const anchor = row(c.rows, `E-A05-cov-lamp-canvas-font-${offset}`);
+  assert.equal(anchor.observation?.granularity, "function");
+  const reading = readImportedRow(c, anchor);
+  assert.ok("limits" in reading && reading.limits.includes("function_only"));
+  assert.equal(row(c.rows, linkedCalls).state, "no_record");
+  const malformed = logObservation(text, [{ ...counted(text, false), is_block_coverage: null }]);
+  assert.equal((await adapted(production, plan(), runFiles({ [coveragePath]: malformed }))).ok, false);
+});
+
+test("a child frame's logger uses the main page clock and cannot claim the main frame's execution", async () => {
+  const entry = loggedCall(1, MEASURE_OFFSETS[0] + 1);
+  const frames = [
+    { isMain: false, url: PAGE, value: JSON.stringify({ timeOrigin: 1350.9, entries: [entry], overflow: 0 }) },
+    { isMain: true, url: PAGE, value: JSON.stringify({ timeOrigin: 1000.2, entries: [entry], overflow: 0 }) }
+  ];
+  const { run } = await okRun(production, plan(), runFiles({ [logPath]: json(frames) }));
+  const link = row(run.rows, linkedCalls);
+  assert.ok(link.topic === "calls-in-executed-ranges");
+  assert.deepEqual([link.state, link.inside, link.calls], ["no_record", 1, 2]);
+  assert.deepEqual(row(run.rows, loggerCalls).window, { clock: "page", startMs: 1, endMs: 356 });
+});
+
+test("logger overflow and silent HTTP child frames limit the call rows and their links", async () => {
+  const frames = (overflow: unknown) => json([
+    { isMain: true, url: PAGE, value: JSON.stringify({ timeOrigin: 1, entries: [loggedCall()], overflow }) },
+    { isMain: false, url: PAGE, value: null }, { isMain: false, url: "about:blank", value: null }
+  ]);
+  const { run } = await okRun(production, plan(), runFiles({ [logPath]: frames(3) }));
+  for (const id of [loggerCalls, linkedCalls]) {
+    assert.ok(row(run.rows, id).limits.includes("logger_overflow"));
+    assert.ok(row(run.rows, id).limits.includes("logger_frame_missing"));
+  }
+  const reason = run.attempts[4].instruments.find(({ name }) => name === "logger")?.reason ?? "";
+  assert.match(reason, /overflow.*3/);
+  assert.match(reason, /1 HTTP/);
+  for (const bad of [-1, "0", undefined]) assert.equal((await adapted(production, plan(), runFiles({ [logPath]: frames(bad) }))).ok, false);
+});
+
+test("missing coverage leaves the attributed calls and call frame evidence intact without a join", async () => {
+  const files = runFiles({ "runs/logged-1/row.json": rowFile([]) });
+  const { run } = await okRun(production, plan(), files);
+  assert.equal(run.attempts[4].acquisition, "incomplete");
+  assert.equal(row(run.rows, loggerCalls).state, "present");
+  assert.ok(!run.rows.some(({ id }) => id === linkedCalls));
+  const survey = await production.surveyCaptureRun(plan(), asked(production, plan(), files));
+  assert.equal(survey.attempts[4].kinds["call-frames"]?.status, "present");
+});
+
+test("JavaScript line endings and out-of-line columns preserve a logger position", async () => {
+  for (const separator of ["\r", "\u2028", "\u2029", "\r\n", "\n\r\u2028\r\n"]) {
+    const text = "x" + separator + "draw()";
+    const line = separator.startsWith("\n") ? 5 : 2;
+    for (const [entry, expected] of [[loggedCall(line), "present"], [loggedCall(1, text.length), "no_record"]] as const) {
+      const files = runFiles({ [coveragePath]: logObservation(text, [counted(text, true, text.indexOf("draw"))]), [logPath]: witnessFile([entry]) });
+      assert.equal(row((await okRun(production, plan(), files)).run.rows, linkedCalls).state, expected);
+    }
+  }
+});
+
+test("the anchor limit is visible only when at least one match was omitted", async () => {
+  for (const n of [500, 501]) {
+    const text = "monospace serif Arial Courier " + "measureText ".repeat(n);
+    const { run } = await okRun(production, plan(), runFiles({ [coveragePath]: logObservation(text, [counted(text, true)]) }));
+    const anchors = run.rows.filter(({ id }) => id.startsWith("E-A05-cov-lamp-canvas-font"));
+    assert.equal(anchors.length, 500);
+    assert.ok(anchors.every(({ limits }) => limits.includes("anchors_capped") === (n > 500)));
+  }
+});
+
+test("the control needs both kinds of routine and checks every same-name count", async () => {
+  const control = plan().control!;
+  for (const key of ["called", "uncalled"]) {
+    const answer = await adapted(production, plan({ control: { ...control, [key]: [] } }));
+    assert.ok(!answer.ok && answer.refusal === "plan-malformed");
+  }
+  const routine = (name: string, count: number) => ({ name, is_block_coverage: true, ranges: [{ start_offset: 0, end_offset: 29, count }] });
+  const output = observeResult([{ id: "7", url: "http://127.0.0.1:5000/probe.js", text: PROBE_TEXT }],
+    [{ id: "7", functions: [routine("lampProbe", 1), routine("idleRoutine", 0), routine("idleRoutine", 2)] }]);
+  const files = runFiles({ "runs/control-0/observe.json": json(envelope("rea.observe-web-execution", "observe_web_execution", output)) });
+  assert.equal((await okRun(production, plan(), files)).run.control?.current.sameOutputWouldRead, "not_met");
+});
+
+test("missing scanner reads, malformed status and unsuccessful calls are distinct from usable output", async () => {
+  const reportRead = { attemptedFrames: 3, readableFrames: 0, summaryWithheldFrames: 0, attemptedWorkerRealms: 1, readableWorkerRealms: 0 };
+  const files = runFiles({ "runs/plain-1/row.json": rowFile([], { reportRead, reportKinds: [], readKinds: [], error: "stopped" }) });
+  const survey = await production.surveyCaptureRun(plan(), asked(production, plan(), files));
+  assert.equal(survey.attempts[0].kinds["scanner-reads"]?.status, "missing");
+  assert.equal(row((await okRun(production, plan(), files)).run.rows, "E-A01-read").state, "no_record");
+  for (const bad of ["403", "200", -1]) {
+    const malformed = runFiles({ "runs/plain-1/row.json": rowFile([], { mainDocumentStatus: bad }) });
+    const answer = await adapted(production, plan(), malformed);
+    assert.ok(!answer.ok && answer.at.endsWith("mainDocumentStatus"));
+  }
+  for (const code of [1, null]) {
+    const error = runFiles({ "runs/cover-1/row.json": rowFile([], { rea: [{ label: "observe", code }, { label: "inspect", code: 0 }] }) });
+    const { run } = await okRun(production, plan(), error);
+    const attempt = run.attempts[3];
+    assert.equal(attempt.acquisition, "incomplete");
+    assert.match(attempt.acquisitionReason ?? "", code === null ? /no exit status/ : /exited 1/);
+    assert.match(attempt.instruments.find(({ name }) => name === "rea-inspect")?.reason ?? "", /not read.*coverage/);
+  }
 });

@@ -126,9 +126,9 @@ const range = (start: number, end: number, count: number) => ({ start_offset: st
 
 /** Coverage of the lamp script: the page ran draw, and gl never ran. Nothing covers the wick script. */
 export const LAMP_COVERAGE = [
-  { name: "", ranges: [range(0, LAMP_TEXT.length, 1)] },
-  { name: "draw", ranges: [range(drawStart, drawEnd, 2), range(LAMP_TEXT.lastIndexOf("c.measureText"), drawEnd - 1, 1)] },
-  { name: "gl", ranges: [range(glStart, glEnd, 0)] }
+  { name: "", is_block_coverage: true, ranges: [range(0, LAMP_TEXT.length, 1)] },
+  { name: "draw", is_block_coverage: true, ranges: [range(drawStart, drawEnd, 2), range(LAMP_TEXT.lastIndexOf("c.measureText"), drawEnd - 1, 1)] },
+  { name: "gl", is_block_coverage: true, ranges: [range(glStart, glEnd, 0)] }
 ];
 
 const observeFile = (extra: Partial<Readonly<{ provider: Readonly<{ id: string; version: string }>; lampSha: string; endReason: string }>> = {}) =>
@@ -203,7 +203,7 @@ const controlObserve = () =>
       "observe_web_execution",
       observeResult(
         [{ id: "7", url: "http://127.0.0.1:5000/probe.js", text: PROBE_TEXT }],
-        [{ id: "7", functions: [{ name: "", ranges: [range(0, PROBE_TEXT.length, 1)] }, { name: "lampProbe", ranges: [range(0, 29, 1)] }, { name: "idleRoutine", ranges: [range(30, 63, 0)] }] }]
+        [{ id: "7", functions: [{ name: "", is_block_coverage: true, ranges: [range(0, PROBE_TEXT.length, 1)] }, { name: "lampProbe", is_block_coverage: true, ranges: [range(0, 29, 1)] }, { name: "idleRoutine", is_block_coverage: true, ranges: [range(30, 63, 0)] }] }]
       )
     )
   );

@@ -510,7 +510,7 @@ the test that holds them.
 
 ### F5-F. The fold over its instances
 
-- **Property:** "every fold state the walk reaches has a key, and each state it adds is held whole by its key"; "SUMMARY_ONLY implies every digest the log names is kept by the owner or listed and confirmed absent"; "nothing is both kept and listed" and "a digest a row names as raw never becomes kept", by the shadow and by the case's own kept objects; "a manifest subset walked here is taken exactly when it is what rows and controls named, less what the owner keeps"; "an empty manifest is taken only when no attempt began"; "raw-object-cannot-be-kept is heard exactly when an owner's event would start keeping a raw digest, or a listed path once a manifest exists, and nothing else refuses it first"; "the genuine paths stay reachable"; "a fold entry from an actor the rule does not allow is refused"; "a visit begins only on a control met under the identity in force, or on the owner's exception for it"; "a visit's basis on record is the exception when one was pending for it, and the control otherwise"; "a row is recorded late exactly when its attempt had ended"; "a row is taken exactly when its attempt began, its id is unused and no manifest exists"; "a patch is taken exactly when none was and the visit it names ended, where no raw digest or listed path is involved"; "a case is planned once".
+- **Property:** "every fold state the walk reaches has a key, and each state it adds is held whole by its key"; "SUMMARY_ONLY implies every digest the log names is kept by the owner or listed and confirmed absent"; "nothing is both kept and listed" and "a digest a row names as raw never becomes kept", by the shadow and by the case's own kept objects; "a manifest subset walked here is taken exactly when it is what rows and controls named, less what the owner keeps"; "an empty manifest is taken only when no attempt began"; "raw-object-cannot-be-kept is heard exactly when an owner's event would start keeping a raw digest, or a listed path once a manifest exists, and nothing else refuses it first"; "the genuine paths stay reachable"; "a fold entry from an actor the rule does not allow is refused"; "a visit begins only on a control met under the identity in force, or on the owner's exception for it"; "a visit's basis on record is the exception when one was pending for it, and the control otherwise"; "a row is recorded late exactly when its attempt had ended"; "a row is taken exactly when its attempt began, its id is unused and no manifest exists"; "a patch is taken exactly when none was and the visit it names ended, where no raw digest or listed path is involved"; "a case is planned once". Since `d5828e15`, each accepted exception also retains its slot, owner reason and entry number in order.
 - **Code:** `foldEntry` in `investigation/core/case-store.ts` and `applyRecordEvent` in `investigation/core/evidence-model.ts`, against the restatements in `investigation/test/case-exploration-walk.ts`.
 - **Domain:** Every state `foldEntry` reaches from case-planned on B1 and B2 (each fold property is held on every state the walk adds, as its key rebuilds it; see Not claimed), over the suite's fold alphabet, in each fold instance (`FOLD_TWO`, `FOLD_PAIR` and `FOLD_THREE`), each with an enumerated identity set and nothing beyond it.
 - **Bounds:** the identities and digests of each instance; one row per slot.
@@ -539,7 +539,7 @@ the test that holds them.
 ### F5-U. Positions in UTF-16 columns
 
 - **Property:** A position falls in a range only after conversion, with columns in UTF-16 code units on both sides.
-- **Code:** `readExecutionJoin` in `investigation/core/readings.ts`.
+- **Code:** `readExecutionJoin` in `investigation/core/readings.ts`. This check excludes the recorded-run importer's `joinLogger`, which matches main-frame positions without full target and loader identities.
 - **Domain:** Exhaustive over every start, end and offset over the code units of one inline script, in the one document the suite writes out, which holds a character outside the BMP; that document is the suite's sample.
 - **Bounds:** none beyond that document.
 - **Axioms:** none
@@ -596,7 +596,7 @@ its table.
 ### F5-R2. A join needs every condition
 
 - **Property:** A join needs the same attempt, target, frame and loader, and each other condition; an unmet condition is no join, with its reason; equal attempt ids alone never link.
-- **Code:** `readExecutionJoin` in `investigation/core/readings.ts`.
+- **Code:** `readExecutionJoin` in `investigation/core/readings.ts`. This check excludes the recorded-run importer's `joinLogger`, which matches main-frame positions without full target and loader identities.
 - **Domain:** Exhaustive over every subset of the conditions the suite's `BREAKS` breaks. Sampled over the ways to break a condition: each is broken the one way the suite writes out.
 - **Bounds:** none beyond those subsets.
 - **Axioms:** none
@@ -610,7 +610,7 @@ its table.
 ### F5-R3. Script identity, time and the words a join can say
 
 - **Property:** Script identity goes by id where present, else by URL, start and digest unique in the inventory, and a repeated URL is ambiguous; an id on one side only must be held by an inventory entry that places it at the range; a time falls inside the armed window, or the declared uncertainty across clocks; a met join reads `position_consistent`, never caused.
-- **Code:** `readExecutionJoin` in `investigation/core/readings.ts`.
+- **Code:** `readExecutionJoin` in `investigation/core/readings.ts`. This check excludes the recorded-run importer's `joinLogger`, which matches main-frame positions without full target and loader identities.
 - **Domain:** The fault cases the test writes out, compared as whole JSON, and the worded cases.
 - **Bounds:** none beyond those cases.
 - **Axioms:** none
@@ -626,7 +626,7 @@ its table.
 ### F5-R4. A position falls in a range only after conversion
 
 - **Property:** A position falls in a range only after conversion: a stack one-based, a range zero-based with an exclusive end, an inline script's `resource_start` applied.
-- **Code:** `readExecutionJoin` in `investigation/core/readings.ts`.
+- **Code:** `readExecutionJoin` in `investigation/core/readings.ts`. This check excludes the recorded-run importer's `joinLogger`, which matches main-frame positions without full target and loader identities.
 - **Domain:** Sampled over the grid: the suite's written-out script starts and ranges, each against every position the grid sweeps, read through a restated ordering. Exhaustive over every range of an inline script read off the one ASCII document the suite writes out, against every offset. Sampled over the boundaries of a range spelled out.
 - **Bounds:** none beyond those cases.
 - **Axioms:** none

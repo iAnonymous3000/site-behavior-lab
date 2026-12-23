@@ -8,8 +8,9 @@
 // commit and package digest among them, and is recorded on every case it makes with the basis its
 // recorder identity rests on and what that basis means (recorderIdentityOf in recorder-shapes.ts).
 // Two failures stay apart, as M1 kept them. A shape this does not know, a digest that does not match
-// its bytes, or an REA output file a row records a call for that is not there (missing-file) refuses
-// the whole import. An instrument the recipe names whose output is missing records an incomplete
+// its bytes, or a required REA output file that is not there (missing-file) refuses the whole
+// import. When both calls ran we read coverage and explicitly mark inspection output unread.
+// An instrument the recipe names whose output is missing records an incomplete
 // attempt with a reason that says so: the row records no call for it, its logger frames file is not
 // there, or its one inspection field is empty. So does an observation window REA says ended early,
 // and the attempt keeps what it holds.
@@ -72,10 +73,10 @@ export const WALL_STATUSES = [401, 403, 429] as const;
 
 export const CAPTURE_ADAPTER: AdapterIdentity = {
   name: "harness-runs",
-  version: 1,
+  version: 2,
   recorder: RECORDER,
   shapes: {
-    "runs/<run>/row.json": "harness row 1: startedAt, ms, reportRead with frame and worker counts, readKinds, reportKinds, rea calls by label, error, inspection, mainDocumentStatus",
+    "runs/<run>/row.json": "harness row 1: startedAt, ms, reportRead with frame and worker counts, readKinds, reportKinds, rea calls by label and optional exit code, error, inspection, mainDocumentStatus",
     "runs/<run>/witness.json": `logger frames 1: isMain, url, value of timeOrigin, overflow and entries of api, frames, count of at least 1, firstMs, lastMs; apis ${LOGGER_APIS.join(", ")}`,
     "runs/<run>/observe.json": RECORDER_SHAPES.observe,
     "runs/<run>/inspect.json": RECORDER_SHAPES.inspect,
@@ -182,7 +183,7 @@ function planProblem(plan: CapturePlan): string | null {
     if (!isPlain(source) || !isText(source.baseCommit) || !isText(source.identity) || !isPlain(source.patch) || !isInsidePath(source.patch.path) || typeof source.patch.sha256 !== "string" || !DIGEST.test(source.patch.sha256) || !isTextList(source.appliesTo)) return "source";
   }
   if (control !== null) {
-    if (!isPlain(control) || !isSegment(control.stage0Run) || !isInsidePath(control.fixturePath) || !isText(control.fixturePathSuffix) || !isTextList(control.called) || !isTextList(control.uncalled)) return "control";
+    if (!isPlain(control) || !isSegment(control.stage0Run) || !isInsidePath(control.fixturePath) || !isText(control.fixturePathSuffix) || !isTextList(control.called) || !isTextList(control.uncalled) || control.called.length === 0 || control.uncalled.length === 0) return "control";
     const { historical, current } = control;
     if (!isPlain(historical) || Object.keys(historical).length !== HISTORICAL_KEYS.length || !Object.keys(historical).every((key) => HISTORICAL_KEYS.includes(key)) || !isText(historical.criterionAsWritten) || (historical.result !== "met" && historical.result !== "not_met") || !isPlain(historical.observed) || !Object.values(historical.observed).every((value) => typeof value === "string") || typeof historical.gate !== "string" || typeof historical.deviation !== "string" || typeof historical.preserved !== "boolean") return "control.historical";
     if (!isPlain(current) || typeof current.text !== "string" || typeof current.note !== "string") return "control.current";
@@ -194,17 +195,23 @@ function runPath(run: string, file: string): string {
   return `runs/${run}/${file}`;
 }
 
-type CallLabels = ReadonlySet<string>;
+type CallLabels = Readonly<{ labels: ReadonlySet<string>; failure: string | null }>;
 
 /** The labels of the recorder calls a row says its attempt made, or null when the row cannot say. */
 function callLabelsOf(row: unknown): CallLabels | null {
   if (!isPlain(row) || !Array.isArray(row.rea)) return null;
   const labels = new Set<string>();
+  let failure: string | null = null;
   for (const call of row.rea) {
     if (!isPlain(call) || typeof call.label !== "string") return null;
     labels.add(call.label);
+    if (call.code !== undefined && call.code !== 0) {
+      if (call.code !== null && !Number.isSafeInteger(call.code)) return null;
+      const operation = call.label === "observe" || call.label === "inspect" ? call.label : "recorder";
+      failure ??= call.code === null ? `the ${operation} call recorded no exit status` : `the ${operation} call exited ${call.code}`;
+    }
   }
-  return labels;
+  return { labels, failure };
 }
 
 /**
@@ -228,8 +235,9 @@ export function capturePathsNeeded(plan: CapturePlan, files: Files): readonly st
   for (const attempt of plan.attempts) {
     const rowFile = runPath(attempt.run, "row.json");
     want(rowFile);
-    const labels = callLabelsOf(decodeJson(rowFile, files.get(rowFile)));
-    if (labels === null) continue;
+    const calls = callLabelsOf(decodeJson(rowFile, files.get(rowFile)));
+    if (calls === null) continue;
+    const { labels } = calls;
     const instruments = plan.recipes.find(({ id }) => id === attempt.recipe)?.instruments ?? [];
     if (instruments.includes("logger")) want(runPath(attempt.run, "witness.json"));
     if (labels.has("observe")) {
@@ -265,17 +273,17 @@ function isStringList(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-function positions(text: string, needle: string): number[] {
+function positions(text: string, needle: string): { offsets: number[]; capped: boolean } {
   const out: number[] = [];
   let at = text.indexOf(needle);
   while (at !== -1 && out.length < MAX_POSITIONS) {
     out.push(at);
     at = text.indexOf(needle, at + needle.length);
   }
-  return out;
+  return { offsets: out, capped: at !== -1 };
 }
 
-type Covering = Readonly<{ functionStart: number; functionEnd: number; functionCount: number; blockCount: number }>;
+type Covering = Readonly<{ block: boolean; functionStart: number; functionEnd: number; functionCount: number; blockCount: number }>;
 
 /** The smallest function whose first range holds the offset, and the smallest of its ranges holding it. */
 function innermost(functions: readonly CoveredFunction[], offset: number): Covering | null {
@@ -291,18 +299,20 @@ function innermost(functions: readonly CoveredFunction[], offset: number): Cover
   for (const range of best.fn.ranges) {
     if (range.start <= offset && offset < range.end && range.end - range.start <= block.end - block.start) block = range;
   }
-  return { functionStart: best.fn.ranges[0].start, functionEnd: best.fn.ranges[0].end, functionCount: best.fn.ranges[0].count, blockCount: block.count };
+  return { block: best.fn.block, functionStart: best.fn.ranges[0].start, functionEnd: best.fn.ranges[0].end, functionCount: best.fn.ranges[0].count, blockCount: block.count };
 }
 
 /** A one-based line and column in text, as a zero-based offset, or null past the last line. */
 function offsetOf(text: string, line1: number, column1: number): number | null {
-  let at = 0;
+  const breaks = /\r\n|[\r\n\u2028\u2029]/g;
+  let start = 0;
   for (let line = 1; line < line1; line += 1) {
-    const next = text.indexOf("\n", at);
-    if (next === -1) return null;
-    at = next + 1;
+    if (!breaks.exec(text)) return null;
+    start = breaks.lastIndex;
   }
-  return at + column1 - 1;
+  const offset = start + column1 - 1;
+  const end = breaks.exec(text)?.index ?? text.length;
+  return offset < end ? offset : null;
 }
 
 function noQuery(url: string): string {
@@ -359,35 +369,68 @@ async function labelFor(plan: CapturePlan, url: string): Promise<string> {
 
 type Script = Readonly<{ url: string; sha: string | null; text: string | null; coverage: readonly CoveredFunction[] | null; start: Readonly<{ line: number; column: number }> | null }>;
 
-type LoggerEntry = Readonly<{ api: string; frames: readonly Readonly<{ origin: string; path: string; line: number; column: number; viaEval: boolean }>[]; count: number; firstMs: number; lastMs: number }>;
+type LoggerEntry = Readonly<{ isMain: boolean; api: string; frames: readonly Readonly<{ origin: string; path: string; line: number; column: number; viaEval: boolean }>[]; count: number; firstMs: number; lastMs: number }>;
 
-function loggerEntries(file: string, value: unknown): readonly LoggerEntry[] | ShapeRefusal {
+type LoggerRead = Readonly<{ entries: readonly LoggerEntry[]; limits: readonly string[]; reason: string }>;
+
+function loggerEntries(file: string, value: unknown): LoggerRead | ShapeRefusal {
   if (isShapeRefusal(value)) return value;
   if (!Array.isArray(value)) return shapeRefusal(file, "frames");
-  let main = 0;
-  const entries: LoggerEntry[] = [];
+  let origin: number | null = null;
+  let overflow = BigInt(0);
+  let missing = 0;
+  let calls = 0;
+  const pending: (LoggerEntry & { timeOrigin: number })[] = [];
   for (const frame of value) {
-    if (!isPlain(frame) || typeof frame.isMain !== "boolean" || (frame.value !== null && typeof frame.value !== "string")) return shapeRefusal(file, "frames");
+    if (!isPlain(frame) || typeof frame.isMain !== "boolean" || typeof frame.url !== "string" || (frame.value !== null && typeof frame.value !== "string")) return shapeRefusal(file, "frames");
     if (frame.value === null || frame.value === "") {
       if (frame.isMain) return shapeRefusal(file, "the main frame's value");
+      const scheme = parsed(frame.url)?.protocol;
+      if (scheme === "https:" || scheme === "http:") missing += 1;
       continue;
     }
     const data = decodeJson(file, new TextEncoder().encode(frame.value));
     if (isShapeRefusal(data)) return shapeRefusal(file, "frames.value");
-    if (!isPlain(data) || typeof data.timeOrigin !== "number" || !Array.isArray(data.entries)) return shapeRefusal(file, "frames.value");
-    if (frame.isMain) main += 1;
+    if (!isPlain(data) || typeof data.timeOrigin !== "number" || !Number.isFinite(data.timeOrigin) || data.timeOrigin < 0 ||
+        !isCount(data.overflow) || !Array.isArray(data.entries)) return shapeRefusal(file, "frames.value");
+    if (frame.isMain) {
+      if (origin !== null) return shapeRefusal(file, "the main frame");
+      origin = data.timeOrigin;
+    }
+    overflow += BigInt(data.overflow);
     for (const entry of data.entries) {
       // An entry is a call the logger saw, so it counts at least one.
-      if (!isPlain(entry) || !(LOGGER_APIS as readonly unknown[]).includes(entry.api) || !isCount(entry.count) || entry.count < 1 || !isCount(entry.firstMs) || !isCount(entry.lastMs) || !Array.isArray(entry.frames)) return shapeRefusal(file, "entries");
+      if (!isPlain(entry) || !(LOGGER_APIS as readonly unknown[]).includes(entry.api) || !isCount(entry.count) || entry.count < 1 || !isCount(entry.firstMs) || !isCount(entry.lastMs) || entry.lastMs < entry.firstMs || !Array.isArray(entry.frames)) return shapeRefusal(file, "entries");
       const frames: LoggerEntry["frames"][number][] = [];
       for (const call of entry.frames) {
         if (!isPlain(call) || typeof call.origin !== "string" || typeof call.path !== "string" || !isCount(call.line) || !isCount(call.column) || typeof call.viaEval !== "boolean") return shapeRefusal(file, "entries.frames");
         frames.push({ origin: call.origin, path: call.path, line: call.line, column: call.column, viaEval: call.viaEval });
       }
-      entries.push({ api: entry.api as string, frames, count: entry.count, firstMs: entry.firstMs, lastMs: entry.lastMs });
+      calls += entry.count;
+      if (!Number.isSafeInteger(calls)) return shapeRefusal(file, "entries.count");
+      pending.push({ isMain: frame.isMain, timeOrigin: data.timeOrigin, api: entry.api as string, frames, count: entry.count, firstMs: entry.firstMs, lastMs: entry.lastMs });
     }
   }
-  return main === 1 ? entries : shapeRefusal(file, "the main frame");
+  if (origin === null) return shapeRefusal(file, "the main frame");
+  const entries: LoggerEntry[] = [];
+  for (const { timeOrigin, ...entry } of pending) {
+    const delta = Math.round(timeOrigin - origin);
+    const firstMs = entry.firstMs + delta;
+    const lastMs = entry.lastMs + delta;
+    if (!Number.isSafeInteger(firstMs) || !Number.isSafeInteger(lastMs)) return shapeRefusal(file, "entries.timeOrigin");
+    entries.push({ ...entry, firstMs, lastMs });
+  }
+  const limits: string[] = [];
+  const reasons = ["only wrapped methods and the HTTP stack positions the logger kept"];
+  if (overflow > 0) {
+    limits.push("logger_overflow");
+    reasons.push(`logger overflow count ${overflow}`);
+  }
+  if (missing > 0) {
+    limits.push("logger_frame_missing");
+    reasons.push(`${missing} HTTP(S) child frames with no logger record`);
+  }
+  return { entries, limits, reason: reasons.join(". ") };
 }
 
 type LoggerGroup = { api: string; url: string | null; count: number; first: number; last: number; inside: number; ranges: Map<string, readonly [number, number, number]> };
@@ -395,7 +438,8 @@ type LoggerGroup = { api: string; url: string | null; count: number; first: numb
 /**
  * Attribution is the nearest stack frame with an http(s) address, as the logger kept it. A call is
  * inside an executed range when its position falls in a function REA counted above 0 and in a block of
- * it REA counted above 0, in this attempt.
+ * it REA counted above 0, in the selected main frame of this attempt. This positional match
+ * lacks the loader and target identities required by readExecutionJoin.
  */
 function joinLogger(entries: readonly LoggerEntry[], scripts: readonly Script[]): readonly LoggerGroup[] {
   const byUrl = new Map<string, Script[]>();
@@ -413,7 +457,7 @@ function joinLogger(entries: readonly LoggerEntry[], scripts: readonly Script[])
     group.count += entry.count;
     group.first = Math.min(group.first, entry.firstMs);
     group.last = Math.max(group.last, entry.lastMs);
-    if (top === undefined || top.viaEval || url === null) continue;
+    if (!entry.isMain || top === undefined || top.viaEval || url === null) continue;
     for (const candidate of byUrl.get(url) ?? []) {
       // A script whose start REA did not state has no position to place a frame at, so it cannot hold one.
       if (candidate.start === null) continue;
@@ -423,7 +467,7 @@ function joinLogger(entries: readonly LoggerEntry[], scripts: readonly Script[])
       if (offset === null || candidate.coverage === null) continue;
       const same = innermost(candidate.coverage, offset);
       if (same === null) continue;
-      if (same.functionCount > 0 && same.blockCount > 0) {
+      if (same.block && same.functionCount > 0 && same.blockCount > 0) {
         group.inside += entry.count;
         const range = [same.functionStart, same.functionEnd, same.blockCount] as const;
         group.ranges.set(range.join(","), range);
@@ -442,6 +486,7 @@ type RowFile = Readonly<{
   laterKinds: readonly string[];
   /** Whether the report read reached every frame and worker realm it tried, with nothing withheld. */
   readComplete: boolean;
+  hasReads: boolean;
   calls: CallLabels;
   inspection: Readonly<{ address: string; counts: Readonly<Record<string, number>> }> | null | undefined;
   mainDocumentStatus: number | null;
@@ -482,6 +527,7 @@ function readRowFile(file: string, value: unknown): RowFile | ShapeRefusal {
     inspection = { address: raw.address, counts };
   }
   const status = value.mainDocumentStatus;
+  if (status !== null && status !== undefined && !isCount(status)) return shapeRefusal(file, "mainDocumentStatus");
   const read = value.reportRead as Record<(typeof READ_COUNTS)[number], number>;
   return {
     // The parser's own spelling of the time, never the row's: a date string can carry a comment.
@@ -491,6 +537,7 @@ function readRowFile(file: string, value: unknown): RowFile | ShapeRefusal {
     reportKinds: report,
     laterKinds: fpKinds(later).filter((kind) => !report.includes(kind)),
     readComplete: read.summaryWithheldFrames === 0 && read.readableFrames === read.attemptedFrames && read.readableWorkerRealms === read.attemptedWorkerRealms,
+    hasReads: read.readableFrames > 0 || read.readableWorkerRealms > 0 || later.length > 0,
     calls,
     inspection,
     mainDocumentStatus: isCount(status) ? status : null
@@ -586,7 +633,7 @@ function windowEndOf(reason: EndReason): WindowEnd {
 }
 
 /** What one attempt held, for the survey: whose evidence is there to read, counted. */
-type Held = Readonly<{ capturedScripts: number; coveredScripts: number; observed: boolean; requestsKept: boolean; framesWithAddress: number }>;
+type Held = Readonly<{ hasReads: boolean; capturedScripts: number; coveredScripts: number; observed: boolean; requestsKept: boolean; framesWithAddress: number }>;
 
 type AttemptOut = Readonly<{ attempt: ImportedAttempt; rows: readonly ImportedRow[]; digestsRecomputed: number; notRead: number; recorderOutputs: number; held: Held }>;
 
@@ -599,7 +646,13 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
   const row = readRowFile(rowFile, decodeJson(rowFile, files.get(rowFile)));
   if (isShapeRefusal(row)) return row;
   const recipeInstruments = (plan.recipes.find(({ id: recipe }) => recipe === planned.recipe) as CapturePlan["recipes"][number]).instruments;
-  const instruments = new Map<InstrumentName, ImportedInstrument>([["sbl-hooks", { name: "sbl-hooks", completeness: "complete", reason: null, cleanup: null, recorderLimitations: null }]]);
+  const instruments = new Map<InstrumentName, ImportedInstrument>([["sbl-hooks", {
+    name: "sbl-hooks",
+    completeness: row.hasReads ? "complete" : "missing",
+    reason: row.hasReads ? null : "no readable frame, worker realm or later read",
+    cleanup: null,
+    recorderLimitations: null
+  }]]);
   const walled = row.mainDocumentStatus !== null && (WALL_STATUSES as readonly number[]).includes(row.mainDocumentStatus);
   let acquisition: ImportedAttempt["acquisition"] = row.error ? "failed" : walled ? "walled" : "usable";
   let acquisitionReason: string | null = row.error ? "the recorded row holds an error" : walled ? `the main document answered ${row.mainDocumentStatus}` : null;
@@ -608,6 +661,11 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
     acquisition = "incomplete";
     acquisitionReason = reason;
   };
+  if (row.calls.failure !== null) {
+    if (acquisitionReason !== null) acquisitionReason += `. ${row.calls.failure}`;
+    else incomplete(row.calls.failure);
+  }
+  if (!row.hasReads) incomplete("no readable frame, worker realm or later read");
   let digestsRecomputed = 0;
   let notRead = 0;
   let recorderOutputs = 0;
@@ -615,7 +673,7 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
 
   let observed: ObserveView | null = null;
   const observeFile = runPath(planned.run, "observe.json");
-  if (row.calls.has("observe")) {
+  if (row.calls.labels.has("observe")) {
     const decoded = decodeJson(observeFile, files.get(observeFile));
     const view = readObserveOutput(observeFile, decoded);
     if (isShapeRefusal(view)) return view;
@@ -636,9 +694,14 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
     });
     if (view.endReason !== "window_elapsed") incomplete(`REA's observation window ended early: ${view.endReason}`);
   }
-  if (row.calls.has("inspect")) instruments.set("rea-inspect", { name: "rea-inspect", completeness: "partial", reason: "the selected origins only, as attaching allowed; WebAssembly bytecode excluded", cleanup: null, recorderLimitations: null });
+  if (row.calls.labels.has("inspect")) {
+    const reason = observed !== null
+      ? "the inspection output was not read because coverage was used"
+      : "only the selected origins that allowed attachment, excluding WebAssembly bytecode";
+    instruments.set("rea-inspect", { name: "rea-inspect", completeness: "partial", reason, cleanup: null, recorderLimitations: null });
+  }
 
-  let loggerEntriesRead: readonly LoggerEntry[] | null = null;
+  let loggerEntriesRead: LoggerRead | null = null;
   const witnessFile = runPath(planned.run, "witness.json");
   if (recipeInstruments.includes("logger")) {
     const witness = files.get(witnessFile);
@@ -651,7 +714,7 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
     } else if (isShapeRefusal(entries)) return entries;
     else {
       loggerEntriesRead = entries;
-      instruments.set("logger", { name: "logger", completeness: "partial", reason: "the wrapped methods only; frames without a URL discarded, and not counted", cleanup: null, recorderLimitations: null });
+      instruments.set("logger", { name: "logger", completeness: "partial", reason: entries.reason, cleanup: null, recorderLimitations: null });
     }
   }
   if (recipeInstruments.includes("sbl-inspect")) {
@@ -690,9 +753,9 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
     attempt: id,
     topic: "report-read",
     instrument: "sbl-hooks",
-    state: "present",
+    state: row.hasReads ? "present" : "no_record",
     window: { clock: "harness", startMs: 0, endMs: row.ms },
-    limits: row.readComplete ? [] : ["read_incomplete"],
+    limits: row.hasReads && row.readComplete ? [] : ["read_incomplete"],
     digest: rowDigest,
     observation: null,
     reportKinds: row.reportKinds,
@@ -707,7 +770,7 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
     const observeDigest = digests.get(observeFile) as string;
     captured = observed.sources.flatMap((source) => (source.state === "captured" ? [{ url: noQuery(source.url), sha: source.sha256, digest: observeDigest }] : []));
     identityLimits = observed.limitations;
-  } else if (row.calls.has("inspect")) {
+  } else if (row.calls.labels.has("inspect")) {
     const passive = await passiveScripts(planned.run, files, digests);
     if (isShapeRefusal(passive)) return passive;
     digestsRecomputed += passive.scripts.length;
@@ -743,19 +806,21 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
   }
 
   let framesWithAddress = 0;
+  const scripts = observed === null ? [] : observedScripts(observed);
   if (observed !== null) {
     const observeDigest = digests.get(observeFile) as string;
     const window = { clock: "wall", startMs: observed.armedAtMs, endMs: observed.endedAtMs } as const;
     const windowEnd = windowEndOf(observed.endReason);
     const limits = observed.limitations;
-    const scripts = observedScripts(observed);
     for (const script of scripts) {
       if (script.text === null) continue;
       const text = script.text;
       for (const { kind, anchors, requires } of ANCHOR_SETS) {
         if (!requires(text)) continue;
         for (const anchor of anchors) {
-          for (const offset of positions(text, anchor)) {
+          const { offsets, capped } = positions(text, anchor);
+          const anchorLimits = capped ? [...limits, "anchors_capped"] : limits;
+          for (const offset of offsets) {
             const covering = script.coverage === null ? null : innermost(script.coverage, offset);
             add(builder, {
               id: `E-${id}-cov-${await labelFor(plan, script.url)}-${kind}-${offset}`,
@@ -765,9 +830,15 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
               // Missing coverage is not zero: no covering function is no record.
               state: covering === null ? "no_record" : "present",
               window,
-              limits,
+              limits: anchorLimits,
               digest: covering === null ? null : observeDigest,
-              observation: covering === null ? null : { subject: "anchor-executions", count: covering.functionCount > 0 ? covering.blockCount : 0, granularity: "block", windowEnd, scope: "in_scope" },
+              observation: covering === null ? null : {
+                subject: "anchor-executions",
+                count: covering.block && covering.functionCount > 0 ? covering.blockCount : covering.functionCount,
+                granularity: covering.block ? "block" : "function",
+                windowEnd,
+                scope: "in_scope"
+              },
               script: await scriptRef(script.url, script.sha),
               anchor,
               offset
@@ -795,46 +866,48 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
         causalAttribution: request.causalAttribution
       });
     }
-    if (loggerEntriesRead !== null) {
-      const witnessDigest = digests.get(witnessFile) as string;
-      framesWithAddress = loggerEntriesRead.filter(({ frames }) => frames.length > 0).length;
-      for (const group of joinLogger(loggerEntriesRead, scripts)) {
-        const label = group.url === null ? "none" : await labelFor(plan, group.url);
-        const script = group.url === null ? null : await scriptRef(group.url, null);
-        add(builder, {
-          id: `E-${id}-logger-${label}-${group.api}`,
-          attempt: id,
-          topic: "attributed-calls",
-          instrument: "logger",
-          state: "present",
-          window: { clock: "page", startMs: group.first, endMs: group.last },
-          limits: [],
-          digest: witnessDigest,
-          observation: null,
-          api: group.api,
-          script,
-          calls: group.count
-        });
-        const ranges = [...group.ranges.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
-        add(builder, {
-          id: `E-${id}-link-${label}-${group.api}`,
-          attempt: id,
-          topic: "calls-in-executed-ranges",
-          instrument: "logger+rea-coverage",
-          // Every call inside a range REA reported executed in this attempt, or no record: across two clocks nothing says when the rest ran.
-          state: group.inside === group.count ? "present" : "no_record",
-          window: { clock: null, note: "the same attempt only" },
-          limits,
-          digest: null,
-          observation: null,
-          api: group.api,
-          script,
-          calls: group.count,
-          inside: group.inside,
-          ranges,
-          joined: [witnessDigest, observeDigest]
-        });
-      }
+  }
+  if (loggerEntriesRead !== null) {
+    const witnessDigest = digests.get(witnessFile) as string;
+    framesWithAddress = loggerEntriesRead.entries.filter(({ frames }) => frames.length > 0).length;
+    for (const group of joinLogger(loggerEntriesRead.entries, scripts)) {
+      const label = group.url === null ? "none" : await labelFor(plan, group.url);
+      const script = group.url === null ? null : await scriptRef(group.url, null);
+      add(builder, {
+        id: `E-${id}-logger-${label}-${group.api}`,
+        attempt: id,
+        topic: "attributed-calls",
+        instrument: "logger",
+        state: "present",
+        window: { clock: "page", startMs: group.first, endMs: group.last },
+        limits: loggerEntriesRead.limits,
+        digest: witnessDigest,
+        observation: null,
+        api: group.api,
+        script,
+        calls: group.count
+      });
+      if (observed === null) continue;
+      const observeDigest = digests.get(observeFile) as string;
+      const ranges = [...group.ranges.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+      add(builder, {
+        id: `E-${id}-link-${label}-${group.api}`,
+        attempt: id,
+        topic: "calls-in-executed-ranges",
+        instrument: "logger+rea-coverage",
+        // Every call inside a range REA reported executed in this attempt, or no record: across two clocks nothing says when the rest ran.
+        state: group.inside === group.count ? "present" : "no_record",
+        window: { clock: null, note: "the same attempt only" },
+        limits: [...observed.limitations, ...loggerEntriesRead.limits],
+        digest: null,
+        observation: null,
+        api: group.api,
+        script,
+        calls: group.count,
+        inside: group.inside,
+        ranges,
+        joined: [witnessDigest, observeDigest]
+      });
     }
   }
   for (const row of builder.rows) {
@@ -863,6 +936,7 @@ async function adaptAttempt(plan: CapturePlan, index: number, files: Files, dige
     notRead,
     recorderOutputs,
     held: {
+      hasReads: row.hasReads,
       capturedScripts: captured.length,
       coveredScripts: observed === null ? 0 : observed.coverage.size,
       observed: observed !== null,
@@ -879,8 +953,8 @@ function readsAsCalled(functions: readonly CoveredFunction[], name: string): Con
 function readsAsUncalled(functions: readonly CoveredFunction[], text: string, name: string): ControlRead {
   const at = text.indexOf(`function ${name}`);
   const hit = at === -1 ? null : innermost(functions, at);
-  const named = functions.find((fn) => fn.name === name);
-  const count = named !== undefined ? named.ranges[0].count : hit !== null ? hit.functionCount : null;
+  const count = functions.reduce<number | null>((highest, fn) =>
+    fn.name === name ? Math.max(highest ?? 0, fn.ranges[0].count) : highest, null) ?? hit?.functionCount ?? null;
   return { name, readsAs: count === null ? "no record" : count === 0 ? "count 0" : "false execution claim" };
 }
 
@@ -1017,7 +1091,7 @@ function heldKinds(out: AttemptOut): Partial<Record<EvidenceKind, KindStatus>> {
   const { attempt, held } = out;
   return {
     "attempt-identity": status("present", "the row states its start and duration, and the seed its recipe"),
-    "scanner-reads": status("present", "the row holds the scanner's report read and its later reads"),
+    "scanner-reads": held.hasReads ? status("present", "the scanner read a frame or worker, or the row holds later readings") : status("missing", "no readable frame, worker realm or later read"),
     "main-document": attempt.page.status === null ? status("missing", "the row states no main document status") : status("present", "the row states the main document's status"),
     window: held.observed ? status("present", "REA's window, on the wall clock") : status("present", "the harness's visit, on its own clock"),
     "script-inventory": held.capturedScripts > 0 ? status("present", `${held.capturedScripts} captured scripts, each digest recomputed from its bytes`) : status("missing", "no captured script with a digest was read in this attempt"),

@@ -11,7 +11,8 @@
 // readExecutionJoin answers "is this position consistent with that reported range". It
 // needs every condition below and says which ones failed. Equal attempt ids alone never
 // link. A met join reads "position_consistent", and nothing here can say one thing
-// caused another.
+// caused another. The recorded-run importer uses joinLogger in capture-adapter.ts. Its
+// main-frame URL and offset match does not check all these identities.
 //
 // Coordinates, as the plan states them. A stack frame is one-based, in the coordinates of the
 // resource that holds the script. A reported range is zero-based in the script's own

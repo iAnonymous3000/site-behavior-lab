@@ -54,7 +54,7 @@ import type { EvidenceKind, KindStatus, Survey } from "./sufficiency";
 
 export const TRIAL_LAYOUT = {
   name: "harness-trial",
-  version: 1,
+  version: 2,
   recorder: RECORDER,
   shapes: {
     "out/<label>/harness.json": "trial harness 1: label, a parseable startedAt, visits of a parseable startedAt, status, finalUrl, a finite readAtMs of at least 0, frames of url, parentUrl, observerSnapshot",

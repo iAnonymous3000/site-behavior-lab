@@ -100,7 +100,7 @@ export const END_REASONS = ["window_elapsed", "document_changed", "target_termin
 export type EndReason = (typeof END_REASONS)[number];
 
 export const RECORDER_SHAPES = {
-  observe: "rea.observe-web-execution, operation observe_web_execution, provider rea-cdp-browser 2, the sixteen 6.5.0 envelope keys with provider, subject and environment held to 6.5.0's keys and no analysis profile, end reasons window_elapsed, document_changed and target_terminated",
+  observe: "rea.observe-web-execution, operation observe_web_execution, provider rea-cdp-browser 2, the sixteen 6.5.0 envelope keys with provider, subject and environment held to 6.5.0's keys and no analysis profile, end reasons window_elapsed, document_changed and target_terminated, is_block_coverage on each covered function",
   inspect: "rea.web-page-inspection, operation inspect_web_page, provider rea-cdp-browser 2, the sixteen 6.5.0 envelope keys with provider, subject and environment held to 6.5.0's keys and no analysis profile",
   scriptManifest: "web script manifest: scripts of source.script_key, url, content.relative_path and content.sha256, each relative path once",
   callRecord: "call record: args, exit, signal, ms, stdoutBytes, stderrTail",
@@ -300,7 +300,7 @@ export type ObservedSource =
   | Readonly<{ scriptId: string; url: string; state: "excluded"; resourceStart: Position | null }>;
 
 export type CoveredRange = Readonly<{ start: number; end: number; count: number }>;
-export type CoveredFunction = Readonly<{ name: string; ranges: readonly CoveredRange[] }>;
+export type CoveredFunction = Readonly<{ block: boolean; name: string; ranges: readonly CoveredRange[] }>;
 
 export type ObservedRequest = Readonly<{ method: string; url: string; callsiteUrl: string | null; causalAttribution: string }>;
 
@@ -333,13 +333,13 @@ function coveredFunctions(file: string, functions: unknown): readonly CoveredFun
   if (!Array.isArray(functions)) return shapeRefusal(file, "coverage.scripts.functions");
   const out: CoveredFunction[] = [];
   for (const fn of functions) {
-    if (!isPlain(fn) || typeof fn.name !== "string" || !Array.isArray(fn.ranges) || fn.ranges.length === 0) return shapeRefusal(file, "coverage.scripts.functions");
+    if (!isPlain(fn) || typeof fn.name !== "string" || typeof fn.is_block_coverage !== "boolean" || !Array.isArray(fn.ranges) || fn.ranges.length === 0) return shapeRefusal(file, "coverage.scripts.functions");
     const ranges: CoveredRange[] = [];
     for (const range of fn.ranges) {
       if (!isPlain(range) || !isCount(range.start_offset) || !isCount(range.end_offset) || !isCount(range.count)) return shapeRefusal(file, "coverage.scripts.functions.ranges");
       ranges.push({ start: range.start_offset, end: range.end_offset, count: range.count });
     }
-    out.push({ name: fn.name, ranges });
+    out.push({ block: fn.is_block_coverage, name: fn.name, ranges });
   }
   return out;
 }
