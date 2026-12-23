@@ -6,8 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ConnectionInspectionRecorder } from "./connection-inspection";
-import { runScrollCheck, SCROLL_CHECK_TIMING, ScrollCheckRecorder } from "./scroll-check";
+import legacy from "./__fixtures__/legacy-visit-checks.json";
 import { readStoredScanReport } from "./scan-report-reader";
 import { publicWireForExportOrPersistence, readScanTransportPayload, toReportView } from "./scan-report-view";
 import { buildComparisonDiffV2 } from "./scan-report-v2-evaluators";
@@ -247,24 +246,8 @@ test("transport dispatches r2 public and ephemeral payloads", () => {
   assert.deepEqual(future, { kind: "unreadable", error: "unsupported-revision" });
 });
 
-/** What a real inspection recorder writes, for a visit with one stack group. */
-function inspectionEvidence(): unknown {
-  const recorder = new ConnectionInspectionRecorder("https://pixel.example.net/{seg}");
-  for (const [url, type, frames] of [
-    ["https://cdn.example.net/loader.js", "Script", null],
-    ["https://pixel.example.net/p.gif?a=1", "Image", ["https://cdn.example.net/loader.js"]],
-    ["https://pixel.example.net/p.gif?b=1", "Image", null]
-  ] as const) {
-    recorder.observe({
-      request: { url },
-      type,
-      initiator: frames ? { type: "script", stack: { callFrames: frames.map((frame) => ({ url: frame })) } } : { type: "parser" }
-    });
-    recorder.notePageRequest(url);
-  }
-  const evidence = recorder.evidence();
-  assert.ok(evidence && evidence.matched === 2 && evidence.groups.length === 1);
-  return evidence;
+function inspectionEvidence() {
+  return structuredClone(legacy.dispatch);
 }
 
 test("a single r2 shell may carry an inspection, which never reaches the public wire", () => {
@@ -316,28 +299,12 @@ test("an inspection the closed shape refuses, or one on a comparison shell, make
   assert.deepEqual(readScanTransportPayload({ ...makeConsentSingleReportV2R2(), ephemeral: { inspection } }), unreadable);
 });
 
-/** What a real check writes for a page that failed its load gate. */
-async function scrollCheckEvidence(): Promise<AnyRecord> {
-  return runScrollCheck({
-    recorder: new ScrollCheckRecorder<{ url: string }>({ url: (request) => request.url, redirected: () => false, mainFrameNavigation: () => false }),
-    timing: SCROLL_CHECK_TIMING,
-    navigationStartedAt: 0,
-    startedAt: 0,
-    subjectAvailable: false,
-    firstPartyHostname: "www.example.com",
-    sameSubject: () => true,
-    leftSiteAt: () => null,
-    visitBudgetUsedUp: false,
-    proxyLossCount: () => 0,
-    settleRoutes: async () => undefined,
-    now: () => 0,
-    sleep: async () => undefined,
-    page: { url: () => "https://www.example.com/", scrollState: async () => null, scrollTo: async () => false }
-  }) as Promise<AnyRecord>;
+function scrollCheckEvidence(): AnyRecord {
+  return { outcome: "not-run", screens: 0, control: null, scroll: null, incomplete: [], addressChanged: false };
 }
 
 test("a single r2 shell may carry a check, which never reaches the public wire", async () => {
-  const scrollCheck = await scrollCheckEvidence();
+  const scrollCheck = scrollCheckEvidence();
   const result = readScanTransportPayload({ ...makeConsentSingleReportV2R2(), ephemeral: { screenshot: null, scrollCheck } });
   assert.equal(result.kind, "report");
   if (result.kind !== "report" || result.loaded.source !== "v2-r2-ephemeral") throw new Error("expected an r2 ephemeral shell");
@@ -349,7 +316,7 @@ test("a single r2 shell may carry a check, which never reaches the public wire",
 });
 
 test("a check the closed shape refuses, one on a comparison shell, or one beside an inspection makes the shell unreadable", async () => {
-  const scrollCheck = await scrollCheckEvidence();
+  const scrollCheck = scrollCheckEvidence();
   const unreadable = { kind: "unreadable", error: "invalid" };
   for (const bad of [
     { ...scrollCheck, urls: ["https://www.example.com/"] },

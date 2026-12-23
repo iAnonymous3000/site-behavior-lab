@@ -1,16 +1,6 @@
-/**
- * The fixed words a decoded analytics event can be shown in (build brief
- * approved 2026-10-25, section 1 and owner call 1): Google's documented GA4
- * event names, Adobe Analytics' link types, and the scanner's own words for
- * a recognized scroll depth. The decoder (lib/analytics-events.ts) names an
- * event only in these words, never in a site's own, and the check's closed
- * evidence validator (lib/scroll-check-evidence.ts) refuses any other word,
- * so the two read one list and cannot drift apart. It imports nothing, so a
- * client bundle that validates a check's evidence carries nothing else from
- * here.
+/** Closed vocabulary for the historical scrollCheck reader.
+ * Keep this module dependency-free for browser imports.
  */
-
-/** The formats the decoder recognizes, by path and format parameters, never by host. */
 export const GA4_FORMAT = "GA4";
 export const ADOBE_ANALYTICS_FORMAT = "Adobe Analytics";
 export const ANALYTICS_FORMATS = [GA4_FORMAT, ADOBE_ANALYTICS_FORMAT] as const;

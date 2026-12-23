@@ -4,9 +4,7 @@ import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
 import { test } from "node:test";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright";
-import { scrollCheckEvidence } from "./node-scan-measurement";
 import { closeSharedBrowserForTests, scanSiteWithMeasurement, type ScanSiteOptions } from "./scanner";
-import type { ScrollCheckTiming } from "./scroll-check";
 
 /**
  * What a visit registers on its browser context, its page and its DevTools
@@ -36,22 +34,11 @@ const PNG = Buffer.from(
   "base64"
 );
 
-// Four screens at the desktop viewport, so a check has something to scroll,
-// with no form field, no link and no banner: nothing for the input probe, the
-// policy visit or a consent click to act on.
+// No form field, consent banner or policy link can trigger extra calls.
 const PAGE = `<!doctype html><title>Setup fixture</title>
 <style>body { margin: 0 } section { height: 980px }</style>
 <img src="http://static.example.com/hero.png" alt="">
 <section>One</section><section>Two</section><section>Three</section><section>Four</section>`;
-
-const CHECK_TIMING: ScrollCheckTiming = {
-  settleAfterNavigationMs: 6_000,
-  controlWindowMs: 1_500,
-  scrollWindowMs: 3_000,
-  stepDwellMs: 250,
-  deepestDwellMs: 500,
-  phaseDeadlineMs: 30_000
-};
 
 /** The calls an ordinary single visit makes, in order. */
 const ORDINARY_VISIT_CALLS: readonly string[] = [
@@ -69,6 +56,8 @@ const ORDINARY_VISIT_CALLS: readonly string[] = [
   "context.route **/*",
   "page.on popup",
   "page.route **/*",
+  "page.on framenavigated",
+  "page.on framedetached",
   "page.on request recordRequest",
   "page.on response recordResponse",
   "page.on request",
@@ -77,40 +66,6 @@ const ORDINARY_VISIT_CALLS: readonly string[] = [
   "page.off request recordRequest",
   "page.off response recordResponse",
   "page.off request noteInitiatorRequest"
-];
-
-/** The calls a "Check after scrolling" visit makes, in order. */
-const CHECK_VISIT_CALLS: readonly string[] = [
-  "context.addInitScript installBoundedPageCollector",
-  "context.newPage",
-  "page.on crash",
-  "context.newCDPSession",
-  "session.on Network.requestWillBeSent",
-  "session.send Network.enable",
-  "page.on request noteInitiatorRequest",
-  "page.on worker",
-  "context.newCDPSession",
-  "session.send Target.getTargetInfo",
-  "page.addInitScript fingerprintObserverInitScript",
-  "context.route **/*",
-  "page.on popup",
-  "page.route **/*",
-  "page.on request recordRequest",
-  "page.on request",
-  "page.on response recordResponse",
-  "page.on request",
-  "page.on request onRequest",
-  "page.off request onRequest",
-  "page.off request recordRequest",
-  "page.off response recordResponse",
-  "page.off request noteInitiatorRequest",
-  "page.on response noteResponse",
-  "page.on requestfailed",
-  "page.on framenavigated noteMainFrameNavigation",
-  "page.off request",
-  "page.off response noteResponse",
-  "page.off requestfailed",
-  "page.off framenavigated noteMainFrameNavigation"
 ];
 
 type Recorder = {
@@ -252,7 +207,7 @@ function visitOptions(port: number, extra: Partial<ScanSiteOptions> = {}): ScanS
 
 const PAYLOAD = { url: "http://www.example.com/setup", device: "desktop" as const, gpcEnabled: false, consentMode: "observe" as const };
 
-test("an ordinary visit and a check visit register exactly the listed calls, in order", { timeout: 180_000 }, async () => {
+test("an ordinary visit registers exactly the listed calls, in order", { timeout: 180_000 }, async () => {
   const fixture = await startFixture();
   const recorder = recordScannerChromium();
   try {
@@ -261,17 +216,6 @@ test("an ordinary visit and a check visit register exactly the listed calls, in 
     const ordinaryCalls = [...recorder.calls];
     assert.equal(ordinary.result.summary.status, 200);
     assert.deepEqual(ordinaryCalls, ORDINARY_VISIT_CALLS);
-
-    recorder.calls.length = 0;
-    const checked = await scanSiteWithMeasurement(
-      PAYLOAD,
-      visitOptions(fixture.port, { scrollCheck: true, scrollCheckTimingForTests: CHECK_TIMING })
-    );
-    const checkCalls = [...recorder.calls];
-    // The check ran its whole sequence, so its own listeners were registered
-    // and taken off again.
-    assert.equal(scrollCheckEvidence(checked)?.outcome, "reached-end");
-    assert.deepEqual(checkCalls, CHECK_VISIT_CALLS);
 
     // The recorder notices what it exists to notice. This visit is an
     // ordinary one, except that the test itself adds one init script and one
@@ -327,27 +271,22 @@ test("a visit with a seam registers what an ordinary one does, plus its one init
     assert.equal(recorder.calls[at - 1], "session.send Target.getTargetInfo");
     assert.deepEqual([...recorder.calls.slice(0, at), ...recorder.calls.slice(at + 1)], ORDINARY_VISIT_CALLS);
 
-    // Every hook set, on a check visit: the hooks are the caller's own code,
+    // With every hook set, the hooks are the caller’s own code,
     // and the scanner registers nothing more for them.
     const called: string[] = [];
     recorder.calls.length = 0;
-    const checked = await scanSiteWithMeasurement(
+    await scanSiteWithMeasurement(
       PAYLOAD,
       visitOptions(fixture.port, {
-        scrollCheck: true,
-        scrollCheckTimingForTests: CHECK_TIMING,
         investigationSeam: {
           pageReady: () => void called.push("pageReady"),
           finalFingerprintRead: () => void called.push("finalFingerprintRead"),
           afterEnvelope: () => void called.push("afterEnvelope"),
-          scrollCheckBoundary: (boundary) => void called.push(boundary),
-          scrollCheckDeadlineMarginMs: 10_000
         }
       })
     );
-    assert.equal(scrollCheckEvidence(checked)?.outcome, "reached-end");
-    assert.deepEqual(called, ["pageReady", "finalFingerprintRead", "afterEnvelope", "check-start", "control-start", "control-end", "scroll-end"]);
-    assert.deepEqual(recorder.calls, CHECK_VISIT_CALLS);
+    assert.deepEqual(called, ["pageReady", "finalFingerprintRead", "afterEnvelope"]);
+    assert.deepEqual(recorder.calls, ORDINARY_VISIT_CALLS);
   } finally {
     recorder.restore();
     await closeSharedBrowserForTests();

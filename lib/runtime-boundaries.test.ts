@@ -362,7 +362,7 @@ test("each module that refuses a seam visit imports its helper from the module t
   }
 
   // Nothing but the scanner imports the seam's own module, which brings the
-  // scanner's runtime with it (the fingerprint observer, the scroll check).
+  // scanner's runtime with it (the fingerprint observer, the scan runtime).
   const importsSeamModule = /["'](?:\.{1,2}\/(?:lib\/)?|@\/lib\/)investigation-seam(?:\.[cm]?[jt]s)?["']/;
   const importers: string[] = [];
   for (const file of sources) if (importsSeamModule.test(await readFile(path.join(PROJECT_ROOT, file), "utf8"))) importers.push(file);
@@ -372,10 +372,10 @@ test("each module that refuses a seam visit imports its helper from the module t
   }
   // And the modules it brings are what a refusing module is spared.
   const seamGraph = await collectRuntimeImportGraph("lib/investigation-seam.ts");
-  for (const heavy of ["lib/fingerprint-observer.ts", "lib/scroll-check.ts", "lib/scan-runtime.ts"]) assert.ok(seamGraph.has(heavy), heavy);
+  for (const heavy of ["lib/fingerprint-observer.ts", "lib/scan-runtime.ts"]) assert.ok(seamGraph.has(heavy), heavy);
   for (const file of ["lib/scan-report-v2-shadow-store.ts", "lib/verify-v2-shadow-cli.ts"]) {
     const graph = await collectRuntimeImportGraph(file);
-    for (const heavy of ["lib/investigation-seam.ts", "lib/fingerprint-observer.ts", "lib/scroll-check.ts"]) {
+    for (const heavy of ["lib/investigation-seam.ts", "lib/fingerprint-observer.ts", "lib/scan-runtime.ts"]) {
       assert.equal(graph.has(heavy), false, `${file} reaches ${heavy}`);
     }
   }

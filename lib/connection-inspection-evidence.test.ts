@@ -1,49 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ConnectionInspectionRecorder } from "./connection-inspection";
+import legacy from "./__fixtures__/legacy-visit-checks.json";
 import { isConnectionInspectionEvidence, type ConnectionInspectionEvidence } from "./connection-inspection-evidence";
 
-/**
- * The readers' validator, held against what the real builder writes: every
- * case starts from a recorder's own output and changes one thing.
- */
-
+// Synthetic wire examples saved from the retired recorders before removal.
 const ADDRESS = "https://pixel.example.net/{seg}";
 const PIXEL = "https://pixel.example.net/p.gif";
 
-function payload(url: string, type: string, frames?: string[], redirect = false): Record<string, unknown> {
-  return {
-    request: { url },
-    type,
-    initiator: frames
-      ? { type: "script", stack: { callFrames: frames.map((frameUrl) => ({ url: frameUrl, functionName: "f", scriptId: "1", lineNumber: 1, columnNumber: 1 })) } }
-      : { type: "parser", url: "https://www.example.com/" },
-    ...(redirect ? { redirectResponse: { status: 302 } } : {})
-  };
-}
-
-/** A real recorder's evidence for a visit with every kind of count. */
 function builtEvidence(): ConnectionInspectionEvidence {
-  const tag = "https://static.example.org/tag.js";
-  const loader = "https://cdn.example.net/loader.js";
-  const recorder = new ConnectionInspectionRecorder(ADDRESS);
-  const both = (value: Record<string, unknown>) => {
-    recorder.observe(value);
-    recorder.notePageRequest((value.request as { url: string }).url);
-  };
-  both(payload("https://www.example.com/", "Document"));
-  both(payload(tag, "Script"));
-  both(payload(loader, "Script"));
-  both(payload(`${PIXEL}?a`, "Image", [tag, loader]));
-  both(payload(`${PIXEL}?b`, "Image", [tag, loader]));
-  both(payload(`${PIXEL}?c`, "Image", [loader]));
-  both(payload(`${PIXEL}?d`, "Image"));
-  both(payload(`${PIXEL}?e`, "Image", [""]));
-  both(payload(`${PIXEL}?f`, "Image", [tag], true));
-  recorder.notePageRequest(`${PIXEL}?worker`);
-  const evidence = recorder.evidence();
-  assert.ok(evidence);
-  return evidence;
+  return structuredClone(legacy.inspection);
 }
 
 function mutated(apply: (draft: Record<string, any>) => void): unknown {
@@ -56,7 +21,7 @@ test("the validator accepts what the builder writes, and a visit with no match",
   const evidence = builtEvidence();
   assert.equal(evidence.groups.length, 2);
   assert.equal(isConnectionInspectionEvidence(evidence), true);
-  const none = new ConnectionInspectionRecorder(ADDRESS).evidence();
+  const none = legacy.none;
   assert.equal(isConnectionInspectionEvidence(none), true);
   // As a reader receives it: parsed from the wire.
   assert.equal(isConnectionInspectionEvidence(JSON.parse(JSON.stringify(evidence))), true);

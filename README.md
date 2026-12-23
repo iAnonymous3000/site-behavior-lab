@@ -632,7 +632,7 @@ versions in each report when comparing visits across builds.
 
 Each r2 report records its own instrument. The Node compatibility code in this
 checkout uses the base methodology
-`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`.
+`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2`.
 The r2 producer extends the base with the phase-kernel, boundary-state,
 consent, resource-budget, proxy-traffic, service-worker-block,
 detector-accountability, service-role-taxonomy, GPC worker-application,

@@ -18,19 +18,6 @@ import { isDeepStrictEqual } from "node:util";
 import { Client, type Dispatcher, ProxyAgent, request as requestThroughProxy } from "undici";
 import { findTrackerMatch } from "./tracker-catalog";
 import { initiatorObservationFromCdpParams, RequestInitiatorIndex } from "./request-initiator";
-import { ConnectionInspectionRecorder } from "./connection-inspection";
-import {
-  abortableSleep,
-  parseScrollState,
-  routeListFacts,
-  runScrollCheck,
-  SCROLL_CHECK_REQUEST_ALLOWANCE,
-  SCROLL_CHECK_TIMING,
-  ScrollCheckRecorder,
-  type ScrollCheckBoundary,
-  type ScrollCheckTiming
-} from "./scroll-check";
-import { ScrollCheckStackRecorder } from "./scroll-check-stacks";
 import { adblockListMeta, getAdblockEngine, mapRequestType } from "./adblock-engine";
 import type {
   CookieRecord,
@@ -158,7 +145,7 @@ import {
   STORAGE_SNAPSHOT_CAPTURE_LOSS_WARNING,
   UNSETTLED_ROUTED_REQUEST_WARNING,
   ScanNetworkRecorder,
-  ScanRequestBudget,
+  type ScanRequestBudget,
   type ScanRequestBudgetDiagnostics,
   scanAbortError,
   scanTimeoutMs,
@@ -175,7 +162,6 @@ import {
 import {
   callBoundedElementCollector,
   callBoundedPageCollector,
-  callBoundedScrollCollector,
   createBoundedPageCollectorKey,
   installBoundedPageCollector
 } from "./bounded-page-collector";
@@ -190,10 +176,8 @@ import {
   investigationSeamReadings,
   openInvestigationSeam,
   type InvestigationSeam,
-  type OpenInvestigationSeam
 } from "./investigation-seam";
 import {
-  attachScrollCheckEvidence,
   createNodeScanMeasurementEnvelope,
   type ConsentBannerObserveCalibrationFact,
   type NodeScanMeasurement,
@@ -518,44 +502,11 @@ export { browserProcessEnvironment };
 export type ScanSiteOptions = {
   publicUrlAlreadyVerified?: boolean;
   shieldsBlockingEnabled?: boolean;
-  /**
-   * The published address an "Inspect this connection" visit asks about
-   * (lib/connection-inspection.ts). A visit option only, never a recorded
-   * condition: the visit, its methodology and its report are an ordinary
-   * single scan's. With it set, the request attribution session's existing
-   * handler also keeps, in memory, the synchronous stack script URLs of the
-   * requests to that address; without it, nothing new is kept.
-   */
-  inspect?: string;
-  /**
-   * A "Check after scrolling" visit (lib/scroll-check.ts). A visit option
-   * only, never a recorded condition. The ordinary single scan runs and
-   * builds its whole result first; only then does the check settle, watch and
-   * scroll the same page, and its evidence travels beside the envelope. With
-   * it set, a hostnames-only recorder listens on the page's request events
-   * from before navigation; without it, nothing attaches and nothing waits.
-   */
-  scrollCheck?: boolean;
-  /** Shorten the check's fixed parameters, in scanner integration tests only. */
-  scrollCheckTimingForTests?: ScrollCheckTiming;
-  /** Change the check's own request allowance, in scanner integration tests only. */
-  scrollCheckRequestAllowanceForTests?: number;
-  /**
-   * Once the check's window without input has run, make it throw, or make
-   * its next page call never answer so its deadline ends it, in scanner
-   * integration tests only.
-   */
-  scrollCheckFaultForTests?: "throw" | "hang";
-  /**
-   * Receive the visit's envelope the moment it is built, before an
-   * after-scrolling check acts, in scanner integration tests only, so a test
-   * can hold the ordinary result as it stood then against what the visit
-   * returns. Production never supplies this hook.
-   */
+  /** Test-only witness of envelope construction before the private afterEnvelope hook. */
   onEnvelopeBuiltForTests?: (envelope: NodeScanMeasurementEnvelope) => void;
   /**
    * A private capture's connection into this visit: hooks the scanner calls
-   * at fixed points, an init script, and two bounds of its own
+   * at fixed points, an init script, and a timeout of its own
    * (lib/investigation-seam.ts). Nothing public sets it: the scan API refuses
    * options that carry it, and a test refuses any other module that names it.
    * A visit that sets it is marked and is never published. Without it, the
@@ -1278,29 +1229,12 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // adding observations. See lib/request-initiator.ts for why only the URL is
     // taken and why ambiguous or outnumbered joins are refused.
     const initiatorIndex = new RequestInitiatorIndex();
-    // An inspection visit's recorder, fed by this same session's handler and
-    // the same page request count below, and by nothing else: no session,
-    // command or domain is added for it (lib/connection-inspection.ts).
-    const connectionInspection =
-      options.inspect === undefined ? null : new ConnectionInspectionRecorder(options.inspect);
-    // The routed requests an after-scrolling check may make once the
-    // envelope is built (owner call 5), which also bounds the observations
-    // its call-stack recorder keeps: one value for both.
-    const scrollCheckAllowanceRequests = options.scrollCheckRequestAllowanceForTests ?? SCROLL_CHECK_REQUEST_ALLOWANCE;
-    // A check's call-stack recorder, fed by this same session's handler and
-    // by nothing else (lib/scroll-check-stacks.ts): before the envelope it
-    // only notes which scripts and documents the visit requested. The
-    // session is never detached before the scanner's cleanup, which follows
-    // the check, so its handler still delivers during the check.
-    const scrollCheckStacks = options.scrollCheck === true ? new ScrollCheckStackRecorder(scrollCheckAllowanceRequests) : null;
     let initiatorSession: CDPSession | null = null;
     try {
       initiatorSession = await withSetupTimeout(context.newCDPSession(page), started);
       initiatorSession.on("Network.requestWillBeSent", (params: unknown) => {
         const observation = initiatorObservationFromCdpParams(params);
         if (observation) initiatorIndex.record(observation);
-        connectionInspection?.observe(params);
-        scrollCheckStacks?.observe(params);
       });
       await withSetupTimeout(initiatorSession.send("Network.enable"), started);
     } catch {
@@ -1308,9 +1242,6 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       // empty; every row stays unattributed, which is what the report already
       // says when nothing is claimed.
       initiatorSession = null;
-      // With no session, a check could not tell a request it never observed
-      // from a worker's, so it shows no call stacks at all.
-      scrollCheckStacks?.sessionUnavailable();
     }
     // Every request the page reports is counted, recorded or not, from before
     // the visit navigates, so a claim can refuse a URL with more requests than
@@ -1321,7 +1252,6 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // recorded rows would let one of them stand in for a worker's row.
     const noteInitiatorRequest = (request: Request) => {
       initiatorIndex.noteRequest(request.url());
-      connectionInspection?.notePageRequest(request.url());
     };
     page.on("request", noteInitiatorRequest);
 
@@ -1512,31 +1442,6 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       requestCapture: networkRecorder.requestBudget.getDiagnostics(),
       gpcWorker: gpcWorkerInjection?.checkpoint() ?? null
     });
-    // The budget the page route admits requests against. Always the visit's
-    // own, except that an after-scrolling check switches it to the check's
-    // own allowance once the envelope is built, so the visit's counters are
-    // never touched again (owner call 5). Without the option it never moves.
-    let routedRequestBudget: ScanRequestBudget = networkRecorder.requestBudget;
-    let scrollCheckAllowance: ScanRequestBudget | null = null;
-    // An after-scrolling check's recorder (lib/scroll-check.ts), and nothing
-    // without the option. It listens beside recordRequest below and is fed
-    // the page route's decisions; it asks the browser for nothing. Its
-    // analytics events read a body only through this scanner's own bounded
-    // helper, only for a request in a decoded format, when the check builds
-    // its evidence (lib/scroll-check-events.ts). Its list labels read only
-    // what the page route below already records for every request, check
-    // requests included: the requests the metered engine wrapper ran on, and
-    // the decisions it stored. No engine is called for them.
-    const scrollCheck =
-      options.scrollCheck === true
-        ? new ScrollCheckRecorder<Request>({
-            url: (request) => request.url(),
-            redirected: (request) => request.redirectedFrom() !== null,
-            mainFrameNavigation: (request) => isMainFrameNavigationRequest(request, page),
-            postData: (request) => safeRequestPostDataWithCoverage(request),
-            filterLists: routeListFacts(adblockEngine !== null, shieldsClassifiedRequests, shieldsMatches)
-          })
-        : null;
     let beforeExcludedReloadDiagnostics: ScanEvidenceDiagnostics | null = null;
     let afterExcludedReloadDiagnostics: ScanEvidenceDiagnostics | null = null;
     const cookieSnapshots: Array<{ phaseId: number; records: CookieRecord[] }> = [];
@@ -1628,17 +1533,12 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           mapRequestType(request.resourceType(), { subFrame: requestIsSubFrameNavigation(request) })
         );
         let verificationRefusal: unknown;
-        // The check's allowance decides in the same synchronous step as the
-        // call below (verifyRoutedHttpRequest takes its budget before its
-        // first await), so reading its refusals around the call tells this
-        // request's refusal apart from a concurrent route's.
-        const allowanceRefusalsBefore = scrollCheckAllowance?.getDiagnostics().captureLossCount ?? 0;
-        const pendingDecision = decideRoutedRequest({
+        const decision = await decideRoutedRequest({
           request,
           page,
           targetUrl,
           warnings,
-          requestBudget: routedRequestBudget,
+          requestBudget: networkRecorder.requestBudget,
           publicHostChecks,
           shieldsBlockingEnabled: options.shieldsBlockingEnabled,
           adblockEngine: routedAdblockEngineFor(request),
@@ -1647,19 +1547,14 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
             verificationRefusal = error;
           }
         });
-        const refusedByScrollCheckAllowance =
-          scrollCheckAllowance !== null && scrollCheckAllowance.getDiagnostics().captureLossCount !== allowanceRefusalsBefore;
-        const decision = await pendingDecision;
         if (decision.shieldsMatched !== undefined) {
           shieldsMatches.set(request, decision.shieldsMatched);
         }
 
         if (decision.action === "continue") {
-          scrollCheck?.noteRouted(request, "sent");
           await route.continue();
           return;
         }
-        scrollCheck?.noteRouted(request, refusedByScrollCheckAllowance ? "allowance" : "refused");
 
         if (isMainFrameNavigationRequest(request, page)) {
           // The flag still withholds blame if the navigation then fails in a
@@ -1724,11 +1619,6 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       networkRecorder.recordRequest(request, Date.now() - started);
     };
     page.on("request", recordRequest);
-    // The check's host history, on the same request stream, from before the
-    // navigation to the end of the check: every request the page asks for,
-    // refused ones included. It stays attached past the evidence boundary,
-    // where the listeners above retire, so the history has no gap.
-    if (scrollCheck) page.on("request", scrollCheck.noteRequest);
     const passiveNavigation = {
       latestResponseRequest: null as Request | null,
       documentResponses: [] as Array<{ request: Request; url: string; status: number }>
@@ -1771,9 +1661,6 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // the scanner's setup, never the site, and a window the setup cut short
     // gives the site less than the navigation timeout every other site gets.
     const navigationTimeoutMs = setupScanTimeout(started, NAVIGATION_TIMEOUT_MS);
-    // When the navigation began, which the after-scrolling check settles
-    // from: unlike `started`, it does not count the setup above.
-    const navigationStartedAt = Date.now();
     const response = await page
       .goto(targetUrl.toString(), {
         waitUntil: "domcontentloaded",
@@ -3345,14 +3232,10 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // attached keeps its closure alive on the page and rescans up to a thousand
     // records per straggler for the rest of the context's life. The initiator
     // request count retires with them: the claims above were its last reader.
-    // An inspection stops recording at the same instant, so its stacks and
-    // its count describe the same requests and the later policy visit adds
-    // to neither.
     measuringRequests = false;
     page.off("request", recordRequest);
     page.off("response", recordResponse);
     page.off("request", noteInitiatorRequest);
-    connectionInspection?.freeze();
     measurementKernel.endPhase();
     // Drain in-flight worker handshakes before freezing the evidence
     // diagnostics, so every attached worker reads as a terminal verified or
@@ -3900,10 +3783,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       }
     };
 
-    // The last moment before evidence becomes a result. A crash any time
-    // before this point reaches it; one after it can touch only the
-    // after-scrolling check, which is handed the same flag and ends cut
-    // short on it.
+    // A crash before result construction still affects this visit.
     throwIfPageCrashed();
 
     const v1Result = buildScanResult({
@@ -3933,12 +3813,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // the two parts the envelope is built from, then by identity on the
     // envelope itself. No other visit gets either.
     if (seam !== null) seam.markParts(v1Result, measurement);
-    const envelope = createNodeScanMeasurementEnvelope(
-      v1Result,
-      measurement,
-      consentBannerObserveCalibration,
-      connectionInspection?.evidence() ?? undefined
-    );
+    const envelope = createNodeScanMeasurementEnvelope(v1Result, measurement, consentBannerObserveCalibration);
     if (seam !== null) seam.markVisit(envelope);
     options.onEnvelopeBuiltForTests?.(envelope);
     // What a seam's hooks read once the result is built: the page's
@@ -3963,48 +3838,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
       // readings and holds no reference to either, which is why nothing it
       // does from here can reach them; the result object is not frozen. The
       // page, its routes and the proxy are still up.
-      await seam.afterEnvelope(seamReads.readings, options.signal);
-    }
-    if (scrollCheck) {
-      // THE INVARIANT: the ordinary result is complete and frozen above, so
-      // from here the check can only fill its own evidence, which travels
-      // beside the envelope. Everything below is the check's.
-      await runScrollCheckPhase({
-        envelope,
-        recorder: scrollCheck,
-        stacks: scrollCheckStacks,
-        page,
-        boundedPageCollectorKey,
-        navigationStartedAt,
-        // The gate the consent click and the typing probe use, read now: a
-        // valid, verified subject still on its site.
-        subjectAvailable:
-          !pageSubjectInvalid &&
-          subjectStateTrusted &&
-          !consentInteractionLeftSubject &&
-          !postConsentReloadLeftSubject &&
-          !activeProbeSubjectLost &&
-          usableDocument(),
-        trustedSubjectUrl,
-        firstPartyHostname: trustedSubjectHostname,
-        visitBudgetUsedUp: networkRecorder.requestBudget.getDiagnostics().captureLoss,
-        switchRouteBudget: () => {
-          scrollCheckAllowance = new ScanRequestBudget(
-            new ScanWarningCollector(),
-            scrollCheckAllowanceRequests,
-            true
-          );
-          routedRequestBudget = scrollCheckAllowance;
-        },
-        proxyLossCount: () => proxyCaptureLossCount(scanProxy.getDiagnostics()),
-        settleRoutes: (maxMs) => settleRoutesWithin(inFlightRouteHandlers, maxMs),
-        pageCrashed: () => pageCrashed,
-        options,
-        ...(seam !== null && seamReads !== null ? { seam, seamFingerprintRead: seamReads.readFingerprint } : {})
-      });
-      // The check never throws, so a boundary callback's own error would
-      // read as a check cut short. It fails the visit here instead.
-      if (seam !== null) seam.rethrowBoundaryFailure();
+      await seam.afterEnvelope(seamReads, options.signal);
     }
     return envelope;
   } finally {
@@ -4024,143 +3858,6 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
         : []),
       { label: "scan proxy cleanup", run: () => scanProxy.close() }
     ]);
-  }
-}
-
-/**
- * The after-scrolling check's phase, run once the visit's envelope is built
- * and before its cleanup. It switches the page route to the check's own
- * request allowance before its first await, attaches its evidence beside the
- * envelope, and never throws into the visit: every failure, its own deadline
- * and a cancellation end as an outcome inside that evidence
- * (lib/scroll-check.ts), and the ordinary result is returned unchanged.
- */
-async function runScrollCheckPhase(input: {
-  envelope: NodeScanMeasurementEnvelope;
-  recorder: ScrollCheckRecorder<Request>;
-  stacks: ScrollCheckStackRecorder | null;
-  page: Page;
-  boundedPageCollectorKey: string;
-  navigationStartedAt: number;
-  subjectAvailable: boolean;
-  trustedSubjectUrl: string;
-  firstPartyHostname: string;
-  visitBudgetUsedUp: boolean;
-  switchRouteBudget: () => void;
-  proxyLossCount: () => number;
-  settleRoutes: (maxMs: number) => Promise<void>;
-  pageCrashed: () => boolean;
-  options: ScanSiteOptions;
-  /** The visit's investigation seam and its fingerprint read; both absent on every visit that sets none. */
-  seam?: OpenInvestigationSeam;
-  seamFingerprintRead?: () => Promise<FingerprintObservationCollection>;
-}): Promise<void> {
-  const startedAt = Date.now();
-  input.switchRouteBudget();
-  const { page } = input;
-  // Which requests got an answer (build brief 2026-10-25, part A): a
-  // response at any status, or a failure, which only ends the settle's wait
-  // early. Attached here, after the envelope and before the check's first
-  // await, so neither listener exists during the ordinary visit, and every
-  // request that starts in a window is heard. A failure's error text is never
-  // read.
-  const noteResponse = (response: Response) => {
-    try {
-      input.recorder.noteAnswered(response.request());
-    } catch {
-      // A response this listener could not read leaves its request unanswered.
-    }
-  };
-  page.on("response", noteResponse);
-  page.on("requestfailed", input.recorder.noteFailed);
-  // When the main frame first navigated off the site during the check.
-  let leftSiteAt: number | null = null;
-  const noteMainFrameNavigation = (frame: Frame) => {
-    if (leftSiteAt !== null || frame !== page.mainFrame()) return;
-    if (!sameScanSubjectUrl(frame.url(), input.trustedSubjectUrl)) leftSiteAt = Date.now();
-  };
-  page.on("framenavigated", noteMainFrameNavigation);
-  try {
-    const evidence = await runScrollCheck({
-      recorder: input.recorder,
-      ...(input.stacks ? { stacks: input.stacks } : {}),
-      page: {
-        url: () => page.url(),
-        scrollState: async () =>
-          parseScrollState(await callBoundedScrollCollector(page, input.boundedPageCollectorKey, "scrollState")),
-        scrollTo: async (top) =>
-          (await callBoundedScrollCollector(page, input.boundedPageCollectorKey, "scrollTo", top)) === true
-      },
-      timing: input.options.scrollCheckTimingForTests ?? SCROLL_CHECK_TIMING,
-      navigationStartedAt: input.navigationStartedAt,
-      startedAt,
-      subjectAvailable: input.subjectAvailable,
-      firstPartyHostname: input.firstPartyHostname,
-      sameSubject: (url) => sameScanSubjectUrl(url, input.trustedSubjectUrl),
-      leftSiteAt: () => leftSiteAt,
-      pageCrashed: input.pageCrashed,
-      visitBudgetUsedUp: input.visitBudgetUsedUp,
-      proxyLossCount: input.proxyLossCount,
-      settleRoutes: input.settleRoutes,
-      now: Date.now,
-      sleep: abortableSleep(input.options.signal, (signal) => scanAbortError(signal)),
-      ...(input.options.scrollCheckFaultForTests ? { faultForTests: input.options.scrollCheckFaultForTests } : {}),
-      ...(input.seam !== undefined && input.seamFingerprintRead !== undefined
-        ? seamScrollCheckRun(input.seam, input.seamFingerprintRead)
-        : {})
-    });
-    attachScrollCheckEvidence(input.envelope, evidence);
-  } catch {
-    // runScrollCheck never throws and returns evidence its validator holds,
-    // so nothing lands here; if it did, the check costs the visit its
-    // evidence, never its result.
-  } finally {
-    page.off("request", input.recorder.noteRequest);
-    page.off("response", noteResponse);
-    page.off("requestfailed", input.recorder.noteFailed);
-    page.off("framenavigated", noteMainFrameNavigation);
-  }
-}
-
-/**
- * What a seam adds to its visit's check: the boundary callback and the
- * deadline margin, each only when the seam sets it. Called for a seam visit
- * only, so every other check's run has the keys it always had.
- */
-function seamScrollCheckRun(
-  seam: OpenInvestigationSeam,
-  readFingerprint: () => Promise<FingerprintObservationCollection>
-): { boundary?: (name: ScrollCheckBoundary, waiting: AbortSignal) => Promise<void>; deadlineMarginMs?: number } {
-  return {
-    ...(seam.hasScrollCheckBoundary
-      ? { boundary: (name: ScrollCheckBoundary, waiting: AbortSignal) => seam.scrollCheckBoundary(name, readFingerprint, waiting) }
-      : {}),
-    ...(seam.scrollCheckDeadlineMarginMs !== null ? { deadlineMarginMs: seam.scrollCheckDeadlineMarginMs } : {})
-  };
-}
-
-/** Requests the scan proxy's per-visit traffic and byte budgets have refused or cut, so far. */
-function proxyCaptureLossCount(diagnostics: PublicScanProxyDiagnostics): number {
-  return (
-    (diagnostics.trafficBudget.captureLoss?.count ?? 0) +
-    (diagnostics.responseByteBudget.captureLoss?.count ?? 0) +
-    (diagnostics.uploadByteBudget.captureLoss?.count ?? 0)
-  );
-}
-
-/** Wait for the page route's handlers in flight, at most `maxMs`. */
-async function settleRoutesWithin(inFlight: ReadonlySet<Promise<void>>, maxMs: number): Promise<void> {
-  if (inFlight.size === 0) return;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    await Promise.race([
-      Promise.allSettled([...inFlight]).then(() => undefined),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, maxMs);
-      })
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 

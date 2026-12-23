@@ -21,7 +21,6 @@ import {
 } from "./investigation-seam";
 import {
   createNodeScanMeasurementEnvelope,
-  scrollCheckEvidence,
   type NodeScanMeasurement,
   type NodeScanMeasurementEnvelope
 } from "./node-scan-measurement";
@@ -36,7 +35,6 @@ import { writeV2ShadowArtifact } from "./scan-report-v2-shadow-store";
 import { readScanTransportPayload } from "./scan-report-view";
 import { closeSharedBrowserForTests, SCAN_SETUP_TIMEOUT_MESSAGE, scanSiteWithMeasurement, type ScanSiteOptions } from "./scanner";
 import { isSeamVisit, SEAM_VISIT_MARKER, SeamVisitRefusal } from "./seam-visit-mark";
-import { SCROLL_CHECK_DEADLINE_MARGIN_MS, type ScrollCheckBoundary, type ScrollCheckTiming } from "./scroll-check";
 import type { ScanResult } from "./types";
 
 /**
@@ -145,16 +143,6 @@ const READ_LOGGER = `({
   observerWrapsOver: HTMLCanvasElement.prototype.toDataURL !== window.__seamS3Wrapper
 })`;
 
-// The check's sequence, shortened, as the fixture test runs it.
-const CHECK_TIMING: ScrollCheckTiming = {
-  settleAfterNavigationMs: 3_000,
-  controlWindowMs: 1_000,
-  scrollWindowMs: 3_000,
-  stepDwellMs: 250,
-  deepestDwellMs: 500,
-  phaseDeadlineMs: 1_000
-};
-
 const NEVER = (): Promise<void> => new Promise<void>(() => undefined);
 // The pause a slow hook takes. It is the behaviour under test, not a wait.
 const SLOW_HOOK_MS = 300;
@@ -210,7 +198,6 @@ function visit(extra: Partial<ScanSiteOptions> = {}, gpcEnabled = false, url = P
   });
 }
 
-const CHECKED: Partial<ScanSiteOptions> = { scrollCheck: true, scrollCheckTimingForTests: CHECK_TIMING };
 
 /** A promise and the call that settles it, for a hook to signal the test. */
 function signal<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -234,18 +221,13 @@ async function elapsed<T>(work: Promise<T>): Promise<{ ms: number; value?: T; er
 // Property 3's comparison.
 // ---------------------------------------------------------------------------
 
-/**
- * What a visit recorded: its result, its measurement and its check's
- * evidence, as JSON, with the mark's one key taken off the result and the
- * measurement, where the mark sits.
- */
+/** Compare the recorded result and its measurement without the private mark. */
 function recorded(envelope: NodeScanMeasurementEnvelope): Record<string, unknown> {
   const result = JSON.parse(JSON.stringify(envelope.result)) as Record<string, unknown>;
   const measurement = JSON.parse(JSON.stringify(envelope.measurement)) as Record<string, unknown>;
   delete result[SEAM_VISIT_MARKER];
   delete measurement[SEAM_VISIT_MARKER];
-  const check = scrollCheckEvidence(envelope);
-  return comparable(result, measurement, check === undefined ? null : JSON.parse(JSON.stringify(check)));
+  return comparable(result, measurement);
 }
 
 /**
@@ -262,7 +244,7 @@ function recorded(envelope: NodeScanMeasurementEnvelope): Record<string, unknown
  * else in the record that names a request by id or by position is compared
  * as it was.
  */
-function comparable(result: Record<string, unknown>, measurement: Record<string, unknown>, check: unknown): Record<string, unknown> {
+function comparable(result: Record<string, unknown>, measurement: Record<string, unknown>): Record<string, unknown> {
   const evidence = measurement.evidence as Record<string, unknown> | undefined;
   const resultRequests = unordered(result.requests);
   const evidenceRequests = unordered(evidence?.requests);
@@ -271,7 +253,6 @@ function comparable(result: Record<string, unknown>, measurement: Record<string,
   return {
     result,
     measurement,
-    check,
     requestRanks: { result: resultRequests?.ranks ?? null, evidence: evidenceRequests?.ranks ?? null }
   };
 }
@@ -348,9 +329,6 @@ const SEAM_BEHAVIOURS: readonly (readonly [string, () => InvestigationSeam])[] =
         await read.fingerprintBySource();
         read.budgets();
       },
-      scrollCheckBoundary: async (_boundary, readFingerprint) => {
-        await readFingerprint();
-      }
     })
   ],
   [
@@ -358,8 +336,6 @@ const SEAM_BEHAVIOURS: readonly (readonly [string, () => InvestigationSeam])[] =
     () => ({
       pageReady: slowly,
       afterEnvelope: slowly,
-      scrollCheckBoundary: slowly,
-      scrollCheckDeadlineMarginMs: 20_000
     })
   ],
   [
@@ -387,7 +363,6 @@ test("S3 order: the seam's init script runs after the bounded page collector and
   const order: string[] = [];
   let frames: InvestigationSeamFrameValue[] = [];
   const envelope = await visit({
-    ...CHECKED,
     investigationSeam: {
       pageReady: () => void order.push("pageReady"),
       initScript: LOGGER_SCRIPT,
@@ -396,8 +371,6 @@ test("S3 order: the seam's init script runs after the bounded page collector and
         order.push("afterEnvelope");
         frames = await read.evaluateInFrames(READ_LOGGER);
       },
-      scrollCheckBoundary: (boundary) => void order.push(`boundary:${boundary}`),
-      scrollCheckDeadlineMarginMs: 20_000
     },
     onProgress: (phase) => void order.push(phase),
     onEnvelopeBuiltForTests: () => void order.push("envelope")
@@ -410,10 +383,6 @@ test("S3 order: the seam's init script runs after the bounded page collector and
     "finalFingerprintRead",
     "envelope",
     "afterEnvelope",
-    "boundary:check-start",
-    "boundary:control-start",
-    "boundary:control-end",
-    "boundary:scroll-end"
   ]);
   assert.deepEqual(
     frames.map((frame) => frame.url),
@@ -431,30 +400,21 @@ test("S3 order: the seam's init script runs after the bounded page collector and
   assert.equal(envelope.result.fingerprintEvents.find((event) => event.api === "canvas.toDataURL")?.count, 2);
 });
 
-test("S3 bounds: each hook is called at most once for each of its points on a seam visit with a check", { timeout: 120_000 }, async () => {
-  const calls = { pageReady: 0, finalFingerprintRead: 0, afterEnvelope: 0, boundary: [] as ScrollCheckBoundary[] };
-  const envelope = await visit({
-    ...CHECKED,
+test("S3 bounds: each visit hook runs at most once", { timeout: 120_000 }, async () => {
+  const calls = { pageReady: 0, finalFingerprintRead: 0, afterEnvelope: 0 };
+  await visit({
     investigationSeam: {
       pageReady: () => void (calls.pageReady += 1),
       finalFingerprintRead: () => void (calls.finalFingerprintRead += 1),
       afterEnvelope: () => void (calls.afterEnvelope += 1),
-      scrollCheckBoundary: (boundary) => void calls.boundary.push(boundary),
-      scrollCheckDeadlineMarginMs: 20_000
     }
   });
-  assert.equal(scrollCheckEvidence(envelope)?.outcome, "reached-end");
-  assert.deepEqual(calls, { pageReady: 1, finalFingerprintRead: 1, afterEnvelope: 1, boundary: ["check-start", "control-start", "control-end", "scroll-end"] });
-  // The use record holds one entry for each boundary call, and no more.
-  assert.deepEqual(investigationSeamUse(envelope)?.hookDurationsMs.scrollCheckBoundary.map((call) => call.boundary), calls.boundary);
+  assert.deepEqual(calls, { pageReady: 1, finalFingerprintRead: 1, afterEnvelope: 1 });
 });
 
 test("S3 bounds: a hook that hangs ends its wait at its own bound, within the visit's own deadline, and leaves no listener on the caller's signal", { timeout: 240_000 }, async () => {
-  // How long an ordinary visit of the fixture takes here, with and without a check.
   const plain = await elapsed(visit());
-  const checked = await elapsed(visit(CHECKED));
   assert.equal(plain.error, undefined, String(plain.error));
-  assert.equal(checked.error, undefined, String(checked.error));
 
   // pageReady, by the visit's scan deadline: a visit with 4 s of its budget left.
   const ready = new AbortController();
@@ -472,15 +432,6 @@ test("S3 bounds: a hook that hangs ends its wait at its own bound, within the vi
   assert.ok(after.ms < plain.ms + 1_000 + 15_000, `afterEnvelope's timeout ended the visit after ${after.ms} ms, an ordinary visit took ${plain.ms} ms`);
   assert.equal(getEventListeners(late.signal, "abort").length, 0, "afterEnvelope's wait left a listener");
 
-  // A boundary callback, by the check's deadline: the check is cut short there, and the visit returns.
-  const hung = new AbortController();
-  const boundary = await elapsed(
-    visit({ ...CHECKED, investigationSeam: { scrollCheckBoundary: (name) => (name === "control-start" ? NEVER() : undefined) }, signal: hung.signal })
-  );
-  assert.equal(boundary.error, undefined, String(boundary.error));
-  assert.equal(scrollCheckEvidence(boundary.value as NodeScanMeasurementEnvelope)?.outcome, "cut-short");
-  assert.ok(boundary.ms < checked.ms + SCROLL_CHECK_DEADLINE_MARGIN_MS + 15_000, `the check's deadline ended the callback after ${boundary.ms} ms, a checked visit took ${checked.ms} ms`);
-  assert.equal(getEventListeners(hung.signal, "abort").length, 0, "the boundary callback's wait left a listener");
 });
 
 test("S3 bounds: the caller's signal ends a wait on each awaited hook as soon as it aborts, and leaves no listener on it", { timeout: 240_000 }, async () => {
@@ -490,11 +441,6 @@ test("S3 bounds: the caller's signal ends a wait on each awaited hook as soon as
   const cases: [string, (entered: () => void) => InvestigationSeam, Partial<ScanSiteOptions>][] = [
     ["pageReady", (entered) => ({ pageReady: () => (entered(), NEVER()) }), {}],
     ["afterEnvelope", (entered) => ({ afterEnvelope: () => (entered(), NEVER()), afterEnvelopeTimeoutMs: 600_000 }), {}],
-    [
-      "scrollCheckBoundary",
-      (entered) => ({ scrollCheckBoundary: (name) => (name === "check-start" ? (entered(), NEVER()) : undefined), scrollCheckDeadlineMarginMs: 600_000 }),
-      CHECKED
-    ]
   ];
   for (const [hook, seam, extra] of cases) {
     const cancel = new AbortController();
@@ -505,9 +451,7 @@ test("S3 bounds: the caller's signal ends a wait on each awaited hook as soon as
     cancel.abort(reason);
     const outcome = await running;
     const afterAbort = Date.now() - abortedAt;
-    // A cancelled check ends as one cut short, as it always has; the visit then ends with the caller's reason or returns that check.
-    if (hook !== "scrollCheckBoundary") assert.equal(outcome.error, reason, `${hook}: ${String(outcome.error)}`);
-    else assert.ok(outcome.error === reason || scrollCheckEvidence(outcome.value as NodeScanMeasurementEnvelope)?.outcome === "cut-short", `${hook}: ${String(outcome.error)}`);
+    assert.equal(outcome.error, reason, `${hook}: ${String(outcome.error)}`);
     assert.ok(afterAbort < 15_000, `${hook}: the visit ended ${afterAbort} ms after the abort`);
     assert.equal(getEventListeners(cancel.signal, "abort").length, 0, `${hook}: its wait left a listener`);
   }
@@ -533,7 +477,7 @@ test("S3 isolation comparison: two request lists in another order compare equal,
   ];
   // A visit's record as recorded() builds it, from one request list given to both places that hold it.
   const record = (requests: Record<string, unknown>[]): Record<string, unknown> =>
-    comparable({ requests: JSON.parse(JSON.stringify(requests)) }, { evidence: { requests: JSON.parse(JSON.stringify(requests)) } }, null);
+    comparable({ requests: JSON.parse(JSON.stringify(requests)) }, { evidence: { requests: JSON.parse(JSON.stringify(requests)) } });
   const beyond = (requests: Record<string, unknown>[]): string[] =>
     [...new Set(differences(record(base()), record(requests)))].filter((where) => !timing(where)).sort();
   const both = (field: string): string[] => [`.measurement.evidence.requests[].${field}`, `.result.requests[].${field}`];
@@ -590,25 +534,22 @@ test("S3 isolation comparison: two request lists in another order compare equal,
 
 test("S3 isolation: over the suite's seam behaviours, a seam visit records what an ordinary visit records, but for the mark and the timing fields", { timeout: 360_000 }, async () => {
   const moved = new Set<string>();
-  for (const extra of [{}, CHECKED]) {
-    const label = extra === CHECKED ? "with a check" : "without a check";
-    const first = await visit(extra);
-    const seamVisits: [string, NodeScanMeasurementEnvelope][] = [];
-    for (const [behaviour, seam] of SEAM_BEHAVIOURS) seamVisits.push([behaviour, await visit({ ...extra, investigationSeam: seam() })]);
-    const last = await visit(extra);
+  const first = await visit();
+  const seamVisits: [string, NodeScanMeasurementEnvelope][] = [];
+  for (const [behaviour, seam] of SEAM_BEHAVIOURS) seamVisits.push([behaviour, await visit({ investigationSeam: seam() })]);
+  const last = await visit();
 
-    // The excluded fields are exactly those two ordinary visits differ in, here.
-    const ordinary = [...new Set(differences(recorded(first), recorded(last)))].sort();
-    for (const where of ordinary) moved.add(where);
-    assert.deepEqual(ordinary.filter((where) => !timing(where)), [], `${label}: two ordinary visits differ beyond the timing fields`);
+  // The excluded fields are exactly those two ordinary visits differ in, here.
+  const ordinary = [...new Set(differences(recorded(first), recorded(last)))].sort();
+  for (const where of ordinary) moved.add(where);
+  assert.deepEqual(ordinary.filter((where) => !timing(where)), [], `two ordinary visits differ beyond the timing fields`);
 
-    for (const [behaviour, envelope] of seamVisits) {
-      assert.equal(isSeamVisit(envelope), true, `${label}, ${behaviour}: not marked`);
-      // The mark is the one key the seam adds, on the result and the measurement.
-      for (const part of [envelope.result, envelope.measurement]) assert.equal((part as unknown as Record<string, unknown>)[SEAM_VISIT_MARKER], INVESTIGATION_SEAM_VERSION);
-      assert.deepEqual(beyondTiming(first, envelope), [], `${label}, ${behaviour}: differs from the ordinary visit before it`);
-      assert.deepEqual(beyondTiming(last, envelope), [], `${label}, ${behaviour}: differs from the ordinary visit after it`);
-    }
+  for (const [behaviour, envelope] of seamVisits) {
+    assert.equal(isSeamVisit(envelope), true, `${behaviour}: not marked`);
+    // The mark is the one key the seam adds, on the result and the measurement.
+    for (const part of [envelope.result, envelope.measurement]) assert.equal((part as unknown as Record<string, unknown>)[SEAM_VISIT_MARKER], INVESTIGATION_SEAM_VERSION);
+    assert.deepEqual(beyondTiming(first, envelope), [], `${behaviour}: differs from the ordinary visit before it`);
+    assert.deepEqual(beyondTiming(last, envelope), [], `${behaviour}: differs from the ordinary visit after it`);
   }
   // And each excluded field moved between some pair of ordinary visits here, so the list excludes nothing it need not.
   assert.deepEqual([...moved].sort(), [...TIMING_FIELDS].sort(), "the timing fields are not the fields two ordinary visits differ in");
@@ -621,7 +562,6 @@ test("S3 isolation: a seam visit whose hook throws leaves the next ordinary visi
     ["pageReady", { pageReady: () => Promise.reject(thrown) }, {}],
     ["finalFingerprintRead", { finalFingerprintRead: () => { throw thrown; } }, {}],
     ["afterEnvelope", { afterEnvelope: () => Promise.reject(thrown) }, {}],
-    ["scrollCheckBoundary", { scrollCheckBoundary: (boundary) => { if (boundary === "control-end") throw thrown; } }, CHECKED]
   ];
   for (const [hook, seam, extra] of throwing) {
     await assert.rejects(visit({ investigationSeam: seam, ...extra }), (error) => error === thrown, hook);
@@ -757,7 +697,7 @@ async function markRefusals(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 test("S3 readback: a seam visit's use record says which hooks were set, the init script's sha256, both bounds and each hook's time, as set and as the hooks saw them", { timeout: 120_000 }, async () => {
-  const own = { pageReady: 0, afterEnvelope: 0, boundary: new Map<ScrollCheckBoundary, number>() };
+  const own = { pageReady: 0, afterEnvelope: 0 };
   const timed = async (work: () => Promise<void>): Promise<number> => {
     const started = Date.now();
     await work();
@@ -769,8 +709,6 @@ test("S3 readback: a seam visit's use record says which hooks were set, the init
     finalFingerprintRead: () => undefined,
     afterEnvelope: async () => void (own.afterEnvelope = await timed(slowly)),
     afterEnvelopeTimeoutMs: 45_000,
-    scrollCheckBoundary: async (boundary) => void own.boundary.set(boundary, await timed(slowly)),
-    scrollCheckDeadlineMarginMs: 20_000
   };
   const expected = {
     version: INVESTIGATION_SEAM_VERSION,
@@ -779,12 +717,10 @@ test("S3 readback: a seam visit's use record says which hooks were set, the init
     finalFingerprintRead: true,
     afterEnvelope: true,
     afterEnvelopeTimeoutMs: 45_000,
-    scrollCheckBoundary: true,
-    scrollCheckDeadlineMarginMs: 20_000
   };
   // Known before the visit, and the same after it.
   assert.deepEqual(describeInvestigationSeam(seam), expected);
-  const run = await elapsed(visit({ ...CHECKED, investigationSeam: seam }));
+  const run = await elapsed(visit({ investigationSeam: seam }));
   assert.equal(run.error, undefined, String(run.error));
   const envelope = run.value as NodeScanMeasurementEnvelope;
   const use = investigationSeamUse(envelope);
@@ -801,12 +737,10 @@ test("S3 readback: a seam visit's use record says which hooks were set, the init
   held("pageReady", durations.pageReady, own.pageReady);
   held("afterEnvelope", durations.afterEnvelope, own.afterEnvelope);
   assert.equal(typeof durations.finalFingerprintRead, "number");
-  assert.deepEqual(durations.scrollCheckBoundary.map((call) => call.boundary), [...own.boundary.keys()]);
-  for (const call of durations.scrollCheckBoundary) held(call.boundary, call.ms, own.boundary.get(call.boundary) ?? Number.NaN);
 
   // A copy of the envelope has no record: the record is the visit's own.
   assert.equal(investigationSeamUse({ ...envelope }), undefined);
-  // A seam that sets only hooks reads back the two default bounds, and a visit with no seam has no record.
+  // A seam that sets only hooks reads back the default timeout, and a visit with no seam has no record.
   const defaults = await visit({ investigationSeam: { afterEnvelope: () => undefined } });
   assert.deepEqual(investigationSeamUse(defaults)?.description, {
     version: INVESTIGATION_SEAM_VERSION,
@@ -815,8 +749,6 @@ test("S3 readback: a seam visit's use record says which hooks were set, the init
     finalFingerprintRead: false,
     afterEnvelope: true,
     afterEnvelopeTimeoutMs: DEFAULT_AFTER_ENVELOPE_TIMEOUT_MS,
-    scrollCheckBoundary: false,
-    scrollCheckDeadlineMarginMs: SCROLL_CHECK_DEADLINE_MARGIN_MS
   });
   assert.deepEqual(investigationSeamUse(defaults)?.hookDurationsMs.pageReady, null);
   assert.equal(investigationSeamUse(await visit()), undefined);

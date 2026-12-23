@@ -125,18 +125,12 @@ export function absoluteShareUrl(sharePath: string): string {
 export function HeadlineBanner({
   share,
   headline,
-  liveApiServesReportPages,
-  sharingOffered = true
+  liveApiServesReportPages
 }: {
   /** The wire report's share pointer, needed only to resolve the permalink. */
   share: ReportShare | null;
   headline: ReportHeadline;
   liveApiServesReportPages: boolean;
-  /**
-   * False for a "Check after scrolling" visit's own result, from which
-   * nothing is shared (owner call 2): no "Post on X" or "Copy post".
-   */
-  sharingOffered?: boolean;
 }) {
   return (
     <section className={`headline-banner tone-${headline.tone}`} aria-label="Plain-language summary">
@@ -167,11 +161,9 @@ export function HeadlineBanner({
 
       <div className="headline-footer">
         <span className="headline-caveat">{headline.caveat}</span>
-        {sharingOffered && (
-          <div className="headline-actions">
-            <HeadlinePostActions share={share} headline={headline} liveApiServesReportPages={liveApiServesReportPages} />
-          </div>
-        )}
+        <div className="headline-actions">
+          <HeadlinePostActions share={share} headline={headline} liveApiServesReportPages={liveApiServesReportPages} />
+        </div>
       </div>
     </section>
   );

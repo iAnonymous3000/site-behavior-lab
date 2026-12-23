@@ -19,7 +19,6 @@ import {
   InvestigationSeamHookTimeoutError,
   investigationSeamUse,
   MAX_AFTER_ENVELOPE_TIMEOUT_MS,
-  MAX_SEAM_SCROLL_CHECK_DEADLINE_MARGIN_MS,
   MIN_AFTER_ENVELOPE_TIMEOUT_MS,
   openInvestigationSeam,
   type InvestigationSeam,
@@ -49,7 +48,6 @@ import { scanMeasurementEnvelopeWithR2Run } from "./scan-report-v2-runtime-fixtu
 import { writeV2ShadowArtifact } from "./scan-report-v2-shadow-store";
 import { publicWireForExportOrPersistence, readScanTransportPayload, type LoadedReport } from "./scan-report-view";
 import { isSeamVisit, refuseSeamOption, refuseSeamVisit, SEAM_VISIT_MARKER, SeamVisitRefusal } from "./seam-visit-mark";
-import { SCROLL_CHECK_DEADLINE_MARGIN_MS } from "./scroll-check";
 import type { ScanReport, ScanResult } from "./types";
 
 /**
@@ -125,15 +123,13 @@ test("a seam's description says which hooks are set, its two bounds and the init
     finalFingerprintRead: () => undefined,
     afterEnvelope: () => undefined,
     afterEnvelopeTimeoutMs: 45_000,
-    scrollCheckBoundary: () => undefined,
-    scrollCheckDeadlineMarginMs: 60_000
   };
   const description = describeInvestigationSeam(full);
   const sha256 = createHash("sha256").update(initScript, "utf8").digest("hex");
   // The exact bytes a runner records: these keys, in this order.
   assert.equal(
     JSON.stringify(description),
-    `{"version":"investigation-seam@1","pageReady":true,"initScriptSha256":"${sha256}","finalFingerprintRead":true,"afterEnvelope":true,"afterEnvelopeTimeoutMs":45000,"scrollCheckBoundary":true,"scrollCheckDeadlineMarginMs":60000}`
+    `{"version":"investigation-seam@2","pageReady":true,"initScriptSha256":"${sha256}","finalFingerprintRead":true,"afterEnvelope":true,"afterEnvelopeTimeoutMs":45000}`
   );
   assert.equal(JSON.stringify(description).includes("4f1c"), false, "the script's text is in the description");
   assert.equal(Object.isFrozen(description), true);
@@ -148,11 +144,8 @@ test("a seam's description says which hooks are set, its two bounds and the init
     finalFingerprintRead: false,
     afterEnvelope: false,
     afterEnvelopeTimeoutMs: DEFAULT_AFTER_ENVELOPE_TIMEOUT_MS,
-    scrollCheckBoundary: false,
-    scrollCheckDeadlineMarginMs: SCROLL_CHECK_DEADLINE_MARGIN_MS
   });
   assert.equal(DEFAULT_AFTER_ENVELOPE_TIMEOUT_MS, 30_000);
-  assert.equal(SCROLL_CHECK_DEADLINE_MARGIN_MS, 2_000, "the scanner's own margin did not move");
   // The sha256 is over the script's UTF-8 bytes.
   assert.equal(
     describeInvestigationSeam({ initScript: "// café" }).initScriptSha256,
@@ -167,9 +160,6 @@ test("a seam the scanner cannot read is refused before a visit starts", () => {
     ["a hook that is not a function", { afterEnvelope: "later" }, /afterEnvelope must be a function/],
     ["an empty init script", { initScript: "" }, /initScript must be script source text/],
     ["an init script that is not text", { initScript: { content: "x" } }, /initScript must be script source text/],
-    ["a margin under the scanner's own", { scrollCheckDeadlineMarginMs: SCROLL_CHECK_DEADLINE_MARGIN_MS - 1 }, /scrollCheckDeadlineMarginMs must be an integer from 2000 to 600000/],
-    ["a margin over the bound", { scrollCheckDeadlineMarginMs: MAX_SEAM_SCROLL_CHECK_DEADLINE_MARGIN_MS + 1 }, /scrollCheckDeadlineMarginMs must be an integer/],
-    ["a margin that is not an integer", { scrollCheckDeadlineMarginMs: 2_500.5 }, /scrollCheckDeadlineMarginMs must be an integer/],
     ["a timeout under its range", { afterEnvelopeTimeoutMs: MIN_AFTER_ENVELOPE_TIMEOUT_MS - 1 }, /afterEnvelopeTimeoutMs must be an integer from 1000 to 600000/],
     ["a timeout over its range", { afterEnvelopeTimeoutMs: MAX_AFTER_ENVELOPE_TIMEOUT_MS + 1 }, /afterEnvelopeTimeoutMs must be an integer/],
     ["a timeout that is not a number", { afterEnvelopeTimeoutMs: "30000" }, /afterEnvelopeTimeoutMs must be an integer/],
@@ -184,8 +174,6 @@ test("a seam the scanner cannot read is refused before a visit starts", () => {
   }
   // The ranges' ends, and a field set to undefined, are read.
   for (const seam of [
-    { scrollCheckDeadlineMarginMs: SCROLL_CHECK_DEADLINE_MARGIN_MS },
-    { scrollCheckDeadlineMarginMs: MAX_SEAM_SCROLL_CHECK_DEADLINE_MARGIN_MS },
     { afterEnvelopeTimeoutMs: MIN_AFTER_ENVELOPE_TIMEOUT_MS },
     { afterEnvelopeTimeoutMs: MAX_AFTER_ENVELOPE_TIMEOUT_MS },
     { pageReady: undefined, initScript: undefined }
@@ -321,75 +309,8 @@ test("finalFingerprintRead gets a copy at once, and a hook that returns a promis
   assert.equal(none.use().hookDurationsMs.finalFingerprintRead, null);
 });
 
-test("a boundary call the check awaited is timed and its error kept; one the check gave up on is neither, whatever it does later", async () => {
-  const read = async (): Promise<FingerprintObservationCollection> => structuredClone(COLLECTION);
-  const waiting = (): AbortController => new AbortController();
-  const reads: FingerprintObservationCollection[] = [];
-  // control-end is the callback the check gives up on: the test settles it later.
-  let settleAbandoned = (): void => undefined;
-  const open = openInvestigationSeam({
-    scrollCheckBoundary: async (boundary, readFingerprint) => {
-      if (boundary === "control-end") return new Promise<void>((resolve) => (settleAbandoned = resolve));
-      if (boundary === "control-start") reads.push(await readFingerprint());
-    }
-  });
-  assert.equal(open.hasScrollCheckBoundary, true);
-  await open.scrollCheckBoundary("check-start", read, waiting().signal);
-  await open.scrollCheckBoundary("control-start", read, waiting().signal);
-  const gaveUp = waiting();
-  const abandoned = open.scrollCheckBoundary("control-end", read, gaveUp.signal);
-  // The check's deadline passes: it stops waiting, as its signal says.
-  gaveUp.abort();
-  await open.scrollCheckBoundary("scroll-end", read, waiting().signal);
-  assert.deepEqual(reads, [COLLECTION]);
-  const record = (): (readonly [string, string])[] => open.use().hookDurationsMs.scrollCheckBoundary.map((call) => [call.boundary, typeof call.ms] as const);
-  const whenTheCheckReturned = [
-    ["check-start", "number"],
-    ["control-start", "number"],
-    ["control-end", "object"],
-    ["scroll-end", "number"]
-  ];
-  assert.deepEqual(record(), whenTheCheckReturned);
-  assert.equal(open.use().hookDurationsMs.scrollCheckBoundary[2].ms, null);
-  // The abandoned callback settles after all: the visit's record does not move.
-  settleAbandoned();
-  await abandoned;
-  assert.deepEqual(record(), whenTheCheckReturned);
-  assert.equal(open.use().hookDurationsMs.scrollCheckBoundary[2].ms, null);
-  assert.doesNotThrow(() => open.rethrowBoundaryFailure());
-
-  // A callback the check was still awaiting when it threw fails the visit.
-  const thrown = new Error("the boundary hook threw");
-  const failing = openInvestigationSeam({
-    scrollCheckBoundary: (boundary) => {
-      if (boundary === "control-start") throw thrown;
-    }
-  });
-  await failing.scrollCheckBoundary("check-start", read, waiting().signal);
-  await assert.rejects(failing.scrollCheckBoundary("control-start", read, waiting().signal), (error) => error === thrown);
-  assert.throws(() => failing.rethrowBoundaryFailure(), (error) => error === thrown);
-
-  // One the check had given up on does not, though it rejects before the
-  // visit asks: a check that kept its outcome keeps it.
-  let rejectAbandoned = (_error: Error): void => undefined;
-  const late = openInvestigationSeam({ scrollCheckBoundary: () => new Promise<void>((_resolve, reject) => (rejectAbandoned = reject)) });
-  const lateWaiting = waiting();
-  const lateCall = late.scrollCheckBoundary("scroll-end", read, lateWaiting.signal);
-  lateWaiting.abort();
-  rejectAbandoned(new Error("late"));
-  await assert.rejects(lateCall, /late/);
-  assert.doesNotThrow(() => late.rethrowBoundaryFailure());
-  assert.deepEqual(late.use().hookDurationsMs.scrollCheckBoundary, [{ boundary: "scroll-end", ms: null }]);
-
-  // No callback and no margin: a check is handed neither.
-  const none = openInvestigationSeam({});
-  assert.equal(none.hasScrollCheckBoundary, false);
-  assert.equal(none.scrollCheckDeadlineMarginMs, null);
-  assert.equal(openInvestigationSeam({ scrollCheckDeadlineMarginMs: 60_000 }).scrollCheckDeadlineMarginMs, 60_000);
-});
-
 test("a seam visit is marked by identity and in band, and its use can be read back from its envelope alone", async () => {
-  const seam: InvestigationSeam = { pageReady: () => undefined, initScript: "1;", scrollCheckDeadlineMarginMs: 10_000 };
+  const seam: InvestigationSeam = { pageReady: () => undefined, initScript: "1;" };
   const { envelope, open } = seamEnvelope(seam);
   await open.pageReady(PAGE, undefined);
 
@@ -397,8 +318,8 @@ test("a seam visit is marked by identity and in band, and its use can be read ba
   assert.ok(use);
   assert.deepEqual(use.description, describeInvestigationSeam(seam));
   assert.equal(typeof use.hookDurationsMs.pageReady, "number");
-  assert.deepEqual(use.hookDurationsMs, { pageReady: use.hookDurationsMs.pageReady, finalFingerprintRead: null, afterEnvelope: null, scrollCheckBoundary: [] });
-  assert.equal(Object.isFrozen(use) && Object.isFrozen(use.hookDurationsMs) && Object.isFrozen(use.hookDurationsMs.scrollCheckBoundary), true);
+  assert.deepEqual(use.hookDurationsMs, { pageReady: use.hookDurationsMs.pageReady, finalFingerprintRead: null, afterEnvelope: null });
+  assert.equal(Object.isFrozen(use) && Object.isFrozen(use.hookDurationsMs), true);
   // The use is the envelope's alone: no part and no copy reads it back.
   assert.equal(investigationSeamUse(envelope.result), undefined);
   assert.equal(investigationSeamUse({ ...envelope }), undefined);
@@ -556,7 +477,7 @@ test("options that carry the seam's field are refused, whether the key is their 
   assert.throws(() => refuseSeamOption({ investigationSeam: {} }), isRefusal);
   assert.throws(() => refuseSeamOption({ investigationSeam: undefined }), isRefusal, "the key alone is enough");
   assert.throws(() => refuseSeamOption(Object.create({ investigationSeam: {} }) as object), isRefusal, "an inherited key is carried too");
-  assert.doesNotThrow(() => refuseSeamOption({ publicUrlAlreadyVerified: true, scrollCheck: true }));
+  assert.doesNotThrow(() => refuseSeamOption({ publicUrlAlreadyVerified: true }));
 });
 
 // The places a seam visit is refused: both runtime builders,

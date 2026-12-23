@@ -116,37 +116,6 @@ function scanPrefillInspect(value: string): string | null {
   return isPublishedAddressShape(value) ? value : null;
 }
 
-/**
- * Build an "Inspect this connection" link: the page to visit again and the
- * published address to inspect, and the share report id of the result it is
- * offered on when that result has one, so the inspection's result can link
- * back. Null when the page or the address is not one the form accepts, so it
- * never mints a link the form would refuse. Like every scan link it fills the
- * form and submits nothing.
- */
-export function scanInspectHref(page: string, address: string, from?: string | null): string | null {
-  const normalized = normalizeScanUrl(page);
-  const inspected = scanPrefillInspect(address);
-  if (!normalized || !inspected) return null;
-  const href = `/#scan?url=${encodeURIComponent(normalized)}&inspect=${encodeURIComponent(inspected)}`;
-  const earlierResult = from ? scanPrefillFrom(from) : null;
-  return earlierResult ? `${href}&from=${earlierResult}` : href;
-}
-
-/**
- * Build a "Check after scrolling" link: the page to visit again, and the
- * share report id of the result it is offered on when that result has one,
- * so the check's result can link back. Null when the page is not one the form
- * accepts. Like every scan link it fills the form and submits nothing.
- */
-export function scanScrollCheckHref(page: string, from?: string | null): string | null {
-  const normalized = normalizeScanUrl(page);
-  if (!normalized) return null;
-  const href = `/#scan?url=${encodeURIComponent(normalized)}&check=${SCROLL_CHECK_REQUEST_VALUE}`;
-  const earlierResult = from ? scanPrefillFrom(from) : null;
-  return earlierResult ? `${href}&from=${earlierResult}` : href;
-}
-
 export type ScanPrefillNavigation = {
   targetUrl: string | null;
   /** The comparison the link asked for, only beside a target the form accepted. */

@@ -6,7 +6,6 @@ import {
 } from "./fingerprint-observer";
 import type { PublicScanProxyDiagnostics } from "./public-scan-proxy";
 import { scanAbortError, type ScanRequestBudgetDiagnostics } from "./scan-runtime";
-import { SCROLL_CHECK_DEADLINE_MARGIN_MS, type ScrollCheckBoundary } from "./scroll-check";
 import { rememberSeamVisit, SEAM_VISIT_MARKER } from "./seam-visit-mark";
 import { sha256Hex } from "./sha256";
 
@@ -99,8 +98,8 @@ export type InvestigationSeam = {
    */
   finalFingerprintRead?: (collection: FingerprintObservationCollection) => void;
   /**
-   * Called once the visit's result and envelope are built, before a check after
-   * scrolling begins and before the visit closes its page. Awaited, for at
+   * Called once the result and envelope are built and before the visit
+   * closes its page. Awaited, for at
    * most afterEnvelopeTimeoutMs.
    */
   afterEnvelope?: (read: InvestigationSeamReadings) => void | Promise<void>;
@@ -111,33 +110,12 @@ export type InvestigationSeam = {
    * absent.
    */
   afterEnvelopeTimeoutMs?: number;
-  /**
-   * Called at each of a check after scrolling's four boundaries, with a way
-   * to read the page's fingerprint observations at that moment. Awaited
-   * inside the check's own deadline. Its time falls: for check-start, in the
-   * settle; for control-start, before the window with no input opens; for
-   * control-end, at the end of that window, which is longer by it; for
-   * scroll-end, after the scroll window has closed. scroll-end is called
-   * only when a scroll window ran to its end.
-   */
-  scrollCheckBoundary?: (
-    boundary: ScrollCheckBoundary,
-    readFingerprint: () => Promise<FingerprintObservationCollection>
-  ) => void | Promise<void>;
-  /**
-   * Replaces SCROLL_CHECK_DEADLINE_MARGIN_MS for this visit's check, in
-   * milliseconds, so a boundary callback has time to run: an integer from
-   * that constant to MAX_SEAM_SCROLL_CHECK_DEADLINE_MARGIN_MS. It can
-   * lengthen the check's deadline and never shorten it.
-   */
-  scrollCheckDeadlineMarginMs?: number;
 };
 
-export const INVESTIGATION_SEAM_VERSION = "investigation-seam@1";
+export const INVESTIGATION_SEAM_VERSION = "investigation-seam@2";
 export const DEFAULT_AFTER_ENVELOPE_TIMEOUT_MS = 30_000;
 export const MIN_AFTER_ENVELOPE_TIMEOUT_MS = 1_000;
 export const MAX_AFTER_ENVELOPE_TIMEOUT_MS = 600_000;
-export const MAX_SEAM_SCROLL_CHECK_DEADLINE_MARGIN_MS = 600_000;
 
 /**
  * What a seam asks of a visit, known before the visit runs: which hooks are
@@ -152,16 +130,12 @@ export type InvestigationSeamDescription = Readonly<{
   finalFingerprintRead: boolean;
   afterEnvelope: boolean;
   afterEnvelopeTimeoutMs: number;
-  scrollCheckBoundary: boolean;
-  scrollCheckDeadlineMarginMs: number;
 }>;
 
 /**
  * What a seam did on one visit: its description, and how long each hook call
  * took by the scanner's own clock, in milliseconds. A hook that is not set
- * reads null. A boundary callback the check stopped waiting for, at its
- * deadline or on a cancellation, reads null for its time and keeps it,
- * whatever the callback does afterwards.
+ * reads null.
  */
 export type InvestigationSeamUse = Readonly<{
   description: InvestigationSeamDescription;
@@ -169,7 +143,6 @@ export type InvestigationSeamUse = Readonly<{
     pageReady: number | null;
     finalFingerprintRead: number | null;
     afterEnvelope: number | null;
-    scrollCheckBoundary: readonly Readonly<{ boundary: ScrollCheckBoundary; ms: number | null }>[];
   }>;
 }>;
 
@@ -186,9 +159,7 @@ const SEAM_KEYS = [
   "initScript",
   "finalFingerprintRead",
   "afterEnvelope",
-  "afterEnvelopeTimeoutMs",
-  "scrollCheckBoundary",
-  "scrollCheckDeadlineMarginMs"
+  "afterEnvelopeTimeoutMs"
 ] as const;
 
 type ReadSeam = {
@@ -197,8 +168,6 @@ type ReadSeam = {
   finalFingerprintRead: InvestigationSeam["finalFingerprintRead"];
   afterEnvelope: InvestigationSeam["afterEnvelope"];
   afterEnvelopeTimeoutMs: number | undefined;
-  scrollCheckBoundary: InvestigationSeam["scrollCheckBoundary"];
-  scrollCheckDeadlineMarginMs: number | undefined;
 };
 
 /**
@@ -219,14 +188,14 @@ function readSeam(seam: unknown): ReadSeam {
       throw new TypeError(`The investigation seam has no field ${String(key)}.`);
     }
   }
-  const hook = (key: "pageReady" | "finalFingerprintRead" | "afterEnvelope" | "scrollCheckBoundary"): unknown => {
+  const hook = (key: "pageReady" | "finalFingerprintRead" | "afterEnvelope"): unknown => {
     const value = given[key];
     if (value !== undefined && typeof value !== "function") {
       throw new TypeError(`The investigation seam's ${key} must be a function.`);
     }
     return value;
   };
-  const bounded = (key: "afterEnvelopeTimeoutMs" | "scrollCheckDeadlineMarginMs", min: number, max: number): number | undefined => {
+  const bounded = (key: "afterEnvelopeTimeoutMs", min: number, max: number): number | undefined => {
     const value = given[key];
     if (value === undefined) return undefined;
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
@@ -243,13 +212,7 @@ function readSeam(seam: unknown): ReadSeam {
     initScript,
     finalFingerprintRead: hook("finalFingerprintRead") as ReadSeam["finalFingerprintRead"],
     afterEnvelope: hook("afterEnvelope") as ReadSeam["afterEnvelope"],
-    afterEnvelopeTimeoutMs: bounded("afterEnvelopeTimeoutMs", MIN_AFTER_ENVELOPE_TIMEOUT_MS, MAX_AFTER_ENVELOPE_TIMEOUT_MS),
-    scrollCheckBoundary: hook("scrollCheckBoundary") as ReadSeam["scrollCheckBoundary"],
-    scrollCheckDeadlineMarginMs: bounded(
-      "scrollCheckDeadlineMarginMs",
-      SCROLL_CHECK_DEADLINE_MARGIN_MS,
-      MAX_SEAM_SCROLL_CHECK_DEADLINE_MARGIN_MS
-    )
+    afterEnvelopeTimeoutMs: bounded("afterEnvelopeTimeoutMs", MIN_AFTER_ENVELOPE_TIMEOUT_MS, MAX_AFTER_ENVELOPE_TIMEOUT_MS)
   };
 }
 
@@ -260,9 +223,7 @@ function describe(read: ReadSeam): InvestigationSeamDescription {
     initScriptSha256: read.initScript === undefined ? null : sha256Hex(read.initScript),
     finalFingerprintRead: read.finalFingerprintRead !== undefined,
     afterEnvelope: read.afterEnvelope !== undefined,
-    afterEnvelopeTimeoutMs: read.afterEnvelopeTimeoutMs ?? DEFAULT_AFTER_ENVELOPE_TIMEOUT_MS,
-    scrollCheckBoundary: read.scrollCheckBoundary !== undefined,
-    scrollCheckDeadlineMarginMs: read.scrollCheckDeadlineMarginMs ?? SCROLL_CHECK_DEADLINE_MARGIN_MS
+    afterEnvelopeTimeoutMs: read.afterEnvelopeTimeoutMs ?? DEFAULT_AFTER_ENVELOPE_TIMEOUT_MS
   });
 }
 
@@ -341,17 +302,11 @@ export class OpenInvestigationSeam {
   readonly description: InvestigationSeamDescription;
   /** The init script to add, or null. */
   readonly initScript: string | null;
-  /** Whether a boundary callback is set, so a check is handed one only then. */
-  readonly hasScrollCheckBoundary: boolean;
-  /** The margin the caller gave, or null when the scanner's constant applies. */
-  readonly scrollCheckDeadlineMarginMs: number | null;
 
   private readonly hooks: ReadSeam;
   private pageReadyMs: number | null = null;
   private finalFingerprintReadMs: number | null = null;
   private afterEnvelopeMs: number | null = null;
-  private readonly boundaryCalls: { boundary: ScrollCheckBoundary; ms: number | null }[] = [];
-  private boundaryFailure: { error: unknown } | null = null;
   /** The cleanup of each wait on a hook that has not ended yet. */
   private readonly pendingWaits = new Set<() => void>();
 
@@ -359,8 +314,6 @@ export class OpenInvestigationSeam {
     this.hooks = readSeam(seam);
     this.description = describe(this.hooks);
     this.initScript = this.hooks.initScript ?? null;
-    this.hasScrollCheckBoundary = this.hooks.scrollCheckBoundary !== undefined;
-    this.scrollCheckDeadlineMarginMs = this.hooks.scrollCheckDeadlineMarginMs ?? null;
   }
 
   /** Call pageReady, if set. Rejects as soon as the visit is cancelled. */
@@ -407,39 +360,6 @@ export class OpenInvestigationSeam {
   }
 
   /**
-   * Call the boundary callback. The check bounds the returned promise by its
-   * own deadline and aborts `waiting` once it has stopped waiting for it.
-   * Only a callback the check was still awaiting counts: its time is
-   * recorded, and its error is remembered, because the check, which never
-   * throws, would otherwise end as one cut short (rethrowBoundaryFailure).
-   * A callback the check gave up on keeps a time of null and cannot fail the
-   * visit, whatever it does later.
-   */
-  async scrollCheckBoundary(
-    boundary: ScrollCheckBoundary,
-    readFingerprint: () => Promise<FingerprintObservationCollection>,
-    waiting: AbortSignal
-  ): Promise<void> {
-    const hook = this.hooks.scrollCheckBoundary;
-    if (!hook) return;
-    const call: { boundary: ScrollCheckBoundary; ms: number | null } = { boundary, ms: null };
-    this.boundaryCalls.push(call);
-    const started = Date.now();
-    try {
-      await hook(boundary, readFingerprint);
-    } catch (error) {
-      if (!waiting.aborted) this.boundaryFailure ??= { error };
-      throw error;
-    }
-    if (!waiting.aborted) call.ms = Date.now() - started;
-  }
-
-  /** Fail the visit with the first error a boundary callback threw, if one did. */
-  rethrowBoundaryFailure(): void {
-    if (this.boundaryFailure !== null) throw this.boundaryFailure.error;
-  }
-
-  /**
    * Take what a wait the visit abandoned still holds: its listener on the
    * caller's signal and its timer. The visit calls this on every way out.
    */
@@ -477,8 +397,7 @@ export class OpenInvestigationSeam {
       hookDurationsMs: Object.freeze({
         pageReady: this.pageReadyMs,
         finalFingerprintRead: this.finalFingerprintReadMs,
-        afterEnvelope: this.afterEnvelopeMs,
-        scrollCheckBoundary: Object.freeze(this.boundaryCalls.map((call) => Object.freeze({ ...call })))
+        afterEnvelope: this.afterEnvelopeMs
       })
     });
   }
@@ -500,8 +419,7 @@ export function investigationSeamUse(envelope: object): InvestigationSeamUse | u
 }
 
 /**
- * The readings an afterEnvelope hook gets, and the one read a boundary
- * callback gets, over the visit's own page. The scanner supplies its worker
+ * The afterEnvelope readings over the visit’s page. The scanner supplies its worker
  * realm readout, its budgets and the call that runs an expression in a
  * frame, so this module runs no page code of its own and the scanner stays
  * the one place that does. Nothing here keeps a reading.
@@ -511,43 +429,40 @@ export function investigationSeamReadings(input: {
   workerRealms: () => FingerprintWorkerRealmReadout | Promise<FingerprintWorkerRealmReadout>;
   budgets: () => { request: ScanRequestBudgetDiagnostics; proxy: PublicScanProxyDiagnostics };
   runInFrame: (frame: Frame, expression: string) => Promise<unknown>;
-}): { readings: InvestigationSeamReadings; readFingerprint: () => Promise<FingerprintObservationCollection> } {
+}): InvestigationSeamReadings {
   const { page } = input;
   return {
-    readFingerprint: () => collectFingerprintObservationsWithCoverage(page.frames(), input.workerRealms()),
-    readings: {
-      fingerprintBySource: async () => {
-        const sources: InvestigationSeamFingerprintSource[] = [];
-        for (const frame of page.frames()) {
-          const startedAt = Date.now();
-          const collection = await collectFingerprintObservationsWithCoverage([frame]);
-          sources.push({
-            source: frame === page.mainFrame() ? "main" : "frame",
-            url: frame.url(),
-            startedAt,
-            endedAt: Date.now(),
-            collection
-          });
-        }
+    fingerprintBySource: async () => {
+      const sources: InvestigationSeamFingerprintSource[] = [];
+      for (const frame of page.frames()) {
         const startedAt = Date.now();
-        const collection = await collectFingerprintObservationsWithCoverage([], input.workerRealms());
-        sources.push({ source: "workers", url: "", startedAt, endedAt: Date.now(), collection });
-        return sources;
-      },
-      // The scanner's own getters, each of which builds a new snapshot.
-      budgets: () => input.budgets(),
-      evaluateInFrames: async (expression) => {
-        const values: InvestigationSeamFrameValue[] = [];
-        for (const frame of page.frames()) {
-          const isMain = frame === page.mainFrame();
-          try {
-            values.push({ url: frame.url(), isMain, value: await input.runInFrame(frame, expression) });
-          } catch (error) {
-            values.push({ url: frame.url(), isMain, value: null, error: String(error).slice(0, 160) });
-          }
-        }
-        return values;
+        const collection = await collectFingerprintObservationsWithCoverage([frame]);
+        sources.push({
+          source: frame === page.mainFrame() ? "main" : "frame",
+          url: frame.url(),
+          startedAt,
+          endedAt: Date.now(),
+          collection
+        });
       }
+      const startedAt = Date.now();
+      const collection = await collectFingerprintObservationsWithCoverage([], input.workerRealms());
+      sources.push({ source: "workers", url: "", startedAt, endedAt: Date.now(), collection });
+      return sources;
+    },
+    // The scanner's own getters, each of which builds a new snapshot.
+    budgets: () => input.budgets(),
+    evaluateInFrames: async (expression) => {
+      const values: InvestigationSeamFrameValue[] = [];
+      for (const frame of page.frames()) {
+        const isMain = frame === page.mainFrame();
+        try {
+          values.push({ url: frame.url(), isMain, value: await input.runInFrame(frame, expression) });
+        } catch (error) {
+          values.push({ url: frame.url(), isMain, value: null, error: String(error).slice(0, 160) });
+        }
+      }
+      return values;
     }
   };
 }

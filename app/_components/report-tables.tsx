@@ -4,7 +4,6 @@ import { useEvidenceIds, usePrintVisit } from "./print-mode";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, Database, Fingerprint, Radar } from "lucide-react";
 import { requestMatchesSignalFilter, requestMatchesTextFilter, requestProvenanceSummary } from "@/lib/request-log-filters";
-import { requestInspectionLink, type RequestInspectionContext } from "@/lib/request-inspection-link";
 import { visitPhaseLabel } from "@/lib/report-phase-evidence";
 import { displayHost, displayPublicUrl, hostMatchesQuery, plural } from "@/lib/text-format";
 import { detectionEvidenceForRun, detectionLabel, isSingleSignalWebglDetection, pixelEventLabel, pixelFieldLabel } from "@/lib/report-insights";
@@ -315,13 +314,11 @@ function TimeStrip({ ticks, label }: { ticks: readonly number[]; label?: string 
 function RequestTable({
   requests,
   phases,
-  facts,
-  inspection = null
+  facts
 }: {
   requests: NetworkRequestRecord[];
   phases: PhaseSpan[] | null;
   facts: RunFacts;
-  inspection?: RequestInspectionContext | null;
 }) {
   const evidenceId = useEvidenceIds();
   const printVisit = usePrintVisit();
@@ -576,7 +573,7 @@ function RequestTable({
             Every request row this visit retained, with its time, status, resource type, domain and
             recorded provenance.
           </caption>
-          <RequestLogRows rows={shown} positions={positions} hasPhases={hasPhases} phaseLabels={phaseLabels} inspection={inspection}
+          <RequestLogRows rows={shown} positions={positions} hasPhases={hasPhases} phaseLabels={phaseLabels}
             printVisit={printVisit} printComplete={printComplete} timeScale={timeScale}
             limitRow={printComplete ? paperLimits : []} />
         </table>
@@ -621,13 +618,12 @@ function RequestTable({
  * The request log's column heads and rows. The log renders them, and so do a
  * finding's rows under its claim (ClaimRows), so both show one row one way.
  */
-function RequestLogRows({ rows, positions, hasPhases, phaseLabels, inspection, printVisit, printComplete, timeScale, limitRow = [] }: {
+function RequestLogRows({ rows, positions, hasPhases, phaseLabels, printVisit, printComplete, timeScale, limitRow = [] }: {
   rows: readonly NetworkRequestRecord[];
   /** Each row's position in the visit's whole stored log, which a printed reference names. */
   positions: ReadonlyMap<NetworkRequestRecord, number>;
   hasPhases: boolean;
   phaseLabels: ReadonlyMap<number, string>;
-  inspection: RequestInspectionContext | null;
   printVisit: ReturnType<typeof usePrintVisit>;
   printComplete: boolean;
   timeScale: { spanMs: number; whenColumn: string };
@@ -660,7 +656,6 @@ function RequestLogRows({ rows, positions, hasPhases, phaseLabels, inspection, p
             {/* Keyed with the index: v2 evidence rows are phase-tagged, so one
                 request id can legitimately appear in several phases. */}
             {rows.map((request, index) => {
-              const inspect = inspection ? requestInspectionLink(request, inspection) : null;
               return (
               <tr key={`${request.id}:${index}`} data-request-row className={!printComplete && !request.thirdParty ? "is-site" : undefined}>
                 {/* The row's place in the stored log, not in this filtered or capped list. */}
@@ -692,14 +687,6 @@ function RequestLogRows({ rows, positions, hasPhases, phaseLabels, inspection, p
                 </td>
                 <td className="url-cell mono" data-label="URL">
                   {displayPublicUrl(request.url)}
-                  {/* A new visit that records which scripts were on the call
-                      stack for this address, opened in the scan form; it
-                      runs nothing until the visitor presses Inspect. */}
-                  {inspect && (
-                    <a className="inspect-connection-link" href={inspect.href} aria-label={inspect.name}>
-                      {inspect.label}
-                    </a>
-                  )}
                 </td>
               </tr>
               );
@@ -747,7 +734,7 @@ function ClaimRows({ requests, phases, facts, target }: {
             <caption className="visually-hidden">
               {`${showingLine} (${countLine}), each with its time, status, resource type, domain and recorded provenance.`}
             </caption>
-            <RequestLogRows rows={shown} positions={retainedRowPositions(requests)} hasPhases={hasPhases} phaseLabels={phaseLabels} inspection={null}
+            <RequestLogRows rows={shown} positions={retainedRowPositions(requests)} hasPhases={hasPhases} phaseLabels={phaseLabels}
               printVisit={printVisit} printComplete={false} timeScale={visitTimeScale(facts.run)} />
           </table>
         </div>

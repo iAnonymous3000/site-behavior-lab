@@ -885,29 +885,6 @@ a {
   max-width: 78ch;
 }
 
-/* After an "Inspect this connection" link, which address and which page,
-   before Inspect, and after a "Check after scrolling" link, which page and
-   what the check does, before Check. Framed like the known-site note, with
-   no signal colour, since neither reports anything yet. */
-.inspection-arrival,
-.scroll-check-arrival {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: 12.5px;
-  line-height: 1.5;
-  margin-top: 10px;
-  overflow-wrap: anywhere;
-  padding: 9px 11px;
-}
-
-.inspection-arrival p,
-.scroll-check-arrival p {
-  margin: 0;
-  max-width: 78ch;
-}
-
 .scheduled-rescan-panel {
   display: grid;
   gap: 10px;
@@ -2753,140 +2730,6 @@ a {
   max-width: 76ch;
 }
 
-/* An inspection visit's own observation, at the top of its result: framed
-   like the back-link note, with no severity edge, since it ranks nothing.
-   Screen only: a printed result is the ordinary report. */
-.connection-inspection {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  overflow-wrap: anywhere;
-  padding: 12px 14px;
-}
-
-.connection-inspection h2 {
-  font-size: 15px;
-  line-height: 1.35;
-  margin: 0;
-}
-
-.connection-inspection-lines {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding-left: 18px;
-}
-
-.connection-inspection-lines li,
-.connection-inspection p {
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0;
-  max-width: 76ch;
-}
-
-.connection-inspection .connection-inspection-caveat,
-.connection-inspection .connection-inspection-separation {
-  color: var(--text-muted);
-  font-size: 12.5px;
-}
-
-/* A check visit's own observation, at the top of its result, framed like an
-   inspection's. Screen only: nothing from a check visit prints. */
-.scroll-check {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  overflow-wrap: anywhere;
-  padding: 12px 14px;
-}
-
-.scroll-check h2 {
-  font-size: 15px;
-  line-height: 1.35;
-  margin: 0;
-}
-
-.scroll-check-hosts {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding-left: 18px;
-}
-
-.scroll-check-hosts li,
-.scroll-check p {
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0;
-  max-width: 76ch;
-}
-
-.scroll-check .scroll-check-caveat,
-.scroll-check .scroll-check-separation {
-  color: var(--text-muted);
-  font-size: 12.5px;
-}
-
-/* Which scripts asked for the hosts first contacted while scrolling: folded
-   by default under the host list it follows, opened by its own summary. The
-   analytics events the page sent fold the same way, after the lists. */
-.scroll-check-stacks,
-.scroll-check-events {
-  max-width: 100%;
-}
-
-.scroll-check-stacks > ul + p,
-.scroll-check-stacks > p + p,
-.scroll-check-events > ul + p,
-.scroll-check-events > p + p,
-.scroll-check-events > p + ul {
-  margin-top: 6px;
-}
-
-.scroll-check-stacks > summary,
-.scroll-check-events > summary {
-  color: var(--accent-strong);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: var(--weight-bold);
-  max-width: 100%;
-  min-height: 44px;
-  overflow-wrap: anywhere;
-  padding-block: 12px;
-  width: fit-content;
-}
-
-.scroll-check-stack-lines,
-.scroll-check-event-lines {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding-left: 18px;
-}
-
-.scroll-check-stack-lines li,
-.scroll-check-event-lines li {
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0;
-  max-width: 76ch;
-}
-
-/* What the report beneath a check's panel covers. */
-.scroll-check-report-note {
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0;
-  max-width: 76ch;
-}
-
 /* What was checked, and what the visit could not see: framed like the cards
    it sits between, directly after the bottom line, but with no severity edge,
    since it ranks nothing. Two columns where there is room for both to read as
@@ -2940,21 +2783,6 @@ a {
   gap: 5px;
   margin: 0;
   padding-left: 18px;
-}
-
-/* A fresh result's "Check after scrolling", under the limit it answers: the
-   link to follow and the sentence that says what it opens, set on their own
-   lines like a card's Look closer view. Hidden on paper. */
-.report-visit-entry {
-  display: grid;
-  gap: 2px;
-  justify-items: start;
-  margin-top: 4px;
-}
-
-.report-visit-entry-sentence {
-  color: var(--text-muted);
-  font-size: 12.5px;
 }
 
 /* The tone's shape channel, so severity is not hue alone. */
@@ -4631,21 +4459,6 @@ td .mono {
   overflow-wrap: anywhere;
 }
 
-/* A third-party row's "Inspect this connection": a standalone link under
-   the row's address, in the body face, at least 24px tall (WCAG 2.5.8).
-   Hidden on paper with the other links to follow. */
-.inspect-connection-link {
-  align-items: center;
-  display: flex;
-  font-family: var(--font-sans);
-  font-size: 12.5px;
-  font-weight: var(--weight-medium);
-  min-height: 24px;
-  text-underline-offset: 3px;
-  white-space: nowrap;
-  width: max-content;
-}
-
 .provenance-cell {
   display: grid;
   gap: 2px;
@@ -5679,17 +5492,8 @@ details[open] > summary .disclosure-chevron {
   .report-identity-actions,
   /* A findings card's Look closer view is a link to follow, not evidence. */
   .finding-look-closer,
-  /* So is a fresh result's "Check after scrolling" in its visit summary. */
-  .report-visit-entry,
   /* So is a homepage result's link back to the earlier result. */
   .earlier-result-note,
-  /* And a request row's link to inspect its connection. */
-  .inspect-connection-link,
-  /* An inspection's own observation is the immediate result's only, never
-     the report's, so paper shows the ordinary report alone. */
-  .connection-inspection,
-  /* So is a check's; below, its whole result stays off paper. */
-  .scroll-check,
   .homepage-discovery-actions,
   .homepage-tools-disclosure,
   .scan-checks,
@@ -5708,13 +5512,6 @@ details[open] > summary .disclosure-chevron {
   .disclosure-chevron,
   .evidence-receipt-links,
   .arm-switcher {
-    display: none !important;
-  }
-
-  /* Nothing from a check visit is saved, exported or printed (owner call 2),
-     the ordinary report beneath its panel included: that report describes a
-     visit that went on to scroll. */
-  #report:has(.scroll-check) {
     display: none !important;
   }
 

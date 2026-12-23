@@ -1,0 +1,690 @@
+{
+  "inspection": {
+    "address": "https://pixel.example.net/{seg}",
+    "matched": 7,
+    "groups": [
+      {
+        "count": 2,
+        "hosts": [
+          "static.example.org",
+          "cdn.example.net"
+        ],
+        "namedScripts": [
+          "https://static.example.org/{seg}",
+          "https://cdn.example.net/{seg}"
+        ]
+      },
+      {
+        "count": 1,
+        "hosts": [
+          "cdn.example.net"
+        ],
+        "namedScripts": [
+          "https://cdn.example.net/{seg}"
+        ]
+      }
+    ],
+    "redirected": 1,
+    "withoutStack": 1,
+    "withoutNamedScript": 1,
+    "notListed": 0,
+    "unobserved": 1
+  },
+  "none": {
+    "address": "https://pixel.example.net/{seg}",
+    "matched": 0,
+    "groups": [],
+    "redirected": 0,
+    "withoutStack": 0,
+    "withoutNamedScript": 0,
+    "notListed": 0,
+    "unobserved": 0
+  },
+  "dispatch": {
+    "address": "https://pixel.example.net/{seg}",
+    "matched": 2,
+    "groups": [
+      {
+        "count": 1,
+        "hosts": [
+          "cdn.example.net"
+        ],
+        "namedScripts": [
+          "https://cdn.example.net/{seg}"
+        ]
+      }
+    ],
+    "redirected": 0,
+    "withoutStack": 1,
+    "withoutNamedScript": 0,
+    "notListed": 0,
+    "unobserved": 0
+  },
+  "stored": {
+    "address": "https://tracking.example.net/{seg}",
+    "matched": 2,
+    "groups": [
+      {
+        "count": 2,
+        "hosts": [
+          "cdn.example.net"
+        ],
+        "namedScripts": [
+          "https://cdn.example.net/{seg}"
+        ]
+      }
+    ],
+    "redirected": 0,
+    "withoutStack": 0,
+    "withoutNamedScript": 0,
+    "notListed": 0,
+    "unobserved": 0
+  },
+  "sample": {
+    "outcome": "reached-end",
+    "screens": 3,
+    "control": {
+      "hosts": [
+        {
+          "site": "timer.org",
+          "hosts": [
+            "pixel.timer.org"
+          ]
+        }
+      ],
+      "hostCount": 1,
+      "siteCount": 1,
+      "requests": 1
+    },
+    "scroll": {
+      "hosts": [
+        {
+          "site": "video.net",
+          "hosts": [
+            "cdn.video.net",
+            "img.video.net"
+          ]
+        },
+        {
+          "site": "other.org",
+          "hosts": [
+            "api.other.org"
+          ]
+        }
+      ],
+      "hostCount": 3,
+      "siteCount": 2,
+      "requests": 4,
+      "knownHostRequests": 1
+    },
+    "incomplete": [],
+    "addressChanged": false
+  },
+  "cut": {
+    "outcome": "reached-end",
+    "screens": 1,
+    "control": {
+      "hosts": [],
+      "hostCount": 0,
+      "siteCount": 0,
+      "requests": 0
+    },
+    "scroll": {
+      "hosts": [
+        {
+          "site": "site00.net",
+          "hosts": [
+            "cdn.site00.net"
+          ]
+        },
+        {
+          "site": "site01.net",
+          "hosts": [
+            "cdn.site01.net"
+          ]
+        },
+        {
+          "site": "site02.net",
+          "hosts": [
+            "cdn.site02.net"
+          ]
+        },
+        {
+          "site": "site03.net",
+          "hosts": [
+            "cdn.site03.net"
+          ]
+        },
+        {
+          "site": "site04.net",
+          "hosts": [
+            "cdn.site04.net"
+          ]
+        },
+        {
+          "site": "site05.net",
+          "hosts": [
+            "cdn.site05.net"
+          ]
+        },
+        {
+          "site": "site06.net",
+          "hosts": [
+            "cdn.site06.net"
+          ]
+        },
+        {
+          "site": "site07.net",
+          "hosts": [
+            "cdn.site07.net"
+          ]
+        },
+        {
+          "site": "site08.net",
+          "hosts": [
+            "cdn.site08.net"
+          ]
+        },
+        {
+          "site": "site09.net",
+          "hosts": [
+            "cdn.site09.net"
+          ]
+        },
+        {
+          "site": "site10.net",
+          "hosts": [
+            "cdn.site10.net"
+          ]
+        },
+        {
+          "site": "site11.net",
+          "hosts": [
+            "cdn.site11.net"
+          ]
+        },
+        {
+          "site": "site12.net",
+          "hosts": [
+            "cdn.site12.net"
+          ]
+        },
+        {
+          "site": "site13.net",
+          "hosts": [
+            "cdn.site13.net"
+          ]
+        },
+        {
+          "site": "site14.net",
+          "hosts": [
+            "cdn.site14.net"
+          ]
+        },
+        {
+          "site": "site15.net",
+          "hosts": [
+            "cdn.site15.net"
+          ]
+        },
+        {
+          "site": "site16.net",
+          "hosts": [
+            "cdn.site16.net"
+          ]
+        },
+        {
+          "site": "site17.net",
+          "hosts": [
+            "cdn.site17.net"
+          ]
+        },
+        {
+          "site": "site18.net",
+          "hosts": [
+            "cdn.site18.net"
+          ]
+        },
+        {
+          "site": "site19.net",
+          "hosts": [
+            "cdn.site19.net"
+          ]
+        }
+      ],
+      "hostCount": 25,
+      "siteCount": 25,
+      "requests": 25,
+      "knownHostRequests": 0
+    },
+    "incomplete": [],
+    "addressChanged": false
+  },
+  "events": {
+    "outcome": "reached-end",
+    "screens": 2,
+    "control": {
+      "hosts": [],
+      "hostCount": 0,
+      "siteCount": 0,
+      "requests": 1
+    },
+    "scroll": {
+      "hosts": [
+        {
+          "site": "adobeprobe.net",
+          "hosts": [
+            "metrics.adobeprobe.net"
+          ]
+        }
+      ],
+      "hostCount": 1,
+      "siteCount": 1,
+      "requests": 4,
+      "knownHostRequests": 2
+    },
+    "incomplete": [
+      "check-allowance",
+      "refused"
+    ],
+    "addressChanged": false,
+    "events": {
+      "control": {
+        "beacons": 1,
+        "destinations": [
+          {
+            "format": "GA4",
+            "host": "collect.tally.net",
+            "ownSite": false,
+            "beacons": 1,
+            "events": [
+              {
+                "name": "user_engagement",
+                "percent": null,
+                "count": 1
+              }
+            ],
+            "customEvents": 0
+          }
+        ],
+        "notDecoded": 0
+      },
+      "scroll": {
+        "beacons": 4,
+        "destinations": [
+          {
+            "format": "GA4",
+            "host": "{label}.example.com",
+            "ownSite": true,
+            "beacons": 2,
+            "events": [
+              {
+                "name": "page_view",
+                "percent": null,
+                "count": 1
+              },
+              {
+                "name": "scroll",
+                "percent": 90,
+                "count": 1
+              },
+              {
+                "name": "scroll depth",
+                "percent": 20,
+                "count": 1
+              },
+              {
+                "name": "scroll depth",
+                "percent": 40,
+                "count": 1
+              },
+              {
+                "name": "scroll depth",
+                "percent": 60,
+                "count": 1
+              }
+            ],
+            "customEvents": 1
+          },
+          {
+            "format": "Adobe Analytics",
+            "host": "metrics.adobeprobe.net",
+            "ownSite": false,
+            "beacons": 2,
+            "events": [
+              {
+                "name": "scroll depth",
+                "percent": 25,
+                "count": 1
+              },
+              {
+                "name": "scroll depth",
+                "percent": 50,
+                "count": 1
+              }
+            ],
+            "customEvents": 0
+          }
+        ],
+        "notDecoded": 0
+      }
+    }
+  },
+  "answers": {
+    "outcome": "reached-end",
+    "screens": 2,
+    "control": {
+      "hosts": [],
+      "hostCount": 0,
+      "siteCount": 0,
+      "requests": 0,
+      "unanswered": 1
+    },
+    "scroll": {
+      "hosts": [
+        {
+          "site": "charlie.net",
+          "hosts": [
+            "{label}.charlie.net"
+          ]
+        }
+      ],
+      "hostCount": 1,
+      "siteCount": 1,
+      "requests": 1,
+      "knownHostRequests": 0,
+      "unanswered": 1
+    },
+    "incomplete": [],
+    "addressChanged": false
+  },
+  "labels": {
+    "outcome": "reached-end",
+    "screens": 2,
+    "control": {
+      "hosts": [
+        {
+          "site": "timer.org",
+          "hosts": [
+            "pixel.timer.org"
+          ]
+        }
+      ],
+      "hostCount": 1,
+      "siteCount": 1,
+      "requests": 1,
+      "matchedHosts": [],
+      "uncomparedHosts": []
+    },
+    "scroll": {
+      "hosts": [
+        {
+          "site": "adobeprobe.net",
+          "hosts": [
+            "metrics.adobeprobe.net"
+          ]
+        },
+        {
+          "site": "echo.net",
+          "hosts": [
+            "api.echo.net"
+          ]
+        },
+        {
+          "site": "foxtrot.net",
+          "hosts": [
+            "cdn.foxtrot.net"
+          ]
+        },
+        {
+          "site": "quiet.net",
+          "hosts": [
+            "cdn.quiet.net"
+          ]
+        }
+      ],
+      "hostCount": 4,
+      "siteCount": 4,
+      "requests": 4,
+      "knownHostRequests": 0,
+      "matchedHosts": [
+        "metrics.adobeprobe.net"
+      ],
+      "uncomparedHosts": [
+        "cdn.foxtrot.net"
+      ]
+    },
+    "incomplete": [],
+    "addressChanged": false,
+    "events": {
+      "control": {
+        "beacons": 0,
+        "destinations": [],
+        "notDecoded": 0
+      },
+      "scroll": {
+        "beacons": 2,
+        "destinations": [
+          {
+            "format": "GA4",
+            "host": "{label}.example.com",
+            "ownSite": true,
+            "beacons": 1,
+            "events": [
+              {
+                "name": "scroll",
+                "percent": 90,
+                "count": 1
+              }
+            ],
+            "customEvents": 0,
+            "lists": "matched"
+          },
+          {
+            "format": "Adobe Analytics",
+            "host": "metrics.adobeprobe.net",
+            "ownSite": false,
+            "beacons": 1,
+            "events": [],
+            "customEvents": 1,
+            "lists": "matched"
+          }
+        ],
+        "notDecoded": 0
+      }
+    },
+    "filterLists": "compared"
+  },
+  "unavailable": {
+    "outcome": "reached-end",
+    "screens": 2,
+    "control": {
+      "hosts": [
+        {
+          "site": "timer.org",
+          "hosts": [
+            "pixel.timer.org"
+          ]
+        }
+      ],
+      "hostCount": 1,
+      "siteCount": 1,
+      "requests": 1
+    },
+    "scroll": {
+      "hosts": [
+        {
+          "site": "adobeprobe.net",
+          "hosts": [
+            "metrics.adobeprobe.net"
+          ]
+        },
+        {
+          "site": "echo.net",
+          "hosts": [
+            "api.echo.net"
+          ]
+        },
+        {
+          "site": "foxtrot.net",
+          "hosts": [
+            "cdn.foxtrot.net"
+          ]
+        },
+        {
+          "site": "quiet.net",
+          "hosts": [
+            "cdn.quiet.net"
+          ]
+        }
+      ],
+      "hostCount": 4,
+      "siteCount": 4,
+      "requests": 4,
+      "knownHostRequests": 0
+    },
+    "incomplete": [],
+    "addressChanged": false,
+    "events": {
+      "control": {
+        "beacons": 0,
+        "destinations": [],
+        "notDecoded": 0
+      },
+      "scroll": {
+        "beacons": 2,
+        "destinations": [
+          {
+            "format": "GA4",
+            "host": "{label}.example.com",
+            "ownSite": true,
+            "beacons": 1,
+            "events": [
+              {
+                "name": "scroll",
+                "percent": 90,
+                "count": 1
+              }
+            ],
+            "customEvents": 0
+          },
+          {
+            "format": "Adobe Analytics",
+            "host": "metrics.adobeprobe.net",
+            "ownSite": false,
+            "beacons": 1,
+            "events": [],
+            "customEvents": 1
+          }
+        ],
+        "notDecoded": 0
+      }
+    },
+    "filterLists": "unavailable"
+  },
+  "quiet": {
+    "outcome": "reached-end",
+    "screens": 2,
+    "control": {
+      "hosts": [],
+      "hostCount": 0,
+      "siteCount": 0,
+      "requests": 0
+    },
+    "scroll": {
+      "hosts": [],
+      "hostCount": 0,
+      "siteCount": 0,
+      "requests": 0,
+      "knownHostRequests": 0
+    },
+    "incomplete": [],
+    "addressChanged": false
+  },
+  "before": {
+    "outcome": "reached-end",
+    "screens": 2,
+    "control": {
+      "hosts": [
+        {
+          "site": "timer.org",
+          "hosts": [
+            "pixel.timer.org"
+          ]
+        }
+      ],
+      "hostCount": 1,
+      "siteCount": 1,
+      "requests": 1
+    },
+    "scroll": {
+      "hosts": [
+        {
+          "site": "adobeprobe.net",
+          "hosts": [
+            "metrics.adobeprobe.net"
+          ]
+        },
+        {
+          "site": "echo.net",
+          "hosts": [
+            "api.echo.net"
+          ]
+        },
+        {
+          "site": "foxtrot.net",
+          "hosts": [
+            "cdn.foxtrot.net"
+          ]
+        },
+        {
+          "site": "quiet.net",
+          "hosts": [
+            "cdn.quiet.net"
+          ]
+        }
+      ],
+      "hostCount": 4,
+      "siteCount": 4,
+      "requests": 4,
+      "knownHostRequests": 0
+    },
+    "incomplete": [],
+    "addressChanged": false,
+    "events": {
+      "control": {
+        "beacons": 0,
+        "destinations": [],
+        "notDecoded": 0
+      },
+      "scroll": {
+        "beacons": 2,
+        "destinations": [
+          {
+            "format": "GA4",
+            "host": "{label}.example.com",
+            "ownSite": true,
+            "beacons": 1,
+            "events": [
+              {
+                "name": "scroll",
+                "percent": 90,
+                "count": 1
+              }
+            ],
+            "customEvents": 0
+          },
+          {
+            "format": "Adobe Analytics",
+            "host": "metrics.adobeprobe.net",
+            "ownSite": false,
+            "beacons": 1,
+            "events": [],
+            "customEvents": 1
+          }
+        ],
+        "notDecoded": 0
+      }
+    }
+  }
+}

@@ -10,8 +10,7 @@ import type { ReportView, RunView } from "./scan-report-views";
  * report page. It reads a visit's warnings, its claims' blockers and its
  * labels, and nothing else: no consent, censorship, egress or scroll-check
  * module, so it may ship in the evidence renderer's chunk.
- * lib/report-visit-summary.ts builds the report page's lists from it and
- * adds the scroll-check entry there.
+ * lib/report-visit-summary.ts builds the report page's lists from it.
  */
 
 /** A run of text, linked to a findings card when `cardId` is set. */

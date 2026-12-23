@@ -9,9 +9,7 @@ import {
   isScannableHostname,
   normalizeScanUrl,
   resolveScanPrefillNavigation,
-  scanInspectHref,
-  scanPrefillHref,
-  scanScrollCheckHref
+  scanPrefillHref
 } from "./scan-prefill";
 
 test("scan deep links keep target secrets out of every HTTP request URL", () => {
@@ -223,10 +221,7 @@ const INSPECTED = "https://pixel.example.net/{seg}";
 const INSPECTED_PARAM = "inspect=https%3A%2F%2Fpixel.example.net%2F%7Bseg%7D";
 
 test("an inspection link names the page and one published address, and the result it came from", () => {
-  const page = "https://www.example.com/?utm=secret#frag";
-  const href = scanInspectHref(page, INSPECTED, EARLIER_RESULT);
-  assert.equal(href, `/#scan?url=https%3A%2F%2Fwww.example.com%2F&${INSPECTED_PARAM}&from=${EARLIER_RESULT}`);
-  // Minted links round-trip, and the address bar keeps none of it.
+  const href = `/#scan?url=https%3A%2F%2Fwww.example.com%2F&${INSPECTED_PARAM}&from=${EARLIER_RESULT}`;
   assert.deepEqual(resolveScanPrefillNavigation(new URL(href ?? "", "https://sitebehavior.org").toString()), {
     targetUrl: "https://www.example.com/",
     mode: null,
@@ -237,18 +232,11 @@ test("an inspection link names the page and one published address, and the resul
     scrollToScan: true
   });
   // Without a share, the link names no result; key order does not matter.
-  assert.equal(scanInspectHref(page, INSPECTED), `/#scan?url=https%3A%2F%2Fwww.example.com%2F&${INSPECTED_PARAM}`);
-  assert.equal(scanInspectHref(page, INSPECTED, "not-an-id"), `/#scan?url=https%3A%2F%2Fwww.example.com%2F&${INSPECTED_PARAM}`);
   for (const fragment of [
     `${INSPECTED_PARAM}&url=https%3A%2F%2Fwww.example.com%2F`,
     `from=${EARLIER_RESULT}&${INSPECTED_PARAM}&url=https%3A%2F%2Fwww.example.com%2F`
   ]) {
     assert.equal(resolveScanPrefillNavigation(`https://sitebehavior.org/#scan?${fragment}`)?.inspect, INSPECTED, fragment);
-  }
-  // The builder never mints a link the form would refuse.
-  assert.equal(scanInspectHref("not a url", INSPECTED), null);
-  for (const address of [`${INSPECTED}?id=`, "https://pixel.example.net/p.gif", "{invalid-url}", ""]) {
-    assert.equal(scanInspectHref(page, address), null, address);
   }
 });
 
@@ -389,10 +377,7 @@ test("all scan-prefill producers use the fragment-only helper", () => {
 });
 
 test("a check link names the page and the after-scrolling check, and the result it came from", () => {
-  const page = "https://www.example.com/?utm=secret#frag";
-  const href = scanScrollCheckHref(page, EARLIER_RESULT);
-  assert.equal(href, `/#scan?url=https%3A%2F%2Fwww.example.com%2F&check=scroll&from=${EARLIER_RESULT}`);
-  // Minted links round-trip, and the address bar keeps none of it.
+  const href = `/#scan?url=https%3A%2F%2Fwww.example.com%2F&check=scroll&from=${EARLIER_RESULT}`;
   assert.deepEqual(resolveScanPrefillNavigation(new URL(href ?? "", "https://sitebehavior.org").toString()), {
     targetUrl: "https://www.example.com/",
     mode: null,
@@ -403,17 +388,12 @@ test("a check link names the page and the after-scrolling check, and the result 
     scrollToScan: true
   });
   // Without a share, the link names no result; key order does not matter.
-  assert.equal(scanScrollCheckHref(page), "/#scan?url=https%3A%2F%2Fwww.example.com%2F&check=scroll");
-  assert.equal(scanScrollCheckHref(page, "not-an-id"), "/#scan?url=https%3A%2F%2Fwww.example.com%2F&check=scroll");
   for (const fragment of [
     "check=scroll&url=https%3A%2F%2Fwww.example.com%2F",
     `from=${EARLIER_RESULT}&check=scroll&url=https%3A%2F%2Fwww.example.com%2F`
   ]) {
     assert.equal(resolveScanPrefillNavigation(`https://sitebehavior.org/#scan?${fragment}`)?.check, "scroll", fragment);
   }
-  // The builder never mints a link the form would refuse.
-  assert.equal(scanScrollCheckHref("not a url"), null);
-  assert.equal(scanScrollCheckHref("javascript:alert(1)"), null);
 });
 
 test("a check the form cannot use refuses the whole link, target included, and is scrubbed", () => {

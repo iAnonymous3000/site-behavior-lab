@@ -1031,7 +1031,7 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
       "docs/runtime-boundaries.md",
       [
         "run by `npm run test:investigation-seam`",
-        "including `lib/scanner.ts`, `lib/scroll-check.ts`, and `lib/seam-visit-mark.ts`.",
+        "including `lib/scanner.ts` and `lib/seam-visit-mark.ts`.",
         "Its path filters also include `cloudflare/investigation-*` and `wrangler.*.jsonc`"
       ],
       [

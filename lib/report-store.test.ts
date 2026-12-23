@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { BoundedUtf8FileReadError } from "./bounded-utf8-file";
 import { createComparisonReport, createGpcComparisonReport } from "./compare-reports";
-import { ConnectionInspectionRecorder } from "./connection-inspection";
+import legacy from "./__fixtures__/legacy-visit-checks.json";
 import { buildProvenanceEntry, matchProvenance } from "./redaction-provenance";
 import { REDACTION_VERSION } from "./redaction-v2";
 import { classifyReportStoreFailure } from "./report-store-failure-reason";
@@ -672,14 +672,7 @@ test("saveScanReport keeps an inspection in the immediate shell and never in the
   fixture.run.privacy.redactionVersion = REDACTION_VERSION;
   const publicReport = redactPublicScanReportV2R2(fixture);
   if (publicReport.reportType !== "single") throw new Error("expected single r2 fixture");
-  const recorder = new ConnectionInspectionRecorder("https://tracking.example.net/{seg}");
-  const loader = "https://cdn.example.net/loader.js";
-  recorder.observe({ request: { url: loader }, type: "Script", initiator: { type: "parser" } });
-  for (const url of ["https://tracking.example.net/p.gif?a=1", "https://tracking.example.net/p.gif?b=2"]) {
-    recorder.observe({ request: { url }, type: "Fetch", initiator: { type: "script", stack: { callFrames: [{ url: loader }] } } });
-    recorder.notePageRequest(url);
-  }
-  const inspection = recorder.evidence();
+  const inspection = structuredClone(legacy.stored);
   assert.ok(inspection);
   const shell: EphemeralSingleReportR2 = { ...publicReport, ephemeral: { screenshot: null, inspection } };
   const ordinary: EphemeralSingleReportR2 = { ...publicReport, ephemeral: { screenshot: null } };

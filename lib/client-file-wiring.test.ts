@@ -105,5 +105,5 @@ test("a report the reader opened from a file is marked, and its result says so b
     overview,
     /^const overview = \(<>\s*\{\/\*[\s\S]*?\*\/\}\s*\{loaded\.localOnly && \(\s*<p className="report-incomplete-notice" role="note">\s*This report was opened from a file on this device\. It was not checked against the published corpus, and\s+text in it may not be the scanner&apos;s\.\s*<\/p>\s*\)\}/
   );
-  assert.doesNotMatch(overview.slice(0, overview.indexOf("An inspection visit")), /printComplete/);
+  assert.doesNotMatch(overview.split("</p>")[0], /printComplete/);
 });

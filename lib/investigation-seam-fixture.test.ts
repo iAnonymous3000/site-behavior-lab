@@ -15,14 +15,13 @@ import {
   type InvestigationSeamFingerprintSource,
   type InvestigationSeamFrameValue
 } from "./investigation-seam";
-import { scrollCheckEvidence, type NodeScanMeasurementEnvelope } from "./node-scan-measurement";
+import { type NodeScanMeasurementEnvelope } from "./node-scan-measurement";
 import { prepareScanReportBundle } from "./report-store";
 import { BUILD_COMMIT_ENV } from "./runtime-scan-report";
 import { MAX_SCAN_DURATION_MS } from "./scan-deadlines";
 import { buildRuntimeScanReportV2R2 } from "./scan-report-v2-runtime-builder";
 import { closeSharedBrowserForTests, SCAN_SETUP_TIMEOUT_MESSAGE, scanSiteWithMeasurement, type ScanSiteOptions } from "./scanner";
 import { isSeamVisit, SEAM_VISIT_MARKER, SeamVisitRefusal } from "./seam-visit-mark";
-import type { ScrollCheckBoundary, ScrollCheckTiming } from "./scroll-check";
 
 /**
  * The investigation seam through the real scanner and a real page.
@@ -30,7 +29,7 @@ import type { ScrollCheckBoundary, ScrollCheckTiming } from "./scroll-check";
  * Every host below is a registrable name routed by the scanner's own proxy
  * hook to one local server, so nothing leaves this machine. The pure half
  * (description, refusals, bounds on a scripted clock) is in
- * lib/investigation-seam.test.ts and lib/scroll-check.test.ts.
+ * lib/investigation-seam.test.ts.
  */
 
 const PNG = Buffer.from(
@@ -81,17 +80,6 @@ const READ_LOGGER = `({
   log: window.__hookLog,
   observerWrapsOver: HTMLCanvasElement.prototype.toDataURL !== window.__hookWrapper
 })`;
-
-// The check's sequence, shortened. With a phase budget this small the
-// deadline is the sequence's own end plus the margin, so the margin decides.
-const CHECK_TIMING: ScrollCheckTiming = {
-  settleAfterNavigationMs: 3_000,
-  controlWindowMs: 1_000,
-  scrollWindowMs: 3_000,
-  stepDwellMs: 250,
-  deepestDwellMs: 500,
-  phaseDeadlineMs: 1_000
-};
 
 const NEVER = (): Promise<void> => new Promise<void>(() => undefined);
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -145,9 +133,6 @@ function visit(extra: Partial<ScanSiteOptions> = {}): Promise<NodeScanMeasuremen
   });
 }
 
-const checkVisit = (seam: InvestigationSeam, extra: Partial<ScanSiteOptions> = {}): Promise<NodeScanMeasurementEnvelope> =>
-  visit({ scrollCheck: true, scrollCheckTimingForTests: CHECK_TIMING, investigationSeam: seam, ...extra });
-
 const canvasReads = (collection: FingerprintObservationCollection): number =>
   collection.observations.events.find((event) => event.api === "canvas.toDataURL")?.count ?? 0;
 
@@ -173,7 +158,6 @@ test("a seam visit calls each hook at its point, hands it what it promises, and 
   let logger: InvestigationSeamFrameValue[] = [];
   let failing: InvestigationSeamFrameValue[] = [];
   let budgets: { first: unknown; second: unknown } | undefined;
-  const boundaryReads: [ScrollCheckBoundary, number][] = [];
   const seam: InvestigationSeam = {
     pageReady: async (page: Page) => {
       order.push("pageReady");
@@ -197,14 +181,9 @@ test("a seam visit calls each hook at its point, hands it what it promises, and 
       logger = await read.evaluateInFrames(READ_LOGGER);
       failing = await read.evaluateInFrames("(function () { throw new Error('no such reading'); })()");
     },
-    scrollCheckBoundary: async (boundary, readFingerprint) => {
-      order.push(`boundary:${boundary}`);
-      boundaryReads.push([boundary, canvasReads(await readFingerprint())]);
-    },
-    scrollCheckDeadlineMarginMs: 20_000
   };
   hits.length = 0;
-  const envelope = await checkVisit(seam, {
+  const envelope = await visit({ investigationSeam: seam,
     onProgress: (phase) => {
       order.push(phase);
       // pageReady is awaited: the visit does not navigate until it settles.
@@ -221,10 +200,6 @@ test("a seam visit calls each hook at its point, hands it what it promises, and 
     "finalFingerprintRead",
     "envelope",
     "afterEnvelope",
-    "boundary:check-start",
-    "boundary:control-start",
-    "boundary:control-end",
-    "boundary:scroll-end"
   ]);
   assert.equal(pageAtReady, "about:blank");
 
@@ -273,27 +248,15 @@ test("a seam visit calls each hook at its point, hands it what it promises, and 
   assert.equal(first.request.tampered, true);
   assert.equal("tampered" in second.request, false);
 
-  // The check ran whole, and each boundary could read the page.
-  assert.equal(scrollCheckEvidence(envelope)?.outcome, "reached-end");
-  assert.deepEqual(boundaryReads, [
-    ["check-start", 1],
-    ["control-start", 1],
-    ["control-end", 1],
-    ["scroll-end", 1]
-  ]);
-
   // The use record: the description a runner could take before the visit,
   // and what each hook call cost by the scanner's clock.
   const use = investigationSeamUse(envelope);
   assert.ok(use);
   assert.deepEqual(use.description, describeInvestigationSeam(seam));
-  assert.equal(use.description.scrollCheckDeadlineMarginMs, 20_000);
   const durations = use.hookDurationsMs;
   assert.ok(typeof durations.pageReady === "number" && durations.pageReady >= 50, `pageReady took ${durations.pageReady} ms by the record`);
   assert.equal(typeof durations.finalFingerprintRead, "number");
   assert.equal(typeof durations.afterEnvelope, "number");
-  assert.deepEqual(durations.scrollCheckBoundary.map((call) => call.boundary), ["check-start", "control-start", "control-end", "scroll-end"]);
-  for (const call of durations.scrollCheckBoundary) assert.equal(typeof call.ms, "number", call.boundary);
 
   // The mark, on the real visit's own objects, and every refusal it meets.
   const result = envelope.result as unknown as Record<string, unknown>;
@@ -341,7 +304,7 @@ test("a visit that sets no seam carries no key and no value of one, and its page
     assert.deepEqual(keysAndStrings(marked.result).keys.filter((key) => names.test(key)), [SEAM_VISIT_MARKER]);
     assert.deepEqual(keysAndStrings(marked.measurement).strings.filter((text) => names.test(text)), [INVESTIGATION_SEAM_VERSION]);
     // An empty seam marks its visit and does nothing else to the page.
-    assert.deepEqual(investigationSeamUse(marked)?.hookDurationsMs, { pageReady: null, finalFingerprintRead: null, afterEnvelope: null, scrollCheckBoundary: [] });
+    assert.deepEqual(investigationSeamUse(marked)?.hookDurationsMs, { pageReady: null, finalFingerprintRead: null, afterEnvelope: null });
   } finally {
     for (const [name, value] of [[BUILD_COMMIT_ENV, previous.commit], [CONSENT_VERIFICATION_ENV, previous.verification]] as const) {
       if (value === undefined) delete process.env[name];
@@ -350,7 +313,7 @@ test("a visit that sets no seam carries no key and no value of one, and its page
   }
 });
 
-test("every wait on a hook has a bound: the scan deadline, the hook's own timeout, the check's deadline, and the caller's signal", { timeout: 240_000 }, async () => {
+test("every wait on a hook has a bound: the scan deadline, the hook's own timeout, and the caller's signal", { timeout: 240_000 }, async () => {
   const elapsed = async <T>(work: Promise<T>): Promise<{ ms: number; outcome: T | { error: unknown } }> => {
     const started = Date.now();
     const outcome = await work.catch((error: unknown) => ({ error }));
@@ -375,17 +338,6 @@ test("every wait on a hook has a bound: the scan deadline, the hook's own timeou
   assert.ok(errorOf(late.outcome) instanceof InvestigationSeamHookTimeoutError, String(errorOf(late.outcome)));
   assert.ok(late.ms < 30_000, `afterEnvelope's timeout ended the visit after ${late.ms} ms`);
 
-  // A boundary callback, by the check's deadline with the margin: the check
-  // is cut short there, and the visit still returns its result.
-  const hung = await elapsed(checkVisit({ scrollCheckBoundary: (boundary) => (boundary === "control-start" ? NEVER() : undefined) }));
-  const hungEnvelope = hung.outcome as NodeScanMeasurementEnvelope;
-  assert.equal(errorOf(hung.outcome), undefined, String(errorOf(hung.outcome)));
-  assert.equal(scrollCheckEvidence(hungEnvelope)?.outcome, "cut-short");
-  assert.deepEqual(investigationSeamUse(hungEnvelope)?.hookDurationsMs.scrollCheckBoundary.map((call) => [call.boundary, call.ms === null]), [
-    ["check-start", false],
-    ["control-start", true]
-  ]);
-  assert.ok(hung.ms < 40_000, `the check's deadline ended the callback after ${hung.ms} ms`);
 
   // Each of the three, by the caller's signal.
   const reason = new Error("the caller cancelled");
@@ -404,31 +356,6 @@ test("every wait on a hook has a bound: the scan deadline, the hook's own timeou
   const afterCancelled = await cancelled({ afterEnvelope: NEVER, afterEnvelopeTimeoutMs: 600_000 }, {}, 6_000);
   assert.equal(errorOf(afterCancelled.outcome), reason);
   assert.ok(afterCancelled.ms < 25_000, `the signal ended afterEnvelope after ${afterCancelled.ms} ms`);
-  const boundaryCancelled = await cancelled(
-    { scrollCheckBoundary: (boundary) => (boundary === "check-start" ? NEVER() : undefined), scrollCheckDeadlineMarginMs: 600_000 },
-    { scrollCheck: true, scrollCheckTimingForTests: CHECK_TIMING },
-    6_000
-  );
-  // A cancelled check ends as one cut short, as it always has; what matters
-  // here is that the wait ended with the signal and not ten minutes later.
-  assert.ok(boundaryCancelled.ms < 25_000, `the signal ended the boundary callback after ${boundaryCancelled.ms} ms`);
-});
-
-test("the margin a seam names is the one its check runs under", { timeout: 120_000 }, async () => {
-  // A callback that takes 3.5 s before the window with no input. The check's
-  // sequence then ends 3.5 s later than the deadline was sized for.
-  const slow: InvestigationSeam["scrollCheckBoundary"] = async (boundary) => {
-    if (boundary === "control-start") await pause(3_500);
-  };
-  // Under the scanner's own 2 s margin the deadline cuts the check.
-  const cut = await checkVisit({ scrollCheckBoundary: slow });
-  assert.equal(scrollCheckEvidence(cut)?.outcome, "cut-short");
-  assert.equal(investigationSeamUse(cut)?.description.scrollCheckDeadlineMarginMs, 2_000);
-  // Under a margin of its own the same check runs to its end.
-  const whole = await checkVisit({ scrollCheckBoundary: slow, scrollCheckDeadlineMarginMs: 15_000 });
-  assert.equal(scrollCheckEvidence(whole)?.outcome, "reached-end");
-  const slowCall = investigationSeamUse(whole)?.hookDurationsMs.scrollCheckBoundary.find((call) => call.boundary === "control-start");
-  assert.ok(slowCall && typeof slowCall.ms === "number" && slowCall.ms >= 3_400, `the slow callback took ${slowCall?.ms} ms by the record`);
 });
 
 test("a hook that throws fails the visit with its own error, and a seam the scanner cannot read fails it before any work", { timeout: 120_000 }, async () => {
@@ -445,16 +372,6 @@ test("a hook that throws fails the visit with its own error, and a seam the scan
       {}
     ],
     ["afterEnvelope", { afterEnvelope: () => Promise.reject(thrown) }, {}],
-    // The check itself would end as cut short; the visit fails instead.
-    [
-      "scrollCheckBoundary",
-      {
-        scrollCheckBoundary: (boundary) => {
-          if (boundary === "control-end") throw thrown;
-        }
-      },
-      { scrollCheck: true, scrollCheckTimingForTests: CHECK_TIMING }
-    ]
   ];
   for (const [hook, seam, extra] of failing) {
     await assert.rejects(visit({ investigationSeam: seam, ...extra }), (error) => error === thrown, hook);

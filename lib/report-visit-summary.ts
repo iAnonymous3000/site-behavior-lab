@@ -13,7 +13,6 @@ import {
   type RunView
 } from "./scan-report-views";
 import { DEFAULT_SCANNER_EGRESS_LABEL, PUBLIC_SCANNER_EGRESS_LABELS } from "./scanner-egress";
-import type { ScrollCheckEntry } from "./scroll-check-entry";
 import { displayPublicUrl } from "./text-format";
 import { typingProbeRecord } from "./typing-disclosure";
 import { formatReportTimestamp } from "./visit-timestamp";
@@ -88,14 +87,7 @@ export type ReportVisitFact = {
 };
 
 
-export type ReportVisitLimit = VisitLimit & {
-  /**
-   * A new visit that answers this limit, rendered after it: a fresh result's
-   * "Check after scrolling", on the after-interaction limit only
-   * (lib/scroll-check-entry.ts). Absent on every other report and limit.
-   */
-  entry?: ScrollCheckEntry;
-};
+export type ReportVisitLimit = VisitLimit;
 
 export type ReportVisitSummary = {
   checkedTitle: string;
@@ -149,12 +141,6 @@ export function buildReportVisitSummary(input: {
   findings: readonly { id: string }[];
   /** The arm the board describes (renderedEvidenceArm). */
   evidenceArm: EvidenceArm | undefined;
-  /**
-   * A fresh result's "Check after scrolling" (lib/scroll-check-entry.ts),
-   * offered on the after-interaction limit; null or absent on every other
-   * report, the printable route's included.
-   */
-  scrollCheckEntry?: ScrollCheckEntry | null;
 }): ReportVisitSummary {
   const { view, facts } = input;
   const { arms, comparison } = visitArms(view, facts);
@@ -170,7 +156,7 @@ export function buildReportVisitSummary(input: {
       { term: "Outcome", text: outcomeText(arms, comparison) }
     ],
     limitsTitle: comparison ? "What these visits could not see" : "What this visit could not see",
-    limits: withScrollCheckEntry(visitLimits(arms, comparison, input.findings, input.evidenceArm), input.scrollCheckEntry ?? null)
+    limits: visitLimits(arms, comparison, input.findings, input.evidenceArm)
   };
 }
 
@@ -521,9 +507,4 @@ function outcomeText(arms: readonly ArmRun[], comparison: boolean): string {
     return `Both visits completed for the evidence their producer supports.${unestablishedNote}`;
   }
   return `Both visits completed.${unestablishedNote}`;
-}
-
-/** A fresh result's check answers the after-interaction limit, so it sits on it. */
-function withScrollCheckEntry(limits: VisitLimit[], scrollCheckEntry: ScrollCheckEntry | null): ReportVisitLimit[] {
-  return limits.map((limit) => (scrollCheckEntry && limit.id === "after-interaction" ? { ...limit, entry: scrollCheckEntry } : limit));
 }

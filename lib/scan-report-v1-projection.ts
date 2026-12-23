@@ -361,6 +361,10 @@ export function toPublicScanReportV1(report: ScanReport): ScanReport {
   // the mark of a visit a private capture was connected to: the sanitizer
   // after it, and every later refusal, would then see an ordinary report.
   refuseSeamVisit(report, "the v1 public projection");
+  if (report.reportType === "comparison") {
+    refuseSeamVisit(report.baseline, "the v1 public projection");
+    refuseSeamVisit(report.variant, "the v1 public projection");
+  }
   // Projection and minimization are deliberately separate defenses: first
   // copy only frozen-v1 fields (so tolerant imports cannot smuggle unknown
   // properties), then apply the same idempotent public sanitizer used by

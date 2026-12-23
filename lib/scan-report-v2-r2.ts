@@ -155,34 +155,10 @@ export type PublicComparisonReportV2R2 = Omit<
 export type PublicScanReportV2R2 = PublicSingleReportV2R2 | PublicComparisonReportV2R2;
 
 /**
- * DIVERGES FROM RFC 15.2, by the owner's ruling of 2026-10-22: the RFC calls
- * its r2 wire-type graph complete and gives this shell's ephemeral block
- * exactly one key, `screenshot`. The Node scanner's immediate result for an
- * "Inspect this connection" visit also carries `inspection`
- * (lib/connection-inspection-evidence.ts), and only that visit's result. The
- * RFC text is left as it is, since its digest is pinned in
- * RELEASE_READINESS.json; docs/limitations.md records the divergence. Like
- * the screenshot, the key is immediate-only: persistence, export and the
- * published schema never carry it, and no other ephemeral key is accepted.
- * Comparison shells get none.
- *
- * DIVERGES FROM RFC 15.2 AGAIN, by the owner's approval of 2026-10-23 (the
- * "Check after scrolling" brief): a check visit's immediate result also
- * carries `scrollCheck` (lib/scroll-check-evidence.ts), the hosts its page
- * first contacted while the visit watched and then scrolled it, and only that
- * visit's result, never beside `inspection`. It is immediate-only like the
- * screenshot and more so: a check visit saves nothing at all, so no share,
- * export or printed page exists to carry it. docs/limitations.md records this
- * divergence beside the inspection's. Since the call-stack brief of
- * 2026-10-24, its scroll window can also carry call-stack hosts for the hosts
- * it lists, inside the same closed key, and since the events brief of
- * 2026-10-25, an optional `events` field carries the GA4 and Adobe Analytics
- * events the page sent in each window, inside it too. Since the answers and
- * labels brief of the same day, each window counts answered requests only and
- * can carry an optional `unanswered` count, and beside a listed host or a
- * destination the key can carry the same visit's list labels: an optional
- * `filterLists`, each window's `matchedHosts` and `uncomparedHosts`, and each
- * destination's `lists`, inside it too.
+ * Historical immediate results could include one of inspection or scrollCheck
+ * beside the screenshot. Keep both closed reader shapes for compatibility.
+ * No current visit produces either. Neither belongs in a persisted report,
+ * export or comparison (see docs/limitations.md and RFC 15.2).
  */
 export type EphemeralSingleReportR2 = PublicSingleReportV2R2 & {
   ephemeral: {

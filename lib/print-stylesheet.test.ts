@@ -45,26 +45,10 @@ const FIXTURE_BODY = `<body>
         <a class="earlier-result-link" href="/reports/20261022-0123456789abcdef0123456789abcdef">Open the earlier result</a>
         <p>This comparison and the earlier result are different visits.</p>
       </div>
-      <section class="connection-inspection" id="inspectionpanel">
-        <h2>Which scripts asked for https://pixel.example.net/… in this new visit</h2>
-        <ul class="connection-inspection-lines"><li>2 requests. Scripts on the call stack, innermost first: cdn.example.net.</li></ul>
-      </section>
-      <section aria-label="Results" id="report">
-        <section class="scroll-check" id="scrollcheckpanel">
-          <h2>What this page first contacted after scrolling began</h2>
-          <ul class="scroll-check-hosts"><li>example.net: cdn.example.net</li></ul>
-        </section>
-        <p class="scroll-check-report-note" id="scrollchecknote">The report below covers the visit before the check began.</p>
-        <p id="checkedreport">The check visit's ordinary report.</p>
-      </section>
       <div class="report-visit-summary">
         <div class="report-visit-limits">
           <h3 class="report-visit-heading">What this visit could not see</h3>
           <ul><li id="visitlimit"><strong>Anything that loads only after interaction or consent.</strong> Trackers that load that late are not observed, so counts are a lower bound.
-            <span class="report-visit-entry" id="visitentry">
-              <a class="finding-look-closer-link" href="/#scan?url=https%3A%2F%2Fwww.example.com%2F&amp;check=scroll">Check after scrolling</a>
-              <span class="report-visit-entry-sentence">Opens the scan form ready for a new visit.</span>
-            </span>
           </li></ul>
         </div>
       </div>
@@ -92,7 +76,6 @@ const FIXTURE_BODY = `<body>
         </div>
         <div id="logbody">recorded request rows
           <table class="request-table"><tbody><tr data-request-row><td class="url-cell mono" data-label="URL" id="rowurl">https://pixel.example.net/…
-            <a class="inspect-connection-link" id="inspectlink" href="/#scan?url=https%3A%2F%2Fwww.example.com%2F">Inspect this connection</a>
           </td></tr></tbody></table>
         </div>
       </details>
@@ -155,12 +138,7 @@ const PROBED_IDS = [
   "headlineactions",
   "activationactions",
   "earlierresult",
-  "inspectionpanel",
-  "scrollcheckpanel",
-  "scrollchecknote",
-  "checkedreport",
   "visitlimit",
-  "visitentry",
   "findinglead",
   "lookcloser",
   "loader",
@@ -171,7 +149,6 @@ const PROBED_IDS = [
   "filter",
   "logbody",
   "rowurl",
-  "inspectlink",
   "lazynote",
   "difftoggle",
   "mapedges",
@@ -269,22 +246,9 @@ test("controls and screen-reader scaffolding stay off paper", () => {
   // A view opens rows, a card or a history page on screen; paper can follow
   // none of them, and the printable route renders none.
   assert.equal(visible.lookcloser, false, "a findings card's Look closer view is navigation, not evidence");
-  // A fresh result's "Check after scrolling" opens a new visit, and the
-  // printable route renders none.
-  assert.equal(visible.visitentry, false, "a visit summary's Check after scrolling is navigation, not evidence");
   // The homepage prints its result region too; the link back to an earlier
   // result is a link to follow, and it is never part of a report.
   assert.equal(visible.earlierresult, false, "a homepage result's link back to the earlier result is navigation, not evidence");
-  // A request row's link to inspect its connection opens a new visit; the
-  // row's own address beside it is evidence and prints.
-  assert.equal(visible.inspectlink, false, "a request row's inspection link is navigation, not evidence");
-  // An inspection's panel is the homepage result's own, never the report's.
-  assert.equal(visible.inspectionpanel, false, "an inspection's immediate-only panel must not print");
-  // Nothing from a check visit prints: its panel, the line under it, and the
-  // ordinary report beneath, which describes a visit that went on to scroll.
-  assert.equal(visible.scrollcheckpanel, false, "a check's panel must not print");
-  assert.equal(visible.scrollchecknote, false, "the line under a check's panel must not print");
-  assert.equal(visible.checkedreport, false, "a check visit's ordinary report must not print");
   assert.equal(visible.rowurl, true, "a request row's address must print beside the hidden link");
   assert.equal(visible.tools, false, "filter tooling is not evidence");
   assert.equal(visible.chips, false, "request signal filter chips are not evidence");

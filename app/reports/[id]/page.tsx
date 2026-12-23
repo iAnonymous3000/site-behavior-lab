@@ -17,7 +17,6 @@ import { reportNewVisitFrom, reportNewVisitTarget } from "@/lib/report-rescan-ta
 import { siteHistoryLookCloserHref } from "@/lib/report-site-history";
 import { readStoredReportForId } from "@/lib/report-source";
 import { buildReportVisitSummary } from "@/lib/report-visit-summary";
-import { scrollCheckEntry } from "@/lib/scroll-check-entry";
 import { requireFreshRuntimeReportRequest } from "@/lib/report-route-freshness";
 import { degradedRunNotice } from "@/lib/scan-report-censorship";
 import { correctionMetadataDescription, reportMetadataDescription, reportMetadataTitle } from "@/lib/seo-metadata";
@@ -163,20 +162,8 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
   // What was checked and what the visit could not see, for the board to render
   // directly after its bottom line. Built once, from the cards the board shows,
   // and handed to both the summary and the explorer, so it stays in place when
-  // the explorer replaces the summary. A fresh result's also offers "Check
-  // after scrolling" on its after-interaction limit, for the same page and
-  // share as the board's other follow-ups.
-  const visitSummary = (
-    <ReportVisitSummaryBlock
-      summary={buildReportVisitSummary({
-        view,
-        facts,
-        findings,
-        evidenceArm,
-        scrollCheckEntry: scrollCheckEntry({ view, facts, newVisitTarget, newVisitFrom, basePath: sitePagesBasePath() })
-      })}
-    />
-  );
+  // the explorer replaces the summary.
+  const visitSummary = <ReportVisitSummaryBlock summary={buildReportVisitSummary({ view, facts, findings, evidenceArm })} />;
   // The cookie card's Look closer view opens this site's history, offered only
   // where that page lists another report for the site. Counting them reads the
   // whole committed corpus (measured at 12.6 s and 450 MB cold, October 2026):

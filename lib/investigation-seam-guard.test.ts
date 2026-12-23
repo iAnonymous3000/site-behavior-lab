@@ -15,13 +15,13 @@ import ts from "@typescript/typescript6";
  * nothing for such a visit: an `if`, the value a `const` is declared with,
  * or an object spread. One handed to a call as an argument, or used as a
  * property's value, still makes that call or that key for every visit, so
- * it is no guard. A name reached through a string, as in run["boundary"],
+ * it is no guard. A name reached through a string, as in options["investigationSeam"],
  * is a use like any other.
  *
  * By count. A name-based check cannot see a value copied out of a condition
  * and awaited later, or a helper whose body is guarded and whose call is
  * not. So three things are counted where they are written OUTSIDE the seam's
- * conditions in the text of each of the four functions held, and each number
+ * conditions in the text of the measured visit function, and each number
  * is pinned under that function's name:
  *
  * - await expressions, and `for await` loops;
@@ -75,28 +75,15 @@ type GuardRules = {
 
 const SCANNER_RULES: GuardRules = {
   functions: {
-    scanSiteWithMeasurementOnLeasedBrowser: { awaits: 64, listeners: 10, pageScripts: 4 },
-    runScrollCheckPhase: { awaits: 3, listeners: 3, pageScripts: 0 }
+    scanSiteWithMeasurementOnLeasedBrowser: { awaits: 66, listeners: 9, pageScripts: 4 },
   },
-  seamOnlyFunctions: ["seamScrollCheckRun"],
-  names: new Set(["seam", "seamReads", "seamFingerprintRead", "seamScrollCheckRun", "investigationSeam", "openInvestigationSeam", "investigationSeamReadings"]),
+  seamOnlyFunctions: [],
+  names: new Set(["seam", "seamReads", "investigationSeam", "openInvestigationSeam", "investigationSeamReadings"]),
   whenTrue: new Set([
     "seam !== null",
     "seam !== null && seamReads !== null",
-    "input.seam !== undefined && input.seamFingerprintRead !== undefined"
   ]),
   whenFalse: new Set(["options.investigationSeam === undefined"])
-};
-
-const CHECK_RULES: GuardRules = {
-  functions: {
-    runScrollCheck: { awaits: 2, listeners: 0, pageScripts: 0 },
-    sequence: { awaits: 14, listeners: 0, pageScripts: 0 }
-  },
-  seamOnlyFunctions: ["awaitBoundary"],
-  names: new Set(["boundary", "deadlineMarginMs", "awaitBoundary"]),
-  whenTrue: new Set(["run.boundary"]),
-  whenFalse: new Set(["run.deadlineMarginMs === undefined"])
 };
 
 const LISTENER_METHODS: ReadonlySet<string> = new Set(["on", "once", "addListener", "prependListener", "addEventListener"]);
@@ -177,7 +164,7 @@ function seamProblems(fileName: string, sourceText: string, rules: GuardRules): 
   let uses = 0;
   const isUse = (node: ts.Node): boolean => {
     const parent = node.parent;
-    // A name as a string: run["boundary"], { "boundary": callback }.
+    // A name as a string: options["investigationSeam"], { "investigationSeam": hook }.
     if (ts.isStringLiteralLike(node)) {
       if (!rules.names.has(node.text)) return false;
       return (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) || (ts.isPropertyAssignment(parent) && parent.name === node) || ts.isComputedPropertyName(parent);
@@ -249,11 +236,9 @@ function replaceOnce(source: string, from: string, to: string): string {
   return source.replace(from, to);
 }
 
-test("every use of the seam in the scanner and in the check sits behind the seam's presence, and the awaits and listed calls written outside it in the four held functions are the pinned number", () => {
+test("every use of the seam in the scanner sits behind the seam's presence, and the awaits and listed calls written outside it in the measured visit function are the pinned number", () => {
   const scanner = read("lib/scanner.ts");
-  const check = read("lib/scroll-check.ts");
   assert.deepEqual(seamProblems("lib/scanner.ts", scanner, SCANNER_RULES), []);
-  assert.deepEqual(seamProblems("lib/scroll-check.ts", check, CHECK_RULES), []);
 
   // The awaits a seam adds, all of them, each behind its condition. None is
   // written as an optional call, which would yield to the event loop on a
@@ -261,38 +246,19 @@ test("every use of the seam in the scanner and in the check sits behind the seam
   assert.deepEqual(seamAwaits("lib/scanner.ts", scanner, SCANNER_RULES), [
     "await withSetupTimeout(seam.pageReady(page, options.signal), started)",
     "await withSetupTimeout(page.addInitScript({ content: seam.initScript }), started)",
-    "await seam.afterEnvelope(seamReads.readings, options.signal)"
-  ]);
-  assert.deepEqual(seamAwaits("lib/scroll-check.ts", check, CHECK_RULES), [
-    'await awaitBoundary(run.boundary, "check-start", withinDeadline)',
-    'await awaitBoundary(run.boundary, "control-start", withinDeadline)',
-    'await awaitBoundary(run.boundary, "control-end", withinDeadline)',
-    'await awaitBoundary(run.boundary, "scroll-end", withinDeadline)'
+    "await seam.afterEnvelope(seamReads, options.signal)"
   ]);
   assert.equal(/\bseam\?\./.test(scanner), false, "the scanner reads its seam through an optional chain");
-  assert.equal(/run\.boundary\?\./.test(check), false, "the check calls its boundary through an optional chain");
 
   // The option is read in one place, and the one init script a seam adds is
   // the only one the scanner adds from a value.
   assert.equal(scanner.split("options.investigationSeam").length - 1, 2, "the option is read once: its test and its use, in one expression");
   assert.equal(scanner.split("page.addInitScript({ content: seam.initScript })").length - 1, 1);
   assert.equal(scanner.split("addInitScript({").length - 1, 1);
-
-  // The check's margin: the constant is what it was, the deadline adds
-  // whichever margin it is handed, and a run that names none makes the call
-  // it always made.
-  assert.match(check, /^export const SCROLL_CHECK_DEADLINE_MARGIN_MS = 2_000;$/m);
-  assert.match(check, /marginMs: number = SCROLL_CHECK_DEADLINE_MARGIN_MS\n\): number \{/);
-  assert.match(check, /sequenceEnd \+ marginMs\);/);
-  assert.match(
-    check,
-    /run\.deadlineMarginMs === undefined\s+\? scrollCheckDeadline\(run\.timing, run\.navigationStartedAt, run\.startedAt\)\s+: scrollCheckDeadline\(run\.timing, run\.navigationStartedAt, run\.startedAt, run\.deadlineMarginMs\);/
-  );
 });
 
 test("the checker refuses each planted way a use of the seam leaves its condition, or an await or a listed call is added for every visit, and says what to do", () => {
   const scanner = read("lib/scanner.ts");
-  const check = read("lib/scroll-check.ts");
   const RELEASE = "    if (seam !== null) seam.release();";
   const MARK = "    if (seam !== null) seam.markVisit(envelope);";
   const INIT = "      if (seam.initScript !== null) {\n        await withSetupTimeout(page.addInitScript({ content: seam.initScript }), started);\n      }\n    }";
@@ -312,32 +278,14 @@ test("the checker refuses each planted way a use of the seam leaves its conditio
     ],
     [
       "an awaited hook with no condition",
-      "await seam.afterEnvelope(seamReads.readings, options.signal);\n    }",
-      "}\n    await seam?.afterEnvelope(seamReads!.readings, options.signal);",
+      "await seam.afterEnvelope(seamReads, options.signal);\n    }",
+      "}\n    await seam?.afterEnvelope(seamReads!, options.signal);",
       /not behind the seam's presence: lib\/scanner\.ts:\d+ seam\?\.afterEnvelope/
     ],
     [
-      "a key set on every check's input",
-      "...(seam !== null && seamReads !== null ? { seam, seamFingerprintRead: seamReads.readFingerprint } : {})",
-      "seam: seam ?? undefined",
-      /not behind the seam's presence: lib\/scanner\.ts:\d+ seam: seam \?\? undefined/
-    ],
-    [
-      "a key set on every check's input, its value behind a condition",
-      "...(seam !== null && seamReads !== null ? { seam, seamFingerprintRead: seamReads.readFingerprint } : {})",
-      "seam: seam !== null ? seam : undefined",
-      /not behind the seam's presence: lib\/scanner\.ts:\d+ /
-    ],
-    [
-      "the check's seam fields built for every check",
-      "...(input.seam !== undefined && input.seamFingerprintRead !== undefined\n        ? seamScrollCheckRun(input.seam, input.seamFingerprintRead)\n        : {})",
-      "...seamScrollCheckRun(input.seam!, input.seamFingerprintRead!)",
-      /not behind the seam's presence: lib\/scanner\.ts:\d+ seamScrollCheckRun\(/
-    ],
-    [
       "the option read a second time, in another function",
-      "function proxyCaptureLossCount(diagnostics: PublicScanProxyDiagnostics): number {",
-      "function proxyCaptureLossCount(diagnostics: PublicScanProxyDiagnostics, options: ScanSiteOptions = {}): number {\n  void options.investigationSeam;",
+      "export function phaseAwareFingerprintEvents(",
+      "function unwantedSeamRead(options: ScanSiteOptions) { void options.investigationSeam; }\nexport function phaseAwareFingerprintEvents(",
       /outside the held functions: lib\/scanner\.ts:\d+ options\.investigationSeam/
     ],
     // The variants a check by name alone passes. Each adds an await, a
@@ -376,7 +324,7 @@ test("the checker refuses each planted way a use of the seam leaves its conditio
       "a listener added for every visit and its registration discarded",
       MARK,
       `${MARK}\n    void page.once("close", () => undefined);`,
-      /lib\/scanner\.ts scanSiteWithMeasurementOnLeasedBrowser: 11 listeners outside the seam's conditions, where 10 are pinned/
+      /lib\/scanner\.ts scanSiteWithMeasurementOnLeasedBrowser: 10 listeners outside the seam's conditions, where 9 are pinned/
     ]
   ];
   for (const [what, from, to, problem] of scannerVariants) {
@@ -389,63 +337,12 @@ test("the checker refuses each planted way a use of the seam leaves its conditio
   const everyVisit = seamProblems("lib/scanner.ts", replaceOnce(scanner, INIT, `${INIT}\n    await page.addInitScript(seam !== null ? seam.description.version : "0;");`), SCANNER_RULES);
   assert.ok(everyVisit.some((line) => /\d+ awaits outside the seam's conditions/.test(line)), JSON.stringify(everyVisit));
   assert.ok(everyVisit.some((line) => /not behind the seam's presence: lib\/scanner\.ts:\d+ seam\.description/.test(line)), JSON.stringify(everyVisit));
-
-  const CHECK_START = 'if (run.boundary) await awaitBoundary(run.boundary, "check-start", withinDeadline);';
-  const checkVariants: [string, string, string, RegExp][] = [
-    [
-      "a boundary awaited through an optional call",
-      CHECK_START,
-      'await run.boundary?.("check-start", new AbortController().signal);',
-      /not behind the seam's presence: lib\/scroll-check\.ts:\d+ run\.boundary/
-    ],
-    [
-      "the callback read through a string and awaited for every run",
-      CHECK_START,
-      `${CHECK_START}\n  const callback = run["boundary"];\n  await callback?.("check-start", new AbortController().signal);`,
-      /not behind the seam's presence: lib\/scroll-check\.ts:\d+ run\["boundary"\]/
-    ],
-    [
-      "the callback read through a string and awaited for every run, by count",
-      CHECK_START,
-      `${CHECK_START}\n  const callback = run["boundary"];\n  await callback?.("check-start", new AbortController().signal);`,
-      /lib\/scroll-check\.ts sequence: \d+ awaits outside the seam's conditions, where \d+ are pinned/
-    ],
-    [
-      "the margin handed to every deadline",
-      "run.deadlineMarginMs === undefined\n      ? scrollCheckDeadline(run.timing, run.navigationStartedAt, run.startedAt)\n      : scrollCheckDeadline(run.timing, run.navigationStartedAt, run.startedAt, run.deadlineMarginMs);",
-      "scrollCheckDeadline(run.timing, run.navigationStartedAt, run.startedAt, run.deadlineMarginMs);",
-      /not behind the seam's presence: lib\/scroll-check\.ts:\d+ run\.deadlineMarginMs/
-    ],
-    [
-      "the helper that makes the call, awaited for every run",
-      CHECK_START,
-      `${CHECK_START}\n  await awaitBoundary(async () => undefined, "check-start", withinDeadline);`,
-      /not behind the seam's presence: lib\/scroll-check\.ts:\d+ awaitBoundary\(/
-    ],
-    [
-      "a turn for every run through a for await loop, fed from behind the condition",
-      CHECK_START,
-      `${CHECK_START}\n  let boundaryDone: Promise<void> | null = null;\n  if (run.boundary) boundaryDone = Promise.resolve();\n  for await (const _ of [boundaryDone]) void _;`,
-      /lib\/scroll-check\.ts sequence: 15 awaits outside the seam's conditions, where 14 are pinned/
-    ]
-  ];
-  for (const [what, from, to, problem] of checkVariants) {
-    const problems = seamProblems("lib/scroll-check.ts", replaceOnce(check, from, to), CHECK_RULES);
-    assert.ok(problems.some((line) => problem.test(line)), `${what} was not refused: ${JSON.stringify(problems)}`);
-  }
-  // A count that moved says which function, both numbers, what is counted
-  // and what a maintainer does about it.
-  const moved = seamProblems("lib/scroll-check.ts", replaceOnce(check, CHECK_START, `${CHECK_START}\n  await Promise.resolve();`), CHECK_RULES);
-  assert.deepEqual(moved, [
-    "lib/scroll-check.ts sequence: 15 awaits outside the seam's conditions, where 14 are pinned (await expressions and for await loops, as written in sequence). " +
-      "If this statement is meant for every visit, update the pinned count; if it belongs to the seam, put it behind the seam's condition."
-  ]);
   // A file with the seam's code gone is refused too, not passed for want of anything to find.
   const empty = seamProblems("empty.ts", "export const nothing = 1;\n", SCANNER_RULES);
   assert.equal(empty[0], "empty.ts: only 0 uses of the seam were found, so the walk did not see the code it holds");
   // An await removed for every visit moves the number as one added does.
-  const fewer = seamProblems("lib/scroll-check.ts", replaceOnce(check, "  await waitUntil(run.navigationStartedAt + timing.settleAfterNavigationMs);", "  void waitUntil(run.navigationStartedAt + timing.settleAfterNavigationMs);"), CHECK_RULES);
-  assert.ok(fewer.some((line) => /lib\/scroll-check\.ts sequence: \d+ awaits outside the seam's conditions/.test(line)), JSON.stringify(fewer));
+  const fewer = seamProblems("lib/scanner.ts", replaceOnce(scanner, "await route.continue();\n          return;", "void route.continue();\n          return;"), SCANNER_RULES);
+  assert.ok(fewer.some(line => /\d+ awaits outside the seam's conditions/.test(line)), JSON.stringify(fewer));
 });
 
 test("no formal-verification suite sets the seam, so each of the register's rows holds for a visit without it", () => {

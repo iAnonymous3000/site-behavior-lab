@@ -5,11 +5,9 @@ import { createPortal } from "react-dom";
 import { STATIC_BASE_PATH, clientReportRuntime } from "../client-runtime";
 import { CausalityGraph } from "./causality-graph";
 import { ComparisonPanel } from "./comparison-panel";
-import { ConnectionInspectionPanel } from "./connection-inspection-panel";
 import { FindingsBoard, HeadlineBanner, HeadlinePostActions, MetricGrid, TrafficViz, useReportFindings } from "./report-overview";
 import { ReportHeader } from "./report-header";
 import { ReportSectionNav, type ReportSection } from "./report-section-nav";
-import { ScrollCheckPanel } from "./scroll-check-panel";
 import {
   ClaimRows,
   CookieList,
@@ -34,10 +32,6 @@ import { claimRowsLink } from "@/lib/claim-rows-link";
 import { parseEvidenceHash, type EvidenceTarget } from "@/lib/report-evidence-navigation";
 import { locateReport } from "@/lib/report-locator";
 import { reportNewVisitFrom, reportNewVisitTarget } from "@/lib/report-rescan-targets";
-import type { RequestInspectionContext } from "@/lib/request-inspection-link";
-import type { ShownConnectionInspection } from "@/lib/connection-inspection-result";
-import { scrollCheckReportNote } from "@/lib/scroll-check-copy";
-import type { ShownScrollCheck } from "@/lib/scroll-check-result";
 import {
   displayableScreenshot,
   gpcRunMeasurement
@@ -102,8 +96,6 @@ export function ReportRenderer({
   evidenceOnly = false,
   pressedClaim = null,
   earlierResultId = null,
-  inspection = null,
-  scrollCheck = null,
   summaryBenchmarkScope
 }: {
   loaded: LoadedReport;
@@ -157,21 +149,6 @@ export function ReportRenderer({
    */
   earlierResultId?: string | null;
   /**
-   * What an inspection visit recorded, handed over by the homepage for the
-   * result its own submit received (app/_hooks/use-scan-runtime.ts), and
-   * only while that result is shown. A permalink, its explorer and the
-   * printable route pass none, so a reload or a share shows no panel.
-   */
-  inspection?: ShownConnectionInspection | null;
-  /**
-   * What a "Check after scrolling" visit recorded, handed over by the
-   * homepage for the result its own submit received, and only while that
-   * result is shown. Nothing from that visit is saved, so its result offers
-   * no export and never prints; a permalink, its explorer and the printable
-   * route pass none.
-   */
-  scrollCheck?: ShownScrollCheck | null;
-  /**
    * The cohort sentence of the bottom line the server built for this
    * report's summary (lib/report-findings.ts bottomLineBenchmarkScope), null
    * when that bottom line does not rank. A permalink's explorer and the
@@ -195,14 +172,6 @@ export function ReportRenderer({
   const { evidenceArm, findings } = useReportFindings(reportView, reportFacts, headline);
   const newVisitTarget = reportNewVisitTarget(reportView, freshResult);
   const newVisitFrom = reportNewVisitFrom(reportView, freshResult);
-  // A fresh result's request log offers "Inspect this connection" on its
-  // third-party rows, for the same page a new visit would visit again, and
-  // only from a scanner whose results can carry an inspection (r2). Never on
-  // paper.
-  const requestInspection: RequestInspectionContext | null =
-    !printComplete && newVisitTarget && (loaded.source === "v2-r2-ephemeral" || loaded.source === "v2-r2-public")
-      ? { page: newVisitTarget, from: newVisitFrom, basePath: STATIC_BASE_PATH }
-      : null;
   // The earlier result was a fresh one, so its share lives wherever this
   // runtime reaches a freshly produced report: this origin on the Node app,
   // the scan API's own origin behind a static build. Where that API serves
@@ -210,17 +179,6 @@ export function ReportRenderer({
   const earlierResultHref = earlierResultId
     ? locateReport(earlierResultId, { ...clientReportRuntime(), liveApiServesReportPages }).pagePath
     : null;
-  // The inspection's link named the fresh result it was offered on, whose
-  // share resolves the same way.
-  const inspectedFromHref =
-    inspection && inspection.from && !printComplete
-      ? locateReport(inspection.from, { ...clientReportRuntime(), liveApiServesReportPages }).pagePath
-      : null;
-  // So did a check's.
-  const checkedFromHref =
-    scrollCheck && scrollCheck.from && !printComplete
-      ? locateReport(scrollCheck.from, { ...clientReportRuntime(), liveApiServesReportPages }).pagePath
-      : null;
   const benchmarkScope = methodologyBenchmarkScope(summaryBenchmarkScope, findings);
   const primaryRun = reportFacts.display.run;
   const arms = comparisonArmViews(reportView);
@@ -314,17 +272,12 @@ export function ReportRenderer({
   }, [loaded, pressedClaim, printComplete]);
   const claimFacts = claim ? (claim.target.arm && reportFacts.arms ? reportFacts.arms[claim.target.arm] : reportFacts.display) : null;
 
-  // When a result arrives on a page of its own making (the homepage), focus
-  // goes to the first heading the result shows: an inspection's or a check's
-  // panel when one leads it, otherwise the site. The homepage first focuses
-  // its results region, which holds focus while this renderer loads; this
-  // runs a frame later, after that, so the heading keeps it. A report page
-  // focuses its own explorer, and paper has no focus.
+  // A newly imported result takes focus after the homepage results region.
   useEffect(() => {
     if (printComplete || evidenceOnly) return;
     const frame = window.requestAnimationFrame(() => {
       const heading = document.querySelector<HTMLElement>(
-        "#report :is(.connection-inspection, .scroll-check) h2, #report .result-page > .report-identity h2"
+        "#report .result-page > .report-identity h2"
       );
       if (!heading) return;
       if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
@@ -471,19 +424,6 @@ export function ReportRenderer({
               text in it may not be the scanner&apos;s.
             </p>
           )}
-          {/* An inspection visit's own observation, ahead of the ordinary
-              result that follows below it as for any single scan. */}
-          {inspection && !printComplete && (
-            <ConnectionInspectionPanel evidence={inspection.evidence} earlierResultHref={inspectedFromHref} />
-          )}
-          {/* A check visit's own observation, then one sentence saying what
-              the ordinary report beneath it covers. */}
-          {scrollCheck && !printComplete && (
-            <>
-              <ScrollCheckPanel evidence={scrollCheck.evidence} earlierResultHref={checkedFromHref} />
-              <p className="scroll-check-report-note">{scrollCheckReportNote(scrollCheck.evidence)}</p>
-            </>
-          )}
           {resultSummary}
           <ReportHeader
             share={shareForLoadedReport(loaded)}
@@ -495,14 +435,13 @@ export function ReportRenderer({
             onDownloadCsv={() => void exportWithFeedback(downloadCsv)}
             liveApiServesReportPages={liveApiServesReportPages}
             pdfExportQuery={pdfExportQuery}
-            exportsOffered={scrollCheck === null}
             // The report pages build a visit summary, and state the time
             // there and in their identity block. A result with none has no
             // other place that says when its visit ran.
             visitStartShown={visitSummary === undefined}
             // On screen no result renders the earlier banner, so the banner's
             // two sharing controls close the head's action row.
-            postActions={!printComplete && scrollCheck === null
+            postActions={!printComplete
               ? (
                 // The banner's own wrapper and class, so the two controls are
                 // the same group wherever they are offered.
@@ -525,7 +464,6 @@ export function ReportRenderer({
             share={shareForLoadedReport(loaded)}
             headline={headline}
             liveApiServesReportPages={liveApiServesReportPages}
-            sharingOffered={scrollCheck === null}
           />
           <FindingsBoard evidenceArm={evidenceArm} facts={reportFacts} findings={findings} siteHistoryHref={siteHistoryHref}
             newVisitTarget={newVisitTarget} newVisitFrom={newVisitFrom} afterBottomLine={visitSummary} />
@@ -597,19 +535,17 @@ export function ReportRenderer({
       ) : (
         <RunEvidence reportView={reportView} displayedFacts={displayedFacts}
           arm={arms ? displayedArmLabel : undefined} printComplete={printComplete} overview={printComplete ? undefined : overview}
-          benchmarkScope={benchmarkScope} requestInspection={requestInspection} />
+          benchmarkScope={benchmarkScope} />
       )}
     </PrintCompleteProvider>
   );
 }
 
 /** Shared per-visit evidence: the screen selects one; paper renders every visit. */
-function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview, benchmarkScope, requestInspection = null }: {
+function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview, benchmarkScope }: {
   reportView: ReportView; displayedFacts: RunFacts; arm?: "baseline" | "variant"; printComplete: boolean; overview?: ReactNode;
   /** The cohort the bottom line ranks against, when it ranks; see Finding.benchmarkScope. */
   benchmarkScope?: string;
-  /** The request log's inspection links, for a fresh result's screen render only. */
-  requestInspection?: RequestInspectionContext | null;
 }) {
   const evidenceId = useEvidenceIds();
   const displayedRun = displayedFacts.run;
@@ -794,10 +730,6 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
             requests={displayedRun.evidence.requests}
             phases={displayedRun.phases}
             facts={displayedFacts}
-            // A visit that did not establish the page (an HTTP error, an
-            // unverified subject, a suspected challenge or a failed load)
-            // offers no new visit of it, gate G3 of the Look closer draft.
-            inspection={displayedFacts.subject.describesSubject ? requestInspection : null}
           />
   </>);
   const warnings = <Warnings warnings={reportView.warnings} runLabels={reportView.comparison?.runLabels ?? null} />;

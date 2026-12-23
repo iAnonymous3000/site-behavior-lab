@@ -173,8 +173,7 @@ test("Look closer views are built on the server or in the renderer chunk, never 
   holds(app, /<LazyReportRenderer loaded=\{loaded\} liveApiServesReportPages=\{liveApiServesReportPages\} \/>/, "the homepage keeps ReportRenderer for local historical imports");
   const hook = read("app", "_hooks", "use-scan-runtime.ts");
   holds(hook, /submitV3RuntimeScan\(/, "the homepage runtime submits live scans through v3");
-  holds(renderer, /scrollCheck = null/, "a renderer shows no check unless told");
-  holds(renderer, /inspection = null/, "a renderer shows no inspection unless told");
+  never(renderer, /scrollCheck|ScrollCheckPanel|requestInspection|ConnectionInspectionPanel/, "the retired follow-ups stay off the result");
   holds(renderer, /earlierResultId = null/, "a renderer links back to nothing unless told");
   const print = read("app", "reports", "[id]", "print", "page.tsx");
   never(print, /siteHistoryHref|lookCloser|freshResult|newVisitTarget|newVisitFrom|earlierResultId/, "the printable route hands its board a Look closer input");
@@ -188,77 +187,6 @@ test("Look closer views are built on the server or in the renderer chunk, never 
   never(print, /scrollCheck|ScrollCheck|scroll-check/, "the printable route hands its board a check");
   for (const parts of [["app", "site-behavior-app.tsx"], ["app", "_hooks", "use-scan-runtime.ts"], ["app", "_components", "findings-list.tsx"]]) {
     never(read(...parts), /earlier-result-note|EARLIER_RESULT_LINK/, `${parts.join("/")} renders the back-link line`);
-  }
-});
-
-test("Inspect this connection keeps the public-suffix list and the recorder out of every client bundle", () => {
-  const read = (...parts: string[]) => readFileSync(path.join(root, ...parts), "utf8");
-  const importsOf = (source: string) =>
-    [...source.matchAll(/^import\s+([\s\S]*?)\s+from\s+"([^"]+)";/gm)].map((match) => ({ clause: match[1], from: match[2] }));
-  // The request contract the homepage bundles is dependency-free, and the
-  // evidence validator readers use reads only it and the shared guards.
-  assert.deepEqual(importsOf(read("lib", "connection-inspection-address.ts")), []);
-  assert.deepEqual(
-    importsOf(read("lib", "connection-inspection-evidence.ts")).map((entry) => entry.from).sort(),
-    ["./connection-inspection-address", "./guards"]
-  );
-  const copyImports = importsOf(read("lib", "connection-inspection-copy.ts"));
-  assert.deepEqual(copyImports.map((entry) => entry.from).sort(), ["./connection-inspection-evidence", "./text-format"]);
-  assert.ok(
-    /^type\s/.test(copyImports.find((entry) => entry.from === "./connection-inspection-evidence")?.clause ?? ""),
-    "the copy module imports the evidence only as a type"
-  );
-  // The hook's reading of a result's inspection imports nothing at run time.
-  for (const entry of importsOf(read("lib", "connection-inspection-result.ts"))) {
-    assert.ok(/^type\s/.test(entry.clause), `connection-inspection-result.ts imports ${entry.from} at run time`);
-  }
-  // The row link's one minter reads the request contract, its copy and the
-  // scan link builder, and the row only as a type.
-  const linkImports = importsOf(read("lib", "request-inspection-link.ts"));
-  assert.deepEqual(
-    linkImports.map((entry) => entry.from).sort(),
-    ["./connection-inspection-address", "./connection-inspection-copy", "./scan-prefill", "./types"]
-  );
-  assert.ok(/^type\s/.test(linkImports.find((entry) => entry.from === "./types")?.clause ?? ""), "the minter imports the row only as a type");
-  // Private literals are rejected in the browser. The shared IP checks pull in no resolver.
-  assert.deepEqual(importsOf(read("lib", "ip-safety.ts")), []);
-  assert.deepEqual(
-    importsOf(read("lib", "scan-prefill.ts")).map((entry) => entry.from).sort(),
-    ["./connection-inspection-address", "./ip-safety", "./report-validation", "./run-mode-copy", "./scroll-check-request"]
-  );
-  assert.deepEqual(importsOf(read("lib", "scroll-check-request.ts")), []);
-  // No client entry point or component reaches the recorder, which holds the
-  // raw stacks and imports the redaction pass with its public-suffix list.
-  for (const parts of [
-    ["app", "site-behavior-app.tsx"],
-    ["app", "_hooks", "use-scan-runtime.ts"],
-    ["app", "_components", "scan-controls.tsx"],
-    ["app", "_components", "report-tables.tsx"],
-    ["app", "_components", "report-renderer.tsx"],
-    ["app", "reports", "[id]", "saved-report-client.tsx"],
-    ["lib", "scan-client-orchestration.ts"],
-    ["lib", "known-site-evidence.ts"]
-  ]) {
-    const source = read(...parts);
-    assert.ok(
-      !/["']@\/lib\/connection-inspection["']|["']\.\/connection-inspection["']|call-stack-publisher|redaction-v2/.test(source),
-      `${parts.join("/")} reaches the recorder, the stack publisher or the redaction pass`
-    );
-  }
-  // The one stack publisher reads the redaction pass and sha256, and the
-  // recorder holds raw stacks: neither reaches any client bundle, by any
-  // trail of imports.
-  for (const module of ["lib/call-stack-publisher.ts", "lib/connection-inspection.ts"]) {
-    assert.deepEqual(clientImportTrails(module), [], `${module} must not reach a client bundle`);
-  }
-  // The homepage's own code reads only the request contract and the
-  // type-only result reader; the row link, the panel and their copy live in
-  // the explorer's lazy chunk.
-  for (const parts of [["app", "site-behavior-app.tsx"], ["app", "_hooks", "use-scan-runtime.ts"], ["app", "_components", "scan-controls.tsx"]]) {
-    assert.ok(
-      !/connection-inspection-copy|connection-inspection-evidence|connection-inspection-panel|request-inspection-link/.test(read(...parts)),
-      `${parts.join("/")} bundles reader copy, the panel or the validator`
-    );
   }
 });
 
@@ -281,68 +209,6 @@ test("the client import walk follows named, dynamic and side-effect imports alik
     assert.deepEqual(clientImportTrails("lib/unreached.ts", tree), []);
   } finally {
     rmSync(tree, { recursive: true, force: true });
-  }
-});
-
-test("Check after scrolling keeps its recorder off the client, and its panel out of the homepage's own code", () => {
-  const read = (...parts: string[]) => readFileSync(path.join(root, ...parts), "utf8");
-  const importsOf = (source: string) =>
-    [...source.matchAll(/^import\s+([\s\S]*?)\s+from\s+"([^"]+)";/gm)].map((match) => ({ clause: match[1], from: match[2] }));
-  // The recorder holds raw hostnames and reads the redaction pass with its
-  // public-suffix list; the entry's minter is the permalink's, on the server;
-  // the call-stack recorder holds raw URLs and stacks; the analytics events'
-  // builder and its decoder hold raw URLs and read request bodies.
-  for (const module of [
-    "lib/scroll-check.ts",
-    "lib/scroll-check-entry.ts",
-    "lib/scroll-check-stacks.ts",
-    "lib/scroll-check-events.ts",
-    "lib/analytics-events.ts"
-  ]) {
-    assert.deepEqual(clientImportTrails(module), [], `${module} must not reach a client bundle`);
-  }
-  // The evidence validator reads the published-host shape, the shared
-  // guards and the events' fixed vocabulary, which imports nothing; the copy
-  // reads the evidence's bounds and the text formatter; the hook's reading of
-  // a result's check imports nothing at run time.
-  assert.deepEqual(
-    importsOf(read("lib", "scroll-check-evidence.ts")).map((entry) => entry.from).sort(),
-    ["./analytics-event-vocabulary", "./connection-inspection-evidence", "./guards"]
-  );
-  assert.deepEqual(importsOf(read("lib", "analytics-event-vocabulary.ts")), [], "the events' vocabulary imports nothing");
-  assert.deepEqual(importsOf(read("lib", "scroll-check-copy.ts")).map((entry) => entry.from).sort(), ["./scroll-check-evidence", "./text-format"]);
-  // The call-stack section's copy reads Inspect's approved words, the
-  // evidence's bounds and the text formatter, never the recorder or the
-  // publisher, which read the redaction pass.
-  assert.deepEqual(
-    importsOf(read("lib", "scroll-check-stacks-copy.ts")).map((entry) => entry.from).sort(),
-    ["./connection-inspection-copy", "./scroll-check-evidence", "./text-format"]
-  );
-  // The analytics events section's copy reads the events' vocabulary, the
-  // evidence's bounds and the text formatter, never the decoder or the
-  // builder, which read request bodies and the redaction pass.
-  assert.deepEqual(
-    importsOf(read("lib", "scroll-check-events-copy.ts")).map((entry) => entry.from).sort(),
-    ["./analytics-event-vocabulary", "./scroll-check-evidence", "./text-format"]
-  );
-  for (const entry of importsOf(read("lib", "scroll-check-result.ts"))) {
-    assert.ok(/^type\s/.test(entry.clause), `scroll-check-result.ts imports ${entry.from} at run time`);
-  }
-  // The homepage's own code reads the request contract, the result reader
-  // and the form's line only; the panel and its copy live in the explorer's
-  // lazy chunk.
-  for (const parts of [
-    ["app", "site-behavior-app.tsx"],
-    ["app", "_hooks", "use-scan-runtime.ts"],
-    ["app", "_components", "scan-controls.tsx"],
-    ["lib", "known-site-evidence.ts"],
-    ["lib", "scan-prefill.ts"],
-    ["lib", "scan-client-orchestration.ts"]
-  ]) {
-    assert.ok(
-      !/scroll-check-copy|scroll-check-evidence|scroll-check-panel|scroll-check-entry|scroll-check-stacks|scroll-check-events|analytics-event/.test(read(...parts)),
-      `${parts.join("/")} bundles the check's panel, its copy, its call stacks, its analytics events or its validator`
-    );
   }
 });
 

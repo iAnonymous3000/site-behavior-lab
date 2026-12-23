@@ -21,9 +21,6 @@ import { NODE_SCANNER_METHODOLOGY_VERSION } from "./legacy-methodology";
 import { NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION } from "./scan-report-v2-r2-producer-contract";
 import { DETECTOR_VERSIONS } from "./measurement-kernel";
 import { RequestInitiatorIndex } from "./request-initiator";
-import { MAX_INSPECTION_GROUP_HOSTS } from "./connection-inspection-evidence";
-import { MAX_SCROLL_CHECK_SCREENS } from "./scroll-check-evidence";
-import { ANALYTICS_FORMATS } from "./analytics-event-vocabulary";
 import { SHARED_WORKER_ENDED_AT_ONCE_MS } from "./shared-worker-ended-at-once";
 import { fingerprintSharedWorkersEndedAtOnceWarning } from "./scan-runtime";
 
@@ -738,153 +735,11 @@ test("the causality entry discloses wrappers, self-naming and unobserved workers
   );
 });
 
-/**
- * "Check after scrolling" shows first-contacted hosts, and only in a check
- * visit's immediate result. The below-the-fold entry keeps its own claim,
- * still true of every report, and scopes the check beside it, each clause
- * pinned to the code that makes it true: a separate visit, scrolled by
- * script up to the scanner's screen limit only after its report is built,
- * and never saved.
- */
-test("the below-the-fold entry says a check after scrolling shows first-contacted hosts in its immediate result only", () => {
-  const entry = COVERAGE_BOUNDARY_ENTRIES.find((candidate) => candidate.id === "below-fold-and-lazy-loaded");
-  assert.ok(entry, "the below-the-fold boundary entry must exist");
-  assert.match(entry.explanation, /^The visit does not scroll, hover, or click, apart from the two disclosed bounded interactions\./);
-  const sentence = /\bAn on-demand check after scrolling\b[^.]*\./.exec(entry.explanation)?.[0];
-  assert.ok(sentence, "the entry must describe the check");
-  assert.match(sentence, /\bis a separate visit that scrolls its page by script, up to 8 screens, only once its own report is built\b/);
-  assert.match(sentence, /\bthe third-party hosts its page first contacted after scrolling began\b/);
-  assert.match(sentence, /\bin its immediate result only: never in a report, an export or a printed copy\b/);
-  assert.equal(MAX_SCROLL_CHECK_SCREENS, 8, "the entry says 8 screens");
-  // The evidence travels only in the ephemeral block, which persistence
-  // drops, and the legacy v1/v2 scan API route is retired (410 Gone).
-  const runtimeBuilder = readFileSync(path.join(root, "lib", "scan-report-v2-runtime-builder.ts"), "utf8");
-  assert.match(runtimeBuilder, /\.\.\.\(scrollCheck === undefined \? \{\} : \{ scrollCheck: structuredClone\(scrollCheck\)/);
-  const projection = readFileSync(path.join(root, "lib", "scan-report-v2-r2-projection.ts"), "utf8");
-  assert.ok(!/scrollCheck|scroll-check/.test(projection), "the public projection must name no check");
-  assert.equal(existsSync(path.join(root, "lib", "scan-api.ts")), false, "retired legacy scan-api producer is removed");
-  const legacyScanRoute = readFileSync(path.join(root, "app", "api", "scan", "route.ts"), "utf8");
-  assert.match(legacyScanRoute, /status:\s*410/, "retired legacy /api/scan route returns 410 Gone");
-  // The scanner runs the check only after the envelope is built.
-  const scanner = readFileSync(path.join(root, "lib", "scanner.ts"), "utf8");
-  const built = scanner.indexOf("const envelope = createNodeScanMeasurementEnvelope(");
-  const checked = scanner.indexOf("await runScrollCheckPhase(");
-  assert.ok(built > 0 && checked > built, "the check must follow the envelope");
-});
-
-/**
- * "Inspect this connection" shows call-stack hosts, and only in an
- * inspection visit's immediate result. The causality entry must say so and
- * scope it, each clause pinned to the code that makes it true: at most four
- * hosts, of scripts that visit requested, never saved, and a request with no
- * stack not shown to have been started without a script.
- */
-test("the causality entry says an inspection visit shows stack hosts in its immediate result only", () => {
-  const entry = COVERAGE_BOUNDARY_ENTRIES.find((candidate) => candidate.id === "script-to-request-causality");
-  assert.ok(entry, "the causality boundary entry must exist");
-  const sentence = /\bAn on-demand inspection visit\b[^.]*\./.exec(entry.explanation)?.[0];
-  assert.ok(sentence, "the entry must describe the inspection visit");
-  assert.match(sentence, /\bat most four hosts of scripts that visit requested\b/);
-  assert.match(sentence, /\bin its immediate result only: never in a report, an export or a printed copy\b/);
-  assert.equal(MAX_INSPECTION_GROUP_HOSTS, 4, "the entry says four hosts");
-  // The evidence travels only in the ephemeral block, which persistence drops.
-  const runtimeBuilder = readFileSync(path.join(root, "lib", "scan-report-v2-runtime-builder.ts"), "utf8");
-  assert.match(
-    runtimeBuilder,
-    /ephemeral: \{\s*\.\.\.report\.ephemeral,\s*\.\.\.\(inspection === undefined \? \{\} : \{ inspection: structuredClone\(inspection\)/
-  );
-  const projection = readFileSync(path.join(root, "lib", "scan-report-v2-r2-projection.ts"), "utf8");
-  assert.ok(!/inspection/.test(projection), "the public projection must name no inspection");
-  assert.match(
-    entry.explanation,
-    /\bA request it shows with no call stack is not shown to have been started without a script\b/,
-    "the entry must not let a stackless request read as one no script started (lib/connection-inspection-fixture.test.ts pins why)"
-  );
-});
-
-/**
- * A check after scrolling can show call-stack hosts for the hosts it first
- * contacted while scrolling, and only in its immediate result. The causality
- * entry and the below-the-fold entry each say so, each clause pinned to the
- * code that makes it true: at most four hosts of scripts the visit requested,
- * carried only by the check's scroll window, which no saved report holds.
- */
-test("both entries say a check after scrolling can show call-stack hosts for the hosts it first contacted while scrolling, in its immediate result only", () => {
-  const causality = COVERAGE_BOUNDARY_ENTRIES.find((candidate) => candidate.id === "script-to-request-causality");
-  assert.ok(causality, "the causality boundary entry must exist");
-  const sentence = /\bAn on-demand check after scrolling\b[^.]*\./.exec(causality.explanation)?.[0];
-  assert.ok(sentence, "the causality entry must describe the check's call-stack hosts");
-  assert.match(sentence, /\bfor the hosts it first contacted while scrolling\b/);
-  assert.match(sentence, /\bat most four hosts of scripts that visit requested\b/);
-  assert.match(sentence, /\bin its immediate result only: never in a report, an export or a printed copy\b/);
-  assert.equal(MAX_INSPECTION_GROUP_HOSTS, 4, "the entry says four hosts");
-  const belowFold = COVERAGE_BOUNDARY_ENTRIES.find((candidate) => candidate.id === "below-fold-and-lazy-loaded");
-  assert.ok(belowFold, "the below-the-fold boundary entry must exist");
-  const stacks = /\bFor the hosts it first contacted while scrolling\b[^.]*\./.exec(belowFold.explanation)?.[0];
-  assert.ok(stacks, "the below-the-fold entry must say the check can show call-stack hosts");
-  assert.match(stacks, /\bcall-stack hosts\b/);
-  assert.match(stacks, /\bin that immediate result only\b/);
-  // The stacks attach to the scroll window alone, inside the check's own
-  // evidence, and the check's validator caps a stack at the inspection's
-  // four hosts; the check's evidence never reaches a saved report (the
-  // below-the-fold test above pins that).
-  const check = readFileSync(path.join(root, "lib", "scroll-check.ts"), "utf8");
-  assert.match(check, /\{ \.\.\.evidence, scroll: \{ \.\.\.evidence\.scroll, stacks: entries \} \}/);
-  const evidence = readFileSync(path.join(root, "lib", "scroll-check-evidence.ts"), "utf8");
-  assert.match(evidence, /hosts\.length > MAX_INSPECTION_GROUP_HOSTS/);
-});
-
-/**
- * A check after scrolling can show the GA4 and Adobe Analytics events it saw
- * its page send, those sent to the site's own collection addresses included,
- * and only in its immediate result. The below-the-fold entry says so, each
- * clause pinned to the code that makes it true: the decoder recognizes those
- * two formats alone, by path and format parameters, never by host; and the
- * events ride the check's own evidence, which no saved report holds (the
- * below-the-fold test above pins that).
- */
-test("the below-the-fold entry says a check after scrolling can show the GA4 and Adobe Analytics events it saw sent, in its immediate result only", () => {
-  const belowFold = COVERAGE_BOUNDARY_ENTRIES.find((candidate) => candidate.id === "below-fold-and-lazy-loaded");
-  assert.ok(belowFold, "the below-the-fold boundary entry must exist");
-  const sentence = /\bIt can also show the GA4 and Adobe Analytics events\b[^.]*\./.exec(belowFold.explanation)?.[0];
-  assert.ok(sentence, "the below-the-fold entry must say the check can show analytics events");
-  assert.match(sentence, /\bit saw the page send in each window\b/);
-  assert.match(sentence, /\bincluding those sent to collection addresses on the site itself\b/);
-  assert.match(sentence, /\bin that immediate result only\b/);
-  assert.match(sentence, /\bonly events in GA4's standard collection format and Adobe Analytics' classic beacons are read, and other analytics tools and formats are not\b/);
-  assert.deepEqual([...ANALYTICS_FORMATS], ["GA4", "Adobe Analytics"], "the entry names the two formats the decoder reads");
-  const decoder = readFileSync(path.join(root, "lib", "analytics-events.ts"), "utf8");
-  assert.match(decoder, /parsed\.pathname\.endsWith\("\/g\/collect"\) && params\.get\("v"\) === "2"/);
-  assert.match(decoder, /parsed\.pathname\.includes\("\/b\/ss\/"\)/);
-  assert.doesNotMatch(decoder, /\.hostname\b/, "the formats are recognized by path, never by host");
-  const check = readFileSync(path.join(root, "lib", "scroll-check.ts"), "utf8");
-  assert.match(check, /\{ \.\.\.evidence, events: \{ control, scroll \} \}/);
-});
-
-/**
- * A check after scrolling counts only the requests that got an answer, and
- * can show, for each host it lists and each analytics destination, whether
- * its counted requests matched the default filter lists of Brave Shields in
- * the same visit (build brief 2026-10-25). The below-the-fold entry says so,
- * each clause pinned to the code that makes it true: a request counts only
- * once a response arrived for it, fed from the page's own response events;
- * the labels read the page route's own records, never a new engine run; and
- * the words "not a measured block" are the report's own for a match.
- */
-test("the below-the-fold entry says a check after scrolling counts only answered requests and can show the same visit's list matches", () => {
-  const belowFold = COVERAGE_BOUNDARY_ENTRIES.find((candidate) => candidate.id === "below-fold-and-lazy-loaded");
-  assert.ok(belowFold, "the below-the-fold boundary entry must exist");
-  const answers = /\bIt counts only the requests that got an answer\b[^.]*\./.exec(belowFold.explanation)?.[0];
-  assert.ok(answers, "the below-the-fold entry must say the check counts only answered requests");
-  assert.match(answers, /\bsays how many it did not count for want of one\b/);
-  const labels = /\bFor each host it lists and each analytics destination\b[^.]*\./.exec(belowFold.explanation)?.[0];
-  assert.ok(labels, "the below-the-fold entry must say the check can show the same visit's list matches");
-  assert.match(labels, /\bmatched the default filter lists of Brave Shields in that same visit\b/);
-  assert.match(labels, /\ba match computed while the page loads normally, not a measured block\b/);
-  assert.match(labels, /\bin that immediate result only\b/);
-  const check = readFileSync(path.join(root, "lib", "scroll-check.ts"), "utf8");
-  assert.match(check, /const counted = countable && answered;/);
-  const scanner = readFileSync(path.join(root, "lib", "scanner.ts"), "utf8");
-  assert.match(scanner, /page\.on\("response", noteResponse\);/);
-  assert.match(scanner, /filterLists: routeListFacts\(adblockEngine !== null, shieldsClassifiedRequests, shieldsMatches\)/);
+test("the visit description never offers retired inspection or scrolling visits", () => {
+  for (const id of ["below-fold-and-lazy-loaded", "script-to-request-causality"]) {
+    const entry = COVERAGE_BOUNDARY_ENTRIES.find(candidate => candidate.id === id);
+    assert.ok(entry);
+    assert.doesNotMatch(entry.explanation, /on-demand|inspection visit|check after scrolling/i);
+    if (id === "below-fold-and-lazy-loaded") assert.match(entry.explanation, /^The visit does not scroll/);
+  }
 });
