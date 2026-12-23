@@ -193,7 +193,6 @@ export function prepareIndexedReportWrite(
 
   return {
     digest,
-    canonicalLower,
     entityRows: [...entityByPk.values()].sort((a, b) => (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0)),
     beaconRows: [...beaconByPk.values()].sort((a, b) =>
       a.platform !== b.platform

@@ -256,9 +256,21 @@ test("a failed list retries its page, and an expired saved cursor restarts withi
   assert.ok(!data.has(position));
 });
 
+// Older indexes can contain a tombstone with no cleanup timestamp. Build
+// that state directly without exposing a metadata-only purge to callers.
+function uncleanedTombstone(db: DatabaseSync, reportId: string) {
+  db.prepare("INSERT INTO expired_corpus_reports (report_id, expires_at) VALUES (?, ?)").run(reportId, now);
+}
+
+async function sweepIndex(t: import("node:test").TestContext) {
+  const { db, sqlite } = transactionless(t);
+  const store = new D1ReportIndexStoreV3({ ...db, supportsTransactions: true });
+  await store.init();
+  return { store, sqlite };
+}
+
 test("failed indexed deletions rotate past other rows, leases and corpus tombstones without touching permanent reports", async t => {
-  const { store, close } = await openNodeSqliteReportIndex(":memory:");
-  t.after(close);
+  const { store, sqlite } = await sweepIndex(t);
   const { data, share, blobs, broken } = memoryBucket();
   async function index(n: number, expiresAt: string | null) {
     await store.indexReport(makeSyntheticReportV3({ reportId: id(n) }), {
@@ -266,8 +278,8 @@ test("failed indexed deletions rotate past other rows, leases and corpus tombsto
     });
     data.set(report(id(n)), "{}");
   }
-  await index(3, now);
-  await store.deleteExpiredRows(now);
+  data.set(report(id(3)), "{}");
+  uncleanedTombstone(sqlite, id(3));
   await index(1, now);
   await index(2, now);
   share(4);
@@ -293,16 +305,12 @@ test("failed indexed deletions rotate past other rows, leases and corpus tombsto
 });
 
 test("an expired lease can reclaim an oversized report, but an unreadable lease or tombstoned report is retried", async t => {
-  const { store, close } = await openNodeSqliteReportIndex(":memory:");
-  t.after(close);
+  const { store, sqlite } = await sweepIndex(t);
   const { share, blobs, unreadable, data } = memoryBucket();
   share(1);
   share(2);
   data.set(report(id(3)), "{}");
-  await store.indexReport(makeSyntheticReportV3({ reportId: id(3) }), {
-    r2Key: report(id(3)), visibility: "corpus", expiresAt: now
-  });
-  await store.deleteExpiredRows(now);
+  uncleanedTombstone(sqlite, id(3));
   unreadable.add(report(id(1)));
   unreadable.add(lease(id(2)));
   unreadable.add(report(id(3)));
@@ -340,18 +348,12 @@ test("a late SQLite writer does not replace a peer's visible continuation token"
 });
 
 test("an expired corpus record remains authoritative after cleanup without re-reading R2", async t => {
-  const { store, close } = await openNodeSqliteReportIndex(":memory:");
-  t.after(close);
+  const { store, sqlite } = await sweepIndex(t);
   const { data, blobs, reads, broken } = memoryBucket();
-  for (const n of [1, 2, 3]) {
-    await store.indexReport(makeSyntheticReportV3({ reportId: id(n) }), {
-      r2Key: report(id(n)), visibility: "corpus", expiresAt: now
-    });
-  }
+  for (const n of [1, 2, 3]) uncleanedTombstone(sqlite, id(n));
   data.set(report(id(1)), "{}");
   data.set(report(id(2)), "{}");
   broken.add(report(id(2)));
-  await store.deleteExpiredRows(now);
   assert.equal(await store.pruneExpiredReports(blobs, now), 1);
   broken.clear();
   reads.length = 0;
@@ -529,10 +531,7 @@ test("a tombstone removes digest-only expiring bytes and PDFs before it is marke
   const sibling = report(reportId + "a");
   const foreign = stem + "unexpected.json";
   for (const key of [exact, permanent, sibling, foreign, pdf(reportId)]) data.set(key, "fixture");
-  await store.indexReport(makeSyntheticReportV3({ reportId }), {
-    r2Key: exact, visibility: "corpus", expiresAt: now
-  });
-  await store.deleteExpiredRows(now);
+  uncleanedTombstone(sqlite, reportId);
   const stamp = () => sqlite.prepare("SELECT blob_cleaned_at FROM expired_corpus_reports WHERE report_id=?").get(reportId)?.blob_cleaned_at;
   broken.add(exact);
   assert.equal(await store.pruneExpiredReports(blobs, now), 0);

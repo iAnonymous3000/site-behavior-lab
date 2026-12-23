@@ -36,7 +36,9 @@ async function fixture(t: TestContext) {
   // Simulate previously stored rows, bypassing normalization at write time.
   async function legacy(n: number, expiresAt: string, visibility: "public" | "corpus" = "public") {
     const item = report(n);
-    await persistFreshReportV3(ctx, item, { visibility });
+    // Expiring historical corpus rows use the share namespace. Permanent
+    // digest keys must never be a target of expiration.
+    await persistFreshReportV3(ctx, item, { visibility, expiresAt: visibility === "corpus" ? now : null });
     db.prepare("UPDATE reports SET expires_at = ? WHERE report_id = ?").run(expiresAt, item.reportId);
     await ctx.blobStore.putJson(expiringRetentionBlobKeyV3(item.reportId), JSON.stringify({ reportId: item.reportId, expiresAt }));
     return item.reportId;
@@ -104,7 +106,6 @@ test("malformed deadlines block access but cannot authorize deletion or affect p
   }
   assert.equal((await store.queryCorpus({ latestPerSite: false })).total, 1);
   assert.equal(await store.hasShareCapacity(1), true);
-  assert.equal(await store.deleteExpiredRows(now), 0);
   assert.equal(await store.pruneExpiredReports(ctx.blobStore, now), 0);
   assert.equal(await fallback.reportIndex.pruneExpiredReports(ctx.blobStore, now), 0);
   for (let n = 1; n <= bad.length + 1; n++) {
@@ -115,16 +116,16 @@ test("malformed deadlines block access but cannot authorize deletion or affect p
 });
 
 test("metadata cleanup preserves milliseconds and records only expired corpus tombstones", async t => {
-  const { store, legacy } = await fixture(t);
+  const { ctx, store, legacy } = await fixture(t);
   const deadline = "2026-12-15T16:00:00.001-08:00";
   const live = await legacy(1, deadline, "corpus");
   const expired = await legacy(2, past, "corpus");
   assert.equal(isReportLiveV3(deadline, Date.now()), true);
-  assert.equal(await store.deleteExpiredRows(now), 1);
+  assert.equal(await store.pruneExpiredReports(ctx.blobStore, now), 1);
   assert.ok(await store.getReportMeta(live));
   assert.equal(await store.isCorpusReportExpired(expired), true);
   assert.equal((await store.listExpiredCorpusReports()).get(expired), "2026-12-15T23:00:00.000Z");
-  assert.equal(await store.deleteExpiredRows(deadline), 1);
+  assert.equal(await store.pruneExpiredReports(ctx.blobStore, deadline), 1);
   assert.equal(await store.isCorpusReportExpired(live, now), false);
   assert.equal(await store.isCorpusReportExpired(live, deadline), true);
 });

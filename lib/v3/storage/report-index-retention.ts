@@ -14,7 +14,6 @@ import {
 } from "./blob-store";
 import {
   EXPIRED_REPORT_SQL,
-  EXPIRY_UTC,
   expiryUtcSql,
   type RunSerializedWrite,
   type SqlExecutorV3
@@ -159,32 +158,6 @@ export class ReportIndexRetention {
       );
     }
     await this.db.run("DELETE FROM reports WHERE report_id = ? AND report_digest = ?", [row.report_id, token]);
-  }
-
-  async deleteExpiredRows(nowIso: string): Promise<number> {
-    const nowMs = parseReportExpiryMsV3(nowIso);
-    if (!Number.isFinite(nowMs)) return 0;
-    const now = new Date(nowMs).toISOString();
-    const args = [now, now];
-    return this.runSerializedWrite(async () => {
-      await this.db.run(
-        `INSERT INTO expired_corpus_reports (report_id, expires_at)
-         SELECT report_id, ${EXPIRY_UTC} FROM reports
-         WHERE visibility = 'corpus' AND ${EXPIRED_REPORT_SQL}
-         ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at, blob_cleaned_at = NULL`,
-        args
-      );
-      await this.db.run(
-        `DELETE FROM report_entities WHERE report_id IN (SELECT report_id FROM reports WHERE ${EXPIRED_REPORT_SQL})`,
-        args
-      );
-      await this.db.run(
-        `DELETE FROM report_beacons WHERE report_id IN (SELECT report_id FROM reports WHERE ${EXPIRED_REPORT_SQL})`,
-        args
-      );
-      const res = await this.db.run(`DELETE FROM reports WHERE ${EXPIRED_REPORT_SQL}`, args);
-      return res.changes;
-    });
   }
 
   async deleteReportRows(reportId: string): Promise<number> {

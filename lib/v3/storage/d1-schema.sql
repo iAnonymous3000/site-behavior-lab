@@ -68,7 +68,6 @@ CREATE TABLE IF NOT EXISTS report_entities (
   FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_report_entities_entity ON report_entities(entity, scanned_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_report_entities_parent ON report_entities(parent_org, scanned_at DESC);
 
@@ -87,9 +86,7 @@ CREATE TABLE IF NOT EXISTS report_beacons (
   FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_report_beacons_platform ON report_beacons(platform);
 
-CREATE INDEX IF NOT EXISTS idx_report_beacons_sgtm ON report_beacons(server_side_tagging);
 
 CREATE TABLE IF NOT EXISTS index_meta (
   key TEXT PRIMARY KEY,

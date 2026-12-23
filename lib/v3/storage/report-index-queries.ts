@@ -98,13 +98,6 @@ export class ReportIndexQueries {
     return row ? mapRow(row) : null;
   }
 
-  async listIndexedReportIds(visibility?: IndexedReportVisibilityV3): Promise<Set<string>> {
-    const rows = visibility
-      ? await this.db.all<{ report_id: string }>(`SELECT report_id FROM reports WHERE visibility = ?`, [visibility])
-      : await this.db.all<{ report_id: string }>(`SELECT report_id FROM reports`);
-    return new Set(rows.map((r) => String(r.report_id)));
-  }
-
   async listIndexedReportStates(): Promise<Map<string, IndexedReportStateV3>> {
     // Count only fully indexed entities so hydration upgrades legacy NULL
     // rows once. Even a summary-only entry writes [] on its first refresh.

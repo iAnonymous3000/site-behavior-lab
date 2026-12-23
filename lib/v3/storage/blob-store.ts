@@ -1,14 +1,13 @@
 /**
- * Direct O(1) blob store for ScanReportV3 JSON & cached PDFs.
+ * Blob store for ScanReportV3 JSON & cached PDFs.
  *
  * Expiring shares stay under the existing provider lifecycle backstop.
  * Permanent evidence belongs outside that prefix. PDF caches are rebuildable.
  * The index and recovery leases enforce serving and cleanup independently.
  *
  * Supports:
- *  1. Cloudflare Workers R2 bucket binding (`createWorkerR2BlobStoreV3`)
- *  2. S3-compatible R2 HTTP API via `aws4fetch` (`createS3R2BlobStoreV3`)
- *  3. Local filesystem directory (`createFsBlobStoreV3`) for standalone/CLI/tests
+ *  1. S3-compatible R2 HTTP API via `aws4fetch` (`createS3R2BlobStoreV3`)
+ *  2. Local filesystem directory (`createFsBlobStoreV3`) for standalone/CLI/tests
  */
 
 import { V3_REPORT_ID_RE } from "../report-id";
@@ -257,57 +256,6 @@ export async function loadReportAtKeyV3(
 
 export async function loadReportV3(store: BlobStoreV3, reportId: string): Promise<ScanReportV3 | null> {
   return loadReportAtKeyV3(store, reportId, reportBlobKeyV3(reportId));
-}
-
-/** Cloudflare Workers native R2Bucket adapter (zero SigV4 overhead!). */
-export function createWorkerR2BlobStoreV3(bucket: {
-  put(key: string, value: string | ArrayBuffer | Uint8Array, opts?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
-  get(key: string): Promise<{ text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> } | null>;
-  delete(key: string): Promise<void>;
-  list?(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<{
-    objects: Array<{ key: string }>;
-    truncated?: boolean;
-    cursor?: string;
-  }>;
-}): BlobStoreV3 {
-  return {
-    binaryBackend: "r2",
-    async putJson(key, body) {
-      await bucket.put(key, body, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
-    },
-    async getJson(key) {
-      const obj = await bucket.get(key);
-      return obj ? obj.text() : null;
-    },
-    async putBinary(key, bytes, contentType) {
-      await bucket.put(key, bytes, { httpMetadata: { contentType } });
-    },
-    async getBinary(key) {
-      const obj = await bucket.get(key);
-      if (!obj) return null;
-      return new Uint8Array(await obj.arrayBuffer());
-    },
-    async delete(key) {
-      await bucket.delete(key);
-    },
-    ...(typeof bucket.list === "function"
-      ? {
-          async listKeys(prefix: string, options?: { limit?: number; cursor?: string }): Promise<BlobListResultV3> {
-            const limit = Math.max(1, Math.min(1_000, options?.limit ?? 1_000));
-            const res = await bucket.list!({
-              prefix,
-              limit,
-              ...(options?.cursor ? { cursor: options.cursor } : {})
-            });
-            if (res.truncated && !res.cursor) throw new Error("Missing R2 continuation token");
-            return {
-              keys: res.objects.map((o) => o.key),
-              ...(res.truncated && res.cursor ? { cursor: res.cursor } : {})
-            };
-          }
-        }
-      : {})
-  };
 }
 
 function decodeS3XmlText(raw: string): string {

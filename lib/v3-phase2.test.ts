@@ -54,7 +54,6 @@ import {
   createLayeredBlobStoreV3,
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
-  createWorkerR2BlobStoreV3,
   expiringRetentionBlobKeyV3,
   legacyPdfBlobKeyV3,
   loadReportV3,
@@ -332,7 +331,7 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
     await store.indexReport(rAlphaNew, { r2Key: "v3/reports/alpha-new.json", visibility: "corpus" });
     await store.indexReport(rBeta, { r2Key: "v3/reports/beta.json", visibility: "public" });
     await store.indexReport(rExpired, {
-      r2Key: "v3/reports/expired.json",
+      r2Key: reportBlobKeyV3(rExpired.reportId),
       visibility: "public",
       expiresAt: "2026-11-10T00:00:00.000Z"
     });
@@ -414,7 +413,7 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
     assert.equal((await store.queryCorpus({ latestPerSite: true })).total, 2);
 
     // Expiry cleanup
-    const removed = await store.deleteExpiredRows("2026-11-25T12:00:00.000Z");
+    const removed = await store.pruneExpiredReports({ async delete() {} }, "2026-11-25T12:00:00.000Z");
     assert.equal(removed, 1);
     assert.equal(await store.getReportMeta(rExpired.reportId), null);
     assert.equal((await store.getCorpusOverviewStats(beforeExpiry)).distinctSites, 2);
@@ -474,7 +473,7 @@ test("a newer expired report does not hide an older live report of the same site
   }
 });
 
-test("BlobStoreV3 (FS + Worker R2) enforces ID safety, path traversal protection, and round-trips", async () => {
+test("Filesystem BlobStoreV3 enforces ID safety, path traversal protection, and round-trips", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-blob-"));
   try {
     const fsStore = createFsBlobStoreV3(dir);
@@ -493,34 +492,6 @@ test("BlobStoreV3 (FS + Worker R2) enforces ID safety, path traversal protection
 
     assert.throws(() => assertSafeReportIdV3("../etc/passwd"), /Invalid v3 report ID/);
     await assert.rejects(() => fsStore.putJson("../../escape.json", "{}"), /path traversal/);
-
-    // Worker R2 binding adapter
-    const mem = new Map<string, string | Uint8Array>();
-    const r2Store = createWorkerR2BlobStoreV3({
-      async put(k, val) {
-        mem.set(k, val instanceof ArrayBuffer ? new Uint8Array(val) : val);
-      },
-      async get(k) {
-        const v = mem.get(k);
-        if (v === undefined) return null;
-        return {
-          async text() {
-            return typeof v === "string" ? v : Buffer.from(v).toString("utf8");
-          },
-          async arrayBuffer() {
-            const buf = typeof v === "string" ? Buffer.from(v, "utf8") : Buffer.from(v);
-            return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-          }
-        };
-      },
-      async delete(k) {
-        mem.delete(k);
-      }
-    });
-
-    await saveReportV3(r2Store, report);
-    const fromR2 = await loadReportV3(r2Store, report.reportId);
-    assert.equal(fromR2?.reportId, report.reportId);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -902,7 +873,7 @@ test("D1 retries transient reads and idempotent DDL, never ambiguous writes or m
       if (sql.includes("partial")) return Response.json({ success: true, result: [{ success: true }, { success: false }] });
       if (sql.includes("fail-write")) throw new TypeError("connection lost");
       if (calls.length === 1) return new Response(null, { status: 502 });
-      if (sql === "SELECT 1" && calls.filter(q => q === sql).length === 1) throw new TypeError("offline");
+      if ((sql === "SELECT 1" || sql.startsWith("WITH ")) && calls.filter(q => q === sql).length === 1) throw new TypeError("offline");
       if (sql.startsWith("PRAGMA table_info")) {
         const db = new DatabaseSync(":memory:");
         try {
@@ -922,6 +893,14 @@ test("D1 retries transient reads and idempotent DDL, never ambiguous writes or m
   const db = createCloudflareD1HttpExecutorV3(config);
   assert.deepEqual(await db.first("SELECT 1"), { n: 1 });
   assert.equal(calls.filter(sql => sql === "SELECT 1").length, 2);
+  const cte = "WITH sample AS (SELECT 1 AS n) SELECT n FROM sample";
+  assert.deepEqual(await db.first(cte), { n: 1 });
+  assert.equal(calls.filter(sql => sql === cte).length, 2);
+  for (const command of ["UPDATE reports SET n=1", "DELETE FROM reports", "INSERT INTO reports VALUES(1)", "REPLACE INTO reports VALUES(1)"]) {
+    const write = "WITH sample AS (SELECT 1) " + command;
+    await assert.rejects(async () => db.first(write));
+    assert.equal(calls.filter(sql => sql === write).length, 1);
+  }
   await assert.rejects(async () => db.run("UPDATE fail-write SET n=1"));
   await assert.rejects(async () => db.first("SELECT broken"));
   await assert.rejects(async () => db.exec("CREATE TABLE partial (id); CREATE TABLE more (id)"));
@@ -944,7 +923,7 @@ test("createCloudflareD1HttpExecutorV3 sends parameterized queries without BEGIN
         { status: 400, headers: { "content-type": "application/json" } }
       );
     }
-    if (body.sql.startsWith("SELECT report_id FROM reports")) {
+    if (/^SELECT\s+r\.report_id,\s+r\.visibility,/.test(body.sql) && body.sql.includes("AS beacon_count")) {
       return new Response(
         JSON.stringify({
           success: true,
@@ -984,7 +963,7 @@ test("createCloudflareD1HttpExecutorV3 sends parameterized queries without BEGIN
   await store.indexReport(sample, { r2Key: reportBlobKeyV3(sample.reportId), visibility: "corpus" });
   const indexCalls = seenCalls.length - callsBeforeIndex;
   assert.ok(indexCalls <= 8, `Expected batched multi-row D1 inserts (<= 8 HTTP calls for 25 entities), got ${indexCalls}`);
-  const ids = await store.listIndexedReportIds();
+  const ids = new Set((await store.listIndexedReportStates()).keys());
   assert.equal(ids.has(sample.reportId), true);
 
   // Never emits BEGIN IMMEDIATE / COMMIT over stateless HTTP REST
@@ -1116,7 +1095,7 @@ test("a failed BEGIN rejects the index write before any statement runs", async (
   }
 });
 
-test("pruneExpiredReports, deleteExpiredRows, deleteReportRows, and updateCorpusDigestIfConsistent serialize with indexReport so a rollback cannot undo them", async () => {
+test("pruneExpiredReports, deleteReportRows, and updateCorpusDigestIfConsistent serialize with indexReport so a rollback cannot undo them", async () => {
   const expiredForPrune = makeReport({
     reportId: "20261125-d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
     canonicalDomain: "expired-prune.example",
@@ -1207,7 +1186,7 @@ test("pruneExpiredReports, deleteExpiredRows, deleteReportRows, and updateCorpus
     });
     const [writeTwo, deleted] = await Promise.allSettled([
       store.indexReport(failingIncoming, { r2Key: reportBlobKeyV3(failingIncoming.reportId), visibility: "public" }),
-      store.deleteExpiredRows("2026-12-01T00:00:00.000Z")
+      store.pruneExpiredReports(blobStore, "2026-12-01T00:00:00.000Z")
     ]);
     assert.equal(writeTwo.status, "rejected");
     assert.equal(deleted.status, "fulfilled");
@@ -1215,7 +1194,7 @@ test("pruneExpiredReports, deleteExpiredRows, deleteReportRows, and updateCorpus
     assert.equal(
       await store.getReportMeta(expiredForDelete.reportId),
       null,
-      "a rolled-back indexReport must not resurrect a row removed by deleteExpiredRows"
+      "a rolled-back indexReport must not resurrect a row removed by pruneExpiredReports"
     );
 
     await store.indexReport(directRowDelete, {
@@ -1259,7 +1238,7 @@ test("pruneExpiredReports, deleteExpiredRows, deleteReportRows, and updateCorpus
   }
 });
 
-test("deleteExpiredRows and deleteReportRows roll back child-table deletes when deleting from reports fails", async () => {
+test("pruneExpiredReports and deleteReportRows roll back child-table deletes when deleting from reports fails", async () => {
   const expired = makeReport({
     reportId: "20261125-d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
     canonicalDomain: "atomic-delete.example",
@@ -1284,11 +1263,11 @@ test("deleteExpiredRows and deleteReportRows roll back child-table deletes when 
     assert.ok(beforeCounts.reports === 1 && beforeCounts.report_entities > 0 && beforeCounts.report_beacons > 0);
 
     failReportsDelete = true;
-    await assert.rejects(store.deleteExpiredRows("2026-12-01T00:00:00.000Z"), /simulated reports delete failure/);
+    assert.equal(await store.pruneExpiredReports({ async delete() {} }, "2026-12-01T00:00:00.000Z"), 0);
     assert.deepEqual(
       indexRowCounts(sqlite, expired.reportId),
       beforeCounts,
-      "child rows must not be lost when deleteExpiredRows fails on reports"
+      "child rows must not be lost when pruneExpiredReports fails on reports"
     );
 
     await assert.rejects(store.deleteReportRows(expired.reportId), /simulated reports delete failure/);

@@ -126,7 +126,7 @@ test("a shared generation change during the next batch prevents every later inde
     }
   };
   assert.deepEqual(await hydrateV3SeedCorpus(store, seedDir, overlap), { hydrated: 6, skipped: 3, rejected: 0 });
-  const ids = await store.listIndexedReportIds();
+  const ids = new Set((await store.listIndexedReportStates()).keys());
   assert.deepEqual(ids, new Set(seeds.slice(0, 6).map(({ entry }) => entry.reportId)));
   assert.equal(await store.getSeedSharedWatermarkPublishedAt(), null);
   assert.equal((await readSharedSeedWatermarkV3(primary))?.effectiveAt, newer);

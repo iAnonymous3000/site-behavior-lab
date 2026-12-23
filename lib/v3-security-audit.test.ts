@@ -50,7 +50,6 @@ import {
   createLayeredBlobStoreV3,
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
-  createWorkerR2BlobStoreV3,
   readSharedSeedWatermarkV3,
   reportBlobKeyV3,
   reportDigestBlobKeyV3,
@@ -457,10 +456,6 @@ const JOINED_PDF_BYTES = new Uint8Array(Buffer.from("%PDF-1.7\n%joined\n"));
 
 test("PDF cache hits name the configured backend only when the source is unambiguous", async () => {
   const report = makeSyntheticReportV3();
-  const bucket = createWorkerR2BlobStoreV3({
-    get: async () => ({ arrayBuffer: async () => Uint8Array.from(JOINED_PDF_BYTES).buffer, text: async () => "" }),
-    put: async () => {}, delete: async () => {}
-  });
   const http = createS3R2BlobStoreV3({
     endpoint: "https://fixture.r2.cloudflarestorage.com", bucket: "fixture", accessKeyId: "test", secretAccessKey: "test",
     fetchImpl: async () => new Response(Uint8Array.from(JOINED_PDF_BYTES))
@@ -468,8 +463,8 @@ test("PDF cache hits name the configured backend only when the source is unambig
   const seed = createReadOnlySeedBlobStoreV3("unused", null);
   const memory = memoryPdfStore();
   for (const [store, expected] of [
-    [bucket, "r2-cache"], [http, "r2-cache"], [createLayeredBlobStoreV3(http, seed), "r2-cache"],
-    [createLayeredBlobStoreV3(memory, bucket), "cache"]
+    [http, "r2-cache"], [createLayeredBlobStoreV3(http, seed), "r2-cache"],
+    [createLayeredBlobStoreV3(memory, http), "cache"]
   ] as const) {
     const result = await renderReportV3Pdf(report, { cacheStore: store, onCacheMiss: () => assert.fail("expected a cached PDF") });
     assert.deepEqual(result.pdf, JOINED_PDF_BYTES);

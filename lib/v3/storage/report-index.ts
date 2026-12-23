@@ -251,10 +251,6 @@ export class D1ReportIndexStoreV3 {
     return this.queries.getReportMeta(reportId);
   }
 
-  /** Lightweight ID listing used for idempotent cold-start seed hydration. */
-  listIndexedReportIds(visibility?: IndexedReportVisibilityV3): Promise<Set<string>> {
-    return this.queries.listIndexedReportIds(visibility);
-  }
 
   /** Lightweight ID, visibility, scan time, digest, expiry, derived metadata, and child-count map used by seed hydration to refresh or repair corpus rows safely. */
   listIndexedReportStates(): Promise<Map<string, IndexedReportStateV3>> {
@@ -338,11 +334,6 @@ export class D1ReportIndexStoreV3 {
     return this.queries.getCorpusOverviewStats(nowIso);
   }
 
-  /** Clean up expired report metadata rows (blobs expire natively via R2 object lifecycle or `pruneExpiredReports`). */
-  deleteExpiredRows(nowIso = new Date().toISOString()): Promise<number> {
-    return this.retention.deleteExpiredRows(nowIso);
-  }
-
   /** Removes every index row of one report. Returns how many `reports` rows went. */
   deleteReportRows(reportId: string): Promise<number> {
     return this.retention.deleteReportRows(reportId);
@@ -383,8 +374,13 @@ export function createCloudflareD1HttpExecutorV3(config: CloudflareD1HttpConfigV
     read = false
   ): Promise<{ results: T[]; changes: number }> {
     const body = JSON.stringify(params.length ? { sql, params } : { sql });
-    const replay = sql === schema || (read && !sql.includes(";") &&
-      /^\s*(?:SELECT\b|PRAGMA\s+table_info\([a-z_]+\)\s*$)/i.test(sql));
+    // A CTE can precede a mutation as well as a SELECT. Only retry our
+    // single-statement read queries, even when called through first/all.
+    const readOnly = !sql.includes(";") && (
+      /^\s*(?:SELECT\b|PRAGMA\s+table_info\([a-z_]+\)\s*$)/i.test(sql) ||
+      (/^\s*WITH\b/i.test(sql) && !/\b(?:INSERT|UPDATE|REPLACE|DELETE)\b/i.test(sql))
+    );
+    const replay = sql === schema || (read && readOnly);
     const deadline = AbortSignal.timeout(timeoutMs);
     for (let attempt = 0; ; attempt++) {
       let resp: Response;

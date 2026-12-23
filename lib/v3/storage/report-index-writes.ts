@@ -1,5 +1,5 @@
 import { canonicalReportExpiryV3 } from "../report-expiry";
-import { isServerSideTaggingBeaconV3, type ScanReportV3 } from "../schema";
+import type { ScanReportV3 } from "../schema";
 import { V3ShareCapacityError } from "../share-retention";
 import { prepareIndexedReportWrite, type ReportIndexWriteV3 } from "./report-index-projection";
 import { EXPIRY_UTC, type RunSerializedWrite, type SqlExecutorV3 } from "./report-index-sql";
@@ -287,7 +287,7 @@ export class ReportIndexWrites {
   ): Promise<boolean> {
     const expiresAt = canonicalReportExpiryV3(meta.expiresAt);
     const prepared = prepareIndexedReportWrite(report, meta);
-    const { digest, canonicalLower, entityRows, parentValues } = prepared;
+    const { digest, beaconRows, entityRows, parentValues } = prepared;
     const transactionless = this.db.supportsTransactions === false;
     // On transactionless D1, each write mints a unique fencing token in
     // report_digest so overlapping writers cannot overwrite or commit each
@@ -306,39 +306,24 @@ export class ReportIndexWrites {
       : maxCount != null
         ? shareCapacityGuard(maxCount)
         : null;
-    const inserted = guard
-      ? await this.db.run(
-          `INSERT OR REPLACE INTO reports (
-            report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
-            load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
-            tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
-            distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
-            partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
-            beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
-            fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
-            network_probe_status, cookies_probe_status, adblock_lists_probe_status,
-            keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
-            r2_key, report_digest, expires_at
-          )
-          SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
-          WHERE ${guard.sql}`,
-          [...parentValues, initialDigest, expiresAt, ...guard.args]
-        )
-      : await this.db.run(
-          `INSERT OR REPLACE INTO reports (
-            report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
-            load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
-            tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
-            distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
-            partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
-            beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
-            fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
-            network_probe_status, cookies_probe_status, adblock_lists_probe_status,
-            keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
-            r2_key, report_digest, expires_at
-          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          [...parentValues, initialDigest, expiresAt]
-        );
+    const valuesToInsert = [...parentValues, initialDigest, expiresAt];
+    const marks = valuesToInsert.map(() => "?").join(",");
+    const source = guard ? `SELECT ${marks} WHERE ${guard.sql}` : `VALUES (${marks})`;
+    const inserted = await this.db.run(
+      `INSERT OR REPLACE INTO reports (
+        report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+        load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+        tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
+        distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
+        partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
+        beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
+        fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
+        network_probe_status, cookies_probe_status, adblock_lists_probe_status,
+        keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
+        r2_key, report_digest, expires_at
+      ) ${source}`,
+      guard ? [...valuesToInsert, ...guard.args] : valuesToInsert
+    );
     if (manifestFenceIso && inserted.changes < 1) {
       return false;
     }
@@ -402,20 +387,20 @@ export class ReportIndexWrites {
       await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [report.reportId]);
     }
     const BEACON_BATCH_SIZE = 10;
-    for (let i = 0; i < report.leadArm.beacons.length; i += BEACON_BATCH_SIZE) {
-      const chunk = report.leadArm.beacons.slice(i, i + BEACON_BATCH_SIZE);
+    for (let i = 0; i < beaconRows.length; i += BEACON_BATCH_SIZE) {
+      const chunk = beaconRows.slice(i, i + BEACON_BATCH_SIZE);
       const placeholders = chunk.map(() => `(?,?,?,?,?,?,?,?)`).join(",");
       const values: unknown[] = [];
       for (const beacon of chunk) {
         values.push(
           report.reportId,
-          canonicalLower,
+          beacon.canonical_domain,
           beacon.platform,
           beacon.format,
-          beacon.endpointHost,
-          isServerSideTaggingBeaconV3(beacon) ? 1 : 0,
-          beacon.identifierCategories.length > 0 ? 1 : 0,
-          beacon.requests
+          beacon.endpoint_host,
+          beacon.server_side_tagging,
+          beacon.has_identifiers,
+          beacon.request_count
         );
       }
       if (pendingToken) {
