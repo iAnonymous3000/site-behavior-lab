@@ -175,7 +175,6 @@ const SEAM_HELPER_USERS: Readonly<Record<string, readonly string[]>> = {
   "lib/scan-report-reader.ts": ["isSeamVisit"],
   "lib/scan-report-v1-projection.ts": ["refuseSeamVisit"],
   "lib/scan-report-v2-runtime-builder.ts": ["refuseSeamVisit"],
-  "lib/scan-report-v2-shadow-store.ts": ["refuseSeamVisit"],
   "lib/scan-report-view.ts": ["isSeamVisit"]
 };
 /**
@@ -291,7 +290,6 @@ test("no public module names the investigation seam, its mark or anything its mo
     "lib/redact-scan-report-v1.ts",
     "lib/report-store.ts",
     "lib/scan-report-v2-runtime-builder.ts",
-    "lib/scan-report-v2-shadow-store.ts",
     "scripts/v1-qualification-acquire.mjs",
     "scripts/repeatability-run.mjs",
     "scripts/calibration-study-acquire.mjs",
@@ -373,11 +371,9 @@ test("each module that refuses a seam visit imports its helper from the module t
   // And the modules it brings are what a refusing module is spared.
   const seamGraph = await collectRuntimeImportGraph("lib/investigation-seam.ts");
   for (const heavy of ["lib/fingerprint-observer.ts", "lib/scan-runtime.ts"]) assert.ok(seamGraph.has(heavy), heavy);
-  for (const file of ["lib/scan-report-v2-shadow-store.ts", "lib/verify-v2-shadow-cli.ts"]) {
-    const graph = await collectRuntimeImportGraph(file);
-    for (const heavy of ["lib/investigation-seam.ts", "lib/fingerprint-observer.ts", "lib/scan-runtime.ts"]) {
-      assert.equal(graph.has(heavy), false, `${file} reaches ${heavy}`);
-    }
+  const verifier = await collectRuntimeImportGraph("lib/verify-v2-shadow-cli.ts");
+  for (const heavy of ["lib/investigation-seam.ts", "lib/fingerprint-observer.ts", "lib/scan-runtime.ts"]) {
+    assert.equal(verifier.has(heavy), false, `the historical verifier reaches ${heavy}`);
   }
 });
 
@@ -444,7 +440,7 @@ test("the documented refusing steps and catching functions are the functions tha
   const docsFile = "docs/runtime-boundaries.md";
   const docs = await readFile(path.join(PROJECT_ROOT, docsFile), "utf8");
   const steps = refusingSteps(docs);
-  assert.ok(steps.length >= 7, `${docsFile} lists ${steps.length} refusing steps, so its table was not read`);
+  assert.ok(steps.length >= 6, `${docsFile} lists ${steps.length} refusing steps, so its table was not read`);
   const documented = steps.flatMap((step) => step.functions).sort();
   assert.equal(new Set(documented).size, documented.length, "one function is listed as two steps");
 
@@ -457,7 +453,7 @@ test("the documented refusing steps and catching functions are the functions tha
   assert.deepEqual(documented, calling.sort(), `${docsFile} must list exactly the functions that call a helper of lib/seam-visit-mark.ts`);
 
   const testNames = [...(await readFile(path.join(PROJECT_ROOT, "lib/investigation-seam.test.ts"), "utf8")).matchAll(/^test\("((?:[^"\\]|\\.)*)"/gm)].map((match) => match[1]);
-  assert.ok(testNames.length > 20, "the seam's test names were not read");
+  assert.ok(testNames.length >= 20, "the seam's test names were not read");
   for (const step of steps) {
     assert.notDeepEqual(step.tests, [], `${step.functions.join(", ")} is listed with no test`);
     for (const named of step.tests) {

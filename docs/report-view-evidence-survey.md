@@ -665,17 +665,19 @@ Steps 2 through 5 of the user-sequenced measurement kernel rollout landed:
   leaves its default state.
 - **Step 4 controlled (shadow) emission and its production receipt are
   complete.**
-  SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION=1 writes one redacted public r2 wire
-  per completed scan (create-only; build provenance required; failures are
-  diagnostics, never failed scans). Local development retains the filesystem
-  sink; Containers use an operator-only, build-pinned `v2-shadow/` R2 prefix
-  that is disjoint from public shares, with a required bucket-public-access
+  This describes the archived rollout. The writer has since been retired.
+  The local verifier still reads previously saved files.
+  At the time, SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION=1 wrote one redacted public r2 wire
+  per completed scan (create-only, with build provenance required). A failure produced a
+  diagnostic and did not fail the scan. Local development retained the filesystem
+  sink; Containers used an operator-only, build-pinned `v2-shadow/` R2 prefix
+  that was disjoint from public shares, with a required bucket-public-access
   preflight because a prefix is not an ACL. A local CLI deep-validates
   retrieved objects and summarizes only closed comparison metadata. Singles
-  emit one single wire;
-  comparisons emit one complete pair wire, with canonical semantic arms,
+  emitted one single wire;
+  comparisons emitted one complete pair wire, with canonical semantic arms,
   recorded AB/BA chronology, arm verification, pairValidity, per-family
-  comparability, and diff derived at build time. No partial per-arm artifact is
+  comparability, and diff derived at build time. No partial per-arm artifact was
   written. On 2026-07-13 the build-pinned production run retrieved and
   deep-validated one GPC, one Shields, and one consent comparison: all three
   pairs were eligible and intervention-verified, all six primary arms passed,

@@ -578,12 +578,9 @@ export class ScannerContainer extends Container<Env> {
     SITE_BEHAVIOR_LAB_REPORT_STORE_OPERATION_TIMEOUT_MS:
       this.env.SITE_BEHAVIOR_LAB_REPORT_STORE_OPERATION_TIMEOUT_MS ?? "30000",
     SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX: this.env.SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX ?? "",
-    // Shadow output is always the operator-only R2 prefix in Containers; the
-    // rollout controls are owned at the Worker boundary and forwarded exactly.
-    // Bucket-level public access is an operator preflight in the runbook.
-    SITE_BEHAVIOR_LAB_V2_SHADOW_BACKEND: "r2",
     SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION: this.env.SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION ?? "",
     SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS: this.env.SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS ?? "",
+    // Preserve obsolete flags for diagnostics. No writer or backend remains.
     SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION: this.env.SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION ?? "",
     // The front Worker is the public gate, but the container also enforces the
     // token (defense in depth). Cloudflare's deny-by-default egress switch is

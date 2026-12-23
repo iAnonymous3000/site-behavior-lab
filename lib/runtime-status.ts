@@ -41,11 +41,6 @@ import {
 import { LIVE_SCAN_CONTRACT_V3 } from "./v3/live-contract";
 import { asScanRuntimeHealth, type ScanRuntimeCapabilities } from "./scan-runtime-health";
 import {
-  V2_SHADOW_DIR_ENV,
-  V2_SHADOW_EMISSION_ENV,
-  v2ShadowStoreStatus
-} from "./scan-report-v2-shadow-store";
-import {
   resolveScannerEgressLabel,
   resolveScannerEgressRegion,
   SCANNER_EGRESS_REGION_ENV
@@ -158,8 +153,8 @@ export type RuntimeStatus = {
       reasons?: string[];
     };
     v2ShadowEmission: {
-      status: "enabled" | "disabled" | "misconfigured";
-      backend: "filesystem" | "r2" | "none";
+      status: "disabled" | "misconfigured";
+      backend: "none";
     };
   };
   capabilities: ScanRuntimeCapabilities;
@@ -199,8 +194,15 @@ export async function runtimeStatus(
   if (v3Maintenance.cleanup.consecutiveFailures >= 2) warnings.push("Expired share cleanup has failed repeatedly. Reads still enforce expiry.");
   const kernelAvailable = addressComparison.available();
   if (!kernelAvailable) warnings.push("Public address verification is unavailable. Scans are paused.");
-  const shadow = shadowRuntimeCheck();
-  warnings.push(...shadow.warnings);
+  const consentVerification = binaryFlagStatus(process.env[CONSENT_VERIFICATION_ENV]);
+  if (consentVerification === "misconfigured") {
+    warnings.push(`${CONSENT_VERIFICATION_ENV} must be 0, 1, or unset.`);
+  }
+  // Keep the production assertion meaningful while old flags still exist.
+  const shadowOff = binaryFlagStatus(process.env.SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION) === "disabled";
+  if (!shadowOff) {
+    warnings.push("SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION must be 0 or unset. The v2 shadow writer is retired and writes no artifacts.");
+  }
   const publicR2Config = publicR2ReportsReadiness();
   let publicR2Status = publicR2Config.status;
   if (publicR2Config.status === "misconfigured") {
@@ -326,11 +328,11 @@ export async function runtimeStatus(
       },
       scannerEgress: egressLabel.status,
       scannerEgressRegion: egressRegion.status,
-      consentVerification: shadow.consentVerification,
+      consentVerification,
       publicR2Reports: { status: publicR2Status },
       durableJobs: durableJobs.check,
       encryptedWatches: encryptedWatches.check,
-      v2ShadowEmission: shadow.emission
+      v2ShadowEmission: { status: shadowOff ? "disabled" : "misconfigured", backend: "none" }
     },
     capabilities: {
       singleScan: capability.singleScan,
@@ -857,52 +859,6 @@ function validDurableCoordinatorUrl(value: string | undefined): boolean {
   } catch {
     return false;
   }
-}
-
-function shadowRuntimeCheck(): {
-  consentVerification: "enabled" | "disabled" | "misconfigured";
-  emission: RuntimeStatus["checks"]["v2ShadowEmission"];
-  warnings: string[];
-} {
-  const warnings: string[] = [];
-  const consentFlag = binaryFlagStatus(process.env[CONSENT_VERIFICATION_ENV]);
-  const emissionFlag = binaryFlagStatus(process.env[V2_SHADOW_EMISSION_ENV]);
-  const store = v2ShadowStoreStatus();
-  const consentVerification = consentFlag;
-  let emissionStatus: RuntimeStatus["checks"]["v2ShadowEmission"]["status"] = emissionFlag;
-
-  if (consentFlag === "misconfigured") {
-    warnings.push(`${CONSENT_VERIFICATION_ENV} must be 0, 1, or unset.`);
-  }
-  if (emissionFlag === "misconfigured") {
-    warnings.push(`${V2_SHADOW_EMISSION_ENV} must be 0, 1, or unset.`);
-  }
-  if (emissionFlag === "enabled" && store.error !== null) {
-    emissionStatus = "misconfigured";
-    warnings.push(`The v2 shadow store is misconfigured and unavailable: ${store.error}`);
-  }
-  if (emissionFlag === "enabled" && consentFlag === "disabled") {
-    warnings.push(
-      `${CONSENT_VERIFICATION_ENV} is disabled; observe-mode r2 shadows cannot record the always-on consent detector outcome.`
-    );
-  }
-  if (
-    emissionFlag === "enabled" &&
-    store.sink === "filesystem" &&
-    process.env.NODE_ENV === "production" &&
-    !process.env[V2_SHADOW_DIR_ENV]?.trim()
-  ) {
-    warnings.push("Production filesystem shadow emission requires an explicit writable shadow directory.");
-  }
-
-  return {
-    consentVerification,
-    emission: {
-      status: emissionStatus,
-      backend: store.sink === "unavailable" ? "none" : store.sink
-    },
-    warnings
-  };
 }
 
 function binaryFlagStatus(value: string | undefined): "enabled" | "disabled" | "misconfigured" {

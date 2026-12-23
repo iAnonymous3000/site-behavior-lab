@@ -31,7 +31,6 @@ import { MAX_SCAN_DURATION_MS } from "./scan-deadlines";
 import { readStoredScanReport } from "./scan-report-reader";
 import { toPublicScanReportV1 } from "./scan-report-v1-projection";
 import { buildRuntimeComparisonScanReportV2R2, buildRuntimeScanReportV2R2 } from "./scan-report-v2-runtime-builder";
-import { writeV2ShadowArtifact } from "./scan-report-v2-shadow-store";
 import { readScanTransportPayload } from "./scan-report-view";
 import { closeSharedBrowserForTests, SCAN_SETUP_TIMEOUT_MESSAGE, scanSiteWithMeasurement, type ScanSiteOptions } from "./scanner";
 import { isSeamVisit, SEAM_VISIT_MARKER, SeamVisitRefusal } from "./seam-visit-mark";
@@ -662,7 +661,6 @@ async function markRefusals(): Promise<void> {
     assert.throws(() => redactScanReportV1(one), refusedAt("the v1 redactor"), what);
     assert.throws(() => toPublicScanReportV1(one), refusedAt("the v1 public projection"), what);
     assert.throws(() => toPublicScanReportV1(createGpcComparisonReport(one, ordinaryOn.result)), refusedAt("the v1 public projection"), `${what}, as the baseline`);
-    await assert.rejects(writeV2ShadowArtifact(one as unknown as Parameters<typeof writeV2ShadowArtifact>[0], buildEnv()), refusedAt("the shadow store"), what);
   }
   // A comparison of two unmarked copies that carries the key itself: only the redactor's check at its report's own entry can refuse it.
   const aroundClean = { ...createGpcComparisonReport(cleanResult, ordinaryOn.result), [SEAM_VISIT_MARKER]: INVESTIGATION_SEAM_VERSION } as unknown as ScanResult;
@@ -673,7 +671,6 @@ async function markRefusals(): Promise<void> {
   assert.equal(redactScanReportV1(createGpcComparisonReport(cleanResult, ordinaryOn.result)).report.reportType, "comparison");
   const projected = toPublicScanReportV1(cleanResult);
   assert.equal(isSeamVisit(projected), false);
-  await assert.rejects(writeV2ShadowArtifact(cleanResult as unknown as Parameters<typeof writeV2ShadowArtifact>[0], buildEnv()), (error) => !(error instanceof SeamVisitRefusal));
 
   // The two readers decline the mark, as they decline anything that is not a report, and take the same report without it.
   const projectedWithKey = { ...projected, [SEAM_VISIT_MARKER]: INVESTIGATION_SEAM_VERSION };

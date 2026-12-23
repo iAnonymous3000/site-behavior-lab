@@ -238,7 +238,7 @@ test("runtimeStatus reports degraded status for open local defaults", async () =
     assert.deepEqual(status.checks.publicR2Reports, { status: "disabled" });
     assert.deepEqual(status.checks.durableJobs, { requested: false, enabled: false, readiness: "disabled" });
     assert.deepEqual(status.checks.encryptedWatches, { requested: false, enabled: false, readiness: "disabled" });
-    assert.deepEqual(status.checks.v2ShadowEmission, { status: "disabled", backend: "filesystem" });
+    assert.deepEqual(status.checks.v2ShadowEmission, { status: "disabled", backend: "none" });
     assert.equal(status.warnings.length, 3);
   } finally {
     await rm(workDir, { recursive: true, force: true });
@@ -717,69 +717,30 @@ test("runtimeStatus rejects explicit egress regions outside the r2 text envelope
   assert.equal(status.warnings.some((warning) => warning.includes("r2-safe stable region")), true);
 });
 
-test("runtimeStatus exposes a configured private R2 shadow posture", async () => {
-  // Keep these credentials exclusive to the private shadow sink.
+test("retired shadow emission cannot report a working writer, even with complete R2 credentials", async () => {
   process.env[REPORT_STORE_BACKEND_ENV] = "filesystem";
   process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
   process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
   process.env[BUILD_COMMIT_ENV] = "a".repeat(40);
   process.env[CONSENT_VERIFICATION_ENV] = "1";
-  process.env[V2_SHADOW_EMISSION_ENV] = "1";
   process.env[V2_SHADOW_BACKEND_ENV] = "r2";
   process.env.SITE_BEHAVIOR_LAB_R2_BUCKET = "reports";
   process.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT = "https://acct.r2.cloudflarestorage.com";
   process.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID = "ak";
   process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY = "sk";
 
-  const status = await runtimeStatus(loadedAdblock);
-  assert.equal(status.status, "ok");
-  assert.equal(status.checks.consentVerification, "enabled");
-  assert.deepEqual(status.checks.v2ShadowEmission, { status: "enabled", backend: "r2" });
-  assert.deepEqual(status.warnings, []);
-});
-
-test("runtimeStatus degrades explicit shadow flag and sink misconfiguration", async () => {
-  process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
-  process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
-  process.env[BUILD_COMMIT_ENV] = "a".repeat(40);
-  process.env[CONSENT_VERIFICATION_ENV] = "1";
-  process.env[V2_SHADOW_EMISSION_ENV] = "1";
-  process.env[V2_SHADOW_BACKEND_ENV] = "r2";
-
-  const missingStore = await runtimeStatus(loadedAdblock);
-  assert.equal(missingStore.status, "degraded");
-  assert.deepEqual(missingStore.checks.v2ShadowEmission, { status: "misconfigured", backend: "none" });
-  assert.equal(missingStore.warnings.some((warning) => warning.includes("shadow store is misconfigured")), true);
-
-  process.env[V2_SHADOW_EMISSION_ENV] = "sometimes";
-  const badFlag = await runtimeStatus(loadedAdblock);
-  assert.equal(badFlag.status, "degraded");
-  assert.equal(badFlag.checks.v2ShadowEmission.status, "misconfigured");
-});
-
-test("runtimeStatus names consent verification required by observe-mode shadow emission", async () => {
-  process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
-  process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
-  process.env[BUILD_COMMIT_ENV] = "a".repeat(40);
-  process.env[V2_SHADOW_EMISSION_ENV] = "1";
-
-  const status = await runtimeStatus(loadedAdblock);
-  assert.equal(status.status, "degraded");
-  assert.equal(status.checks.consentVerification, "disabled");
-  assert.deepEqual(status.checks.v2ShadowEmission, { status: "enabled", backend: "filesystem" });
-  assert.equal(status.warnings.some((warning) => warning.includes("observe-mode r2 shadows")), true);
-});
-
-test("runtimeStatus refuses filesystem shadow readiness without full build provenance", async () => {
-  process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
-  process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
-  process.env[CONSENT_VERIFICATION_ENV] = "1";
-  process.env[V2_SHADOW_EMISSION_ENV] = "1";
-
-  const status = await runtimeStatus(loadedAdblock);
-  assert.equal(status.status, "degraded");
-  assert.deepEqual(status.checks.v2ShadowEmission, { status: "misconfigured", backend: "none" });
-  assert.equal(status.warnings.some((warning) => warning.includes("full 40-character Git commit")), true);
+  for (const flag of ["1", "sometimes", "0"]) {
+    process.env[V2_SHADOW_EMISSION_ENV] = flag;
+    const status = await runtimeStatus(loadedAdblock);
+    assert.equal(status.checks.consentVerification, "enabled");
+    assert.equal(status.status, flag === "0" ? "ok" : "degraded");
+    assert.deepEqual(status.checks.v2ShadowEmission, { status: flag === "0" ? "disabled" : "misconfigured", backend: "none" });
+    assert.equal(status.warnings.some(warning => warning.includes("shadow writer is retired")), flag !== "0");
+  }
+  process.env[CONSENT_VERIFICATION_ENV] = "broken";
+  const invalid = await runtimeStatus(loadedAdblock);
+  assert.equal(invalid.checks.consentVerification, "misconfigured");
+  assert.equal(invalid.status, "degraded");
 });
 
 test("runtimeStatus treats explicit open access as intentional, not a degradation", async () => {

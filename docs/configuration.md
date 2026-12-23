@@ -106,9 +106,8 @@ configuration. For the v3 storage and scan settings, use the
 |---|---|---|
 | `SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION` | unset | Legacy producer only. Enabled readback of consent state after a banner click and a post-choice reload attempt. The [v3 scanner](../lib/v3/scanner/run-arm.ts) runs its own consent probe independently of this flag. |
 | `SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS` | unset | Legacy v2/r2 producer gate. The live v3 scan route does not read it. Health still reports `checks.publicR2Reports.status`. Misconfiguration can degrade the legacy health indication. With durable jobs off it does not disable v3 scans. This flag is independent of the R2 storage backend. |
-| `SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION` | unset | Legacy producer only. Enabled separate redacted v2/r2 artifacts for operator verification. The v3 API does not publish shadow artifacts. |
-| `SITE_BEHAVIOR_LAB_V2_SHADOW_BACKEND` | `filesystem` | Legacy private artifact store. The Worker selects `r2` under `v2-shadow/`. A separate prefix provides no access control. Verify bucket privacy before handling archived reports. |
-| `SITE_BEHAVIOR_LAB_V2_SHADOW_DIR` | `.site-behavior-lab/v2-shadow` | Local directory for historical v2/r2 shadow artifacts. |
+| `SITE_BEHAVIOR_LAB_V2_SHADOW_EMISSION` | unset | Retired. Any value except `0` or empty reports a misconfiguration. The writer is gone and the health check reports no backend. |
+| `SITE_BEHAVIOR_LAB_V2_SHADOW_DIR` | `.site-behavior-lab/v2-shadow` | Read-only input directory for the historical v2/r2 artifact verifier. |
 | `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | unset | **No longer read:** the Worker omits this flag. The retired `POST /api/scan` route returned a job ID for polling. The v3 route answers synchronously. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:** the [job design](scan-job-model.md) relied on the retired submission and private Node routes. Keep this disabled. Health still checks its prerequisites when requested. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY` | unset | Legacy Worker-only secret. Encrypted active job payloads using a 32-byte key. Keep separate from all other credentials. |

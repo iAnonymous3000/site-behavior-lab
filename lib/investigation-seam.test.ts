@@ -45,7 +45,6 @@ import { toPublicScanReportV1 } from "./scan-report-v1-projection";
 import { makeScanRunV2R2 } from "./scan-report-v2-r2-fixtures";
 import { buildRuntimeComparisonScanReportV2R2, buildRuntimeScanReportV2R2 } from "./scan-report-v2-runtime-builder";
 import { scanMeasurementEnvelopeWithR2Run } from "./scan-report-v2-runtime-fixtures";
-import { writeV2ShadowArtifact } from "./scan-report-v2-shadow-store";
 import { publicWireForExportOrPersistence, readScanTransportPayload, type LoadedReport } from "./scan-report-view";
 import { isSeamVisit, refuseSeamOption, refuseSeamVisit, SEAM_VISIT_MARKER, SeamVisitRefusal } from "./seam-visit-mark";
 import type { ScanReport, ScanResult } from "./types";
@@ -519,24 +518,6 @@ test("the report store refuses a seam visit's result and every copy of one, alon
   const prepared = prepareScanReportBundle(clean);
   assert.equal(prepared.reportWire.toLowerCase().includes("seam"), false);
   assert.equal(prepared.sidecarWire.toLowerCase().includes("seam"), false);
-});
-
-test("the shadow store refuses a seam visit's result and every copy of one before it reads anything", async () => {
-  const { envelope } = seamEnvelope();
-  type Shadowed = Parameters<typeof writeV2ShadowArtifact>[0];
-  const marked: [string, unknown][] = [
-    ["the visit's own result", envelope.result],
-    ["the visit's own envelope", envelope],
-    ...COPIES.map(([what, copy]): [string, unknown] => [what, copy(envelope.result)])
-  ];
-  for (const [what, value] of marked) {
-    await assert.rejects(writeV2ShadowArtifact(value as Shadowed, BUILD_ENV), isRefusal, what);
-  }
-  // A visit that used no seam gets past that check, to the store's own.
-  await assert.rejects(
-    writeV2ShadowArtifact(cleanEnvelope().result as unknown as Shadowed, BUILD_ENV),
-    (error) => !(error instanceof SeamVisitRefusal)
-  );
 });
 
 // A JSON copy of a seam visit's result, as a private runner would write one
