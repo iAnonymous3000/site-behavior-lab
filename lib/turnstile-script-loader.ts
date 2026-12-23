@@ -59,13 +59,12 @@ export function createTurnstileScriptLoader(src: string, host: () => TurnstileSc
       active.document.head.appendChild(script);
     });
 
-    // Clear the shared promise on failure so the next mount retries instead of
-    // being handed the old rejection forever. The extra handler also keeps the
-    // rejection from being unhandled when no caller is waiting yet.
+    // Only share a pending attempt. A script load without the API must also be retryable.
     pending = attempt;
-    attempt.catch(() => {
+    const clear = () => {
       if (pending === attempt) pending = null;
-    });
+    };
+    void attempt.then(clear, clear);
     return attempt;
   };
 }

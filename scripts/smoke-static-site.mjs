@@ -3370,7 +3370,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
         await holdScan.promise;
         return route.abort("aborted");
       }
-      if (String(body.url || "").includes("127.0.0.1")) {
+      if (body.url === "https://blocked.invalid/") {
         return route.fulfill({
           status: 400,
           contentType: "application/json",
@@ -3415,6 +3415,18 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
       await assertVisitActions(panel);
       return start;
     };
+    // An interrupted lazy load must fail before the scanner spends a visit.
+    await page.locator("#url").fill("https://reader.invalid/");
+    const confirm = await review(1, 0);
+    const interrupt = route => route.request().resourceType() === "script" ? route.abort() : route.fallback();
+    await page.route("**/*", interrupt);
+    await confirm.click();
+    await expectText(page.locator(".error-banner"), "No visit was requested");
+    if (sentBodies.length) fail("an unavailable reader submitted a scan");
+    await page.unroute("**/*", interrupt);
+    await page.reload({ waitUntil: "networkidle" });
+    await page.locator(".run-mode-checking").waitFor({ state: "detached" });
+
     await page.locator("#url").fill("https://example.com/?token=smoke-secret#frag");
     const first = await review(1, 0);
     await expectText(page.getByRole("region", { name: "Review your visit" }), "query and fragment were removed");
@@ -3450,6 +3462,10 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     // Back to library restores EmptyState
     await page.getByRole("button", { name: "Back to library" }).click();
     await page.locator(".empty-state").waitFor({ state: "visible" });
+    await page.locator("#report:focus").waitFor();
+    if (await page.getByRole("link", { name: "Your last unlisted report" }).getAttribute("href") !== permalinkHref) {
+      fail("leaving a live report discarded the unlisted link");
+    }
 
     // GPC comparison forces baseline gpcEnabled=false + comparisons=["gpc"]
     await page.getByRole("button", { name: "GPC diff", exact: true }).click();
@@ -3476,6 +3492,8 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     await page.getByRole("button", { name: "Single", exact: true }).click();
     await assertScanNotice(page);
     await expectText(page.locator("#scan-loading-title"), "Running GPC comparison visits");
+    await expectText(page.locator(".loading-state"), cancelledUrl);
+    if (/typing|typed|synthetic input/i.test(await page.locator(".loading-state").innerText())) fail("disabled typing appeared in progress");
     await page.getByRole("button", { name: "Stop waiting", exact: true }).click();
     const cancelled = page.locator('.error-banner[role="status"]');
     await page.locator('.error-banner[role="status"]:focus').waitFor({ timeout: 10_000 });
@@ -3492,9 +3510,16 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     // Private-target failure renders friendly cause text in .error-banner
     await page.locator("#url").fill("http://127.0.0.1:3000/");
     await page.getByRole("button", { name: "Single", exact: true }).click();
+    await page.getByRole("button", { name: "Plan visit", exact: true }).click();
+    await page.locator("#url-error").waitFor();
+    if (sentBodies.length !== 3 || await page.locator("#visit-heading").count()) fail("literal private target reached review");
+    await page.locator("#url").fill("https://blocked.invalid/");
     await (await review(1, 3)).click();
     await page.locator(".error-banner").waitFor({ state: "visible", timeout: 10_000 });
     await expectText(page.locator(".error-banner"), "The scanner only visits public web pages");
+    await expectText(page.locator(".error-banner"), "https://blocked.invalid/");
+    await page.getByRole("button", { name: "Forget link in this tab" }).click();
+    if (await page.getByRole("link", { name: "Your last unlisted report" }).count()) fail("forget kept the link");
 
     await assertNoWrites();
     pass("homepage live scan submits through /api/v3/scan, renders ReportViewV3 with permalink/copy, and surfaces declared errors");

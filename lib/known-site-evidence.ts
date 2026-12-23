@@ -19,13 +19,17 @@ function comparableHost(url: URL): string {
 }
 
 /** The corpus site the typed host equals or sits under (host suffix only; the path is ignored). */
-export function matchingKnownSite<T extends { domain: string }>(value: string, knownSites: readonly T[]): T | null {
+export function matchingKnownSite<T extends { domain: string; hostOnly?: boolean }>(value: string, knownSites: readonly T[]): T | null {
   const typed = typedHttpUrl(value);
   if (!typed) return null;
   const hostname = comparableHost(typed);
   let match: T | null = null;
   for (const site of knownSites) {
     if (hostname === site.domain) return site;
+    if (site.hostOnly) {
+      if (hostname === "www." + site.domain) match = site;
+      continue;
+    }
     if (hostname.endsWith(`.${site.domain}`) && site.domain.length > (match?.domain.length ?? 0)) match = site;
   }
   return match;

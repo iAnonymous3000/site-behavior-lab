@@ -1,4 +1,5 @@
 import { isPublishedAddressShape } from "./connection-inspection-address";
+import { isIpAddress, isPublicIpAddress } from "./ip-safety";
 import { REPORT_ID_PATTERN } from "./report-validation";
 import type { ComparisonRunMode } from "./run-mode-copy";
 import { SCROLL_CHECK_REQUEST_VALUE } from "./scroll-check-request";
@@ -22,8 +23,8 @@ export function isScannableHostname(hostname: string): boolean {
   // host may not contain (spaces, control characters) rather than failing the parse.
   if (hostname.includes("%")) return false;
   if (/[\s_]/.test(hostname)) return false;
-  // Bracketed IPv6 and dotted IPv4/registrable names only.
-  if (hostname.startsWith("[") && hostname.endsWith("]")) return true;
+  if (isIpAddress(hostname)) return isPublicIpAddress(hostname);
+  if (/(?:^|\.)(?:local|localhost|internal)\.?$/i.test(hostname)) return false;
   if (!hostname.includes(".")) return false;
   // A trailing-dot root is fine; empty labels ("a..b", ".a", "a.") are not.
   const labels = hostname.replace(/\.$/, "").split(".");

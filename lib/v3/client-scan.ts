@@ -66,7 +66,7 @@ type ScanModeOptions = {
 };
 
 /** Use the same effective mode for the submitted body and its progress text. */
-export function submittedRunMode(input: ScanModeOptions): RunMode {
+export function submittedRunMode(input: ScanModeOptions): Exclude<RunMode, "consent"> {
   if (input.form.compareConsent) throw new Error("Hosted scans observe consent controls only.");
   if (input.gpcComparisonEnabled && input.form.compareGpc) return "gpc";
   if (input.shieldsComparisonEnabled && input.form.compareShields) return "shields";
@@ -127,6 +127,7 @@ type SubmissionOptions = {
   advertisedScannerVersion?: string;
   signal?: AbortSignal;
   resolveApiUrl: (path: string) => string;
+  prepareViewer?: () => Promise<unknown>;
   fetcher?: V3RuntimeScanFetcher;
   responseConnectTimeoutMs?: number;
   responseOperationTimeoutMs?: number;
@@ -145,6 +146,30 @@ export function submitV3RuntimeScan(options: ScanModeOptions & SubmissionOptions
   });
 }
 
+// A missing client chunk must not consume a visit. Bound preparation
+// separately from the time allowed for the scanner to send its reply.
+async function prepareReaders(options: SubmissionOptions) {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const stopped = Promise.withResolvers<never>();
+  const abort = () => stopped.reject(signal?.reason);
+  signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(() => stopped.reject(new Error("timeout")), CLIENT_FETCH_OPERATION_TIMEOUT_MS);
+  try {
+    const [reader] = await Promise.race([
+      Promise.all([import("./validate-live-response"), options.prepareViewer?.()]),
+      stopped.promise
+    ]);
+    return reader.validateLiveResponseV3;
+  } catch {
+    signal?.throwIfAborted();
+    throw new Error("The report reader could not load. No visit was requested. Reload this page before trying again.");
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
 /** Both forms share submission, interruption, byte limits and receipt checks.
  * Never send this random correlation id to the target or put it in the report. */
 export async function submitV3Visit(options: SubmissionOptions & {
@@ -155,6 +180,8 @@ export async function submitV3Visit(options: SubmissionOptions & {
   const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
   const expectedScannerVersion = options.advertisedScannerVersion ?? LIVE_SCAN_CONTRACT_V3.scannerVersion;
   if (!supportsLiveReceiptV3(expectedScannerVersion)) throw new Error(LIVE_UPDATE_MESSAGE);
+  const validateLiveResponseV3 = await prepareReaders(options);
+  options.signal?.throwIfAborted();
   const body = { ...options.body, requestId, expectedScannerVersion, receiptVersion: LIVE_SCAN_CONTRACT_V3.receiptVersion };
   const connectTimeoutMs = options.responseConnectTimeoutMs ?? scanResponseDeadlineMsV3(body.comparisons.length);
   const operationTimeoutMs =
@@ -220,7 +247,6 @@ export async function submitV3Visit(options: SubmissionOptions & {
   }
 
   const received = Date.now();
-  const { validateLiveResponseV3 } = await import("./validate-live-response");
   options.signal?.throwIfAborted();
   return validateLiveResponseV3(payload, body, started, received, options.advertisedMaxAgeDays);
 }

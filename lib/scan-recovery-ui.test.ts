@@ -151,6 +151,32 @@ test("homepage scan UI exposes polite cancellation and dismissible recovery bann
   assert.match(hook, /function cancelActiveScan\(\): void[\s\S]*operationOwnerRef\.current\.cancelCurrent\(\)[\s\S]*setScanNotice\(STOPPED_WAITING_V3\)/);
   assert.match(hook, /function dismissBanner\(\): void/);
   assert.match(banner, /Dismiss/);
-  assert.match(app, /onDismiss=\{dismissBanner\}/);
+  assert.match(app, /if \(submittedUrl\) return dismissBanner\(\);/);
+  assert.match(app, /document\.getElementById\("report-tools"\)/);
   assert.match(app, /onCancel=\{scanning \? cancelActiveScan : undefined\}/);
+});
+
+test("unavailable or interrupted readers cannot spend a visit", async () => {
+  const controller = new AbortController();
+  let posts = 0;
+  const request = (prepareViewer: () => Promise<unknown>) => submitV3RuntimeScan({
+    targetUrl: "https://site.example/",
+    form: baseForm({}),
+    gpcComparisonEnabled: false,
+    shieldsComparisonEnabled: false,
+    scannerRequiresAccessKey: false,
+    turnstileRequired: false,
+    turnstileToken: "",
+    resolveApiUrl: p => p,
+    signal: controller.signal,
+    prepareViewer,
+    fetcher: async () => { posts++; throw new Error("unexpected request"); }
+  });
+  await assert.rejects(request(async () => { throw new Error("missing chunk"); }), /No visit was requested/);
+  const load = Promise.withResolvers<void>();
+  const interrupted = request(() => load.promise);
+  controller.abort();
+  await assert.rejects(interrupted, { name: "AbortError" });
+  load.resolve();
+  assert.equal(posts, 0);
 });

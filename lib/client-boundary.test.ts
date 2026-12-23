@@ -220,11 +220,11 @@ test("Inspect this connection keeps the public-suffix list and the recorder out 
     ["./connection-inspection-address", "./connection-inspection-copy", "./scan-prefill", "./types"]
   );
   assert.ok(/^type\s/.test(linkImports.find((entry) => entry.from === "./types")?.clause ?? ""), "the minter imports the row only as a type");
-  // The prefill parser checks an address by its shape only, and a check by
-  // the request contract's one value, which imports nothing.
+  // Private literals are rejected in the browser. The shared IP checks pull in no resolver.
+  assert.deepEqual(importsOf(read("lib", "ip-safety.ts")), []);
   assert.deepEqual(
     importsOf(read("lib", "scan-prefill.ts")).map((entry) => entry.from).sort(),
-    ["./connection-inspection-address", "./report-validation", "./run-mode-copy", "./scroll-check-request"]
+    ["./connection-inspection-address", "./ip-safety", "./report-validation", "./run-mode-copy", "./scroll-check-request"]
   );
   assert.deepEqual(importsOf(read("lib", "scroll-check-request.ts")), []);
   // No client entry point or component reaches the recorder, which holds the

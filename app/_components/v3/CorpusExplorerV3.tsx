@@ -412,12 +412,15 @@ export function CorpusExplorerV3({
                 )}
 
                 {turnstileRequired && turnstileSiteKeyConfigured && (
+                  <div className="turnstile-row">
                   <TurnstileCheckV3
+                    retryClass={styles.btn} retryLabel="Retry browser check"
                     siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
                     resetNonce={turnstileResetNonce}
                     onToken={setTurnstileToken}
                     onError={setTurnstileError}
                   />
+                  </div>
                 )}
 
                 {awaitingTurnstile && !turnstileError && (

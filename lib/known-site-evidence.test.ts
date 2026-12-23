@@ -214,7 +214,7 @@ test("the form wires the note, the one submit button and the arrival as the copy
   const review = source("app/_components/visit-review.tsx");
   holds(review, /scanShareNotice\(maxAgeDays\)/, "confirmation states the scanner's expiry");
   holds(review, /type="button" disabled=\{disabled\} onClick=\{onConfirm\}/, "confirmation is never an implicit form submission");
-  const note = controls.slice(controls.indexOf('id="saved-page-match" role="status">'), controls.indexOf('<div className="run-mode-row"'));
+  const note = controls.slice(controls.indexOf('id="saved-page-match">'), controls.indexOf('<div className="run-mode-row"'));
   holds(note, /formatKnownEvidenceDate\(knownSite\.scannedAt\)/, "the report names its date");
   holds(note, /displayPublicUrl\(savedPage\)/, "the measured address is visible");
   holds(note, /knownEvidenceDifference\(\{ comparison \}\)/, "the difference reflects the chosen mode");
@@ -226,9 +226,9 @@ test("the form wires the note, the one submit button and the arrival as the copy
     "the hook records the address and holds the mode a prefill asked for inside the accepted-target branch"
   );
   assert.equal(hook.match(/setForm\(\(current\) => \(\{ \.\.\.current, url: normalized \}\)\)/g)?.length, 1, "one normalization of the URL in the form");
-  holds(hook, /setReviewInput\(\{ url: normalized, removed \}\)/, "the review records whether parameters were removed");
+  holds(hook, /setReviewInput\(\{ url: normalized, removed, settings \}\)/, "the review records whether parameters were removed");
   holds(controls, /removed=\{reviewRemoved\}/, "the review does not infer URL changes from its translated notice");
-  const held = hook.slice(hook.indexOf("if (heldMode === null) return;"), hook.indexOf("function resetTurnstileIfRequired"));
+  const held = hook.slice(hook.indexOf("if (heldMode === null || !scannerHealth) return;"), hook.indexOf("function resetTurnstileIfRequired"));
   holds(held, /heldRunModeOutcome\(\{\s*requested: heldMode,\s*awaitingScannerHealth: policy\.awaitingScannerHealth,/, "the held mode waits for the scanner's health");
   holds(held, /if \(outcome === "hold"\) return;\s*setHeldMode\(null\);/, "the held mode is applied once");
   assert.ok(!/runScan|handleSubmit|requestSubmit|submitV3RuntimeScan|\.click\(/.test(held), "expected applying a held mode never to submit");

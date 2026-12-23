@@ -337,10 +337,10 @@ test("hostnames Chromium salvages from malformed input are refused", () => {
     assert.equal(isScannableHostname(hostname), false, hostname);
   }
   // And the same predicate still accepts every real target shape.
-  for (const hostname of ["example.com", "xn--mnchen-3ya.de", "sub.example.co.uk", "example.com.", "[::1]"]) {
+  for (const hostname of ["example.com", "xn--mnchen-3ya.de", "sub.example.co.uk", "example.com.", "[2606:4700:4700::1111]"]) {
     assert.equal(isScannableHostname(hostname), true, hostname);
   }
-  for (const hostname of ["", "example", "localhost", "a..b", ".example.com"]) {
+  for (const hostname of ["", "example", "localhost", "[::1]", "127.0.0.1", "10.0.0.12", "site.local", "x.INTERNAL.", "sub.localhost", "a..b", ".example.com"]) {
     assert.equal(isScannableHostname(hostname), false, hostname);
   }
 });

@@ -76,7 +76,7 @@ test("interactive report transitions move focus to the replacement result region
   const home = source("app/site-behavior-app.tsx");
   const permalink = source("app/reports/[id]/saved-report-client.tsx");
 
-  assert.match(home, /if \(loaded\) reportRegionRef\.current\?\.focus\(\)/);
+  assert.match(home, /if \(loaded\) \{\s*reportRegionRef\.current\?\.focus\(\);\s*reportRegionRef\.current\?\.scrollIntoView/);
   assert.match(home, /<section aria-label="Results" id="report" ref=\{reportRegionRef\} tabIndex=\{-1\}>/);
   assert.match(permalink, /if \(loaded\) evidenceExplorerRef\.current\?\.focus\(\)/);
   assert.match(permalink, /aria-label="Interactive evidence explorer"[\s\S]*ref=\{evidenceExplorerRef\}[\s\S]*tabIndex=\{-1\}/);

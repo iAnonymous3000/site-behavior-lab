@@ -10,7 +10,7 @@ import {
   STATIC_LIVE_SCAN_ENABLED,
   scannerApiUrl
 } from "../client-runtime";
-import type { ComparisonRunMode, RunMode } from "@/lib/run-mode-copy";
+import type { ComparisonRunMode } from "@/lib/run-mode-copy";
 import {
   heldRunModeOutcome,
   INVALID_SCAN_URL_MESSAGE,
@@ -33,6 +33,7 @@ import type { ScanRuntimeHealth } from "@/lib/scan-runtime-health";
 import type { LoadedReport } from "@/lib/scan-report-view";
 import { SINGLE_VISIT_DEFAULTS } from "@/lib/v3/browser-plans";
 import { STOPPED_WAITING_V3, submittedRunMode, submitV3RuntimeScan, type V3LiveScanResult } from "@/lib/v3/client-scan";
+import { useLeaveWarning } from "../investigate/use-leave-warning";
 
 const INITIAL_SCAN_FORM: ScanFormState = { ...SINGLE_VISIT_DEFAULTS, url: "", accessKey: "" };
 
@@ -41,6 +42,7 @@ type UseScanRuntimeOptions = {
   initialLoaded: LoadedReport | null;
   initialError: string | null;
   initialLoading: boolean;
+  prepareViewer: () => Promise<unknown>;
 };
 
 type ScanLifecycleOperationKind = "submit";
@@ -55,14 +57,21 @@ export function useScanRuntime({
   reportPage,
   initialLoaded,
   initialError,
-  initialLoading
+  initialLoading,
+  prepareViewer
 }: UseScanRuntimeOptions) {
   const [form, setForm] = useState<ScanFormState>(INITIAL_SCAN_FORM);
   const [loaded, setLoaded] = useState<LoadedReport | null>(initialLoaded);
   const [liveV3Result, setLiveV3Result] = useState<V3LiveScanResult | null>(null);
   const [error, setError] = useState<string | null>(initialError);
   const [loading, setLoading] = useState(initialLoading);
-  const [submittedMode, setSubmittedMode] = useState<RunMode | null>(null);
+  const [submitted, setSubmitted] = useState<{
+    mode: ReturnType<typeof submittedRunMode>; activeInputProbe: boolean;
+  } | null>(null);
+  const [submittedUrl, setSubmittedUrl] = useState("");
+  const [lastSharePath, setLastSharePath] = useState<string | null>(null);
+  const [reviewNotice, setReviewNotice] = useState("");
+  useLeaveWarning(submitted !== null);
   // A completed lifecycle action that the visitor asked for is not an error. Routing
   // it through `error` would style stopping the local wait as a server failure.
   const [scanNotice, setScanNotice] = useState<string | null>(null);
@@ -77,7 +86,7 @@ export function useScanRuntime({
   // Bumped after every network scan attempt: Turnstile tokens are single-use.
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [urlNotice, setUrlNotice] = useState("");
-  const [reviewInput, setReviewInput] = useState<{ url: string; removed: boolean } | null>(null);
+  const [reviewInput, setReviewInput] = useState<{ url: string; removed: boolean; settings: string } | null>(null);
   const reviewUrl = reviewInput?.url;
   const [urlError, setUrlError] = useState("");
   // The address a site's own "Scan ... again" link prefilled, so the form can
@@ -88,6 +97,10 @@ export function useScanRuntime({
 
   useEffect(() => {
     if (reportPage) return;
+    // Preserve typing that preceded hydration. A supplied scan link is
+    // applied separately and still takes precedence on first load.
+    const entered = document.querySelector<HTMLInputElement>("#url")?.value;
+    if (entered) setForm(current => current.url ? current : { ...current, url: entered });
     try {
       // Remove any legacy browser copy of a deployment-wide credential.
       localStorage.removeItem("sbl-access-key");
@@ -188,18 +201,23 @@ export function useScanRuntime({
   });
 
   useEffect(() => {
+    if (!scannerHealth) return;
     setForm((current) => ({
       ...current,
       compareGpc: current.compareGpc && policy.gpcComparisonEnabled,
       compareShields: current.compareShields && policy.shieldsComparisonEnabled
     }));
-  }, [policy.gpcComparisonEnabled, policy.shieldsComparisonEnabled]);
+  }, [scannerHealth, policy.gpcComparisonEnabled, policy.shieldsComparisonEnabled]);
 
   // A change of visit conditions needs a fresh review. Completing the
   // challenge or entering the scanner access key does not change the visit.
+  const settings = JSON.stringify([form.device, form.region, form.gpcEnabled, form.compareGpc,
+    form.compareShields, form.shieldsStrength, form.activeInputProbe]);
   useEffect(() => {
+    if (!reviewInput || reviewInput.settings === settings) return;
     setReviewInput(null);
-  }, [form.device, form.region, form.gpcEnabled, form.compareGpc, form.compareShields, form.shieldsStrength, form.activeInputProbe]);
+    setReviewNotice("Visit settings changed. Plan the visit again to review them.");
+  }, [reviewInput, settings]);
 
   // A mode a scan link asked for is applied once, after health answers: the
   // effect above clears any comparison set before then, since a static build
@@ -207,7 +225,7 @@ export function useScanRuntime({
   // or keeps Single beside the run control's unavailable note. It never
   // submits: only the visitor's own press of the button does.
   useEffect(() => {
-    if (heldMode === null) return;
+    if (heldMode === null || !scannerHealth) return;
     const outcome = heldRunModeOutcome({
       requested: heldMode,
       awaitingScannerHealth: policy.awaitingScannerHealth,
@@ -230,7 +248,7 @@ export function useScanRuntime({
       compareShields: outcome === "select" && heldMode === "shields"
     }));
   }, [
-    heldMode,
+    heldMode, scannerHealth,
     policy.awaitingScannerHealth,
     policy.gpcComparisonEnabled,
     policy.shieldsComparisonEnabled
@@ -247,6 +265,7 @@ export function useScanRuntime({
     // synchronous owner is authoritative; a duplicate does not mutate UI or
     // send another POST.
     if (operationOwnerRef.current.current() !== null) return;
+    setSubmittedUrl(targetUrl);
     if (!LIVE_SCAN_ENABLED) {
       setLoading(false);
       setLoaded(null);
@@ -293,7 +312,7 @@ export function useScanRuntime({
       gpcComparisonEnabled: policy.gpcComparisonEnabled,
       shieldsComparisonEnabled: policy.shieldsComparisonEnabled
     };
-    setSubmittedMode(submittedRunMode(modeOptions));
+    setSubmitted({ mode: submittedRunMode(modeOptions), activeInputProbe: form.activeInputProbe });
     setError(null);
     setScanNotice(null);
     setLoaded(null);
@@ -302,6 +321,7 @@ export function useScanRuntime({
     try {
       const result = await submitV3RuntimeScan({
         targetUrl,
+        prepareViewer,
         ...modeOptions,
         advertisedMaxAgeDays: policy.shareReportMaxAgeDays,
         advertisedScannerVersion: scannerHealth?.liveScan?.scannerVersion,
@@ -313,6 +333,7 @@ export function useScanRuntime({
       });
       assertClientOperationOwner(operationOwnerRef.current, operation);
       setLiveV3Result(result);
+      setLastSharePath(result.sharePath);
     } catch (scanError) {
       if (!operationOwnerRef.current.owns(operation) || isAbortError(scanError)) return;
       setError(
@@ -324,7 +345,7 @@ export function useScanRuntime({
       if (!operationOwnerRef.current.owns(operation)) return;
       operationOwnerRef.current.release(operation);
       setLoading(false);
-      setSubmittedMode(null);
+      setSubmitted(null);
       resetTurnstileIfRequired();
     }
   }
@@ -334,14 +355,20 @@ export function useScanRuntime({
     if (!cancelled) return;
     resetTurnstileIfRequired();
     setLoading(false);
-    setSubmittedMode(null);
+    setSubmitted(null);
     setError(null);
     setScanNotice(STOPPED_WAITING_V3);
   }
 
+  function clearScanFeedback() {
+    setReviewNotice("");
+    setSubmittedUrl("");
+    setScanNotice(null);
+  }
+
   function dismissBanner(): void {
     setError(null);
-    setScanNotice(null);
+    clearScanFeedback();
     window.requestAnimationFrame(() => (document.getElementById("url") ?? document.getElementById("report"))?.focus());
   }
 
@@ -355,6 +382,7 @@ export function useScanRuntime({
     if (operationOwnerRef.current.current() !== null) return;
     const trimmed = form.url.trim();
     setReviewInput(null);
+    setReviewNotice("");
     // A rejected URL never reaches the network, so it is a field-level problem and
     // stays in the field. Mirroring it into `error` would raise the recovery banner,
     // pull focus out of the field the visitor still has to correct, announce the
@@ -379,7 +407,7 @@ export function useScanRuntime({
         ? "Removed the query string and fragment from the URL for privacy before scanning."
         : ""
     );
-    setReviewInput({ url: normalized, removed });
+    setReviewInput({ url: normalized, removed, settings });
   }
 
   function confirmVisit() {
@@ -396,6 +424,7 @@ export function useScanRuntime({
 
   function useExample(url: string) {
     setReviewInput(null);
+    setReviewNotice("");
     setPrefilledUrl(null);
     setForm((current) => ({ ...current, url: `https://${url}` }));
     setUrlNotice("");
@@ -420,8 +449,9 @@ export function useScanRuntime({
     setError,
     loading,
     setLoading,
-    scanning: submittedMode !== null,
-    submittedMode,
+    scanning: submitted !== null,
+    submitted, submittedUrl, lastSharePath, clearScanFeedback, reviewNotice,
+    forgetLastLink: () => setLastSharePath(null),
     scanNotice,
     turnstileToken,
     turnstileResetNonce,
@@ -429,12 +459,13 @@ export function useScanRuntime({
     urlNotice,
     urlError,
     prefilledUrl,
-    reviewUrl: reviewUrl === form.url ? reviewUrl : null,
+    reviewUrl: reviewInput?.settings === settings && reviewUrl === form.url ? reviewUrl : null,
     reviewRemoved: reviewInput?.removed === true,
     closeReview,
     confirmVisit,
     clearUrlNotice: () => {
       setReviewInput(null);
+      setReviewNotice("");
       setPrefilledUrl(null);
       setHeldMode(null);
       setUrlNotice("");

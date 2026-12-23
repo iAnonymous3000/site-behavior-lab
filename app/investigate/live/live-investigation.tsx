@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
-import { TurnstileWidget } from "@/app/_components/scan-controls";
+import { TurnstileCheckV3 } from "@/app/_components/v3/TurnstileCheckV3";
 import { LIVE_SCAN_API_BASE, LIVE_SCAN_ENABLED, LIVE_SCAN_TURNSTILE_SITE_KEY, scannerApiUrl } from "@/app/client-runtime";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import { proposal } from "@/lib/v3/cases/proposal";
@@ -210,8 +210,8 @@ export function LiveInvestigation({ base }: { base: string }) {
                   <span>I have permission to test <strong><bdi>{origin || "this website"}</bdi></strong> and authorize these checks.</span>
                 </label>
                 {!!widget && <p className={s.muted}>Confirming permission loads Cloudflare Turnstile for abuse prevention.</p>}
-                {authorized && widget && <TurnstileWidget siteKey={widget} resetNonce={0}
-                  onToken={value => { setToken(value); if (value) setError(""); }} onError={setError} />}
+                {authorized && widget && <TurnstileCheckV3 siteKey={widget} resetNonce={0}
+                  onToken={setToken} onError={message => setError(message ?? "")} />}
                 {!widget && <details><summary>Scanner access key, if required</summary>
                   <label className={c.field}>Access key<input type="password" autoComplete="off" value={key}
                     onChange={e => setKey(e.currentTarget.value)} /></label>

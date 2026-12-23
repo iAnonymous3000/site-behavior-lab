@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import styles from "@/app/v3/v3.module.css";
 import {
   createTurnstileScriptLoader,
   type TurnstileScriptDocument
@@ -43,12 +42,14 @@ export function TurnstileCheckV3({
   siteKey,
   resetNonce,
   onToken,
-  onError
+  onError, retryClass = "ghost-button", retryLabel = "Try the check again"
 }: {
   siteKey: string;
   resetNonce: number;
   onToken: (token: string) => void;
   onError: (message: string | null) => void;
+  retryClass?: string;
+  retryLabel?: string;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
@@ -82,15 +83,20 @@ export function TurnstileCheckV3({
     loadTurnstileScript()
       .then(() => {
         const api = getWindowTurnstile();
-        if (cancelled || widgetIdRef.current || !containerRef.current || !api) return;
+        if (cancelled || widgetIdRef.current || !containerRef.current) return;
+        if (!api) throw new Error("Browser check unavailable");
+        setLoadFailed(false);
+        onErrorRef.current(null);
         widgetIdRef.current = api.render(containerRef.current, {
           sitekey: siteKey,
           size: widgetSize,
           callback: (token) => {
+            if (cancelled) return;
             onErrorRef.current(null);
             onTokenRef.current(token);
           },
           "error-callback": () => {
+            if (cancelled) return;
             onTokenRef.current("");
             const currentApi = getWindowTurnstile();
             if (widgetIdRef.current && currentApi) {
@@ -98,11 +104,12 @@ export function TurnstileCheckV3({
                 currentApi.reset(widgetIdRef.current);
               } catch {}
             }
-            onErrorRef.current("Browser verification could not be completed. Retry the check below.");
+            onErrorRef.current("Browser verification could not be completed. Complete the check again.");
           },
-          "expired-callback": () => onTokenRef.current(""),
-          "timeout-callback": () => onTokenRef.current("")
+          "expired-callback": () => { if (!cancelled) onTokenRef.current(""); },
+          "timeout-callback": () => { if (!cancelled) onTokenRef.current(""); }
         });
+        if (!widgetIdRef.current) throw new Error("Browser check unavailable");
       })
       .catch(() => {
         if (cancelled) return;
@@ -117,9 +124,9 @@ export function TurnstileCheckV3({
         try {
           api.remove(widgetIdRef.current);
         } catch {}
-        widgetIdRef.current = null;
-        onTokenRef.current("");
       }
+      widgetIdRef.current = null;
+      onTokenRef.current("");
     };
   }, [siteKey, attempt, widgetSize]);
 
@@ -135,21 +142,22 @@ export function TurnstileCheckV3({
   }, [resetNonce]);
 
   return (
-    <div style={{ marginTop: 12, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-      <div ref={containerRef} />
+    <>
+      <div className="turnstile-widget" tabIndex={-1} ref={containerRef} />
       {loadFailed && (
         <button
           type="button"
-          className={styles.btn}
+          className={retryClass}
           onClick={() => {
+            containerRef.current?.focus();
             setLoadFailed(false);
             onError(null);
             setAttempt((n) => n + 1);
           }}
         >
-          Retry browser check
+          {retryLabel}
         </button>
       )}
-    </div>
+    </>
   );
 }

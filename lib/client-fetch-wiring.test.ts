@@ -133,7 +133,7 @@ test("a Turnstile failure cannot tear down a scan that is still running", () => 
 });
 
 test("Turnstile follows its measured container across the 300px responsive boundary", () => {
-  const controls = source("app/_components/scan-controls.tsx");
+  const controls = source("app/_components/v3/TurnstileCheckV3.tsx");
 
   assert.match(controls, /new ResizeObserver/);
   assert.match(controls, /selectTurnstileWidgetSize\(width\)/);

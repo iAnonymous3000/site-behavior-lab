@@ -162,7 +162,7 @@ export function scannerStatusText(health: ScanRuntimeHealth | null, error: strin
   const dayLimit = health.limits?.publicScanRateLimitPerDay;
   const limits =
     typeof minuteLimit === "number" && typeof dayLimit === "number"
-      ? ` Rate-limited to ${minuteLimit} scan tokens/min and ${dayLimit}/day per client.`
+      ? ` Limited to ${minuteLimit} visits per minute and ${dayLimit} per day per client. A comparison uses two visits.`
       : " Rate-limited per client.";
   const comparisons = [
     health.capabilities?.gpcComparison ? "GPC" : null,
@@ -179,10 +179,11 @@ export function scannerStatusText(health: ScanRuntimeHealth | null, error: strin
       ? " Brave Shields classification is unavailable on this scanner."
       : "";
 
+  const warning = health.status === "ok" ? "" : " The scanner reports a maintenance warning. Visits remain available.";
   if (health.openAccess) {
-    return `Public scanner ready. No access key required.${limits}${comparison}${storage}${adblock}`;
+    return `Public scanner ready. No access key required.${limits}${comparison}${storage}${adblock}${warning}`;
   }
-  return `Scanner ready. Access key required.${comparison}${storage}${adblock}`;
+  return `Scanner ready. Access key required.${comparison}${storage}${adblock}${warning}`;
 }
 
 /**

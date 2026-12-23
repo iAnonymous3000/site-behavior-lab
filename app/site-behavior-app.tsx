@@ -1,7 +1,6 @@
 "use client";
 
-import { Check, Copy, FileJson } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   PageGraphR2UploadButton,
   ReportUploadButton,
@@ -52,9 +51,9 @@ const LazyStaticReportGallery = lazy(() =>
 const LazyReportRenderer = lazy(() =>
   import("./_components/report-renderer").then((module) => ({ default: module.ReportRenderer }))
 );
-const LazyReportViewV3 = lazy(() =>
-  import("./_components/v3/ReportViewV3").then((module) => ({ default: module.ReportViewV3 }))
-);
+const prepareViewer = () =>
+  import("./_components/v3/ReportViewV3").then(module => ({ default: module.ReportViewV3 }));
+const LazyReportViewV3 = lazy(prepareViewer);
 
 const V3_LOCATION = {
   staticExport: STATIC_EXPORT,
@@ -65,7 +64,7 @@ const V3_LOCATION = {
 // Offer questions to investigate. Findings belong to one dated visit and
 // can differ across visits, even to the same address.
 const EXAMPLES = [
-  { url: "weather.gov", hint: "Check the typing test" },
+  { url: "weather.gov", hint: "Review third-party services" },
   { url: "webmd.com", hint: "Explore third-party requests" },
   { url: "coolmathgames.com", hint: "See which services loaded" },
   { url: "capitalone.com", hint: "Inspect domain aliases" },
@@ -122,11 +121,11 @@ export function SiteBehaviorApp({
     liveV3Result,
     setLiveV3Result,
     error,
-    setError,
+    setError: setRuntimeError,
     loading,
     setLoading,
     scanning,
-    submittedMode,
+    submitted, submittedUrl, lastSharePath, clearScanFeedback, reviewNotice, forgetLastLink,
     scanNotice,
     turnstileResetNonce,
     setTurnstileToken,
@@ -147,7 +146,7 @@ export function SiteBehaviorApp({
     updateAccessKey,
     cancelActiveScan,
     dismissBanner
-  } = useScanRuntime({ reportPage: false, initialLoaded: null, initialError: null, initialLoading: false });
+  } = useScanRuntime({ reportPage: false, initialLoaded: null, initialError: null, initialLoading: false, prepareViewer });
   const {
     gpcComparisonEnabled,
     shieldsComparisonEnabled,
@@ -166,6 +165,12 @@ export function SiteBehaviorApp({
   const [archiveRequested, setArchiveRequested] = useState(false);
   const [uploadedV3, setUploadedV3] = useState<{ report: ScanReportV3; originalFile: File } | null>(null);
   const reportRegionRef = useRef<HTMLElement | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const lastLink = lastSharePath && !liveV3Result ? resolveV3DynamicPageUrl(lastSharePath, V3_LOCATION) : null;
+  function setError(message: string | null) {
+    clearScanFeedback();
+    setRuntimeError(message);
+  }
   const recoveryBannerRef = useRef<HTMLElement | null>(null);
   const archiveOperationRef = useRef<LatestClientOperation | null>(null);
   const reportOpenOperationRef = useRef<LatestClientOperation | null>(null);
@@ -191,7 +196,10 @@ export function SiteBehaviorApp({
   // transition at the shared result boundary instead of leaving focus on a
   // submit/upload control that may have disappeared.
   useEffect(() => {
-    if (loaded) reportRegionRef.current?.focus();
+    if (loaded) {
+      reportRegionRef.current?.focus();
+      reportRegionRef.current?.scrollIntoView({ block: "start" });
+    }
   }, [loaded]);
 
   useEffect(() => {
@@ -202,7 +210,10 @@ export function SiteBehaviorApp({
   }, [loaded, setLiveV3Result]);
 
   useEffect(() => {
-    if (activeV3Report) reportRegionRef.current?.focus();
+    if (activeV3Report) {
+      reportRegionRef.current?.focus();
+      reportRegionRef.current?.scrollIntoView({ block: "start" });
+    }
   }, [activeV3Report]);
 
   // Cancelling or failing removes the focused progress panel. Hand focus to
@@ -358,9 +369,14 @@ export function SiteBehaviorApp({
     setError(message);
   }
 
-  function clearV3Report() {
+  function backToLibrary() {
+    setLoaded(null);
     setLiveV3Result(null);
     setUploadedV3(null);
+    window.requestAnimationFrame(() => {
+      reportRegionRef.current?.focus();
+      reportRegionRef.current?.scrollIntoView({ block: "start" });
+    });
   }
 
   const statusClassName = `status-pill${STATIC_EXPORT ? " status-pill-static" : ""}${
@@ -450,36 +466,51 @@ export function SiteBehaviorApp({
         )}
       </section>
 
+      <span className={reviewNotice ? "scanner-status-note" : "visually-hidden"} role="status">{reviewNotice}</span>
+      {lastLink && (
+        <div className="homepage-discovery-actions">
+          <a href={lastLink} className="secondary-button">Your last unlisted report</a>
+          <button type="button" className="ghost-button" onClick={forgetLastLink}>Forget link in this tab</button>
+        </div>
+      )}
       <ScanRecoveryBanner
         bannerRef={recoveryBannerRef}
         error={error}
         notice={scanNotice}
-        onDismiss={dismissBanner}
+        address={submittedUrl}
+        onDismiss={() => {
+          if (submittedUrl) return dismissBanner();
+          setError(null);
+          const target = document.getElementById("report-tools") ?? document.getElementById("report");
+          target?.focus();
+        }}
       />
 
       <section aria-label="Results" id="report" ref={reportRegionRef} tabIndex={-1}>
+        {(activeV3Report || loaded) && !loading && (
+          <div className="homepage-discovery-actions">
+            <button type="button" className="secondary-button" onClick={backToLibrary}>Back to library</button>
+          </div>
+        )}
         {activeV3Report && !loaded && !loading && (
-          <Suspense fallback={<p className="muted">Preparing your report…</p>}>
-            <div className="homepage-discovery-actions">
-              <button type="button" className="secondary-button" onClick={clearV3Report}>
-                Back to library
-              </button>
-            </div>
-            <LazyReportViewV3
-              key={activeV3Report.reportId}
-              embedded
-              shareActions={activeV3Permalink ? (
-                <>
-                  <a className="primary-button" href={activeV3Permalink}>Open permalink</a>
-                  <SharePermalinkCopyButton href={activeV3Permalink} />
-                </>
-              ) : null}
-              localOnly={!activeV3Permalink}
-              originalFile={activeV3OriginalFile}
-              report={activeV3Report}
-              expiresAt={liveV3Result?.expiresAt}
-            />
-          </Suspense>
+          <ReportBoundary key={activeV3Report.reportId} permalink={activeV3Permalink}>
+            <Suspense fallback={<p className="muted">Preparing your report…</p>}>
+              <LazyReportViewV3
+                key={activeV3Report.reportId}
+                embedded
+                shareActions={activeV3Permalink ? (
+                  <>
+                    <a className="primary-button" href={activeV3Permalink}>Open permalink</a>
+                    <SharePermalinkCopyButton href={activeV3Permalink} />
+                  </>
+                ) : null}
+                localOnly={!activeV3Permalink}
+                originalFile={activeV3OriginalFile}
+                report={activeV3Report}
+                expiresAt={liveV3Result?.expiresAt}
+              />
+            </Suspense>
+          </ReportBoundary>
         )}
         {!activeV3Report && (
           <>
@@ -487,6 +518,7 @@ export function SiteBehaviorApp({
             {!loaded && !loading && (
               <EmptyState
                 rowMarks={rowMarks}
+                toolsOpen={toolsOpen} onToolsOpen={setToolsOpen}
                 rowKey={rowKey}
                 onUploadReport={loadReportFile}
                 onUploadPageGraph={loadPageGraphFile}
@@ -507,32 +539,54 @@ export function SiteBehaviorApp({
         )}
         {loading && (
           <LoadingState
-            mode={submittedMode ?? "opening"}
+            mode={submitted?.mode ?? "opening"}
+            address={submittedUrl}
+            activeInputProbe={submitted?.activeInputProbe ?? false}
             onCancel={scanning ? cancelActiveScan : undefined}
           />
         )}
         {loaded && (
-          <Suspense fallback={<p className="muted">Preparing the evidence explorer…</p>}>
-            <LazyReportRenderer loaded={loaded} liveApiServesReportPages={liveApiServesReportPages} />
-          </Suspense>
+          <ReportBoundary permalink={null}>
+            <Suspense fallback={<p className="muted">Preparing the evidence explorer…</p>}>
+              <LazyReportRenderer loaded={loaded} liveApiServesReportPages={liveApiServesReportPages} />
+            </Suspense>
+          </ReportBoundary>
         )}
       </section>
     </SiteChrome>
   );
 }
 
+// Keep the result link and the library reachable if rendering fails.
+class ReportBoundary extends Component<{ permalink: string | null; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return <p role="alert">
+      The report viewer could not open. {this.props.permalink
+        ? <><a href={this.props.permalink}>Open the completed report</a> or save this link before reloading.</>
+        : "Keep the original file and reload this page to try again."}
+    </p>;
+  }
+}
+
 function SharePermalinkCopyButton({ href }: { href: string }) {
-  const [copied, setCopied] = useState(false);
+  const [message, setMessage] = useState("Copy link");
+  useEffect(() => {
+    if (message === "Copy link") return;
+    const reset = window.setTimeout(() => setMessage("Copy link"), 2500);
+    return () => window.clearTimeout(reset);
+  }, [message]);
 
   async function copyPermalink() {
     const absolute =
       typeof window !== "undefined" ? new URL(href, window.location.origin).toString() : href;
     try {
       await navigator.clipboard.writeText(absolute);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2_000);
+      setMessage("Copied");
     } catch {
-      setCopied(false);
+      setMessage("Copy failed");
     }
   }
 
@@ -543,8 +597,7 @@ function SharePermalinkCopyButton({ href }: { href: string }) {
       aria-live="polite"
       onClick={() => void copyPermalink()}
     >
-      {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-      {copied ? "Copied" : "Copy link"}
+      {message}
       <span className="visually-hidden"> (share link)</span>
     </button>
   );
@@ -589,7 +642,6 @@ function StaticPublicPanel({
       </div>
       <div className="public-mode-actions">
         <a className="primary-button" href="#report">
-          <FileJson size={17} aria-hidden="true" />
           Browse reports
         </a>
         <ReportUploadButton onUploadReport={onUploadReport} onError={onUploadError}>
@@ -635,6 +687,7 @@ function CorpusHero({ highlights }: { highlights: CorpusHighlights }) {
 }
 
 function EmptyState({
+  toolsOpen, onToolsOpen,
   rowMarks,
   rowKey,
   onUploadReport,
@@ -652,6 +705,7 @@ function EmptyState({
   onLoadArchive
 }: {
   rowMarks: Record<string, ReactNode>;
+  toolsOpen: boolean; onToolsOpen: (open: boolean) => void;
   rowKey: ReactNode;
   onUploadReport: (file: File | null) => Promise<void>;
   onUploadPageGraph: (selection: PageGraphUploadSelection) => Promise<void>;
@@ -718,15 +772,14 @@ function EmptyState({
             className="primary-button"
             href={committedReportLocation(latestReport.latestReportId, clientReportRuntime()).pagePath}
           >
-            <FileJson size={17} aria-hidden="true" />
             {OPEN_LATEST_REPORT_LABEL}
           </a>
         )}
         <a className="secondary-button" href={staticAssetPath("/directory/")}>Browse all sites</a>
       </div>
 
-      <details className="homepage-tools-disclosure">
-        <summary>Open report files, PageGraph captures, or comparison tools</summary>
+      <details className="homepage-tools-disclosure" open={toolsOpen} onToggle={event => onToolsOpen(event.currentTarget.open)}>
+        <summary id="report-tools">Open report files, PageGraph captures, or comparison tools</summary>
         <div className="homepage-tools">
           <div className="static-action-row">
             <ReportUploadButton onUploadReport={onUploadReport} onError={onUploadError}>
@@ -785,21 +838,23 @@ function HomepageFeaturedGallery({
       <div className="featured-heading">
         <p className="eyebrow">Start here</p>
         <h3 id="featured-title">Real sites, already scanned</h3>
-        <p>One lead finding per site, from its newest retained visit. Each category gets a place before any category receives a second card.</p>
+        <p>One lead finding per site, from an archived visit. Open the report for its date. Each category gets a place before any category receives a second card.</p>
       </div>
       <div className="homepage-featured-groups">
         {groups.map((group) => (
           <div className="featured-group" key={group.id}>
-            <h4>{group.label}</h4>
             <div className="featured-cards">
-              {group.items.map((item) => (
+              {group.items.map((item, index) => (
                 <div className="featured-card" key={item.id}>
-                  <a
-                    className="featured-card-site"
-                    href={committedReportLocation(item.id, clientReportRuntime()).pagePath}
-                  >
-                    {item.siteLabel}
-                  </a>
+                  <div className="featured-name">
+                    {index === 0 && <h4>{group.label}</h4>}
+                    <a
+                      className="featured-card-site"
+                      href={committedReportLocation(item.id, clientReportRuntime()).pagePath}
+                    >
+                      {item.siteLabel}
+                    </a>
+                  </div>
                   <span className="featured-card-headline">{item.headline}</span>
                   {!item.requestEvidenceComplete && (
                     <span className="capped-chip">
@@ -830,7 +885,7 @@ function HomepageFeaturedGallery({
   );
 }
 
-function loadingCopy(mode: "single" | "gpc" | "shields" | "consent"): { title: string; detail: string } {
+function loadingCopy(mode: "single" | "gpc" | "shields"): { title: string; detail: string } {
   if (mode === "gpc") {
     return {
       title: "Running GPC comparison visits",
@@ -845,22 +900,27 @@ function loadingCopy(mode: "single" | "gpc" | "shields" | "consent"): { title: s
   }
   return {
     title: "Running controlled browser visit",
-    detail: "Recording passive load, scroll-triggered requests, cookies, storage, CNAME chains, beacon decoding, and form-field probe coverage."
+    detail: "Recording page loads, requests during scrolling, cookies, storage, domain aliases and beacon traffic."
   };
 }
 
 function LoadingState({
-  mode,
+  mode, address, activeInputProbe,
   onCancel
 }: {
-  mode: "single" | "gpc" | "shields" | "consent" | "opening";
+  mode: "single" | "gpc" | "shields" | "opening";
+  address: string;
+  activeInputProbe: boolean;
   onCancel?: () => void;
 }) {
   const isScanning = mode !== "opening";
   const scanningRegionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (isScanning) scanningRegionRef.current?.focus();
+    if (isScanning) {
+      scanningRegionRef.current?.focus({ preventScroll: true });
+      scanningRegionRef.current?.scrollIntoView({ block: "start" });
+    }
   }, [isScanning]);
 
   if (!isScanning) {
@@ -890,6 +950,8 @@ function LoadingState({
       </p>
       <span className="pulse-dot" />
       <h2 id="scan-loading-title">{copy.title}</h2>
+      <p><bdi>{address}</bdi></p>
+      <p>Keep this tab open. Allow about {mode === "single" ? "three" : "five"} minutes for the scanner to respond.</p>
       <p>{copy.detail}</p>
       <div className="progress-track" aria-hidden="true">
         <div className="progress-fill" />
@@ -900,7 +962,7 @@ function LoadingState({
         </button>
       )}
       <ul className="scan-checks">
-        {SCAN_CHECKS.map((check) => (
+        {SCAN_CHECKS.filter(check => activeInputProbe || !check.typing).map((check) => (
           <li key={check.label}>
             <span>
               <strong>{check.label}</strong>
@@ -909,12 +971,10 @@ function LoadingState({
           </li>
         ))}
       </ul>
-      <p className="scan-checks-note">
-        Keystroke capture is tested by typing a synthetic value into visible form fields (never submitting) and
-        watching for it to appear in a request to another registrable domain during typing, blur, or the wait after. A match
-        proves that synthetic value crossed the domain boundary, not why it was sent. It covers fields on the loaded
-        page, not flows behind login or extra steps.
-      </p>
+      {activeInputProbe && <p className="scan-checks-note">
+        Where an eligible field is available, the scanner sets a synthetic value and watches for it in
+        outgoing requests. It does not submit the form. A match alone cannot establish why the value was sent.
+      </p>}
     </section>
   );
 }

@@ -52,6 +52,7 @@ export type HomepageFeaturedGroup = {
 export type HomepageLatestReport = {
   /** Registrable domain and public site-profile key. */
   domain: string;
+  hostOnly?: boolean;
   latestReportId: string;
   scannedAt: string;
 };
@@ -74,6 +75,7 @@ export type PublishedVisit = HomepageLatestReport & {
   canonicalDomain: string;
   finalUrl: string;
   archivedAt?: string;
+  incompleteNetwork?: boolean;
   archiveId?: string;
 };
 

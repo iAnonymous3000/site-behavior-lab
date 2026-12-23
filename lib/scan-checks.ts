@@ -10,7 +10,7 @@ import { humanList } from "./text-format";
  * costs HTML and no homepage JavaScript) and the list under a running scan
  * (app/site-behavior-app.tsx).
  */
-export const SCAN_CHECKS: readonly { label: string; question: string }[] = [
+export const SCAN_CHECKS: readonly { label: string; question: string; typing?: boolean }[] = [
   { label: "Catalog matches", question: "Which hosts matched the v3 service catalog, and what labels did it assign?" },
   { label: "Third-party cookie records", question: "Which cookie records crossed the site's registrable-domain boundary?" },
   {
@@ -24,8 +24,8 @@ export const SCAN_CHECKS: readonly { label: string; question: string }[] = [
       HEADLINE_PLATFORMS.length
     )} domains?`
   },
-  { label: "Google Analytics remarketing", question: "Did the scan see the Analytics-to-DoubleClick request marker?" },
+  { label: "Google advertising", question: "Were Google Ads conversion, remarketing or user list requests recorded?" },
   { label: "Fingerprint-like API calls", question: "Did canvas, WebGL, or audio behavior cross a documented heuristic threshold?" },
-  { label: "Session-replay signals", question: "Did a catalogued service appear or broad interaction listeners register?" },
-  { label: "Synthetic input check", question: "Did the test value appear in a cross-site request before form submission?" }
+  { label: "Session-replay signals", question: "Did a catalogued service appear or did a script watch the whole page for changes?" },
+  { label: "Synthetic input check", typing: true, question: "If enabled, did the test value appear in a cross-site request before form submission?" }
 ];

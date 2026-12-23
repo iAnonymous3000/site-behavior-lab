@@ -1,18 +1,8 @@
 "use client";
 
-import {
-  ChevronDown,
-  Globe2,
-  Loader2,
-  Monitor,
-  Search,
-  Shield,
-  ShieldCheck,
-  SlidersHorizontal,
-  Smartphone
-} from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   LIVE_SCAN_TURNSTILE_SITE_KEY,
   STATIC_EXPORT,
@@ -21,11 +11,7 @@ import {
   clientReportRuntime,
   staticAssetPath
 } from "../client-runtime";
-import {
-  createTurnstileScriptLoader,
-  type TurnstileScriptDocument
-} from "@/lib/turnstile-script-loader";
-import { selectTurnstileWidgetSize, type TurnstileWidgetSize } from "@/lib/turnstile-widget-size";
+import { TurnstileCheckV3 } from "./v3/TurnstileCheckV3";
 import type { HomeSite } from "@/lib/homepage-discovery";
 import { VisitReview } from "./visit-review";
 import { normalizeScanUrl } from "@/lib/scan-prefill";
@@ -102,36 +88,12 @@ type ScanControlsProps = {
   disclosure?: ReactNode;
 };
 
-const TURNSTILE_SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-
 const REGION_OPTIONS: readonly { id: ScanRegionIdV3; label: string }[] = [
   { id: "auto", label: "Auto" },
   { id: "us-east", label: "US" },
   { id: "eu-central", label: "EU" },
   { id: "ap-northeast", label: "APAC" }
 ];
-
-type TurnstileRenderOptions = {
-  sitekey: string;
-  callback?: (token: string) => void;
-  "error-callback"?: () => void;
-  "expired-callback"?: () => void;
-  "timeout-callback"?: () => void;
-  theme?: "auto" | "light" | "dark";
-  size?: "normal" | "flexible" | "compact";
-};
-
-type TurnstileApi = {
-  render: (container: HTMLElement, options: TurnstileRenderOptions) => string;
-  reset: (widgetId?: string) => void;
-  remove: (widgetId?: string) => void;
-};
-
-declare global {
-  interface Window {
-    turnstile?: TurnstileApi;
-  }
-}
 
 export function ScanControls({
   form,
@@ -188,8 +150,8 @@ export function ScanControls({
   }) : null;
   // Until health answers, a comparison is neither offered nor refused: the
   // buttons stay off and one line says the scanner is being checked.
-  const gpcAvailability = runModeAvailability(gpcComparisonEnabled, awaitingScannerHealth);
-  const shieldsAvailability = runModeAvailability(shieldsComparisonEnabled, awaitingScannerHealth);
+  const gpcAvailability = runModeAvailability(gpcComparisonEnabled, awaitingScannerHealth || scannerStatusError);
+  const shieldsAvailability = runModeAvailability(shieldsComparisonEnabled, awaitingScannerHealth || scannerStatusError);
   const gpcDescription = runModeDescription("gpc", gpcAvailability);
   const shieldsDescription = runModeDescription("shields", shieldsAvailability);
   // The verification widget failing is a problem with this control, not with a
@@ -210,7 +172,6 @@ export function ScanControls({
           Public URL
         </label>
         <div className="url-row">
-          <Globe2 size={18} aria-hidden="true" />
           <input
             id="url"
             inputMode="url"
@@ -239,7 +200,7 @@ export function ScanControls({
             disabled={loading}
             aria-describedby={knownSite ? "scan-share-line known-evidence-difference" : "scan-share-line"}
           >
-            {loading ? <Loader2 className="spin" size={18} aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
+            {loading && <Loader2 className="spin" size={18} aria-hidden="true" />}
             {leadsWithReport ? (reportLink?.jsonOnly ? "Read JSON" : "Read report") : "Plan visit"}
           </button>
         </div>
@@ -253,11 +214,15 @@ export function ScanControls({
         </p>
         {/* Announce the matched evidence and visit count without echoing the
             typed URL into the status region on each keystroke. */}
+        <span className="visually-hidden" role="status">
+          {knownSite && (pageMatches ? "A saved report matches this page." : "A saved report is available for this site.")}
+        </span>
         {knownSite && (
-          <div className="known-evidence" id="saved-page-match" role="status">
+          <div className="known-evidence" id="saved-page-match">
             <p>
               <strong>{pageMatches ? "Saved page" : "Same site, different or unconfirmed page"}</strong>
               {" · "}{formatKnownEvidenceDate(knownSite.scannedAt)}
+              {published?.incompleteNetwork && " · Partial request capture"}
               <br /><a href={knownHref ?? undefined}>{savedPage ? displayPublicUrl(savedPage) : displayHost(knownSite.domain)}</a>
             </p>
             <div className="known-evidence-actions">
@@ -304,7 +269,6 @@ export function ScanControls({
                 }))
               }
             >
-              <Search size={16} aria-hidden="true" />
               {RUN_MODE_LABELS.single}
             </button>
             <button
@@ -321,7 +285,6 @@ export function ScanControls({
                 }))
               }
             >
-              <ShieldCheck size={16} aria-hidden="true" />
               {RUN_MODE_LABELS.gpc}
             </button>
             <button
@@ -339,7 +302,6 @@ export function ScanControls({
                 }))
               }
             >
-              <Shield size={16} aria-hidden="true" />
               {RUN_MODE_LABELS.shields}
             </button>
           </div>
@@ -381,9 +343,7 @@ export function ScanControls({
 
         <details className="options-disclosure">
           <summary>
-            <SlidersHorizontal size={15} aria-hidden="true" />
             <span>More options{form.activeInputProbe ? " · Typing on" : " · Typing off"}</span>
-            <ChevronDown className="disclosure-chevron" size={15} aria-hidden="true" />
           </summary>
           <p className="run-mode-hint">{runModeHint(mode)}</p>
           {!scannerStatusError && <p className="scanner-status-note">{scannerStatus}</p>}
@@ -397,7 +357,6 @@ export function ScanControls({
                   className={form.device === "desktop" ? "active" : ""}
                   onClick={() => setForm((current) => ({ ...current, device: "desktop" }))}
                 >
-                  <Monitor size={16} aria-hidden="true" />
                   Desktop
                 </button>
                 <button
@@ -406,7 +365,6 @@ export function ScanControls({
                   className={form.device === "mobile" ? "active" : ""}
                   onClick={() => setForm((current) => ({ ...current, device: "mobile" }))}
                 >
-                  <Smartphone size={16} aria-hidden="true" />
                   Mobile
                 </button>
               </div>
@@ -500,28 +458,29 @@ export function ScanControls({
               <fieldset className="control-group access-group">
                 <legend>Access</legend>
                 <label className="access-control">
-                  <Shield size={16} aria-hidden="true" />
                   <input
                     type="password"
                     autoComplete="off"
                     spellCheck={false}
                     value={form.accessKey}
                     onChange={(event) => onAccessKeyChange(event.target.value)}
+                    aria-describedby={!form.accessKey.trim() ? "access-key-help" : undefined}
+                    onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}
                     placeholder="Access key"
                     aria-label="Scanner access key"
                   />
                 </label>
+                {!form.accessKey.trim() && <p id="access-key-help" className="scanner-status-note">
+                  Enter the scanner access key to enable scanning.
+                </p>}
               </fieldset>
             )}
             {turnstileRequired && turnstileSiteKeyConfigured && (
               <div className="turnstile-row">
-                <TurnstileWidget
+                <TurnstileCheckV3
                   siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
                   resetNonce={turnstileResetNonce}
-                  onToken={(token) => {
-                    if (token) setTurnstileError(null);
-                    onTurnstileToken(token);
-                  }}
+                  onToken={onTurnstileToken}
                   onError={setTurnstileError}
                 />
                 {turnstileError && (
@@ -570,129 +529,4 @@ function formatKnownEvidenceDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "an earlier scan";
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-}
-
-// One shared loader, retryable after a failure. See lib/turnstile-script-loader.ts
-// for why inferring load state from a leftover <script> tag deadlocks a remount.
-const loadTurnstileScript = createTurnstileScriptLoader(TURNSTILE_SCRIPT_SRC, () =>
-  typeof window === "undefined"
-    ? null
-    : {
-        document: document as unknown as TurnstileScriptDocument,
-        loaded: () => Boolean(window.turnstile)
-      }
-);
-
-// Renders a Cloudflare Turnstile widget and reports its single-use token. The
-// parent bumps `resetNonce` after each scan so the widget issues a fresh token.
-export function TurnstileWidget({
-  siteKey,
-  resetNonce,
-  onToken,
-  onError
-}: {
-  siteKey: string;
-  resetNonce: number;
-  onToken: (token: string) => void;
-  onError: (message: string) => void;
-}) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const widgetIdRef = useRef<string | null>(null);
-  const onTokenRef = useRef(onToken);
-  const onErrorRef = useRef(onError);
-  onTokenRef.current = onToken;
-  onErrorRef.current = onError;
-  const [attempt, setAttempt] = useState(0);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [widgetSize, setWidgetSize] = useState<TurnstileWidgetSize>("compact");
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const updateSize = (width: number) => setWidgetSize(selectTurnstileWidgetSize(width));
-    updateSize(container.getBoundingClientRect().width);
-
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries.find((candidate) => candidate.target === container);
-      updateSize(entry?.contentRect.width ?? container.getBoundingClientRect().width);
-    });
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    loadTurnstileScript()
-      .then(() => {
-        if (cancelled || widgetIdRef.current || !containerRef.current || !window.turnstile) return;
-        widgetIdRef.current = window.turnstile.render(containerRef.current, {
-          sitekey: siteKey,
-          size: widgetSize,
-          callback: (token) => onTokenRef.current(token),
-          "error-callback": () => {
-            onTokenRef.current("");
-            if (widgetIdRef.current && window.turnstile) {
-              try {
-                window.turnstile.reset(widgetIdRef.current);
-              } catch {
-                /* widget already gone */
-              }
-            }
-            onErrorRef.current("Turnstile verification could not be completed. Try the check again.");
-          },
-          "expired-callback": () => onTokenRef.current(""),
-          "timeout-callback": () => onTokenRef.current("")
-        });
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setLoadFailed(true);
-        onErrorRef.current("Turnstile could not load. Check your connection, then try the check again.");
-      });
-
-    return () => {
-      cancelled = true;
-      if (widgetIdRef.current && window.turnstile) {
-        try {
-          window.turnstile.remove(widgetIdRef.current);
-        } catch {
-          /* widget already gone */
-        }
-        widgetIdRef.current = null;
-        onTokenRef.current("");
-      }
-    };
-  }, [siteKey, attempt, widgetSize]);
-
-  useEffect(() => {
-    if (resetNonce === 0) return;
-    onTokenRef.current("");
-    if (widgetIdRef.current && window.turnstile) {
-      try {
-        window.turnstile.reset(widgetIdRef.current);
-      } catch {
-        /* nothing to reset */
-      }
-    }
-  }, [resetNonce]);
-
-  return (
-    <>
-      <div className="turnstile-widget" ref={containerRef} />
-      {loadFailed && (
-        <button
-          className="ghost-button"
-          type="button"
-          onClick={() => {
-            setLoadFailed(false);
-            setAttempt((current) => current + 1);
-          }}
-        >
-          Try the check again
-        </button>
-      )}
-    </>
-  );
 }

@@ -4,6 +4,7 @@
  * signal summaries and links to interactive reports.
  */
 
+import { getPublicSuffix } from "tldts";
 import { V3_REPORT_ID_RE } from "./report-id";
 import { existsSync, readFileSync } from "node:fs";
 import { parseStrictJson } from "../strict-json";
@@ -102,6 +103,7 @@ export function homeLibrary(
       latestReportId: row.reportId,
       finalUrl: row.finalUrl,
       scannedAt: row.scannedAt,
+      ...(row.networkProbeStatus !== "complete" && { incompleteNetwork: true }),
       ...(older && { archiveId: older.latestReportId, archivedAt: older.scannedAt })
     };
     sites.set(domain, visit);
@@ -111,5 +113,11 @@ export function homeLibrary(
       sample = visit;
     }
   }
-  return { ...archive, knownSites: [...sites.values()], sample };
+  // A saved public suffix (for example gov.uk) does not describe the
+  // independently registered sites below it. Keep the PSL on the server.
+  const knownSites = [...sites.values()].map(site =>
+    getPublicSuffix(site.domain, { allowPrivateDomains: true }) === site.domain
+      ? { ...site, hostOnly: true }
+      : site);
+  return { ...archive, knownSites, sample };
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { matchingKnownSite } from "./known-site-evidence";
 import {
   buildHomepageDiscovery,
   buildHomepageFeaturedGroups,
@@ -75,6 +76,7 @@ test("homepage suggestions prefer a newer measurement while the archive stays bo
   assert.deepEqual(library.knownSites[0], library.sample);
   assert.deepEqual(library.knownSites[1], archive.knownSites[1]);
   assert.equal(library.knownSites[2].latestReportId, partial.reportId);
+  assert.equal("incompleteNetwork" in library.knownSites[2] && library.knownSites[2].incompleteNetwork, true);
   assert.equal(homeLibrary(archive, indexSeededV3Profiles([partial])).sample, null);
   for (const scannedAt of [report(1).scannedAt, report(0).scannedAt]) {
     const historical = homeLibrary(archive, indexSeededV3Profiles([{ ...current, scannedAt }]));
@@ -220,4 +222,12 @@ test("a known site carries its newest report's requested URL, headline and run m
   );
   // The homepage's "Open archived report" needs none of it, so the newest report stays small.
   assert.deepEqual(Object.keys(discovery.latestReport ?? {}).sort(), ["domain", "latestReportId", "scannedAt"]);
+});
+
+test("a report for a public suffix cannot speak for independently registered sites", () => {
+  const archive = buildHomepageDiscovery(config, [report(1, { domain: "gov.uk" }), report(2, { domain: "example.net" })]);
+  const { knownSites } = homeLibrary(archive, new Map());
+  for (const host of ["gov.uk", "www.gov.uk"]) assert.equal(matchingKnownSite(host, knownSites)?.domain, "gov.uk");
+  for (const host of ["council.gov.uk", "a.b.gov.uk"]) assert.equal(matchingKnownSite(host, knownSites), null);
+  assert.equal(matchingKnownSite("sub.example.net", knownSites)?.domain, "example.net");
 });

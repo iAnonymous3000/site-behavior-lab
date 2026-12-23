@@ -1,17 +1,18 @@
 "use client";
 
 import type { Ref } from "react";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
 
 export function ScanRecoveryBanner({
   bannerRef,
   error,
   notice,
+  address,
   onDismiss
 }: {
   bannerRef?: Ref<HTMLElement>;
   error: string | null;
   notice: string | null;
+  address?: string;
   onDismiss: () => void;
 }) {
   if (!error && !notice) return null;
@@ -28,12 +29,8 @@ export function ScanRecoveryBanner({
       role={failed ? "alert" : "status"}
       tabIndex={-1}
     >
-      {failed ? (
-        <AlertTriangle size={18} aria-hidden="true" />
-      ) : (
-        <CheckCircle2 size={18} aria-hidden="true" />
-      )}
       <div className="error-banner-copy">
+        {address && <p><bdi>{address}</bdi></p>}
         <span>{error ?? notice}</span>
         {(settled || failed) && (
           <div className="scan-recovery-controls">

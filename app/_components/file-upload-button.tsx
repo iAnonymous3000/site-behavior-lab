@@ -1,6 +1,5 @@
 "use client";
 
-import { Upload } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   pageGraphUploadSelection,
@@ -39,7 +38,6 @@ export function FileUploadButton({
 }) {
   return (
     <label className="secondary-button file-button">
-      <Upload size={17} aria-hidden="true" />
       {children}
       <input
         type="file"
@@ -111,7 +109,6 @@ export function PageGraphR2UploadButton({
 }) {
   return (
     <label className="secondary-button file-button">
-      <Upload size={17} aria-hidden="true" />
       {children}
       <input
         type="file"

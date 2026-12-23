@@ -439,3 +439,19 @@ test("a page with an incompatible scanner withholds new visits until a compatibl
   const next = { receiptVersion: 1, scannerVersion: "sbl-v3.24.1" };
   assert.deepEqual((await health(next)).health?.liveScan, next);
 });
+
+test("missing viewer code and canceled preparation cannot spend a visit", async () => {
+  let submissions = 0;
+  const fetcher = async () => { submissions++; return Response.json({}); };
+  await assert.rejects(submitV3Visit({ ...options, fetcher, prepareViewer: async () => {
+    throw new Error("untrusted module detail");
+  }}), /No visit was requested/);
+  const controller = new AbortController();
+  const viewer = Promise.withResolvers<void>();
+  const pending = submitV3Visit({ ...options, fetcher, signal: controller.signal, prepareViewer: () => viewer.promise });
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  viewer.resolve();
+  await Promise.resolve();
+  assert.equal(submissions, 0);
+});

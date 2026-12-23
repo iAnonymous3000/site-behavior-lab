@@ -94,3 +94,15 @@ test("the loader refuses outside a browser", async () => {
   const load = createTurnstileScriptLoader(SRC, () => null);
   await assert.rejects(load(), /only available in the browser/);
 });
+
+test("a loaded tag without a working API also permits another attempt", async () => {
+  const stub = stubHost();
+  const load = createTurnstileScriptLoader(SRC, stub.host);
+  const first = load();
+  stub.fire(0, "load");
+  await first;
+  const next = load();
+  assert.equal(stub.injected.length, 2);
+  stub.fire(1, "load");
+  await next;
+});

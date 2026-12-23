@@ -211,6 +211,6 @@ export function assertPublicHttpUrlShape(url: URL): void {
 
 function assertStandardHttpPort(url: URL): void {
   if (url.port) {
-    throw new PublicScanError("Only standard HTTP and HTTPS ports can be scanned.", 400, "invalid-url");
+    throw new PublicScanError("Only standard HTTP and HTTPS ports can be scanned.", 400);
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink, FileJson, Loader2, Search, Upload } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { clientReportRuntime, staticAssetPath } from "../client-runtime";
 import { useAnnouncedValue } from "../_hooks/use-announced-value";
@@ -273,7 +273,6 @@ function StaticReportGallery({
   if (error) {
     return (
       <div className="static-gallery-empty">
-        <FileJson size={18} aria-hidden="true" />
         <span role="alert">{error}</span>
         <button className="secondary-button" type="button" onClick={onRetry}>
           Retry saved-report tools
@@ -289,7 +288,6 @@ function StaticReportGallery({
   if (reports.length === 0) {
     return (
       <div className="static-gallery-empty">
-        <FileJson size={18} aria-hidden="true" />
         <span>{error ?? "No generated reports committed yet."}</span>
       </div>
     );
@@ -305,7 +303,6 @@ function StaticReportGallery({
         <div className="static-gallery-heading-actions">
           <a className="directory-link" href={staticAssetPath("/directory/")}>
             Browse the full directory
-            <ExternalLink size={14} aria-hidden="true" />
           </a>
           <span className="static-gallery-count">{countSummary}</span>
           <span className="visually-hidden" role="status" aria-live="polite">
@@ -315,7 +312,6 @@ function StaticReportGallery({
       </div>
       <div className="static-gallery-controls" role="group" aria-label="Filter saved reports">
         <label className="static-gallery-search">
-          <Search size={16} aria-hidden="true" />
           <span className="visually-hidden">Search reports</span>
           <input
             type="search"
@@ -362,7 +358,7 @@ function StaticReportGallery({
             </div>
             {selectedHistoryGroup && (
               <button className="primary-button" type="button" onClick={() => void compareArchiveReports()} disabled={compareLoading}>
-                {compareLoading ? <Loader2 className="spin" size={17} aria-hidden="true" /> : <FileJson size={17} aria-hidden="true" />}
+                {compareLoading && <Loader2 className="spin" size={17} aria-hidden="true" />}
                 Compare
               </button>
             )}
@@ -436,7 +432,6 @@ function StaticReportGallery({
               onError={(message) => surfaceCompareUploadError("after", message)}
             />
             <button className="secondary-button" type="button" onClick={compareUploadedReports}>
-              <Upload size={17} aria-hidden="true" />
               Compare files
             </button>
           </div>
@@ -466,7 +461,6 @@ function StaticReportGallery({
       )}
       {filteredReports.length === 0 && (
         <div className="static-gallery-empty">
-          <FileJson size={18} aria-hidden="true" />
           <span>No reports match those filters.</span>
         </div>
       )}
