@@ -83,7 +83,15 @@ export class ScanAdmissionPathHarness extends DurableObject {
     return ScannerContainer.prototype.investigationPublicKey.call(this as unknown as ScannerContainer);
   }
 
+  private claimsSubmitted = 0;
+  private studiesReturned = 0;
+
+  signingState() {
+    return { claims: this.claimsSubmitted, studies: this.studiesReturned };
+  }
+
   signInvestigation(claim: Claim) {
+    this.claimsSubmitted++;
     return ScannerContainer.prototype.signInvestigation.call(this as unknown as ScannerContainer, claim);
   }
 
@@ -129,6 +137,7 @@ export class ScanAdmissionPathHarness extends DurableObject {
       if (intent.version !== LEGACY_VERSION) {
         // Simulate a container returning an internally consistent study
         // with the wrong scope. Only the edge has the original admission.
+        this.studiesReturned++;
         const returned = intent.origin === "https://mismatch.example.org" ? { ...intent, markers: !intent.markers } : intent;
         return investigationStream(returned, request.signal, async (input, _, announce, record) => {
           const step = { phase: "discovery", document: "entry", variant: "default", role: "page", round: 1, number: 1 } as const;
@@ -193,6 +202,9 @@ export default {
     if (new URL(incoming.url).pathname === "/__harness/ingress") {
       const stub = scanner.get(scanner.idFromName("cf-singleton-container"));
       return Response.json(await stub.ingressState(incoming.method === "POST"));
+    }
+    if (new URL(incoming.url).pathname === "/__harness/signing") {
+      return Response.json(await scanner.get(scanner.idFromName("cf-singleton-container")).signingState());
     }
     if (new URL(incoming.url).pathname === "/__harness/cancellation") {
       return Response.json(await scanner.get(scanner.idFromName("cf-singleton-container")).cancellationState());

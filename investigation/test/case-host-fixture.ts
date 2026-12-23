@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel, type Miniflare } from "miniflare";
+import { startTestWorker } from "../../test-fixtures/miniflare";
 import { ACCESS_TOKEN_HEADER } from "../core/access-token";
 import { RUNNER_CALL_HEADER } from "../core/runner-handler";
 import { IDENTITY_ALDER, RAW_OBJECTS } from "./case-fixture";
@@ -100,14 +101,14 @@ export async function hostWorld(entry: string | null, bundleName: string, option
   const seconds = Math.floor(nowMs / 1000);
   const outbound = accessKeysOnly(signing);
   const scriptPath = bundleForWorkerd(entry, directory, bundleName);
-  const miniflare = new Miniflare({
+  const miniflare = startTestWorker({
     modules: true,
     scriptPath,
     modulesRoot: directory,
     compatibilityDate: COMPATIBILITY_DATE,
     log: new Log(LogLevel.ERROR),
     bindings: { ...(VIEWER_ENV as Record<string, string>), ...options.bindings },
-    ...(options.persist === undefined ? {} : { durableObjectsPersist: path.join(options.persist, "objects"), r2Persist: path.join(options.persist, "bucket") }),
+    resourcePersistencePath: options.persist,
     durableObjects: { [CASES_BINDING]: { className: "InvestigationCase", useSQLite: true }, [INDEX_BINDING]: { className: "InvestigationCaseIndex", useSQLite: true } },
     r2Buckets: [OBJECTS_BINDING],
     outboundService: outbound.handler

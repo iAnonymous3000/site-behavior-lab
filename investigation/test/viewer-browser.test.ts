@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel, type Miniflare } from "miniflare";
+import { startTestWorker } from "../../test-fixtures/miniflare";
 import { chromium, type Browser, type Locator, type Page, type Response as PageResponse } from "playwright";
 import { ACCESS_TOKEN_HEADER } from "../core/access-token";
 import { VIEWER_STYLE_HASH, BASE_POLICY } from "../core/workspace-response";
@@ -160,7 +161,7 @@ test("the owner walks case, fact, row and attempt, then reaffirms, through the p
   let team: Miniflare | undefined;
   try {
     const scriptPath = bundleForWorkerd("investigation/test/workerd-viewer-entry.ts", directory, "workerd-viewer-entry.js");
-    miniflare = new Miniflare({
+    miniflare = startTestWorker({
       modules: true,
       scriptPath,
       modulesRoot: directory,
@@ -169,12 +170,19 @@ test("the owner walks case, fact, row and attempt, then reaffirms, through the p
       port: 0,
       https: true,
       log: new Log(LogLevel.ERROR),
-      bindings: { ...(VIEWER_ENV as Record<string, string>), VIEWER_CASES: [dump] },
+      bindings: {
+        ...VIEWER_ENV,
+        VIEWER_CASES: [{
+          ...dump,
+          entries: dump.entries.map(pair => [...pair]),
+          evidence: dump.evidence.map(pair => [...pair])
+        }]
+      },
       outboundService: outbound.handler
     });
     const served = await miniflare.ready;
     // A second origin standing in for the Access team's domain: its page links to its login, which answers 302 to a case page.
-    team = new Miniflare({
+    team = startTestWorker({
       modules: true,
       script: `export default { fetch(request) {
         const { pathname } = new URL(request.url);

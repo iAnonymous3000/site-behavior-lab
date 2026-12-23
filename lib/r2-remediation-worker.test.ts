@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import { spawnSyncBounded } from "./bounded-spawn";
 import { buildReportShare } from "./report-locator";
 import { makeScanReportV1 } from "./scan-report-v2-fixtures";
@@ -19,7 +20,7 @@ test("the remediation Worker authorizes, previews and verifies a legacy rewrite 
   ], { encoding: "utf8", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
   t.after(() => rm(dir, { recursive: true, force: true }));
   assert.equal(bundle.status, 0, bundle.stderr);
-  const worker = new Miniflare({
+  const worker = startTestWorker({
     modulesRoot: dir,
     modules: [
       {

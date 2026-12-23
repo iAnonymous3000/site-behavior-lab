@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel, type Miniflare } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import { SCAN_ADMISSION_TTL_MS } from "./scan-admission-capability";
 
 const ROOT = process.cwd();
@@ -52,7 +53,7 @@ test(
     let miniflare: Miniflare | undefined;
     try {
       const bundlePath = bundleRuntimeWorker(temporaryDirectory);
-      miniflare = new Miniflare({
+      miniflare = startTestWorker({
         name: WORKER_NAME,
         modules: true,
         scriptPath: bundlePath,

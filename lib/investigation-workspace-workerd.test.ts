@@ -6,7 +6,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { Log, LogLevel, type Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import ts from "@typescript/typescript6";
 import {
   AUDIENCE,
@@ -97,7 +98,7 @@ test(
       const scriptPath = bundleWorker(directory);
       const outbound: string[] = [];
       const shared = { modules: true, scriptPath, modulesRoot: directory, compatibilityDate: config.compatibility_date, log: new Log(LogLevel.ERROR) };
-      miniflare = new Miniflare({
+      miniflare = startTestWorker({
         ...shared,
         bindings: BINDINGS,
         outboundService: (request: MiniflareRequest) => {
@@ -174,7 +175,7 @@ test(
         assert.deepEqual(await refused.json(), { error: "access-refused" }, name);
       }
 
-      outage = new Miniflare({
+      outage = startTestWorker({
         ...shared,
         bindings: BINDINGS,
         outboundService: () => new MiniflareResponse("no", { status: 500 })
@@ -185,7 +186,7 @@ test(
 
       // Only a client on the wire can send this. A fetch API refuses a GET with a body, and
       // workerd's Request then refused to rebuild what workerd itself handed the Worker.
-      declared = new Miniflare({
+      declared = startTestWorker({
         ...shared,
         bindings: BINDINGS,
         upstream: workspace,
@@ -216,7 +217,7 @@ test(
       }
 
       const fetchedWhileUnconfigured: string[] = [];
-      unconfigured = new Miniflare({
+      unconfigured = startTestWorker({
         ...shared,
         outboundService: (request: MiniflareRequest) => {
           fetchedWhileUnconfigured.push(request.url);

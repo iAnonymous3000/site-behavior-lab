@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel, type Miniflare } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import { publicClientHash } from "./edge-scan-gate";
 
 /**
@@ -44,7 +45,7 @@ async function startHarnessWorker(): Promise<{ mf: Miniflare; runtimeOutput: () 
       "--dry-run", "--outdir", dir, "--name", "report-read-edge", "--compatibility-date", "2026-06-19",
       "--compatibility-flags", "nodejs_compat"
     ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
-    const mf = new Miniflare({
+    const mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "report-read-edge-runtime.test.js"), modulesRoot: dir,
       compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
       durableObjects: { SCANNER: { className: "ReportReadEdgeHarness", useSQLite: true } },

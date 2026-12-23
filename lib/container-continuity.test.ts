@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import { spawnSyncBounded } from "./bounded-spawn";
 import { asCurrent, base } from "./v3-online-fixtures";
 import { seal } from "./v3/online/evidence";
@@ -21,7 +22,7 @@ test("a fresh container namespace cannot replace the issuer, quota or withdrawal
   ], { encoding: "utf8", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
   assert.equal(build.status, 0, build.stderr);
   const deployment = "1".repeat(40);
-  const runtime = new Miniflare({
+  const runtime = startTestWorker({
     modules: true, scriptPath: path.join(dir, "container-continuity.test.js"), modulesRoot: dir,
     compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
     bindings: { SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT: deployment },

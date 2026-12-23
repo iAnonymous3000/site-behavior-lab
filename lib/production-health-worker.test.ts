@@ -6,7 +6,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Log, LogLevel, Miniflare, Response as WorkerResponse, type Request as WorkerRequest } from "miniflare";
+import { Log, LogLevel, type Miniflare, Response as WorkerResponse, type Request as WorkerRequest } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 
 const configPath = "wrangler.production-health.jsonc";
 const config = JSON.parse(readFileSync(configPath, "utf8"));
@@ -414,7 +415,7 @@ test("workerd reports missing checks, pending work, independent service failure 
     const reads: string[] = [];
     const pings = new Map<string, string>();
     const headers: Headers[] = [];
-    mf = new Miniflare({
+    mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "production-health-worker.js"), modulesRoot: dir,
       compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
       bindings, log: new Log(LogLevel.ERROR),

@@ -7,7 +7,7 @@
   "inputs": {
     "packageLock": {
       "path": "package-lock.json",
-      "sha256": "3172684ba76ba26b0b6cff1e8e655aaf5b2ae6e443bb6456b79a81a25cdbaba9"
+      "sha256": "24b2ab7c0fd32ac8e4a50d8152cfbea6e3c0e1ecdcffe463d45c5fbbe6e3f0d2"
     },
     "cargoLock": {
       "path": "tools/adblock-wasm/Cargo.lock",
@@ -56,8 +56,8 @@
   },
   "summary": {
     "npm": {
-      "total": 246,
-      "declared": 246,
+      "total": 240,
+      "declared": 240,
       "unknown": 0
     },
     "cargo": {
@@ -147,20 +147,8 @@
     },
     {
       "name": "@cloudflare/workerd-darwin-64",
-      "version": "1.20260730.1",
-      "lockPath": "node_modules/@cloudflare/workerd-darwin-64",
-      "license": "Apache-2.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/@cloudflare/workerd-darwin-64/-/workerd-darwin-64-1.20260730.1.tgz",
-      "integrity": "sha512-+MBHmPaiTe2KajryW0T24rZvWFxb41hD3d8anNzQqHzft6vSEb18+sp0znSwxgij7ApPhSM1+vhkNg4f3YMguA==",
-      "developmentOnly": true,
-      "optional": true
-    },
-    {
-      "name": "@cloudflare/workerd-darwin-64",
       "version": "1.20261208.1",
-      "lockPath": "node_modules/wrangler/node_modules/@cloudflare/workerd-darwin-64",
+      "lockPath": "node_modules/@cloudflare/workerd-darwin-64",
       "license": "Apache-2.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
@@ -171,20 +159,8 @@
     },
     {
       "name": "@cloudflare/workerd-darwin-arm64",
-      "version": "1.20260730.1",
-      "lockPath": "node_modules/@cloudflare/workerd-darwin-arm64",
-      "license": "Apache-2.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/@cloudflare/workerd-darwin-arm64/-/workerd-darwin-arm64-1.20260730.1.tgz",
-      "integrity": "sha512-SBHKntPkKvNPgaCrTe99xC1CAl8ygJDzlYfK0LbuJ1muKadIw35WnhO0wu894fKBtllsVQdNzDLee+cm0ppLSQ==",
-      "developmentOnly": true,
-      "optional": true
-    },
-    {
-      "name": "@cloudflare/workerd-darwin-arm64",
       "version": "1.20261208.1",
-      "lockPath": "node_modules/wrangler/node_modules/@cloudflare/workerd-darwin-arm64",
+      "lockPath": "node_modules/@cloudflare/workerd-darwin-arm64",
       "license": "Apache-2.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
@@ -195,20 +171,8 @@
     },
     {
       "name": "@cloudflare/workerd-linux-64",
-      "version": "1.20260730.1",
-      "lockPath": "node_modules/@cloudflare/workerd-linux-64",
-      "license": "Apache-2.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/@cloudflare/workerd-linux-64/-/workerd-linux-64-1.20260730.1.tgz",
-      "integrity": "sha512-ouyPOSMbiKPeSwUJUvxtMcxGAXs2J4aPE4T5ABIYX5ClcQx5j5bbHTmnqOQEY8sAuLTPjH7dY+iB6UI5ISlwwA==",
-      "developmentOnly": true,
-      "optional": true
-    },
-    {
-      "name": "@cloudflare/workerd-linux-64",
       "version": "1.20261208.1",
-      "lockPath": "node_modules/wrangler/node_modules/@cloudflare/workerd-linux-64",
+      "lockPath": "node_modules/@cloudflare/workerd-linux-64",
       "license": "Apache-2.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
@@ -219,20 +183,8 @@
     },
     {
       "name": "@cloudflare/workerd-linux-arm64",
-      "version": "1.20260730.1",
-      "lockPath": "node_modules/@cloudflare/workerd-linux-arm64",
-      "license": "Apache-2.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/@cloudflare/workerd-linux-arm64/-/workerd-linux-arm64-1.20260730.1.tgz",
-      "integrity": "sha512-YQ+Mi78U3TPdgBPtwq+Sm6rJU+Ihl2y0pjYtuuKkdmUbYzL7oLR6Xqq9wljhasnuCFICssDJaqhMep5WizYoEQ==",
-      "developmentOnly": true,
-      "optional": true
-    },
-    {
-      "name": "@cloudflare/workerd-linux-arm64",
       "version": "1.20261208.1",
-      "lockPath": "node_modules/wrangler/node_modules/@cloudflare/workerd-linux-arm64",
+      "lockPath": "node_modules/@cloudflare/workerd-linux-arm64",
       "license": "Apache-2.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
@@ -243,20 +195,8 @@
     },
     {
       "name": "@cloudflare/workerd-windows-64",
-      "version": "1.20260730.1",
-      "lockPath": "node_modules/@cloudflare/workerd-windows-64",
-      "license": "Apache-2.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/@cloudflare/workerd-windows-64/-/workerd-windows-64-1.20260730.1.tgz",
-      "integrity": "sha512-27fAN+vUECW1oYVc1KOcHYpkL8COM2Uxtxql7TL595kxbjoqS5yckw7NLz7bTf2pALFCZWjqXDjZGJ/xbG4ZKQ==",
-      "developmentOnly": true,
-      "optional": true
-    },
-    {
-      "name": "@cloudflare/workerd-windows-64",
       "version": "1.20261208.1",
-      "lockPath": "node_modules/wrangler/node_modules/@cloudflare/workerd-windows-64",
+      "lockPath": "node_modules/@cloudflare/workerd-windows-64",
       "license": "Apache-2.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
@@ -264,6 +204,18 @@
       "integrity": "sha512-YJ1W/Qmk07nU0IE9jNG/FjY0KulCPRwCaPTBgDZeQH020xNpCerF4pjQOoZDnCb3t1+J9eRqHMyK2LDpnvMegQ==",
       "developmentOnly": true,
       "optional": true
+    },
+    {
+      "name": "@cloudflare/workers-types",
+      "version": "5.20261208.1",
+      "lockPath": "node_modules/miniflare/node_modules/@cloudflare/workers-types",
+      "license": "MIT OR Apache-2.0",
+      "licenseStatus": "declared-in-package-lock",
+      "licenseEvidence": "package-lock.json",
+      "resolved": "https://registry.npmjs.org/@cloudflare/workers-types/-/workers-types-5.20261208.1.tgz",
+      "integrity": "sha512-ydbxtJZ76JPAYAOsziih9KRqm3V+e7/qdKwPu7hl3yaEbINqwM+QzdzT9Y1o5hhEgUEZANtF2BjCYrFJCZt38w==",
+      "developmentOnly": true,
+      "optional": false
     },
     {
       "name": "@cloudflare/workers-types",
@@ -1586,18 +1538,6 @@
       "optional": false
     },
     {
-      "name": "@typescript/old",
-      "version": "6.0.3",
-      "lockPath": "node_modules/@typescript/old",
-      "license": "Apache-2.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
-      "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
-      "developmentOnly": true,
-      "optional": false
-    },
-    {
       "name": "@typescript/typescript-aix-ppc64",
       "version": "7.0.2",
       "lockPath": "node_modules/@typescript/typescript-aix-ppc64",
@@ -2475,20 +2415,8 @@
     },
     {
       "name": "miniflare",
-      "version": "4.20260730.0",
-      "lockPath": "node_modules/miniflare",
-      "license": "MIT",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/miniflare/-/miniflare-4.20260730.0.tgz",
-      "integrity": "sha512-1Z9SB9r/o//80UA02Re3QhtcecSHAyAjf5EcKBfQVlQrCg7Miy79hl2PvtkwFLIaJ5rcrOPdDcRr577okwZPsg==",
-      "developmentOnly": true,
-      "optional": false
-    },
-    {
-      "name": "miniflare",
       "version": "5.20261208.0",
-      "lockPath": "node_modules/wrangler/node_modules/miniflare",
+      "lockPath": "node_modules/miniflare",
       "license": "MIT",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
@@ -2860,6 +2788,18 @@
     {
       "name": "typescript",
       "version": "6.0.3",
+      "lockPath": "node_modules/@typescript/old",
+      "license": "Apache-2.0",
+      "licenseStatus": "declared-in-package-lock",
+      "licenseEvidence": "package-lock.json",
+      "resolved": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
+      "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
+      "developmentOnly": true,
+      "optional": false
+    },
+    {
+      "name": "typescript",
+      "version": "6.0.3",
       "lockPath": "node_modules/ts-json-schema-generator/node_modules/typescript",
       "license": "Apache-2.0",
       "licenseStatus": "declared-in-package-lock",
@@ -2967,20 +2907,8 @@
     },
     {
       "name": "workerd",
-      "version": "1.20260730.1",
-      "lockPath": "node_modules/workerd",
-      "license": "Apache-2.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/workerd/-/workerd-1.20260730.1.tgz",
-      "integrity": "sha512-zmfNIjwYSWFY5chGBOjWtH3xAE7p97FTC6vR4Ep98290ho6AeAR/NVcBD274YCLEUYzqm8yxdtZlxMybU8a3jA==",
-      "developmentOnly": true,
-      "optional": false
-    },
-    {
-      "name": "workerd",
       "version": "1.20261208.1",
-      "lockPath": "node_modules/wrangler/node_modules/workerd",
+      "lockPath": "node_modules/workerd",
       "license": "Apache-2.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",

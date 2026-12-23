@@ -4,7 +4,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { Log, LogLevel, type Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import { assertOrdered, requireIndex, requireLastIndex, sliceBetween, sliceToNext } from "./source-markers";
 
 const WORKER = "cloudflare/container-worker.ts";
@@ -59,7 +60,7 @@ test("creation under every flag recovers only, and never redeems Turnstile, pref
       "--dry-run", "--outdir", dir, "--name", "encrypted-watch-flag-runtime", "--compatibility-date", "2026-06-19",
       "--compatibility-flags", "nodejs_compat"
     ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
-    mf = new Miniflare({
+    mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "encrypted-watch-flag-runtime.test.js"), modulesRoot: dir,
       compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
       durableObjects: { SCANNER: { className: "EncryptedWatchFlagHarness", useSQLite: true } },

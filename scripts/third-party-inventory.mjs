@@ -125,7 +125,8 @@ function buildNpmInventory(packageLockSource, inputPath = INPUT_PATHS.packageLoc
   for (const [lockPath, rawPackage] of Object.entries(packages)) {
     if (lockPath === "") continue;
     const packageRecord = requireObject(rawPackage, `${inputPath}.packages[${JSON.stringify(lockPath)}]`);
-    const name = packageNameFromLockPath(lockPath);
+    const installedName = packageNameFromLockPath(lockPath);
+    const name = optionalString(packageRecord.name, `${lockPath}.name`) ?? installedName;
     const version = requireString(packageRecord.version, `${lockPath}.version`);
     const declaredLicense = optionalString(packageRecord.license, `${lockPath}.license`);
 

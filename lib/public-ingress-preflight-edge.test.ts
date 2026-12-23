@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { Log, LogLevel, type Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import { PUBLIC_INGRESS_PREFLIGHT_REFUSAL } from "./public-ingress-preflight";
 import { PUBLIC_INGRESS_PREFLIGHT_RATE_LIMIT_PER_MINUTE } from "./public-scan-rate-limit-store";
 
@@ -25,7 +26,7 @@ test("the production Worker refuses a client past the ingress preflight ceiling 
       "--dry-run", "--outdir", dir, "--name", "ingress-preflight", "--compatibility-date", "2026-06-19",
       "--compatibility-flags", "nodejs_compat"
     ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
-    mf = new Miniflare({
+    mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "scan-admission-path-runtime.test.js"), modulesRoot: dir,
       compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
       bindings: {

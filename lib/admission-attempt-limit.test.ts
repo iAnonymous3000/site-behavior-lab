@@ -6,7 +6,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import ts from "@typescript/typescript6";
-import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { Log, LogLevel, type Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import {
   ADMISSION_ATTEMPT_MAX_STORED_ROWS,
   chargeAdmissionAttempt,
@@ -229,7 +230,7 @@ test("the production Worker refuses concurrent malformed requests before contain
       "--dry-run", "--outdir", dir, "--name", "admission-runtime", "--compatibility-date", "2026-06-19",
       "--compatibility-flags", "nodejs_compat"
     ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
-    mf = new Miniflare({
+    mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "admission-attempt-runtime.test.js"), modulesRoot: dir,
       compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
       durableObjects: { SCANNER: { className: "AdmissionAttemptHarness", useSQLite: true } },
@@ -334,7 +335,7 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
       return { compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags };
     }));
     for (const config of settings.slice(1)) assert.deepEqual(config, settings[0]);
-    mf = new Miniflare({
+    mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "scan-admission-path-runtime.test.js"), modulesRoot: dir,
       ...settings[0],
       durableObjects: { SCANNER: { className: "ScanAdmissionPathHarness", useSQLite: true } },

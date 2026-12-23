@@ -43,7 +43,8 @@ function fixtureRoot(): string {
         requires: true,
         packages: {
           "": { name: "fixture", version: "1.0.0", license: "AGPL-3.0-or-later" },
-          "node_modules/zeta": {
+          "node_modules/zeta-alias": {
+            name: "zeta",
             version: "2.0.0",
             resolved: "https://registry.npmjs.org/zeta/-/zeta-2.0.0.tgz",
             integrity: "sha512-fixture",
@@ -157,6 +158,7 @@ test("third-party inventory generation is deterministic and evidence-conservativ
     first.npm.map((entry: { name: string }) => entry.name),
     ["@scope/alpha", "zeta"]
   );
+  assert.equal(first.npm[1].lockPath, "node_modules/zeta-alias");
   assert.deepEqual(
     {
       license: first.npm[0].license,

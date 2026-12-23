@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel, type Miniflare } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 
 // Miniflare's dispatcher adds these to every response. They say how the bytes
 // travelled, not what the Worker set.
@@ -25,7 +26,7 @@ test("the production Worker answers /api/metrics with a bare 404 and never forwa
       "--dry-run", "--outdir", dir, "--name", "metrics-path", "--compatibility-date", "2026-06-19",
       "--compatibility-flags", "nodejs_compat"
     ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
-    mf = new Miniflare({
+    mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "scan-admission-path-runtime.test.js"), modulesRoot: dir,
       compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
       durableObjects: { SCANNER: { className: "ScanAdmissionPathHarness", useSQLite: true } },

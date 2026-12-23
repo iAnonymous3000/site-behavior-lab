@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { Log, LogLevel, type Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import { chromium, type Browser, type BrowserContext } from "playwright";
 import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
 import { toPublicError } from "./public-errors";
@@ -194,7 +195,7 @@ test("the production Worker refuses a scan with too many comparison arms before 
       "--dry-run", "--outdir", dir, "--name", "v3-comparison-limit", "--compatibility-date", "2026-06-19",
       "--compatibility-flags", "nodejs_compat"
     ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
-    mf = new Miniflare({
+    mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "scan-admission-path-runtime.test.js"), modulesRoot: dir,
       bindings: { SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT: "1".repeat(40) },
       compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
@@ -474,12 +475,25 @@ test("the production Worker refuses a scan with too many comparison arms before 
     assert.equal(file.receipt?.claim.evidenceSha256, file.sha256);
     assert.ok(!JSON.stringify(file).includes(turnstileToken));
     // Scope, evidence and running build each have to agree independently.
-    // workerd may expose only a verified prefix after a late stream error.
-    const issued: string[] = [];
+    // A late stream rejection may close workerd's socket before headers or
+    // expose a verified prefix. Check signer calls independently of transport.
+    const signing = async () => {
+      const state = await mf!.dispatchFetch("https://scanner.invalid/__harness/signing");
+      return await state.json() as { claims: number; studies: number };
+    };
+    const valid = await signing();
+    assert.equal(valid.claims, 1);
     for (const [i, variant] of ["mismatch", "different-record", "old-build"].entries()) {
       const different = { ...live, origin: `https://${variant}.example.org` };
       const mismatch = await investigate({ ...different, turnstileToken },
-        undefined, { "cf-connecting-ip": `203.0.113.${102 + i}` });
+        undefined, { "cf-connecting-ip": `203.0.113.${102 + i}` }).catch((error: unknown) => {
+          if (!(error instanceof TypeError) || !(error.cause instanceof Error) ||
+              !("code" in error.cause) || error.cause.code !== "UND_ERR_SOCKET" ||
+              error.cause.message !== "other side closed") throw error;
+          return null;
+        });
+      assert.deepEqual(await signing(), { claims: valid.claims, studies: valid.studies + i + 1 });
+      if (!mismatch) continue;
       assert.equal(mismatch.status, 200);
       let bytes = "";
       const input = mismatch.body!.getReader();
@@ -488,10 +502,9 @@ test("the production Worker refuses a scan with too many comparison arms before 
         if (!frame || frame.done) break;
         bytes += new TextDecoder().decode(frame.value);
       }
-      assert.doesNotMatch(bytes, /"end":|"claim":/, variant);
-      if (bytes.includes('"proof":')) issued.push(variant);
+      assert.doesNotMatch(bytes, /"end":|"claim":|"proof":/, variant);
+      assert.equal((await signing()).claims, valid.claims);
     }
-    assert.deepEqual(issued, []);
 
   } finally {
     await mf?.dispose();

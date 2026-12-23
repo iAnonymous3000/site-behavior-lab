@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel, type Miniflare } from "miniflare";
+import { startTestWorker } from "../../test-fixtures/miniflare";
 import { ACCESS_TOKEN_HEADER } from "../core/access-token";
 import { VIEWER_ROUTES } from "../core/viewer-routes";
 import { BASE_POLICY } from "../core/workspace-response";
@@ -38,7 +39,7 @@ test("the production entry's own bundle answers 503 on every case route, and hea
   let miniflare: Miniflare | undefined;
   try {
     const scriptPath = bundleForWorkerd(null, directory, "investigation-worker.js");
-    miniflare = new Miniflare({ modules: true, scriptPath, modulesRoot: directory, compatibilityDate: COMPATIBILITY_DATE, log: new Log(LogLevel.ERROR), bindings: VIEWER_ENV as Record<string, string>, outboundService: outbound.handler });
+    miniflare = startTestWorker({ modules: true, scriptPath, modulesRoot: directory, compatibilityDate: COMPATIBILITY_DATE, log: new Log(LogLevel.ERROR), bindings: VIEWER_ENV as Record<string, string>, outboundService: outbound.handler });
     const send = async (pathname: string, method: string, token: string | null) => {
       const headers: Record<string, string> = { origin: VIEWER_ORIGIN, "content-type": "application/x-www-form-urlencoded" };
       if (token !== null) headers[ACCESS_TOKEN_HEADER] = token;

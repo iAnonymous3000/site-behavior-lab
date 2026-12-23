@@ -4,7 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel, type Miniflare } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 import { R2_DELETE_CANARY_PREFIX } from "./r2-delete-canary";
 
 const ROOT = process.cwd();
@@ -19,7 +20,7 @@ test(
     let miniflare: Miniflare | undefined;
     try {
       const bundlePath = bundleCanaryWorker(temporaryDirectory);
-      miniflare = new Miniflare({
+      miniflare = startTestWorker({
         name: WORKER_NAME,
         modules: true,
         scriptPath: bundlePath,

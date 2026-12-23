@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { Log, LogLevel, Miniflare } from "miniflare";
+import { Log, LogLevel, type Miniflare } from "miniflare";
+import { startTestWorker } from "../../test-fixtures/miniflare";
 import ts from "@typescript/typescript6";
 import { ATTEMPT_ONE, freshDirectory, handEntryText, runnerActorText, sha256OfBytes, sha256OfText, withDirectory } from "./log-fixture";
 import { canonicalBytes } from "../core/canonical-json";
@@ -46,7 +47,7 @@ test("on real workerd the log gives the digests Node gives, and refuses what Nod
   let miniflare: Miniflare | undefined;
   try {
     const scriptPath = bundle(directory);
-    miniflare = new Miniflare({ modules: true, scriptPath, modulesRoot: directory, compatibilityDate: config.compatibility_date, log: new Log(LogLevel.ERROR) });
+    miniflare = startTestWorker({ modules: true, scriptPath, modulesRoot: directory, compatibilityDate: config.compatibility_date, log: new Log(LogLevel.ERROR) });
     const answer = await miniflare.dispatchFetch("https://workspace.invalid/");
     assert.equal(answer.status, 200);
     const evidence = "ec0a5578e135b08703e07aec1bd239a35426697ba0d8c1b4fb451f09a4f6e10a";

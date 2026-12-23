@@ -6,7 +6,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Log, LogLevel, Miniflare, Response as WorkerResponse, type Request as WorkerRequest } from "miniflare";
+import { Log, LogLevel, type Miniflare, Response as WorkerResponse, type Request as WorkerRequest } from "miniflare";
+import { startTestWorker } from "../test-fixtures/miniflare";
 
 const configPath = "wrangler.production-backup.jsonc";
 const config = JSON.parse(readFileSync(configPath, "utf8"));
@@ -72,7 +73,7 @@ test("workerd requests a missing deep check once and waits for verified coverage
     const violations: string[] = [];
     const failures = new Map<string, number>();
     let receipt = "OK";
-    mf = new Miniflare({
+    mf = startTestWorker({
       modules: true, scriptPath: path.join(dir, "production-health-backup.js"), modulesRoot: dir,
       compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
       bindings, log: new Log(LogLevel.ERROR),
