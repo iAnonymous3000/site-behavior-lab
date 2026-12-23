@@ -265,6 +265,9 @@ test("SARIF 2.1.0 exporter emits valid rules & results for reports and regressio
 
   const ruleIds = new Set(sarif.runs[0].results.map((r) => r.ruleId));
   assert.ok(ruleIds.has("SBL-KEYSTROKE-EXFIL"));
+  const typing = sarif.runs[0].results.find(r => r.ruleId === "SBL-KEYSTROKE-EXFIL");
+  assert.match(typing!.message.text, /compressed HTTP body \(plain\)/);
+  assert.doesNotMatch(typing!.message.text, /gzip/);
   assert.ok(ruleIds.has("SBL-CNAME-CLOAK"));
   assert.ok(ruleIds.has("SBL-SGTM-ENDPOINT"));
   assert.ok(ruleIds.has("SBL-BEACON-PII"));

@@ -1,6 +1,6 @@
 "use client";
 
-import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3, typingSummaryV3 } from "@/lib/v3/typing-evidence";
+import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3, typingSummaryV3, typingTransportLabelV3 } from "@/lib/v3/typing-evidence";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
@@ -1745,8 +1745,8 @@ export function ReportViewV3({
                 <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
                   {activeArm.keystrokes.leaks.map((l, idx) => (
                     <li key={idx} className={styles.mono}>
-                      {l.domain} ({l.transport}, {l.encoding}
-                      {l.additionalMatches?.map(m => ` · ${m.transport}, ${m.encoding}`).join("")}
+                      {l.domain} ({typingTransportLabelV3(l.transport)}, {l.encoding}
+                      {l.additionalMatches?.map(m => ` · ${typingTransportLabelV3(m.transport)}, ${m.encoding}`).join("")}
                       {l.cnameTarget ? `, CNAME→${l.cnameTarget}` : ""})
                     </li>
                   ))}

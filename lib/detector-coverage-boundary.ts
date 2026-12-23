@@ -56,12 +56,9 @@ export type CoverageBoundaryEntry = {
  * while more modules could reach the page, so a hook landing in any of the
  * others would not have tripped a single claim.
  *
- * A DELIBERATE SUPERSET, and worth stating plainly rather than implying the
- * list is exactly the injecting set. Six of these either call Playwright's
- * injection API or have a function handed to it. `keystroke-exfiltration` and
- * `scan-runtime` do neither: they are scanner-adjacent modules read anyway,
- * because scanning extra text can only make an absence claim stricter, never
- * weaker. Nothing is lost by over-including and a real hook is caught sooner.
+ * Include modules that inject code, modules that supply injected functions,
+ * and adjacent scanner code. Reading extra modules is conservative when
+ * checking whether an instrumentation hook is absent.
  *
  * The rule for adding: if a surface could plausibly be instrumented from the
  * module, read it. The two derivations below then check that nothing which
@@ -99,9 +96,8 @@ export const COVERAGE_BOUNDARY_SOURCES: readonly string[] = [
  * SAYS LESS THAN IT LOOKS. This is a host-side call-text match, and it is
  * blind to the dominant idiom in this scanner: a module exports a plain
  * page-context function and `lib/scanner.ts` hands it to `addInitScript`. A
- * module of that shape contains none of these tokens. Three of the eight
- * sources declared above (`gpc-injection`, `keystroke-exfiltration`,
- * `scan-runtime`) match this pattern zero times, which is the proof.
+ * module of that shape contains none of these tokens. For instance,
+ * `gpc-injection` supplies an injected function without calling the API.
  *
  * So this is one of two signals, not the mechanism. `injectedModuleSpecifiers`
  * below covers the shape this misses, by following what is actually handed to
@@ -407,7 +403,7 @@ export function coverageBoundarySentence(
     `${count} ${count === 1 ? one : many}`;
   return (
     `This report covers what the scanner measures, not everything a site can do. ` +
-    `${plural(surfaces.length, "browser surface is", "browser surfaces are")} not instrumented at all ` +
+    `${plural(surfaces.length, "browser surface is", "browser surfaces are")} missing or only partly recorded ` +
     `(${listed}${rest > 0 ? `; and ${plural(rest, "other", "others")}` : ""}), ` +
     `${plural(declined, "capability is", "capabilities are")} declined by policy, and ` +
     `${plural(unobservable, "is", "are")} outside what any single visit can see. ` +

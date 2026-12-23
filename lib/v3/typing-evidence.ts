@@ -1,5 +1,10 @@
 import { countProbeStatusV3 } from "./count-format";
-import { completedPhaseV3, formatProbeReasonV3, visitEvidenceGapsV3, type ScanArmV3 } from "./schema";
+import { completedPhaseV3, formatProbeReasonV3, visitEvidenceGapsV3, type KeystrokeTransportV3, type ScanArmV3 } from "./schema";
+
+/** The original wire label does not identify the compression format. */
+export function typingTransportLabelV3(transport: KeystrokeTransportV3): string {
+  return transport === "http-body-gzip" ? "compressed HTTP body" : transport;
+}
 
 /** Chromium can emit request headers before the proxy has even resolved
  * the target. On plain HTTP it speaks to that proxy directly. Require a

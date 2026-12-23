@@ -189,7 +189,7 @@ export const DETECTOR_VALIDATION_FIXTURES: readonly DetectorValidationFixture[] 
     environment: "unit",
     file: "lib/keystroke-exfiltration.test.ts",
     testName: "findSentinelLeaks bounds the per-field search so a padded body cannot exhaust it",
-    verifies: "Oversized padding cannot force unbounded scanning or smuggle evidence past the declared cap."
+    verifies: "The per-field search misses a test value after 64,000 characters of padding."
   },
   {
     detector: "cname-uncloaking",
@@ -213,7 +213,7 @@ export const DETECTOR_VALIDATION_FIXTURES: readonly DetectorValidationFixture[] 
     environment: "unit",
     file: "lib/cname-uncloaking.test.ts",
     testName: "resolveCnameCloaks skips a host whose DNS resolution throws",
-    verifies: "A failed DNS lookup stays an explicit absence of evidence rather than a fabricated match."
+    verifies: "The resolver returns no match for a host whose DNS lookup throws."
   },
   {
     detector: "pixel-events",

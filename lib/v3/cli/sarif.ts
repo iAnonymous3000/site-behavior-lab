@@ -13,6 +13,7 @@ import { redactScanReportV3 } from "../redaction";
 import { describeFingerprintEvidenceV3, FINGERPRINT_COUNT_SCOPE_V3, SCRIPT_NAME_LIMIT_V3 } from "../report-evidence";
 import { REGRESSION_DIFF_FAMILIES_V3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { buildReportHighlightsV3, isCompleteProbeV3 } from "../scanner/summary";
+import { typingTransportLabelV3 } from "../typing-evidence";
 import { SCANNER_V3_VERSION } from "../scanner/version";
 import { networkPartyIssueV3 } from "../summary-evidence";
 import type { PolicyGateDecisionV3, PolicyGateEvaluationV3 } from "./formatters";
@@ -470,7 +471,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
   }
 
   for (const leak of arm.keystrokes.leaks) {
-    const evidence = [leak, ...(leak.additionalMatches ?? [])].map(m => `${m.transport} (${m.encoding})`).join(", ");
+    const evidence = [leak, ...(leak.additionalMatches ?? [])].map(m => `${typingTransportLabelV3(m.transport)} (${m.encoding})`).join(", ");
     results.push({
       ruleId: "SBL-KEYSTROKE-EXFIL",
       level: "error",

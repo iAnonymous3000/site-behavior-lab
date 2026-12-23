@@ -114,9 +114,9 @@ function typingCases(): Observation[] {
   pair("email-sha256", (value) => ({
     url: receiver, body: createHash("sha256").update(`${value}@example.invalid`).digest("hex")
   }));
-  pair("gzip", (value) => ({ url: receiver, body: gzipSync(value), contentEncoding: "gzip" }));
-  pair("brotli", (value) => ({ url: receiver, body: brotliCompressSync(value), contentEncoding: "br" }));
-  pair("deflate", (value) => ({ url: receiver, body: deflateSync(value), contentEncoding: "deflate" }));
+  pair("gzip", (value) => ({ url: receiver, body: gzipSync(value), contentEncoding: "gzip" }), "control", "http-body-gzip:plain");
+  pair("brotli", (value) => ({ url: receiver, body: brotliCompressSync(value), contentEncoding: "br" }), "control", "http-body-gzip:plain");
+  pair("deflate", (value) => ({ url: receiver, body: deflateSync(value), contentEncoding: "deflate" }), "control", "http-body-gzip:plain");
 
   const sameSite = {
     url: "https://forms.shop.example/save", registrableDomain: "shop.example", body: typed, thirdParty: false

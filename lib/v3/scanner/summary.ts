@@ -8,7 +8,7 @@
  * long-lived third-party tracking, policy checks).
  */
 
-import { typingEvidenceV3 } from "../typing-evidence";
+import { typingEvidenceV3, typingTransportLabelV3 } from "../typing-evidence";
 import {
   countThirdPartyTrackingRequestsV3,
   hasUnconfirmedDeliveryV3,
@@ -616,14 +616,14 @@ export function buildReportHighlightsV3(
   ) {
     const recipients = [...new Set(leadArm.keystrokes.leaks.map((l) => l.cnameTarget ?? l.domain))];
     const transports = new Set(leadArm.keystrokes.leaks.flatMap(l =>
-      [l.transport, ...(l.additionalMatches ?? []).map(m => m.transport)]
+      [l.transport, ...(l.additionalMatches ?? []).map(m => m.transport)].map(typingTransportLabelV3)
     ));
     highlights.push({
       id: "typing-test-transmission",
       severity: "critical",
       category: "keystrokes",
       title: `The typing test recorded typed input sent before submission to ${recipients.length} ${plural(recipients.length, "recipient")}`,
-      detail: `A test value typed into a form field appeared in ${[...transports].join(", ")} requests to ${recipients.slice(0, 4).join(", ")} before submission.`
+      detail: `A test value typed into a form field appeared via ${[...transports].join(", ")} in traffic to ${recipients.slice(0, 4).join(", ")} before submission.`
     });
   }
 

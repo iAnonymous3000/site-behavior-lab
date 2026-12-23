@@ -858,6 +858,7 @@ export function countElevatedFingerprintKindsV3(detections: readonly Fingerprint
 export type KeystrokeTransportV3 =
   | "http-url"
   | "http-body"
+  // Historical wire label for any supported compressed HTTP body (gzip, Brotli or deflate).
   | "http-body-gzip"
   | "websocket"
   | "websocket-url"

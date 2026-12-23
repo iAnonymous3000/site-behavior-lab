@@ -296,7 +296,7 @@ test("the summary tracks a changed boundary instead of going stale", () => {
   const sentence = coverageBoundarySentence(shorter);
   // Singular counts must read as singular. The production boundary is plural
   // everywhere, so only a shrunk boundary can catch this.
-  assert.match(sentence, /1 browser surface is not instrumented at all \(Only gap\)/);
+  assert.match(sentence, /1 browser surface is missing or only partly recorded \(Only gap\)/);
   assert.match(sentence, /1 capability is declined by policy/);
   assert.match(sentence, /1 is outside what any single visit can see/);
   assert.doesNotMatch(sentence, /surfaces are not instrumented/);
