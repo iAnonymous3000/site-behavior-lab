@@ -7,7 +7,8 @@ import type { AdblockEngineStatus } from "./adblock-engine";
 import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 import {
   parseNativeShieldsCliArgs,
-  prepareDedicatedProfileDirectory
+  prepareDedicatedProfileDirectory,
+  resolveRuntimeBinary
 } from "./native-shields-differential-cli";
 import {
   NATIVE_SHIELDS_DIFFERENTIAL_LIMITATIONS,
@@ -17,6 +18,7 @@ import {
   nativeShieldsDifferentialStatus,
   parseCdpNetworkRequest,
   parseNativeAdblockEvent,
+  requestContextAtSend,
   type BuildNativeShieldsDifferentialInput,
   type RawNativeAdblockEvent
 } from "./native-shields-differential";
@@ -284,6 +286,7 @@ test("the status rule is one function, so builder and validator cannot disagree"
       droppedNativeEvents: 0,
       unparsableNetworkRecords: 0,
       unparsableNativeEvents: 0,
+      unobservedFrameTargets: 0,
       proxyBlockedTargets: 0,
       proxyResourceLimitHit: false,
       navigationCompleted: true,
@@ -293,6 +296,7 @@ test("the status rule is one function, so builder and validator cannot disagree"
   );
   for (const loss of [
     { uncorrelatedNativeEvents: 1 },
+    { unobservedFrameTargets: 1 },
     { nativeMockDataEvents: 1 },
     { unmappedNativeResourceTypes: 1 },
     { unparsableNetworkRecords: 1 },
@@ -312,6 +316,7 @@ test("the status rule is one function, so builder and validator cannot disagree"
         droppedNativeEvents: 0,
         unparsableNetworkRecords: 0,
         unparsableNativeEvents: 0,
+        unobservedFrameTargets: 0,
         proxyBlockedTargets: 0,
         proxyResourceLimitHit: false,
         navigationCompleted: true,
@@ -418,8 +423,7 @@ function fixture(overrides: Partial<BuildNativeShieldsDifferentialInput> = {}): 
     profile: "playwright-temporary-persistent",
     engineStatus: ACTIVE_ENGINE,
     engine: { checkWithMethod: () => false },
-    rootFrameId: "root",
-    frames: [{ id: "root", url: "https://shop.example.com/account/alice?token=secret" }],
+    unobservedFrameTargets: 0,
     networkRequests: [
       {
         sequence: 1,
@@ -428,7 +432,11 @@ function fixture(overrides: Partial<BuildNativeShieldsDifferentialInput> = {}): 
         documentUrl: "https://shop.example.com/account/alice?token=secret",
         method: "POST",
         resourceType: "XHR",
-        frameId: "root"
+        frameId: "root",
+        context: {
+          eligible: true, sourceUrl: "https://shop.example.com/account/alice?token=secret",
+          sourceUrlBasis: "frame", requestType: "xmlhttprequest", requestTypeMapped: true
+        }
       }
     ],
     nativeEvents: [
@@ -456,3 +464,77 @@ function fixture(overrides: Partial<BuildNativeShieldsDifferentialInput> = {}): 
     ...overrides
   };
 }
+
+test("a separate iframe target prevents a complete receipt and cannot be hidden by its status", () => {
+  const receipt = buildNativeShieldsDifferentialReceipt(fixture({ unobservedFrameTargets: 1 }));
+  assert.equal(receipt.status, "partial");
+  assert.equal(receipt.coverage.unobservedFrameTargets, 1);
+  assert.ok(nativeShieldsDifferentialReceiptIssues({ ...receipt, status: "complete" }).length);
+  const { unobservedFrameTargets, ...coverage } = receipt.coverage;
+  assert.ok(unobservedFrameTargets);
+  assert.ok(nativeShieldsDifferentialReceiptIssues({ ...receipt, coverage }).length);
+  const legacy = { ...receipt, status: "complete", schemaVersion: 1, coverage, limitations: receipt.limitations.slice(0, -2) };
+  assert.deepEqual(nativeShieldsDifferentialReceiptIssues(legacy), []);
+});
+
+test("request context survives frame navigation and subframe documents use the parent", () => {
+  const request = { ...fixture().networkRequests[0], frameId: "child" };
+  const root = "https://root.example/";
+  const frames = new Map([
+    ["root", { id: "root", url: root }],
+    ["child", { id: "child", url: "https://first.example/", parentId: "root" }]
+  ]);
+  const context = requestContextAtSend(request, frames, "root", root);
+  const document = requestContextAtSend({ ...request, resourceType: "Document" }, frames, "root", root);
+  frames.get("child")!.url = "https://second.example/";
+  assert.equal(document.sourceUrl, root);
+  assert.equal(document.sourceUrlBasis, "parent-frame");
+  const receipt = buildNativeShieldsDifferentialReceipt(fixture({
+    engine: { checkWithMethod: (_, source) => source === "https://first.example/" },
+    networkRequests: [{ ...request, context }]
+  }));
+  assert.equal(receipt.events[0].local.requestUrlDecision, "would-block");
+  assert.ok(!nativeShieldsDifferentialReceiptText(receipt).includes("first.example"));
+});
+
+test("an unknown method does not support a method-dependent result", () => {
+  for (const target of ["GET", "POST", "HEAD", "OPTIONS", "PATCH", "CONNECT", "DELETE", "PUT", "OTHER"]) {
+    const receipt = buildNativeShieldsDifferentialReceipt(fixture({
+      networkRequests: [],
+      engine: { checkWithMethod: (_url, _source, _type, method) => method === target }
+    }));
+    assert.equal(receipt.events[0].local.requestUrlDecision, "not-evaluated", target);
+    assert.equal(receipt.events[0].local.checkedUrlDecision, "not-evaluated", target);
+    assert.equal(receipt.coverage.localEvaluations, 0);
+  }
+});
+
+test("a native event for one redirect hop does not cover a different hop with the same id", () => {
+  const original = fixture().networkRequests[0];
+  const receipt = buildNativeShieldsDifferentialReceipt(fixture({
+    networkRequests: [original, { ...original, sequence: 3, url: "https://next.example/" }]
+  }));
+  assert.equal(receipt.coverage.correlatedNativeEvents, 1);
+  assert.equal(receipt.coverage.networkRequestRecordsWithoutNativeEvent, 1);
+});
+
+test("a macOS runtime digest must use a uniquely identified framework, independent of labels", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "native-framework-"));
+  try {
+    const contents = path.join(dir, "Custom.app/Contents");
+    const binary = path.join(contents, "MacOS", "browser");
+    const framework = (name: string) => {
+      const current = path.join(contents, "Frameworks", name + ".framework", "Versions", "Current");
+      mkdirSync(current, { recursive: true });
+      const file = path.join(current, name);
+      writeFileSync(file, "framework");
+      return file;
+    };
+    const runtimePath = framework("Browser Nightly Framework");
+    assert.deepEqual(resolveRuntimeBinary(binary), { runtimeKind: "macos-framework", runtimePath });
+    framework("Another");
+    assert.throws(() => resolveRuntimeBinary(binary), /uniquely/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

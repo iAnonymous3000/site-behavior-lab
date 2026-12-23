@@ -25,10 +25,11 @@ import {
   nativeShieldsDifferentialReceiptText,
   parseCdpFrame,
   parseCdpNetworkRequest,
+  requestContextAtSend,
+  type BuildNativeShieldsDifferentialInput,
   parseNativeAdblockEvent,
   type NativeShieldsDifferentialReceipt,
   type RawCdpFrame,
-  type RawCdpNetworkRequest,
   type RawNativeAdblockEvent
 } from "./native-shields-differential";
 import { startPublicScanProxy, type PublicScanProxy } from "./public-scan-proxy";
@@ -144,7 +145,8 @@ export async function captureNativeShieldsDifferential(
     getAdblockEngine()
   ]);
   const startedAt = new Date().toISOString();
-  const networkRequests: RawCdpNetworkRequest[] = [];
+  const networkRequests: BuildNativeShieldsDifferentialInput["networkRequests"] = [];
+  const unobservedFrameTargets = new Set<string>();
   const nativeEvents: RawNativeAdblockEvent[] = [];
   const frames = new Map<string, RawCdpFrame>();
   let sequence = 0;
@@ -208,7 +210,8 @@ export async function captureNativeShieldsDifferential(
         } else if (networkRequests.length >= MAX_NATIVE_NETWORK_RECORDS) {
           droppedNetworkRequestRecords += 1;
         } else {
-          networkRequests.push(request);
+          const context = requestContextAtSend(request, frames, rootFrameId, target.toString());
+          networkRequests.push({ ...request, context });
         }
       } else if (method === "Network.requestAdblockInfoReceived") {
         const event = parseNativeAdblockEvent(params, sequence);
@@ -229,9 +232,27 @@ export async function captureNativeShieldsDifferential(
         const frameId = stringOrNull(params.frameId);
         const parentId = stringOrNull(params.parentFrameId);
         if (frameId && parentId) frames.set(frameId, { id: frameId, parentId, url: "" });
+      } else if (method === "Page.frameDetached" && isRecord(params)) {
+        const id = stringOrNull(params.frameId);
+        if (id) {
+          frames.delete(id);
+          if (params.reason === "swap") unobservedFrameTargets.add(id);
+        }
+      } else if (method === "Target.attachedToTarget" && isRecord(params) && isRecord(params.targetInfo)) {
+        const id = stringOrNull(params.targetInfo.targetId);
+        if (id && params.targetInfo.type === "iframe") unobservedFrameTargets.add(id);
       }
     });
-    await Promise.all([session.send("Network.enable"), session.send("Page.enable")]);
+    // Network events from an out-of-process child are sent to its own session.
+    // Track target ids even if the frame disappears before capture ends.
+    await Promise.all([
+      session.send("Network.enable"),
+      session.send("Page.enable"),
+      session.send("Target.setAutoAttach", {
+        autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
+        filter: [{ type: "iframe" }, { exclude: true }]
+      })
+    ]);
     await seedFrameTree(session, frames, (frameId) => {
       rootFrameId = frameId;
     });
@@ -291,8 +312,7 @@ export async function captureNativeShieldsDifferential(
         : "operator-dedicated-persistent",
     engineStatus,
     engine,
-    rootFrameId,
-    frames: [...frames.values()],
+    unobservedFrameTargets: unobservedFrameTargets.size,
     networkRequests,
     nativeEvents,
     droppedNetworkRequestRecords,
@@ -365,7 +385,7 @@ function resolveBraveExecutable(
     const executablePath = path.resolve(suppliedPath);
     assertExecutableFile(executablePath);
     const label = suppliedLabel ?? inferExecutableLabel(executablePath);
-    return { path: executablePath, label, ...resolveRuntimeBinary(executablePath, label) };
+    return { path: executablePath, label, ...resolveRuntimeBinary(executablePath) };
   }
   const candidates = braveExecutableCandidates();
   const selected = candidates.find((candidate) => existsSync(candidate.path));
@@ -374,9 +394,9 @@ function resolveBraveExecutable(
   }
   assertExecutableFile(selected.path);
   if (suppliedLabel && suppliedLabel !== selected.label) {
-    return { path: selected.path, label: suppliedLabel, ...resolveRuntimeBinary(selected.path, suppliedLabel) };
+    return { path: selected.path, label: suppliedLabel, ...resolveRuntimeBinary(selected.path) };
   }
-  return { ...selected, ...resolveRuntimeBinary(selected.path, selected.label) };
+  return { ...selected, ...resolveRuntimeBinary(selected.path) };
 }
 
 function braveExecutableCandidates(): Array<{ path: string; label: ExecutableLabel }> {
@@ -411,34 +431,20 @@ function inferExecutableLabel(executablePath: string): ExecutableLabel {
   return "custom";
 }
 
-function resolveRuntimeBinary(
-  executablePath: string,
-  label: ExecutableLabel
+export function resolveRuntimeBinary(
+  executablePath: string
 ): { runtimePath: string; runtimeKind: "executable" | "macos-framework" } {
-  if (process.platform !== "darwin") return { runtimePath: executablePath, runtimeKind: "executable" };
   const marker = ".app/Contents/MacOS/";
   const markerIndex = executablePath.indexOf(marker);
   if (markerIndex < 0) return { runtimePath: executablePath, runtimeKind: "executable" };
   const appRoot = executablePath.slice(0, markerIndex + ".app".length);
-  const frameworkName =
-    label === "brave-nightly"
-      ? "Brave Browser Nightly Framework"
-      : label === "brave-beta"
-        ? "Brave Browser Beta Framework"
-        : "Brave Browser Framework";
-  const framework = path.join(
-    appRoot,
-    "Contents",
-    "Frameworks",
-    `${frameworkName}.framework`,
-    "Versions",
-    "Current",
-    frameworkName
-  );
-  if (existsSync(framework) && statSync(framework).isFile()) {
-    return { runtimePath: framework, runtimeKind: "macos-framework" };
-  }
-  return { runtimePath: executablePath, runtimeKind: "executable" };
+  const directory = path.join(appRoot, "Contents", "Frameworks");
+  const candidates = readdirSync(directory)
+    .filter(name => name.endsWith(".framework"))
+    .map(name => path.join(directory, name, "Versions", "Current", path.basename(name, ".framework")))
+    .filter(binary => existsSync(binary) && statSync(binary).isFile());
+  if (candidates.length !== 1) throw new TypeError("Cannot uniquely identify the browser framework binary");
+  return { runtimePath: candidates[0], runtimeKind: "macos-framework" };
 }
 
 function executableLabel(value: string): ExecutableLabel {

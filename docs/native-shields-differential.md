@@ -73,6 +73,8 @@ The command:
    targets using the repository's URL guard.
 2. Hashes the exact browser launcher and runtime binary. On macOS the latter is
    the versioned Brave framework binary loaded by the small app launcher.
+   The launcher must have one identifiable runtime framework. The operator's
+   choice of label has no effect on the digest.
 3. Launches Brave with either a disposable persistent profile or an explicitly
    marked dedicated research profile (isolated equivalents of the normal tab
    used by the reference extension) and routes every network connection
@@ -82,6 +84,10 @@ The command:
    the browser closes.
 4. Enables the ordinary CDP Network and Page domains and listens for Brave's
    extension event without installing the debugger extension.
+   Only the primary target's network stream is collected. Separately hosted
+   iframe targets are counted as a coverage gap even if they later detach.
+   Requests inside those frames can be missing. The tool resolves the source
+   frame (parent for a child navigation) when each request starts.
 5. Keeps raw URLs and request ids only in process memory. The receipt contains
    default-deny redacted URLs and a SHA-256 request-id join key.
 6. Writes the destination with mode `0600` and refuses to overwrite it.
@@ -119,7 +125,14 @@ Brave can block early enough that no ordinary `Network.requestWillBeSent`
 record is emitted. Such an event remains explicitly uncorrelated. The local
 comparison may use the native event's source host and resource type as a
 labeled `native-source-host` fallback, while the missing request-level join
-still makes the overall receipt `partial`.
+still makes the overall receipt `partial`. The method is unknown. The comparison is withheld
+if any method category in the pinned engine would change the decision.
+
+Receipt version 2 adds `unobservedFrameTargets`. A nonzero count prevents a
+complete status. Unmatched ordinary records are counted per request hop,
+including redirects that share an ID. The reader still validates version 1
+against its original rules. Its counts may hide unmatched redirect hops,
+and a complete v1 status cannot establish iframe coverage or method agreement.
 
 Coverage counters disclose uncorrelated native events, proxy blocks/resource
 caps, and ordinary request records for which no native event was seen. That last

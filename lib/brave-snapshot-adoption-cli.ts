@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  braveIdentityReportsMatched,
   compareBraveSnapshotAdoption,
   emptyBraveIdentityReportTally,
   formatBraveAdoptionSummary,
@@ -108,8 +107,6 @@ async function main(): Promise<void> {
       args.githubOutput,
       [
         `adoption_required=${adoption.adoptionRequired}`,
-        `adoption_reason=${adoption.reason}`,
-        `published_under_pinned=${publishedUnderPinned === null ? 0 : braveIdentityReportsMatched(publishedUnderPinned)}`,
         "adoption_summary<<SBL_ADOPTION_EOF",
         summary,
         "SBL_ADOPTION_EOF",

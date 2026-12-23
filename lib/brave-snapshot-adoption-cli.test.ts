@@ -244,7 +244,8 @@ test("the CLI prints and emits the per-generation count when the rules moved", (
 
     const output = readFileSync(outputPath, "utf8");
     assert.match(output, /^adoption_required=true$/m);
-    assert.match(output, /^published_under_pinned=2$/m);
+    assert.doesNotMatch(output, /^(?:published_under_pinned|adoption_reason)=/m);
+    assert.match(output, /Committed reports measured under the outgoing identity: \*\*2\*\*/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -21,7 +21,7 @@ import { isRecord } from "./guards";
 
 export const NATIVE_SHIELDS_DIFFERENTIAL_ARTIFACT_KIND =
   "site-behavior-native-shields-differential" as const;
-export const NATIVE_SHIELDS_DIFFERENTIAL_SCHEMA_VERSION = 1 as const;
+export const NATIVE_SHIELDS_DIFFERENTIAL_SCHEMA_VERSION = 2 as const;
 export const MAX_NATIVE_SHIELDS_EVENTS = 5_000;
 export const MAX_NATIVE_NETWORK_RECORDS = 10_000;
 
@@ -85,7 +85,7 @@ const REDACTION_COUNTER_KEYS = [
   "malformedUrlsDropped"
 ] as const;
 
-export const NATIVE_SHIELDS_DIFFERENTIAL_LIMITATIONS = Object.freeze([
+const V1_LIMITATIONS = Object.freeze([
   "native-events-are-sparse-block-or-exception-only",
   "no-native-event-is-not-an-allow-verdict",
   "brave-profile-shields-settings-are-not-read-back",
@@ -95,6 +95,12 @@ export const NATIVE_SHIELDS_DIFFERENTIAL_LIMITATIONS = Object.freeze([
   "fresh-profile-component-readiness-is-not-attested",
   "raw-urls-and-request-ids-are-retained-in-memory-only",
   "request-id-digests-are-salted-per-capture-and-never-comparable-across-receipts"
+] as const);
+
+export const NATIVE_SHIELDS_DIFFERENTIAL_LIMITATIONS = Object.freeze([
+  ...V1_LIMITATIONS,
+  "only-main-target-network-events-are-observed",
+  "unknown-method-requires-agreement-across-all-engine-methods"
 ] as const);
 
 export type RawNativeAdblockEvent = {
@@ -122,6 +128,16 @@ export type RawCdpNetworkRequest = {
   resourceType: string;
   frameId?: string;
 };
+
+type LocalContext = {
+  eligible: boolean;
+  sourceUrl: string | null;
+  sourceUrlBasis: NativeShieldsDifferentialEvent["local"]["sourceUrlBasis"];
+  requestType: string;
+  requestTypeMapped: boolean;
+};
+
+type CapturedRequest = RawCdpNetworkRequest & { context: LocalContext };
 
 export type RawCdpFrame = {
   id: string;
@@ -253,6 +269,7 @@ export type NativeShieldsDifferentialReceipt = {
     /** Payloads this parser refused. Schema drift, not a capacity bound. */
     unparsableNetworkRecords: number;
     unparsableNativeEvents: number;
+    unobservedFrameTargets: number;
     proxyBlockedTargets: number;
     proxyResourceLimitHit: boolean;
   };
@@ -287,9 +304,8 @@ export type BuildNativeShieldsDifferentialInput = {
   profile: NativeShieldsDifferentialReceipt["capture"]["profile"];
   engineStatus: AdblockEngineStatus;
   engine: LocalAdblockEngine | null;
-  rootFrameId: string | null;
-  frames: RawCdpFrame[];
-  networkRequests: RawCdpNetworkRequest[];
+  unobservedFrameTargets: number;
+  networkRequests: CapturedRequest[];
   nativeEvents: RawNativeAdblockEvent[];
   droppedNetworkRequestRecords: number;
   droppedNativeEvents: number;
@@ -315,6 +331,7 @@ export function nativeShieldsDifferentialStatus(facts: {
   droppedNativeEvents: number;
   unparsableNetworkRecords: number;
   unparsableNativeEvents: number;
+  unobservedFrameTargets: number;
   proxyBlockedTargets: number;
   proxyResourceLimitHit: boolean;
   navigationCompleted: boolean;
@@ -329,6 +346,7 @@ export function nativeShieldsDifferentialStatus(facts: {
     facts.droppedNativeEvents > 0 ||
     facts.unparsableNetworkRecords > 0 ||
     facts.unparsableNativeEvents > 0 ||
+    facts.unobservedFrameTargets > 0 ||
     facts.proxyBlockedTargets > 0 ||
     facts.proxyResourceLimitHit ||
     !facts.navigationCompleted ||
@@ -444,9 +462,9 @@ export function buildNativeShieldsDifferentialReceipt(
   };
   const requestedUrl = redact(input.requestedUrl);
   const observedUrl = input.observedUrl === null ? null : redact(input.observedUrl);
-  const frames = new Map(input.frames.map((frame) => [frame.id, frame]));
   const requestsById = groupRequests(input.networkRequests);
-  const nativeRequestIds = new Set(input.nativeEvents.map((event) => event.requestId));
+  // CDP reuses ids along a redirect chain. Only a joined hop has a matching event.
+  const matchedRequests = new Set<CapturedRequest>();
   let correlatedNativeEvents = 0;
   let nativeBlockedEvents = 0;
   let nativeExceptionEvents = 0;
@@ -457,29 +475,33 @@ export function buildNativeShieldsDifferentialReceipt(
 
   const events = input.nativeEvents.map((event): NativeShieldsDifferentialEvent => {
     const request = correlateRequest(event, requestsById.get(event.requestId) ?? []);
-    if (request) correlatedNativeEvents += 1;
+    if (request) {
+      correlatedNativeEvents += 1;
+      matchedRequests.add(request);
+    }
     if (event.blocked) nativeBlockedEvents += 1;
     if (event.didMatchException) nativeExceptionEvents += 1;
     if (event.hasMockData) nativeMockDataEvents += 1;
 
-    const context = localContext(request, event, frames, input.rootFrameId, input.requestedUrl);
+    const context = request?.context ?? uncorrelatedContext(event);
     const requestType = context.requestType;
     if (!context.requestTypeMapped) unmappedNativeResourceTypes += 1;
     const method = safeMethod(request?.method);
+    const knownMethod = request ? method : null;
     // Only a URL-matched record can stand in for the URL Brave checked, so an
     // uncorrelated event evaluates the native URL rather than a redirect hop.
     const requestUrlDecision = localDecision(
       input.engine,
       request?.url ?? event.requestUrl,
       context,
-      method
+      knownMethod
     );
     if (isEvaluation(requestUrlDecision)) localEvaluations += 1;
 
     const checkedHostDiffers = differentHttpHosts(event.requestUrl, event.checkedUrl);
     if (checkedHostDiffers) checkedHostDifferences += 1;
     const checkedUrlDecision = checkedHostDiffers
-      ? localDecision(input.engine, event.checkedUrl, context, method)
+      ? localDecision(input.engine, event.checkedUrl, context, knownMethod)
       : null;
     if (checkedUrlDecision !== null && isEvaluation(checkedUrlDecision)) localEvaluations += 1;
 
@@ -524,6 +546,7 @@ export function buildNativeShieldsDifferentialReceipt(
     droppedNativeEvents: input.droppedNativeEvents,
     unparsableNetworkRecords: input.unparsableNetworkRecords,
     unparsableNativeEvents: input.unparsableNativeEvents,
+    unobservedFrameTargets: input.unobservedFrameTargets,
     proxyBlockedTargets: input.proxyBlockedTargets,
     proxyResourceLimitHit: input.proxyResourceLimitHit,
     navigationCompleted: input.navigation.outcome === "completed",
@@ -566,7 +589,7 @@ export function buildNativeShieldsDifferentialReceipt(
       correlatedNativeEvents,
       uncorrelatedNativeEvents: events.length - correlatedNativeEvents,
       networkRequestRecordsWithoutNativeEvent: input.networkRequests.filter(
-        (request) => !nativeRequestIds.has(request.requestId)
+        (request) => !matchedRequests.has(request)
       ).length,
       localEvaluations,
       checkedHostDifferences,
@@ -575,6 +598,7 @@ export function buildNativeShieldsDifferentialReceipt(
       droppedNativeEvents: input.droppedNativeEvents,
       unparsableNetworkRecords: input.unparsableNetworkRecords,
       unparsableNativeEvents: input.unparsableNativeEvents,
+      unobservedFrameTargets: input.unobservedFrameTargets,
       proxyBlockedTargets: input.proxyBlockedTargets,
       proxyResourceLimitHit: input.proxyResourceLimitHit
     },
@@ -615,7 +639,8 @@ export function nativeShieldsDifferentialReceiptIssues(value: unknown): string[]
     "privacy",
     "limitations"
   ])) issues.push("receipt root keys do not match the closed contract");
-  if (value.schemaVersion !== NATIVE_SHIELDS_DIFFERENTIAL_SCHEMA_VERSION) issues.push("unsupported schemaVersion");
+  const legacy = value.schemaVersion === 1;
+  if (!legacy && value.schemaVersion !== NATIVE_SHIELDS_DIFFERENTIAL_SCHEMA_VERSION) issues.push("unsupported schemaVersion");
   if (value.artifactKind !== NATIVE_SHIELDS_DIFFERENTIAL_ARTIFACT_KIND) issues.push("invalid artifactKind");
   if (!canonicalTimestamp(value.generatedAt)) issues.push("generatedAt must be canonical ISO 8601");
   if (!new Set(["complete", "partial", "inconclusive"]).has(String(value.status))) issues.push("invalid status");
@@ -701,7 +726,7 @@ export function nativeShieldsDifferentialReceiptIssues(value: unknown): string[]
   ) {
     issues.push("simulation semantics are invalid");
   }
-  if (!isCoverage(value.coverage)) {
+  if (!isCoverage(value.coverage, legacy)) {
     issues.push("coverage counters are invalid");
   }
   if (!Array.isArray(value.events) || value.events.length > MAX_NATIVE_SHIELDS_EVENTS) {
@@ -757,7 +782,7 @@ export function nativeShieldsDifferentialReceiptIssues(value: unknown): string[]
   }
   if (
     !Array.isArray(value.limitations) ||
-    JSON.stringify(value.limitations) !== JSON.stringify(NATIVE_SHIELDS_DIFFERENTIAL_LIMITATIONS)
+    JSON.stringify(value.limitations) !== JSON.stringify(legacy ? V1_LIMITATIONS : NATIVE_SHIELDS_DIFFERENTIAL_LIMITATIONS)
   ) {
     issues.push("limitations must match the closed methodology list");
   }
@@ -785,6 +810,7 @@ export function nativeShieldsDifferentialReceiptIssues(value: unknown): string[]
       droppedNativeEvents: Number(value.coverage.droppedNativeEvents),
       unparsableNetworkRecords: Number(value.coverage.unparsableNetworkRecords),
       unparsableNativeEvents: Number(value.coverage.unparsableNativeEvents),
+      unobservedFrameTargets: legacy ? 0 : Number(value.coverage.unobservedFrameTargets),
       proxyBlockedTargets: Number(value.coverage.proxyBlockedTargets),
       proxyResourceLimitHit: value.coverage.proxyResourceLimitHit === true,
       navigationCompleted:
@@ -876,8 +902,8 @@ function validateReceiptEvent(value: unknown, index: number, issues: string[]): 
   if (!AGREEMENTS.has(String(value.agreement))) issues.push(`event ${index} agreement is invalid`);
 }
 
-function groupRequests(requests: RawCdpNetworkRequest[]): Map<string, RawCdpNetworkRequest[]> {
-  const grouped = new Map<string, RawCdpNetworkRequest[]>();
+function groupRequests(requests: CapturedRequest[]): Map<string, CapturedRequest[]> {
+  const grouped = new Map<string, CapturedRequest[]>();
   for (const request of requests) {
     const group = grouped.get(request.requestId) ?? [];
     group.push(request);
@@ -897,40 +923,35 @@ function groupRequests(requests: RawCdpNetworkRequest[]): Map<string, RawCdpNetw
  * correlated. An unmatched event is uncorrelated: it evaluates the native URL
  * and its receipt is `partial`.
  */
-function correlateRequest(event: RawNativeAdblockEvent, requests: RawCdpNetworkRequest[]): RawCdpNetworkRequest | null {
+function correlateRequest(event: RawNativeAdblockEvent, requests: CapturedRequest[]): CapturedRequest | null {
   if (requests.length === 0) return null;
   const prior = requests.filter((request) => request.sequence <= event.sequence);
   const pool = prior.length > 0 ? prior : requests;
   return [...pool].reverse().find((request) => request.url === event.requestUrl) ?? null;
 }
 
-function localContext(
-  request: RawCdpNetworkRequest | null,
-  nativeEvent: RawNativeAdblockEvent,
+function uncorrelatedContext(nativeEvent: RawNativeAdblockEvent): LocalContext {
+  // Brave's own resourceType, which is not documented to use CDP's
+  // vocabulary. An unrecognised spelling would silently become "other", and
+  // since adblock-rust rules are type-scoped that manufactures a
+  // disagreement in exactly the uncorrelated case this tool studies. So an
+  // unmapped type is recorded and declines to evaluate.
+  const resourceType = (nativeEvent.resourceType ?? "other").toLowerCase();
+  const requestTypeMapped = isKnownResourceType(resourceType);
+  const requestType = mapRequestType(cdpResourceTypeToPlaywright(resourceType));
+  const sourceUrl = resourceType === "document" ? null : nativeSourceUrl(nativeEvent.sourceHost);
+  return sourceUrl && requestTypeMapped
+    ? { eligible: true, sourceUrl, sourceUrlBasis: "native-source-host", requestType, requestTypeMapped }
+    : { eligible: false, sourceUrl: null, sourceUrlBasis: "unavailable", requestType, requestTypeMapped };
+}
+
+/** Resolve the initiating frame before a later navigation can replace its URL. */
+export function requestContextAtSend(
+  request: RawCdpNetworkRequest,
   frames: Map<string, RawCdpFrame>,
   rootFrameId: string | null,
   rootSubjectUrl: string
-): {
-  eligible: boolean;
-  sourceUrl: string | null;
-  sourceUrlBasis: NativeShieldsDifferentialEvent["local"]["sourceUrlBasis"];
-  requestType: string;
-  requestTypeMapped: boolean;
-} {
-  if (!request) {
-    // Brave's own resourceType, which is not documented to use CDP's
-    // vocabulary. An unrecognised spelling would silently become "other", and
-    // since adblock-rust rules are type-scoped that manufactures a
-    // disagreement in exactly the uncorrelated case this tool studies. So an
-    // unmapped type is recorded and declines to evaluate.
-    const resourceType = (nativeEvent.resourceType ?? "other").toLowerCase();
-    const requestTypeMapped = isKnownResourceType(resourceType);
-    const requestType = mapRequestType(cdpResourceTypeToPlaywright(resourceType));
-    const sourceUrl = resourceType === "document" ? null : nativeSourceUrl(nativeEvent.sourceHost);
-    return sourceUrl && requestTypeMapped
-      ? { eligible: true, sourceUrl, sourceUrlBasis: "native-source-host", requestType, requestTypeMapped }
-      : { eligible: false, sourceUrl: null, sourceUrlBasis: "unavailable", requestType, requestTypeMapped };
-  }
+): LocalContext {
   const resourceType = request.resourceType.toLowerCase();
   const requestTypeMapped = isKnownResourceType(resourceType);
   const frame = request.frameId ? frames.get(request.frameId) : undefined;
@@ -956,7 +977,7 @@ function localContext(
     const parentUrl = httpUrlFromFrameChain(frame.parentId, frames);
     if (parentUrl) return resolved(parentUrl, "parent-frame");
   }
-  if (frame) {
+  if (!isSubFrameNavigation && frame) {
     const frameUrl = httpUrlFromFrameChain(frame.id, frames);
     if (frameUrl) return resolved(frameUrl, "frame");
   }
@@ -987,16 +1008,25 @@ function nativeSourceUrl(sourceHost: string): string | null {
   }
 }
 
+// adblock-rust 0.13.7 RequestMethod, including the catch-all for extension methods.
+const ENGINE_METHODS = ["GET", "POST", "HEAD", "OPTIONS", "PUT", "DELETE", "PATCH", "CONNECT", "OTHER"];
+
 function localDecision(
   engine: LocalAdblockEngine | null,
   url: string,
-  context: ReturnType<typeof localContext>,
-  method: string
+  context: LocalContext,
+  method: string | null
 ): NativeShieldsLocalDecision {
   if (!engine) return "engine-unavailable";
   if (!context.eligible || !context.sourceUrl || !isHttpUrl(url)) return "not-evaluated";
   try {
-    return engine.checkWithMethod(url, context.sourceUrl, context.requestType, method) ? "would-block" : "would-not-block";
+    const source = context.sourceUrl;
+    const check = (candidate: string) => engine.checkWithMethod(url, source, context.requestType, candidate);
+    const blocked = check(method ?? ENGINE_METHODS[0]);
+    if (method === null && ENGINE_METHODS.slice(1).some(candidate => check(candidate) !== blocked)) {
+      return "not-evaluated";
+    }
+    return blocked ? "would-block" : "would-not-block";
   } catch {
     return "evaluation-failed";
   }
@@ -1113,10 +1143,10 @@ function isRedactionCounters(value: unknown): value is RedactionCounters {
   return isRecord(value) && exactKeys(value, REDACTION_COUNTER_KEYS) && nonNegativeIntegerRecord(value);
 }
 
-function isCoverage(value: unknown): boolean {
+function isCoverage(value: unknown, legacy: boolean): boolean {
   if (
     !isRecord(value) ||
-    !exactKeys(value, COVERAGE_KEYS) ||
+    !exactKeys(value, legacy ? COVERAGE_KEYS : [...COVERAGE_KEYS, "unobservedFrameTargets"]) ||
     typeof value.proxyResourceLimitHit !== "boolean"
   ) return false;
   return Object.entries(value).every(

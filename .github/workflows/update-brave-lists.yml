@@ -226,8 +226,8 @@ jobs:
             > "$proposal_body"
 
           # The identity a human has to declare, with the literal to paste and
-          # the corpus count that decides whether the outgoing row must also be
-          # frozen. Without it a reviewer transcribes a 64-character digest out
+          # the corpus count for context. Always freeze the outgoing row.
+          # Without the literal a reviewer transcribes a 64-character digest out
           # of a workflow log into a value whose whole job is to be exact.
           if [[ "$ADOPTION_REQUIRED" == "true" ]]; then
             {
