@@ -34,7 +34,7 @@ export function collectionEvidence(v: Visit, window: CollectionWindow = "all", e
     (window !== "before" || r.responded !== null && r.responded < (o.choice ?? 0)));
   const flows = extended ? review.flows.filter(f => (measurement(f) || adEvent(f)) && inside(f.started) &&
     (!externalTo || isThirdParty(externalTo, f.site))) : [];
-  const missing = v.incompleteNetwork || matches.length > 0 || routesIncomplete(v);
+  const missing = v.incompleteNetwork || matches.some(r => r.delivery !== "blocked-csp") || routesIncomplete(v);
   // A route alone cannot establish that the response preceded a choice.
   const yes = matches.some(response) || (window !== "before" && flows.length > 0);
   const result = yes ? true : missing || flows.length ? null : false;

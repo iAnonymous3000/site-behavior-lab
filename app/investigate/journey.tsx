@@ -80,13 +80,13 @@ function Request({ row, o, highlight }: { row:JourneyRequest; o:Observation; hig
     <div className={s.kicker}>#{row.position} · {time(row.started)} · {row.owner}
       {since !== null && " · " + time(since) + " after confirmation"}</div>
     <h5>{CHANNEL[row.kind]} · <bdi>{row.destination}</bdi> · {row.method} {row.status ?? "—"}</h5>
-    <p>{row.sameSite ? "Same site" : "Third party"} · {row.delivery} · response observed {time(row.responded)}
+    <p>{row.sameSite ? "Same site" : "Third party"} · {row.delivery === "blocked-csp" ? "Blocked by page policy" : row.delivery} · response observed {time(row.responded)}
       {!row.complete && " · decoding incomplete"}</p>
     {row.events.length > 0 && <p>Events · {row.events.join(", ")}
       {row.depths.length > 0 && " · " + row.depths.join("%, ") + "%"}
       {row.firstField && " · first field " + row.firstField}</p>}
     {row.kind === "ga4" && <p>Event client · {alias(row.client)} · storage code {row.gcs ?? "unknown"} · npa {row.npa === null ? "unknown" : Number(row.npa)}</p>}
-    {w ? <p>Request headers · analytics cookie {w.gaPresent ? alias(w.ga) : "not seen"}
+    {w ? <p>Request headers · analytics cookie {w.gaPresent ? alias(w.ga) : row.owner === "page" ? "not seen" : "not seen in the available headers"}
       {" · "}refusal {yes(w.refused)} · GPC {yes(w.gpc)} · DNT {yes(w.dnt)}
       {w.stripeMid && " · __stripe_mid present"}{w.stripeSid && " · __stripe_sid present"}</p>
       : <p>Request headers unavailable or ambiguous.</p>}

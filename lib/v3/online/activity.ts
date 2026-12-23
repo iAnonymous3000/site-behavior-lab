@@ -49,7 +49,9 @@ export function timeline(all: Sample[]) {
         "Collection requests started after the choice and before confirmation · " + pending.length, batch(pending))] : []),
       ...(o.confirmed !== null ? [stage("Confirmation", o.confirmed, "Interface changed and a refusal cookie was read back")] : []),
       ...(pause ? [stage("Before scrolling", pause.started, "Collection request after confirmation", pause)] : []),
-      ...(o.scroll !== null ? [stage("Scroll", o.scroll, o.bottom ? "Scrolled to the bottom" : "Scroll attempted")] : []),
+      ...(o.scroll !== null ? [stage("Scroll", o.scroll, v.detail?.scrollMoved === false
+        ? "The page did not scroll" : !o.bottom ? "Scroll attempted" : v.detail?.scrollMoved
+        ? "Reached the bottom measured at the last step" : "Bottom visible at the final check")] : []),
       ...(later ? [stage("After confirmation", later.started,
         (later.events.includes("scroll") ? "Scroll event" : "Collection request") + " · " +
         ((later.started - o.confirmed!) / 1000).toFixed(3) + " s after confirmation", later)] : []),
@@ -76,10 +78,11 @@ export function timeline(all: Sample[]) {
 export function requestSummary(row: JourneyRequest) {
   const client = row.client ? "event ID " + row.client : "no comparable event ID";
   const cookie = !row.wire ? "headers unknown" : row.wire.ga ? "cookie ID " + row.wire.ga :
-    row.wire.gaPresent ? "cookie ID unknown" : "no _ga in header";
+    row.wire.gaPresent ? "cookie ID unknown" : row.owner === "page" ? "no _ga in header" : "_ga not seen in the available headers";
   const scroll = row.depths.length ? " · scroll " + row.depths.map(n => n + "%").join(", ") : "";
   return "#" + row.position + " · " + (row.started / 1000).toFixed(3) + " s · " + row.method + " " +
-    row.destination + " · HTTP " + row.status + scroll + (row.kind === "ga4" ?
+    row.destination + (row.delivery === "blocked-csp" ? " · blocked by page policy" :
+      row.status === null ? " · no response recorded" : " · HTTP " + row.status) + scroll + (row.kind === "ga4" ?
     " · " + client + " · " + cookie + (row.wire?.refused ? " · refusal in header" : "") +
     (row.gcs ? " · gcs " + row.gcs : "") + (row.npa === null ? "" : " · npa " + Number(row.npa)) : "");
 }

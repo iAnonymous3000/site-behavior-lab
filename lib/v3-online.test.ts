@@ -22,7 +22,9 @@ import { MCP_BYTES } from "./v3/cases/mcp-rpc";
 import { findingsCommand } from "./v3/cli/journey";
 import { publicService } from "./v3/online/public-service";
 import { analyze } from "./v3/online/analysis";
-import { channelCounts } from "./v3/online/activity";
+import { channelCounts, requestSummary } from "./v3/online/activity";
+import { startTrace } from "./v3/journey/trace";
+import { observedAddress } from "./v3/online/visit";
 import { readForIssuance } from "./v3/online/frames";
 import { requestInvestigation, readStream } from "./v3/online/client";
 import { carriedRefusal, preferenceState, readPreference } from "./v3/online/consent";
@@ -2051,7 +2053,7 @@ test("a compatible request after a saved refusal stays visible in the timeline, 
   assert.equal(stages.at(-1)!.ref.flows![0].route, "plausible-event");
   assert.equal(stages.find(s => s.ms === 13000)?.ref.flows?.[0].route, "matomo-record");
   const counts = report.notes.find(n => n.key === "post")!;
-  assert.match(counts.answer, /scroll at least six seconds after confirmation · 1\/2.*choice saved · 1\/2/);
+  assert.match(counts.answer, /scroll check at least six seconds after confirmation · 1\/2.*choice saved · 1\/2/);
 });
 
 test("a failed request carrying a query or fragment marker cannot establish a clean negative", () => {
@@ -2346,4 +2348,89 @@ test("a positive diagnostic signal visit qualifies visitor advice without changi
   assert.equal(report.matrix.find(m => m.mode === "gpc")!.metrics.collection.yes, 0);
   assert.match(report.visitor!.answer, /separate extra.*did record a matching response/);
   assert.ok(report.visitor!.refs.some(r => !!r.sample.diagnostic));
+});
+
+test("a stalled redirected frame cannot discard settled frame headers, requests or beacon positions", async () => {
+  const context = new EventEmitter();
+  const cdp = Object.assign(new EventEmitter(), {
+    send: async (key: string) => key === "Performance.getMetrics" ? { metrics: [{ name: "Timestamp", value: 1 }] }
+      : key === "Page.getFrameTree" ? { frameTree: { frame: { id: "top" } } } : {}
+  });
+  const page = Object.assign(new EventEmitter(), { context: () => Object.assign(context, { newCDPSession: async () => cdp }),
+    mainFrame: () => ({}), evaluate: async () => [] });
+  const v = blankVisit("entry", step("entry"), true);
+  const o = v.observed, aliases = new ProfileAliases();
+  const trace = await startTrace(page as unknown as import("playwright").Page, o, "example.org", aliases, null, null,
+    g => { if (!o.gaps.includes(g)) o.gaps.push(g); }, {
+      refusal: () => null, beacon: position => v.beacons.push({ position, format: "ga4", categories: [], complete: true })
+    });
+  for (const stalled of [false, true]) {
+    const startTime = Date.now();
+    const req = { serviceWorker: () => null, frame: () => ({ page: () => page }),
+      url: () => "https://example.net/g/collect?v=2&tid=G-TEST&en=page_view&cid=1.2",
+      postDataBuffer: () => null, method: () => "GET", timing: () => ({ startTime }),
+      redirectedFrom: () => stalled ? {} : null, redirectedTo: () => null,
+      allHeaders: () => stalled ? new Promise(() => {}) : Promise.resolve({}) };
+    context.emit("request", req);
+    if (!stalled) context.emit("response", { request: () => req, status: () => 204, fromServiceWorker: () => false });
+  }
+  await trace.finish();
+  aliases.dispose();
+  assert.ok(o.gaps.includes("missing-headers") && o.gaps.includes("redirect"));
+  assert.deepEqual(o.requests.map(r => [r.position, r.delivery, !!r.wire]), [[1, "response", true], [2, "redirected", false]]);
+  assert.deepEqual(v.beacons.map(b => b.position), [1, 2]);
+  assert.match(requestSummary(o.requests[0]), /_ga not seen in the available headers/);
+  assert.equal(context.listenerCount("request"), 0);
+});
+
+test("blocked CSP attempts are cited, never counted as responses or retrofitted into earlier studies", () => {
+  const f = policyFile("We retain analytics data for 12 months.");
+  const v = f.profiles[0].visits[0], r = gaView(v, "example.net");
+  r.status = r.responded = r.wire = null;
+  r.delivery = "blocked-csp";
+  v.recipients[0].responses = 0;
+  v.recipients[0].firstResponse = null;
+  const m = () => analyze(openBundle(JSON.stringify(seal(f)))).matrix[0].metrics.collection;
+  assert.equal(m().yes, 0);
+  assert.equal(m().tested, 2);
+  assert.ok(m().refs[0].matches.some(row => row.delivery === "blocked-csp"));
+  assert.match(requestSummary(r), /blocked by page policy/);
+  r.status = 200;
+  assert.throws(m);
+  r.status = null;
+  f.intent.version = "sbl-online/6";
+  assert.throws(m);
+  const previous = policyFile("We retain analytics data for 12 months.");
+  previous.intent.version = "sbl-online/6";
+  previous.profiles[0].visits[0].detail!.review!.contexts = { rows: [{ kind: "dedicated-worker", site: "example.org", gpc: "off" }], limited: false };
+  const original = JSON.stringify(previous);
+  assert.equal(analyze(openBundle(JSON.stringify(seal(previous)))).matrix[0].metrics.collection.tested, 1);
+  assert.equal(JSON.stringify(previous), original);
+});
+
+test("the document check keeps paths, queries and marker fragments exact and reports a stationary window", () => {
+  const page = "https://example.org/news?p=1";
+  assert.equal(observedAddress(page + "#top", false), page);
+  assert.equal(observedAddress(page + "#marker", true), page + "#marker");
+  assert.notEqual(observedAddress(page + "2#top", false), page);
+  assert.notEqual(observedAddress(page.replace("news", "new") + "#top", false), page);
+  const f = asCurrent(declineCase());
+  const v = f.profiles.find(p => p.variant === "analytics-off")!.visits[0];
+  v.detail!.scrollMoved = false;
+  const report = analyze(openBundle(JSON.stringify(seal(f))));
+  assert.match(report.sequence[0].stages.find(s => s.label === "Scroll")!.detail, /did not scroll/);
+  f.intent.version = "sbl-online/6";
+  assert.throws(() => seal(f));
+});
+
+test("blank text is unverified, while ordinary articles with a challenge-like prefix remain eligible", async () => {
+  for (const [title, text, expected] of [["Home", "   ", "state"], ["Robot Check Explained", "Article", ""]]) {
+    const visit = clean(step("entry"));
+    await readPage({
+      url: () => "https://example.org/",
+      evaluate: async () => ({ title, headings: [], text, complete: true, truncated: false, blocks: [], links: [],
+        country: null, gpc: false, dnt: false, needsConsent: null, banner: false, clipped: false })
+    } as unknown as Parameters<typeof readPage>[0], visit, false);
+    assert.deepEqual(visit.observed.gaps, expected ? [expected] : []);
+  }
 });

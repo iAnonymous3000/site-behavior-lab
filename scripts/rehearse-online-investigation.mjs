@@ -88,11 +88,19 @@ function html(path) {
     return `<!doctype html><title>Public information</title><body style="min-height:2300px">${page}</body>`;
   }
   if (contexts) return `<!doctype html><html lang="en"><title>Public information</title>
+    <meta http-equiv="Content-Security-Policy" content="img-src 'none'">
     <body style="height:2500px"><h1>Requests from different contexts</h1>
     <p>Controlled fixture for requests from a top-level page, cross-site frame and service worker.</p>
+    <img alt="" src="/g/collect?v=2&tid=G-TEST&cid=1.2&en=csp">
     <iframe title="Context fixture" src="https://example.net/child"></iframe>
     <script src="/measurement.js"></script>
-    <script>navigator.serviceWorker.register("/sw.js"); window.helper=new Worker("/worker.js")</script>
+    <script>
+      history.replaceState(null, "", "#section");
+      addEventListener("scroll", () => {
+        if (scrollY + innerHeight >= document.documentElement.scrollHeight - 3) document.body.style.height = "5000px";
+      });
+      navigator.serviceWorker.register("/sw.js"); window.helper=new Worker("/worker.js")
+    </script>
     </body></html>`;
   if (notice) {
     const content = path === paths[1] ? `<h1>Privacy policy</h1>
@@ -219,7 +227,9 @@ try {
         const code = source => res.writeHead(200, { "content-type": "text/javascript" }).end(source);
         if (url.pathname === "/measurement.js") return code(`fetch("/api/event", {method:"POST",
           body:JSON.stringify({name:"pageview",domain:"example.org",url:location.href})})`);
-        if (url.pathname === "/worker.js") return code("self.onmessage = () => {}");
+      if (url.pathname === "/worker.js") return code(phase.variant === "dnt"
+        ? 'fetch("/g/collect?v=2&tid=G-TEST&cid=1.2&en=page_view")' : "self.onmessage = () => {}");
+      if (url.pathname === "/g/collect") return res.writeHead(204).end();
         if (url.pathname === "/sw.js") return code(`self.addEventListener("activate",ev=>ev.waitUntil(
           fetch("/api/send",{method:"POST",body:JSON.stringify({type:"event",
             payload:{hostname:"example.org",website:"fixture-secret",url:"/",name:"fixture-secret"}})})))`);
@@ -363,6 +373,12 @@ try {
     for (const [i, sample] of report.all.entries()) {
       const rows = log.filter(r => r.phase.number === i + 1);
       assert.ok(sample.usable, sample.id + " " + sample.reasons.join(","));
+      assert.equal(sample.visit.detail.scrollMoved, true);
+      assert.equal(sample.visit.observed.bottom, true);
+      assert.equal(rows.filter(r => r.event === "csp").length, 0);
+      assert.equal(sample.visit.observed.requests.filter(r => r.delivery === "blocked-csp").length, 1);
+      assert.equal(rows.filter(r => r.event === "page_view").length, Number(sample.mode === "dnt"));
+      assert.equal(sample.visit.incompleteNetwork, sample.mode === "dnt", sample.id);
       const review = sample.visit.detail.review;
       const gpc = sample.mode === "gpc" || sample.mode === "gpc-header";
       const dnt = sample.mode === "dnt" || sample.mode === "dnt-header";

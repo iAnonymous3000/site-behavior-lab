@@ -9,7 +9,7 @@ import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
 import { fourthKinds, newKinds, subjectMatches } from "./notice";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
 import { partialBeaconFields, readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
@@ -67,7 +67,8 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   const o = visit.observed;
   check(o.role === step.role && o.page === step.page && !o.promises.length);
   distinct(o.gaps);
-  validateRequestEvidence(o, site, mode, hasPartialFields(version) ? row => partialBeaconFields(visit, row) : undefined);
+  if (visit.detail?.scrollMoved !== undefined) check(version === ONLINE_VERSION && o.scroll !== null);
+  validateRequestEvidence(o, site, mode, hasPartialFields(version) ? row => partialBeaconFields(visit, row) : undefined, version === ONLINE_VERSION);
   verifyDetail(visit);
   validateReview(visit);
   for (const [source, state] of [[visit.beforeChoice, o.before], [visit.afterChoice, o.after]] as const) {

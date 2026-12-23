@@ -11,6 +11,8 @@ import { partitionedStorageProfileV3 } from "./v3/scanner/chromium-profile";
 import { decline, inspectControls } from "./v3/online/controls";
 import { blankVisit } from "./v3/online/record";
 import { snapshot } from "./v3/online/capture";
+import { runVisit } from "./v3/online/visit";
+import { ONLINE_VERSION } from "./v3/online/protocol";
 import { ProfileAliases } from "./v3/journey/reduce";
 
 test("online studies distinguish delivered GPC and DNT headers from page, frame and worker properties", { timeout: 240_000 }, async t => {
@@ -159,4 +161,28 @@ test("online consent is confined to the document's top-level partition", { timeo
   assert.equal((await read()).gaPresent, true);
   await page.evaluate(() => { document.cookie = "analytics_consent=denied; Secure; Path=/"; });
   assert.equal((await read()).analytics, null, "two applicable copies are ambiguous");
+});
+
+test("online navigation preserves a nonstandard status and honors challenge or backoff signals on 503", { timeout: 30_000 }, async t => {
+  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(), ...partitionedStorageProfileV3() });
+  t.after(() => browser.close());
+  for (const [status, title, retry, stop] of [
+    [503, "Service unavailable", true, true], [503, "Robot Check", false, true],
+    [503, "Service unavailable", false, false], [999, "Request denied", false, true]
+  ] as const) {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const aliases = new ProfileAliases();
+    context.on("page", page => void page.route("**/*", r => r.fulfill({ status, contentType: "text/html",
+      headers: retry ? { "retry-after": "120" } : {}, body: "<title>" + title + "</title><p>Test</p>" })));
+    const { visit } = await runVisit(context, {
+      origin: "https://example.invalid", variant: "default", step: { document: "entry", role: "page", path: "/", page: 1 },
+      controls: null, aliases, discovery: false, detailed: true, reviewed: true, extended: true,
+      signal: t.signal, version: ONLINE_VERSION
+    });
+    aliases.dispose();
+    await context.close();
+    assert.equal(visit.observed.status, status);
+    assert.equal(visit.observed.gaps.includes("challenge"), stop);
+    assert.ok(!visit.observed.gaps.includes("closed"));
+  }
 });

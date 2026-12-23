@@ -61,8 +61,10 @@ const detailFields = {
 };
 const second = object(detailFields);
 const third = object({ ...detailFields, review: reviewShape });
-export type Detail = ReturnType<typeof second> & { review?: Review };
+const motion = object({ ...detailFields, review: reviewShape, scrollMoved: bool });
+export type Detail = ReturnType<typeof second> & { review?: Review; scrollMoved?: boolean };
 function detail(x: unknown): Detail {
+  if (x && typeof x === "object" && Object.hasOwn(x, "scrollMoved")) return motion(x);
   return x && typeof x === "object" && Object.hasOwn(x, "review") ? third(x) : second(x);
 }
 const fields = {

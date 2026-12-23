@@ -58,6 +58,11 @@ export function identifiedNotice(file: Case, visit: Visit) {
 
 function interpretedVisit(file: Case, visit: Visit): Visit {
   if (file.intent.version === ONLINE_VERSION) return visit;
+  // Earlier traces could see a worker's destination without its event.
+  // Qualify the interpretation only. Replay the originally planned trials.
+  if (visit.detail?.review?.contexts?.rows.some(c => c.kind === "dedicated-worker")) {
+    visit = { ...visit, incompleteNetwork: true };
+  }
   const notice = !hasPartialFields(file.intent.version) && visit.notice?.identified && !identifiedNotice(file, visit)
     ? { ...visit.notice, identified: false, mentioned: null } : visit.notice;
   // Earlier decoders could call opaque or partially inspected bodies
@@ -142,7 +147,7 @@ export function qualifying(rows: Sample[], test: (v: Visit, r: Row) => boolean) 
   return count(rows, v => {
     const candidates = select(v);
     if (candidates.some(response)) return true;
-    return v.incompleteNetwork || candidates.length ? null : false;
+    return v.incompleteNetwork || candidates.some(r => r.delivery !== "blocked-csp") ? null : false;
   }, select);
 }
 

@@ -228,7 +228,9 @@ function Detail({ record }: { record: Reference }) {
     <p>{sample.step.path} · {sample.step.role} · {sample.reasons.join(", ") || "Visit checks passed"}</p>
     <p>Recognized control · {v.control} · Saved state source · {v.readback ?? "unconfirmed"}
       {v.successMessage && " · Success message observed"}</p>
-    {v.after && <p>After scrolling · {v.after.cookies} cookies in this profile, {v.after.thirdParty} third-party,
+    {v.detail?.scrollMoved !== undefined && <p>{v.detail.scrollMoved
+      ? "The page moved during the scroll check." : "The page did not scroll."}</p>}
+    {v.after && <p>After the scroll check · {v.after.cookies} cookies in this profile, {v.after.thirdParty} third-party,
       {" "}{v.after.persistent} persistent. Page storage · {v.after.local ?? "unknown"} local and {v.after.session ?? "unknown"} session entries.</p>}
     <p>GPC · document header {status(signal.documentGpc)} · page property {status(signal.pageGpc)}.
       {" "}DNT · document header {status(signal.documentDnt)} · page property {status(signal.pageDnt)}.</p>

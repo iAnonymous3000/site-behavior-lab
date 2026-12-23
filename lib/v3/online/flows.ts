@@ -156,8 +156,9 @@ export function captureFlows(review: Review, page?: string) {
       if (/(?:^|\n)[ \t]*_ga=/.test(value)) headers.add(id);
     }
   }
-  function finish(success: (id: string, started?: number) => number | null) {
+  function finish(success: (id: string, started?: number) => number | null, blocked?: (id: string) => boolean) {
     for (const [id, row] of pending) {
+      if (typeof id === "string" && blocked?.(id)) continue;
       const setsAnalytics = typeof id === "string" && headers.has(id);
       if (!setsAnalytics && !row.fields.length && row.route === "other") continue;
       const status = typeof id === "string" ? success(id, row.started) : replies.get(id) ?? null;

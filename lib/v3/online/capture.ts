@@ -132,7 +132,11 @@ export async function readPage(page: Page, visit: Visit, discover: boolean) {
     gpc: surface.gpc, dnt: surface.dnt, region: surface.country,
     needsConsent: surface.needsConsent, bannerVisible: surface.banner
   });
-  if (!surface.text.trim() || isChallengeTitle(surface.title) ||
+  if (!surface.text.trim() && !isChallengeTitle(surface.title)) {
+    mark(visit, "state");
+    return null;
+  }
+  if (isChallengeTitle(surface.title) ||
     classifyPageSubject({
       pageTitle: surface.title, pageText: surface.text, navigationSettled: true,
       status: o.status, totalRequests: o.requestsSeen

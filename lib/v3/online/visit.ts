@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { classifyPageSubject } from "../../bot-wall-classifier";
 import { setTimeout as wait } from "node:timers/promises";
 import type { BrowserContext, Page, Route } from "playwright";
 import { runScannerCleanupWithinDeadline } from "../../scanner-resource-lifecycle";
@@ -18,7 +19,7 @@ import { mark, network, readFingerprint, readPage, snapshot, storage } from "./c
 import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
 import { checkedVisit } from "./evidence";
 import { blankVisit, format, partialBeaconFields, type Visit } from "./record";
-import { hasPartialFields, type Intent } from "./protocol";
+import { hasPartialFields, ONLINE_VERSION, type Intent } from "./protocol";
 import type { VisitStep } from "./schedule";
 
 export const close = (resource: { close(): Promise<void> }) =>
@@ -31,14 +32,42 @@ type Input = {
 };
 type Result = { visit: Visit; links: Link[]; controls: Controls | null; origin: string; path: string };
 
-async function scroll(page: Page, signal: AbortSignal, afterAction: boolean) {
+async function scroll(page: Page, signal: AbortSignal, afterAction: boolean, current: boolean) {
+  let lastHeight = 0, start = 0, moved = false;
   for (const fraction of [0.3, 0.55, 0.8, 1]) {
     signal.throwIfAborted();
-    await page.evaluate(f => window.scrollTo(0, Math.ceil(f * document.documentElement.scrollHeight)), fraction);
+    const { height, y } = await page.evaluate(f => {
+      const height = document.documentElement.scrollHeight, y = window.scrollY;
+      window.scrollTo(0, Math.ceil(f * height));
+      return { height, y };
+    }, fraction);
+    if (!Number.isFinite(height) || !Number.isFinite(y) || height <= 0) throw new Error("Invalid scroll measurement");
+    if (!lastHeight) start = y;
+    moved ||= y !== start;
+    lastHeight = height;
     await wait(260, undefined, { signal });
   }
   await wait(afterAction ? PAUSE_MS : 2200, undefined, { signal });
-  return (await page.evaluate(() => innerHeight + window.scrollY >= document.documentElement.scrollHeight - 3)) === true;
+  // Lazy content can keep growing. Check the height we actually aimed at.
+  const final = await page.evaluate(height => ({
+    y: window.scrollY, bottom: innerHeight + window.scrollY >= (height || document.documentElement.scrollHeight) - 3
+  }), current ? lastHeight : 0);
+  if (!Number.isFinite(final.y)) throw new Error("Invalid scroll measurement");
+  return { bottom: final.bottom === true, moved: moved || final.y !== start };
+}
+
+export function observedAddress(address: string, markers: boolean) {
+  return markers ? address : address.split("#", 1)[0];
+}
+
+async function challengeResponse(page: Page, status: number) {
+  try {
+    const signals = await page.evaluate(() => ({
+      pageTitle: document.title.slice(0, 512),
+      pageText: document.body?.innerText.slice(0, 8000) ?? ""
+    }));
+    return classifyPageSubject({ ...signals, status, navigationSettled: true, totalRequests: 0 }) !== "normal";
+  } catch { return true; }
 }
 
 async function measure(page: Page, input: Input, result: Result) {
@@ -59,6 +88,7 @@ async function measure(page: Page, input: Input, result: Result) {
   const requireSaved = (savesSettings(variant) || telemetry) && step.role !== "prior";
   const trace = await startTrace(page, o, url.hostname, aliases, input.controls ? fieldMap(input.controls) : null,
     markers, g => mark(visit, g), {
+    incomplete: input.version === ONLINE_VERSION ? () => { visit.incompleteNetwork = true; } : undefined,
     refusal: pairs => carriedRefusal(pairs, !!input.extended),
     partialFields: hasPartialFields(input.version) ? row => partialBeaconFields(visit, row) : undefined,
     initiators: visit.detail && captureInitiators(visit.detail),
@@ -102,8 +132,18 @@ async function measure(page: Page, input: Input, result: Result) {
     await page.context().route("**/*", restrict);
     const nav = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
     navigating = false;
-    o.status = nav?.status() ?? null;
-    if (o.status !== 200) { mark(visit, "navigation"); return; }
+    const status = nav?.status() ?? null;
+    const modern = input.version === ONLINE_VERSION;
+    o.status = status !== null && Number.isInteger(status) && status >= 100 && status <= (modern ? 999 : 599) ? status : null;
+    if (o.status !== 200) {
+      mark(visit, "navigation");
+      if (status !== null && (status < 100 || status > 599)) mark(visit, "challenge");
+      if (nav && status === 503) {
+        // Respect explicit backoff and challenge responses throughout a study.
+        if (nav.headers()["retry-after"] !== undefined || await challengeResponse(page, status)) mark(visit, "challenge");
+      }
+      return;
+    }
     // A redirect can return to the expected address. Require a direct
     // response before any experimental action, even on a round trip.
     if (!discovery && (nav!.request().redirectedFrom() || nav!.url() !== url.href.split("#", 1)[0])) {
@@ -112,11 +152,13 @@ async function measure(page: Page, input: Input, result: Result) {
     }
     await wait(PAUSE_MS + 20, undefined, { signal });
     const current = page.url();
-    const final = new URL(current);
-    if (landing && allowedLanding(origin, final.origin) && current === final.origin + final.pathname && publicPath(final.pathname)) {
+    const observed = (address: string) => observedAddress(address, !!markers || !modern);
+    const address = observed(current);
+    const final = new URL(address);
+    if (landing && allowedLanding(origin, final.origin) && address === final.origin + final.pathname && publicPath(final.pathname)) {
       result.origin = final.origin;
       result.path = final.pathname;
-    } else if (current !== url.href && localized(final) && visit.detail) {
+    } else if (address !== url.href && localized(final) && visit.detail) {
       // Some engines route only the first leg. Check the complete HTTP
       // redirect chain as well. Never make a choice on this document.
       let hop = nav!.request();
@@ -127,11 +169,11 @@ async function measure(page: Page, input: Input, result: Result) {
         }
         hop = hop.redirectedFrom()!;
       }
-      if (!hops || hop.url() !== url.href || nav!.url() !== current) { mark(visit, "wrong-page"); return; }
+      if (!hops || hop.url() !== url.href || nav!.url() !== address) { mark(visit, "wrong-page"); return; }
       result.path = final.pathname;
       visit.detail.routedFrom = step.path;
       mark(visit, "redirect");
-    } else if (current !== url.href || (!landing && nav!.request().redirectedFrom())) {
+    } else if (address !== url.href || (!landing && nav!.request().redirectedFrom())) {
       mark(visit, "wrong-page"); return;
     }
     if (visit.observed.gaps.includes("wrong-page")) return;
@@ -160,11 +202,13 @@ async function measure(page: Page, input: Input, result: Result) {
       if (variant !== "preview" && o.confirmed === null) mark(visit, "confirmation");
       await wait(variant === "preview" ? 2000 : PAUSE_MS + 30, undefined, { signal });
     }
-    if (page.url() !== current) { mark(visit, "wrong-page"); return; }
+    if (observed(page.url()) !== address) { mark(visit, "wrong-page"); return; }
     stage = "scroll";
     o.scroll = await trace.now();
     if (o.confirmed !== null && o.scroll - o.confirmed < PAUSE_MS) mark(visit, "timing");
-    o.bottom = await scroll(page, signal, step.role !== "page" && step.role !== "prior");
+    const movement = await scroll(page, signal, step.role !== "page" && step.role !== "prior", modern);
+    o.bottom = movement.bottom;
+    if (modern && visit.detail?.review) visit.detail.scrollMoved = movement.moved;
     if (!o.bottom) mark(visit, "scroll");
     stage = "state";
     const after = await read();
@@ -179,7 +223,7 @@ async function measure(page: Page, input: Input, result: Result) {
       if (!action) visit.readback = before.source;
       if (!readbackMatches(variant, after.state, after.source) || !visit.readback || visit.readback !== after.source) mark(visit, "persistence");
     }
-    if (page.url() !== current) mark(visit, "wrong-page");
+    if (observed(page.url()) !== address) mark(visit, "wrong-page");
     if (visit.detail?.review) visit.detail.review.writer = await firstWriter(page).catch(() => null);
     visit.fingerprint = await readFingerprint(page, visit.detail).catch(() => null);
   } catch {

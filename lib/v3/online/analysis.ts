@@ -89,7 +89,7 @@ function controlSummary(file: Case, rows: Sample[]) {
       key: "post", question: "Did collection continue after the choice?",
       answer: "Recognized requests with a successful response before the action · " + ratio(pre) +
         ". From confirmation to the end of the visit · " + ratio(after) +
-        ". During the scroll at least six seconds after confirmation · " + ratio(open) +
+        ". During the scroll check at least six seconds after confirmation · " + ratio(open) +
         ". In a new document with the choice saved · " + ratio(reopened) + "." +
         (subsequent.planned ? " On later sampled pages with the refusal saved · " + ratio(subsequent) + "." : "") +
         (open.yes ? " The still-open page contacted " + shown(destinations(open)) + " during the later window." : ""),
@@ -98,7 +98,7 @@ function controlSummary(file: Case, rows: Sample[]) {
     });
     if (old.yes) notes.push({
       key: "identifier", question: "Did the browser still send the old cookie after refusal?",
-      answer: "In " + ratio(old) + " profiles, the browser sent the earlier _ga cookie when we scrolled at least six seconds after confirmation. " +
+      answer: "In " + ratio(old) + " profiles, the browser sent the earlier _ga cookie during the scroll check at least six seconds after confirmation. " +
         "The same request carried the refusal and used a new event client ID. Matching destinations included " + shown(destinations(old)) + ".",
       limit: "The old ID matched both the opening page view and its Cookie header. Browsers can attach cookies automatically. Server-side linking or forwarding is unknown.",
       refs: old.refs
@@ -433,7 +433,7 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
       ...matched("post"), question: "What changed after the refusal?",
       answer: "Both trials recorded analytics or ad responses before the choice. Responding destinations included " +
         shown(destinations(pre)) + ". " +
-        "We saw no matching requests after confirmation, including during the later scroll and when we reopened the page with the refusal saved." +
+        "We saw no matching requests after confirmation, including during the later check and when we reopened the page with the refusal saved." +
         (subsequent.planned ? " We also saw none on the later sampled pages." : "")
     };
   }
@@ -562,6 +562,7 @@ export function analyze(bundle: Bundle) {
     ...(file.location ? ["Network checks compare scanner placement with requests to our edge before and after the study. The target can see a different route or assign another region."] :
       ["No scanner location was verified."]),
     "Primary trials reverse condition and page order. A second document can inherit cookies within its profile. The first sample follows a six-second wait. Each verified refusal is followed by at least six seconds before scrolling.",
+    "The browser tries to scroll the document, leaving nested panels alone. A choice that reloads or leaves the page cannot be verified.",
     "Destination labels usually group hosts by registrable domain. A match can cover different subdomains. A few known service hosts keep their full label.",
     "A positive collection count needs a recognized request with a 2xx response. Missing evidence and earlier gaps in the same profile withhold comparisons. Inventory counts can include cache hits.",
     "The site can change its behavior for automated visitors. Zero applies to these pages, windows and detectors only. Server retention, forwarding, identity matching and legal compliance remain unknown."

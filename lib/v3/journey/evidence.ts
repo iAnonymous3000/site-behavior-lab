@@ -35,7 +35,7 @@ const request = object({
   owner: oneOf("page","frame","service-worker"),
   position: number(1, MAX_REQUESTS), started: milliseconds, responded: optional(milliseconds),
   kind: channel, destination: reducedHost, sameSite: bool, method: oneOf("GET","POST","other"),
-  status: optional(number(100,599)), delivery: oneOf("response","local","unknown","redirected"),
+  status: optional(number(100,999)), delivery: oneOf("response","local","unknown","redirected","blocked-csp"),
   wire: optional(wire), client: alias, gcs: optional(text(/^G1[01-]{2}$/)), npa: flag,
   events: list(label, 5), depths: list(number(0,100),101), fields: list(field,8),
   firstField: optional(oneOf("analytics-no","preference-no","other")),
@@ -48,7 +48,7 @@ const gap = oneOf("navigation", "wrong-page", "challenge", "signal", "control", 
 export type Gap = ReturnType<typeof gap>;
 
 export const observation = object({
-  role, page: number(0,6), status: optional(number(100,599)),
+  role, page: number(0,6), status: optional(number(100,999)),
   region: optional(text(/^[A-Z]{2}$/)), needsConsent: flag, bannerVisible: flag,
   gpc: flag, dnt: flag, before: optional(snapshot), after: optional(snapshot),
   choice: optional(milliseconds), save: optional(milliseconds), confirmed: optional(milliseconds),
@@ -131,7 +131,8 @@ function validateVisit(p: Profile, o: Observation, site: string) {
 
 // Validate shared wire evidence independently of the local recipe's schedule.
 export function validateRequestEvidence(o: Observation, site: string, mode: Variant,
-  partialFields?: (row: JourneyRequest) => boolean) {
+  partialFields?: (row: JourneyRequest) => boolean, hostedV7 = false) {
+  check(hostedV7 || (o.status ?? 0) <= 599);
   distinct(o.requests.map(r => r.position));
   check(o.requests.every((r,i) => !i || r.position > o.requests[i-1].position));
   for (const r of o.requests) {
@@ -145,9 +146,12 @@ export function validateRequestEvidence(o: Observation, site: string, mode: Vari
       !r.firstField && (r.kind === "account-flow" || r.fields.length === 0));
     check(r.fields.every(k => (k==="entrypoint" || k==="campaign") === (r.kind==="account-flow")));
     if (r.queryMarker || r.fragmentMarker) check(r.fields.includes("page-location"));
-    if (r.delivery === "unknown") check(r.status === null && r.responded === null);
+    check(hostedV7 || (r.status ?? 0) <= 599);
+    const blocked = r.delivery === "blocked-csp";
+    if (blocked) check(hostedV7 && r.kind !== "document" && r.owner === "page" && r.wire === null);
+    if (blocked || r.delivery === "unknown") check(r.status === null && r.responded === null);
     if (!o.gaps.length) check((r.complete || partialFields?.(r)) && r.delivery !== "unknown" && r.delivery !== "redirected" &&
-      (r.delivery === "local" || r.wire !== null || (r.kind !== "ga4" && r.kind !== "document")));
+      (blocked || r.delivery === "local" || r.wire !== null || (r.kind !== "ga4" && r.kind !== "document")));
     check(r.position <= o.requestsSeen && r.started <= o.duration);
     check(r.responded === null || (r.responded >= r.started && r.responded <= o.duration));
     check(r.delivery !== "response" || (r.status !== null && r.responded !== null));

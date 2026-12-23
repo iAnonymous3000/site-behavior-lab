@@ -77,7 +77,7 @@ async function checkPaymentLinks(page: Page, cdp: CDPSession, flow: string | nul
 export async function startTrace(page: Page, o: Observation, first: string, aliases: ProfileAliases,
   settings: Settings, markers: Markers | null, gap: (g: Gap) => void,
   additional?: { flows?: ReturnType<typeof import("../online/flows").captureFlows>; refusal: (pairs: string[]) => boolean | null; beacon: BeaconDetails;
-    partialFields?: (row: JourneyRequest) => boolean; initiators?: {
+    incomplete?: () => void; partialFields?: (row: JourneyRequest) => boolean; initiators?: {
     request: (position: number, id: string, url: string, method: string, resource: string | undefined,
       frame: { scriptId: string; url: string; lineNumber: number; columnNumber: number } | undefined) => void;
     finish: (observation: Observation, success: (id: string) => number | null) => void;
@@ -93,6 +93,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
   const rows: {id: string; row: JourneyRequest}[] = [];
   const responses = new Map<string, { status: number; at: number; local: boolean; extra: boolean }>();
   const cache = new Set<string>();
+  const blocked = new Set<string>();
   const finished = new Set<string>();
   const base = await clock(cdp);
   let active = true;
@@ -113,13 +114,34 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
   const elapsed = () => Math.max(0,Math.floor(performance.now() - monotonic));
   const pending = new Map<Request, { row: JourneyRequest; headers: Promise<Wire | null> }>();
   const context = page.context();
+  // Playwright can assign a dedicated worker's requests to the top frame,
+  // while that frame's CDP session sees only page traffic. Check multiplicity
+  // across the two streams. Never transfer timing, fields or responses by URL.
+  // Keep the bounded keys in memory for this visit only.
+  const balance = new Map<string, number>();
+  let contextCount = 0, keyBytes = 0;
+  function account(method: string, url: string, delta: 1 | -1) {
+    if (!additional?.incomplete || !/^https?:\/\//.test(url)) return;
+    keyBytes += 2 * (url.length + method.length);
+    if (keyBytes > 16 * 1024 * 1024 || delta === 1 && ++contextCount > MAX_REQUESTS) {
+      additional.incomplete();
+      return;
+    }
+    const key = method + " " + url.split("#", 1)[0];
+    const n = (balance.get(key) ?? 0) + delta;
+    if (n) balance.set(key, n);
+    else balance.delete(key);
+  }
   function secondary(req: Request) {
     if (!active) return;
     try {
       const worker = req.serviceWorker();
       if (!worker) {
         const owner = req.frame();
-        if (owner === page.mainFrame()) return;
+        if (owner === page.mainFrame()) {
+          account(req.method(), req.url(), 1);
+          return;
+        }
         if (owner.page() !== page) { gap("wrong-page"); return; }
       }
       if (!/^https?:\/\//.test(req.url())) return;
@@ -174,6 +196,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     if (o.requestsSeen >= MAX_REQUESTS) { gap("limit"); return; }
     const position = ++o.requestsSeen;
     const { requestId: id, request } = e;
+    account(request.method, request.url, -1);
     header.request(id, Boolean(e.redirectResponse));
     if (rows.length + pending.size >= MAX_ROWS) { gap("limit"); return; }
     try {
@@ -211,6 +234,11 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     responses.set(e.requestId, { status, at: time(e.timestamp), extra: e.hasExtraInfo === true,
       local: Boolean(fromServiceWorker || fromDiskCache || fromPrefetchCache) });
   });
+  cdp.on("Network.loadingFailed", e => {
+    if (active && additional?.incomplete && e.blockedReason === "csp" && blocked.size < MAX_REQUESTS) {
+      blocked.add(e.requestId);
+    }
+  });
   cdp.on("Network.loadingFinished", e => {
     if (active && e.encodedDataLength <= 32768 && finished.size < MAX_REQUESTS) finished.add(e.requestId);
   });
@@ -220,13 +248,18 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     try { o.duration = await now(); } finally { detach(); }
     o.duration = Math.max(o.duration,elapsed());
     if (Math.abs((Date.now()-epoch) - o.duration) > 500) gap("timing");
-    const extra = await raceTimeout(Promise.all([...pending].map(async ([request, {row,headers}]) => ({
-      row, redirected: Boolean(request.redirectedFrom() || request.redirectedTo()), headers: await headers
-    }))),1500,null);
-    if (!extra) gap("missing-headers");
-    for (const {row, redirected, headers} of extra ?? []) {
-      if (redirected) { row.delivery = "redirected"; gap("redirect"); }
-      if (row.delivery === "response") row.wire = headers;
+    if ([...balance.values()].some(n => n > 0)) additional?.incomplete?.();
+    balance.clear();
+    // One deadline, but a stalled read cannot discard another request or
+    // leave an orphan beacon. Copy only settled headers into the evidence.
+    const settled = new Map<Request, Wire | null>();
+    const complete = await raceTimeout(Promise.all([...pending].map(async ([request, { headers }]) => {
+      settled.set(request, await headers);
+    })).then(() => true), 1500, false);
+    if (!complete) gap("missing-headers");
+    for (const [request, { row }] of pending) {
+      if (request.redirectedFrom() || request.redirectedTo()) { row.delivery = "redirected"; gap("redirect"); }
+      if (row.delivery === "response") row.wire = settled.get(request) ?? null;
       o.requests.push(row);
     }
     const flows: string[] = [];
@@ -235,7 +268,9 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       if (header.ambiguous(id)) {
         row.delivery = "redirected";
         gap("redirect");
-      } else if (reply && reply.status >= 100 && reply.status <= 599 &&
+      } else if (!reply && blocked.has(id) && row.kind !== "document") {
+        row.delivery = "blocked-csp";
+      } else if (reply && reply.status >= 100 && reply.status <= (additional?.incomplete ? 999 : 599) &&
                  reply.at >= row.started && reply.at <= o.duration) {
         row.delivery = reply.local || cache.has(id) ? "local" : "response";
         row.status = reply.status;
@@ -256,11 +291,11 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
         reply.at >= started && reply.at <= o.duration ? reply.status : null;
     };
     additional?.initiators?.finish(o, success);
-    additional?.flows?.finish(success);
+    additional?.flows?.finish(success, id => blocked.has(id) && !header.ambiguous(id) && !responses.has(id));
     for (const row of o.requests) {
       if (row.delivery === "unknown") gap("requests");
       if (!row.complete && !additional?.partialFields?.(row)) gap("decoding");
-      if (!row.wire && row.delivery !== "local" && (row.kind === "ga4" || row.kind === "document")) gap("missing-headers");
+      if (!row.wire && row.delivery !== "local" && row.delivery !== "blocked-csp" && (row.kind === "ga4" || row.kind === "document")) gap("missing-headers");
     }
     if (o.requests.filter(r => r.kind === "document").length !== 1) gap("navigation");
     await checkPaymentLinks(page, cdp, flows.length === 1 ? flows[0] : null, o)

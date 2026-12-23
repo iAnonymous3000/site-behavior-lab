@@ -192,6 +192,11 @@ activation. A site can ignore it. Other settings may remain at their
 existing defaults. These checks never deliberately choose acceptance,
 type personal data, sign in, click checkout or try to defeat a challenge.
 Embedded, nested, localized or unusual controls may need a separate study.
+The browser blocks a choice that reloads or navigates away from the page.
+It cannot verify that choice or infer that a refusal failed.
+The scroll check moves the top-level window only. Nested panels can stay
+in place. Since `sbl-online/7`, it reports observed movement and checks the
+height targeted at the last step. Content loaded later can extend the page.
 
 The [Mozilla study](https://sitebehavior.org/investigate/mozilla/) is a
 dated investigation with its own plans, 90 visits and manually reviewed
@@ -273,6 +278,20 @@ their page-label comparison and cannot establish a verified scanner region.
   in the same profile. A missing request cannot prove the site never sends
   that data. Each repeat uses a fresh browser context. A site may still
   link visits through a shared public IP address or rate-limit later visits.
+- In `sbl-online/7`, the browser reports a main-page request blocked by
+  Content Security Policy separately from unanswered traffic. This requires
+  an explicit browser event with no response and no ambiguous redirect.
+  The attempt remains in evidence. It does not count as confirmed contact.
+  A worker can send traffic visible to the browser context but missing from
+  the page trace. A surplus in the request counts makes coverage partial.
+  Older trials with an observed dedicated worker are also treated as partial.
+  Frame and worker headers may omit partitioned cookies.
+- During ordinary visits, a change to the fragment alone no longer means
+  the browser left the page. Marker trials and the address check immediately
+  before a click still require an exact match. Marker checks now include
+  embedded document addresses and posts. An HTTP 503 with a challenge or
+  Retry-After stops the study, as does a nonstandard status such as 999.
+  Blank text alone leaves the page unverified.
 - From `sbl-online/7`, a challenge title must match the whole title. Journey
   and online observations also check bounded page text for known refusal
   messages. The text used for this check stays out of the evidence file.
