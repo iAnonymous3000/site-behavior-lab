@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,6 +18,7 @@ import {
   resetV3ExpiredPruneForTests,
   resetV3RuntimeContextForTests
 } from "./v3/runtime/store-context";
+import { runSeedHydration } from "./v3/runtime/seed-corpus";
 import * as blobStore from "./v3/storage/blob-store";
 import {
   createFsBlobStoreV3,
@@ -112,6 +113,29 @@ test("cold SQLite hydration bounds primary reads and fences each transaction, th
   assert.deepEqual(await hydrateV3SeedCorpus(store, seedDir, tracked), { hydrated: 0, skipped: 13, rejected: 0 });
   assert.equal(reportReads, 13);
   assert.equal(listings, 6);
+});
+
+test("restoring an older sample requires a fresh generation and preserves the original report bytes", async (t) => {
+  const { store, seedDir, primary, seeds } = await fixture(t, 2);
+  const publish = async (index: number, generatedAt: string) => {
+    await writeFile(path.join(seedDir, "manifest.json"), JSON.stringify({
+      schemaVersion: 1, generatedAt, reports: [seeds[index].entry]
+    }));
+    return runSeedHydration(store, seedDir, primary);
+  };
+  const active = async () => [...(await store.listIndexedReportStates()).keys()];
+  const original = seeds[0].entry;
+  assert.equal((await publish(0, generation)).complete, true);
+  assert.equal((await publish(1, newer)).complete, true);
+  assert.equal((await publish(0, generation)).complete, false);
+  assert.deepEqual(await active(), [seeds[1].entry.reportId]);
+
+  const restored = "2026-12-12T03:00:00.000Z";
+  assert.equal((await publish(0, restored)).complete, true);
+  assert.equal((await readSharedSeedWatermarkV3(primary))?.effectiveAt, restored);
+  assert.deepEqual(await active(), [original.reportId]);
+  assert.equal((await store.getReportMeta(original.reportId))?.reportDigest, original.reportDigest);
+  assert.equal(createHash("sha256").update(await readFile(seeds[0].file)).digest("hex"), original.sha256);
 });
 
 test("a shared generation change during the next batch prevents every later index write", async (t) => {

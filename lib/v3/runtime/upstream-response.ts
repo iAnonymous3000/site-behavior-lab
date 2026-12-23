@@ -1,6 +1,12 @@
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 
+export class UpstreamHttpErrorV3 extends Error {
+  constructor(label: string, readonly status: number) {
+    super(`${label} failed with HTTP ${status}`);
+  }
+}
+
 /** Cover headers and decoded bytes with the same deadline. Never forward
  * credentials across a redirect or wait on a late response's cancellation. */
 export async function readUpstreamV3(
@@ -14,7 +20,7 @@ export async function readUpstreamV3(
   );
   try {
     signal.throwIfAborted();
-    if (!response.ok) throw new Error(`${label} failed with HTTP ${response.status}`);
+    if (!response.ok) throw new UpstreamHttpErrorV3(label, response.status);
     const mime = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
     if (expectedType && mime && mime !== expectedType) {
       throw new Error(`${label} returned an invalid non-PDF payload`);

@@ -160,7 +160,9 @@ async function handleScanV3(request: Request): Promise<Response> {
     const headers: Record<string, string> = { ...publicErrorHeaders(publicError) };
     if (!headers["Retry-After"]) {
       if (publicError.status === 429) headers["Retry-After"] = "60";
-      else if (publicError.status === 503) headers["Retry-After"] = "10";
+      // A 503 can also mean a bad configuration, a full store or a
+      // failure after the visit ran. Only a refused slot suggests a wait.
+      else if (publicError.status === 503 && publicError.cause === "scanner-busy") headers["Retry-After"] = "10";
     }
     return NextResponse.json(publicErrorBody(publicError), {
       status: publicError.status,

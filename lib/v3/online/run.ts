@@ -13,6 +13,7 @@ import { check } from "../journey/shape";
 import { partitionedStorageProfileV3 } from "../scanner/chromium-profile";
 import { buildArmContextOptionsV3 } from "../scanner/run-arm";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
+import { logInvestigationFailure } from "./failure";
 import { checkExit } from "./check-exit";
 import type { LocationProof } from "./location";
 import { mark } from "./capture";
@@ -186,6 +187,7 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
     }
   } catch (error) {
     if (!record.discovery.length) throw error;
+    logInvestigationFailure("visit", error, signal);
     record.stop = signal.aborted ? "time" : "browser";
   }
   if (hasLocation(intent.version)) record.location = await driver.endLocationCheck?.() ??

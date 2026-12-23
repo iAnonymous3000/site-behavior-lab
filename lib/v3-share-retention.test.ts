@@ -686,3 +686,22 @@ test("SQLite sets its busy deadline before initialization and closes a failed op
   assert.equal(secureDelete, 1);
   assert.equal(close.mock.callCount(), 2);
 });
+
+test("archived report routes provide backoff for read limits and temporary renderer overload", async () => {
+  const id = report(97).reportId;
+  for (const [suffix, error, retry] of [
+    ["", new PublicFacingError("Slow down", 429), "60"],
+    ["/pdf", new PublicFacingError("Slow down", 429), "60"],
+    ["/pdf", new ReportPdfUnavailableError("Busy"), "10"]
+  ] as const) {
+    const page = loadTsxModule<ReportRoute>(`app/api/reports/[id]${suffix}/route.ts`, {
+      "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() { throw error; } }
+    });
+    const response = await page.GET(new Request("https://scanner.invalid/api/reports/" + id + suffix), {
+      params: Promise.resolve({ id })
+    });
+    assert.equal(response.status, error.status);
+    assert.equal(response.headers.get("retry-after"), retry);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  }
+});

@@ -10,6 +10,7 @@ import {
 import {
   ADMISSION_HEADER, ADMISSION_VERSION, INVESTIGATION_COST, LEGACY_VERSION, parseInvestigation, SLOT_REFUSAL_HEADER
 } from "@/lib/v3/online/protocol";
+import { logInvestigationFailure } from "@/lib/v3/online/failure";
 import { investigate } from "@/lib/v3/online/run";
 import { investigationStream } from "@/lib/v3/online/stream";
 import { corsPreflight, withScanCors } from "../../cors";
@@ -57,6 +58,7 @@ export async function POST(request: Request) {
     return withScanCors(request, investigationStream(plan.intent, request.signal, investigate, release, deployment));
   } catch (error) {
     release?.();
+    logInvestigationFailure("admission", error, request.signal);
     // Generic errors can include a URL, browser log or a challenge.
     const issue = toPublicError(error instanceof PublicFacingError ? error :
       new PublicScanError("The investigation could not start.", 503));

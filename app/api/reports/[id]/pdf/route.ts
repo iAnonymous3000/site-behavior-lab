@@ -4,7 +4,7 @@ import { sha256Hex } from "@/lib/sha256";
 import { publishedReportCorrectionWire } from "@/lib/published-report-corrections";
 import { siteBaseUrl } from "@/lib/site-url";
 import { NextResponse } from "next/server";
-import { toPublicError } from "@/lib/public-errors";
+import { publicErrorHeaders, toPublicError } from "@/lib/public-errors";
 import { readStoredReportForId } from "@/lib/report-source";
 import {
   ReportPdfUnavailableError,
@@ -76,11 +76,6 @@ async function handleReportPdf(
       return NextResponse.json({ ok: false, error: message }, { status: 500 });
     }
 
-    // Charged here, not with the read limit: this is the point past which a
-    // browser navigation and a PDF write are actually going to happen.
-
-    // A reader who navigates away should not keep the single render slot busy
-    // producing a document nobody will receive.
     const expected = new URL(request.url).searchParams.get("sha256");
     if (expected && expected !== result.wireSha256) {
       return NextResponse.json({ ok: false, error: "The renderer does not hold the evidence shown on this page yet. Retry after deployment finishes." }, { status: 409 });
@@ -98,7 +93,9 @@ async function handleReportPdf(
     if (exportRefusal) {
       return NextResponse.json({ ok: false, error: exportRefusal }, { status: 422 });
     }
+    // Charge only after the evidence and export checks have passed.
     assertReportPdfRateLimit(clientKey);
+    // Release the render slot if the reader navigates away.
     const pdf = await renderReportPdf(id, { signal: request.signal, expectedWireSha256: result.wireSha256 });
     const filename = reportPdfFilename(id, view.domain);
 
@@ -142,7 +139,11 @@ async function handleReportPdf(
     });
   } catch (error) {
     if (error instanceof ReportPdfUnavailableError) {
-      return NextResponse.json({ ok: false, error: error.message }, { status: error.status });
+      return NextResponse.json({ ok: false, error: error.message }, {
+        status: error.status,
+        headers: publicErrorHeaders({ message: error.message, status: error.status,
+          ...(error.status === 503 && { retryAfterSeconds: 10 }) })
+      });
     }
     // A reader who navigated away is not a server fault. Ask the request, not
     // the error: the rejection is whatever `signal.reason` happened to be, and
@@ -154,6 +155,8 @@ async function handleReportPdf(
       return NextResponse.json({ ok: false, error: "The request ended before the PDF finished." }, { status: 499 });
     }
     const publicError = toPublicError(error);
-    return NextResponse.json({ ok: false, error: publicError.message }, { status: publicError.status });
+    const headers = publicErrorHeaders(publicError);
+    if (publicError.status === 429) headers["Retry-After"] ??= "60";
+    return NextResponse.json({ ok: false, error: publicError.message }, { status: publicError.status, headers });
   }
 }

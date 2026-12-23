@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { readStoredReportForId } from "@/lib/report-source";
-import { toPublicError } from "@/lib/public-errors";
+import { publicErrorHeaders, toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { corsPreflight, withScanCors } from "../../cors";
 
@@ -47,6 +47,8 @@ async function handleReportRead(request: Request, context: { params: Promise<{ i
     });
   } catch (error) {
     const publicError = toPublicError(error);
-    return NextResponse.json({ ok: false, error: publicError.message }, { status: publicError.status });
+    const headers = publicErrorHeaders(publicError);
+    if (publicError.status === 429) headers["Retry-After"] ??= "60";
+    return NextResponse.json({ ok: false, error: publicError.message }, { status: publicError.status, headers });
   }
 }

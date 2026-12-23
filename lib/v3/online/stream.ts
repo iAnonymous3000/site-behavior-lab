@@ -1,3 +1,4 @@
+import { logInvestigationFailure } from "./failure";
 import { LocationUnavailable } from "./check-exit";
 import { PublicFacingError } from "../../public-errors";
 import { extendChain, type Capture } from "./receipt";
@@ -41,6 +42,7 @@ export function investigationStream(intent: Intent, signal: AbortSignal, run: Ru
           const end = { stop, elapsed, related, sha256: file.sha256, ...(location && { location }) };
           send(deployment ? { end, claim: makeClaim(file, deployment) } : { end });
         } catch (error) {
+          logInvestigationFailure("stream", error, combined);
           send({ error: error instanceof LocationUnavailable ? "location" :
             error instanceof PublicFacingError && error.status === 400 ? "target" : "unavailable" });
         } finally {

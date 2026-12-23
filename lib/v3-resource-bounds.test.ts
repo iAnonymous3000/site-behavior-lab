@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
+import { chromium, errors } from "playwright";
+import { ReportPdfUnavailableError } from "./report-pdf-unavailable";
 import { REPORT_PDF_MAX_BYTES } from "./report-pdf-limits";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "./report-resource-limits";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -70,7 +71,7 @@ test("the upstream deadline covers uncooperative headers, late arrivals and stal
       }, controller.signal);
       await entered.promise;
       controller.abort(new DOMException("deadline reached", "TimeoutError"));
-      await assert.rejects(call, /deadline reached/);
+      await assert.rejects(call, read === remotePdf ? ReportPdfUnavailableError : /deadline reached/);
       late.resolve(response);
       await cancelled.promise;
     }
@@ -132,7 +133,7 @@ test("a stalled PDF setup or render frees its slot, retires the launch and close
     await entered.promise;
     await assert.rejects(renderHtmlToPdfLocallyV3("overlap"), /busy/);
     controller.abort(new DOMException("deadline", "TimeoutError"));
-    await assert.rejects(pending, /timed out/);
+    await assert.rejects(pending, ReportPdfUnavailableError);
     // The very next request can start even while the abandoned operation is pending.
     nextLaunch = async () => { throw new Error("fresh launch"); };
     await assert.rejects(renderHtmlToPdfLocallyV3("next"), /fresh launch/);
@@ -182,4 +183,17 @@ test("a pending R2 write shares the finished PDF and failure logs no detail", { 
   write.reject(new Error("private cache error"));
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(errors.mock.calls.map(call => call.arguments), [["PDF cache write failed."]]);
+});
+
+test("PDF service outages and Playwright timeouts are retryable, invalid responses are not", async () => {
+  for (const status of [429, 500, 502, 503, 599]) {
+    await assert.rejects(remotePdf(async () => new Response(null, { status })), ReportPdfUnavailableError);
+  }
+  for (const status of [400, 401, 403, 404]) {
+    await assert.rejects(remotePdf(async () => new Response(null, { status })), (err: Error) =>
+      !(err instanceof ReportPdfUnavailableError) && err.message.endsWith("HTTP " + status));
+  }
+  await assert.rejects(renderReportV3Pdf(makeSyntheticReportV3(), {
+    localHtmlToPdf: async () => { throw new errors.TimeoutError("private browser details"); }
+  }), (err: Error) => err instanceof ReportPdfUnavailableError && !err.message.includes("private"));
 });

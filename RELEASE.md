@@ -1325,6 +1325,14 @@ a tree without the defect:
 1. Revert the offending commits on a topic branch (`git revert`, never a
    force-push) and land the revert through the normal PR flow with all four
    required checks.
+   If this restores a previous `public/v3` sample, preserve its report bytes.
+   Set the restored manifest's `generatedAt` to a fresh UTC time later than the
+   withdrawn sample and the index watermark. The index rejects a stale
+   manifest. Commit the restored sample first. After compiling the test
+   modules, run `node scripts/build-evidence-index.mjs <restored-commit> <withdrawn-publication-commit>`
+   with the full publication SHAs. Commit the derived index in the same
+   rollback PR and run `node scripts/build-evidence-index.mjs --verify`.
+   Check the corpus API, history and restored links after promotion.
 2. The merge triggers CI on `main`; a green run promotes `production` to the
    reverted tree through the ordinary App-authenticated fast-forward. No
    special rollback lane exists, on purpose: the fix travels the same gated

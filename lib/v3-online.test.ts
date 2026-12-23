@@ -42,6 +42,7 @@ import { digestInput } from "./v3/cases/digest-input";
 import { evidenceFileMessage } from "./v3/cases/file-feedback";
 import { compareStudies, reviewerBrief, reviewerBriefV1 } from "./v3/cases/retest";
 import { studyAssets } from "./v3/mozilla-study";
+import { PublicScanError } from "./public-errors";
 import { checkExit, LocationUnavailable } from "./v3/online/check-exit";
 import { exitResponse, EXIT_COUNTRY, EXIT_HEADER, EXIT_PATH, EXIT_STATE, stableExit } from "./v3/online/location";
 import { ISSUER_FRAME_BYTES, LEGACY_VERSION, ONLINE_VERSION, SECOND_VERSION, THIRD_VERSION, parseInvestigation, visitCeiling, VISIT_LIMIT, websiteOrigin, type Intent } from "./v3/online/protocol";
@@ -294,7 +295,8 @@ test("an interrupted stream still binds every progress update to one validated r
   assert.equal(broken.interrupted(), null);
 });
 
-test("reader cancellation reaches the browser owner and keeps the slot until cleanup", async () => {
+test("reader cancellation reaches the browser owner and keeps the slot until cleanup", async t => {
+  const log = t.mock.method(console, "error", () => {});
   const complete = Promise.withResolvers<void>();
   const cleanup = Promise.withResolvers<void>();
   let stopped = false;
@@ -310,6 +312,11 @@ test("reader cancellation reaches the browser owner and keeps the slot until cle
   const fails = investigationStream(intent, signal, async () => { throw new Error("private-value"); }, () => { });
   const raw = await fails.text();
   assert.ok(!raw.includes("private-value") && raw.includes('"error":"unavailable"'));
+  for (const error of [new LocationUnavailable(), new PublicScanError("Bad target", 400)]) {
+    await investigationStream(intent, signal, async () => { throw error; }, () => {}).text();
+  }
+  assert.deepEqual(log.mock.calls.map(call => call.arguments),
+    [["[v3/investigate] unexpected failure", { stage: "stream", kind: "unexpected" }]]);
 });
 
 test("investigations share scan slots and never run two long sessions in parallel", async t => {

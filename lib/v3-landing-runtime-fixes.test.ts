@@ -661,11 +661,13 @@ test("capacity notices distinguish a refusal before dispatch from losing the las
   }), async () => { throw new V3ShareCapacityError(); });
   const early = await post("full");
   assert.equal(early.status, 503);
+  assert.equal(early.headers.get("retry-after"), null);
   assert.doesNotMatch((await early.json()).error, /visit ran/i);
   assert.equal(visits.length, 0);
   available = true;
   const late = await post("race");
   assert.equal(late.status, 503);
+  assert.equal(late.headers.get("retry-after"), null);
   assert.match((await late.json()).error, /visit ran.*saved report limit.*new visit/i);
   assert.equal(visits.length, 1);
 });
@@ -1771,4 +1773,17 @@ test("the managed investigation route proves a slot refusal before consuming loc
   assert.equal(answer.headers.get("x-sbl-investigation-refused-before-start"), "scanner-busy");
   assert.equal(answer.headers.get("retry-after"), "30");
   peekRateLimit("local", Date.now(), RATE_LIMIT_MAX);
+});
+
+test("unexpected investigation admission failures log only the stage and category", async t => {
+  const log = t.mock.method(console, "error", () => {});
+  const route = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/investigate/route.ts", {
+    "@/lib/access-control": { assertScanAccess() { throw new Error("private-fixture-detail"); } },
+    "@/lib/v3/online/run": { investigate() { throw new Error("unexpected visit"); } }
+  });
+  const response = await route.POST(new Request("https://scanner.invalid/api/v3/investigate", { method: "POST" }));
+  assert.equal(response.status, 503);
+  assert.doesNotMatch(await response.text(), /private-fixture/);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments),
+    [["[v3/investigate] unexpected failure", { stage: "admission", kind: "unexpected" }]]);
 });

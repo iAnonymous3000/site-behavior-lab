@@ -11,7 +11,7 @@ import { SITE_SCOPE_CAVEAT } from "../../site-navigation";
 import { buildReportHighlightsV3 } from "../scanner/summary";
 import { parseReportExpiryMsV3 } from "../report-expiry";
 import { REPORT_PDF_MAX_BYTES } from "../../report-pdf-limits";
-import { readUpstreamV3 } from "../runtime/upstream-response";
+import { readUpstreamV3, UpstreamHttpErrorV3 } from "../runtime/upstream-response";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingSummaryV3 } from "../typing-evidence";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
@@ -429,7 +429,8 @@ export async function renderReportV3Pdf(
       const html = printHtml(snapshot, expiresAt);
       // The fill owns a reference too, even after all callers disconnect.
       flight.users++;
-      const render = Promise.resolve().then(() => renderPdf(html, options));
+      const render = Promise.resolve().then(() => renderPdf(html, options))
+        .catch(error => { throw renderFailure(error); });
       // A local export can be followed by immediate process exit. For
       // remote storage keep the result joinable during the bounded write
       // without charging the download for an R2 round trip.
@@ -450,6 +451,16 @@ export async function renderReportV3Pdf(
   } finally {
     release();
   }
+}
+
+function renderFailure(error: unknown) {
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return new ReportPdfUnavailableError("PDF render timed out.");
+  }
+  if (error instanceof UpstreamHttpErrorV3 && (error.status === 429 || error.status >= 500)) {
+    return new ReportPdfUnavailableError("The PDF rendering service is temporarily unavailable.");
+  }
+  return error;
 }
 
 async function renderPdf(
@@ -541,7 +552,7 @@ function esc(value: string): string {
 function localPdfRenderAbortError(signal: AbortSignal): Error {
   const reason: unknown = signal.reason;
   return reason instanceof DOMException && reason.name === "TimeoutError"
-    ? new Error("Local PDF render timed out.")
+    ? new ReportPdfUnavailableError("Local PDF render timed out.")
     : new Error("PDF render aborted by caller.");
 }
 
@@ -586,7 +597,7 @@ export async function renderHtmlToPdfLocallyV3(
   } catch (error) {
     discardPdfBrowser();
     if (signal.aborted) throw localPdfRenderAbortError(signal);
-    throw error;
+    throw renderFailure(error);
   } finally {
     release();
     void context?.close().catch(() => {});

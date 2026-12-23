@@ -7,10 +7,8 @@ import { scanAbortError } from "./scan-runtime";
 
 export const MAX_BODY_BYTES = 4096;
 export const MAX_CONCURRENT_SCANS = 2;
-// Cap how many requests can park behind the active scans. The synchronous path
-// only charges the rate limit after a slot is acquired, so without this bound a
-// single burst could enqueue an unbounded number of 15-second waiters before any
-// of them is rate-limited.
+// The live route charges at admission. Bound the total number of requests
+// waiting for slots across all clients, including those within their limits.
 export const MAX_QUEUED_SCANS = MAX_CONCURRENT_SCANS * 4;
 // Aggregate admission cap for the ASYNC job queue, across ALL clients. The
 // per-client rate limit cannot bound the queue when many distinct clients each
@@ -199,9 +197,8 @@ export async function acquireScanSlot(queueTimeoutMs = QUEUE_TIMEOUT_MS, signal?
     return makeRelease();
   }
 
-  // Reject excess waiters immediately instead of parking them. This is the only
-  // backpressure before the post-slot rate-limit charge, so a burst from one
-  // client cannot create an unbounded pile of pending requests.
+  // Refuse excess waiters before allocating their timers. Admission charges
+  // are per client, while the browser pool is shared.
   if (queue.length >= MAX_QUEUED_SCANS) {
     throw new PublicScanError(SCANNER_BUSY_MESSAGE, 503, "scanner-busy");
   }

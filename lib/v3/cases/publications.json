@@ -1828,7 +1828,7 @@
         "revision": "991bb0162fe7048ef4eaf687578ba8b1d382fe39",
         "current": "20261219-6318c24cdd93bd17c39cac2ac7c2cc51",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits. Insufficient evidence: typing-test settings differed between visits."
+        "reason": "Insufficient evidence because the proxy interrupted the baseline visit (the network proxy reached its capture limit). This may have changed which scripts ran. Not comparable: the scanner version changed between visits. Insufficient evidence: typing-test settings differed between visits."
       },
       "comparisons": [
         {
@@ -2188,7 +2188,7 @@
         "revision": "991bb0162fe7048ef4eaf687578ba8b1d382fe39",
         "current": "20261219-9cbf214cbf20387b8f3b05dbdd3da432",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits. Insufficient evidence: typing-test settings differed between visits."
+        "reason": "Insufficient evidence because the proxy interrupted the baseline visit (the network proxy reached its capture limit). This may have changed which scripts ran. Not comparable: the scanner version changed between visits. Insufficient evidence: typing-test settings differed between visits."
       },
       "comparisons": [
         {
@@ -2576,7 +2576,7 @@
         "revision": "991bb0162fe7048ef4eaf687578ba8b1d382fe39",
         "current": "20261219-a02e1266b06eb5c8849629c579512f9f",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits. Insufficient evidence: typing-test settings differed between visits."
+        "reason": "Insufficient evidence because the proxy interrupted the baseline visit (the network proxy reached its capture limit). This may have changed which scripts ran. Insufficient evidence because the proxy interrupted the current visit (the network proxy reached its capture limit). This may have changed which scripts ran. Not comparable: the scanner version changed between visits. Insufficient evidence: typing-test settings differed between visits."
       },
       "comparisons": [
         {
@@ -2974,7 +2974,7 @@
         "revision": "991bb0162fe7048ef4eaf687578ba8b1d382fe39",
         "current": "20261219-a0bcdc6645a890c0cc52847d0496d606",
         "comparable": false,
-        "reason": "Not comparable: the scanner version changed between visits. Insufficient evidence: typing-test settings differed between visits."
+        "reason": "Insufficient evidence because the proxy interrupted the baseline visit (the network proxy reached its capture limit). This may have changed which scripts ran. Insufficient evidence because the proxy interrupted the current visit (the network proxy reached its capture limit). This may have changed which scripts ran. Not comparable: the scanner version changed between visits. Insufficient evidence: typing-test settings differed between visits."
       },
       "comparisons": [
         {
