@@ -32,6 +32,7 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.equal(html.split("<dt>").length - 1, sample.coverage.length);
   for (const row of sample.coverage) assert.ok(html.includes(`${row.coveredBaselines} of ${sample.baselines}</dd>`));
   assert.equal(html.includes("No site in this sample"), sample.candidateTriplets === 0);
+  assert.equal(html.includes("The typing test was switched off"), sample.typingOff);
 
   // This dated development sample is independent of future seed rotations.
   const bytes = readFileSync("research/v3-fieldwork/examples-2026-12-17.json");

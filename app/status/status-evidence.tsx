@@ -160,7 +160,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
           Each archived report ranks against its own exact cohort{mostPagesRankElsewhere ? ", and most committed pages carry a different one than this" : ""}.
           A page compares only against scans that share its schema revision, methodology, tracker catalog, role taxonomy,
           metric contract, producer and requested-GPC state. Where no cohort reaches fifty sites, that page falls back to fixed thresholds instead.
-          Each percentile card names its own denominator, and the <Link href="/methodology/#corpus">methodology</Link> states the rule.
+          Each percentile card names its own denominator, and the <a href={staticAssetPath("/methodology/#corpus")}>methodology</a> states the rule.
         </p>
         <p className="status-note">
           {categoryCohortCount > 1
@@ -172,7 +172,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
         <p className="status-note">
           A site whose request evidence was cut short, by the request cap or a censored request family, is counted as covered and never as measured. A site with other censored evidence still counts toward request metrics. Coverage also includes visits in other cohorts.
           {" "}{snapshot.v1ReportCount.toLocaleString()} committed reports use frozen schema v1 and {snapshot.v2ReportCount.toLocaleString()} use schema v2.
-          The <Link href="/methodology/#corpus">methodology</Link> states what v1 evidence can and cannot support.
+          The <a href={staticAssetPath("/methodology/#corpus")}>methodology</a> states what v1 evidence can and cannot support.
         </p>
       </article>
     </section>

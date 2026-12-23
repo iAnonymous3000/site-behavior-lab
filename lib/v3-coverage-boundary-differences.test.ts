@@ -354,6 +354,18 @@ const METHODOLOGY_FACTS: {
       label: "rule for attributing an HttpOnly cookie without inferring a setter from its name"
     },
     { statement: /\bUp to 1,000 storage records\b/, file: CDP_STORAGE_FILE, text: "export const MAX_V3_STORAGE = 1_000;", label: "storage cap" },
+    ...["Local", "Session"].map(area => ({
+      statement: /\bup to 200 local and 200 session storage keys\b/,
+      file: CDP_STORAGE_FILE,
+      text: `Math.min(total${area}, 200)`,
+      label: `per-frame ${area} storage name limit`
+    })),
+    {
+      statement: /\bup to 50 IndexedDB databases and 50 Cache Storage caches per partition\b/,
+      file: CDP_STORAGE_FILE,
+      text: "names.slice(0, 50)",
+      label: "database and cache names per partition"
+    },
     ...["local", "session"].map((area) => ({
       statement: /\bUTF-8 byte size of each measured value\b/,
       file: CDP_STORAGE_FILE,
@@ -620,6 +632,10 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
     ["deadline of 45 seconds", "deadline of 145 seconds"],
     ["a final check within five seconds", "a final check within fifteen seconds"],
     ["Up to 500 cookies", "Up to 1,500 cookies"],
+    ["up to 200 local", "up to 500 local"],
+    ["200 session storage keys", "400 session storage keys"],
+    ["50 IndexedDB databases", "70 IndexedDB databases"],
+    ["50 Cache Storage caches", "60 Cache Storage caches"],
     ["1,500 field candidates", "1,501 field candidates"],
     ["1,500 elements for open shadow roots", "15,000 elements for open shadow roots"],
     ["it attempts at most six fields per visit, including failed entries", "it attempts at most sixteen fields per visit, including failed entries"],

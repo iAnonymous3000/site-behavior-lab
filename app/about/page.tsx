@@ -97,9 +97,8 @@ export default function AboutPage() {
           gaps is the easiest way for a measurement tool to mislead.
           </li>
           <li>
-          <strong>Publish corrections.</strong> When a report turns out to be wrong, the correction is
-          published against it in an append-only <Link href="/corrections/">corrections ledger</Link>{" "}
-          instead of being edited away.
+          <strong>Publish corrections.</strong> The append-only <Link href="/corrections/">corrections ledger</Link>{" "}
+          records reviews and corrections to historical v1/v2 reports. A corrected v3 measurement gets a new report ID.
           </li>
           <li>
           <strong>Be inspectable.</strong> The scanner, the catalogs, the detectors and this page are
@@ -113,9 +112,10 @@ export default function AboutPage() {
           <h2 id="contains">What is here</h2>
           <ul>
           <li>
-          <strong>A scanner.</strong> Enter any public URL on the <Link href="/">home page</Link> and get
-          a live ScanReport v3 report. You can also compare two visits: with and without a privacy signal, with and
-          without Brave Shields list blocking, or accepting versus rejecting a cookie banner.
+          <strong>A scanner.</strong> On the <Link href="/">home page</Link>, test a public site you have permission
+          to visit. Compare visits with and without Global Privacy Control or simulated Brave Shields blocking.
+          The homepage observes cookie banners. The <Link href="/investigate/live/">online investigation</Link>{" "}
+          can also test supported refusal choices with permission.
           </li>
           <li>
           <strong>Reports already run for you.</strong> The{" "}
@@ -137,7 +137,8 @@ export default function AboutPage() {
           <strong>Accountability surfaces.</strong> The <Link href="/status/">status page</Link>,{" "}
           <Link href="/corrections/">corrections</Link>, <Link href="/privacy/">privacy</Link> and{" "}
           <Link href="/security/">security</Link> pages, plus a published transparency log recording every
-          report committed to the public corpus. Share reports from live scans expire and join no log.
+          report committed to the historical v1/v2 corpus. Published v3 reports have a separate manifest.
+          Share reports from live scans expire and join no log.
           </li>
           </ul>
       </section>
@@ -155,7 +156,7 @@ export default function AboutPage() {
           </li>
           <li>
           <strong>Bounded evidence is recorded.</strong> The scanner retains captured HTTP requests, cookies,
-          top-frame storage keys and selected browser-feature calls within published limits. Reports disclose
+          storage names in the page and its frames and selected browser-feature calls within published limits. Reports disclose
           caps, unsupported surfaces and collection failures, so their request counts are lower bounds rather than
           complete transcripts, and a cookie or storage snapshot that was cut short can differ in either direction.
           </li>
@@ -211,7 +212,7 @@ export default function AboutPage() {
           <h2 id="boundary">What a report is, and is not</h2>
           {/* Single-sourced from the approved decision the reports render, so
             this page cannot state a wider claim than the evidence allows. */}
-          <p>Every report on this site carries the same boundary, and it is worth reading before you cite one:</p>
+          <p>Read the approved use boundary before citing a report.</p>
           <blockquote>{claimBoundaryParagraph(CLAIM_BOUNDARY)}</blockquote>
         </section>
       )}

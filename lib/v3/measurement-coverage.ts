@@ -146,6 +146,7 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
   let candidateTriplets = 0;
   let identity: string | undefined;
   let scannerVersion: string | undefined;
+  let typingOff = true;
   const readReport = (entry: typeof reports[number]) => {
     const bytes = read(entry.file);
     if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) throw new Error("Report bytes differ from manifest");
@@ -155,6 +156,7 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
       throw new Error("Invalid report or manifest identity mismatch");
     }
     checkBaseline(report);
+    if (report.leadArm.conditions.activeInputProbe !== false) typingOff = false;
     const conditions = visitIdentity(report);
     identity ??= conditions;
     scannerVersion ??= report.provenance.scannerVersion;
@@ -185,6 +187,6 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
     selection,
     manifestSha256: summary.manifestSha256, sites: summary.siteCount, baselines: summary.reportCount,
     producerAndConditionsSha256: identity!, scannerVersion: scannerVersion!,
-    comparisonArmsIgnored, candidateTriplets, coverage
+    comparisonArmsIgnored, candidateTriplets, typingOff, coverage
   };
 }

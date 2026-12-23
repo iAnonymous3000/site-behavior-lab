@@ -184,7 +184,7 @@ export function ReportEvidenceReceipt({
               withdrawn. */}
           <p className="evidence-receipt-note">
             {detectorCalibrationReaderSentence(committedDetectorCalibrationReaderClaims(view))}{" "}
-            <Link href="/methodology/#detector-calibration">How detector accuracy is measured</Link>.
+            <a href={sitePagesBasePath() + "/methodology/#detector-calibration"}>How detector accuracy is measured</a>.
           </p>
           {/* The bottom-line card says it ranks against this report's cohort;
               which cohort, and its coverage, is stated here. */}

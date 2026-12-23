@@ -67,6 +67,10 @@ function PublishedCoverage() {
         We checked {sample.baselines} baseline visits across {sample.sites} sites. The bars show
         how many visits captured enough evidence for each check. They do not measure accuracy.
       </p>
+      {sample.typingOff && (
+        <p className="method-note">The typing test was switched off in every published baseline visit.
+          These visits cannot show whether typing would have been transmitted.</p>
+      )}
       {sample.selection ? (
         <p>
           We published {sample.baselines} of {sample.selection.attempted} attempted homepage visits.

@@ -624,7 +624,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "typing-cname-unresolved": "the scanner could not determine whether a request carrying the test value went to a tracking alias",
   "cookie-cap-reached": "the per-visit cookie recording limit was reached",
   "cookie-read-failed": "the browser cookie jar could not be read",
-  "storage-cap-reached": "the per-visit storage recording limit was reached",
+  "storage-cap-reached": "a storage recording limit was reached",
   "storage-read-failed": "one or more browser storage families could not be read",
   "proxy-capture-limit-reached": "the network proxy reached its capture limit",
   "proxy-invalid-upstream-response": "the network proxy could not forward a malformed response",

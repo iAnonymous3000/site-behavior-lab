@@ -176,6 +176,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <a href="#repeatability">Repeat visits</a>
           <a href="#v3-visit">Live scanner</a>
           <a href="#v3-recorded">Recorded evidence</a>
+          <a href="#local-investigations">Investigations</a>
           <a href="#v3-comparisons">Comparisons</a>
           <a href="#v3-shields">Filtering</a>
           <a href="#v3-retention">Retention</a>
@@ -405,9 +406,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             that no write was attempted. Reports omit cookie values and their comparison hashes.
           </li>
           <li>
-            <strong>Storage.</strong> Up to 1,000 storage records per visit: local and session storage keys in the
-            page and its frames with the UTF-8 byte size of each measured value. For IndexedDB databases
-            and Cache Storage caches we record names only and leave size unmeasured.
+            <strong>Storage.</strong> Up to 1,000 storage records per visit. Each frame check reads up to 200 local
+            and 200 session storage keys with the UTF-8 byte size of each measured value.
+            For up to 50 IndexedDB databases and 50 Cache Storage caches per partition, we record names only and leave size unmeasured.
+            An individual limit can make coverage partial even below the visit total.
             The scanner reads the default storage bucket at the end of the visit.
             From <code>sbl-v3.23.0</code>, the hosted browser uses Chromium’s storage partitioning.
             We check each accessible frame’s storage key and mark gaps in coverage if a partition cannot
@@ -426,7 +428,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             only the page target. Code can supply its own address.
           </li>
           <li>
-            <strong>Service labels.</strong> A request, cookie, or storage record whose host matches the
+            <strong>Service labels.</strong> A request, cookie, or storage record whose host matches the{" "}
             <Link href="/catalog/">v3 catalog</Link> gets the most specific matching service and category.
             The organization and region are estimates. A filter-list match with no catalog entry keeps a
             domain label. Third-party counts follow registrable domain boundaries, so an asset host can count
@@ -725,7 +727,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           comparison.
         </p>
         <p>
-          For Global Privacy Control (GPC), the scanner asks Chromium to send <code>Sec-GPC: 1</code>
+          For Global Privacy Control (GPC), the scanner asks Chromium to send <code>Sec-GPC: 1</code>{" "}
           and sets <code>navigator.globalPrivacyControl</code> in the page and its frames. It does not
           install the property in workers. New GPC comparisons require evidence from the navigation
           header and a JavaScript check in the page. Each request shows the header only if observed.

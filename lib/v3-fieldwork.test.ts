@@ -50,6 +50,14 @@ function bundle(visits: ScanReportV3[]) {
   return { files, reports, run };
 }
 
+test("published typing coverage follows the test configuration even when no typing evidence was available", () => {
+  for (const activeInputProbe of [false, true]) {
+    const sample = visit(1);
+    sample.leadArm.conditions.activeInputProbe = activeInputProbe;
+    assert.equal(bundle([sample]).run().typingOff, !activeInputProbe);
+  }
+});
+
 test("v3 coverage separates reported completeness from support for each measurement", () => {
   const partial = visit(2);
   partial.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 5 };

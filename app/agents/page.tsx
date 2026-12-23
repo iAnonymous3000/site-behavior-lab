@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { connector } from "@/lib/v3/cases/catalog";
 import { sitePagesBasePath } from "@/lib/site-url";
@@ -169,7 +168,7 @@ export default function AgentsPage() {
           </p>
           <p>
             Content and timing can vary between visits. A difference alone cannot establish that the signal
-            caused the change or that the site honored it. <Link href="/methodology/#v3-comparisons">How comparisons work</Link>
+            caused the change or that the site honored it. <a href={base + "/methodology/#v3-comparisons"}>How comparisons work</a>
           </p>
         </section>
 

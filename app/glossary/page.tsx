@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { sitePagesBasePath } from "@/lib/site-url";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { SiteChrome } from "../_components/site-chrome";
 import "@/app/_design/reading-imports";
@@ -74,7 +74,7 @@ const ENTRIES: GlossaryEntry[] = [
     id: "provenance",
     term: "Provenance",
     definition:
-      "What the report records about where a request came from. A live scan uses the initiator Chromium reported, when available. A script that sends a request on behalf of another can receive credit for it. An imported Brave PageGraph capture can also show which script injected the one that started the request."
+      "What the report records about where a request came from. A live scan uses the initiator Chromium reported, when available. A script that sends a request on behalf of another can receive credit for it. An imported Brave PageGraph capture can also show which script injected the one that started the request. For a report as a whole, provenance covers the recorded scanner version, build, browser, region and settings."
   },
   {
     id: "keystroke-capture",
@@ -92,7 +92,7 @@ const ENTRIES: GlossaryEntry[] = [
     id: "consent-diff",
     term: "Consent comparison",
     definition:
-      'Visits with different cookie banner choices. The homepage requests "Accept all" and "Reject all" in separate visits. A v3 visit can also observe the banner without clicking or look for a reject control inside settings. The report distinguishes a click from evidence that the site registered the choice. Requests from before the click still count. The historical scanner tried only first-layer controls. Legacy v1 reports record a click, never its registration: older ones record that a click was dispatched, later ones that the clicked control visibly reacted, and no v1 report says which; v2/r2 reports can also record what the consent platform reported about the choice.'
+      "Visits with different cookie banner choices. The homepage observes banners without making a choice. Older reports and controlled studies can compare acceptance with refusal. An online investigation can test a supported refusal. Requests before a choice still count. A click alone cannot establish that a site saved the choice. The historical scanner tried only first-layer controls. A v1 report records a click or visible reaction without establishing registration. A v2/r2 report can also record the consent platform’s account of the choice."
   }
 ];
 
@@ -104,8 +104,8 @@ export default function GlossaryPage() {
           <p className="eyebrow">Glossary</p>
           <h1>The terms reports use</h1>
           <p>
-            New scans use <Link href="/methodology/#v3-visit">v3</Link>. Check the scanner version before
-            comparing reports. The <Link href="/methodology/#historical-scanner">v1 and v2 scanner</Link>
+            New scans use <a href={sitePagesBasePath() + "/methodology/#v3-visit"}>v3</a>. Check the scanner version before
+            comparing reports. The <a href={sitePagesBasePath() + "/methodology/#historical-scanner"}>v1 and v2 scanner</a>{" "}
             measured some things differently.
           </p>
         </header>

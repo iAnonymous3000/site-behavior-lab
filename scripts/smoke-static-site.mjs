@@ -198,7 +198,7 @@ async function checkMethodologyGuide(browser, baseUrl) {
     if (await reference.isVisible()) fail("returning to the guide left the reference open");
 
     for (const id of [
-      "validation", "repeatability", "v3-visit", "v3-recorded", "v3-comparisons", "v3-shields", "v3-retention",
+      "validation", "repeatability", "v3-visit", "v3-recorded", "local-investigations", "v3-comparisons", "v3-shields", "v3-retention",
       "historical-scanner", "comparisons", "corpus", "trust-boundaries", "detector-calibration", "schema-errata"
     ]) {
       await page.goto("about:blank");
@@ -211,6 +211,20 @@ async function checkMethodologyGuide(browser, baseUrl) {
     pass("methodology guide, keyboard disclosures and cited reference sections work without JavaScript");
   } finally {
     await page.close();
+  }
+  const linked = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  try {
+    await linked.goto(`${baseUrl}/glossary/`, { waitUntil: "networkidle" });
+    await linked.locator('main a[href$="/methodology/#v3-visit"]').click();
+    await linked.waitForURL(url + "#v3-visit");
+    const section = linked.locator("#v3-visit > h2");
+    await section.waitFor();
+    await linked.waitForFunction(() => {
+      const heading = document.querySelector("#v3-visit > h2")?.getBoundingClientRect();
+      return heading && heading.bottom > 0 && heading.top < innerHeight;
+    });
+  } finally {
+    await linked.close();
   }
 }
 
