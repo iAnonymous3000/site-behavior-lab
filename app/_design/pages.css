@@ -35,6 +35,11 @@
   text-underline-offset: 0.18em;
 }
 
+.da.da.da :where(.page-header, .page-section-heading, .category-chips) a:focus-visible {
+  outline: 3px solid var(--a-focus);
+  outline-offset: 2px;
+}
+
 /* A limit line inside a cleared block is dressed again (components.css
    draws its hatched edge). */
 .da.da.da :is(.page-header, .page-section-heading) .a-lim {

@@ -771,7 +771,7 @@
 /* The scroller is a tab stop: its focus is a ring drawn as a shadow, so the
    rows it clips do not clip the ring. */
 .da.da.da .report-grid .table-wrap:focus-visible {
-  outline: none;
+  outline: 3px solid transparent;
   box-shadow: 0 0 0 3px var(--a-focus);
 }
 
@@ -940,7 +940,7 @@
 }
 
 .da.da.da .claim-rows-host .claim-rows-table:focus-visible {
-  outline: none;
+  outline: 3px solid transparent;
   box-shadow: 0 0 0 3px var(--a-focus);
 }
 

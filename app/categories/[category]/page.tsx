@@ -8,6 +8,7 @@ import { serializeJsonLd } from "@/lib/jsonld-script";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { siteBaseUrl, sitePagesBasePath } from "@/lib/site-url";
 import { formatEvidenceDate, siteEvidenceRow } from "@/lib/site-evidence-row";
+import { displayHost, humanList, plural } from "@/lib/text-format";
 import { SiteEvidenceTable } from "../../_components/site-evidence-table";
 import styles from "./category.module.css";
 import { SiteChrome } from "../../_components/site-chrome";
@@ -120,6 +121,13 @@ export default async function CategoryPage({ params }: { params: Promise<{ categ
             Medians summarize the included site-level observations. They do not describe every visit to these sites
             or the wider category.
           </p>
+          {category.omittedSites.length > 0 && (
+            <p className="a-lim">
+              The median excludes {plural(category.omittedSites.length, "other site")} with visits in this cohort.{" "}
+              {humanList(category.omittedSites.map(displayHost), category.omittedSites.length)} had no eligible visit.
+              Incomplete recordings can leave out sites with more activity.
+            </p>
+          )}
         </div>
         <dl className={styles.metrics}>
           <div><dt>Third-party requests</dt><dd>{rollup.medianThirdParty.toLocaleString()}</dd></div>

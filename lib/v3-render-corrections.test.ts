@@ -2770,13 +2770,13 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
       return renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
     };
     const oldSiteHtml = await renderSiteForRow(oldRow);
-    assertPageNoMatchV3(oldSiteHtml, /CNAME cloak\(s\)/);
+    assertPageNoMatchV3(oldSiteHtml, /CNAME cloak/);
     assertPageNoMatchV3(oldSiteHtml, /First-party analytics pattern observed/);
-    assertPageNoMatchV3(oldSiteHtml, /fingerprinting signal\(s\)/);
+    assertPageNoMatchV3(oldSiteHtml, /fingerprinting signal/);
     const newSiteHtml = await renderSiteForRow(newRow);
-    assertPageMatchV3(newSiteHtml, /1 CNAME cloak\(s\)/);
+    assertPageMatchV3(newSiteHtml, /1 CNAME cloak\b/);
     assertPageMatchV3(newSiteHtml, /First-party analytics pattern observed/);
-    assertPageMatchV3(newSiteHtml, /1 elevated fingerprinting signal\(s\)/);
+    assertPageMatchV3(newSiteHtml, /1 elevated fingerprinting signal observed/);
   } finally {
     sqlite.close();
   }
@@ -5429,7 +5429,7 @@ test("L5: typing test counts from rows indexed before the current derived-counts
     return html.slice(start, html.indexOf("</p>", start));
   };
   assert.equal((await renderSiteLine(oldRow)).includes("typing test transmission"), false);
-  assert.equal((await renderSiteLine(newRow)).includes("2 typing test transmission(s)"), true);
+  assert.equal((await renderSiteLine(newRow)).includes("2 typing test transmissions"), true);
 
   // D1 filter: an older row with a stored count is left out.
   const { DatabaseSync } = await import("node:sqlite");
@@ -7068,7 +7068,7 @@ test("corpus chips and site profile line qualify fingerprinting counts as elevat
     "@/lib/v3/public-seed-snapshot": { findSeededV3SiteSnapshot: () => row }
   });
   const siteHtml = renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
-  assertPageMatchV3(siteHtml, /2 elevated fingerprinting signal\(s\)/);
+  assertPageMatchV3(siteHtml, /2 elevated fingerprinting signals observed/);
 });
 
 test("beacon-identifiers highlight lists each platform once when multiple beacons share a platform", () => {

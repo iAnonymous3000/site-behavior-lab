@@ -18,6 +18,8 @@ import { buildFrontPageRecord } from "@/lib/homepage-figures";
 import { readStoredReportForId } from "@/lib/report-source";
 import { siteNameStep } from "@/lib/site-name-size";
 import { formatEvidenceDate as formatDate } from "@/lib/site-evidence-row";
+import { formatReportTimestamp } from "@/lib/visit-timestamp";
+import { publishedReportCorrections } from "@/lib/published-report-corrections";
 import { publishedObservation } from "../published-observation";
 import { findSeededV3SiteSnapshot } from "@/lib/v3/public-seed-snapshot";
 import { formatIndexedCountV3, indexedSignalsV3 } from "@/lib/v3/count-format";
@@ -80,6 +82,15 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
   if (!profile) notFound();
   const latest = profile.entries[0];
   const compatibleChanges = profile.entries.filter((entry) => entry.sinceLastScan);
+  const dates = new Map<string, number>();
+  for (const entry of profile.entries) {
+    const day = formatDate(entry.scannedAt);
+    dates.set(day, (dates.get(day) ?? 0) + 1);
+  }
+  const visitDate = (value: string) => {
+    const day = formatDate(value);
+    return (dates.get(day) ?? 0) > 1 ? formatReportTimestamp(value) : day;
+  };
   // The v1 and v2/r2 pairing identities hold different things constant (the
   // v1 key binds the Brave-list source and list count and lets only the
   // snapshot date drift; the v2 key omits all three), so the method note is
@@ -147,10 +158,10 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
       </h2>
       <p className="site-profile-visit">
         Measured {formatDate(deepSnapshot.scannedAt)} · {deepSnapshot.egressRegion} · {deepSnapshot.device}
-        {signals?.typing ? ` · ${signals.typing} typing test transmission(s)` : ""}
-        {signals?.cname ? ` · ${signals.cname} CNAME cloak(s)` : ""}
+        {signals?.typing ? ` · ${signals.typing} typing test transmission${deepSnapshot.keystrokeLeaksCount === 1 ? "" : "s"}` : ""}
+        {signals?.cname ? ` · ${signals.cname} CNAME cloak${deepSnapshot.cnameCloaksCount === 1 ? "" : "s"}` : ""}
         {signals?.analytics ? " · First-party analytics pattern observed" : ""}
-        {signals?.fingerprinting ? ` · ${signals.fingerprinting} elevated fingerprinting signal(s) observed` : ""}
+        {signals?.fingerprinting ? ` · ${signals.fingerprinting} elevated fingerprinting signal${deepSnapshot.fingerprintKindsCount === 1 ? "" : "s"} observed` : ""}
       </p>
       <dl className="site-profile-metrics">
         <div>
@@ -207,7 +218,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           {observation?.newer ? (
             <>Latest published visit · <time dateTime={observation.snapshot.scannedAt}>{observation.date}</time></>
           ) : (
-            <>Latest archived visit · <time dateTime={latest.scannedAt}>{formatDate(latest.scannedAt)}</time></>
+            <>Latest archived visit · <time dateTime={latest.scannedAt}>{visitDate(latest.scannedAt)}</time></>
           )}
         </p>
         <p className="page-meta">
@@ -243,7 +254,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           </h2>
           {record && <RecordLimits record={record} />}
           <p className="site-profile-visit">
-            <Link href={archivePath}>Open archived report · {formatDate(latest.scannedAt)}</Link>{" "}
+            <Link href={archivePath}>Open archived report · {visitDate(latest.scannedAt)}</Link>{" "}
             · {reportKindLabel(latest)} · {latest.device}
             {!latest.requestEvidenceComplete && (
               <> · <IncompleteEvidenceChip capped={latest.capped} failed={latest.runOutcome !== "complete"} /></>
@@ -281,8 +292,8 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           <ul className="site-change-list">
             {compatibleChanges.map((entry) => (
               <li key={entry.id}>
-                <Link href={`${reportPagePath(entry.id)}/`}>{formatDate(entry.scannedAt)}</Link>
-                <span>{formatSince(entry)}</span>
+                <Link href={`${reportPagePath(entry.id)}/`}>{visitDate(entry.scannedAt)}</Link>
+                <span>{formatSince(entry, visitDate)}</span>
               </li>
             ))}
           </ul>
@@ -342,7 +353,8 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
               {profile.entries.map((entry) => (
                 <tr key={entry.id}>
                   <th scope="row">
-                    <Link href={`${reportPagePath(entry.id)}/`}>{formatDate(entry.scannedAt)}</Link>
+                    <Link href={`${reportPagePath(entry.id)}/`}>{visitDate(entry.scannedAt)}</Link>
+                    <TimelineCorrection id={entry.id} />
                     {!entry.requestEvidenceComplete && (
                       <div>
                         <IncompleteEvidenceChip capped={entry.capped} failed={entry.runOutcome !== "complete"} />
@@ -371,6 +383,16 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
       </div>
     </SiteChrome>
   );
+}
+
+function TimelineCorrection({ id }: { id: string }) {
+  const event = publishedReportCorrections(id).currentSubjectEvent;
+  if (!event) return null;
+  return <div>
+    <a href={`${sitePagesBasePath()}/corrections/#${event.eventId}`}>
+      {event.state === "active" ? "Clarification" : event.state} · {event.eventId}
+    </a>
+  </div>;
 }
 
 async function loadProfile(rawDomain: string) {
@@ -454,13 +476,13 @@ function HistorySparkline({ entries }: { entries: DirectoryEntry[] }) {
   );
 }
 
-function formatSince(entry: DirectoryEntry): string {
+function formatSince(entry: DirectoryEntry, visitDate: (value: string) => string): string {
   const delta = entry.sinceLastScan;
   if (!delta) return "";
   return `${formatMetricDelta(delta.thirdPartyRequests, "third-party requests")}, ${formatMetricDelta(
     delta.trackerRequests,
     "third-party tracking-service requests"
-  )} compared with ${formatDate(delta.previousScannedAt)}`;
+  )} compared with ${visitDate(delta.previousScannedAt)}`;
 }
 
 function formatMetricDelta(value: number, label: string): string {

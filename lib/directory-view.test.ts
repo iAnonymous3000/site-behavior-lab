@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { CURRENT_MEASUREMENT_LINE_METHODOLOGY } from "./corpus-cohort";
 import type { DirectoryEntry } from "./corpus-overview";
 import { siteProfileKey } from "./site-profile";
+import { loadTsxModule } from "./v3-test-render";
 import {
   buildCategoryEvidencePages,
   buildDirectorySites,
@@ -217,12 +218,16 @@ test("category pages use one newest eligible report per canonical site", () => {
       trackerRequests: 999,
       scannedAt: "2026-06-01T00:00:00.000Z"
     }),
-    entry("capped-sixth", { domain: "capped.net", capped: true, requestEvidenceComplete: false })
+    entry("capped-sixth", { domain: "capped.net", capped: true, requestEvidenceComplete: false }),
+    entry("repeat-incomplete", { domain: "capped.net", requestEvidenceComplete: false }),
+    entry("mixed", { domain: "site-0.com", requestEvidenceComplete: false }),
+    entry("other", { domain: "excluded.example", category: "other", requestEvidenceComplete: false })
   );
 
   const [page] = buildCategoryEvidencePages(reports);
   assert.equal(page.id, "news");
   assert.equal(page.sites.length, 5);
+  assert.deepEqual(page.omittedSites, ["capped.net"]);
   assert.equal(page.sites[0].latest.id, "site-0");
   assert.equal(page.rollup.siteCount, 5);
   assert.equal(page.rollup.medianTrackers, 2);
@@ -530,4 +535,31 @@ test("a category kept on an older cohort discloses listed sites' newer eligible 
   const [handedOff] = buildCategoryEvidencePages([...incumbentRows, ...lineRows(domains), olderElsewhere]);
   assert.equal(handedOff.cohort.id, currentLine.id);
   assert.equal(handedOff.newerEligibleOutsideCohort, null);
+});
+
+test("a feed preserves measurement limits through clarification and suppresses displaced measurements", async () => {
+  const visits = ["active", "corrected", "superseded", "withdrawn", "privacy-superseded"].map(id =>
+    entry(id, { capped: true, requestEvidenceComplete: false, cookieEvidenceComplete: false }));
+  const feed = loadTsxModule<{
+    GET(request: Request, context: { params: Promise<{ domain: string }> }): Promise<Response>;
+  }>("app/sites/[domain]/feed.xml/route.ts", {
+    "@/lib/corpus-overview": { loadCorpusOverview: async () => ({ entries: visits }) },
+    "@/lib/published-report-corrections": { publishedReportCorrections: (id: string) => ({
+      currentSubjectEvent: { state: id, eventId: "review-" + id, summary: "A & B",
+        detailsUrl: "https://example.org/review", publishedAt: "2026-07-03T10:00:00.000Z" }
+    }) }
+  });
+  const response = await feed.GET(new Request("https://example.org/"), { params: Promise.resolve({ domain: "example.com" }) });
+  const entries = (await response.text()).split("<entry>").slice(1);
+  assert.equal(entries.length, visits.length);
+  for (const { id, scannedAt } of visits) {
+    const item = entries.find(text => text.includes("/" + id + "/"));
+    assert.ok(item);
+    assert.ok(item.includes("<published>" + scannedAt + "</published>"));
+    assert.ok(item.includes("<updated>2026-07-03T10:00:00.000Z</updated>"));
+    assert.ok(item.includes("review-" + id) && item.includes("A &amp; B"));
+    for (const phrase of ["At least 12 third-party requests", "third-party cookies not measured", "lower bounds"]) {
+      assert.equal(item.includes(phrase), id === "active", id + " · " + phrase);
+    }
+  }
 });

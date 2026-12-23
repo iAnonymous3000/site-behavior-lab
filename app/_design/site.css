@@ -33,11 +33,16 @@
   white-space: nowrap;
 }
 
-.da.da.da :where(.page-breadcrumbs a, .site-change-list a, .site-history-table a) {
+.da.da.da :where(.page-breadcrumbs a, .site-profile-visit a, .site-change-list a, .site-history-table a) {
   color: var(--a-link);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.18em;
+}
+
+.da.da.da :where(.page-breadcrumbs, .site-profile-visit, .page-actions, .site-change-list, .site-history-table) a:focus-visible {
+  outline: 3px solid var(--a-focus);
+  outline-offset: 2px;
 }
 
 /* The page fills the shell's column; the shell sets the gutters. */
@@ -349,7 +354,7 @@
 }
 
 /* A visit's incomplete evidence, under its date: a limit line. */
-.da.da.da .site-history-table tbody th > div {
+.da.da.da .site-history-table tbody th > div:has(.capped-chip) {
   position: relative;
   margin: 4px 0 0;
   padding-left: 22px;

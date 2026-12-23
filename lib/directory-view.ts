@@ -39,6 +39,8 @@ export type CategoryEvidencePage = {
   cohort: CorpusCohortIdentity;
   rollup: CategoryRollup;
   sites: DirectorySite[];
+  /** Known sites with visits in this category and cohort but none eligible. */
+  omittedSites: string[];
   /**
    * Listed sites that also have an eligible visit NEWER than their row, in a
    * cohort this page does not use, with the newest such visit; null when
@@ -102,11 +104,15 @@ export function buildCategoryEvidencePages(
   const retainedBySite = retainedReportsBySite(entries);
   const reportsBySiteAndCohort = new Map<string, DirectoryEntry[]>();
   const eligibleBySite = new Map<string, DirectoryEntry[]>();
+  const visited = new Map<string, Set<string>>();
 
   for (const entry of entries) {
-    if (!entryEligibleForCorpusRollups(entry) || !entry.category) continue;
     const domain = entry.siteKey;
-    if (!domain) continue;
+    if (!domain || !entry.category) continue;
+    const group = `${entry.category}\u0000${entry.corpusCohort.id}`;
+    if (!visited.has(group)) visited.set(group, new Set());
+    visited.get(group)!.add(domain);
+    if (!entryEligibleForCorpusRollups(entry)) continue;
     const key = `${domain}\u0000${entry.corpusCohort.id}`;
     const list = reportsBySiteAndCohort.get(key);
     if (list) list.push(entry);
@@ -155,7 +161,7 @@ export function buildCategoryEvidencePages(
   }
 
   const candidates: CategoryEvidencePage[] = [];
-  for (const sites of byCategoryAndCohort.values()) {
+  for (const [group, sites] of byCategoryAndCohort) {
     const id = sites[0].latest.category;
     const sortedSites = [...sites].sort((left, right) => left.domain.localeCompare(right.domain));
     const [rollup] = buildCategoryRollups(
@@ -178,6 +184,10 @@ export function buildCategoryEvidencePages(
       cohort: sortedSites[0].latest.corpusCohort,
       rollup,
       sites: sortedSites,
+      omittedSites: [...(visited.get(group) ?? [])].filter(domain =>
+        !eligibleBySite.get(domain)?.some(entry => entry.category === id &&
+          entry.corpusCohort.id === sortedSites[0].latest.corpusCohort.id)
+      ).sort(),
       newerEligibleOutsideCohort: newerEligibleOutsideCohort(sortedSites, eligibleBySite)
     });
   }

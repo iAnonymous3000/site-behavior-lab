@@ -44,6 +44,7 @@ export async function GET(_request: Request, context: { params: Promise<{ domain
         `    <id>${escapeXml(reportUrl)}</id>`,
         `    <title>${escapeXml(entry.headline)}</title>`,
         `    <link rel="alternate" type="text/html" href="${escapeXml(reportUrl)}"/>`,
+        `    <published>${escapeXml(entry.scannedAt)}</published>`,
         `    <updated>${escapeXml(feedTimestamp(entry))}</updated>`,
         `    <summary>${escapeXml(entrySummary(entry))}</summary>`,
         "  </entry>"
@@ -71,7 +72,12 @@ ${feedEntries}
 
 function entrySummary(entry: DirectoryEntry): string {
   const event = publishedReportCorrections(entry.id).currentSubjectEvent;
-  if (event) return `${event.eventId}: ${event.summary} ${event.detailsUrl}`;
+  if (!event) return measurementSummary(entry);
+  const notice = `${event.eventId} · ${event.summary} ${event.detailsUrl}`;
+  return event.state === "active" ? measurementSummary(entry) + " " + notice : notice;
+}
+
+function measurementSummary(entry: DirectoryEntry): string {
   // Cookie completeness is its own family: a visit can finish collecting
   // requests while cookie capture is cut short. Every other DirectoryEntry
   // consumer (the site profile, the directory index, and the category page)
@@ -91,7 +97,7 @@ function entrySummary(entry: DirectoryEntry): string {
     entry.runOutcome !== "complete"
       ? "Visit did not complete"
       : `Request evidence incomplete${entry.capped ? " (recording capped)" : ""}`;
-  return `${metrics} ${reason}; request counts are lower bounds.`;
+  return `${metrics} ${reason}. Request counts are lower bounds.`;
 }
 
 function feedTimestamp(entry: DirectoryEntry): string {
