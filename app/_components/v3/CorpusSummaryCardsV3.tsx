@@ -155,6 +155,7 @@ export function buildCorpusSummaryCardsV3(
   } = stats;
   let sgtmValue: string;
   let sgtmSub: string;
+  const analyticsLimit = "Only analytics messages the scanner could read are counted.";
   const hasPartialCounts = partial !== undefined || partialMatches !== undefined;
   if (!hasNetworkMeta || !isCountWithin(complete, measuredNet) || !isCountWithin(completeMatches, complete) ||
       (hasPartialCounts && (!isCountWithin(partial, knownNet - measuredNet) || !isCountWithin(partialMatches, partial)))) {
@@ -162,12 +163,12 @@ export function buildCorpusSummaryCardsV3(
     sgtmSub = "Coverage status unknown";
   } else if (partial !== undefined && partialMatches !== undefined && complete + partial > 0) {
     const matches = completeMatches + partialMatches;
-    sgtmValue = matches || !partial ? String(matches) : "None seen";
+    sgtmValue = matches ? `At least ${matches}` : "None seen";
     const coverage = [complete ? `${completeMatches}/${complete} complete` : "No complete logs counted"];
     if (partial) coverage.push(`${partialMatches}/${partial} partial`);
     const excluded = stats.distinctSites - complete - partial;
     if (excluded) coverage.push(`${excluded} excluded`);
-    sgtmSub = `Network logs · ${coverage.join(" · ")}. ${cnameSummary(stats, complete, partial)}`;
+    sgtmSub = `Network logs · ${coverage.join(" · ")}. ${cnameSummary(stats, complete, partial)} ${analyticsLimit}`;
   } else if (measuredNet === 0) {
     // With no partial results available the same network gate applies.
     sgtmValue = medianValue;
@@ -177,7 +178,7 @@ export function buildCorpusSummaryCardsV3(
     sgtmSub = "Not counted under current rules";
   } else {
     // Existing summaries without the new pair report complete visits only.
-    sgtmValue = String(completeMatches);
+    sgtmValue = completeMatches ? `At least ${completeMatches}` : "None seen";
     const cname = stats.measuredCnameSites;
     const sites = siteCountV3(stats.distinctSites);
     let aliases = "CNAME coverage unknown";
@@ -186,7 +187,7 @@ export function buildCorpusSummaryCardsV3(
       aliases = `${stats.sitesWithCnameCloaks} CNAME-cloaked`;
       if (cname !== complete) aliases += ` (${cname} of ${sites} complete CNAME)`;
     }
-    sgtmSub = `${aliases} · counted on ${complete} of ${sites} (complete network logs under current rules)`;
+    sgtmSub = `${aliases} · counted on ${complete} of ${sites} (complete network logs under current rules). ${analyticsLimit}`;
   }
 
   return [

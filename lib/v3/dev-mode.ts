@@ -65,7 +65,7 @@ export type PhaseWaterfallRowV3 = {
    * row kept only to count requests recorded in a phase whose record the
    * public view withholds, so nothing is made up for that phase.
    */
-  status?: string;
+  status?: ScanArmV3["phases"][number]["status"];
   startedAtMs?: number;
   endedAtMs?: number;
   durationMs?: number;
@@ -104,12 +104,16 @@ const PHASE_ORDER_V3: readonly ScanPhaseName[] = [
 ];
 
 const PHASE_LABELS: Record<ScanPhaseName, string> = {
-  "passive-load": "1. Passive Load",
-  "consent-choice": "2. Consent Choice",
-  "scroll-interaction": "3. Scroll",
-  "active-input": "4. Typing Test",
-  "policy-check": "5. Privacy Policy"
+  "passive-load": "Passive Load",
+  "consent-choice": "Consent Choice",
+  "scroll-interaction": "Scroll",
+  "active-input": "Typing Test",
+  "policy-check": "Privacy Policy"
 };
+
+export function stageLabelV3(name: ScanPhaseName, arm: ScanArmV3): string {
+  return name === "active-input" && !arm.conditions.activeInputProbe ? AFTER_CHECKS_V3 : PHASE_LABELS[name];
+}
 
 /**
  * Resolve the source domain, preferring the outermost frame of the call stack.
@@ -356,9 +360,10 @@ export function buildPhaseTimelineV3(
       }
     }
 
+    const label = stageLabelV3(name, arm);
     return {
       phase: name,
-      label: name === "active-input" && !arm.conditions.activeInputProbe ? AFTER_CHECKS_V3 : PHASE_LABELS[name] ?? name,
+      label: label === AFTER_CHECKS_V3 ? label : `${PHASE_ORDER_V3.indexOf(name) + 1}. ${label}`,
       totalRequests,
       thirdPartyRequests,
       trackingRequests,

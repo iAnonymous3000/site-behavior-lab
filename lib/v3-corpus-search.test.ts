@@ -176,7 +176,12 @@ test("partial visits retain observed analytics matches outside the complete-visi
   }>("app/_components/v3/CorpusSummaryCardsV3.tsx");
   const card = buildCorpusSummaryCardsV3(fromRows)[3];
   assert.equal(card.label, "Sites with first-party analytics patterns");
-  assert.equal(card.value, "1");
+  assert.equal(card.value, "At least 1");
+  assert.match(card.sub, /analytics messages the scanner could read/);
+  assert.equal(buildCorpusSummaryCardsV3(previous)[3].value, "None seen");
+  assert.equal(buildCorpusSummaryCardsV3({
+    ...live, partialNetworkSitesWithCurrentCounts: 0, sitesWithFirstPartyAnalyticsOnPartialVisits: 0
+  })[3].value, "None seen");
   assert.match(card.sub, /^Network logs · 0\/1 complete · 1\/2 partial · 1 excluded/);
   assert.doesNotMatch(card.sub, /server-side|sGTM/i);
   for (const inconsistent of [
@@ -187,7 +192,7 @@ test("partial visits retain observed analytics matches outside the complete-visi
   const partialOnly = buildCorpusSummaryCardsV3({
     ...live, measuredNetworkSites: 0, derivedCountsCurrentSites: 0, measuredCnameSites: 0
   })[3];
-  assert.equal(partialOnly.value, "1");
+  assert.equal(partialOnly.value, "At least 1");
   assert.match(partialOnly.sub, /No complete logs counted · 1\/2 partial/);
 });
 

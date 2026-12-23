@@ -5,6 +5,8 @@ import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3, buildPhas
 import type { NetworkRequestV3, ScanArmV3 } from "./v3/schema";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageMatchV3, assertPageNoMatchV3, renderTsxComponent } from "./v3-test-render";
+import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
+import { inspectRequests } from "./v3/inspect";
 
 // The visit phase waterfall draws each phase as three segments: first-party,
 // third-party that is not tracking, and tracking. Tracking requests are a
@@ -82,7 +84,7 @@ test("the phase waterfall draws each request in one segment and prints the same 
 
   // The printed numbers beside and on the bar.
   assert.match(row, /title="10 requests \(4 tracking\)"/);
-  assert.match(row, />10 requests · 4 tracking</);
+  assert.match(row, />10 requests · 4 tracking · 4 first-party · 2 other third-party</);
 });
 
 test("the waterfall and script cards count contacted redirects once and attribute tracking to the right service", () => {
@@ -166,4 +168,43 @@ test("a single rule keeps distinct first- and third-party filtering outcomes", (
   const rows = buildDeveloperRuleBreakdownV3(arm);
   assert.deepEqual(rows.map(r => r.shouldBlockStandard).sort(), [false, true]);
   assert.ok(rows.every(r => r.matchedRequests === 1));
+});
+
+test("a stage tag does not imply an action ran or that policy traffic was measured", () => {
+  const hits = [2, 3, 4].map(id => request(TRACKING, id, {
+    phase: id === 2 ? "passive-load" : "active-input",
+    url: "https://" + TRACKING.domain + "/g/collect?v=2&tid=G-FIXTURE1&en=page_view"
+  }));
+  const beacons = summarizeBeaconEventsV3(hits);
+  assert.deepEqual(beacons.map(b => b.requests), [3]);
+  const leadArm = makeSyntheticArmV3({ network: [FIRST_PARTY, ...hits], beacons });
+  const [, consent, scroll, typing] = leadArm.phases;
+  consent.status = "partial";
+  scroll.status = "failed";
+  typing.status = "skipped";
+  typing.endedAtMs = typing.startedAtMs;
+  const report = makeSyntheticReportV3({ leadArm });
+  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+  assert.match(html, /Analytics beacons \(3\)/);
+  assert.match(waterfallRow(html, "2. Consent Choice"), /Did not finish/);
+  assert.match(waterfallRow(html, "3. Scroll"), /Failed/);
+  const skipped = waterfallRow(html, "4. Typing Test");
+  assert.match(skipped, /Skipped/);
+  assert.doesNotMatch(skipped, /0ms/);
+  assert.match(skipped, /2 requests.*1 analytics endpoint group/);
+  const policy = waterfallRow(html, "5. Privacy Policy");
+  assert.match(policy, /Policy page traffic is not recorded/);
+  assert.doesNotMatch(policy, /0 requests · 0 tracking/);
+  assert.doesNotMatch(html, /option value="policy-check"/);
+  const pane = renderTsxComponent("app/investigate/requests.tsx", "RequestBrowser", {
+    rows: inspectRequests(report, leadArm), arm: leadArm, visit: 1
+  });
+  assert.match(pane, /Policy page traffic is not recorded/);
+  assert.doesNotMatch(pane, /completed · 0 rows/);
+  assert.match(html, /<div>Third-party<\/div><strong>Google Analytics/);
+  assert.match(html, /<td class="mono">Typing Test<\/td>/);
+  assert.doesNotMatch(html, />active-input</);
+  report.leadArm.probes.beacons = { status: "partial", reason: "payload-inspection-incomplete" };
+  const partial = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+  assert.match(partial, /Analytics beacons \(at least 3\)/i);
 });

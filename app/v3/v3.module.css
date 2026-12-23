@@ -346,7 +346,20 @@
   border-bottom-color: var(--a-prussian);
 }
 
-/* Phase waterfall plate: uses only Prussian (first-party) and Tracer (third-party) */
+.waterfallLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+
+.waterfallLegend i {
+  display: inline-block;
+  width: .85em;
+  height: .85em;
+  margin-inline-end: .4em;
+}
+
 .waterfallList {
   display: flex;
   flex-direction: column;
@@ -453,7 +466,7 @@
   white-space: nowrap;
 }
 
-.num {
+.table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

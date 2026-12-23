@@ -24,6 +24,7 @@ import {
   buildDeveloperRuleBreakdownV3,
   buildInitiatorCausalityTreeV3,
   buildPhaseTimelineV3,
+  stageLabelV3,
   type DeveloperShieldsRuleRowV3
 } from "@/lib/v3/dev-mode";
 import { armCountDisplayV3, countProbeStatusV3, fingerprintCoverageV3, serviceCountDisplayV3, trackingCountDisplayV3 } from "@/lib/v3/count-format";
@@ -53,7 +54,6 @@ import {
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   policyNamesMayBeCappedV3,
-  AFTER_CHECKS_V3,
   hasTransmissionWithoutReadbackV3,
   type ProbeCoverageV3,
   type ReportHighlightV3,
@@ -172,8 +172,7 @@ export function ReportViewV3({
 
   const activeArmIndex = selectedArmIndex < allArms.length ? selectedArmIndex : 0;
   const activeArm = allArms[activeArmIndex];
-  const stageLabel = (name: string) => name === "active-input" && !activeArm.conditions.activeInputProbe
-    ? AFTER_CHECKS_V3 : name;
+  const stageLabel = (name: ScanPhaseName) => stageLabelV3(name, activeArm);
   const privacy = useMemo(() => findingsV3(report), [report]);
   const observation = privacy.visits[activeArmIndex];
   const s = activeArm.summary;
@@ -253,7 +252,7 @@ export function ReportViewV3({
   const legacyStorageUnits = isPreV36ScannerVersionV3(report.provenance.scannerVersion);
   const evidenceTabs: [EvidenceTab, string][] = [
     ["requests", `Requests (${formatArmProbeCountV3(activeArm, "network", activeArm.network.length)})`],
-    ["beacons", `Analytics beacons (${formatArmProbeCountV3(activeArm, "beacons", activeArm.beacons.length)})`],
+    ["beacons", `Analytics beacons (${formatArmProbeCountV3(activeArm, "beacons", activeArm.beacons.reduce((sum, group) => sum + group.requests, 0))})`],
     ["cookies", `Cookies (${cookiesCount}) & storage (${storageCount})`],
     ["privacy-signals", "Consent, typing and privacy checks"],
     ["policy", "Privacy policy"]
@@ -839,6 +838,13 @@ export function ReportViewV3({
       <section className={styles.panel}>
         <h2 className={styles.sectionTitle}>Requests by stage of the visit ({activeArm.label})</h2>
         <div className={styles.waterfallList}>
+          <div className={styles.waterfallLegend}>
+            <span><i className={styles.waterfallSeg1p} />First-party</span>
+            <span><i className={styles.waterfallSeg3p} />{lists.label ? "Third-party" : "Other third-party"}</span>
+            {!lists.label && <span><i className={styles.waterfallSegTrack} />Third-party tracking</span>}
+          </div>
+          <p>Requests are grouped by the stage recorded in the log. Traffic can continue while a step is skipped.
+            A stage label does not establish what caused a request.</p>
           {phaseTimeline.map((row) => {
             const netUnavailable = activeArm.probes.network.status === "unavailable";
             const visitUnmeasured = !activeVisit.showCounts;
@@ -862,28 +868,36 @@ export function ReportViewV3({
             const pt = (trackCount / maxPhaseReq) * 100;
             const reqLabel = network.format(row.totalRequests);
             const trkLabel = trackingLabel(row.trackingRequests);
-            const bcnLabel =
-              row.beacons > 0 ? ` · beacons: ${formatArmProbeCountV3(activeArm, "beacons", row.beacons)}` : "";
+            const bcnLabel = row.beacons > 0
+              ? ` · ${formatArmProbeCountV3(activeArm, "beacons", row.beacons)} analytics endpoint ${row.beacons === 1 ? "group" : "groups"}`
+              : "";
+            const status = row.status === "skipped" ? "Skipped" : row.status === "partial" ? "Did not finish"
+              : row.status === "failed" ? "Failed" : "";
+            const gap = row.phase === "policy-check" && !row.totalRequests && !row.beacons
+              ? "Policy page traffic is not recorded"
+              : row.status === "skipped" && !row.totalRequests && !row.beacons ? "Step skipped" : null;
+            const breakdown = `${network.format(firstParty)} first-party · ${network.format(nonTrack3p)} ${trackUnavailable ? "third-party" : "other third-party"}`;
             return (
               <div key={row.phase} className={styles.waterfallRow}>
                 <div>
                   <strong>{row.label}</strong>{" "}
                   <span style={{ color: "var(--a-slate)" }}>
-                    {row.durationMs !== undefined
-                      ? `(${row.durationMs}ms)`
-                      : typingWithheld
+                    {status}
+                    {row.status !== "skipped" && (row.durationMs !== undefined
+                      ? ` (${row.durationMs}ms)`
+                      : typingWithheld && row.phase === "active-input"
                         ? "(status withheld: older or unrecognized scanner version)"
-                        : "(phase not recorded)"}
+                        : "(phase not recorded)")}
                   </span>
                 </div>
                 <div
                   className={styles.waterfallBarTrack}
                   title={
-                    netUnavailable
+                    gap ?? (netUnavailable
                       ? "Network capture unavailable"
                       : visitUnmeasured
                         ? "Visit not measured"
-                        : `${reqLabel} requests (${trkLabel})`
+                        : `${reqLabel} requests (${trkLabel})`)
                   }
                 >
                   <div className={styles.waterfallSeg1p} style={{ width: `${p1}%` }} />
@@ -891,11 +905,11 @@ export function ReportViewV3({
                   <div className={styles.waterfallSegTrack} style={{ width: `${pt}%` }} />
                 </div>
                 <div className={styles.mono}>
-                  {netUnavailable
+                  {gap ?? (netUnavailable
                     ? "Capture unavailable"
                     : visitUnmeasured
                       ? "Not measured"
-                      : `${reqLabel} ${row.totalRequests === 1 ? "request" : "requests"} · ${trkLabel}${bcnLabel}`}
+                      : `${reqLabel} ${row.totalRequests === 1 ? "request" : "requests"} · ${trkLabel} · ${breakdown}${bcnLabel}`)}
                 </div>
               </div>
             );
@@ -982,7 +996,8 @@ export function ReportViewV3({
                 </div>
                 <div className={styles.causalityEntities}>
                   {root.entities.map((ent) => {
-                    const label = `${ent.entity} (${ent.parentOrg}) · ${ent.requests}`;
+                    const label = `${ent.entity} (${ent.parentOrg}) · ${ent.requests}` +
+                      (!lists.label && ent.trackingRequests > 0 ? ` · ${trackingLabel(ent.trackingRequests)}` : "");
                     const chip = `${styles.chip} ${!lists.label && ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`;
                     if (!ent.attributed) return <span key={ent.entity} className={chip}>{label}</span>;
                     return (
@@ -1142,11 +1157,8 @@ export function ReportViewV3({
                   }}
                 >
                   <option value="all">All stages</option>
-                  <option value="passive-load">Passive Load</option>
-                  <option value="consent-choice">Consent Choice</option>
-                  <option value="scroll-interaction">Scroll</option>
-                  <option value="active-input">{activeArm.conditions.activeInputProbe ? "Typing Test" : stageLabel("active-input")}</option>
-                  <option value="policy-check">Policy Check</option>
+                  {(["passive-load", "consent-choice", "scroll-interaction", "active-input"] as const).map(name =>
+                    <option key={name} value={name}>{stageLabel(name)}</option>)}
                 </select>
               </label>
               <div className={styles.checkboxRow} style={{ marginTop: 0 }}>
@@ -1201,7 +1213,7 @@ export function ReportViewV3({
                   <tr>
                     <th>Method / Status</th>
                     <th>Domain &amp; URL</th>
-                    <th>Service and owner</th>
+                    <th>Party, service and owner</th>
                     <th>Visit stage</th>
                     <th>Shields rule match</th>
                     {devMode && <th>Initiator &amp; Headers</th>}
@@ -1230,6 +1242,7 @@ export function ReportViewV3({
                       <td>
                         {req.entity ? (
                           <>
+                            <div>{req.thirdParty ? "Third-party" : "First-party"}</div>
                             <strong>{req.entity.entity}</strong>
                             <div style={{ color: "var(--a-slate)" }}>
                               {req.entity.parentOrg} · {req.entity.category}

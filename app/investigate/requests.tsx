@@ -115,13 +115,16 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
   const clear = () => { setQuery(""); setHost(undefined); setFilter("All"); setPhase(""); firstPage(); };
   return <div className={s.stack}>
     <div className={s.phaseBar} role="group" aria-label="Filter by phase">
-      {arm.phases.map((p, i) =>
-        <button key={i} type="button" aria-pressed={phase === p.name}
+      {arm.phases.map((p, i) => {
+        const count = rows.filter(r => r.request.phase === p.name).length;
+        const policy = p.name === "policy-check" && !count;
+        return <button key={i} type="button" disabled={policy} aria-pressed={phase === p.name}
           onClick={() => { setPhase(phase === p.name ? "" : p.name); firstPage(); }}>
           <b>{phaseLabel(p.name, arm)}</b>
-          <span>{p.startedAtMs}–{p.endedAtMs} ms</span>
-          <span>{p.status} · {rows.filter(r => r.request.phase === p.name).length} rows</span>
-        </button>)}
+          {p.status !== "skipped" && <span>{p.startedAtMs}–{p.endedAtMs} ms</span>}
+          <span>{p.status} · {policy ? "Policy page traffic is not recorded" : `${count} tagged ${count === 1 ? "row" : "rows"}`}</span>
+        </button>;
+      })}
     </div>
     {arm.phases.filter(p => p.status !== "completed" && p.reason).map((p, i) =>
       <div key={i} className={s.muted}>{phaseLabel(p.name, arm)} · {label(formatProbeReasonV3(p.reason) || p.status)}</div>)}
