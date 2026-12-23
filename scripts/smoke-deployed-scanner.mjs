@@ -25,6 +25,7 @@
 // target is refused by the URL-safety guard.
 
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
+import { withheldShieldsReason } from "./smoke-shields-coverage.mjs";
 import {
   hasShieldsComparisonDiff,
   healthMatchesExpectedReportStore,
@@ -370,7 +371,13 @@ async function checkShieldsComparison() {
       continue;
     }
     const report = outcome.report;
-    if (!isShieldsComparisonReport(report)) {
+    const withheld = withheldShieldsReason(report);
+    if (withheld) {
+      candidateFailures.push(`${shieldsUrl}: ${withheld}`);
+      console.warn(`WARN Shields comparison withheld on ${shieldsUrl} (${withheld}).`);
+      continue;
+    }
+    if (!isShieldsComparisonReport(report) || !report.comparisons?.some(row => row.axis === "shields-standard")) {
       fail("Shields request did not produce a v3 Shields comparison report");
     }
     if (!hasShieldsComparisonDiff(report)) fail("Shields comparison is missing its diff");

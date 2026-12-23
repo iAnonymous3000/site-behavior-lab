@@ -499,9 +499,11 @@ The default Shields targets are an ordered candidate list of independently
 hosted sites (`https://www.iana.org/`, then `https://www.w3.org/`): a
 sitebehavior.org outage cannot block promotion of its own repair, and no single
 third party's outage or bot wall can block every promotion either. A later
-candidate runs only after an earlier candidate's scan failed; if every
-candidate fails to scan, the smoke stays red (independent targets all failing
-indicates scanner-side breakage). Point `SMOKE_SHIELDS_URL` (space-separated
+candidate runs after a failed visit or when the requested Standard visit loaded
+but the scanner withheld the comparison. The warning describes observed gaps
+without logging final URLs. At least one candidate must return the requested
+comparison and a usable diff with the engine active. A missing visit or an
+inactive engine still fails immediately. Point `SMOKE_SHIELDS_URL` (space-separated
 list) at a tracker-heavy site to also eyeball non-zero engine-blocked and
 baseline filter-match counts. A quick manual check of the same essentials:
 

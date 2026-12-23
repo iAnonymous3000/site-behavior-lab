@@ -45,6 +45,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
+  sameFinalPageV3,
   hasInconsistentLoadV3,
   hasUnverifiedDocumentV3,
   haveComparableTypingCountsV3,
@@ -238,23 +239,6 @@ export function formatArmProbeCountV3(
     return options?.notRunLabel ?? "Not run";
   }
   return display.format(count);
-}
-
-// Public evidence retains origin and path. Query values and fragments are not comparable.
-function destination(url: string): URL | null {
-  try {
-    const parsed = new URL(url);
-    return /^(https|http):$/.test(parsed.protocol) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Within a visit, a different origin or route is a different page. */
-export function sameFinalPageV3(left: string, right: string): boolean {
-  const a = destination(left);
-  const b = destination(right);
-  return !!a && !!b && a.pathname === b.pathname && a.origin === b.origin;
 }
 
 /** Only replaying a previously recorded comparison permits an absent legacy page reading. */

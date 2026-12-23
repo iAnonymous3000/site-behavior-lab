@@ -21,9 +21,9 @@ type SmokeReportHelpers = {
 
 // Preserve native import() after CommonJS test compilation so this exercises
 // the exact .mjs helper loaded by the deployed smoke script.
-const nativeImport = new Function("specifier", "return import(specifier)") as (
+const nativeImport = new Function("specifier", "return import(specifier)") as <T = SmokeReportHelpers>(
   specifier: string
-) => Promise<SmokeReportHelpers>;
+) => Promise<T>;
 const helpers = nativeImport(
   pathToFileURL(path.join(process.cwd(), "scripts", "smoke-deployed-scanner-report.mjs")).href
 );
@@ -304,5 +304,36 @@ test("every external-target leg of the deployed smoke falls through to an ordere
     const hosts = defaults![1].trim().split(/\s+/).map((url) => new URL(url).hostname);
     assert.equal(hosts.length >= 2, true, `${list} offers a fallback`);
     assert.equal(new Set(hosts).size, hosts.length, `${list} candidates are distinct hosts`);
+  }
+});
+
+test("only a loaded Standard pair with a withheld row can advance to the next target", async () => {
+  const { withheldShieldsReason } = await nativeImport<{
+    withheldShieldsReason(report: unknown): string | null;
+  }>(
+    pathToFileURL(path.join(process.cwd(), "scripts", "smoke-shields-coverage.mjs")).href
+  );
+  const leadArm = {
+    conditions: { shieldsMode: "off", scrollCheck: true }, loadOutcome: "ok", finalUrl: "https://a.invalid/",
+    phases: [{ name: "scroll-interaction", status: "completed" }], probes: { network: { status: "complete" } }
+  };
+  const standard = {
+    ...leadArm, conditions: { shieldsMode: "standard", scrollCheck: true }, phases: [],
+    finalUrl: "https://b.invalid/private",
+    probes: { network: { status: "partial", reason: "private-canary" } }
+  };
+  const report = {
+    schemaVersion: 3, leadArm, comparisonArms: [standard], comparisons: [],
+    provenance: { engineVersions: { adblockRust: "engine", filterListsDigest: "lists" } }
+  };
+  const detail = withheldShieldsReason(report);
+  assert.match(detail ?? "", /standard scroll incomplete.*network incomplete.*different or unknown final pages/);
+  assert.doesNotMatch(detail ?? "", /private|\.invalid/);
+  for (const patch of [
+    { comparisonArms: [] }, { comparisons: [{ axis: "shields-standard" }] }, { provenance: {} },
+    { comparisonArms: [{ ...standard, loadOutcome: "timeout" }] },
+    { comparisonArms: [{ ...standard, probes: { ...standard.probes, adblockLists: { status: "unavailable" } } }] }
+  ]) {
+    assert.equal(withheldShieldsReason({ ...report, ...patch }), null);
   }
 });

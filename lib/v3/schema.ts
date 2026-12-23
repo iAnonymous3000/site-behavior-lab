@@ -464,6 +464,23 @@ export function proxyInterruptionV3(arm: Pick<ScanArmV3, "probes">): string | nu
   return typeof reason === "string" && reason.startsWith("proxy-") ? reason : null;
 }
 
+// Public evidence retains origin and path. Query values and fragments are not comparable.
+function destination(url: string): URL | null {
+  try {
+    const parsed = new URL(url);
+    return /^(https|http):$/.test(parsed.protocol) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Within a visit, a different origin or route is a different page. */
+export function sameFinalPageV3(left: string, right: string): boolean {
+  const a = destination(left);
+  const b = destination(right);
+  return !!a && !!b && a.pathname === b.pathname && a.origin === b.origin;
+}
+
 /** A clean network trace alone does not establish that the planned interaction ran. */
 export function hasIncompleteScrollV3(arm: Pick<ScanArmV3, "conditions" | "phases">): boolean {
   return arm.conditions.scrollCheck && !completedPhaseV3(arm, "scroll-interaction");
@@ -639,8 +656,8 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
 /** Map an internal probe reason token to a plain reader-facing phrase. */
 export function formatProbeReasonV3(reason?: string | null): string | null {
   if (!reason) return null;
-  if (PROBE_REASON_LABELS_V3[reason]) return PROBE_REASON_LABELS_V3[reason];
-  if (LOAD_OUTCOME_LABELS_V3[reason]) return LOAD_OUTCOME_LABELS_V3[reason];
+  if (Object.hasOwn(PROBE_REASON_LABELS_V3, reason)) return PROBE_REASON_LABELS_V3[reason];
+  if (Object.hasOwn(LOAD_OUTCOME_LABELS_V3, reason)) return LOAD_OUTCOME_LABELS_V3[reason];
   return "check was incomplete";
 }
 

@@ -124,6 +124,35 @@ test("an address verifier outage independently pauses scans and clears on recove
   assert.equal(recovered.scansAvailable, true);
 });
 
+test("the live share cap pauses new scans while the index and existing report pages stay healthy", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-share-cap-"));
+  process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = dir;
+  process.env[V3_COUNT_ENV] = "1";
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "v3-index.sqlite"));
+  try {
+    await store.indexReport(makeSyntheticReportV3(), {
+      r2Key: "test", visibility: "unlisted", expiresAt: new Date(Date.now() + 60_000).toISOString()
+    });
+    assert.equal(await store.hasShareCapacity(1), false);
+    const full = await runtimeStatus(loadedAdblock);
+    assert.equal(full.checks.v3ReportStore.healthy, true);
+    assert.equal(full.checks.v3ReportStore.reason, "share-limit-reached");
+    assert.equal(full.checks.v3Readiness, "unavailable");
+    assert.equal(full.scansAvailable, false);
+    assert.equal(full.capabilities.savedReports, false);
+    assert.equal(full.capabilities.savedReportPages, true);
+    assert.ok(full.warnings.some(w => w.includes("saved report limit")));
+    process.env[V3_COUNT_ENV] = "2";
+    const free = await runtimeStatus(loadedAdblock);
+    assert.equal(free.scansAvailable, true);
+    assert.equal(free.capabilities.savedReports, true);
+    assert.equal(free.checks.v3ReportStore.reason, undefined);
+  } finally {
+    close();
+  }
+});
+
 test("runtimeStatus degrades instead of throwing when the store backend is misconfigured", async () => {
   // r2 selected with none of its credentials set: constructing the backend
   // throws, and /api/health is exactly the endpoint an operator checks when
@@ -945,7 +974,13 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
   // 3. D1 initialized with the real v3 schema passes full table + column probes.
   const d1MemPath = path.join(hermeticStoreDir, "d1-schema-probe.sqlite");
   const d1Init = await openNodeSqliteReportIndex(d1MemPath);
-  d1Init.close();
+  try {
+    await d1Init.store.indexReport(makeSyntheticReportV3(), {
+      r2Key: "d1-test", visibility: "public", expiresAt: new Date(Date.now() + 60_000).toISOString()
+    });
+  } finally {
+    d1Init.close();
+  }
   const d1Backing = new DatabaseSync(d1MemPath, { readOnly: true });
   try {
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
@@ -966,6 +1001,12 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
     assert.equal(d1Healthy.checks.v3ReportStore.healthy, true);
     assert.equal(d1Healthy.checks.v3ReportStore.schemaReady, true);
     assert.deepEqual(d1Healthy.warnings, []);
+    process.env[V3_COUNT_ENV] = "1";
+    const atCapacity = await runtimeStatus(loadedAdblock);
+    assert.equal(atCapacity.checks.v3ReportStore.healthy, true);
+    assert.equal(atCapacity.checks.v3ReportStore.reason, "share-limit-reached");
+    assert.equal(atCapacity.scansAvailable, false);
+    assert.equal(atCapacity.capabilities.savedReports, false);
   } finally {
     d1Backing.close();
   }

@@ -239,6 +239,19 @@ export function expiryUtcSql(column: "expires_at" | "t.expires_at"): string {
 }
 export const EXPIRY_UTC = expiryUtcSql("expires_at");
 
+// Include pending D1 writes until they finish or expire. Permanent evidence
+// has no deadline and neither it nor the corpus consumes a share slot.
+export function shareCapacityGuard(maxCount: number) {
+  const now = new Date().toISOString();
+  return {
+    sql: `(SELECT COUNT(*) FROM reports
+      WHERE expires_at >= date(?, '-1 day') AND ${EXPIRY_UTC} > ?
+        AND visibility IN ('unlisted', 'public')) < ?`,
+    args: [now, now, maxCount]
+  };
+}
+
+
 // Keep a raw range on idx_reports_expires_at for cleanup and capacity.
 // A zoned timestamp's calendar date can be one day either side of UTC.
 export const EXPIRED_REPORT_SQL = `expires_at IS NOT NULL AND expires_at < date(?, '+2 days') AND ${EXPIRY_UTC} <= ?`;

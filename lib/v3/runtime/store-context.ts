@@ -450,7 +450,8 @@ function createSeedCorpusCheck(
   return async () => {
     if (state.closing) return { retryAfterSeconds: 1 };
     if (!ready && Date.now() >= retryAt) {
-      runtime.seed = "loading";
+      // Keep the last completed failure visible until a retry succeeds.
+      if (runtime.seed !== "incomplete") runtime.seed = "loading";
       state.seedPass ??= Promise.allSettled(state.prunes)
         .then(() => runSeedHydration(reportIndex, seedDir, primaryBlobStore))
         .then(({ complete }) => { ready = complete; })

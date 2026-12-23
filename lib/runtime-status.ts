@@ -55,6 +55,7 @@ import {
 import { EXPIRING_RETENTION_BLOB_PREFIX_V3 } from "./v3/storage/blob-store";
 import { waitForScanOperationV3 } from "./v3/scanner/wait-for-operation";
 import { resolveV3SharePolicy } from "./v3/share-retention";
+import { shareCapacityGuard } from "./v3/storage/report-index-sql";
 import {
   createCloudflareD1HttpExecutorV3,
   findUnmigratableV3IndexSchemaItems,
@@ -244,6 +245,11 @@ export async function runtimeStatus(
   if (!v3Store.healthy && v3Store.warning) {
     warnings.push(v3Store.warning);
   }
+  if (v3Store.healthy && v3Store.shareLimitReached) {
+    v3Store.reason = "share-limit-reached";
+    warnings.push("The saved report limit has been reached. New scans are paused until a share expires.");
+  }
+  const canSave = v3Store.healthy && !v3Store.shareLimitReached;
   if (egressRegion.status === "misconfigured") {
     warnings.push(
       `${SCANNER_EGRESS_REGION_ENV} must be an r2-safe stable region, or Cloudflare must provide the full region/location/country placement tuple.`
@@ -288,7 +294,7 @@ export async function runtimeStatus(
     warnings.push("Brave Shields classification is unavailable; tracker labels use the curated catalog only.");
   }
 
-  const scansAvailable = kernelAvailable && durableJobs.check.readiness !== "misconfigured" && v3Store.healthy;
+  const scansAvailable = kernelAvailable && durableJobs.check.readiness !== "misconfigured" && canSave;
   const v3Degraded = configurationWarnings.length > 0 || !adblock.active || v3Maintenance.seedHydration === "incomplete" ||
     v3Maintenance.cleanup.consecutiveFailures >= 2 || v3Maintenance.cleanup.lastDelete === "failed";
   if (v3Maintenance.cleanup.lastDelete === "failed") {
@@ -354,7 +360,7 @@ export async function runtimeStatus(
       // Reflect live v3 persistence readiness directly so a working v3 store is
       // never masked by historical v1/v2 store settings, and a broken v3 store
       // always withholds saved-report capability.
-      savedReports: v3Store.healthy,
+      savedReports: canSave,
       // The Node runtime can prove the private preparation boundary only. The
       // edge must verify its isolated Worker-only key and DO scheduler before
       // promoting this capability.
@@ -432,6 +438,7 @@ type StoreHealth = {
   blobBackend: "filesystem" | "r2" | "unavailable";
   indexBackend: "sqlite" | "d1-http" | "unavailable";
   schemaReady: boolean;
+  shareLimitReached?: boolean;
   reason?: string;
   warning?: string;
 };
@@ -533,15 +540,16 @@ async function checkV3StoreHealth(): Promise<StoreHealth> {
       return probeIndex(blobBackend, dataDir, d1Config, null);
     }
   }
+  const maxCount = resolveV3SharePolicy(process.env, d1Config ? "d1-http" : "sqlite")?.maxCount ?? null;
   const key = createHash("sha256")
-    .update(JSON.stringify([blobBackend, dataDir, d1Config, identity])).digest("hex");
+    .update(JSON.stringify([blobBackend, dataDir, d1Config, identity, maxCount])).digest("hex");
   const previous = probes.index;
   if (previous?.key === key && performance.now() < previous.expires) return previous.result;
-  const result = probeIndex(blobBackend, dataDir, d1Config, identity ? key : null);
+  const result = probeIndex(blobBackend, dataDir, d1Config, identity ? key : null, maxCount);
   const entry = probes.index = { key, expires: Infinity, result };
   try {
     const status = await result;
-    entry.expires = performance.now() + (status.healthy ? 20_000 : 5_000);
+    entry.expires = performance.now() + (status.healthy && maxCount === null ? 20_000 : 5_000);
     return status;
   } catch (error) {
     if (entry === probes.index) delete probes.index;
@@ -553,7 +561,8 @@ async function probeIndex(
   blobBackend: "filesystem" | "r2",
   dataDir: string,
   d1Config: ReturnType<typeof resolveD1HttpConfigFromEnv>,
-  identity: string | null
+  identity: string | null,
+  maxCount: number | null = null
 ): Promise<StoreHealth> {
   // 2. Probe the active v3 index backend (Cloudflare D1 HTTP or local SQLite)
   //    against what normal `D1ReportIndexStoreV3.init()` + persistence can use:
@@ -635,6 +644,12 @@ async function probeIndex(
       }
       if (presentTables.has("reports")) {
         await executor.first("SELECT report_id, canonical_domain FROM reports LIMIT 1");
+      }
+      if (maxCount !== null && presentColsByTable.get("reports")?.has("expires_at")) {
+        const guard = shareCapacityGuard(maxCount);
+        const row = await executor.first<{ available: number }>(`SELECT ${guard.sql} AS available`, guard.args);
+        if (row?.available !== 0 && row?.available !== 1) throw new Error("Invalid capacity result");
+        return { healthy: true, blobBackend, indexBackend: "d1-http", schemaReady: true, shareLimitReached: row.available === 0 };
       }
       return { healthy: true, blobBackend, indexBackend: "d1-http", schemaReady: true };
     } catch {
@@ -729,6 +744,12 @@ async function probeIndex(
       }
       if (presentTables.has("reports")) {
         db.prepare("SELECT report_id, canonical_domain FROM reports LIMIT 1").get();
+      }
+      if (maxCount !== null && presentColsByTable.get("reports")?.has("expires_at")) {
+        const guard = shareCapacityGuard(maxCount);
+        const row = db.prepare(`SELECT ${guard.sql} AS available`).get(...guard.args);
+        if (row?.available !== 0 && row?.available !== 1) throw new Error("Invalid capacity result");
+        return { healthy: true, blobBackend, indexBackend: "sqlite", schemaReady: true, shareLimitReached: row.available === 0 };
       }
     } finally {
       db.close();

@@ -2,23 +2,11 @@ import { canonicalReportExpiryV3 } from "../report-expiry";
 import type { ScanReportV3 } from "../schema";
 import { V3ShareCapacityError } from "../share-retention";
 import { prepareIndexedReportWrite, type ReportIndexWriteV3 } from "./report-index-projection";
-import { EXPIRY_UTC, type RunSerializedWrite, type SqlExecutorV3 } from "./report-index-sql";
+import { shareCapacityGuard, type RunSerializedWrite, type SqlExecutorV3 } from "./report-index-sql";
 
 /** True when a row's digest marks an unfinished transactionless write. */
 export function isPendingReportDigestV3(reportDigest: string): boolean {
   return reportDigest === "" || reportDigest.startsWith("pending:");
-}
-
-// Include pending D1 writes until they finish or expire. Permanent evidence
-// has no deadline and neither it nor the corpus consumes a share slot.
-function shareCapacityGuard(maxCount: number) {
-  const now = new Date().toISOString();
-  return {
-    sql: `(SELECT COUNT(*) FROM reports
-      WHERE expires_at >= date(?, '-1 day') AND ${EXPIRY_UTC} > ?
-        AND visibility IN ('unlisted', 'public')) < ?`,
-    args: [now, now, maxCount]
-  };
 }
 
 type SeedState = {

@@ -25,6 +25,7 @@ import {
   reportResponseCacheControlV3,
   resetV3ExpiredPruneForTests,
   resetV3RuntimeContextForTests,
+  v3MaintenanceStatus,
   resolveBlobStoreFromEnv,
   resolveBrowserRenderingFromEnv,
   resolveD1HttpConfigFromEnv,
@@ -1770,6 +1771,15 @@ test("layered blob store & cold-start seed hydration verify digests and protect 
     try {
       assert.equal(ctx.indexBackend, "sqlite");
       assert.ok(await ctx.ensureSeedCorpus?.(), "the rejected seed leaves the corpus incomplete");
+      const now = Date.now;
+      try {
+        Date.now = () => now() + 31_000;
+        const retry = ctx.ensureSeedCorpus?.();
+        assert.equal(v3MaintenanceStatus().seedHydration, "incomplete");
+        assert.ok(await retry);
+      } finally {
+        Date.now = now;
+      }
       const stats = await ctx.reportIndex.getCorpusOverviewStats();
       assert.equal(stats.distinctSites, 1);
       const fetched = await loadReportV3(ctx.blobStore, validReport.reportId);
