@@ -87,6 +87,8 @@ function captureLossPresentation(detail: KnownCaptureLossDetail): CaptureLossPre
       return ["an evidence family unsupported by the PageGraph producer"];
     case "pagegraph-request-loss":
       return ["PageGraph request collection"];
+    case "pagegraph-frame-scope":
+      return [null, "frame marker"];
     case "pagegraph-invalid-request":
       return [null, "request record"];
     case "r2-navigation-status-unrepresentable":
@@ -232,6 +234,9 @@ export function captureLossDetailNote(
     return `${countLabel(loss.count, presentation)} ${
       loss.count === 1 ? "was" : "were"
     } refused by the connection and target safety budget`;
+  }
+  if (detail === "pagegraph-frame-scope") {
+    return `the root graph includes ${countLabel(loss.count, presentation)} with unverified embedded request coverage. The missing request count is unknown`;
   }
   if (detail === "pagegraph-unsupported") {
     return `${presentation[0]} (${recordedLossCount(loss.count)})`;

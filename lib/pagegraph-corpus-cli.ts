@@ -1,4 +1,5 @@
-import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
+import { sha256Hex } from "./sha256";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { partyRegistrableDomain } from "./domain-utils";
@@ -39,7 +40,6 @@ type CliOptions = {
 function engineRequestType(resourceType: string): string {
   const normalized = resourceType.toLowerCase();
   if (normalized === "fetch" || normalized === "xhr") return "xmlhttprequest";
-  if (normalized === "sub frame" || normalized === "subframe" || normalized === "iframe") return "subdocument";
   return normalized;
 }
 
@@ -100,6 +100,22 @@ export function main(argv = process.argv.slice(2)): number {
   }
 
   mkdirSync(options.out, { recursive: true });
+  const previousImpact = path.join(options.out, "impact-report.json");
+  if (!options.rule && existsSync(previousImpact)) {
+    // Never remove a user's edited file just because it has the same name.
+    let generated = false;
+    try {
+      const previous = JSON.parse(readFileSync(path.join(options.out, "export-manifest.json"), "utf8"));
+      const digest = sha256Hex(readFileSync(previousImpact, "utf8"));
+      generated = previous.files.some((file: { name: string; sha256: string }) =>
+        file.name === "impact-report.json" && file.sha256 === digest);
+    } catch {}
+    if (!generated) {
+      console.error("An unverified impact report already exists. Choose another output directory.");
+      return 1;
+    }
+    unlinkSync(previousImpact);
+  }
   const exportFiles: Record<string, string> = {
     ...corpusFactsToCsvTables(corpus),
     "bootstrap.sql": DUCKDB_BOOTSTRAP_SQL,
@@ -123,9 +139,12 @@ export function main(argv = process.argv.slice(2)): number {
     }
     exportFiles["impact-report.json"] = `${JSON.stringify(report, null, 2)}\n`;
     const { summary } = report;
+    if (!summary.directlyBlocked) {
+      console.warn("The supplied rule blocked nothing. It may have matched no request or may not be a usable blocking rule.");
+    }
     console.log(
       `Rule impact: ${summary.pagesAffected}/${summary.pagesAnalyzed} pages affected, ` +
-        `${summary.directlyBlocked} directly blocked, ${summary.downstreamRequests} downstream requests reachable from the blocked set (upper bound), ` +
+        `${summary.directlyBlocked} directly blocked, ${summary.downstreamRequests} downstream requests reachable from the blocked set (upper bound within the linked graph), ` +
         `${summary.removedStorageOps} storage writes and ${summary.removedJsCalls} JS calls in that reachable set, ` +
         `${summary.breakageRiskPages} pages with first-party breakage risk.`
     );

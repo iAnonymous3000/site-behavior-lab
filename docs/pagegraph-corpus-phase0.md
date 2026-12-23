@@ -45,22 +45,19 @@ duckdb corpus.duckdb < query-cross-site-storage.sql
 
 ## What the spike proves
 
-Against the fixture graph (an injected loader chain: loader script creates a
-script element, which loads `tags.example.net/tag.js`, which fires a
-`tracker.example/collect` beacon, writes `seen-banner` to localStorage, and
-calls `HTMLCanvasElement.toDataURL`), blocking `||tags.example.net^` reports:
+The example has no page root. The CLI warns that it inferred the page from
+the loader URL. That makes both the loader and tag script first-party under
+the fixture's shared `example.net` domain. With `||tags.example.net^` the
+example identifies one directly matched script, one reachable request to
+Google Analytics, one storage write and one canvas call. The potential
+first-party breakage flag is true. Supply a graph with its actual root to
+interpret party labels.
 
-- 1 directly blocked request (the tag script),
-- 1 downstream-removed request (the tracker beacon: it only exists because the
-  blocked script loaded),
-- 1 removed storage write and 1 removed canvas call,
-- no first-party breakage risk; re-rooting the page onto the tag CDN's domain
-  flips `breakage_risk` to true.
-
-The TypeScript closure (`simulateRuleImpact` in `lib/pagegraph-corpus.ts`) and
-the SQL recursive closure (`query-rule-impact.sql` over `closure_edge`) return
-the same numbers; both are covered by `lib/pagegraph-corpus.test.ts`, and the
-SQL path was validated in DuckDB 1.5.
+The SQL and TypeScript counts were compared in DuckDB 2.0.1 against the
+example, the saved capture, two request types sharing a resource, absent
+request IDs, sibling tenants masked to the same public label, a frame rule
+and a no-match control. Each directly blocked CSV row represents one
+matching request. The query uses the party decision made before redaction.
 
 ## Closure semantics (and their limits)
 
@@ -72,10 +69,14 @@ structural causal edges (`execute`, `create node`, `insert node`,
 script is removed; their target nodes (the storage area, the web API) are
 never themselves "removed".
 
-The counterfactual is structural, not behavioral (proposal section 12): it
-predicts what would not load, not JS error cascades. Requests without
-provenance closure-match nothing, per the "never treat no-provenance as
-no-downstream" rule; the ingest warns when a page yields no requests.
+The estimate covers links in the supplied graph. Alternative surviving
+parents can still load a resource. Missing links can hide dependencies.
+Ambiguous script resources contribute all candidate relationships to the
+simulation. Storage is attributed only to a unique source. The CLI warns
+about unlinked external scripts and rules with no matches. Keep the rule
+privately with the inputs because it can contain sensitive URL text. A run
+without a rule removes a previous generated impact file if its digest still
+matches the export manifest.
 
 ## What Phase 0 does not include
 

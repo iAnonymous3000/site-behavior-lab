@@ -899,8 +899,6 @@ export function buildFindings(
   const headlineRequests = headlineRequestRows.length;
   const cataloguedNonTrackingHeadlineRequests =
     cataloguedNonTrackingHeadlineRequestRows.length;
-  const provenanceHighlights = requestProvenanceHighlights(run.evidence.requests);
-  const requestsWithProvenance = run.evidence.requests.filter((request) => request.provenance).length;
 
   const googleAnalyticsPresent = run.evidence.domains.some((domain) =>
     GOOGLE_ANALYTICS_COLLECTION_HOST.test(domain.domain)
@@ -1746,28 +1744,27 @@ export function buildFindings(
   }
 
   if (run.conditions.automation === "brave-pagegraph") {
+    const requestsWithProvenance = run.evidence.requests.filter(request => requestProvenanceSummary(request) !== null).length;
+    const provenanceHighlights = requestProvenanceHighlights(run.evidence.requests);
     findings.push({
       id: "pagegraph-provenance",
       icon: "network",
-      level: provenanceHighlights.length > 0 ? "info" : "quiet",
+      level: requestsWithProvenance > 0 ? "info" : "quiet",
       // Whether the PageGraph export carried initiator metadata is a property
       // of THIS ARTIFACT, not of the site, so it must not move the bottom line
       // the way an observed signal does (same rule as the ineligible-pair and
       // unverified-consent cards).
       methodology: true,
-      title: provenanceHighlights.length > 0 ? "PageGraph causality is attached" : "PageGraph causality was not supplied",
-      lead:
-        provenanceHighlights.length > 0
-          ? `${plural(requestsWithProvenance, "request")} include initiator or script provenance.`
-          : "This PageGraph-derived report did not include request initiator metadata.",
-      detail:
-        provenanceHighlights.length > 0
-          ? `Examples: ${humanList(provenanceHighlights, 3)}.`
-          : "Counts and domains still describe observed traffic, but this artifact cannot explain which script caused each request.",
-      evidence:
-        provenanceHighlights.length > 0
-          ? "The request log preserves redacted actor URLs and domains when PageGraph provides them."
-          : "Ask the PageGraph export pipeline for source, initiator, script, or injector fields before treating this as causal evidence."
+      title: requestsWithProvenance ? "PageGraph identifies request actors" : "No readable request actor addresses",
+      lead: requestsWithProvenance
+        ? `${plural(requestsWithProvenance, "request")} ${requestsWithProvenance === 1 ? "includes" : "include"} a readable initiator, script or injector address.`
+        : "The graph can identify a parser, element or script without providing a web address. This import resolved none.",
+      detail: provenanceHighlights.length
+        ? `Third-party examples include ${humanList(provenanceHighlights, 3)}.`
+        : requestsWithProvenance
+          ? "Only first-party requests have readable actor addresses."
+          : "The request log can still identify destinations. It cannot name the responsible scripts.",
+      evidence: "Actor links describe the recorded graph. Separately captured frames may be absent. A link alone cannot prove causation."
     });
   }
 

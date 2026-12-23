@@ -13,16 +13,27 @@ decoding and the synchronous strict parser remain bounded on everyday devices.
 The server/parser retains its separate 32 MiB historical artifact ceiling for
 existing managed data; that storage compatibility limit is not a browser
 allocation budget.
+The r2 producer records request starts. It uses the resource URL, type,
+navigation-relative timestamp, catalog label and any readable script links.
+The graph's status describes its request lifecycle. The public rows carry
+`method: "UNKNOWN"` and `status: null`. They do not distinguish a completion
+from an error. Only the sidecar may declare a navigation HTTP status.
 
-The r2 producer is deliberately request-only. It extracts request URL, method,
-resource type, status, navigation-relative timestamp, catalog label, and
-script/actor provenance when the graph supplies it. Cookies, storage,
-fingerprinting, detector output, and consent verification are not inferred from
-an upload: every one is recorded as censored with a
-`detail: "pagegraph-unsupported", count: 0` sentinel. That zero is a versioned
-availability marker for a family the producer never collected, not an observed
-absence and not an interrupted capture. A censored request family, by contrast,
-must declare a positive exact omitted count in the sidecar.
+Only the root graph is imported. A frame owner, remote frame or cross-DOM
+edge marks request coverage incomplete. The `pagegraph-frame-scope` count
+measures those markers. Neither the number of distinct frames nor the number
+of omitted requests can be inferred from it. In a controlled two-origin
+Brave Nightly test (Chromium 160.0.8195.60, PageGraph 0.7.7), the parent
+graph included a same-site frame fetch. A cross-site fetch appeared only in
+the child graph. The parent had frame owners and cross-DOM edges but no
+remote-frame node. This is one observed configuration.
+
+The importer excludes data, blob and about URLs from web counts. Other
+unusable request URLs count as lost observations. Separate unsupported
+families (cookies, storage, fingerprinting, detector output and consent
+verification) carry `detail: "pagegraph-unsupported", count: 0`. Zero here
+marks an unavailable measurement. A sidecar declaring censored request
+collection must still give the exact positive omitted count.
 
 The strict r2 path accepts PageGraph schema `0.7.7` and fails closed on missing
 or duplicate graph identities, keys, fields, non-canonical timestamps, or
@@ -40,16 +51,30 @@ The committed sanitized fixture opts into that digest only for repository
 provenance. The exact app build commit comes from trusted compile-time build
 provenance, never from the untrusted sidecar.
 
-## Legacy utilities
+## Preparing a pair
 
-`lib/pagegraph-adapter.ts` and the tolerant exports in
-`lib/pagegraph-parser.ts` remain legacy/internal compatibility utilities for
-older synthetic fixtures and tests. They can normalize caller-supplied cookie,
-storage, and fingerprint summaries into v1 `ScanResult`, and they retain a
-heuristic fallback when schema keys are absent. They are not the public upload
-producer and must not be used to describe the current r2 contract. The strict
-r2 entry point reuses only request normalization and does not materialize
-unused storage or JavaScript-event summaries.
+Start with the [example sidecar](../lib/__fixtures__/pagegraph/real-wikipedia-2026-07-19.meta.json).
+Use the same file stem for `.graphml` and `.meta.json`. The capture tool alone
+does not generate this application's sidecar. Record the actual conditions
+and replace the example values. If a required fact is unknown, retain the
+original locally until you can establish that fact.
+
+| Field | What to supply |
+| --- | --- |
+| `$schema` | The exact metadata version string in the example |
+| `artifact` | Byte length, lowercase SHA-256 and sanitizer identity of the supplied GraphML |
+| `capture` | Requested and final URLs, title, UTC start, duration, browser and device, locale and language, timezone, headless flag, GPC, Shields off, egress and clock units |
+| `tool` | Capture tool name, version, full source revision and PageGraph version |
+| `quality` | Navigation status or null, settlement, bot-wall flag and per-family coverage |
+| `detectors` | All six unsupported detector declarations shown in the example |
+
+Use UTF-8. Each decoded GraphML field value is limited to 16,384 characters.
+If sanitizing a large script source, preserve the original separately, retain
+graph relationships and bind the derivative's bytes and sanitizer version
+in the new sidecar. Never reuse the old digest.
+
+The corpus CLI can read older graph structures. The browser uses the strict
+r2 parser. Historical v1 reports still open through the report reader.
 
 The real PageGraph GraphML vocabulary (node/edge types, attribute keys, and the
 provenance traversal) is documented in [pagegraph-schema.md](pagegraph-schema.md).

@@ -798,7 +798,9 @@ function EmptyState({
             PageGraph imports require a <code>.graphml</code> file and its matching <code>.meta.json</code> sidecar.
             Browser imports allow up to {BROWSER_V3_SCAN_RESPONSE_MAX_BYTES / 1024 ** 2} MiB for v3 report JSON,
             {" "}{BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES / 1024 ** 2} MiB for older reports, 16 MiB for GraphML and 256 KiB for metadata.
-            Unsupported evidence families remain censored rather than guessed.
+            {" "}Each GraphML value is limited to 16,384 characters. The importer reads one root graph.
+            Embedded requests may be missing.{" "}
+            <a href="https://github.com/iAnonymous3000/site-behavior-lab/blob/main/docs/pagegraph-adapter.md">PageGraph format and metadata</a>.
           </p>
           {staticExport && archiveRequested && (
             <section aria-label="Saved-report tools" ref={archiveToolsRef} tabIndex={-1}>

@@ -164,7 +164,7 @@ function CausalityGraph({
           No unique actor could be assigned to{" "}
           {coverage.notAttributableValue} of these requests.{" "}
           {instrumented
-            ? "That includes requests for which the browser reported no usable initiator, and repeated URLs seen with conflicting initiators."
+            ? "The recorded actor may be a parser, element or script without a web address. The same request URL may also name different actors."
             : "That includes requests for which the browser reported no usable initiator, repeated URLs seen with conflicting initiators, and URLs requested more times than the scan received an initiator for them, such as one a dedicated worker also requested."}{" "}
           This report does not distinguish those causes, so they are counted together
           rather than {printComplete ? "drawn" : "listed"}.

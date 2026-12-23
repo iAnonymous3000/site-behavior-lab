@@ -1,6 +1,7 @@
+import { PAGEGRAPH_BLOCKED } from "./pagegraph-notices";
 import { safeParseUrl } from "./report-url";
-import { pageGraphToScanResult, type PageGraphAdapterInput, type PageGraphNetworkRequest } from "./pagegraph-adapter";
-import type { FingerprintEventSummary, NetworkRequestProvenance, ScanResult, StorageRecord } from "./types";
+import type { PageGraphNetworkRequest } from "./pagegraph-adapter";
+import type { NetworkRequestProvenance } from "./types";
 
 export type GraphRecord = {
   id: string;
@@ -15,22 +16,6 @@ type GraphKey = {
   name: string;
 };
 
-const REQUEST_HINT = /\b(request|fetch|xhr|xmlhttprequest|network|resource)\b/i;
-const STORAGE_HINT = /\b(local\s*storage|session\s*storage|storage)\b/i;
-const API_HINT = /\b(api|call|method|web\s*api|js)\b/i;
-const FINGERPRINT_API_HINTS = [
-  /canvas/i,
-  /webgl/i,
-  /offlineaudiocontext/i,
-  /\baudio\b/i,
-  /rtcpeerconnection/i,
-  /\bwebrtc\b/i,
-  /navigator\.plugins/i,
-  /navigator\.mimeTypes/i,
-  /deviceMemory/i,
-  /hardwareConcurrency/i,
-  /screen\./i
-];
 
 // Defense in depth for callers that bypass the file picker. The byte ceiling
 // is enforced before decoding by the r2 importer; these structural ceilings
@@ -66,43 +51,10 @@ export type PageGraphDescription = {
   durationMs: number;
 };
 
-export type PageGraphParseOptions = Omit<PageGraphAdapterInput, "requests" | "storage" | "fingerprintEvents">;
+export const INFERRED_ROOT_URL_WARNING =
+  "The graph has no explicit page root. Party labels and breakage estimates use an inferred page URL and may be wrong.";
 
-/** @deprecated Legacy/internal v1 compatibility utility; public uploads use the strict r2 builder. */
-export function pageGraphGraphmlToScanResult(graphml: string, options: PageGraphParseOptions): ScanResult {
-  return pageGraphToScanResult(pageGraphGraphmlToAdapterInput(graphml, options));
-}
-
-export type PageGraphUploadOverrides = Partial<PageGraphParseOptions>;
-
-const INFERRED_ROOT_URL_WARNING =
-  "The scanned page URL was inferred from the first observed URL because the export had no page/frame root node. First-party vs third-party classification may be off; re-run with an explicit page URL if it looks wrong.";
-
-// Front-door entry point for ingesting a PageGraph GraphML export without the
-// caller having to know the page URL up front: the scanned page URL is inferred
-// from the graph (root/frame/document node) unless explicitly overridden.
-/** @deprecated Legacy single-file v1 importer retained for compatibility tests only. */
-export function pageGraphUploadToScanResult(graphml: string, overrides: PageGraphUploadOverrides = {}): ScanResult {
-  const explicitUrl = overrides.requestedUrl?.trim();
-  const detected = explicitUrl ? undefined : rootUrlFromRecords(parseGraphmlRecords(graphml));
-  const requestedUrl = explicitUrl || detected?.url;
-  if (!requestedUrl) {
-    throw new Error("Could not determine the scanned page URL from this PageGraph file. It may not be a PageGraph GraphML export.");
-  }
-
-  const warnings = [...(overrides.warnings ?? [])];
-  if (detected && !detected.confident) {
-    warnings.push(INFERRED_ROOT_URL_WARNING);
-  }
-
-  return pageGraphGraphmlToScanResult(graphml, { ...overrides, requestedUrl, warnings });
-}
-
-export function extractPageGraphRootUrl(graphml: string): string | undefined {
-  return rootUrlFromRecords(parseGraphmlRecords(graphml))?.url;
-}
-
-function rootUrlFromRecords(records: GraphRecord[]): { url: string; confident: boolean } | undefined {
+export function rootUrlFromRecords(records: GraphRecord[]): { url: string; confident: boolean } | undefined {
   let fallback: string | undefined;
   let documentUrl: string | undefined;
 
@@ -124,53 +76,14 @@ function rootUrlFromRecords(records: GraphRecord[]): { url: string; confident: b
   return inferred ? { url: inferred, confident: false } : undefined;
 }
 
-/** @deprecated Tolerant legacy/internal parser; the public r2 producer uses the strict entry point below. */
-export function pageGraphGraphmlToAdapterInput(graphml: string, options: PageGraphParseOptions): PageGraphAdapterInput {
-  const records = parseGraphmlRecords(graphml);
-  return pageGraphRecordsToAdapterInput(records, options);
-}
-
-function pageGraphRecordsToAdapterInput(
-  records: GraphRecord[],
-  options: PageGraphParseOptions
-): PageGraphAdapterInput {
-  const warnings = [...(options.warnings ?? [])];
-  const hasSchema = hasPageGraphSchema(records);
-  const requests = hasSchema ? extractSchemaRequests(records) : extractHeuristicRequests(records);
-  const storage = hasSchema ? extractSchemaStorage(records) : extractStorage(records);
-  const fingerprintEvents = hasSchema ? extractSchemaFingerprintEvents(records) : extractFingerprintEvents(records);
-
-  if (records.length === 0) {
-    warnings.push("No PageGraph nodes or edges were found in the supplied GraphML.");
-  }
-  if (requests.length === 0) {
-    warnings.push("No PageGraph network request observations were extracted.");
-  }
-
-  return {
-    ...options,
-    requests,
-    storage,
-    fingerprintEvents,
-    warnings
-  };
-}
-
-/**
- * Fail-closed PageGraph parser used by the r2 import producer. The legacy v1
- * viewer intentionally tolerates older/heuristic exports; r2 provenance may
- * only claim current-schema facts that were actually present in the graph.
- */
-export function pageGraphGraphmlToStrictAdapterInput(
-  graphml: string,
-  options: PageGraphParseOptions
-): PageGraphAdapterInput & { graphRootUrl: string; description: PageGraphDescription } {
+/** The r2 producer only accepts observations present in a current-schema graph. */
+export function pageGraphGraphmlToStrictAdapterInput(graphml: string) {
   if (graphml.length > PAGEGRAPH_R2_MAX_ARTIFACT_BYTES) {
     throw new Error(`PageGraph r2 artifacts must not exceed ${PAGEGRAPH_R2_MAX_ARTIFACT_BYTES} decoded characters.`);
   }
-  const description = parseStrictPageGraphDescription(graphml);
-  const records = parseStrictGraphmlRecords(graphml);
-  assertStrictRecordEnvelope(records);
+  const markup = strictMarkup(graphml);
+  const description = parseStrictPageGraphDescription(markup);
+  const records = parseStrictGraphmlRecords(markup);
   if (records.length === 0 || !hasPageGraphSchema(records)) {
     throw new Error("PageGraph r2 import requires the current node type / edge type schema.");
   }
@@ -194,31 +107,21 @@ export function pageGraphGraphmlToStrictAdapterInput(
     }
     strictNonnegativeIntegerField(edge, "timestamp");
   }
-
-  const adapterInput = pageGraphRequestRecordsToAdapterInput(records, options);
-  // Every request-start edge validated above must reach the report. The
-  // extractor skips edges it cannot read; a skip that the validation above did
-  // not refuse first would drop a request under a complete claim.
-  if ((adapterInput.requests ?? []).length !== requestIds.size) {
-    throw new Error(PAGEGRAPH_R2_REQUEST_COUNT_REFUSAL);
+  for (const edge of index.edges) {
+    if (edgeType(edge) !== "request complete" && edgeType(edge) !== "request error") continue;
+    if (!requestIds.has(firstField(edge, ["request id"]) ?? "")) {
+      throw new Error("PageGraph r2 request completions and errors require a matching start.");
+    }
   }
-  return { ...adapterInput, graphRootUrl, description };
-}
-
-function pageGraphRequestRecordsToAdapterInput(
-  records: GraphRecord[],
-  options: PageGraphParseOptions
-): PageGraphAdapterInput {
-  const warnings = [...(options.warnings ?? [])];
-  const requests = extractSchemaRequests(records);
-  if (requests.length === 0) {
-    warnings.push("No PageGraph network request observations were extracted.");
-  }
-  // The public r2 producer deliberately supports request evidence only. Do
-  // not traverse and materialize storage or JS-API summaries that it would
-  // immediately discard; raw GraphML can contain sensitive values even when
-  // the output contract correctly marks those families unsupported.
-  return { ...options, requests, warnings };
+  const frameMarkers = records.filter(record =>
+    nodeType(record) === "remote frame" || nodeType(record) === "frame owner" || edgeType(record)?.toLowerCase() === "cross dom"
+  ).length;
+  const warnings: string[] = [];
+  const requests = extractSchemaRequests(index);
+  if (index.edges.some(edge => edgeType(edge) === "resource block")) warnings.push(PAGEGRAPH_BLOCKED);
+  if (requests.length === 0) warnings.push("No PageGraph network request observations were extracted.");
+  if (requests.length !== requestIds.size) throw new Error(PAGEGRAPH_R2_REQUEST_COUNT_REFUSAL);
+  return { requests, warnings, graphRootUrl, description, frameMarkers };
 }
 
 function strictGraphRootUrl(records: GraphRecord[], expectedUrl: string): string {
@@ -256,7 +159,7 @@ function strictNonnegativeIntegerField(record: GraphRecord, name: string): numbe
  * the artifact's own schema, root, wall-clock time, or capture interval.
  */
 function parseStrictPageGraphDescription(graphml: string): PageGraphDescription {
-  const descriptions = [...withoutXmlComments(graphml).matchAll(/<desc\b([^>]*)>([\s\S]*?)<\/desc>/gi)];
+  const descriptions = [...graphml.matchAll(/<desc\b([^>]*)>([\s\S]*?)<\/desc>/gi)];
   if (descriptions.length !== 1 || (descriptions[0]?.[1] ?? "").trim() !== "") {
     throw new Error("PageGraph r2 artifacts require exactly one attribute-free GraphML description.");
   }
@@ -371,26 +274,54 @@ function pageGraphDateToIso(value: string): string {
   return date.toISOString();
 }
 
-function assertStrictRecordEnvelope(records: GraphRecord[]): void {
-  if (records.length > PAGEGRAPH_R2_MAX_RECORDS) {
-    throw new Error(`PageGraph r2 artifacts must not exceed ${PAGEGRAPH_R2_MAX_RECORDS} graph records.`);
+// Check structure once, in document order, before matching record bodies.
+// Otherwise an unclosed record could swallow the next one or leave a
+// truncated prefix looking complete. Keep the supported grammar shallow.
+function strictMarkup(graphml: string): string {
+  const markup = withoutXmlComments(graphml);
+  const refuse = () => new Error("PageGraph r2 requires a complete GraphML document with one graph and separate, balanced records.");
+  const stack: string[] = [];
+  const tag = /<(\/?)([a-z_]+)\b([^<>]*)>/iy;
+  let root = false, graph = false;
+  let offset = markup.match(/^\s*<\?xml\s[^<>]*\?>/i)?.[0].length ?? 0;
+  for (;;) {
+    const start = markup.indexOf("<", offset);
+    const parent = stack.at(-1);
+    if (!parent || ["graphml", "graph", "node", "edge"].includes(parent)) {
+      if (markup.slice(offset, start < 0 ? undefined : start).trim()) throw refuse();
+    }
+    if (start < 0) break;
+    tag.lastIndex = start;
+    const match = tag.exec(markup);
+    if (parent === "data" && match?.[0].toLowerCase() !== "</data>") {
+      throw new Error(PAGEGRAPH_R2_DATA_NOT_PLAIN_TEXT_REFUSAL);
+    }
+    if (!match) throw refuse();
+    offset = tag.lastIndex;
+    const name = match[2].toLowerCase();
+    if (match[1]) {
+      if (match[3] || stack.pop() !== name) throw refuse();
+      continue;
+    }
+    if (!parent) {
+      if (root || name !== "graphml") throw refuse();
+      root = true;
+    } else if (parent === "graphml") {
+      if (graph || !["desc", "key", "graph"].includes(name)) throw refuse();
+      graph = name === "graph";
+    } else if (parent === "graph") {
+      if (name !== "node" && name !== "edge") throw refuse();
+    } else if (parent === "node" || parent === "edge") {
+      if (name !== "data") throw refuse();
+    } else if (parent !== "desc" && parent !== "time" ||
+               ["graphml", "desc", "graph", "node", "edge", "key", "data"].includes(name) ||
+               parent === "time" && name === "time") {
+      throw refuse();
+    }
+    if (!match[3].endsWith("/")) stack.push(name);
   }
-  for (const record of records) {
-    if (
-      record.id.length > 512 ||
-      (record.source?.length ?? 0) > 512 ||
-      (record.target?.length ?? 0) > 512
-    ) {
-      throw new Error("PageGraph r2 graph identifiers exceed the 512-character envelope.");
-    }
-    const fields = Object.entries(record.fields);
-    if (fields.length > PAGEGRAPH_R2_MAX_FIELDS_PER_RECORD) {
-      throw new Error(`PageGraph r2 records must not exceed ${PAGEGRAPH_R2_MAX_FIELDS_PER_RECORD} fields.`);
-    }
-    if (fields.some(([name, value]) => name.length > 256 || value.length > PAGEGRAPH_R2_MAX_FIELD_CHARS)) {
-      throw new Error("PageGraph r2 graph fields exceed the public import envelope.");
-    }
-  }
+  if (!root || !graph || stack.length) throw refuse();
+  return markup;
 }
 
 export function parseGraphmlRecords(graphml: string): GraphRecord[] {
@@ -404,8 +335,7 @@ type StrictGraphParseState = {
   recordIds: Set<string>;
 };
 
-function parseStrictGraphmlRecords(graphml: string): GraphRecord[] {
-  const markup = withoutXmlComments(graphml);
+function parseStrictGraphmlRecords(markup: string): GraphRecord[] {
   const keys = parseGraphKeys(markup, true);
   const state: StrictGraphParseState = { recordCount: 0, recordIds: new Set() };
   const nodes = parseGraphElements(markup, "node", keys, state);
@@ -590,7 +520,8 @@ function assignGraphField(fields: Record<string, string>, name: string, value: s
       throw new Error(`PageGraph r2 records must not exceed ${PAGEGRAPH_R2_MAX_FIELDS_PER_RECORD} fields.`);
     }
     if (name.length > 256 || value.length > PAGEGRAPH_R2_MAX_FIELD_CHARS) {
-      throw new Error("PageGraph r2 graph fields exceed the public import envelope.");
+      const field = /^[a-z][a-z ]{0,44}$/i.test(name) ? " (" + name + ")" : "";
+      throw new Error(`PageGraph r2 graph fields exceed the import limit of 16,384 characters per value or 256 per name${field}.`);
     }
   }
   fields[name] = value;
@@ -611,8 +542,8 @@ function hasPageGraphSchema(records: GraphRecord[]): boolean {
   return records.some((record) => firstField(record, ["node type", "edge type"]) !== undefined);
 }
 
-function extractSchemaRequests(records: GraphRecord[]): PageGraphNetworkRequest[] {
-  const index = buildGraphIndex(records);
+function extractSchemaRequests(index: GraphIndex): PageGraphNetworkRequest[] {
+  const actors = requestActors(index);
   const completionsByRequestId = requestCompletionMap(index.edges);
   const requests: PageGraphNetworkRequest[] = [];
 
@@ -626,18 +557,13 @@ function extractSchemaRequests(records: GraphRecord[]): PageGraphNetworkRequest[
 
     const requestId = firstField(edge, ["request id"]);
     const completion = requestId ? completionsByRequestId.get(requestId) : undefined;
-    // Current PageGraph captures write the type on the "request start" edge as
-    // "resource type" (Blink's human-readable name); older captures used a
-    // "request type" attribute there or carried the type on the completion
-    // edge (which stays first: the completion reflects the final type after
-    // redirects). Read all three before falling back to URL inference, or
-    // every current capture degrades to extension guessing.
+    // Prefer the completion's final resource type, then the start edge.
     const rawResourceType =
       firstField(completion, ["resource type"]) ?? firstField(edge, ["resource type", "request type"]);
     requests.push({
       url,
       domain: hostnameFromUrl(url),
-      resourceType: rawResourceType ? normalizePageGraphResourceType(rawResourceType) : inferResourceType(url),
+      resourceType: normalizePageGraphResourceType(rawResourceType ?? ""),
       // PageGraph 0.7.7 declares the request-edge "status" attribute as a
       // string and writes lifecycle tokens into it ("started" on the start
       // edge, "complete" on the completion edge, "error" on a request error),
@@ -649,24 +575,25 @@ function extractSchemaRequests(records: GraphRecord[]): PageGraphNetworkRequest[
       // headers, and size.
       startedAtMs: numberField(edge, ["timestamp"]),
       requestId,
-      provenance: extractSchemaRequestProvenance(edge, resource, index)
+      provenance: extractSchemaRequestProvenance(edge, resource, index, actors.get(edge.id))
     });
   }
 
-  return dedupeRequests(requests);
+  return requests;
 }
 
 function extractSchemaRequestProvenance(
   requestStart: GraphRecord,
   resource: GraphRecord,
-  index: GraphIndex
+  index: GraphIndex,
+  previous?: RequestActors
 ): NetworkRequestProvenance | undefined {
   const actor = requestStart.source ? index.recordsById.get(requestStart.source) : undefined;
-  const attributedScript = scriptForActor(actor, index, requestStart);
-  const injector = attributedScript ? injectorForScript(attributedScript, index) : undefined;
-  const actorUrl = firstUrl(actor);
-  const scriptUrl = firstUrl(attributedScript);
-  const injectorUrl = firstUrl(injector);
+  const attributedScript = nodeType(actor) === "script" ? actor : previous?.script;
+  const injector = previous?.injector;
+  const actorUrl = explicitWebUrl(actor);
+  const scriptUrl = explicitWebUrl(attributedScript) ?? previous?.scriptUrl;
+  const injectorUrl = explicitWebUrl(injector) ?? previous?.injectorUrl;
 
   const provenance: NetworkRequestProvenance = {
     graphRecordId: resource.id,
@@ -689,68 +616,15 @@ function extractSchemaRequestProvenance(
   return Object.keys(provenance).length > 1 ? provenance : undefined;
 }
 
-function extractSchemaStorage(records: GraphRecord[]): StorageRecord[] {
-  const index = buildGraphIndex(records);
-  const storage: StorageRecord[] = [];
-
-  for (const edge of index.edges) {
-    if (edgeType(edge) !== "storage set") continue;
-    const target = edge.target ? index.recordsById.get(edge.target) : undefined;
-    const targetType = nodeType(target);
-    if (targetType !== "local storage" && targetType !== "session storage" && targetType !== "storage") continue;
-
-    const key = firstField(edge, ["key"]);
-    if (!key) continue;
-    const value = firstField(edge, ["value"]);
-    storage.push({
-      area: targetType === "session storage" ? "sessionStorage" : "localStorage",
-      key,
-      valueBytes: byteLength(value ?? "")
-    });
-  }
-
-  return uniqueStorage(storage);
-}
-
-function extractSchemaFingerprintEvents(records: GraphRecord[]): FingerprintEventSummary[] {
-  const index = buildGraphIndex(records);
-  const counts = new Map<string, number>();
-
-  for (const edge of index.edges) {
-    if (edgeType(edge) !== "js call") continue;
-    const target = edge.target ? index.recordsById.get(edge.target) : undefined;
-    const targetType = nodeType(target);
-    if (targetType !== "web API" && targetType !== "JS builtin") continue;
-
-    const api = firstField(target, ["method"]);
-    if (!api || !FINGERPRINT_API_HINTS.some((pattern) => pattern.test(api))) continue;
-    counts.set(api, (counts.get(api) ?? 0) + 1);
-  }
-
-  return Array.from(counts.entries())
-    .map(([api, count]) => ({ api, count }))
-    .sort((a, b) => b.count - a.count || a.api.localeCompare(b.api));
-}
-
 type GraphIndex = {
   recordsById: Map<string, GraphRecord>;
   edges: GraphRecord[];
-  incomingByTarget: Map<string, GraphRecord[]>;
 };
 
 function buildGraphIndex(records: GraphRecord[]): GraphIndex {
   const recordsById = new Map(records.map((record) => [record.id, record]));
   const edges = records.filter((record) => record.kind === "edge");
-  const incomingByTarget = new Map<string, GraphRecord[]>();
-
-  for (const edge of edges) {
-    if (!edge.target) continue;
-    const incoming = incomingByTarget.get(edge.target) ?? [];
-    incoming.push(edge);
-    incomingByTarget.set(edge.target, incoming);
-  }
-
-  return { recordsById, edges, incomingByTarget };
+  return { recordsById, edges };
 }
 
 function requestCompletionMap(edges: GraphRecord[]): Map<string, GraphRecord> {
@@ -768,36 +642,123 @@ function requestCompletionMap(edges: GraphRecord[]): Map<string, GraphRecord> {
   return completions;
 }
 
-/**
- * The script that made an element's request. A create or insert edge can
- * credit a script only if it happened at or before the request started: an
- * element the parser created and requested, which a script inserted again
- * later, was not loaded by that script. Without a readable timestamp on the
- * request or on the edge there is no order to read, so the script stays
- * unattributed rather than guessed. Within one millisecond the capture cannot
- * order an insertion against a request, so a same-millisecond edge counts as
- * before it.
- */
-function scriptForActor(
-  actor: GraphRecord | undefined,
-  index: GraphIndex,
-  requestStart: GraphRecord
-): GraphRecord | undefined {
-  if (!actor) return undefined;
-  if (nodeType(actor) === "script") return actor;
+type RequestActors = {
+  script?: GraphRecord;
+  injector?: GraphRecord;
+  scriptUrl?: string;
+  injectorUrl?: string;
+};
 
-  const requestedAt = graphTimestamp(requestStart);
-  if (requestedAt === undefined) return undefined;
-  for (const edge of index.incomingByTarget.get(actor.id) ?? []) {
-    const type = edgeType(edge);
-    if (type !== "create node" && type !== "insert node") continue;
-    const happenedAt = graphTimestamp(edge);
-    if (happenedAt === undefined || happenedAt > requestedAt) continue;
-    const source = edge.source ? index.recordsById.get(edge.source) : undefined;
-    if (nodeType(source) === "script") return source;
+// Use the capture's numeric sequence to order events within a millisecond.
+// When that sequence is missing, keep file order for ties. An unreadable
+// timestamp cannot put a DOM mutation before a request.
+function eventOrder(edge: GraphRecord): number {
+  const id = firstField(edge, ["id"]) ?? /^e(\d+)$/.exec(edge.id)?.[1];
+  return id && /^\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : Number.MAX_SAFE_INTEGER;
+}
+
+function orderedEdges(edges: GraphRecord[]) {
+  return edges.flatMap(edge => {
+    const time = graphTimestamp(edge);
+    return time === undefined ? [] : [{ edge, time, order: eventOrder(edge) }];
+  }).sort((a, b) => a.time - b.time || a.order - b.order);
+}
+
+function explicitWebUrl(record?: GraphRecord): string | undefined {
+  const value = firstField(record, ["url"]);
+  if (!value || !/^https?:\/\//i.test(value)) return undefined;
+  return safeParseUrl(value)?.href;
+}
+
+// A script node often lacks a URL. Its executing element may have requested
+// one resource, the same one repeatedly, or several possible resources.
+// The public reader resolves only unique links. A removal simulation uses
+// every plausible link and discloses ambiguity.
+export function scriptResourceCandidates(records: GraphRecord[], nodes: Map<string, GraphRecord>) {
+  const byUrl = new Map<string, Set<string>>();
+  const byRequester = new Map<string, Set<string>>();
+  const candidates = new Map<string, ReadonlySet<string>>();
+  function add(map: Map<string, Set<string>>, key: string, id: string) {
+    const values = map.get(key) ?? new Set<string>();
+    values.add(id);
+    map.set(key, values);
   }
+  for (const record of records) {
+    if (nodeType(record) !== "resource") continue;
+    const url = explicitWebUrl(record);
+    if (url) add(byUrl, url, record.id);
+  }
+  for (const node of records) {
+    if (nodeType(node) !== "script") continue;
+    const url = explicitWebUrl(node);
+    if (url && byUrl.has(url)) candidates.set(node.id, byUrl.get(url)!);
+  }
+  for (const edge of records) {
+    if (edge.source && edge.target && isScriptRequest(edge, nodes)) add(byRequester, edge.source, edge.target);
+  }
+  for (const edge of records) {
+    if (edgeType(edge) !== "execute" || !edge.source || !edge.target) continue;
+    const script = nodes.get(edge.target);
+    if (nodeType(script) !== "script" || firstField(script, ["url"])) continue;
+    if (firstField(script, ["script type"]) !== "external file") continue;
+    const requested = byRequester.get(edge.source);
+    if (requested) candidates.set(edge.target, requested);
+  }
+  return candidates;
+}
 
-  return undefined;
+function isScriptRequest(edge: GraphRecord, nodes: Map<string, GraphRecord>) {
+  return edgeType(edge) === "request start" && edge.target && nodeType(nodes.get(edge.target)) === "resource" &&
+    normalizePageGraphResourceType(firstField(edge, ["resource type", "request type"]) ?? "") === "script";
+}
+
+function requestActors(index: GraphIndex) {
+  const { recordsById: nodes, edges } = index;
+  const setters = new Map<string, GraphRecord>();
+  const creators = new Map<string, GraphRecord>();
+  const injectors = new Map<string, GraphRecord>();
+  const actors = new Map<string, RequestActors>();
+  // Resolve a source at execution time. The corpus simulator considers every
+  // candidate, while attribution needs exactly one resource already requested.
+  const byRequester = new Map<string, string | null>();
+  const sources = new Map<string, string>();
+  for (const { edge } of orderedEdges(edges)) {
+    if (!edge.source || !edge.target) continue;
+    const source = nodes.get(edge.source);
+    if (!source) continue;
+    const type = edgeType(edge);
+    if (type === "set attribute" && /^(src|srcset|href|data|poster|action)$/i.test(firstField(edge, ["key", "attr name"]) ?? "")) {
+      setters.set(edge.target, source);
+    }
+    if ((type === "create node" || type === "insert node") && nodeType(source) === "script") {
+      creators.set(edge.target, source);
+    }
+    if (type !== "execute" && type !== "execute from attribute" && type !== "request start") continue;
+    const origin = nodeType(source) === "script" ? source : setters.get(source.id) ?? creators.get(source.id);
+    const script = nodeType(origin) === "script" ? origin : undefined;
+    if (type === "request start") {
+      const injector = script && injectors.get(script.id);
+      actors.set(edge.id, {
+        script, injector, scriptUrl: script && sources.get(script.id), injectorUrl: injector && sources.get(injector.id)
+      });
+      if (isScriptRequest(edge, nodes)) {
+        const earlier = byRequester.get(edge.source);
+        byRequester.set(edge.source, earlier === undefined || earlier === edge.target ? edge.target : null);
+      }
+    } else {
+      injectors.set(edge.target, script ?? source);
+      const resource = byRequester.get(edge.source);
+      const target = nodes.get(edge.target);
+      const url = resource && explicitWebUrl(nodes.get(resource));
+      if (type === "execute" && url && nodeType(target) === "script" &&
+          !firstField(target, ["url"]) && firstField(target, ["script type"]) === "external file") {
+        sources.set(edge.target, url);
+      } else {
+        sources.delete(edge.target);
+      }
+    }
+  }
+  return actors;
 }
 
 /**
@@ -813,122 +774,12 @@ function graphTimestamp(record: GraphRecord): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function injectorForScript(script: GraphRecord, index: GraphIndex): GraphRecord | undefined {
-  for (const edge of index.incomingByTarget.get(script.id) ?? []) {
-    const type = edgeType(edge);
-    if (type !== "execute" && type !== "execute from attribute") continue;
-    const source = edge.source ? index.recordsById.get(edge.source) : undefined;
-    if (source) return source;
-  }
-  return undefined;
-}
-
 function nodeType(record: GraphRecord | undefined): string | undefined {
   return firstField(record, ["node type"]);
 }
 
 function edgeType(record: GraphRecord | undefined): string | undefined {
   return firstField(record, ["edge type"]);
-}
-
-function extractHeuristicRequests(records: GraphRecord[]): PageGraphNetworkRequest[] {
-  const requests: PageGraphNetworkRequest[] = [];
-  const recordsById = new Map(records.map((record) => [record.id, record]));
-
-  for (const record of records) {
-    const typeText = fieldText(record, ["type", "edge type", "node type", "label", "event", "action"]);
-    const url = firstUrl(record);
-    if (!url || (!REQUEST_HINT.test(typeText) && !REQUEST_HINT.test(fieldText(record)))) continue;
-    const source = record.source ? recordsById.get(record.source) : undefined;
-
-    requests.push({
-      url,
-      domain: hostnameFromUrl(url),
-      method: firstField(record, ["method", "request method", "http method"]),
-      resourceType: firstField(record, ["resource type", "resource", "initiator type"]) ?? inferResourceType(typeText),
-      status: numberField(record, ["status", "status code", "response status", "http status"]),
-      startedAtMs: numberField(record, ["timestamp", "time", "started at", "startedatms", "elapsed"]),
-      provenance: extractRequestProvenance(record, source)
-    });
-  }
-
-  return dedupeRequests(requests);
-}
-
-function extractRequestProvenance(record: GraphRecord, source: GraphRecord | undefined): NetworkRequestProvenance | undefined {
-  const initiatorUrl =
-    firstUrlField(record, ["initiator url", "initiator uri", "actor url", "executor url", "source url", "source script url"]) ??
-    firstUrl(source);
-  const initiatorType =
-    firstField(record, ["initiator type", "actor type", "executor type", "source type"]) ??
-    firstField(source, ["type", "node type", "label"]);
-  const scriptUrl =
-    firstUrlField(record, ["script url", "source script url", "initiator script url", "executor script url"]) ??
-    (looksLikeScript(initiatorType, initiatorUrl) ? initiatorUrl : undefined);
-  const injectedByUrl = firstUrlField(record, [
-    "injected by url",
-    "injector url",
-    "creator url",
-    "created by url",
-    "parent script url",
-    "injected script url"
-  ]);
-
-  const provenance: NetworkRequestProvenance = {
-    initiatorId: firstField(record, ["initiator id", "actor id", "executor id", "source id"]) ?? record.source,
-    initiatorType,
-    initiatorUrl,
-    initiatorDomain: firstField(record, ["initiator domain", "actor domain", "executor domain", "source domain"]) ?? hostnameFromUrl(initiatorUrl ?? ""),
-    scriptId: firstField(record, ["script id", "source script id", "initiator script id"]) ?? (scriptUrl ? record.source : undefined),
-    scriptUrl,
-    scriptDomain: firstField(record, ["script domain", "source script domain"]) ?? hostnameFromUrl(scriptUrl ?? ""),
-    injectedById: firstField(record, ["injected by id", "injector id", "creator id", "created by id"]),
-    injectedByUrl,
-    injectedByDomain: firstField(record, ["injected by domain", "injector domain", "creator domain"]) ?? hostnameFromUrl(injectedByUrl ?? "")
-  };
-
-  const hasCausalField = Object.values(provenance).some(Boolean);
-  if (!hasCausalField) return undefined;
-
-  return {
-    graphRecordId: record.id,
-    ...provenance
-  };
-}
-
-function extractStorage(records: GraphRecord[]): StorageRecord[] {
-  const storage: StorageRecord[] = [];
-
-  for (const record of records) {
-    const text = fieldText(record);
-    if (!STORAGE_HINT.test(text)) continue;
-
-    const area = /session\s*storage/i.test(text) ? "sessionStorage" : "localStorage";
-    const key = firstField(record, ["key", "storage key", "name"]);
-    if (!key) continue;
-    const value = firstField(record, ["value", "storage value"]);
-    const valueBytes = numberField(record, ["value bytes", "valuebytes", "size", "length"]) ?? byteLength(value ?? "");
-    storage.push({ area, key, valueBytes });
-  }
-
-  return uniqueStorage(storage);
-}
-
-function extractFingerprintEvents(records: GraphRecord[]): FingerprintEventSummary[] {
-  const counts = new Map<string, number>();
-
-  for (const record of records) {
-    const text = fieldText(record);
-    if (!API_HINT.test(text) && !FINGERPRINT_API_HINTS.some((pattern) => pattern.test(text))) continue;
-
-    const api = firstField(record, ["api", "web api", "method", "call", "function", "name", "event"]) ?? matchingApiLabel(text);
-    if (!api || !FINGERPRINT_API_HINTS.some((pattern) => pattern.test(api))) continue;
-    counts.set(api, (counts.get(api) ?? 0) + 1);
-  }
-
-  return Array.from(counts.entries())
-    .map(([api, count]) => ({ api, count }))
-    .sort((a, b) => b.count - a.count || a.api.localeCompare(b.api));
 }
 
 function firstUrl(record: GraphRecord | undefined): string | undefined {
@@ -953,14 +804,6 @@ function firstField(record: GraphRecord | undefined, names: string[]): string | 
   return undefined;
 }
 
-function firstUrlField(record: GraphRecord | undefined, names: string[]): string | undefined {
-  const value = firstField(record, names);
-  if (!value) return undefined;
-  const direct = safeParseUrl(value);
-  if (direct && (direct.protocol === "http:" || direct.protocol === "https:")) return direct.toString();
-  return value.match(/https?:\/\/[^\s"'<>]+/i)?.[0];
-}
-
 function numberField(record: GraphRecord, names: string[]): number | undefined {
   const value = firstField(record, names);
   if (value === undefined) return undefined;
@@ -975,19 +818,6 @@ function fieldText(record: GraphRecord, names?: string[]): string {
   return Object.entries(record.fields)
     .map(([name, value]) => `${name} ${value}`)
     .join(" ");
-}
-
-function matchingApiLabel(text: string): string | undefined {
-  const labels = [
-    "canvas.toDataURL",
-    "canvas.toBlob",
-    "canvas.getImageData",
-    "webgl.getParameter",
-    "webgl.readPixels",
-    "audio.OfflineAudioContext.startRendering",
-    "webrtc.RTCPeerConnection"
-  ];
-  return labels.find((label) => new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(text));
 }
 
 /**
@@ -1025,53 +855,13 @@ export function normalizePageGraphResourceType(value: string): string {
   if (/svg|image|img|icon/.test(text)) return "image";
   if (/script/.test(text)) return "script";
   if (/font/.test(text)) return "font";
-  if (/xhr|ajax|^raw$/.test(text)) return "xhr";
+  if (/xmlhttprequest|xhr|ajax|^raw$/.test(text)) return "xhr";
   if (/audio|video|media/.test(text)) return "media";
   if (/text ?track|^track$/.test(text)) return "texttrack";
   if (/manifest/.test(text)) return "manifest";
   if (/websocket/.test(text)) return "websocket";
   if (/document|frame|navigation/.test(text)) return "document";
   return "other";
-}
-
-function inferResourceType(text: string): string {
-  if (/script/i.test(text)) return "script";
-  if (/image|img/i.test(text)) return "image";
-  if (/stylesheet|css/i.test(text)) return "stylesheet";
-  if (/xhr|fetch/i.test(text)) return "xhr";
-  if (/document|navigation/i.test(text)) return "document";
-  return "other";
-}
-
-function looksLikeScript(type: string | undefined, url: string | undefined): boolean {
-  return /script|js/i.test(`${type ?? ""} ${url ?? ""}`);
-}
-
-function dedupeRequests(requests: PageGraphNetworkRequest[]): PageGraphNetworkRequest[] {
-  const seen = new Set<string>();
-  const deduped: PageGraphNetworkRequest[] = [];
-  for (const request of requests) {
-    // The graph's own request id is the identity when the capture provides
-    // one: distinct requests can share method, URL, status, and timestamp,
-    // and a field-shape key would silently collapse them.
-    const key = request.requestId
-      ? `id:${request.requestId} ${request.url}`
-      : `${request.method ?? "GET"} ${request.url} ${request.status ?? ""} ${request.startedAtMs ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    deduped.push(request);
-  }
-  return deduped;
-}
-
-function uniqueStorage(records: StorageRecord[]): StorageRecord[] {
-  const seen = new Set<string>();
-  return records.filter((record) => {
-    const key = `${record.area}:${record.key}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 function parseAttributes(source: string, strict = false): Record<string, string> {
@@ -1153,8 +943,4 @@ function stripTags(value: string): string {
 
 function hostnameFromUrl(url: string): string | undefined {
   return safeParseUrl(url)?.hostname;
-}
-
-function byteLength(value: string): number {
-  return new Blob([value]).size;
 }

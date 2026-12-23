@@ -200,7 +200,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
         <p>
           A local PageGraph import is the disclosed exception: it adapts a paired GraphML capture and metadata
-          sidecar produced outside this service. That path records request evidence from a self-reported headful
+          sidecar produced outside this service. That path records request evidence from a self-reported
           Brave Nightly crawl; cookie, storage, fingerprinting, detector, and consent evidence are explicitly marked
           unsupported rather than shown as observed zeroes. The GraphML binds its schema, root URL, capture date, and
           duration, while browser, environment, tool, sanitizer, and quality declarations come from the sidecar and

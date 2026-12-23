@@ -11,7 +11,9 @@ import {
 } from "./redaction-v2";
 import { sha256Hex } from "./sha256";
 import {
-  extractPageGraphRootUrl,
+  INFERRED_ROOT_URL_WARNING,
+  rootUrlFromRecords,
+  scriptResourceCandidates,
   normalizePageGraphResourceType,
   parseGraphmlRecords,
   type GraphRecord
@@ -166,7 +168,9 @@ const STORAGE_NODE_TYPES: Record<string, CorpusStorageOpRow["storageType"]> = {
 export function buildCorpusFacts(graphml: string, options: CorpusFactsOptions): CorpusFacts {
   const records = parseGraphmlRecords(graphml);
   const warnings: string[] = [];
-  const pageUrl = options.pageUrl ?? extractPageGraphRootUrl(graphml) ?? "";
+  const root = options.pageUrl ? undefined : rootUrlFromRecords(records);
+  if (root && !root.confident) warnings.push(INFERRED_ROOT_URL_WARNING);
+  const pageUrl = options.pageUrl ?? root?.url ?? "";
   if (!pageUrl) {
     warnings.push("No root document URL was found in the GraphML; first-party attribution is unavailable.");
   }
@@ -250,7 +254,7 @@ export function buildCorpusFacts(graphml: string, options: CorpusFactsOptions): 
       url,
       domain,
       etld1,
-      resourceType: rawResourceType ? normalizePageGraphResourceType(rawResourceType) : "other",
+      resourceType: corpusResourceType(rawResourceType),
       status: completion ? numberField(completion, "status") : null,
       thirdParty: etld1 && pageEtld1 ? etld1 !== pageEtld1 : null,
       initiatorNodeId: record.source ?? null
@@ -271,55 +275,24 @@ export function buildCorpusFacts(graphml: string, options: CorpusFactsOptions): 
       });
     }
   }
-  // script_of: PageGraph attributes execution to the injector, so the script
-  // node delivered by a blocked resource is linked to it by URL identity when
-  // the script node carries a URL.
-  const scriptOfParents = new Map<string, string>();
-  const resourcesByUrl = new Map<string, string>();
-  for (const node of nodes) {
-    if (node.nodeType === "resource" && node.url) resourcesByUrl.set(node.url, node.nodeId);
+  const parents = scriptResourceCandidates(records, recordsById);
+  let unlinked = 0, ambiguous = 0;
+  for (const node of nodeRecords) {
+    if (field(node, "node type") !== "script") continue;
+    const candidates = parents.get(node.id);
+    if (!candidates?.size) {
+      if (field(node, "script type") === "external file") unlinked++;
+      continue;
+    }
+    if (candidates.size > 1) ambiguous++;
+    for (const parentNodeId of candidates) {
+      provenanceEdges.push({
+        pageId: options.pageId, childNodeId: node.id, parentNodeId, relation: "script_of"
+      });
+    }
   }
-  for (const node of nodes) {
-    if (node.nodeType !== "script" || !node.url) continue;
-    const resourceNodeId = resourcesByUrl.get(node.url);
-    if (resourceNodeId && resourceNodeId !== node.nodeId) scriptOfParents.set(node.nodeId, resourceNodeId);
-  }
-  // Real captures leave the script node's url empty (the URL lives on the
-  // resource node), so URL identity alone finds nothing there. The delivering
-  // resource is then found structurally: the node that executes the script is
-  // the same node that requested the script resource
-  // (script <- execute <- element -> request start -> resource).
-  const scriptResourcesByRequester = new Map<string, string[]>();
-  for (const record of edgeRecords) {
-    if (field(record, "edge type") !== "request start") continue;
-    const resource = record.target ? recordsById.get(record.target) : undefined;
-    if (!record.source || !resource || field(resource, "node type") !== "resource") continue;
-    const startType = field(record, "resource type") ?? field(record, "request type");
-    if (!startType || normalizePageGraphResourceType(startType) !== "script") continue;
-    const requested = scriptResourcesByRequester.get(record.source);
-    if (requested) requested.push(resource.id);
-    else scriptResourcesByRequester.set(record.source, [resource.id]);
-  }
-  for (const record of edgeRecords) {
-    if (field(record, "edge type") !== "execute") continue;
-    const script = record.target ? recordsById.get(record.target) : undefined;
-    if (!record.source || !script || field(script, "node type") !== "script") continue;
-    if (scriptOfParents.has(script.id)) continue;
-    // Inline scripts are not delivered by a network resource.
-    if ((field(script, "script type") ?? "").startsWith("inline")) continue;
-    const requested = scriptResourcesByRequester.get(record.source);
-    // Only an unambiguous single script request is attributed to the script.
-    if (!requested || requested.length !== 1 || requested[0] === script.id) continue;
-    scriptOfParents.set(script.id, requested[0]);
-  }
-  for (const [childNodeId, parentNodeId] of scriptOfParents) {
-    provenanceEdges.push({
-      pageId: options.pageId,
-      childNodeId,
-      parentNodeId,
-      relation: "script_of"
-    });
-  }
+  if (unlinked) warnings.push(`External scripts without linked resources: ${unlinked}. Reachability can miss downstream activity.`);
+  if (ambiguous) warnings.push(`Ambiguous script sources: ${ambiguous}. Reachability includes each candidate, but storage attribution requires one source.`);
 
   const nodesById = new Map(nodes.map((node) => [node.nodeId, node]));
   const storageOps: CorpusStorageOpRow[] = [];
@@ -330,17 +303,19 @@ export function buildCorpusFacts(graphml: string, options: CorpusFactsOptions): 
     const key = field(record, "key");
     if (!storageType || !key) continue;
     const script = record.source ? nodesById.get(record.source) : undefined;
+    const resources = script && parents.get(script.nodeId);
+    const attribution = !script?.url && resources?.size === 1 ? nodesById.get([...resources][0]) : script;
     storageOps.push({
       pageId: options.pageId,
       opId: record.id,
       scriptNodeId: script?.nodeId ?? null,
-      scriptUrl: script?.url ?? null,
-      scriptEtld1: script?.etld1 ?? null,
+      scriptUrl: attribution?.url ?? null,
+      scriptEtld1: attribution?.etld1 ?? null,
       storageType,
       key,
       // Value-blind by design: byte count only, the value itself is discarded.
       valueBytes: new TextEncoder().encode(field(record, "value") ?? "").length,
-      thirdParty: script?.etld1 && pageEtld1 ? script.etld1 !== pageEtld1 : null
+      thirdParty: attribution?.thirdParty ?? null
     });
   }
 
@@ -523,6 +498,12 @@ function closeOverCausalEdges(facts: CorpusFacts, seeds: Set<string>): Set<strin
 
 function sum<T>(items: T[], value: (item: T) => number): number {
   return items.reduce((total, item) => total + value(item), 0);
+}
+
+function corpusResourceType(value: string | undefined): string {
+  if (!value) return "other";
+  if (/^(?:sub ?frame|i?frame|subdocument)$/i.test(value.trim())) return "subdocument";
+  return normalizePageGraphResourceType(value);
 }
 
 function field(record: GraphRecord, name: string): string | undefined {
@@ -939,33 +920,36 @@ WHERE relation = 'script_of';
 export const RULE_IMPACT_SQL = `-- Rule impact: seed with directly_blocked, close over causal edges, report
 -- the removed subgraph per page (proposal section 8.1).
 --
--- Request counts aggregate REQUEST rows (request_id), not graph nodes. One
--- node can carry several request rows (a redirect chain reuses the node), and
--- simulateRuleImpact counts rows, so counting DISTINCT node_id here made the
--- shipped simulator and this published query answer the same question with
--- different numbers.
+-- One seed per matched request, even when multiple rows share a graph
+-- node. Missing request ids are allowed. Count downstream rows before
+-- joining storage or API edges, which would multiply those rows.
 WITH RECURSIVE removed (page_id, node_id) AS (
   SELECT page_id, node_id FROM directly_blocked
   UNION
   SELECT ce.page_id, ce.child_node_id
   FROM closure_edge ce
   JOIN removed r ON ce.page_id = r.page_id AND ce.parent_node_id = r.node_id
+), impact AS (
+  SELECT r.page_id, count(*) AS downstream_requests
+  FROM removed r
+  JOIN request q ON q.page_id = r.page_id AND q.node_id = r.node_id
+  WHERE NOT EXISTS (
+    SELECT 1 FROM directly_blocked b WHERE b.page_id = r.page_id AND b.node_id = r.node_id
+  )
+  GROUP BY r.page_id
 )
 SELECT
   p.page_id,
   p.url AS page_url,
-  count(DISTINCT dbreq.request_id) AS directly_blocked,
-  count(DISTINCT CASE WHEN db2.node_id IS NULL THEN req.request_id END) AS downstream_requests,
+  (SELECT count(*) FROM directly_blocked b WHERE b.page_id = p.page_id) AS directly_blocked,
+  coalesce(max(i.downstream_requests), 0) AS downstream_requests,
   count(DISTINCT so.op_id) AS removed_storage_ops,
   count(DISTINCT jc.call_id) AS removed_js_calls,
-  count(DISTINCT CASE WHEN n.etld1 = p.etld1 AND n.url IS NOT NULL THEN n.node_id END) AS first_party_removed,
-  count(DISTINCT CASE WHEN n.etld1 = p.etld1 AND n.url IS NOT NULL THEN n.node_id END) > 0 AS breakage_risk
+  count(DISTINCT CASE WHEN n.third_party = false AND n.url IS NOT NULL THEN n.node_id END) AS first_party_removed,
+  count(DISTINCT CASE WHEN n.third_party = false AND n.url IS NOT NULL THEN n.node_id END) > 0 AS breakage_risk
 FROM page p
 LEFT JOIN removed r ON r.page_id = p.page_id
-LEFT JOIN directly_blocked db ON db.page_id = p.page_id AND db.node_id = r.node_id
-LEFT JOIN request dbreq ON dbreq.page_id = db.page_id AND dbreq.node_id = db.node_id
-LEFT JOIN request req ON req.page_id = p.page_id AND req.node_id = r.node_id
-LEFT JOIN directly_blocked db2 ON db2.page_id = req.page_id AND db2.node_id = req.node_id
+LEFT JOIN impact i ON i.page_id = p.page_id
 LEFT JOIN storage_op so ON so.page_id = p.page_id AND so.script_node_id = r.node_id
 LEFT JOIN js_call jc ON jc.page_id = p.page_id AND jc.script_node_id = r.node_id
 LEFT JOIN node n ON n.page_id = p.page_id AND n.node_id = r.node_id

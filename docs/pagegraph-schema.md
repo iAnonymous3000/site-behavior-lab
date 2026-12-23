@@ -96,54 +96,25 @@ For each `resource` node reached by a `request start` edge, let `actor` be the
 | `graphRecordId` | the `resource` node id (or the `request id`) |
 | `initiatorId` | `actor` node id |
 | `initiatorType` | `actor`'s `node type` (`script`, `HTML element`, `parser`, `DOM root`, `frame owner`) |
-| `initiatorUrl` / `initiatorDomain` | `actor.url` when `actor` is a `script`; absent for an `HTML element` (describe by `tag name`) |
-| `scriptId` | if `actor` is `script` → its `script id`; if `actor` is an `HTML element` → walk the incoming `create node`/`insert node` edges whose timestamp is at or before the request start to the first whose source is a `script` node; with no such edge, or a missing timestamp, the script is unattributed |
-| `scriptUrl` / `scriptDomain` | that script node's `url` |
-| `injectedById` | source of the `execute` (or `execute from attribute`) edge whose target is the attributed script node, i.e. the script/parser that caused it to run |
-| `injectedByUrl` / `injectedByDomain` | that injecting node's `url`; mark first-party/document when the source is `parser`/`DOM root` |
+| `initiatorUrl` / `initiatorDomain` | The actor's explicit HTTP(S) URL, if present |
+| `scriptId` | The script itself, or the latest preceding source-attribute setter, then a creating or inserting script as fallback |
+| `scriptUrl` / `scriptDomain` | The script's explicit HTTP(S) URL, or the unique script resource requested by its executing element |
+| `injectedById` | Execution source, following an executing element back to a recorded script when available |
+| `injectedByUrl` / `injectedByDomain` | The same web-address resolution for that actor |
 
-The injector chain is the payoff: `resource ← request start ← actor (element or
-script) ← create node / execute ← injecting script ← execute ← … ← parser`.
-Walking `execute` edges upward gives "third-party script X injected script Y
-which fetched tracker Z".
+Timestamps order events. Numeric event IDs break ties within one millisecond.
+The reader leaves unresolved actors without addresses and does not extract
+an address from a blob URL or arbitrary embedded text. The links describe
+recorded attribution. They cannot prove what would have happened if an
+actor had been removed.
 
-Completion/type pairing: pair `request start` and `request complete`/`request error`
-by `request id`. `resource type` comes from the completion edge; its `status`
-is a lifecycle/completion state, so the current schema does not supply an HTTP
-response code. Storage and fingerprint events carry their own provenance too, the
-`storage set` / `js call` edge's source script attributes who set the key or
-called the Web API.
-
-## Historical gaps in the legacy synthetic fixture and tolerant fallback
-
-Checked against `lib/pagegraph-parser.test.ts` `SAMPLE_GRAPHML` and the tolerant
-fallback parser. These were the concrete deltas that the current real-schema
-path, provenance harness, and committed real capture close; the legacy
-heuristic fallback alone still cannot establish them:
-
-1. **Type key.** The fixture uses one `attr.name="type"`; real exports use **two**
-   keys, `node type` and `edge type`. A real export keyed on `type` yields nothing.
-2. **No `resource` nodes.** The fixture puts `url`/`method`/`status`/`resource
-   type` directly on a `request start` edge pointing at a `script` node. Real
-   exports put the `url` on a `resource` node; the edge carries `request id` /
-   `request type` / `status` only.
-3. **No request-id pairing.** Final `status` and `resource type` live on a
-   separate `request complete` edge joined by `request id`; the fixture has none.
-4. **Initiators are script-only.** Real initiators are frequently `HTML element`
-   nodes, requiring the implemented `create node`/`insert node` walk to reach
-   the script; the schema harness and real fixture exercise this path.
-5. **No injector chain in the old sample.** Its missing `execute`/`create node`
-   edges could never populate `injectedById`/`injectedByUrl`/`injectedByDomain`;
-   the synthetic provenance golden now covers that specific chain.
-6. **HTTP method is invented.** The fixture sets `method=GET/POST`; PageGraph has
-   no HTTP verb on request edges. Map `request type` → `resourceType`; leave
-   `NetworkRequestRecord.method` defaulted/absent for PageGraph-sourced reports.
-7. **Storage shape.** The fixture models a `local storage set` *node*; real
-   exports use a `local storage`/`cookie jar` *node* plus `storage set` *edges*
-   from the writing script (so storage carries provenance too).
-8. **Fingerprint calls.** The fixture reads an `api` attribute off a `js call`
-   edge; real exports name the API on the **target `web API`/`JS builtin`
-   node's `method`**, with the `js call` edge carrying `args`/`script position`.
+Request IDs pair starts and completion or error edges. The strict importer
+refuses orphan outcomes, keeps distinct starts and prefers the completion's
+resource type. The [adapter guide](pagegraph-adapter.md) describes the
+limits on frame coverage and what the public report preserves. The corpus
+CLI also relates storage and API edges to the script at their source.
+The two synthetic fixtures exercise the strict request reader with test
+descriptions. The saved graph exercises actual PageGraph 0.7.7 fields.
 
 ## What a real fixture must capture
 

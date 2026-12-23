@@ -1,3 +1,4 @@
+import { PAGEGRAPH_FRAME_SCOPE, PAGEGRAPH_LOCAL_URLS, PAGEGRAPH_BLOCKED, PAGEGRAPH_DELIVERY, PAGEGRAPH_NO_ADDRESS } from "./pagegraph-notices";
 import { TYPING_ATTEMPT_RECORDED, TYPING_ATTEMPT_OMITTED } from "./keystroke-disclosure-warning";
 import {
   PAGE_SUBJECT_UNVERIFIED_WARNING,
@@ -453,6 +454,7 @@ const FIXED_SCANNER_WARNINGS = new Set([
   "Blocked additional non-HTTP(S) requests. Only the first 5 examples are shown.",
   "Blocked additional requests that could not be verified as public. Only the first 5 examples are shown.",
   "Shareable report could not be saved on this host; JSON export is still available.",
+  PAGEGRAPH_FRAME_SCOPE, PAGEGRAPH_LOCAL_URLS, PAGEGRAPH_BLOCKED, PAGEGRAPH_DELIVERY, PAGEGRAPH_NO_ADDRESS,
   "This report was adapted from Brave PageGraph-derived observations. Treat it as evidence for the recorded crawl conditions, not a universal claim about all visitors.",
   "PageGraph browser and environment conditions, pagegraph-crawl version and source revision, sanitizer identity, and quality and coverage declarations are self-reported by the supplied metadata sidecar, not cryptographic proof or artifact-derived attestation; the GraphML description independently binds only schema, root URL, capture date, and duration.",
   "PageGraph r2 imports emit request observations only. Cookie, storage, fingerprinting, detector, and consent evidence are unsupported and explicitly censored.",

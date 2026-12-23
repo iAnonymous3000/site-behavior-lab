@@ -103,7 +103,7 @@ test("real PageGraph capture emits one passive, request-only, valid r2 report", 
   }
   assert.equal(Object.values(report.run.detectors).every((entry) => entry.status === "unsupported"), true);
   assert.equal(report.run.warnings.some((warning) => warning.includes("request observations only")), true);
-  assert.equal(report.run.warnings.some((warning) => warning.includes("not script-to-request causality")), true);
+  assert.equal(report.run.warnings.some((warning) => warning.includes("No recorded request actor")), true);
   assert.equal(report.run.warnings.some((warning) => warning.includes("quality and coverage declarations")), true);
 });
 
@@ -649,4 +649,40 @@ test("a request whose type is written as an XML character reference stays a requ
   assert.equal(baseline.run.evidence.requests.length, 5);
   assert.equal(report.run.evidence.requests.length, 5, "the referenced request is not lost");
   assert.equal(report.run.quality.byFamily.requests.outcome, "complete");
+});
+
+test("frame scope, local URLs and blocked resources survive the public reader without invented loss counts", () => {
+  const graph = new TextDecoder().decode(GRAPH_BYTES);
+  for (const type of ["frame owner", "remote frame"]) {
+    const capture = graph.replace("</graph>", '<node id="nested"><data key="d23">' + type + '</data></node>' +
+      '<edge id="block" source="n1" target="n4096"><data key="d9">resource block</data></edge></graph>');
+    const target = metadata();
+    const report = buildPageGraphScanReportV2R2(bytesFor(capture, target), target, CONTEXT);
+    assert.equal(report.run.quality.byFamily.requests.outcome, "censored");
+    assert.match(report.run.warnings.join(" "), /root PageGraph.*resource blocking|resource blocking.*root PageGraph/);
+    const view = viewFromV2(report, 2);
+    assert.match(runQualitySummary(view.runs[0]), /frame marker|frame graph|embedded/);
+  }
+  for (const local of ["data:,local", "blob:https://site.example/opaque", "about:blank"]) {
+    const capture = graph.replace(/(<node id="n4096">.*?)https:[^<]*/, "$1" + local);
+    const target = metadata();
+    const report = buildPageGraphScanReportV2R2(bytesFor(capture, target), target, CONTEXT);
+    assert.equal(report.run.evidence.requests.length, 4);
+    assert.equal(report.run.quality.byFamily.requests.outcome, "complete");
+    assert.match(report.run.warnings.join(" "), /Local data, blob/);
+  }
+});
+
+test("PageGraph identifies request starts, an unresolved address and a corroborated challenge", () => {
+  const target = metadata();
+  const graph = new TextDecoder().decode(GRAPH_BYTES).replace(/(<node id="n4096">.*?)https:[^<]*/, "$1https://www.google-analytics.com/collect");
+  const report = buildPageGraphScanReportV2R2(bytesFor(graph, target), target, CONTEXT);
+  const view = viewFromV2(report, 2);
+  assert.match(buildReportHeadline(view).subhead, /request starts/);
+  assert.doesNotMatch(JSON.stringify(buildReportHeadline(view)), /Responses were recorded for 0/);
+  const challenge = metadata();
+  challenge.capture.pageTitle = "Just a moment...";
+  challenge.quality.status = 403;
+  const failure = buildPageGraphScanReportV2R2(GRAPH_BYTES, challenge, CONTEXT);
+  assert.equal(failure.run.qualityFacts.botWallTitleMatched, true);
 });

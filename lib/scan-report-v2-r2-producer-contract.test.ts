@@ -1,3 +1,4 @@
+import { PAGEGRAPH_FRAME_SCOPE, PAGEGRAPH_LOCAL_URLS, PAGEGRAPH_BLOCKED, PAGEGRAPH_DELIVERY, PAGEGRAPH_NO_ADDRESS } from "./pagegraph-notices";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -4496,7 +4497,7 @@ test("the 2027-02 toolchain appends two Node producers and one PageGraph produce
   assert.deepEqual(active, { ...current, id: CURRENT_PAGEGRAPH_ROW,
     trackerCatalog: { source: "Hand-curated service catalog", version: "hand-curated-2026.12",
       entries: 145, digest: "2e0cca30e5b700ff21262eb71b913ac66da74a8415e93f4357eca133a434308e" },
-    normalizationVersion: current.normalizationVersion.replace("3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1", PUBLIC_STRING_POLICY_DIGEST) });
+    normalizationVersion: current.normalizationVersion.replace("3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1", PUBLIC_STRING_POLICY_DIGEST).replace("pagegraph-request-evidence-v1", "pagegraph-request-evidence-v2") });
 });
 
 test("v36 accepts the complete measurement stack and rejects mixed v35 identities", () => {
@@ -4688,6 +4689,7 @@ test("the updated measurement rules retain every earlier tuple and reject mixed 
 function beforeObservationPolicy() {
   const now = publicStringPolicyInputs();
   const added = new Set([
+    PAGEGRAPH_FRAME_SCOPE, PAGEGRAPH_LOCAL_URLS, PAGEGRAPH_BLOCKED, PAGEGRAPH_DELIVERY, PAGEGRAPH_NO_ADDRESS,
     CONSENT_RESPONSE_FAILED_WARNING, CONSENT_RELOAD_FAILED_WARNING,
     TYPING_ATTEMPT_RECORDED, TYPING_ATTEMPT_OMITTED,
     ...["Accept all", "Reject all"].flatMap(label => [
@@ -4696,7 +4698,7 @@ function beforeObservationPolicy() {
     ])
   ]);
   const fixedWarnings = now.fixedWarnings.filter(text => !added.has(text));
-  assert.equal(fixedWarnings.length, now.fixedWarnings.length - 8);
+  assert.equal(fixedWarnings.length, now.fixedWarnings.length - 13);
   assert.equal(now.historicalTrackerCatalogs[2].version, "hand-curated-2026.08");
   return { ...now, historicalTrackerCatalogs: now.historicalTrackerCatalogs.slice(0, 2), fixedWarnings, dynamicWarningPatterns: "scanner-warning-patterns-v10" };
 }

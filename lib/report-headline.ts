@@ -945,18 +945,20 @@ function buildUncorrectedReportHeadline(
     }
   }
 
+  const pageGraph = run.conditions.automation === "brave-pagegraph";
+  const pageGraphDelivery = "This PageGraph import records request starts. It does not establish which services responded.";
   const answeredCount = trackingEntities.filter(e => respondedEntities.has(e.entity)).length;
-  const serviceAction = answeredCount === trackingEntities.length ? "contacted" : "sent requests to";
+  const serviceAction = !pageGraph && answeredCount === trackingEntities.length ? "contacted" : "sent requests to";
   const receipt = (names: string) =>
     `${requestState === "censored" ? "Retained rows" : "Requests"} matched ${names}. ` +
-    `Responses were recorded for ${n(answeredCount)} of ${plural(trackingEntities.length, "service")}.` +
-    (answeredCount < trackingEntities.length ? " Other deliveries are unconfirmed." : "");
+    (pageGraph ? pageGraphDelivery : `Responses were recorded for ${n(answeredCount)} of ${plural(trackingEntities.length, "service")}.` +
+    (answeredCount < trackingEntities.length ? " Other deliveries are unconfirmed." : ""));
   const visitTotals = () =>
     `Across all destinations, this visit recorded ${retainedCountPhrase(
       run.counts.thirdPartyRequests, "cross-site request", "cross-site requests", requestState
     )} to ${retainedCountPhrase(run.counts.thirdPartyDomains, "host", "hosts", requestState)}.`;
 
-  const compactMatches = phaseNotes.note ? undefined :
+  const compactMatches = phaseNotes.note ? undefined : pageGraph ? pageGraphDelivery :
     `${requestState === "censored" ? "In the retained log, responses" : "Responses"} were recorded for ${n(answeredCount)} of ${plural(trackingEntities.length, "matched service")}. ` +
     "Catalog matches alone cannot establish purpose or delivery." +
     (sameOrganizationNote ? " The count excludes services grouped with the site by ownership." : "");
@@ -966,7 +968,7 @@ function buildUncorrectedReportHeadline(
     const platformDomains = (names: string[]) => names.length <= 3
       ? `${joinNames(names)} domains`
       : `domains of ${joinNames(names.slice(0, 3))} and ${n(names.length - 3)} more ${names.length === 4 ? "platform" : "platforms"}`;
-    const action = platforms.every(p => respondedEntities.has(p)) ? "contacted" : "sent requests to";
+    const action = !pageGraph && platforms.every(p => respondedEntities.has(p)) ? "contacted" : "sent requests to";
     const probeOnlyPlatforms = platforms.filter((platform) => {
       const split = phaseNotes.perPlatform.get(platform);
       return split !== undefined && allDuringProbe(split);

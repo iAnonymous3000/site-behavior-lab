@@ -261,6 +261,17 @@ test("script_of links a real capture's URL-less script node to the resource that
   assert.equal(page.removedNodeCount, 2);
   assert.equal(page.removedStorageOps, 3);
   assert.equal(page.removedJsCalls, 12);
+  const writes = facts.storageOps.filter(row => row.scriptNodeId === "n12981");
+  assert.equal(writes.length, 3);
+  assert.ok(writes.every(row => row.scriptUrl?.endsWith("index-34f340e24a.js") && row.thirdParty === false));
+  for (const resource of ["n10657", "n13083"]) {
+    const extra = `<edge id="more" source="n10653" target="${resource}"><data key="d9">request start</data><data key="d31">Script</data></edge>`;
+    const additional = buildCorpusFacts(realCapture.replace("</graph>", extra + "</graph>"), { pageId: "extra", registrableDomain });
+    const ambiguous = resource !== "n10657";
+    assert.equal(additional.provenanceEdges.filter(link => link.childNodeId === "n12981").length, ambiguous ? 2 : 1);
+    assert.equal(additional.warnings.some(message => message.includes("Ambiguous script")), ambiguous);
+    assert.equal(simulateRuleImpact([additional], row => row.url.includes("index-34f340e24a.js")).pages[0].removedStorageOps, 3);
+  }
 });
 
 test("ingests the current capture schema: start-edge resource types, request-error completions, id-keyed rows", () => {

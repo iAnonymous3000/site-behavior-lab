@@ -60,6 +60,11 @@ test("the PageGraph CLI exports opaque, sanitized, digest-pinned artifacts", () 
       assert.equal(entry.sha256, sha256Hex(contents));
       assert.equal(entry.bytes, new TextEncoder().encode(contents).length);
     }
+    assert.equal(main(["--out", output, input]), 0);
+    assert.ok(!readdirSync(output).includes("impact-report.json"), "a no-rule run retires the prior generated report");
+    writeFileSync(path.join(output, "impact-report.json"), "{}");
+    assert.equal(main(["--out", output, input]), 1);
+    assert.equal(readFileSync(path.join(output, "impact-report.json"), "utf8"), "{}");
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

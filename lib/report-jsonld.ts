@@ -121,7 +121,7 @@ export function buildReportDataset(view: ReportView, options: { url: string; jso
 /**
  * The instrument that actually produced the run, for schema.org consumers.
  *
- * A PageGraph import is a self-reported headful Brave Nightly capture adapted
+ * A PageGraph import is a self-reported Brave Nightly capture adapted
  * from outside this service, which is a different instrument with different
  * evidence families, and the methodology page already says so in prose. The
  * structured data said "Automated Chromium visit" regardless.

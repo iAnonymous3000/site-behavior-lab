@@ -74,6 +74,7 @@ export const CAPTURE_LOSS_DETAIL_CONTRACT = Object.freeze({
   "pagegraph-unsupported": { families: PAGEGRAPH_UNSUPPORTED_CAPTURE_LOSS_FAMILIES, budget: false },
   "pagegraph-request-loss": { families: ["requests"], budget: false },
   "pagegraph-invalid-request": { families: ["requests"], budget: false },
+  "pagegraph-frame-scope": { families: ["requests"], budget: false },
   [R2_NAVIGATION_STATUS_UNREPRESENTABLE]: { families: ["requests"], budget: false },
   [R2_REQUEST_STATUS_UNREPRESENTABLE]: { families: ["requests"], budget: false }
 } as const satisfies Record<string, CaptureLossDetailContract>);

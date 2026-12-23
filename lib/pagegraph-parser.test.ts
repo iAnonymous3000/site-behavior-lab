@@ -8,12 +8,8 @@ import {
   PAGEGRAPH_R2_DATA_NOT_PLAIN_TEXT_REFUSAL,
   PAGEGRAPH_R2_ENTITY_REFUSAL,
   PAGEGRAPH_R2_REQUEST_COUNT_REFUSAL,
-  extractPageGraphRootUrl,
   normalizePageGraphResourceType,
-  pageGraphGraphmlToAdapterInput,
-  pageGraphGraphmlToScanResult,
   pageGraphGraphmlToStrictAdapterInput,
-  pageGraphUploadToScanResult,
   parseGraphmlRecords
 } from "./pagegraph-parser";
 
@@ -71,155 +67,8 @@ test("parseGraphmlRecords reads PageGraph nodes and edges", () => {
   assert.equal(records.some((record) => record.kind === "edge" && record.fields.type === "request start"), true);
 });
 
-test("pageGraphGraphmlToAdapterInput extracts normalized observations", () => {
-  const input = pageGraphGraphmlToAdapterInput(SAMPLE_GRAPHML, {
-    requestedUrl: "https://example.com/",
-    finalUrl: "https://example.com/",
-    scannedAt: new Date(0).toISOString()
-  });
-
-  assert.equal(input.requests?.length, 2);
-  assert.equal(input.requests?.[1].provenance?.scriptDomain, "example.com");
-  assert.equal(input.requests?.[1].provenance?.scriptUrl, "https://example.com/main.js?cache=123");
-  assert.equal(input.storage?.[0].key, "seen-banner");
-  assert.equal(input.storage?.[0].valueBytes, 4);
-  assert.deepEqual(input.fingerprintEvents, [{ api: "canvas.toDataURL", count: 1 }]);
-});
-
-test("pageGraphGraphmlToScanResult produces a PageGraph-backed ScanResult", () => {
-  const result = pageGraphGraphmlToScanResult(SAMPLE_GRAPHML, {
-    requestedUrl: "https://example.com/?token=secret",
-    finalUrl: "https://example.com/",
-    scannedAt: new Date(0).toISOString(),
-    trackerMatcher: undefined
-  });
-
-  assert.equal(result.conditions.automation, "brave-pagegraph");
-  assert.equal(result.conditions.trackerCatalog.source, "Hand-curated service catalog");
-  assert.equal(result.summary.totalRequests, 2);
-  assert.equal(result.summary.thirdPartyRequests, 1);
-  assert.equal(result.summary.knownTrackerRequests, 1);
-  assert.equal(result.requests[1].url, "https://google-analytics.com/{seg}?id=&%5Bredacted%5D=");
-  assert.equal(result.requests[1].provenance?.scriptUrl, "https://example.com/{seg}");
-  assert.equal(result.requests[1].tracker?.entity, "Google");
-});
-
-test("pageGraphUploadToScanResult infers the page URL from a root node without overrides", () => {
-  const result = pageGraphUploadToScanResult(SAMPLE_GRAPHML);
-
-  assert.equal(extractPageGraphRootUrl(SAMPLE_GRAPHML), "https://example.com/");
-  assert.equal(result.conditions.requestedUrl, "https://example.com/");
-  assert.equal(result.summary.totalRequests, 2);
-  assert.equal(
-    result.warnings.some((warning) => warning.includes("inferred from the first observed URL")),
-    false
-  );
-});
-
-test("pageGraphUploadToScanResult warns when the page URL is only inferred from traffic", () => {
-  const graphml = readFileSync(path.join(PAGEGRAPH_FIXTURE_DIR, "schema-provenance.graphml"), "utf8");
-  const result = pageGraphUploadToScanResult(graphml);
-
-  assert.equal(typeof result.conditions.requestedUrl, "string");
-  assert.equal(
-    result.warnings.some((warning) => warning.includes("inferred from the first observed URL")),
-    true
-  );
-});
-
-test("pageGraphUploadToScanResult honors an explicit page URL override", () => {
-  const result = pageGraphUploadToScanResult(SAMPLE_GRAPHML, { requestedUrl: "https://override.example.com/" });
-
-  assert.equal(result.conditions.requestedUrl, "https://{label}.example.com/");
-  assert.equal(
-    result.warnings.some((warning) => warning.includes("inferred from the first observed URL")),
-    false
-  );
-});
-
-test("pageGraphGraphmlToAdapterInput follows real PageGraph resource/request/provenance schema", () => {
-  const graphml = readFileSync(path.join(PAGEGRAPH_FIXTURE_DIR, "schema-provenance.graphml"), "utf8");
-  const expected = JSON.parse(readFileSync(path.join(PAGEGRAPH_FIXTURE_DIR, "schema-provenance.expected.json"), "utf8")) as {
-    requests: unknown[];
-    storage: unknown[];
-    fingerprintEvents: unknown[];
-  };
-
-  const input = pageGraphGraphmlToAdapterInput(graphml, {
-    requestedUrl: "https://example.com/",
-    finalUrl: "https://example.com/",
-    scannedAt: new Date(0).toISOString()
-  });
-
-  assert.deepEqual(input.requests, expected.requests);
-  assert.deepEqual(input.storage, expected.storage);
-  assert.deepEqual(input.fingerprintEvents, expected.fingerprintEvents);
-});
-
-test("pageGraphGraphmlToScanResult preserves real-schema provenance through the adapter", () => {
-  const graphml = readFileSync(path.join(PAGEGRAPH_FIXTURE_DIR, "schema-provenance.graphml"), "utf8");
-  const result = pageGraphGraphmlToScanResult(graphml, {
-    requestedUrl: "https://example.com/?token=secret",
-    finalUrl: "https://example.com/",
-    scannedAt: new Date(0).toISOString(),
-    trackerMatcher: undefined
-  });
-
-  assert.equal(result.summary.totalRequests, 2);
-  assert.equal(result.summary.knownTrackerRequests, 1);
-  assert.equal(result.requests[1].method, "OTHER");
-  assert.equal(result.requests[1].url, "https://google-analytics.com/{seg}?cid=&%5Bredacted%5D=");
-  assert.equal(result.requests[1].provenance?.scriptDomain, "{label}.example.net");
-  assert.equal(result.requests[1].provenance?.injectedByDomain, "{label}.example.net");
-  assert.equal(result.warnings.some((warning) => warning.includes("not script-to-request causality")), false);
-});
-
-test("pageGraphGraphmlToAdapterInput reads the current capture schema (type on the start edge, request-error completions, id-keyed identity)", () => {
-  const graphml = readFileSync(path.join(PAGEGRAPH_FIXTURE_DIR, "schema-current.graphml"), "utf8");
-  const input = pageGraphGraphmlToAdapterInput(graphml, {
-    requestedUrl: "https://news.example/",
-    finalUrl: "https://news.example/",
-    scannedAt: new Date(0).toISOString()
-  });
-
-  // Blink's human-readable names on the "request start" edge fold into the
-  // Playwright vocabulary; the fixture URLs are extensionless so a value of
-  // "image"/"stylesheet" proves the type came from the edge, not URL guessing.
-  const requests = input.requests ?? [];
-  const byId = new Map(requests.map((request) => [request.requestId, request]));
-  assert.equal(byId.get("req-img")?.resourceType, "image");
-  assert.equal(byId.get("req-css")?.resourceType, "stylesheet");
-  assert.equal(byId.get("req-beacon-1")?.resourceType, "xhr");
-  // The fixture hand-writes numeric values into the request-edge "status"
-  // attribute, which the real producer never does (see the real-capture guard
-  // below). Whatever that attribute holds, it is a lifecycle token slot, not
-  // an HTTP response code, so no request may carry an invented status.
-  assert.equal(
-    requests.every((request) => request.status === undefined),
-    true,
-    "PageGraph request edges carry no HTTP status"
-  );
-
-  // Two distinct requests sharing URL, method, and timestamp are kept apart by
-  // the graph's own request id.
-  assert.equal(requests.length, 4);
-  assert.equal(requests.filter((request) => request.url === "https://tracker.example/collect").length, 2);
-
-  const report = pageGraphGraphmlToScanResult(graphml, {
-    requestedUrl: "https://news.example/",
-    finalUrl: "https://news.example/",
-    scannedAt: new Date(0).toISOString()
-  });
-  assert.equal(report.requests[1].status, null, "PageGraph supplies no HTTP status for a failed request");
-});
-
 test("PageGraph request-edge status is a lifecycle token, so no HTTP status is invented from a real capture", () => {
   const graphml = readFileSync(path.join(PAGEGRAPH_FIXTURE_DIR, "real-wikipedia-2026-07-19.graphml"), "utf8");
-  const options = {
-    requestedUrl: "https://www.wikipedia.org/",
-    finalUrl: "https://www.wikipedia.org/",
-    scannedAt: new Date(0).toISOString()
-  };
 
   // The committed 0.7.7 capture declares status as a string and only ever
   // writes the lifecycle vocabulary into it. If this stops holding, the
@@ -232,10 +81,10 @@ test("PageGraph request-edge status is a lifecycle token, so no HTTP status is i
   );
   assert.deepEqual([...statusValues].sort(), ["complete", "started"]);
 
-  const requests = pageGraphGraphmlToStrictAdapterInput(graphml, options).requests ?? [];
+  const requests = pageGraphGraphmlToStrictAdapterInput(graphml).requests ?? [];
   assert.equal(requests.length, 5);
   assert.equal(
-    requests.every((request) => request.status === undefined),
+    requests.every((request) => !("status" in request)),
     true
   );
 
@@ -243,10 +92,10 @@ test("PageGraph request-edge status is a lifecycle token, so no HTTP status is i
   // HTTP response code, and must never reach the report as one. Without this
   // the strict importer publishes "204" as a request's HTTP status.
   const numericStatusGraphml = graphml.replaceAll(">complete<", ">204<");
-  const numericStatusRequests = pageGraphGraphmlToStrictAdapterInput(numericStatusGraphml, options).requests ?? [];
+  const numericStatusRequests = pageGraphGraphmlToStrictAdapterInput(numericStatusGraphml).requests ?? [];
   assert.equal(numericStatusRequests.length, 5);
   assert.equal(
-    numericStatusRequests.every((request) => request.status === undefined),
+    numericStatusRequests.every((request) => !("status" in request)),
     true,
     "a numeric lifecycle token must not be published as an HTTP status"
   );
@@ -271,12 +120,6 @@ test("normalizePageGraphResourceType folds Blink names into the Playwright vocab
   assert.equal(normalizePageGraphResourceType(""), "other");
 });
 
-const WIKIPEDIA_OPTIONS = {
-  requestedUrl: "https://www.wikipedia.org/",
-  finalUrl: "https://www.wikipedia.org/",
-  scannedAt: new Date(0).toISOString()
-};
-
 /**
  * The real capture with one more `insert node` edge from script n12981 to
  * image n232. The parser created and inserted n232 at 197 ms and its request
@@ -292,7 +135,7 @@ function wikipediaWithScriptInsert(timestamp: string): string {
 }
 
 function imageRequestProvenance(graphml: string) {
-  const requests = pageGraphGraphmlToStrictAdapterInput(graphml, WIKIPEDIA_OPTIONS).requests ?? [];
+  const requests = pageGraphGraphmlToStrictAdapterInput(graphml).requests ?? [];
   const request = requests.find((candidate) => candidate.requestId === "2");
   assert.ok(request, "the image request is in the capture");
   return request.provenance;
@@ -312,7 +155,9 @@ test("a script is credited with an element's request only through a DOM edge at 
   assert.equal(earlier?.scriptId, "15", "an insertion before the request credits its script");
 
   const sameMillisecond = imageRequestProvenance(wikipediaWithScriptInsert("207"));
-  assert.equal(sameMillisecond?.scriptId, "15", "the capture cannot order within a millisecond, so equal counts as before");
+  assert.equal(sameMillisecond?.scriptId, undefined, "event 900001 came after 4097 at the same timestamp");
+  const preceding = wikipediaWithScriptInsert("207").replace(">900001</data>", ">4095</data>");
+  assert.equal(imageRequestProvenance(preceding)?.scriptId, "15");
 });
 
 test("a DOM edge whose time cannot be read credits no script", () => {
@@ -322,19 +167,13 @@ test("a DOM edge whose time cannot be read credits no script", () => {
   }
 });
 
-test("without a request timestamp no DOM edge can be ordered, so no script is credited", () => {
-  // The strict importer refuses a request with no timestamp; the legacy
-  // viewer reads one, so the order rule must hold there too.
+test("a missing request timestamp prevents strict attribution", () => {
   const graphml = wikipediaWithScriptInsert("150").replace(
     '<data key="d26">207</data><data key="d30">2</data>',
     '<data key="d30">2</data>'
   );
   assert.notEqual(graphml, wikipediaWithScriptInsert("150"), "the request timestamp was removed");
-  const request = (pageGraphGraphmlToAdapterInput(graphml, WIKIPEDIA_OPTIONS).requests ?? []).find(
-    (candidate) => candidate.requestId === "2"
-  );
-  assert.ok(request);
-  assert.equal(request.provenance?.scriptId, undefined);
+  assert.throws(() => strictRequests(graphml), /timestamp/);
 });
 
 const WIKIPEDIA_GRAPHML = () =>
@@ -349,23 +188,20 @@ function withFirstRequestStartLabel(label: string): string {
 }
 
 const strictRequests = (graphml: string) =>
-  pageGraphGraphmlToStrictAdapterInput(graphml, WIKIPEDIA_OPTIONS).requests ?? [];
+  pageGraphGraphmlToStrictAdapterInput(graphml).requests ?? [];
 
 test("an XML character reference reads as the character it names, so no request is lost", () => {
   assert.equal(strictRequests(WIKIPEDIA_GRAPHML()).length, 5);
   assert.equal(strictRequests(withFirstRequestStartLabel("request&#32;start")).length, 5, "decimal reference");
   assert.equal(strictRequests(withFirstRequestStartLabel("&#x72;equest start")).length, 5, "hexadecimal reference");
-  assert.equal(
-    (pageGraphGraphmlToAdapterInput(withFirstRequestStartLabel("request&#32;start"), WIKIPEDIA_OPTIONS).requests ?? []).length,
-    5,
-    "the legacy reader decodes it too"
-  );
 });
 
 test("references decode in one pass, so an escaped reference stays literal text", () => {
   // "&amp;#32;" is the text "&#32;", not a space: decoding twice would turn
   // this label into "request start" and invent a request.
-  assert.equal(strictRequests(withFirstRequestStartLabel("request&amp;#32;start")).length, 4);
+  const escaped = withFirstRequestStartLabel("request&amp;#32;start");
+  assert.throws(() => strictRequests(escaped), /matching start/);
+  assert.equal(strictRequests(escaped.replace(/<edge id="e11289".*?<\/edge>/, "")).length, 4);
 });
 
 test("strict import refuses an entity it cannot read", () => {
@@ -375,7 +211,7 @@ test("strict import refuses an entity it cannot read", () => {
       { message: PAGEGRAPH_R2_ENTITY_REFUSAL },
       label
     );
-    assert.doesNotThrow(() => pageGraphGraphmlToAdapterInput(withFirstRequestStartLabel(label), WIKIPEDIA_OPTIONS), label);
+    assert.doesNotThrow(() => parseGraphmlRecords(withFirstRequestStartLabel(label)), label);
   }
 });
 
@@ -386,7 +222,7 @@ test("strict import refuses a character reference outside the XML character rang
       { message: PAGEGRAPH_R2_CHARACTER_REFERENCE_REFUSAL },
       label
     );
-    assert.doesNotThrow(() => pageGraphGraphmlToAdapterInput(withFirstRequestStartLabel(label), WIKIPEDIA_OPTIONS), label);
+    assert.doesNotThrow(() => parseGraphmlRecords(withFirstRequestStartLabel(label)), label);
   }
 });
 
@@ -428,7 +264,6 @@ test("a comment can neither hide a record nor invent one", () => {
     '<!-- <edge id="e900003" source="n48" target="n4096"><data key="d9">request start</data></edge> -->\n</graph>'
   );
   assert.equal(strictRequests(invented).length, 5);
-  assert.equal((pageGraphGraphmlToAdapterInput(invented, WIKIPEDIA_OPTIONS).requests ?? []).length, 5);
 });
 
 /**
@@ -441,7 +276,7 @@ test("a comment can neither hide a record nor invent one", () => {
 test("a comment opener left behind by comment removal refuses the file instead of inventing or hiding a record", () => {
   const graphml = WIKIPEDIA_GRAPHML();
   const legacyRequests = (source: string) =>
-    (pageGraphGraphmlToAdapterInput(source, WIKIPEDIA_OPTIONS).requests ?? []).length;
+    parseGraphmlRecords(source).filter(record => record.fields["edge type"] === "request start").length;
   const refusal = { message: PAGEGRAPH_MALFORMED_COMMENT_REFUSAL };
   const edge = '<edge id="e900003" source="n48" target="n4096"><data key="d9">request start</data></edge>';
 
@@ -451,7 +286,6 @@ test("a comment opener left behind by comment removal refuses the file instead o
   assert.throws(() => strictRequests(invented), refusal);
   assert.throws(() => legacyRequests(invented), refusal);
   assert.throws(() => parseGraphmlRecords(invented), refusal);
-  assert.throws(() => extractPageGraphRootUrl(invented), refusal);
 
   // The same opener assembled around the capture's own records. Removing
   // comments until none remained would have hidden every request after it.
@@ -524,4 +358,53 @@ test("the request-count refusal is exported as the approved sentence", () => {
     PAGEGRAPH_R2_REQUEST_COUNT_REFUSAL,
     "PageGraph r2 import extracted a different number of requests than the capture's request-start edges."
   );
+});
+
+function withDescription(name: "schema-provenance" | "schema-current") {
+  const fixture = readFileSync(path.join(PAGEGRAPH_FIXTURE_DIR, name + ".graphml"), "utf8");
+  const description = WIKIPEDIA_GRAPHML().match(/<desc>.*?<\/desc>/)![0];
+  const root = '<node id="root"><data key="nodeType">DOM root</data><data key="url">https://www.wikipedia.org/</data></node>';
+  return fixture.replace("<key ", description + "<key ").replace("</graph>", root + "</graph>");
+}
+
+test("strict import retains distinct request ids, lifecycle events and explicit actors", () => {
+  const current = strictRequests(withDescription("schema-current"));
+  assert.equal(current.length, 4);
+  assert.equal(current.filter(row => row.url === "https://tracker.example/collect").length, 2);
+  assert.ok(current.every(row => !("status" in row)));
+  assert.equal(normalizePageGraphResourceType("XMLHttpRequest"), "xhr");
+  const trace = withDescription("schema-provenance");
+  const expected = JSON.parse(readFileSync(path.join(PAGEGRAPH_FIXTURE_DIR, "schema-provenance.expected.json"), "utf8"));
+  assert.deepEqual(strictRequests(trace), expected.requests);
+  const actor = strictRequests(trace).find(row => row.requestId === "req-tracker")?.provenance;
+  assert.equal(actor?.scriptDomain, "tags.example.net");
+  assert.equal(actor?.injectedByDomain, "loader.example.net");
+  const embedded = trace.replace("https://loader.example.net/", "caption https://loader.example.net/");
+  assert.equal(strictRequests(embedded).find(row => row.requestId === "req-tracker")?.provenance?.injectedByUrl, undefined);
+});
+
+test("unclosed, nested and orphaned graph observations cannot look complete", () => {
+  const graph = WIKIPEDIA_GRAPHML();
+  for (const incomplete of [
+    graph.slice(0, graph.indexOf('<edge id="e13137"')),
+    graph.replace('<node id="n1">', '<node id="n1">'.repeat(10_000)),
+    graph.replace('<edge id="e4097"', '<edge id="extra"><edge id="e4097"')
+  ]) assert.throws(() => strictRequests(incomplete), /complete GraphML/);
+  assert.throws(() => strictRequests(graph.replace(/<edge id="e4097".*?<\/edge>/, "")), /matching start/);
+});
+
+test("the last source setter and the execution chain identify external scripts without URL fields", () => {
+  // Script n12981 loads n13086 through element n13079. The second script
+  // sends a request. The two URLs are on resources, not on the script nodes.
+  const source = '<edge id="e13082a" source="n12981" target="n13079">' +
+    '<data key="d9">set attribute</data><data key="d2">src</data><data key="d26">369</data></edge>';
+  const graph = WIKIPEDIA_GRAPHML().replace("</graph>", source + "</graph>")
+    .replace('id="e13137" source="n48"', 'id="e13137" source="n13086"');
+  const requests = strictRequests(graph);
+  assert.equal(requests[3].provenance?.scriptUrl, requests[2].url);
+  assert.equal(requests[4].provenance?.scriptUrl, requests[3].url);
+  assert.equal(requests[4].provenance?.injectedByUrl, requests[2].url);
+  const late = graph.replace(/(<edge id="e13084".*?<data key="d26">)370/, (_, before) => before + "400");
+  assert.notEqual(late, graph);
+  assert.equal(strictRequests(late)[4].provenance?.scriptUrl, undefined);
 });

@@ -1,3 +1,5 @@
+import { isLikelyBotWallPage } from "./bot-wall-classifier";
+import { PAGEGRAPH_FRAME_SCOPE, PAGEGRAPH_LOCAL_URLS, PAGEGRAPH_DELIVERY, PAGEGRAPH_NO_ADDRESS } from "./pagegraph-notices";
 import { normalizePageGraphRequests } from "./pagegraph-adapter";
 import { PAGEGRAPH_UNSUPPORTED_CAPTURE_LOSS_FAMILIES } from "./capture-loss-detail-contract";
 import {
@@ -22,7 +24,6 @@ import { MAX_RECORDED_REQUESTS } from "./scan-runtime";
 import { buildFingerprints } from "./scan-report-v2-fingerprints";
 import {
   R2_NAVIGATION_STATUS_UNREPRESENTABLE,
-  R2_REQUEST_STATUS_UNREPRESENTABLE,
   isHttpStatusCode,
   normalizeHttpStatusForScanReportV2R2
 } from "./scan-report-v2-http-status";
@@ -55,7 +56,7 @@ import {
   PAGEGRAPH_R2_EXPECTED_DETECTORS,
   PAGEGRAPH_R2_METHODOLOGY_VERSION
 } from "./scan-report-v2-r2-producer-contract";
-import type { NetworkRequestProvenance, NetworkRequestRecord } from "./types";
+import type { NetworkRequestProvenance } from "./types";
 import { isRecord } from "./guards";
 
 /** Exact sidecar contract accepted by the browser-safe PageGraph r2 importer. */
@@ -74,8 +75,6 @@ const PAGEGRAPH_SELF_REPORTED_DISCLOSURE =
   "PageGraph browser and environment conditions, pagegraph-crawl version and source revision, sanitizer identity, and quality and coverage declarations are self-reported by the supplied metadata sidecar, not cryptographic proof or artifact-derived attestation; the GraphML description independently binds only schema, root URL, capture date, and duration.";
 const PAGEGRAPH_UNSUPPORTED_DISCLOSURE =
   "PageGraph r2 imports emit request observations only. Cookie, storage, fingerprinting, detector, and consent evidence are unsupported and explicitly censored.";
-const PAGEGRAPH_NO_CAUSALITY_DISCLOSURE =
-  "No PageGraph request provenance was supplied. This report can show observed requests but not script-to-request causality.";
 
 const UNSUPPORTED_COVERAGE = Object.freeze({ outcome: "unsupported" as const });
 const UNSUPPORTED_FAMILIES = PAGEGRAPH_UNSUPPORTED_CAPTURE_LOSS_FAMILIES;
@@ -366,26 +365,7 @@ export function buildPageGraphScanReportV2R2(
     throw new Error("PageGraph artifacts must be valid UTF-8 GraphML.");
   }
 
-  const parserWarnings: string[] = [];
-  const parsed = pageGraphGraphmlToStrictAdapterInput(graphml, {
-    requestedUrl: metadata.capture.requestedUrl,
-    finalUrl: metadata.capture.finalUrl,
-    scannedAt: metadata.capture.scannedAt,
-    pageTitle: metadata.capture.pageTitle,
-    status: metadata.quality.status,
-    durationMs: metadata.capture.durationMs,
-    chromiumVersion: `Brave/${metadata.capture.browser.version} Chromium/${metadata.capture.browser.chromiumVersion}`,
-    userAgent: metadata.capture.browser.userAgent,
-    timezone: metadata.capture.timezone,
-    locale: metadata.capture.locale,
-    language: metadata.capture.language,
-    device: metadata.capture.device.kind,
-    viewport: metadata.capture.device.viewport,
-    gpcEnabled: metadata.capture.gpc,
-    headless: metadata.capture.headless,
-    scannerEgress: metadata.capture.egress.label,
-    warnings: parserWarnings
-  });
+  const parsed = pageGraphGraphmlToStrictAdapterInput(graphml);
   if (canonicalHttpUrl(parsed.graphRootUrl) !== metadata.capture.finalUrl) {
     throw new Error("PageGraph root URL does not match capture.finalUrl.");
   }
@@ -403,21 +383,18 @@ export function buildPageGraphScanReportV2R2(
   }
 
   const rawObservations = parsed.requests ?? [];
-  assertPageGraphRequestStatusVocabulary(rawObservations);
   const normalizationWarnings = [
     PAGEGRAPH_DISCLOSURE,
     PAGEGRAPH_SELF_REPORTED_DISCLOSURE,
     PAGEGRAPH_UNSUPPORTED_DISCLOSURE,
+    PAGEGRAPH_DELIVERY,
     ...(parsed.warnings ?? [])
   ];
   const firstPartyDomain = new URL(metadata.capture.finalUrl).hostname;
-  const normalized = normalizePageGraphRequests(
-    rawObservations,
-    firstPartyDomain,
-    normalizationWarnings,
-    undefined,
-    { requireTimestamps: true, aggregateInvalidWarnings: true }
-  );
+  const webCandidates = rawObservations.filter(row => !/^(?:data|blob|about):/i.test(row.url));
+  if (webCandidates.length < rawObservations.length) normalizationWarnings.push(PAGEGRAPH_LOCAL_URLS);
+  if (parsed.frameMarkers) normalizationWarnings.push(PAGEGRAPH_FRAME_SCOPE);
+  const normalized = normalizePageGraphRequests(webCandidates, firstPartyDomain, normalizationWarnings);
   for (const request of normalized) {
     if (request.startedAtMs > metadata.capture.durationMs) {
       throw new Error(`PageGraph request ${request.id} starts after the declared capture duration.`);
@@ -425,20 +402,20 @@ export function buildPageGraphScanReportV2R2(
   }
 
   const retainedSource = normalized.slice(0, MAX_RECORDED_REQUESTS);
-  const statusNormalized = normalizePageGraphR2HttpStatuses(metadata.quality.status, retainedSource);
+  const statusNormalized = normalizePageGraphNavigation(metadata.quality.status);
   const qualityFacts = buildQualityFacts(
     metadata,
-    rawObservations.length - normalized.length,
+    webCandidates.length - normalized.length,
     Math.max(0, normalized.length - MAX_RECORDED_REQUESTS),
     statusNormalized.status,
-    statusNormalized.captureLoss
+    statusNormalized.captureLoss, parsed.frameMarkers, normalized.length
   );
-  const retained = statusNormalized.requests;
+  const retained = retainedSource;
   if (
     retained.length > 0 &&
     retained.every((request) => !hasHumanReadableProvenance(request.provenance))
   ) {
-    normalizationWarnings.push(PAGEGRAPH_NO_CAUSALITY_DISCLOSURE);
+    normalizationWarnings.push(PAGEGRAPH_NO_ADDRESS);
   }
   const privacyCounters = emptyRedactionCounters();
   const subject = {
@@ -636,26 +613,7 @@ function validateDetectorDeclaration(value: unknown): void {
   }
 }
 
-function assertPageGraphRequestStatusVocabulary(requests: Array<{ status?: number | null }>): void {
-  for (const [index, request] of requests.entries()) {
-    // PageGraph uses zero for a request-error completion; the adapter turns
-    // that non-HTTP sentinel into null. Every other numeric value must obey
-    // the real three-digit status grammar before r2 normalization.
-    if (
-      request.status !== undefined &&
-      request.status !== null &&
-      request.status !== 0 &&
-      !isHttpStatusCode(request.status)
-    ) {
-      throw new Error(`PageGraph request ${index + 1} HTTP status must be 0, null, or an integer from 100 through 999.`);
-    }
-  }
-}
-
-function normalizePageGraphR2HttpStatuses(
-  navigationStatus: number | null,
-  requests: NetworkRequestRecord[]
-): { status: number | null; requests: NetworkRequestRecord[]; captureLoss: CaptureLossEntry[] } {
+function normalizePageGraphNavigation(navigationStatus: number | null) {
   const navigation = normalizeHttpStatusForScanReportV2R2(navigationStatus, "PageGraph quality HTTP status");
   const captureLoss: CaptureLossEntry[] = [];
   if (navigation.unrepresentable) {
@@ -668,26 +626,7 @@ function normalizePageGraphR2HttpStatuses(
     });
   }
 
-  let requestStatusLoss = 0;
-  const normalizedRequests = requests.map((request, index) => {
-    const normalized = normalizeHttpStatusForScanReportV2R2(
-      request.status,
-      `PageGraph request ${index + 1} HTTP status`
-    );
-    if (normalized.unrepresentable) requestStatusLoss += 1;
-    return { ...request, status: normalized.status };
-  });
-  if (requestStatusLoss > 0) {
-    captureLoss.push({
-      family: "requests",
-      phaseId: 0,
-      kind: "dropped",
-      count: requestStatusLoss,
-      detail: R2_REQUEST_STATUS_UNREPRESENTABLE
-    });
-  }
-
-  return { status: navigation.status, requests: normalizedRequests, captureLoss };
+  return { status: navigation.status, captureLoss };
 }
 
 function buildQualityFacts(
@@ -695,7 +634,9 @@ function buildQualityFacts(
   invalidRequestsDropped: number,
   publicRequestsClipped: number,
   status: number | null,
-  statusCaptureLoss: CaptureLossEntry[]
+  statusCaptureLoss: CaptureLossEntry[],
+  frameMarkers: number,
+  totalRequests: number
 ): QualityFacts {
   const captureLoss: CaptureLossEntry[] = UNSUPPORTED_FAMILIES.map((family) => ({
     family,
@@ -707,6 +648,10 @@ function buildQualityFacts(
     detail: "pagegraph-unsupported"
   }));
   captureLoss.push(...statusCaptureLoss.map((entry) => ({ ...entry })));
+  if (frameMarkers) {
+    // The count is of scope markers. The number of missing requests is unknowable.
+    captureLoss.push({ family: "requests", phaseId: 0, kind: "dropped", count: frameMarkers, detail: "pagegraph-frame-scope" });
+  }
   const budgetsExhausted: string[] = [];
   const requests = metadata.quality.families.requests;
   if (requests.outcome === "censored") {
@@ -740,7 +685,9 @@ function buildQualityFacts(
   }
   return {
     status,
-    botWallTitleMatched: metadata.quality.botWallTitleMatched,
+    botWallTitleMatched: metadata.quality.botWallTitleMatched || isLikelyBotWallPage({
+      pageTitle: metadata.capture.pageTitle, status, navigationSettled: metadata.quality.navigationSettled, totalRequests
+    }),
     navigationSettled: metadata.quality.navigationSettled,
     budgetsExhausted,
     captureLoss
@@ -805,11 +752,12 @@ function exactRecord(
   if (!isRecord(value)) throw new Error(`PageGraph ${label} must be an object.`);
   const actual = Object.keys(value).sort();
   const required = optionalLast ? keys.slice(0, -1) : keys;
-  if (required.some((key) => !Object.prototype.hasOwnProperty.call(value, key))) {
-    throw new Error(`PageGraph ${label} is missing required fields.`);
-  }
-  if (actual.some((key) => !keys.includes(key))) {
-    throw new Error(`PageGraph ${label} contains an unknown field.`);
+  const missing = required.find(key => !Object.prototype.hasOwnProperty.call(value, key));
+  if (missing) throw new Error(`PageGraph ${label} is missing required fields including ${missing}.`);
+  const extra = actual.find(key => !keys.includes(key));
+  if (extra !== undefined) {
+    const hint = /^[a-zA-Z][a-zA-Z0-9_]{0,48}$/.test(extra) ? " (" + extra + ")" : "";
+    throw new Error(`PageGraph ${label} contains an unknown field${hint}.`);
   }
   return value;
 }
