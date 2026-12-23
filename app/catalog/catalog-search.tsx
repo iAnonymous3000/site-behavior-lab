@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useAnnouncedValue } from "../_hooks/use-announced-value";
 import type { TrackerCatalogRecord } from "@/lib/tracker-catalog";
+import tables from "@/app/catalog/catalog-table.module.css";
 import styles from "./catalog.module.css";
 
 type Props = {
@@ -58,7 +59,7 @@ export function CatalogSearch({ records }: Props) {
 
       {visible.length > 0 ? (
         <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Known-service catalog results">
-          <table className={styles.table}>
+          <table className={`${styles.table} ${tables.responsive}`}>
             <caption className="visually-hidden">
               Catalogued service domains matching the current filter, with their named service,
               functional label and review status.
@@ -75,14 +76,14 @@ export function CatalogSearch({ records }: Props) {
             <tbody>
               {visible.map((record) => (
                 <tr key={record.domain}>
-                  <td><code>{record.domain}</code></td>
-                  <td>{record.entity}</td>
-                  <td>{record.category}</td>
-                  <td>
+                  <td data-label="Domain"><code>{record.domain}</code></td>
+                  <td data-label="Named service">{record.entity}</td>
+                  <td data-label="Functional label">{record.category}</td>
+                  <td data-label="Review">
                     <span>{record.provenance.reviewedAt}</span>
                     <small>{record.provenance.reviewer}</small>
                   </td>
-                  <td>
+                  <td data-label="Entity reference">
                     {record.provenance.entityReferences.map((reference) => (
                       <a key={reference.url} href={reference.url} rel="noreferrer">{reference.title}</a>
                     ))}

@@ -1,0 +1,39 @@
+/* Keep column headings available to screen readers when each catalog row
+   becomes a vertical list of fields. The repeated labels are visual only. */
+@media screen and (max-width: 760px) {
+  :global(.da) table.responsive,
+  :global(.da) .responsive :is(tbody, tr, td) {
+    display: block;
+    min-width: 0;
+    width: auto;
+  }
+
+  :global(.da) .responsive thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  :global(.da) .responsive tbody tr {
+    padding-block: 12px;
+    border-bottom: 1px solid var(--a-rule);
+  }
+
+  :global(.da) .responsive tbody td {
+    margin: 0;
+    padding: 5px 0;
+    border: 0;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  :global(.da) .responsive tbody td::before {
+    content: attr(data-label) / "";
+    display: block;
+    font: 600 .875rem/1.45 var(--a-sans);
+    color: var(--a-slate);
+  }
+}

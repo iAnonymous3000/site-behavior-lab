@@ -371,6 +371,11 @@ test("CatalogExplorerV3 deduplicates parent + subsidiary requests, uses full-cou
     (type, props) => type === "button" && props.children === "Retry lookup"
   );
   (retryBtn.onClick as () => void)();
+  const pending = stateView.render();
+  assert.ok(pending.includes(QUERYING) && pending.includes("Retry lookup"));
+  const held = stateView.findElement((type, props) => type === "button" && props.children === "Retry lookup");
+  assert.equal(held["aria-disabled"], true);
+  (held.onClick as () => void)();
   const afterRetry = await stateView.waitFor((m) => m.includes("99 baseline requests"), "retry succeeds");
   assert.equal(afterRetry.includes(UNAVAILABLE), false);
   resolveHanging(new Response("{}", { status: 503 }));

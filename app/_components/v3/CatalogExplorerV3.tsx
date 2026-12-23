@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
+import tables from "@/app/catalog/catalog-table.module.css";
 import { ResultStatusV3 } from "./ResultStatusV3";
 import { fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { catalogImpactV3 } from "@/lib/v3/catalog-impact";
@@ -67,11 +68,14 @@ export function CatalogExplorerV3({
   const [unlisted, setUnlisted] = useState<string | null>(null);
   const [invalidLink, setInvalidLink] = useState(false);
   const section = useRef<HTMLElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const result = useRef<HTMLDivElement>(null);
   const liveCache = useRef(new Map<string, EntityFootprintResultV3>());
   const [lookup, setLookup] = useState<{
     selection: string[];
     simulation: ReturnType<typeof catalogImpactV3>;
     fromSnapshot: boolean;
+    retrying?: boolean;
   } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const entityParentByLower = useMemo(
@@ -115,6 +119,11 @@ export function CatalogExplorerV3({
     if (selectedVendors.length === 0) return;
     const controller = new AbortController();
     const { signal } = controller;
+    function finish(simulation: ReturnType<typeof catalogImpactV3>, fromSnapshot: boolean) {
+      if (signal.aborted) return;
+      if (simulation && retry.current?.matches(":focus")) result.current?.focus();
+      setLookup({ selection: selectedVendors, simulation, fromSnapshot });
+    }
     async function lookupSelection() {
       const live = liveCache.current;
       // A subset can reuse the same lookup. Adding a vendor requires a
@@ -147,7 +156,7 @@ export function CatalogExplorerV3({
       if (footprints.size === selectedVendors.length) {
         const simulation = catalogImpactV3(footprints, entityParentByLower);
         if (simulation) {
-          setLookup({ selection: selectedVendors, simulation, fromSnapshot: false });
+          finish(simulation, false);
           return;
         }
         // Different live revisions must be fetched again on retry.
@@ -162,15 +171,14 @@ export function CatalogExplorerV3({
         new Map(selectedVendors.map((name) => [name, buildVendorFootprintFromSnapshotV3(snapshot, name, entityParentByLower)])),
         entityParentByLower
       );
-      setLookup({ selection: selectedVendors, simulation, fromSnapshot: true });
+      finish(simulation, true);
     }
-    void lookupSelection().catch(() => {
-      if (!signal.aborted) setLookup({ selection: selectedVendors, simulation: null, fromSnapshot: false });
-    });
+    void lookupSelection().catch(() => finish(null, false));
     return () => controller.abort();
   }, [selectedVendors, entityParentByLower, retryNonce, unlisted]);
 
-  const isResolvingVendor = lookup?.selection !== selectedVendors;
+  const retrying = lookup?.selection === selectedVendors && lookup.retrying === true;
+  const isResolvingVendor = retrying || lookup?.selection !== selectedVendors;
   const simulation = isResolvingVendor ? null : lookup?.simulation;
   const displayName = (name: string) => name === unlisted ? "Service not in the current catalog" : name;
   const summary = isResolvingVendor ? "Querying corpus footprint…"
@@ -186,10 +194,12 @@ export function CatalogExplorerV3({
   }
 
   function retryLookup() {
-    setLookup(null);
+    if (isResolvingVendor) return;
+    setLookup({ selection: selectedVendors, simulation: null, fromSnapshot: false, retrying: true });
     setRetryNonce((n) => n + 1);
   }
 
+  const matches = filtered.length + (filtered.length === 1 ? " matching entity" : " matching entities");
   const SubHeading = embedded ? "h3" : "h2";
 
   return (
@@ -231,9 +241,9 @@ export function CatalogExplorerV3({
       </div>
 
       {invalidLink && <p role="alert">This service link is invalid. Choose a service below.</p>}
-      <ResultStatusV3 message={selectedVendors.length ? summary : ""} />
+      <span className="visually-hidden" role="status" aria-atomic="true">{selectedVendors.length ? summary : ""}</span>
       {selectedVendors.length > 0 && (
-        <div id="catalog-impact" tabIndex={-1} className={styles.calloutBand}>
+        <div ref={result} id="catalog-impact" tabIndex={-1} className={styles.calloutBand}>
           <div className={styles.heroHeader}>
             <div>
               <SubHeading className={styles.subHeading} style={{ marginTop: 0 }}>
@@ -242,8 +252,8 @@ export function CatalogExplorerV3({
               <p className={styles.subtitle} style={{ marginTop: 4 }}>{summary}</p>
             </div>
             <div className={styles.actionsRow}>
-              {!simulation && !isResolvingVendor && (
-                <button type="button" className={styles.btn} onClick={retryLookup}>
+              {!simulation && (!isResolvingVendor || retrying) && (
+                <button ref={retry} aria-disabled={retrying} type="button" className={styles.btn} onClick={retryLookup}>
                   Retry lookup
                 </button>
               )}
@@ -259,7 +269,7 @@ export function CatalogExplorerV3({
           {simulation && simulation.impactedSites.length > 0 ? (
             <div className={styles.tableWrap}>
               <p>A parent match can include other services. Older indexes may omit their names.</p>
-              <table className={styles.table}>
+              <table className={`${styles.table} ${tables.responsive}`}>
                 <thead>
                   <tr>
                     <th>Site</th>
@@ -273,10 +283,10 @@ export function CatalogExplorerV3({
                     const { href, jsonOnly } = publishedReportLink(s.reportId, V3_LOCATION);
                     return (
                       <tr key={s.domain}>
-                        <td className={styles.mono}>{s.domain}</td>
-                        <td>{s.vendors.map(displayName).join(", ")}</td>
-                        <td className={styles.num}>{s.requests === null ? "Unavailable" : s.requests.toLocaleString("en-US")}</td>
-                        <td>
+                        <td data-label="Site" className={styles.mono}>{s.domain}</td>
+                        <td data-label="Vendors / parents">{s.vendors.map(displayName).join(", ")}</td>
+                        <td data-label="Requests" className={styles.num}>{s.requests === null ? "Unavailable" : s.requests.toLocaleString("en-US")}</td>
+                        <td data-label="Report">
                           <a href={href} aria-label={`${jsonOnly ? "Report JSON" : "Inspect report"} for ${s.domain}`} className={styles.link}>{jsonOnly ? "Report JSON" : "Inspect report"}</a>
                         </td>
                       </tr>
@@ -297,11 +307,11 @@ export function CatalogExplorerV3({
         </div>
       )}
 
-      {/* Searchable 180+ Entity Directory */}
       <div className={styles.calloutBand}>
         <SubHeading className={styles.subHeading} style={{ marginTop: 0 }}>
-          Global entity &amp; parent-company register ({filtered.length} matching entities)
+          Global entity &amp; parent-company register ({matches})
         </SubHeading>
+        <ResultStatusV3 message={matches} />
         <div className={styles.formGrid}>
           <label className={styles.fieldLabel}>
             Search entity, parent org, or domain
@@ -358,47 +368,49 @@ export function CatalogExplorerV3({
         </div>
 
         <div className={styles.tableWrap}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>Entity</th>
-                <th>Parent org</th>
-                <th>Category</th>
-                <th>Region</th>
-                <th>Known domains</th>
-                <th>Footprint</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(showAll ? filtered : filtered.slice(0, 60)).map((item) => {
-                const active = selectedVendors.includes(item.entity);
-                return (
-                  <tr key={item.entity}>
-                    <td>
-                      <strong>{item.entity}</strong>
-                    </td>
-                    <td>{item.parentOrg}</td>
-                    <td className={styles.mono}>{item.category}</td>
-                    <td className={styles.mono}>{item.region}</td>
-                    <td className={styles.mono}>{item.domains.join(", ")}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${active ? styles.btnActive : ""}`}
-                        aria-pressed={active}
-                        aria-label={`${active ? "Selected" : "Simulate"} ${item.entity}`}
-                        onClick={() => toggleVendor(item.entity)}
-                      >
-                        {active ? "Selected" : "Simulate"}
-                      </button>
-                      {active && <div><a href="#catalog-impact" className={styles.link}
-                        aria-label={`View matches including ${item.entity}`}>View matches</a></div>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          {filtered.length === 0 ? <p>No catalog entry matches these filters.</p> : (
+            <table className={`${styles.table} ${tables.responsive}`}>
+              <thead>
+                <tr>
+                  <th>Entity</th>
+                  <th>Parent org</th>
+                  <th>Category</th>
+                  <th>Region</th>
+                  <th>Known domains</th>
+                  <th>Footprint</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(showAll ? filtered : filtered.slice(0, 60)).map((item) => {
+                  const active = selectedVendors.includes(item.entity);
+                  return (
+                    <tr key={item.entity}>
+                      <td data-label="Entity">
+                        <strong>{item.entity}</strong>
+                      </td>
+                      <td data-label="Parent org">{item.parentOrg}</td>
+                      <td data-label="Category" className={styles.mono}>{item.category}</td>
+                      <td data-label="Region" className={styles.mono}>{item.region}</td>
+                      <td data-label="Known domains" className={styles.mono}>{item.domains.join(", ")}</td>
+                      <td data-label="Footprint">
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${active ? styles.btnActive : ""}`}
+                          aria-pressed={active}
+                          aria-label={`${active ? "Selected" : "Simulate"} ${item.entity}`}
+                          onClick={() => toggleVendor(item.entity)}
+                        >
+                          {active ? "Selected" : "Simulate"}
+                        </button>
+                        {active && <div><a href="#catalog-impact" className={styles.link}
+                          aria-label={`View matches including ${item.entity}`}>View matches</a></div>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
           {filtered.length > 60 && (
             <p className={styles.subtitle}>
               Showing {showAll ? filtered.length : 60} of {filtered.length} matching services.{" "}

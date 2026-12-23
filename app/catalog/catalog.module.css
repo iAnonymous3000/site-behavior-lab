@@ -28,16 +28,6 @@
   line-height: 1.6;
 }
 
-.back a {
-  color: var(--accent);
-  font-weight: var(--weight-medium);
-  text-decoration: none;
-}
-
-.back a:hover {
-  text-decoration: underline;
-}
-
 .summary {
   display: grid;
   gap: 12px;
@@ -619,6 +609,7 @@
   font: 400 0.94em / 1.4 var(--a-mono);
   overflow-wrap: anywhere;
 }
+:global(.da) .table tbody code { overflow-wrap: break-word; }
 
 :global(.da) .table small {
   color: var(--a-slate);
@@ -661,6 +652,8 @@
   color: var(--a-carbon);
   font: 400 var(--a-t-small) / 1.4 var(--a-sans);
 }
+
+:global(.da) .limitations { overflow-wrap: anywhere; }
 
 :global(.da) .limitations,
 :global(.da) .studyCases,
