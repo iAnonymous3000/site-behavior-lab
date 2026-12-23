@@ -239,6 +239,25 @@ export function extractAllArmEntitiesWithOwnershipV3(input: {
     .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
 }
 
+/** Link labels to request rows only when this visit supports the exact IDs.
+ * A saved total cannot reconstruct which redirect used a missing catalog. */
+export function requestServicesV3(arm: ScanArmV3, firstPartyDomain: string | null, catalogDigest: string) {
+  const rows = new Map<number, ArmEntityWithOwnershipV3[]>();
+  if (!arm.cnameCloaks.length && !arm.network.some(req => req.redirectChain?.length)) return rows;
+  const services = extractAllArmEntitiesWithOwnershipV3({
+    network: arm.network, cnameCloaks: arm.cnameCloaks, firstPartyDomain, catalogDigest,
+    unclassifiedRedirects: hasEntityCatalogV3(catalogDigest) ? undefined : { hosts: new Set(), requests: new Set() }
+  });
+  for (const service of services) {
+    for (const id of service.requestIds ?? []) {
+      const labels = rows.get(id);
+      if (labels) labels.push(service);
+      else rows.set(id, [service]);
+    }
+  }
+  return rows;
+}
+
 /**
  * Extract the COMPLETE deduplicated entity list for a scan arm (including
  * CNAME-uncloaked trackers and third-party redirect hops, deduplicated so an

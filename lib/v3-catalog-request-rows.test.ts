@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { GLOBAL_ENTITY_CATALOG_V3, GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
+import { requestServicesV3, visitFirstPartyV3 } from "./v3/entity-evidence";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -31,6 +32,16 @@ test("the same request can match a child, its parent and a CNAME alias without i
     }
   }];
   arm.network.push({ ...request, id: 3, redirectChain: ["https://x.bidswitch.net/a"] });
+  const services = (digest: string) => requestServicesV3(arm, report.canonicalDomain, digest);
+  const labels = services(report.provenance.engineVersions.entityCatalogDigest);
+  assert.ok(labels.get(request.id)?.some(row => row.entity === "BidSwitch"));
+  assert.ok(labels.get(request.id)?.some(row => row.entity === "Criteo"));
+  assert.equal(labels.get(3)?.some(row => row.entity === "Criteo"), false);
+  const unknown = services("unknown");
+  assert.ok(!unknown.get(request.id)?.some(row => row.entity === "BidSwitch"), "cannot infer a redirect with a newer catalog");
+  assert.ok(unknown.get(request.id)?.some(row => row.entity === "Criteo"), "the alias is recorded explicitly");
+  const ambiguous = { ...arm, network: [...arm.network, request] };
+  assert.equal(requestServicesV3(ambiguous, report.canonicalDomain, report.provenance.engineVersions.entityCatalogDigest).size, 0);
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
   t.after(close);
   await store.indexReport(report, { r2Key: report.reportId, visibility: "corpus" });
@@ -68,6 +79,15 @@ test("the committed catalog and live index count the same report-local request I
   t.after(close);
   for (const report of reports) {
     await store.indexReport(report, { r2Key: report.reportId, visibility: "corpus", source: "verified-seed" });
+    const arm = report.leadArm;
+    const linked = requestServicesV3(arm, visitFirstPartyV3(arm, report.canonicalDomain), report.provenance.engineVersions.entityCatalogDigest);
+    const rows = new Map(arm.network.map(req => [req.id, req]));
+    for (const service of entityFootprintRowsV3(report)) {
+      for (const id of service.requestIds ?? []) {
+        assert.ok(rows.get(id)?.entity?.entity === service.entity || linked.get(id)?.some(item => item.entity === service.entity),
+          `Missing request label for ${report.reportId} · ${id} · ${service.entity}`);
+      }
+    }
   }
   const names = new Set([...Object.keys(rebuilt.entitySiteStats), ...Object.keys(rebuilt.parentOrgSiteStats)]);
   assert.ok(names.size > 0);

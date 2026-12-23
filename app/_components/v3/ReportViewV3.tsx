@@ -30,7 +30,7 @@ import {
   type DeveloperShieldsRuleRowV3
 } from "@/lib/v3/dev-mode";
 import { armCountDisplayV3, countProbeStatusV3, fingerprintCoverageV3, serviceCountDisplayV3, trackingCountDisplayV3 } from "@/lib/v3/count-format";
-import { normalizeFirstPartyRegV3 } from "@/lib/v3/entity-evidence";
+import { normalizeFirstPartyRegV3, requestServicesV3 } from "@/lib/v3/entity-evidence";
 import { hasUnconfirmedDeliveryV3, UNCONFIRMED_DELIVERY_NOTE_V3 } from "@/lib/v3/summary-evidence";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
 import { planV3ReportDownload, reportSiteDomainV3, toPublicScanReportV3 } from "@/lib/v3/public-report";
@@ -276,21 +276,23 @@ export function ReportViewV3({
   // including when the report was opened from a local file.
   const requestRows = useMemo(() => {
     const site = normalizeFirstPartyRegV3(siteDomain, activeArm.network);
+    const services = requestServicesV3(activeArm, siteDomain, catalogDigest);
     return activeArm.network.map((req) => ({
       req,
+      related: services.get(req.id)?.filter(service => service.entity !== req.entity?.entity) ?? [],
       redirects: (req.redirectChain ?? []).map((url) => redactUrlV3(url)).filter(Boolean),
       hasThirdPartyRedirect: extractThirdPartyRedirectHopsV3(req, site).length > 0
     }));
-  }, [activeArm.network, siteDomain]);
+  }, [activeArm, siteDomain, catalogDigest]);
   const hasOtherParties = requestRows.some(row => row.req.thirdParty || row.hasThirdPartyRedirect);
-  const reqOnly3p = thirdPartyChoice ?? hasOtherParties;
+  const reqOnly3p = thirdPartyChoice ?? (hasOtherParties && !reqQuery.trim());
   const filteredRequests = useMemo(() => {
     const q = reqQuery.trim().toLowerCase();
     // Start with the exact rows counted on the card, then apply the table filters.
     const rows = selectedInitiator
       ? selectedInitiator.requestIndexes.map((index) => requestRows[index])
       : requestRows;
-    return rows.filter(({ req, redirects, hasThirdPartyRedirect }) => {
+    return rows.filter(({ req, redirects, related, hasThirdPartyRedirect }) => {
       if (reqOnly3p && !req.thirdParty && !hasThirdPartyRedirect) return false;
       if (reqOnlyShields && !req.shields.matched) return false;
       if (reqPhase !== "all" && req.phase !== reqPhase) return false;
@@ -299,6 +301,7 @@ export function ReportViewV3({
         req.domain.toLowerCase().includes(q) ||
         req.url.toLowerCase().includes(q) ||
         redirects.some((url) => url.toLowerCase().includes(q)) ||
+        related.some(service => service.entity.toLowerCase().includes(q) || service.parentOrg.toLowerCase().includes(q)) ||
         (req.entity?.entity.toLowerCase().includes(q) ?? false) ||
         (req.entity?.parentOrg.toLowerCase().includes(q) ?? false) ||
         (req.shields.rule?.toLowerCase().includes(q) ?? false)
@@ -1126,6 +1129,7 @@ export function ReportViewV3({
             <p className={reportStyles.evidenceIntro}>
               The log includes attempts the browser blocked or handled locally. The totals above exclude those
               destinations but include earlier third-party redirects.
+              {" "}Search includes first-party rows unless you select the third-party filter. One row can match several services through redirects or site aliases.
               {activeVisit.deliveryUnconfirmed && " “Delivery unconfirmed” means the scanner could not verify a response from the final server. The request may still have arrived."}
               {" "}A rule match alone does not show that Shields blocked a request.
               {!lists.label && activeVisit.showCounts && unmatchedBlocks > 0 && (
@@ -1233,7 +1237,7 @@ export function ReportViewV3({
                   </tr>
                 </thead>
                 <tbody>
-                  {pageRequests.map(({ req, redirects }) => (
+                  {pageRequests.map(({ req, redirects, related }) => (
                     <tr key={req.id}>
                       <td className={styles.mono}>
                         {req.method} {req.status ?? "-"}{req.preflightAnsweredLocally ? " (local permission check)" : ""}
@@ -1266,6 +1270,10 @@ export function ReportViewV3({
                             {req.thirdParty ? "Unidentified third party" : "First-party"}
                           </span>
                         )}
+                        {related.map(service => <div key={service.entity}>
+                          Redirect or site alias · <strong>{service.entity}</strong>
+                          {service.parentOrg !== service.entity && <> · {service.parentOrg}</>}
+                        </div>)}
                       </td>
                       <td className={styles.mono}>{stageLabel(req.phase)}</td>
                       <td className={styles.mono}>
