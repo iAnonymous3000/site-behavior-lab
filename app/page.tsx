@@ -1,3 +1,4 @@
+import { REPORT_USE_PARAGRAPH } from "@/lib/claim-boundary";
 import type { ReactNode } from "react";
 import { loadCorpusOverview } from "@/lib/corpus-overview";
 import { loadCommittedCorpusStats } from "@/lib/current-scan-cohort";
@@ -108,6 +109,7 @@ export default async function Home() {
   // rather than homepage JavaScript.
   return (
     <SiteBehaviorApp
+      approvedUse={REPORT_USE_PARAGRAPH}
       corpusHighlights={corpusHighlights}
       homepageDiscovery={homeLibrary(homepageDiscovery)}
       scanDisclosure={<ScanDisclosure />}

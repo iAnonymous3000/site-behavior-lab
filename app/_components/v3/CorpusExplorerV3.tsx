@@ -57,10 +57,12 @@ const comparisonChoices: [ComparisonAxisV3, string][] = [
 ];
 
 export function CorpusExplorerV3({
+  approvedUse,
   initialItems,
   initialStats = null,
   published
 }: {
+  approvedUse?: string | null;
   published?: { version: string; baselines: number; attempted?: number; partial: number };
   initialItems?: IndexedReportRowV3[];
   initialStats?: CorpusOverviewStatsV3 | null;
@@ -485,6 +487,7 @@ export function CorpusExplorerV3({
             <p role="status">Loading report…</p>
           ) : (
             <ReportView
+              approvedUse={approvedUse}
               key={liveResult.report.reportId} embedded report={liveResult.report} expiresAt={liveResult.expiresAt}
               shareActions={
                 <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={styles.btn}>Open share link</a>

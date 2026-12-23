@@ -1,3 +1,4 @@
+import { REPORT_USE_PARAGRAPH } from "@/lib/claim-boundary";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { auditV3Coverage } from "@/lib/v3/measurement-coverage";
@@ -34,7 +35,7 @@ export default function V3HomePage() {
             <li aria-current="page">Website privacy scans</li>
           </ol>
         </nav>
-        <CorpusExplorerV3 published={{
+        <CorpusExplorerV3 approvedUse={REPORT_USE_PARAGRAPH} published={{
           version: sample.scannerVersion, baselines: sample.baselines, attempted: sample.selection?.attempted, partial: network.reported.partial
         }} />
       </div>

@@ -1,3 +1,4 @@
+import { REPORT_USE_PARAGRAPH } from "@/lib/claim-boundary";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Metadata } from "next";
@@ -156,7 +157,7 @@ export default async function V3ReportPage(context: {
             <li aria-current="page">{report.canonicalDomain}</li>
           </ol>
         </nav>
-        <ReportViewV3 report={sharePageValuesV3(report)} expiresAt={expiresAt} publishedFiles={saved.files} />
+        <ReportViewV3 approvedUse={REPORT_USE_PARAGRAPH} report={sharePageValuesV3(report)} expiresAt={expiresAt} publishedFiles={saved.files} />
       </div>
     </SiteChrome>
   );

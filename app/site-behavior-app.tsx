@@ -90,6 +90,7 @@ export type CorpusHighlights = {
 };
 
 type SiteBehaviorAppProps = {
+  approvedUse?: string | null;
   corpusHighlights?: CorpusHighlights | null;
   /** Small server-selected homepage payload; never the full report manifest. */
   homepageDiscovery?: HomeLibrary | null;
@@ -106,6 +107,7 @@ type SiteBehaviorAppProps = {
 };
 
 export function SiteBehaviorApp({
+  approvedUse,
   corpusHighlights = null,
   homepageDiscovery = null,
   scanDisclosure = null,
@@ -502,6 +504,7 @@ export function SiteBehaviorApp({
           <ReportBoundary key={activeV3Report.reportId} permalink={activeV3Permalink}>
             <Suspense fallback={<p className="muted">Preparing your report…</p>}>
               <LazyReportViewV3
+                approvedUse={approvedUse}
                 key={activeV3Report.reportId}
                 embedded
                 shareActions={activeV3Permalink ? (

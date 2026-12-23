@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { CLAIM_BOUNDARY, claimBoundaryParagraph } from "./claim-boundary";
+import { CLAIM_BOUNDARY, claimBoundaryParagraph, REPORT_USE_PARAGRAPH } from "./claim-boundary";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
+import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 
 /**
  * The claim boundary is a decision a named human approved in the release
@@ -172,4 +175,29 @@ test("the release manifest never enters a client bundle", () => {
     [],
     "a client component reaches the release manifest through its import graph; keep the boundary on the server"
   );
+});
+
+test("each v3 report path carries the approved use into the view and its print copies", () => {
+  const approvedUse = REPORT_USE_PARAGRAPH;
+  assert.ok(CLAIM_BOUNDARY && approvedUse);
+  assert.equal(approvedUse, claimBoundaryParagraph(CLAIM_BOUNDARY));
+  for (const file of ["app/page.tsx", "app/v3/page.tsx", "app/v3/explorer/page.tsx", "app/v3/reports/[id]/page.tsx"]) {
+    assert.match(source(file), /approvedUse=\{REPORT_USE_PARAGRAPH\}/, file);
+  }
+  for (const file of ["app/site-behavior-app.tsx", "app/_components/v3/CorpusExplorerV3.tsx"]) {
+    assert.match(source(file), /approvedUse=\{approvedUse\}/, file);
+  }
+  const view = "app/_components/v3/ReportViewV3.tsx";
+  const report = makeSyntheticReportV3();
+  const { renderLocalSummaryHtmlV3 } = loadTsxModule<{
+    renderLocalSummaryHtmlV3: (record: typeof report, arm: typeof report.leadArm, highlights: [], use: string) => string;
+  }>(view);
+  for (const output of [
+    renderTsxComponent(view, "ReportViewV3", { report, approvedUse }),
+    renderLocalSummaryHtmlV3(report, report.leadArm, [], approvedUse),
+    renderReportV3PrintHtml(report)
+  ]) {
+    assert.equal(output.split(approvedUse).length, 2);
+  }
+  assert.match(renderLocalSummaryHtmlV3(report, report.leadArm, [], "<use>"), /&lt;use&gt;/);
 });

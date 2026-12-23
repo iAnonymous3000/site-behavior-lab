@@ -90,3 +90,6 @@ export const CLAIM_BOUNDARY: ClaimBoundary | null = resolveClaimBoundary();
 export function claimBoundaryParagraph(boundary: ClaimBoundary): string {
   return boundary.exclusions ? `${boundary.summary} ${boundary.exclusions}` : boundary.summary;
 }
+
+/** Only this approved text crosses the server-to-client boundary. */
+export const REPORT_USE_PARAGRAPH = CLAIM_BOUNDARY ? claimBoundaryParagraph(CLAIM_BOUNDARY) : null;

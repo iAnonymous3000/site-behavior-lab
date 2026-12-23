@@ -6,6 +6,7 @@
  * are cached by renderer version, report ID and digest.
  */
 
+import { REPORT_USE_PARAGRAPH } from "../../claim-boundary";
 import { ReportPdfUnavailableError } from "../../report-pdf-unavailable";
 import { SITE_SCOPE_CAVEAT } from "../../site-navigation";
 import { buildReportHighlightsV3 } from "../scanner/summary";
@@ -314,6 +315,7 @@ ${additionalVisits}
 
 <footer>
   <p>${esc(SITE_SCOPE_CAVEAT)} Missing observations cannot establish absence or compliance.</p>
+  ${REPORT_USE_PARAGRAPH ? `<p>${esc(REPORT_USE_PARAGRAPH)}</p>` : ""}
   ${availability(report, expiresAt)}
       Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
       Public JSON. Canonical SHA-256: ${esc(publicDigest)}.

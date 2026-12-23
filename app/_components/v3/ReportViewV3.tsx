@@ -98,6 +98,7 @@ function watchTableWidth(region: HTMLDivElement | null) {
 
 export function ReportViewV3({
   report: rawReport,
+  approvedUse,
   expiresAt,
   publishedFiles,
   shareActions,
@@ -110,6 +111,7 @@ export function ReportViewV3({
   initialDevMode = false
 }: {
   report: ScanReportV3;
+  approvedUse?: string | null;
   expiresAt?: string | null;
   publishedFiles?: { markdown: string; json: string } | null;
   shareActions?: ReactNode;
@@ -415,7 +417,7 @@ export function ReportViewV3({
       window.print();
       return;
     }
-    const html = renderLocalSummaryHtmlV3(rawReport, activeArm, computedHighlights);
+    const html = renderLocalSummaryHtmlV3(rawReport, activeArm, computedHighlights, approvedUse);
     const blob = new Blob([html], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     window.open(url, "_blank", "noopener,noreferrer");
@@ -649,6 +651,7 @@ export function ReportViewV3({
             </div>
           </div>
         )}
+        {approvedUse && <p className={styles.subtitle}>{approvedUse}</p>}
       </section>
 
       <section className={`${styles.kpiGrid} ${reportStyles.measurements}`} aria-label="Measurements for this visit">
@@ -1939,7 +1942,8 @@ const LOCAL_PRINT_LIMITS = "This visit describes one browser session. Missing ob
 export function renderLocalSummaryHtmlV3(
   report: ScanReportV3,
   arm: ScanArmV3,
-  highlights: readonly ReportHighlightV3[]
+  highlights: readonly ReportHighlightV3[],
+  approvedUse?: string | null
 ): string {
   const display = toPublicScanReportV3(report, "display");
   const comparison = describeVisitComparisonsV3(display);
@@ -2022,6 +2026,7 @@ export function renderLocalSummaryHtmlV3(
     <p class="meta">${provenance.map(escapeLocalHtml).join("<br>")}</p>
     <p>Opened JSON · Canonical SHA-256 <code>${storedReportV3Digest(report)}</code></p>
     <p>${LOCAL_PRINT_LIMITS}</p>
+    ${approvedUse ? `<p>${escapeLocalHtml(approvedUse)}</p>` : ""}
   </footer>
 </body>
 </html>`;

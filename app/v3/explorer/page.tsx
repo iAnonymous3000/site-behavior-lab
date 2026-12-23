@@ -1,3 +1,4 @@
+import { REPORT_USE_PARAGRAPH } from "@/lib/claim-boundary";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteChrome } from "@/app/_components/site-chrome";
@@ -30,7 +31,7 @@ export default function V3ExplorerPage() {
             <li aria-current="page">Signal index</li>
           </ol>
         </nav>
-        <CorpusExplorerV3 />
+        <CorpusExplorerV3 approvedUse={REPORT_USE_PARAGRAPH} />
       </div>
     </SiteChrome>
   );
