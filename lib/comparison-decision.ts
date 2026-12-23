@@ -423,7 +423,10 @@ function comparabilityDimensionName(dimension: string): string {
   return `the recorded "${dimension}" condition`;
 }
 
-function comparabilityArmName(arm: string): string {
+type ComparisonLabels = { baseline: string; variant: string };
+
+function comparabilityArmName(arm: string, labels?: ComparisonLabels): string {
+  if (labels && (arm === "baseline" || arm === "variant")) return `"${labels[arm]}" visit`;
   return arm === "baseline" || arm === "variant" ? `${arm} visit` : `"${arm}" visit`;
 }
 
@@ -433,7 +436,7 @@ function comparabilityArmName(arm: string): string {
  * instead of guessed at, so an evaluator vocabulary bump can never make this
  * reader claim a reason that was not recorded.
  */
-export function describeComparabilityReason(reason: string): string {
+export function describeComparabilityReason(reason: string, labels?: ComparisonLabels): string {
   if (reason === "subject-mismatch") {
     return "The two visits observed different subjects, so their evidence describes different pages.";
   }
@@ -442,7 +445,7 @@ export function describeComparabilityReason(reason: string): string {
   }
   const runFailed = reason.match(/^run-failed:(.+)$/);
   if (runFailed) {
-    return `The ${comparabilityArmName(runFailed[1])} did not complete, and a failed load reflects an error page, not the site.`;
+    return `The ${comparabilityArmName(runFailed[1], labels)} did not complete, and a failed load reflects an error page, not the site.`;
   }
   const unknown = reason.match(/^unknown-dimension:(.+)$/);
   if (unknown) {
@@ -468,15 +471,15 @@ export function describeComparabilityReason(reason: string): string {
   }
   const censored = reason.match(/^family-censored:(.+)$/);
   if (censored) {
-    return `The ${comparabilityArmName(censored[1])} did not completely capture this evidence family, so its values are unavailable or incomplete rather than comparable totals.`;
+    return `The ${comparabilityArmName(censored[1], labels)} did not completely capture this evidence family, so its values are unavailable or incomplete rather than comparable totals.`;
   }
   const verificationFailed = reason.match(/^arm-verification-failed:(.+)$/);
   if (verificationFailed) {
-    return `The ${comparabilityArmName(verificationFailed[1])} failed its intervention readback, so the pair does not prove its declared conditions.`;
+    return `The ${comparabilityArmName(verificationFailed[1], labels)} failed its intervention readback, so the pair does not prove its declared conditions.`;
   }
   const verificationInconclusive = reason.match(/^arm-verification-inconclusive:(.+)$/);
   if (verificationInconclusive) {
-    return `The ${comparabilityArmName(verificationInconclusive[1])}'s intervention readback was inconclusive, so the pair does not prove its declared conditions.`;
+    return `The ${comparabilityArmName(verificationInconclusive[1], labels)}'s intervention readback was inconclusive, so the pair does not prove its declared conditions.`;
   }
   return `The recorded comparability evaluation named "${reason}".`;
 }
@@ -485,20 +488,21 @@ function capitalizeSentence(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function describeComparabilityReasons(reasons: readonly string[]): string[] {
-  return [...new Set(reasons.map(describeComparabilityReason))];
+function describeComparabilityReasons(reasons: readonly string[], labels?: ComparisonLabels): string[] {
+  return [...new Set(reasons.map(reason => describeComparabilityReason(reason, labels)))];
 }
 
 function describeMetricComparabilityReasons(
   report: Extract<PublicScanReportV2 | PublicScanReportV2R2, { reportType: "comparison" }>,
   family: MetricFamily,
-  reasons: readonly string[]
+  reasons: readonly string[],
+  labels?: ComparisonLabels
 ): string[] {
   return [
     ...new Set(
       reasons.map((reason) => {
         const censored = reason.match(/^family-censored:(baseline|variant)$/);
-        if (!censored) return describeComparabilityReason(reason);
+        if (!censored) return describeComparabilityReason(reason, labels);
         const arm = censored[1] as "baseline" | "variant";
         const run = report[arm];
         const evidenceFamilies = METRIC_EVIDENCE_SOURCES[family];
@@ -510,7 +514,7 @@ function describeMetricComparabilityReasons(
           )
         );
         if (unsupported.length > 0) {
-          return `The ${comparabilityArmName(arm)}'s PageGraph producer did not capture ${joinEvidenceFamilies(unsupported)} evidence, so this metric family is unavailable rather than an observed zero or comparable delta.`;
+          return `The ${comparabilityArmName(arm, labels)}'s PageGraph producer did not capture ${joinEvidenceFamilies(unsupported)} evidence, so this metric family is unavailable rather than an observed zero or comparable delta.`;
         }
         const capped =
           run.qualityFacts.budgetsExhausted.length > 0 ||
@@ -518,8 +522,8 @@ function describeMetricComparabilityReasons(
             (loss) => evidenceFamilies.includes(loss.family) && loss.kind === "cap"
           );
         return capped
-          ? `The ${comparabilityArmName(arm)}'s collection was cut short by a recording cap, so its numbers are floors, not totals.`
-          : describeComparabilityReason(reason);
+          ? `The ${comparabilityArmName(arm, labels)}'s collection was cut short by a recording cap, so its numbers are floors, not totals.`
+          : describeComparabilityReason(reason, labels);
       })
     )
   ];
@@ -544,7 +548,8 @@ function joinEvidenceFamilies(families: readonly string[]): string {
  * remain on the wire for tooling.
  */
 export function v2ComparisonDecision(
-  report: Extract<PublicScanReportV2 | PublicScanReportV2R2, { reportType: "comparison" }>
+  report: Extract<PublicScanReportV2 | PublicScanReportV2R2, { reportType: "comparison" }>,
+  labels?: ComparisonLabels
 ): ComparisonDecision {
   const comparability = report.comparability;
   const baseline = report.baseline.fingerprints.measurementEnvironment;
@@ -556,7 +561,7 @@ export function v2ComparisonDecision(
         ? { mode: "comparable", reasons: [] }
         : {
             mode: "raw-only",
-            reasons: describeMetricComparabilityReasons(report, family as MetricFamily, entry.reasons)
+            reasons: describeMetricComparabilityReasons(report, family as MetricFamily, entry.reasons, labels)
           }
     ])
   ) as Record<MetricFamily, FamilyDecision>;
@@ -586,7 +591,7 @@ export function v2ComparisonDecision(
   );
   if (guardRefusedArms.length > 0) {
     const guardRefusalReason = `The scanner's own network guard refused one or more requests in ${
-      guardRefusedArms.length === 2 ? "both visits" : `the ${comparabilityArmName(guardRefusedArms[0])}`
+      guardRefusedArms.length === 2 ? "both visits" : `the ${comparabilityArmName(guardRefusedArms[0], labels)}`
     }. They were not sent and are not in the request log, so request counts there are floors, not comparable totals.`;
     for (const family of Object.keys(families) as MetricFamily[]) {
       if (!METRIC_EVIDENCE_SOURCES[family].includes("requests")) continue;
@@ -619,7 +624,7 @@ export function v2ComparisonDecision(
         : "raw-only",
     reasons: [
       ...new Set([
-        ...describeComparabilityReasons(comparability.pairValidity.reasons),
+        ...describeComparabilityReasons(comparability.pairValidity.reasons, labels),
         ...(missingHistoricalConsentActivation ? [consentActivationReason] : [])
       ])
     ],

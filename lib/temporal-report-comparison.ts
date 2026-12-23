@@ -145,6 +145,19 @@ function temporalGeneration(loaded: LoadedReport): TemporalGeneration {
   return "v2-r1";
 }
 
+type ArchiveSource = { report: LoadedReport; id: string };
+
+/** Use only after a successful temporal comparison of two verified manifest
+ * entries. Both generations order the selected visits by recorded start. */
+export function archiveSourceVisits(left: ArchiveSource, right: ArchiveSource) {
+  return [left, right].map(({ report, id }) => {
+    const selected = representativeRunView(report);
+    const labels = report.view.comparison?.runLabels;
+    const visit = selected.label === null ? "single visit" : labels?.[selected.label] ?? selected.label;
+    return { time: Date.parse(selected.startedAt ?? ""), id, visit };
+  }).sort((a, b) => a.time - b.time).map(({ id, visit }) => ({ id, visit }));
+}
+
 function representativeRunView(loaded: LoadedReport) {
   const runs = loaded.view.runs;
   if (loaded.view.reportType !== "comparison") return runs[0];
@@ -254,7 +267,7 @@ function createR2TemporalComparison(left: LoadedReport, right: LoadedReport): Lo
     };
   }
 
-  const decision = v2ComparisonDecision(wire);
+  const decision = v2ComparisonDecision(wire, { baseline: "Before", variant: "After" });
   const comparableFamilies = Object.values(decision.families).filter((family) => family.mode === "comparable");
   if (decision.mode !== "comparable" || comparableFamilies.length === 0) {
     const reasons = [

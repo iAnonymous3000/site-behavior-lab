@@ -11,6 +11,13 @@
  * does not show.
  */
 
+import {
+  DOUBLECLICK_REMARKETING_HOST, GENERALIZED_DOUBLECLICK_SUBHOST,
+  GOOGLE_ANALYTICS_COLLECTION_HOST, GOOGLE_TAG_MANAGER_HOST
+} from "./analytics-hosts";
+import { HEADLINE_PLATFORMS } from "./headline-platforms";
+import { isTrackingTrackerMatch } from "./report-insights";
+import { reviewedOrganizationForDomain, isReviewedSameOrganizationDomain } from "./reviewed-ownership";
 import type { EvidenceRequestSignal } from "./report-evidence-navigation";
 import { displayHost, displayPublicUrl, hostMatchesQuery } from "./text-format";
 import type { RunView } from "./scan-report-views";
@@ -69,7 +76,7 @@ export function shieldsRowScope(run: RunView): string | null {
 }
 
 /** Whether a row passes one of the request log's signal chips. */
-export function requestMatchesSignalFilter(request: NetworkRequestRecord, filter: EvidenceRequestSignal): boolean {
+export function requestMatchesSignalFilter(request: NetworkRequestRecord, filter: EvidenceRequestSignal, run?: RunView): boolean {
   if (filter === "third-party") return request.thirdParty;
   if (filter === "known-service") return Boolean(request.tracker);
   if (filter === "shields-blocked") return request.blockedByShields === true;
@@ -77,7 +84,25 @@ export function requestMatchesSignalFilter(request: NetworkRequestRecord, filter
   // Keep only rows that name an actor. Numeric joins and a withheld
   // address alone cannot identify one.
   if (filter === "provenance") return requestProvenanceSummary(request) !== null;
-  return true;
+  if (filter === "all") return true;
+  if (filter === "analytics-hosts") {
+    return [GOOGLE_ANALYTICS_COLLECTION_HOST, GOOGLE_TAG_MANAGER_HOST, DOUBLECLICK_REMARKETING_HOST,
+      GENERALIZED_DOUBLECLICK_SUBHOST].some(pattern => pattern.test(request.domain));
+  }
+  if (!run) return false;
+  if (filter === "pixel-platforms") {
+    // A pixel aggregate retains its platform, never a request ID. Expose
+    // company-level context without claiming any row carried that payload.
+    return !!request.tracker && run.evidence.pixelEvents.some(pixel => pixel.platform === request.tracker?.entity);
+  }
+  if (!request.thirdParty) return false;
+  const same = isReviewedSameOrganizationDomain(run.domain, request.domain);
+  if (filter === "same-organization" || filter === "outside-platforms") {
+    const owner = reviewedOrganizationForDomain(request.domain);
+    return !!owner && HEADLINE_PLATFORMS.includes(owner) && (filter === "same-organization" ? same : !same && !request.tracker);
+  }
+  if (same || !request.tracker || !HEADLINE_PLATFORMS.includes(request.tracker.entity)) return false;
+  return filter === "tracking-platforms" ? isTrackingTrackerMatch(request.tracker) : !isTrackingTrackerMatch(request.tracker);
 }
 
 /**

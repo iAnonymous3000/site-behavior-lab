@@ -30,7 +30,7 @@ import { HEADLINE_KICKER, buildReportHeadline } from "@/lib/report-headline";
 import { buildReportFacts, type RunFacts } from "@/lib/report-facts";
 import { claimRowsLink } from "@/lib/claim-rows-link";
 import { buildEvidenceHash, parseEvidenceHash, type EvidenceTarget } from "@/lib/report-evidence-navigation";
-import { locateReport } from "@/lib/report-locator";
+import { committedReportLocation, locateReport } from "@/lib/report-locator";
 import { reportNewVisitFrom, reportNewVisitTarget } from "@/lib/report-rescan-targets";
 import {
   displayableScreenshot,
@@ -404,6 +404,17 @@ export function ReportRenderer({
   const resultSummary = printComplete || evidenceOnly ? null : (
     <div className="result-page">
       {earlierResult}
+      {loaded.comparisonSources && !loaded.localOnly && (
+        <p className="a-lim">
+          Source visits in time order{" "}
+          {loaded.comparisonSources.map((source, index) => <span key={source.id}>
+            {index > 0 && " · "}
+            <a href={committedReportLocation(source.id, clientReportRuntime()).pagePath}>
+              {index === 0 ? "Before" : "After"} ({source.visit})
+            </a>
+          </span>)}
+        </p>
+      )}
       <ReportRecord view={reportView} siteHeading="h2" />
       <ReportPageSummary
         basePath={STATIC_BASE_PATH}
@@ -463,7 +474,7 @@ export function ReportRenderer({
             visitStartShown={visitSummary === undefined}
             // On screen no result renders the earlier banner, so the banner's
             // two sharing controls close the head's action row.
-            postActions={!printComplete
+            postActions={!printComplete && !loaded.localOnly
               ? (
                 // The banner's own wrapper and class, so the two controls are
                 // the same group wherever they are offered.

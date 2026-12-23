@@ -1313,9 +1313,9 @@ function v1RecordedFirstArm(report: ComparisonScanResult): "baseline" | "variant
  * (r2+) report, temporal framing only for a valid temporal pair, and strong
  * causal wording only with replicated counterbalanced evidence.
  */
-function v2Claims(report: Extract<PublicScanReportV2 | PublicScanReportV2R2, { reportType: "comparison" }>, limited: boolean): ClaimPolicy {
+function v2Claims(report: Extract<PublicScanReportV2 | PublicScanReportV2R2, { reportType: "comparison" }>, limited: boolean, labels: ComparisonView["runLabels"]): ClaimPolicy {
   const experiment = report.experiment;
-  const decision = v2ComparisonDecision(report);
+  const decision = v2ComparisonDecision(report, labels);
   // Attribution REQUIRES pair validity: verification proves the intervention
   // was applied, but an invalid pair (subject mismatch, failed run) supports
   // no pair-level claim at all (RFC 4.4), so a verified intervention on an
@@ -1413,7 +1413,7 @@ export function viewFromV2(report: PublicScanReportV2 | PublicScanReportV2R2, re
         evidenceStrength: intervention ? intervention.evidence.strength : null,
         supportingPairs
       },
-      claims: v2Claims(report, limited)
+      claims: v2Claims(report, limited, runLabels)
     };
   }
   const runs = [runViewFromV2(report.run, null)];

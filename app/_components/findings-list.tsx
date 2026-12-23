@@ -167,7 +167,7 @@ export function FindingsList({
       <div className="finding-list">
         {findings.map((finding) => {
           const Icon = FINDING_ICONS[finding.icon];
-          const evidenceLink = findingEvidenceLink(finding.id, evidenceArm);
+          const evidenceLink = findingEvidenceLink(finding.id, evidenceArm, finding.requestFilter);
           const view = lookCloser
             ? findingLookCloser(finding, findings, { arm: evidenceArm, siteHistoryHref: lookCloser.siteHistoryHref })
             : null;

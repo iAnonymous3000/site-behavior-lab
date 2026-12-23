@@ -8,8 +8,5 @@
  * budget. That budget has twice blocked a correctness fix for want of tens of
  * bytes, so a seven-string constant must not be the reason a report module
  * ships to a visitor who has not asked for a report.
- *
- * Same reasoning as the deliberate inline copy in saved-report-client: a
- * client entry point never statically imports a report-reading module.
  */
 export const HEADLINE_PLATFORMS = ["Google", "Meta", "TikTok", "X", "Microsoft", "LinkedIn", "Pinterest"];

@@ -81,6 +81,11 @@ import {
   type FindingLimit
 } from "./finding-limits";
 import type { LookCloserKey, NewVisitKey } from "./finding-look-closer";
+import type { FindingRequestFilter } from "./report-evidence-navigation";
+import {
+  DOUBLECLICK_REMARKETING_HOST, GENERALIZED_DOUBLECLICK_SUBHOST,
+  GOOGLE_ANALYTICS_COLLECTION_HOST, GOOGLE_TAG_MANAGER_HOST
+} from "./analytics-hosts";
 import {
   requestMatchesQuery,
   requestMatchesSignalFilter,
@@ -155,6 +160,7 @@ export type FindingIconKey =
 
 export type Finding = {
   id: string;
+  requestFilter?: FindingRequestFilter;
   icon: FindingIconKey;
   level: FindingLevel;
   title: string;
@@ -345,29 +351,6 @@ function benchmarkLabel(metric: BenchmarkMetric, value: number): string {
 function strongestLevel(levels: FindingLevel[]): FindingLevel {
   return strongestReportSeverity(levels);
 }
-
-// Blacklight's "GA Remarketing Audiences" signal: Google Analytics present AND the
-// GA->DoubleClick sync host stats.g.doubleclick.net. Other *.g.doubleclick.net hosts
-// (pubads/securepubads = publisher ads, cm = cookie matching) are NOT GA remarketing.
-//
-// Two host sets, because they support different sentences. A request to an
-// Analytics collection host shows Analytics. A request to googletagmanager.com
-// shows only the loader: it serves Tag Manager containers and the gtag.js
-// library, and either can be configured with no Analytics tag at all. A saved
-// report generalizes the path, so the two cannot be told apart from the row.
-// The remarketing marker keeps Blacklight's wider rule (either host set plus
-// the sync host); only the "Analytics was observed" wording needs the
-// collection host.
-const GOOGLE_ANALYTICS_COLLECTION_HOST = /(^|\.)(google-analytics\.com|analytics\.google\.com)$/;
-const GOOGLE_TAG_MANAGER_HOST = /(^|\.)googletagmanager\.com$/;
-const DOUBLECLICK_REMARKETING_HOST = /(^|\.)stats\.g\.doubleclick\.net$/;
-// A published report does not hold that name. The public sanitizer writes
-// every <label>.g.doubleclick.net host, the sync host and the ad-serving hosts
-// alike (securepubads, googleads, cm), as "{label}.{label}.doubleclick.net".
-// So on a report that holds such a row the sync can be neither shown nor ruled
-// out, and "no remarketing sync" is not something the row supports. Without
-// such a row the sync is absent: it could only have appeared as one.
-const GENERALIZED_DOUBLECLICK_SUBHOST = /^\{label\}\.\{label\}\.doubleclick\.net$/;
 
 /** Appended to any absence claim whose evidence family was censored. */
 const CENSORED_ABSENCE_NOTE = " Evidence collection was cut short, so this covers only what was recorded before the cutoff.";
@@ -642,6 +625,10 @@ export function buildFindings(
       ? corpusInput
       : null;
   const run = facts.run;
+  const rowLink = (filter: FindingRequestFilter | null): Pick<Finding, "requestFilter"> =>
+    filter && run.evidence.requests.some(row => requestMatchesSignalFilter(row, filter, run))
+      ? { requestFilter: filter }
+      : {};
   // The same note the headline prints for this run, from the same function
   // (lib/report-phase-note.ts): the services card carries the cross-site note,
   // the platforms card the note of its own rows.
@@ -1591,6 +1578,10 @@ export function buildFindings(
   });
   findings.push(limited({
     id: "named-platforms",
+    ...rowLink(headlineNames.length ? "tracking-platforms"
+      : cataloguedNonTrackingHeadlineNames.length ? "other-platforms"
+      : sameOrganizationPlatformNames.length ? "same-organization"
+      : uncataloguedPlatformOrganizations.length ? "outside-platforms" : null),
     icon: "network",
     level:
       headlineNames.length === 0
@@ -1689,6 +1680,7 @@ export function buildFindings(
     const matchingFields = Array.from(new Set(pixelsWithMatching.flatMap((pixel) => pixel.advancedMatching))).map(pixelFieldLabel);
     findings.push(limited({
       id: "pixel-events",
+      ...rowLink("pixel-platforms"),
       icon: "radar",
       level: pixelsWithMatching.length > 0 ? "warn" : "info",
       title:
@@ -1791,6 +1783,7 @@ export function buildFindings(
     "The sync goes to stats.g.doubleclick.net, and a published report writes that name the same way as DoubleClick's ad-serving hosts. This report neither shows nor rules out the sync.";
   findings.push(limited({
     id: "ga-remarketing",
+    ...rowLink("analytics-hosts"),
     icon: "radar",
     level: gaRemarketingOn ? "warn" : gaSyncIndistinguishable || requestsCensored ? "info" : "ok",
     title: gaRemarketingOn

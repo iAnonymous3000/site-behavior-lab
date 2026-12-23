@@ -30,6 +30,7 @@ import {
 import { isCorpusStats, type CorpusStats } from "@/lib/corpus-stats";
 import { buildFindings, type Finding } from "@/lib/report-findings";
 import type { HeadlineTone, ReportHeadline } from "@/lib/report-headline";
+import { reportPostText } from "@/lib/report-post";
 import {
   claimCountValue,
   retainedCountLabel,
@@ -199,9 +200,10 @@ export function HeadlinePostActions({
     setShareLink(sharePath ? absoluteShareUrl(sharePath) : "");
   }, [share, liveApiServesReportPages]);
 
-  const postText = shareLink ? `${headline.shareText} ${shareLink}` : headline.shareText;
+  const text = reportPostText(headline.shareText, shareLink);
+  const postText = shareLink ? `${text} ${shareLink}` : text;
   const xHref = `https://twitter.com/intent/tweet?${new URLSearchParams({
-    text: headline.shareText,
+    text,
     ...(shareLink ? { url: shareLink } : {})
   }).toString()}`;
 

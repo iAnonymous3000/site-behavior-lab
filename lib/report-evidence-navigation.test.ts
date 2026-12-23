@@ -17,7 +17,11 @@ import {
   type EvidenceTarget
 } from "./report-evidence-navigation";
 import { pixelEventLabel } from "./report-insights";
-import { requestMatchesTextFilter } from "./request-log-filters";
+import { describeComparabilityReason } from "./comparison-decision";
+import { reportPostText, SHARE_TAGLINE } from "./report-post";
+import { makeScanReportV1 } from "./scan-report-v2-fixtures";
+import { viewFromV1Report } from "./scan-report-views";
+import { requestMatchesSignalFilter, requestMatchesTextFilter } from "./request-log-filters";
 import { requireIndex } from "./source-markers";
 import { displayHost } from "./text-format";
 import type { DomainSummary, NetworkRequestRecord, TrackerMatch } from "./types";
@@ -116,9 +120,10 @@ test("per-domain request deltas include shared and one-arm domains and rank by a
 });
 
 test("findings link only to evidence tables that contain their supporting rows", () => {
-  assert.deepEqual(findingEvidenceLink("named-platforms", "variant"), {
-    label: "Show catalog-matched requests",
-    target: { section: "requests", signal: "known-service", arm: "variant" }
+  assert.equal(findingEvidenceLink("named-platforms", "variant"), null);
+  assert.deepEqual(findingEvidenceLink("named-platforms", "variant", "same-organization"), {
+    label: "Show requests to same-organization platforms",
+    target: { section: "requests", signal: "same-organization", arm: "variant" }
   });
   assert.deepEqual(findingEvidenceLink("shields-comparison", "variant"), {
     label: "Show matched requests",
@@ -522,4 +527,25 @@ test("a filtered printed log says so, and that each reference still names its st
   assert.equal(printedFilterLine(1, 1234), "This printed log is filtered and shows 1 of 1,234 retained rows; each reference still names its row in the stored JSON.");
   const tables = readFileSync(path.join(process.cwd(), "app", "_components", "report-tables.tsx"), "utf8");
   assert.match(tables, /\{printComplete && filtersActive && <p className="print-row-key">\{printedFilterLine\(shown\.length, requests\.length\)\}<\/p>\}/);
+});
+
+test("evidence previews scope analytics to hosts and pixels to recorded platforms", () => {
+  const run = viewFromV1Report(makeScanReportV1()).runs[0];
+  const context = { ...run, evidence: {
+    ...run.evidence, pixelEvents: [{ platform: "Meta", product: "Meta Pixel", events: [], requests: 1, advancedMatching: [] }]
+  } };
+  const row = { ...request(1, 0), url: "https://cdn.example/?name=Meta&site=google-analytics.com", tracker };
+  assert.equal(requestMatchesSignalFilter(row, "analytics-hosts", context), false);
+  assert.equal(requestMatchesSignalFilter(row, "pixel-platforms", context), false);
+  assert.equal(requestMatchesSignalFilter({ ...row, domain: "www.google-analytics.com" }, "analytics-hosts", context), true);
+  assert.equal(requestMatchesSignalFilter({ ...row, tracker: { ...tracker, entity: "Meta" } }, "pixel-platforms", context), true);
+});
+
+test("a withheld arm names the setting and an unlinked post drops the invitation", () => {
+  const reason = describeComparabilityReason("family-censored:variant", { baseline: "GPC off", variant: "GPC on" });
+  assert.match(reason, /GPC on/);
+  assert.doesNotMatch(reason, /variant|GPC off/);
+  const post = "One request.\n\n" + SHARE_TAGLINE;
+  assert.equal(reportPostText(post, ""), "One request.");
+  assert.equal(reportPostText(post, "https://example.test/report"), post);
 });

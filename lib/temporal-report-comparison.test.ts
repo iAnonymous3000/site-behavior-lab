@@ -18,6 +18,7 @@ import { asLocalReport } from "./client-report-reader";
 import { ledgerPinnedReportWire, storedReport } from "./pinned-reports";
 import ledger from "../public/corrections.json";
 import {
+  archiveSourceVisits,
   createLoadedTemporalComparison,
   temporalComparisonRefusesReport,
   temporalUploadSelectionError
@@ -73,6 +74,13 @@ test("compatible v2/r2 singles build an ordered, exportable temporal report", ()
 
   // Reverse picker order: chronology, not the UI slot, defines the arms.
   const result = createLoadedTemporalComparison(loadedR2(after), loadedR2(before));
+  assert.deepEqual(archiveSourceVisits(
+    { report: loadedR2(after), id: after.share.id },
+    { report: loadedR2(before), id: before.share.id }
+  ), [
+    { id: before.share.id, visit: "single visit" },
+    { id: after.share.id, visit: "single visit" }
+  ]);
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.generation, "v2-r2");
@@ -122,11 +130,13 @@ test("archive selection extracts the representative visit from r2 comparisons", 
   newer.baseline.startedAt = "2026-07-10T11:00:00.000Z";
   newer.variant.runId = "archive-new-variant";
   newer.variant.startedAt = "2026-07-10T11:01:00.000Z";
-
-  const result = createLoadedTemporalComparison(
-    { source: "v2-r2-public", wire: newer, view: viewFromV2(newer, 2) },
-    { source: "v2-r2-public", wire: older, view: viewFromV2(older, 2) }
-  );
+  const right: LoadedReport = { source: "v2-r2-public", wire: newer, view: viewFromV2(newer, 2) };
+  const left: LoadedReport = { source: "v2-r2-public", wire: older, view: viewFromV2(older, 2) };
+  const result = createLoadedTemporalComparison(right, left);
+  assert.deepEqual(archiveSourceVisits({ report: right, id: "later" }, { report: left, id: "earlier" }), [
+    { id: "earlier", visit: "No blocking" },
+    { id: "later", visit: "No blocking" }
+  ]);
   assert.equal(result.ok, true);
   if (!result.ok || result.loaded.source !== "v2-r2-public" || result.loaded.wire.reportType !== "comparison") return;
   assert.equal(result.loaded.wire.baseline.runId, older.baseline.runId);

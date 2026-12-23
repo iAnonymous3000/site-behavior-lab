@@ -1606,3 +1606,8 @@
     text-decoration-thickness: 3px;
   }
 }
+
+.da .report-grid .recorded-alias {
+  display: block;
+  overflow-wrap: anywhere;
+}

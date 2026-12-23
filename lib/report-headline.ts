@@ -1,3 +1,4 @@
+import { SHARE_TAGLINE } from "./report-post";
 import {
   comparisonArmViews,
   completedVisitsPhrase,
@@ -175,7 +176,6 @@ export type ReportHeadline = {
 /** The banner label of every headline but a corrected or withdrawn report's. */
 export const HEADLINE_KICKER = "What this actually means";
 const KICKER = HEADLINE_KICKER;
-const SHARE_TAGLINE = "See what a site does, not what it says. Open-source and reproducible:";
 
 /**
  * The compact notice of a published clarification that applies to a report

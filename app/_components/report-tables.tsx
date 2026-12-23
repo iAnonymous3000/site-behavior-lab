@@ -30,6 +30,7 @@ import {
 } from "@/lib/report-facts";
 import {
   buildEvidenceHash,
+  FINDING_REQUEST_FILTERS,
   evidenceTargetForPrintedVisit,
   parseEvidenceHash,
   printedFilterLine,
@@ -114,12 +115,33 @@ function roleTag(
   return <span className="role-tag role-first">first-party</span>;
 }
 
+/** Aliases are separate observations from direct catalog matches. */
+function AliasEvidence({ aliases }: { aliases: RunFacts["run"]["evidence"]["cnameCloaks"] | undefined }) {
+  if (!aliases?.length) return null;
+  return <>{aliases.map((alias, index) => (
+    <small key={index} className="recorded-alias">
+      DNS alias: {displayHost(alias.cname)} ({alias.tracker.confidence === "curated"
+        ? `${alias.tracker.entity}, catalog match` : "filter-list match"})
+    </small>
+  ))}</>;
+}
+
 function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunFacts }) {
   const evidenceId = useEvidenceIds();
   const printComplete = usePrintComplete();
   const [query, setQuery] = useState("");
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const evidenceTarget = useEvidenceTarget("domains");
+  const aliases = useMemo(() => {
+    const map = new Map<string, typeof facts.run.evidence.cnameCloaks>();
+    for (const alias of facts.run.evidence.cnameCloaks) {
+      const host = alias.host;
+      const rows = map.get(host) ?? [];
+      rows.push(alias);
+      map.set(host, rows);
+    }
+    return map;
+  }, [facts.run.evidence.cnameCloaks]);
   const filtered = useMemo(
     () => domains.filter((domain) => hostMatchesQuery(domain.domain, query)),
     [domains, query]
@@ -142,7 +164,9 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
       <details id={evidenceId("domain-evidence")} ref={detailsRef} className="data-section disclosure" open>
         <summary className="section-heading">
           <h2>Domain evidence</h2>
-          <span className="count-badge">{plural(domains.length, "recorded domain")}</span>
+          <span className="count-badge" role="status" aria-live="polite">
+            {table.matched === domains.length ? plural(domains.length, "recorded domain") : `${table.matched} of ${domains.length} recorded domains`}
+          </span>
           <ChevronDown className="disclosure-chevron" size={16} aria-hidden="true" />
         </summary>
         {table.notes.length > 0 && (
@@ -177,11 +201,11 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
             </thead>
             <tbody>
               {table.rows.map((row) => (
-                <tr className={row.site ? "is-site" : undefined} key={row.host}>
-                  <td className="a-h">{row.host}</td>
+                <tr className={row.site ? "is-site" : undefined} key={row.recordedHost}>
+                  <td className="a-h">{row.host}<AliasEvidence aliases={aliases.get(row.recordedHost)} /></td>
                   <td className="a-num">{row.requests.toLocaleString("en-US")}</td>
                   <td className="a-t"><TimeStrip ticks={row.ticks} label={row.stripLabel} /></td>
-                  <td className="a-c">{row.catalogMatch ?? <span className="a-q">No catalog match</span>}</td>
+                  <td className="a-c">{row.catalogMatch ?? <span className="a-q">{aliases.has(row.recordedHost) ? "No direct host match" : "No catalog match"}</span>}</td>
                   <td className="a-e a-x" data-l="Role">{row.role}</td>
                   <td className="a-x" data-l="Resource types">{row.resourceTypes}</td>
                 </tr>
@@ -255,12 +279,12 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
               );
               return (
                 <tr key={domain.domain}>
-                  <td className="mono" data-label="Domain">{displayHost(domain.domain)}</td>
+                  <td className="mono" data-label="Domain">{displayHost(domain.domain)}<AliasEvidence aliases={aliases.get(domain.domain)} /></td>
                   <td data-label="Role">{roleTag(domain, identity)}</td>
                   <td data-label="Requests">{domain.requests.toLocaleString("en-US")}</td>
                   <td data-label="Catalog match">
                     {identifiedHostCatalogMatchLabel(identity) ?? (
-                      <span className="muted">No catalog match</span>
+                      <span className="muted">{aliases.has(domain.domain) ? "No direct host match" : "No catalog match"}</span>
                     )}
                   </td>
                   <td data-label="Resource types">{domain.resourceTypes.join(", ")}</td>
@@ -359,9 +383,10 @@ function RequestTable({
   );
 
   const filtered = useMemo(
-    () => filterRequestLog(requests, { query, signal: signalFilter, status: statusFilter, resource: resourceFilter, pair: attributionPair, exactHost }, destinationByHost),
+    () => filterRequestLog(requests, { run: facts.run, query, signal: signalFilter, status: statusFilter, resource: resourceFilter, pair: attributionPair, exactHost }, destinationByHost),
   [
     attributionPair,
+    facts.run,
     destinationByHost,
     exactHost,
     requests,
@@ -397,11 +422,13 @@ function RequestTable({
     // can see the effect of and cannot switch off.
     if (attributionPair && typeof window !== "undefined") {
       window.location.hash = "#evidence=requests";
+    } else {
+      detailsRef.current?.querySelector("summary")?.focus({ preventScroll: true });
     }
   }
   useEffect(() => {
     if (!evidenceTarget) return;
-    setQuery(evidenceTarget.query ?? "");
+    setQuery(evidenceTarget.exactHost && evidenceTarget.query ? displayHost(evidenceTarget.query) : evidenceTarget.query ?? "");
     setExactHost(evidenceTarget.exactHost ? evidenceTarget.query ?? null : null);
     setSignalFilter(evidenceTarget.signal ?? "all");
     setStatusFilter("all");
@@ -433,7 +460,7 @@ function RequestTable({
     >
       <summary className="section-heading">
         <h2>Request log</h2>
-        <span className="count-badge">
+        <span className="count-badge" role="status" aria-live="polite">
           {filtered.length === requests.length
             ? plural(requests.length, "recorded request")
             : `${filtered.length} of ${requests.length} recorded`}
@@ -528,6 +555,14 @@ function RequestTable({
           </select>
         </label>
       </div>
+      {Object.hasOwn(FINDING_REQUEST_FILTERS, signalFilter) && (
+        <p className="attribution-active-filter">
+          <span>Showing requests to {FINDING_REQUEST_FILTERS[signalFilter as keyof typeof FINDING_REQUEST_FILTERS]}.
+            {signalFilter === "pixel-platforms" && " Pixel events were grouped by platform. No event was tied to a specific row."}
+          </span>
+          <button type="button" className="change-list-toggle" onClick={resetFilters}>Clear filters</button>
+        </p>
+      )}
         {/* The one filter with no control of its own. A query, a signal chip, a
             status and a resource all render their own state, so a reader can
             see they are set and unset them. An attribution pair arrives in the
@@ -636,7 +671,7 @@ function RequestLogRows({ rows, positions, hasPhases, phaseLabels, printVisit, p
   /** Paper only: what limits the log, repeated as the first row of the head on every printed page. */
   limitRow?: readonly string[];
 }) {
-  const columns = (printComplete ? 7 : 7) + (hasPhases ? 1 : 0);
+  const columns = 7 + (hasPhases ? 1 : 0);
   return (
     <>
           <thead>
@@ -717,7 +752,7 @@ function ClaimRows({ requests, phases, facts, target }: {
   const printVisit = usePrintVisit();
   const filtered = filterRequestLog(
     requests,
-    { query: target.query ?? "", signal: target.signal ?? "all", status: "all", resource: "all", pair: target.pair ?? null },
+    { run: facts.run, query: target.query ?? "", signal: target.signal ?? "all", status: "all", resource: "all", pair: target.pair ?? null },
     attributionDestinationByHost(requests)
   );
   const shown = filtered.slice(0, CLAIM_ROWS_SHOWN);
@@ -734,9 +769,12 @@ function ClaimRows({ requests, phases, facts, target }: {
   return (
     <div className="claim-rows">
       <p className="claim-rows-count">{countLine}</p>
+      {target.signal === "pixel-platforms" && (
+        <p className="muted">The report groups pixel events by platform. It cannot identify the row that carried an event.</p>
+      )}
       {target.signal === "shields-blocked" && <ShieldsRowScope facts={facts} />}
       {shown.length > 0 && (
-        <div className="table-wrap claim-rows-table" role="region" aria-label="Request log table" tabIndex={0}>
+        <div className="table-wrap claim-rows-table" role="region" aria-label="Requests for this finding" tabIndex={0}>
           <table className="a-ev a-log">
             <caption className="visually-hidden">
               {`${showingLine} (${countLine}), each with its time, status, resource type, domain and recorded provenance.`}
@@ -756,6 +794,7 @@ function ClaimRows({ requests, phases, facts, target }: {
 
 /** The request log's filters, as one value. */
 type RequestLogFilter = {
+  run: RunFacts["run"];
   query: string;
   signal: RequestSignalFilter;
   status: RequestStatusFilter;
@@ -778,7 +817,7 @@ function filterRequestLog(
   const q = filter.query.trim().toLowerCase();
   return requests.filter((request) => {
     if (filter.pair && !requestMatchesAttributionPair(request, filter.pair, destinationByHost)) return false;
-    if (!requestMatchesSignalFilter(request, filter.signal)) return false;
+    if (!requestMatchesSignalFilter(request, filter.signal, filter.run)) return false;
     if (!requestMatchesStatusFilter(request, filter.status)) return false;
     if (filter.resource !== "all" && request.resourceType !== filter.resource) return false;
     // The same predicates a findings card's Look closer view checks before

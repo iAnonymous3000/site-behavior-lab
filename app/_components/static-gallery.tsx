@@ -26,6 +26,7 @@ import {
 import { displayHost, displayPublicUrl, plural } from "@/lib/text-format";
 import {
   createLoadedTemporalComparison,
+  archiveSourceVisits,
   temporalComparisonRefusesReport,
   temporalUploadSelectionError
 } from "@/lib/temporal-report-comparison";
@@ -177,7 +178,11 @@ function StaticReportGallery({
         const [beforeReport, afterReport] = await loadStaticTemporalPair(before, after, signal);
         const comparison = createLoadedTemporalComparison(beforeReport, afterReport);
         if (!comparison.ok) throw new ComparisonSelectionError(comparison.message);
-        return comparison.loaded;
+        const comparisonSources = archiveSourceVisits(
+          { report: beforeReport, id: before.id },
+          { report: afterReport, id: after.id }
+        );
+        return { ...comparison.loaded, comparisonSources };
       },
       {
         onStart: () => {
@@ -408,6 +413,8 @@ function StaticReportGallery({
               </div>
               <p className="static-compare-note">
                 {historyGroupMethodNote(selectedHistoryGroup)}
+                {" "}For paired reports the comparison uses the baseline visit, or the later visit from a before-and-after pair.
+                The result links back to both original reports.
               </p>
               {correctedReportsWithheld && (
                 <p className="static-compare-note">{CORRECTED_REPORTS_WITHHELD_NOTE}</p>

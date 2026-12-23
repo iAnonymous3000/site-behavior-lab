@@ -52,6 +52,8 @@ export type LoadedReport = {
   canonicalEvidence?: { wire: string; sha256: string };
   /** Local imports retain recorded identity but cannot offer an unverified permalink. Never serialized. */
   localOnly?: true;
+  /** Verified archive inputs for a local temporal comparison, never an uploaded field. */
+  comparisonSources?: readonly { id: string; visit: string }[];
 } & (
   | { source: "v1"; wire: ScanReport; view: ReportView }
   | { source: "v2-public"; wire: PublicScanReportV2; view: ReportView }

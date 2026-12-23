@@ -2,7 +2,19 @@ import type { DomainSummary, NetworkRequestRecord, TrackerMatch } from "./types"
 
 export type EvidenceSection = "domains" | "requests";
 export type EvidenceArm = "baseline" | "variant";
+/** Filters specific to a finding. Never put arbitrary card text in a fragment. */
+export const FINDING_REQUEST_FILTERS = {
+  "tracking-platforms": "catalogued tracking platforms",
+  "other-platforms": "other catalogued platforms",
+  "same-organization": "same-organization platforms",
+  "outside-platforms": "platforms outside the catalog",
+  "analytics-hosts": "Google Analytics and related hosts",
+  "pixel-platforms": "pixel platforms"
+} as const;
+export type FindingRequestFilter = keyof typeof FINDING_REQUEST_FILTERS;
+
 export type EvidenceRequestSignal =
+  | FindingRequestFilter
   | "all"
   | "third-party"
   | "known-service"
@@ -73,6 +85,7 @@ export type FindingEvidenceLink = {
 const EVIDENCE_SECTIONS = new Set<EvidenceSection>(["domains", "requests"]);
 const EVIDENCE_ARMS = new Set<EvidenceArm>(["baseline", "variant"]);
 const REQUEST_SIGNALS = new Set<EvidenceRequestSignal>([
+  ...(Object.keys(FINDING_REQUEST_FILTERS) as FindingRequestFilter[]),
   "all",
   "third-party",
   "known-service",
@@ -255,7 +268,7 @@ export function findingCardDomId(findingId: string): string {
 }
 
 /** Findings whose supporting rows exist in the domain/request evidence tables. */
-export function findingEvidenceLink(findingId: string, arm?: EvidenceArm): FindingEvidenceLink | null {
+export function findingEvidenceLink(findingId: string, arm?: EvidenceArm, filter?: FindingRequestFilter): FindingEvidenceLink | null {
   const withArm = <T extends EvidenceTarget>(target: T): T => (arm ? { ...target, arm } : target);
 
   switch (findingId) {
@@ -264,7 +277,9 @@ export function findingEvidenceLink(findingId: string, arm?: EvidenceArm): Findi
     case "named-platforms":
     case "ga-remarketing":
     case "pixel-events":
-      return { label: "Show catalog-matched requests", target: withArm({ section: "requests", signal: "known-service" }) };
+      return filter
+        ? { label: `Show requests to ${FINDING_REQUEST_FILTERS[filter]}`, target: withArm({ section: "requests", signal: filter }) }
+        : null;
     case "shields-blocked":
     case "shields-comparison":
       return { label: "Show matched requests", target: withArm({ section: "requests", signal: "shields-blocked" }) };

@@ -90,6 +90,9 @@ Historical reader review on 2026-12-23
   Additional consent hosts add 58 consent-tooling cards and revise two.
   More conservative alias and policy quote checks revise 56 policy cards.
   Two summary cards now include the recorded loss of short-lived workers.
+  In 29 GPC comparisons the change card identifies the setting affected
+  by missing evidence. Platform links now open only relevant rows. Pixel
+  summaries identify platforms but cannot identify the exact event row.
   PageGraph imports make no claim about when a choice occurred.
 - Older reports distinguish missing initiators from measured attribution
   and separate initial Shields counts from later flagged rows. A v1

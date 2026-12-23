@@ -44,6 +44,8 @@ export const DOMAIN_TABLE_NEW_COPY = Object.freeze({
 });
 
 export type DomainEvidenceRow = {
+  /** Full recorded host for exact joins before formatting a display label. */
+  recordedHost: string;
   host: string;
   site: boolean;
   role: string;
@@ -112,6 +114,7 @@ export function buildDomainEvidenceTable(
     const identity = facts.identity.hosts.find((entry) => entry.host === domain.domain);
     const times = [...(starts.get(domain.domain) ?? [])].sort((a, b) => a - b);
     return {
+      recordedHost: domain.domain,
       host: displayHost(domain.domain),
       site: !domain.thirdParty,
       role:

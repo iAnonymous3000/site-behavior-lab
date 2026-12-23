@@ -44,6 +44,7 @@ import type {
 
 function ComparisonPanel({ view, facts }: { view: ReportView; facts: ReportFacts }) {
   const arms = comparisonArmViews(view);
+  const printComplete = usePrintComplete();
   // The two-arm evidence diff, derived through the same builder the v1
   // producer used to write the wire's diff block, so a v2 pair or a tampered
   // upload renders identically to a freshly produced comparison.
@@ -57,10 +58,10 @@ function ComparisonPanel({ view, facts }: { view: ReportView; facts: ReportFacts
     return pair ? comparisonListsCut(pair.baseline, pair.variant, "rows") : null;
   }, [view]);
   const cut = (list: keyof ComparisonDiff) => cutLists?.has(list) === true;
-  const domainDeltas = useMemo(
-    () => (arms ? domainRequestDeltas(arms.baseline.evidence.domains, arms.variant.evidence.domains) : []),
-    [arms]
-  );
+  const domainDeltas = useMemo(() => {
+    const pair = comparisonArmViews(view);
+    return pair ? domainRequestDeltas(pair.baseline.evidence.domains, pair.variant.evidence.domains) : [];
+  }, [view]);
   if (!arms || !diff) return null;
   // Labels come from the view (wire runLabels or the per-axis defaults), the
   // same source the JSON-LD dataset names its per-arm variables with.
@@ -243,8 +244,8 @@ function ComparisonPanel({ view, facts }: { view: ReportView; facts: ReportFacts
             ))}
           </ul>
           <p className="muted">
-            Each visit&apos;s own evidence still stands: use the &ldquo;Evidence shown&rdquo; switcher below to inspect either
-            visit&apos;s tables, and both visits are in the downloaded JSON.
+            {printComplete ? "The evidence for each visit follows." : "Use the “Evidence shown” switcher to inspect either visit."}
+            {" "}The downloaded JSON includes both visits.
           </p>
         </div>
       )}
@@ -295,6 +296,7 @@ function ComparisonPanel({ view, facts }: { view: ReportView; facts: ReportFacts
                   arm="variant"
                   armLabel={labels.variant}
                   hosts={hostsOf("variant")}
+                  deltas={domainDeltas}
                 />
                 <ChangeList
                   title={`Domains only with ${labels.baseline}`}
@@ -303,6 +305,7 @@ function ComparisonPanel({ view, facts }: { view: ReportView; facts: ReportFacts
                   arm="baseline"
                   armLabel={labels.baseline}
                   hosts={hostsOf("baseline")}
+                  deltas={domainDeltas}
                 />
                 <CookieChangeList
                   title={`${cookieNamesPrivacyFiltered ? "Visible cookie names" : "Cookies"} only with ${labels.variant}`}
@@ -533,7 +536,8 @@ function ChangeList({
   cut,
   arm,
   armLabel,
-  hosts
+  hosts,
+  deltas
 }: {
   title: string;
   changes: DomainChange[];
@@ -541,6 +545,7 @@ function ChangeList({
   arm: EvidenceArm;
   armLabel: string;
   hosts: readonly IdentifiedHostFact[];
+  deltas: readonly DomainRequestDelta[];
 }) {
   return (
     <DiffList
@@ -552,6 +557,7 @@ function ChangeList({
         const matchScope = hostCatalogMatchScope([
           { label: armLabel, host: hosts.find((host) => host.host === change.domain) }
         ]);
+        const delta = deltas.find(item => item.domain === change.domain);
         return (
         <div className="change-row" key={change.domain}>
           <span>
@@ -559,7 +565,7 @@ function ChangeList({
             <small>
               {change.tracker
                 ? `${change.tracker.entity} · ${change.tracker.category}${matchScope ? ` · ${matchScope}` : ""}`
-                : "unlabeled"} ·{" "}
+                : delta ? delta.thirdParty ? "unlabeled third party" : "first party" : "party unknown"} ·{" "}
               <EvidenceLink domain={change.domain} arm={arm} armLabel={armLabel} />
             </small>
           </span>
@@ -577,7 +583,7 @@ function ChangeList({
 function EvidenceLink({ domain, arm, armLabel }: { domain: string; arm: EvidenceArm; armLabel: string }) {
   return (
     <a href={buildEvidenceHash({ section: "requests", arm, query: domain, exactHost: true })}>
-      Show {armLabel} requests
+      Show requests in the “{armLabel}” visit<span className="visually-hidden"> to {displayHost(domain)}</span>
     </a>
   );
 }
