@@ -116,7 +116,7 @@
       "name": "/sbl/cargo-home"
     },
     "targetCrateMetadata": {
-      "adblock": "128fc1714b44d20b",
+      "adblock": "29e8f50f191b5066",
       "addr": "44f5809fa0e628fc",
       "aho_corasick": "03a8bd240a3faef2",
       "arrayvec": "17b656379f55b755",
@@ -146,7 +146,7 @@
       "regex_automata": "f8aedcddc84cc979",
       "regex_syntax": "8523cb6fa5abb3e2",
       "rustc_hash": "55078fa1547558ef",
-      "sbl_adblock_wasm": "a6911dffc0f3ef7f",
+      "sbl_adblock_wasm": "f01f734310fa5008",
       "seahash": "d27a16c6580f7764",
       "serde": "0fd74d229e1e187c",
       "serde_core": "29474bb9312a9034",

@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver"] }
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 wasm-bindgen = "0.2"
 
 [profile.release]

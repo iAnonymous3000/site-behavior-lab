@@ -53,6 +53,9 @@ fn redirect_name(url: &str) -> Option<&'static str> {
 #[wasm_bindgen]
 pub struct AdblockEngine {
     inner: Engine,
+    // The main engine returns one winning rule. A competing rule from
+    // another list can hide a match eligible for Standard mode.
+    first_party: Option<Engine>,
     source_urls: Vec<String>,
 }
 
@@ -70,6 +73,7 @@ impl AdblockEngine {
         filter_set.add_filter_list(text, ParseOptions::default());
         AdblockEngine {
             inner: with_resources(filter_set),
+            first_party: None,
             source_urls: Vec::new(),
         }
     }
@@ -82,6 +86,25 @@ impl AdblockEngine {
     pub fn new_with_debug(rules: &str) -> AdblockEngine {
         let mut filter_set = FilterSet::new(true);
         let mut source_urls: Vec<String> = Vec::new();
+        let mut first_party = FilterSet::new(true);
+        let mut add_source = |url: String, chunk: String| {
+            // Preserve source and line positions in both sets. Keep the
+            // exceptions and cancellations which constrain a same-site rule.
+            let mut subset = String::new();
+            for line in chunk.lines() {
+                if url.contains("brave-firstparty")
+                    || line.starts_with("@@")
+                    || line.contains("badfilter")
+                    || rule_targets_first_party(line)
+                {
+                    subset.push_str(line);
+                }
+                subset.push('\n');
+            }
+            source_urls.push(url);
+            filter_set.add_filter_list(chunk, ParseOptions::default());
+            first_party.add_filter_list(subset, ParseOptions::default());
+        };
         let mut current_source: Option<String> = None;
         let mut current_chunk = String::new();
         let mut saw_marker = false;
@@ -93,14 +116,11 @@ impl AdblockEngine {
                     .unwrap_or(rest)
                     .trim();
                 if saw_marker {
-                    source_urls.push(
+                    add_source(
                         current_source
                             .take()
                             .unwrap_or_else(|| "unknown".to_string()),
-                    );
-                    filter_set.add_filter_list(
                         std::mem::take(&mut current_chunk),
-                        ParseOptions::default(),
                     );
                 } else {
                     current_chunk.clear();
@@ -112,16 +132,14 @@ impl AdblockEngine {
             add_line(&mut current_chunk, line);
         }
 
-        if saw_marker {
-            source_urls.push(current_source.unwrap_or_else(|| "unknown".to_string()));
-            filter_set.add_filter_list(current_chunk, ParseOptions::default());
-        } else {
-            source_urls.push("custom".to_string());
-            filter_set.add_filter_list(current_chunk, ParseOptions::default());
-        }
+        add_source(
+            current_source.unwrap_or_else(|| "custom".to_string()),
+            current_chunk,
+        );
 
         AdblockEngine {
             inner: with_resources(filter_set),
+            first_party: Some(with_resources(first_party)),
             source_urls,
         }
     }
@@ -180,16 +198,24 @@ impl AdblockEngine {
         self.select_party(&request, source_url);
         let result = self.inner.check_network_request(&request);
         let should_block_aggressive = result.should_block();
-        let (filter_raw, filter_list, filter_line) = self.extract_debug_info(&result.filter);
+        let (raw, list, _) = self.extract_debug_info(&result.filter);
+        let eligible = request.is_third_party
+            || list.is_some_and(|name| name.contains("brave-firstparty"))
+            || raw.is_some_and(rule_targets_first_party);
+        // Never bypass a global exception. Only look for another eligible
+        // winner if the all-lists decision blocks a same-site request.
+        let overlap = if should_block_aggressive && !eligible {
+            self.first_party
+                .as_ref()
+                .map(|engine| engine.check_network_request(&request))
+                .filter(|hit| hit.should_block())
+        } else {
+            None
+        };
+        let should_block_standard = should_block_aggressive && (eligible || overlap.is_some());
+        let selected = overlap.as_ref().unwrap_or(&result);
+        let (filter_raw, filter_list, filter_line) = self.extract_debug_info(&selected.filter);
         let (exception_raw, exception_list, _) = self.extract_debug_info(&result.exception);
-
-        let is_first_party_list = filter_list
-            .map(|list| list.contains("brave-firstparty"))
-            .unwrap_or(false);
-        let is_explicit_first_party_rule =
-            filter_raw.map(rule_targets_first_party).unwrap_or(false);
-        let should_block_standard = should_block_aggressive
-            && (request.is_third_party || is_first_party_list || is_explicit_first_party_rule);
 
         let matched = result.filter.is_some()
             || result.exception.is_some()
@@ -224,7 +250,7 @@ impl AdblockEngine {
             "false"
         });
         out.push_str(",\"important\":");
-        out.push_str(if result.important { "true" } else { "false" });
+        out.push_str(if selected.important { "true" } else { "false" });
         out.push_str(",\"filter\":");
         push_json_opt_str(&mut out, filter_raw.map(original_rule).as_deref());
         out.push_str(",\"filterList\":");
@@ -252,17 +278,19 @@ impl AdblockEngine {
     // normal exceptions to a strict match and vice versa.
     #[allow(deprecated)]
     fn select_party(&mut self, request: &Request, source_url: &str) {
-        if let Some(source) = parse_url(source_url) {
-            let tag = if request.hostname == source.hostname() {
+        let tag = parse_url(source_url).map(|source| {
+            if request.hostname == source.hostname() {
                 "sbl-strict1p"
             } else {
                 "sbl-strict3p"
-            };
-            if !self.inner.tag_exists(tag) {
-                self.inner.use_tags(&[tag]);
             }
-        } else {
-            self.inner.use_tags(&[]);
+        });
+        for engine in std::iter::once(&mut self.inner).chain(self.first_party.iter_mut()) {
+            match tag {
+                Some(name) if !engine.tag_exists(name) => engine.use_tags(&[name]),
+                None => engine.use_tags(&[]),
+                _ => {}
+            }
         }
     }
 
@@ -386,6 +414,54 @@ fn push_json_str(out: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regex_blocks_and_exceptions_apply_in_the_same_engine() {
+        let mut engine = AdblockEngine::new_with_debug(
+            "/ads[0-9]+[.]js/$script\n@@/allow-ads[0-9]+[.]js/$script",
+        );
+        let src = "https://shop.example/";
+        assert!(engine.check("https://assets.test/ads42.js", src, "script"));
+        assert!(!engine.check("https://assets.test/allow-ads42.js", src, "script"));
+        assert!(!engine.check("https://assets.test/ads.js", src, "script"));
+    }
+
+    #[test]
+    fn standard_considers_overlaps_without_ignoring_exceptions() {
+        let first = "! ===== source: https://test/brave-firstparty.txt =====\n";
+        let other = "! ===== source: https://test/easyprivacy.txt =====\n";
+        let shared = "||shop.example/a.js$script\n";
+        let url = "https://shop.example/a.js";
+        for rule in [
+            shared,
+            "||shop.example^$script\n",
+            "||shop.example/a$script\n",
+        ] {
+            for rules in [
+                format!("{other}{shared}{first}\n{rule}"),
+                format!("{first}\n{rule}{other}{shared}"),
+            ] {
+                let standard = |rules: &str| {
+                    AdblockEngine::new_with_debug(rules).check_detailed(url, url, "script", "GET")
+                };
+                let result = standard(&rules);
+                assert!(result.contains("\"shouldBlockStandard\":true"), "{result}");
+                assert!(result.contains("brave-firstparty.txt"), "{result}");
+                assert!(result.contains("\"filterLine\":2"), "{result}");
+                let except = standard(&format!("{rules}@@{shared}"));
+                assert!(except.contains("\"shouldBlockStandard\":false"), "{except}");
+            }
+        }
+        let ordinary = format!("{other}{shared}");
+        let check = |rules: &str| {
+            AdblockEngine::new_with_debug(rules)
+                .check_detailed(url, url, "script", "GET")
+                .contains("\"shouldBlockStandard\":true")
+        };
+        assert!(!check(&ordinary));
+        assert!(check(&format!("{ordinary}||shop.example^$script,1p")));
+        assert!(!check(&format!("{ordinary}{first}||shop.example^$image")));
+    }
 
     #[test]
     fn operands_are_not_rule_options() {

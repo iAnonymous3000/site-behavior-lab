@@ -15,7 +15,7 @@
     },
     "cargoManifest": {
       "path": "tools/adblock-wasm/Cargo.toml",
-      "sha256": "ee8bdaa5445654ee0c3103e0753b556c4b315b863761cad97dcc8101a0f8bba9"
+      "sha256": "a801e18618ef27af5871b8923da5a287cbe5ec4681a45f587d7ac6d1933d5fd1"
     },
     "trustKernelCargoLock": {
       "path": "tools/trust-kernel/Cargo.lock",
