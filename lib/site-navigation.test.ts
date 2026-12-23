@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { SITE_PRIMARY_NAV, SITE_SCOPE_CAVEAT, SITE_TRUST_LINKS, SOURCE_REPOSITORY_URL } from "./site-navigation";
+import { renderTsxComponent } from "./v3-test-render";
 
 const root = process.cwd();
 
@@ -161,5 +162,23 @@ test("the scope caveat says what a report records and makes no retry claim", () 
   );
   for (const retracted of [/restart-safe/i, /may be retried/i, /attempts are never merged/i]) {
     assert.ok(!retracted.test(SITE_SCOPE_CAVEAT), `the scope caveat states the retracted retry clause again: ${retracted}`);
+  }
+});
+
+test("the primary navigation distinguishes a section from the current page", () => {
+  for (const [props, expected] of [
+    [{ activeSection: "/directory/" }, "location"],
+    [{ activePath: "/directory/" }, "page"]
+  ] as const) {
+    const html = renderTsxComponent("app/_components/site-chrome.tsx", "SiteChrome", { ...props, children: "content" });
+    assert.deepEqual(html.match(/aria-current="[^"]+"/g), [`aria-current="${expected}"`]);
+  }
+  for (const file of [
+    "app/sites/[domain]/page.tsx", "app/categories/[category]/page.tsx", "app/v3/reports/[id]/page.tsx",
+    "app/v3/sites/[domain]/page.tsx", "app/v3/catalog/page.tsx", "app/v3/explorer/page.tsx",
+    "app/investigate/cases/[slug]/page.tsx", "app/investigate/mozilla/page.tsx",
+    "app/investigate/live/page.tsx", "app/investigate/verify/page.tsx"
+  ]) {
+    assert.match(source(file), /<SiteChrome activeSection=/, file);
   }
 });

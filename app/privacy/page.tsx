@@ -367,6 +367,16 @@ export default function PrivacyPage() {
       </section>
 
       <section className="legal-section">
+        <h2>Colour theme</h2>
+        <p>
+          The site follows your device setting. Choosing the other theme saves
+          “light” or “dark” in this browser’s local storage under <code>sbl-theme</code>
+          {" "}for this site only. The choice stays here until you switch back to
+          the device colour or clear site data. We do not send it to the scanner.
+        </p>
+      </section>
+
+      <section className="legal-section">
         <h2>What this site does not do</h2>
         <ul>
           <li>No accounts, sign-ups, or passwords.</li>

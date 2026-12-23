@@ -258,7 +258,7 @@ body:has(.da) .skip-link:focus {
   text-underline-offset: 0.5em;
 }
 
-.da.da .topbar-link[aria-current="page"] {
+.da.da .topbar-link[aria-current] {
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 0.5em;
@@ -280,6 +280,11 @@ body:has(.da) .skip-link:focus {
   height: 32px;
   border-radius: 2px;
   color: var(--a-slate);
+}
+
+/* Keep the header stable until hydration. No scripting means no switch. */
+.da.da .icon-button:disabled {
+  visibility: hidden;
 }
 
 /* The shell's links are cleared with `all: unset`, which outweighs the one

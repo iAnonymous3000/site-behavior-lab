@@ -82,7 +82,7 @@ export default async function V3SiteHistoryPage(context: {
   if (!normalized) notFound();
 
   return (
-    <SiteChrome activePath="/directory/" shellClassName="da">
+    <SiteChrome activeSection="/directory/" shellClassName="da">
       <div className={styles.page}>
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">
           <ol>

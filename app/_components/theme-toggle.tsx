@@ -18,6 +18,7 @@ export function ThemeToggle() {
   return (
     <button
       className="icon-button"
+      disabled={theme === null}
       type="button"
       onClick={toggleTheme}
       aria-label={

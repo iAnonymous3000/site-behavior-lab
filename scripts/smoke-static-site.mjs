@@ -399,6 +399,9 @@ async function main() {
       const homePage = await homeContext.newPage();
       await homePage.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
       await assertSample(homePage);
+      if (await homePage.locator(".topbar-actions .icon-button").isVisible()) {
+        fail("a theme button without JavaScript cannot switch themes");
+      }
       const disclosure = homePage.locator(".scan-panel .scan-disclosure");
       for (const clause of [
         "one automated, headless Chromium visit",
@@ -463,7 +466,13 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     await assertNoSeriousAxeViolations(page, "static home in dark theme");
     await themeToggle.press("Enter");
-    await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+    await page.waitForFunction(() =>
+      !document.documentElement.hasAttribute("data-theme") && localStorage.getItem("sbl-theme") === null);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.getByRole("button", { name: "Switch to light colour theme" }).waitFor();
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.getByRole("button", { name: "Switch to dark colour theme" }).waitFor();
+    pass("switching back removes the stored override and follows device theme changes");
 
     // Both immutable ScanReport v2 revisions publish independently; the
     // stable alias serves the current r2 revision (RFC 10.3/14.11).
@@ -514,6 +523,18 @@ async function main() {
     }
     await checkMethodologyGuide(browser, baseUrl);
     const pagesHeaders = await readFile(path.join(outDir, "_headers"), "utf8");
+    for (const group of ["chunks", "media", "css"]) {
+      const prefix = `/_next/static/${group}/`;
+      if (!pagesHeaders.includes(`${prefix}*\n  Cache-Control: public, max-age=31536000, immutable`)) {
+        fail(`missing immutable asset rule for ${prefix}`);
+      }
+      for (const item of await readdir(path.join(outDir, prefix), { recursive: true, withFileTypes: true })) {
+        if (item.isFile() && !/[a-f0-9]{8,}\.[^.]+$/.test(item.name)) {
+          fail(`check unversioned asset ${item.name} before caching ${prefix}`);
+        }
+      }
+    }
+    pass("immutable CSS, JS and media paths contain only fingerprinted files");
     for (const schemaPath of [
       "/scan-report.schema.json",
       "/schemas/scan-report.v2.r1.schema.json",

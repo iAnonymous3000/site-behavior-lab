@@ -4,65 +4,69 @@ import { useEffect, useRef, useState } from "react";
 
 export type ResolvedTheme = "light" | "dark";
 
-/** Keep the control state synchronized with CSS until the visitor chooses an override. */
+const query = "(prefers-color-scheme: dark)";
+
+function explicitTheme(value: string | null | undefined): ResolvedTheme | null {
+  return value === "light" || value === "dark" ? value : null;
+}
+
+function readExplicitTheme(): ResolvedTheme | null {
+  try {
+    return explicitTheme(localStorage.getItem("sbl-theme"));
+  } catch {
+    return explicitTheme(document.documentElement.dataset.theme);
+  }
+}
+
+function applyPreference(choice: ResolvedTheme | null, dark: boolean): ResolvedTheme {
+  if (choice) document.documentElement.dataset.theme = choice;
+  else delete document.documentElement.dataset.theme;
+  return choice ?? (dark ? "dark" : "light");
+}
+
+/** Switching back to the device colour restores automatic changes in every tab. */
 export function useThemePreference(): {
   theme: ResolvedTheme | null;
   toggleTheme: () => void;
 } {
   const [theme, setTheme] = useState<ResolvedTheme | null>(null);
-  const removeSystemListenerRef = useRef<(() => void) | null>(null);
+  const choice = useRef<ResolvedTheme | null>(null);
 
   useEffect(() => {
-    const explicitTheme = readExplicitTheme();
-    if (explicitTheme) {
-      setTheme(explicitTheme);
-      return;
-    }
-
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const syncSystemTheme = () => setTheme(media.matches ? "dark" : "light");
-    const removeListener = () => media.removeEventListener("change", syncSystemTheme);
+    const media = window.matchMedia(query);
+    const syncSystemTheme = () => setTheme(applyPreference(choice.current, media.matches));
+    const syncStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== "sbl-theme") return;
+      if (event.storageArea !== window.localStorage) return;
+      choice.current = readExplicitTheme();
+      syncSystemTheme();
+    };
+    choice.current = readExplicitTheme();
     syncSystemTheme();
     media.addEventListener("change", syncSystemTheme);
-    removeSystemListenerRef.current = removeListener;
-
+    window.addEventListener("storage", syncStorage);
     return () => {
-      removeListener();
-      if (removeSystemListenerRef.current === removeListener) {
-        removeSystemListenerRef.current = null;
-      }
+      media.removeEventListener("change", syncSystemTheme);
+      window.removeEventListener("storage", syncStorage);
     };
   }, []);
 
   function toggleTheme(): void {
-    const current = theme ??
-      (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-    const next = current === "dark" ? "light" : "dark";
-    removeSystemListenerRef.current?.();
-    removeSystemListenerRef.current = null;
-    document.documentElement.dataset.theme = next;
+    if (theme === null) return;
+    const dark = window.matchMedia(query).matches;
+    const next = theme === "dark" ? "light" : "dark";
+    choice.current = next === (dark ? "dark" : "light") ? null : next;
+    setTheme(applyPreference(choice.current, dark));
     try {
-      localStorage.setItem("sbl-theme", next);
+      if (choice.current) {
+        localStorage.setItem("sbl-theme", next);
+      } else {
+        localStorage.removeItem("sbl-theme");
+      }
     } catch {
-      /* localStorage unavailable */
+      // The in-memory choice still works when browser storage is disabled.
     }
-    setTheme(next);
   }
 
   return { theme, toggleTheme };
-}
-
-function readExplicitTheme(): ResolvedTheme | null {
-  const documentTheme = document.documentElement.dataset.theme;
-  if (documentTheme === "light" || documentTheme === "dark") return documentTheme;
-  try {
-    const storedTheme = localStorage.getItem("sbl-theme");
-    if (storedTheme === "light" || storedTheme === "dark") {
-      document.documentElement.dataset.theme = storedTheme;
-      return storedTheme;
-    }
-  } catch {
-    /* localStorage unavailable */
-  }
-  return null;
 }

@@ -35,7 +35,7 @@ export async function DirectoryIndex({ page }: { page: number }) {
 
   return (
     /* "da" opts this route into the direction A stylesheet (app/_design/). */
-    <SiteChrome activePath="/directory/" shellClassName="da">
+    <SiteChrome activePath={page === 1 ? "/directory/" : undefined} activeSection="/directory/" shellClassName="da">
       <div className={styles.page}>
         <header className="page-header">
           <p className="eyebrow">Scanned sites</p>

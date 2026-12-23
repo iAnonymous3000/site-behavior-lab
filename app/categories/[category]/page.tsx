@@ -70,7 +70,7 @@ export default async function CategoryPage({ params }: { params: Promise<{ categ
 
   return (
     /* "da" opts this route into the direction A stylesheet (app/_design/). */
-    <SiteChrome activePath="/directory/" shellClassName="da">
+    <SiteChrome activeSection="/directory/" shellClassName="da">
       <div className={styles.page}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }} />
       {/* Matches the /sites and /reports breadcrumbs: list semantics for the item count,

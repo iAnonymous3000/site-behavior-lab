@@ -31,6 +31,7 @@ import { ThemeToggle } from "./theme-toggle";
  */
 export function SiteChrome({
   activePath,
+  activeSection,
   actions = null,
   children,
   mainId = "main",
@@ -40,6 +41,8 @@ export function SiteChrome({
 }: {
   /** The route this render is serving, for `aria-current`. Pass the same literal as the nav href. */
   activePath?: string;
+  /** A parent in the primary navigation when this route is a child page. */
+  activeSection?: string;
   /** Route-specific header controls (the scanner's status pill, a report's scan action). */
   actions?: ReactNode;
   children: ReactNode;
@@ -77,7 +80,7 @@ export function SiteChrome({
           <nav className="topbar-nav" aria-label="Primary">
             {SITE_PRIMARY_NAV.map((link) => (
               <a
-                aria-current={link.href === activePath ? "page" : undefined}
+                aria-current={link.href === activePath ? "page" : link.href === activeSection ? "location" : undefined}
                 className="topbar-link"
                 href={staticAssetPath(link.href)}
                 key={link.href}

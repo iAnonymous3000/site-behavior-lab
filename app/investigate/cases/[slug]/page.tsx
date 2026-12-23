@@ -23,7 +23,7 @@ export async function generateMetadata(args: Args) {
 export default async function Page(args: Args) {
   const item = await current(args);
   const base = sitePagesBasePath();
-  return <SiteChrome activePath="/investigate/" shellClassName="da">
+  return <SiteChrome activeSection="/investigate/" shellClassName="da">
     <div className={s.desk}>
       <div className={s.links}><a href={base + "/investigate/"}>Investigate a website</a> · {item.domain}</div>
       <ReviewCards item={item} base={base} agency={lookup(item.domain).federal?.agency} rows={caseRows()[item.slug]} expanded />

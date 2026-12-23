@@ -78,7 +78,7 @@ export async function featuredReportPublicationRequest(
     targets: sites.map((site) => site.url),
     device: scanDevice(environment.FEATURED_DEVICE),
     comparisonAxis: axis,
-    // run-featured-scans sends GPC only on the lane that measures it
+    // The historical batch scanner sent GPC only on the lane that measures it
     // (SCAN_GPC_ENABLED tracks compareGpc); every other axis scans as the
     // default no-GPC visitor. For the GPC axis this field is unused: the
     // canonical off/on arm pair is asserted directly instead.

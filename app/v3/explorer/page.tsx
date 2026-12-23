@@ -20,7 +20,7 @@ export const metadata: Metadata = publicPageMetadata({
 
 export default function V3ExplorerPage() {
   return (
-    <SiteChrome activePath="/v3/" shellClassName="da">
+    <SiteChrome activeSection="/v3/" shellClassName="da">
       <div className={styles.page}>
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">
           <ol>

@@ -11,7 +11,7 @@ export const metadata = publicPageMetadata({
 });
 
 export default function InvestigateLivePage() {
-  return <SiteChrome activePath="/investigate/" shellClassName="da">
+  return <SiteChrome activeSection="/investigate/" shellClassName="da">
     <LiveInvestigation base={sitePagesBasePath()} />
   </SiteChrome>;
 }

@@ -20,6 +20,15 @@
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), serial=(), usb=()
 
+# Only versioned Next assets. Keep mutable HTML, JSON and reports on their
+# own policies so a returning reader can always discover corrected content.
+/_next/static/css/*
+  Cache-Control: public, max-age=31536000, immutable
+/_next/static/chunks/*
+  Cache-Control: public, max-age=31536000, immutable
+/_next/static/media/*
+  Cache-Control: public, max-age=31536000, immutable
+
 # The scan landing page receives client-only fragment prefills. Do not retain
 # its response in shared or browser caches if a legacy query-prefill link is
 # encountered and then scrubbed by the client.

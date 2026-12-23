@@ -145,7 +145,7 @@ export default async function V3ReportPage(context: {
   const { report, expiresAt } = saved;
 
   return (
-    <SiteChrome activePath="/directory/" shellClassName="da">
+    <SiteChrome activeSection="/directory/" shellClassName="da">
       <div className={styles.page} data-v3-report-page>
         <script dangerouslySetInnerHTML={{ __html: earlyEvidenceTabs }} />
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">

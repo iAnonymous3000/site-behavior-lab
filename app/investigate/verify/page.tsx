@@ -15,7 +15,7 @@ export const metadata = publicPageMetadata({
 
 export default function Page() {
   const base = sitePagesBasePath();
-  return <SiteChrome activePath="/investigate/" shellClassName="da">
+  return <SiteChrome activeSection="/investigate/" shellClassName="da">
     <div className={s.desk}>
       <header className={s.intro}>
         <a href={base + "/investigate/"}>Investigate a website</a>

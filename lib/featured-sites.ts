@@ -1,10 +1,6 @@
 /**
- * Types and pure helpers for the curated "Start here" gallery.
- *
- * The data lives in `public/featured-sites.json` (a single source of truth the
- * static UI fetches and `scripts/run-featured-scans.mjs` reads from disk). This
- * module intentionally does not import that JSON so the helpers stay pure and
- * unit-testable, and so the client bundle does not inline the catalog.
+ * Parse the historical category and availability records in
+ * public/featured-sites.json without bundling them into the client.
  */
 
 import { isRecord } from "./guards";

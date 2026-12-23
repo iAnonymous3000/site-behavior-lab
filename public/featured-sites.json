@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "_note": "Single source of truth for the curated 'Start here' gallery. The static UI fetches this to group pre-scanned reports by category; scripts/run-featured-scans.mjs reads it to batch-scan the listed public homepages. The gallery only shows sites that already have a committed report and is capped per category, so this list also doubles as the corpus seed: scanning all eligible entries pushes public/reports past CORPUS_MIN_SAMPLE (50) so corpus-relative percentiles activate. A versioned scanAvailability entry transparently defers a site only after repeated authoritative runs show a repeatable automation-unavailable outcome, such as incomplete navigation, an access or authentication gate, or rate limiting. Its reason describes the observed scanner outcome, not the site's intent; it requires at least two workflow run IDs and expires within 28 days at reviewAfter. Deferred entries remain in this public catalog and are never counted as successful or fresh. Fixed policy also requires at least 80% of this catalog and at least 50 sites to remain eligible. Edit here, then re-run the featured scan workflow to populate reports.",
+  "_note": "Curated sites and category labels for the historical archive. Availability records describe past scanner outcomes, not current access or site intent. The optional v3 --featured source skips entries marked temporarily unavailable. The public v3 seed is separate.",
   "categories": [
     { "id": "money", "label": "Banking & money" },
     { "id": "health", "label": "Health" },

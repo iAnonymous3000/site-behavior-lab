@@ -198,7 +198,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
 
   return (
     /* "da" opts this route into the direction A stylesheet (app/_design/). */
-    <SiteChrome activePath="/directory/" shellClassName="da">
+    <SiteChrome activeSection="/directory/" shellClassName="da">
       <div className="site-profile-page">
       <nav className="page-breadcrumbs" aria-label="Breadcrumb">
         <ol>

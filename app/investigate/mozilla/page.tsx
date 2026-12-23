@@ -72,7 +72,7 @@ export default function MozillaStudy() {
   const studies = publishedStudies.map(studyAssets);
   const [controls] = studies;
   const base = sitePagesBasePath();
-  return <SiteChrome activePath="/investigate/" shellClassName="da">
+  return <SiteChrome activeSection="/investigate/" shellClassName="da">
     <article className={s.desk+" "+c.study} id="report">
       <header className={c.intro}>
         <div className={s.kicker}><a href={base+"/investigate/"}>Investigate</a> / mozilla.org · 20 Dec 2026 UTC</div>

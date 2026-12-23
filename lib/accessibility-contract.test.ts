@@ -255,7 +255,7 @@ test("dynamic archive and gallery replacements relocate keyboard focus", () => {
   assert.match(gallery, /newlyRevealedReportRef\.current\?\.focus\(\)/);
 });
 
-test("theme controls track OS preference changes only before an explicit override", () => {
+test("theme controls track OS preference changes unless a local override is active", () => {
   const hook = source("app/_hooks/use-theme-preference.ts");
   const toggle = source("app/_components/theme-toggle.tsx");
   const chrome = source("app/_components/site-chrome.tsx");
@@ -263,7 +263,11 @@ test("theme controls track OS preference changes only before an explicit overrid
   assert.match(hook, /readExplicitTheme\(\)/);
   assert.match(hook, /media\.addEventListener\("change", syncSystemTheme\)/);
   assert.match(hook, /media\.removeEventListener\("change", syncSystemTheme\)/);
-  assert.match(hook, /removeSystemListenerRef\.current\?\.\(\)/);
+  assert.match(hook, /window\.addEventListener\("storage", syncStorage\)/);
+  assert.match(hook, /window\.removeEventListener\("storage", syncStorage\)/);
+  assert.match(hook, /localStorage\.removeItem\("sbl-theme"\)/);
+  assert.match(toggle, /disabled=\{theme === null\}/);
+  assert.match(source("app/privacy/page.tsx"), /sbl-theme/);
 
   // One control, in the one shell, so every route carries it. It used to live
   // in the home and report shells plus a separate trust row on secondary pages,

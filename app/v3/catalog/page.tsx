@@ -22,7 +22,7 @@ export default function V3CatalogPage() {
   const { stats, entries, parentOrgs } = getCatalogDirectoryV3();
 
   return (
-    <SiteChrome activePath="/catalog/" shellClassName="da">
+    <SiteChrome activeSection="/catalog/" shellClassName="da">
       <div className={styles.page}>
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">
           <ol>
