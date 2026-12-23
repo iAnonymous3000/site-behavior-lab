@@ -191,19 +191,30 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     }
     await open("Compare another file", bytes);
     await page.getByText(/both inputs refer to the same report/).waitFor();
+    const malformed = Buffer.from('{"schemaVersion":3,"schemaVersion":3}');
+    for (const [action, failure] of [
+      ["Compare another file", "Could not open the comparison"],
+      ["Open private case", "Could not verify the case"]
+    ]) {
+      await open(action, malformed);
+      await page.getByRole("alert").filter({ hasText: failure }).filter({ hasText: "previous evidence is still displayed" }).waitFor();
+      assert.equal(await page.getByText(/both inputs refer to the same report/).count(), 1);
+    }
     await button("Remove comparison").click();
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), "H2");
     await page.setViewportSize({ width: 320, height: 740 });
     await checkWidth();
     await page.getByRole("group", { name: "Requests by start time" }).getByRole("button").first().click();
     await checkWidth();
     await button("↑ Back to requests").click();
 
-    await open("Open report", Buffer.from('{"schemaVersion":3,"schemaVersion":3}'));
+    await open("Open report", malformed);
     await page.getByRole("alert").filter({ hasText: "Could not open" }).waitFor();
-    assert.equal(await page.getByText("Local report", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("Local report", { exact: true }).count(), 1);
     await open("Open report", bytes);
-    await page.getByText("Local report", { exact: true }).waitFor();
+    await page.getByText(/Opened report for/).waitFor();
     await button("Clear all").click();
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), "H1");
     assert.equal(await page.getByRole("region", { name: "Visit investigation" }).count(), 0);
     // Exercise the same private reader the user gets, not a rendered fixture.
     const journey = await readFile("test-fixtures/consent-journey.json");

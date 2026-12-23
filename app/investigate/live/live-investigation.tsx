@@ -59,6 +59,7 @@ export function LiveInvestigation({ base }: { base: string }) {
   const [suggested, setSuggested] = useState<ReturnType<typeof proposal>>(null);
   const [operation] = useState(() => new LatestClientOperation());
   const [target, setTarget] = useState("");
+  const [domainTouched, setDomainTouched] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [choices, setChoices] = useState(true);
   const [repeat, setRepeat] = useState(false);
@@ -81,6 +82,10 @@ export function LiveInvestigation({ base }: { base: string }) {
   const origin = websiteOrigin(target);
   const widget = LIVE_SCAN_TURNSTILE_SITE_KEY;
   const ready = !!(origin && authorized && (!widget || token));
+  const invalidDomain = domainTouched && !!target && !origin;
+  const blockedReason = !origin ? "Enter a public domain to choose and authorize checks." :
+    !authorized ? "Confirm permission for these checks to start." :
+    widget && !token ? "Complete the browser check to start." : "";
   const eligible = !!origin?.startsWith("https://");
   function requirePermission() {
     setAuthorized(false);
@@ -93,6 +98,7 @@ export function LiveInvestigation({ base }: { base: string }) {
     stop.current = null;
     setSaveConfirmed(false);
     requirePermission();
+    setDomainTouched(false);
     setRunning(false); setUpdate(null); setKey("");
     setSuggested(null); setRequireUS(false); setBundle(null); setTarget(""); setMarkers(true); setChoices(true); setRepeat(false);
   }
@@ -108,7 +114,7 @@ export function LiveInvestigation({ base }: { base: string }) {
       if (hash.length <= 1024) {
         const parsed = new URLSearchParams(hash.slice(1));
         const value = parsed.get("site");
-        if (value && parsed.size === 1 && websiteOrigin(value) === value) setTarget(value);
+        if (value && [...parsed].length === 1 && websiteOrigin(value) === value) setTarget(value);
       }
     }
     const clear = () => flushSync(cancel);
@@ -121,17 +127,24 @@ export function LiveInvestigation({ base }: { base: string }) {
   }, [running, bundle, error]);
   function submit(e: FormEvent) {
     e.preventDefault();
+    setDomainTouched(true);
     if (!ready || !origin || pending.current || !LIVE_SCAN_ENABLED) return;
     const id = crypto.getRandomValues(new Uint8Array(16));
     const requestId = Array.from(id, b => b.toString(16).padStart(2, "0")).join("");
     pending.current = true;
     const requestedStop = new AbortController();
     stop.current = requestedStop;
-    void operation.run(signal => requestInvestigation(scannerApiUrl, {
-      origin, authorized: true, version: ONLINE_VERSION, requestId, choices: eligible && choices, markers,
-      repeat: eligible && choices && repeat, ...(requireUS ? { requireUS: true as const } : {})
-    }, token, key.trim(), AbortSignal.any([signal, requestedStop.signal]), p => { if (!signal.aborted) setUpdate(p); },
-    (LIVE_SCAN_API_BASE || window.location.origin) === "https://scan.sitebehavior.org"), {
+    void operation.run(signal => {
+      const cancel = () => requestedStop.abort();
+      if (signal.aborted) cancel();
+      else signal.addEventListener("abort", cancel, { once: true });
+      return requestInvestigation(scannerApiUrl, {
+        origin, authorized: true, version: ONLINE_VERSION, requestId, choices: eligible && choices, markers,
+        repeat: eligible && choices && repeat, ...(requireUS ? { requireUS: true as const } : {})
+      }, token, key.trim(), requestedStop.signal, p => { if (!signal.aborted) setUpdate(p); },
+      (LIVE_SCAN_API_BASE || window.location.origin) === "https://scan.sitebehavior.org")
+        .finally(() => signal.removeEventListener("abort", cancel));
+    }, {
       onStart: () => { setRunning(true); setError(""); setToken(""); setKey(""); setUpdate(null); },
       onSuccess: setBundle,
       onError: issue => setError(issue instanceof InvestigationProblem ? issue.message :
@@ -171,10 +184,12 @@ export function LiveInvestigation({ base }: { base: string }) {
               </div>}
               <label className={c.field} htmlFor="live-domain">Public website
                 <input ref={website} id="live-domain" type="text" maxLength={512} autoCorrect="off" autoCapitalize="off" inputMode="url"
-                  placeholder="example.org" autoComplete="off" aria-invalid={!!target && !origin} value={target} spellCheck={false}
-                  onChange={e => { setTarget(e.currentTarget.value); requirePermission(); }} />
+                  placeholder="example.org" autoComplete="off" aria-invalid={invalidDomain} value={target} spellCheck={false}
+                  aria-describedby={invalidDomain ? "live-domain-error" : undefined}
+                  onBlur={() => setDomainTouched(true)}
+                  onChange={e => { setDomainTouched(false); setTarget(e.currentTarget.value); requirePermission(); }} />
               </label>
-              {target && !origin && <p role="alert">{siteMessage}</p>}
+              {invalidDomain && <p id="live-domain-error" role="alert">{siteMessage}</p>}
               <fieldset className={c.permissions}>
                 <legend>Checks for this investigation</legend>
                 <p>Compare default behavior, Global Privacy Control (GPC) and Do Not Track (DNT) in fresh browser profiles.</p>
@@ -217,7 +232,9 @@ export function LiveInvestigation({ base }: { base: string }) {
                     onChange={e => setKey(e.currentTarget.value)} /></label>
                 </details>}
                 {error && <p ref={message} tabIndex={-1} className={s.notice} role="alert">{error}</p>}
-                <button type="submit" disabled={!ready} className={c.primary}>Start investigation</button>
+                <p role="status" id="start-reason" className={s.muted}>{blockedReason}</p>
+                <button type="submit" aria-describedby={blockedReason ? "start-reason" : undefined}
+                  disabled={!ready} className={c.primary}>Start investigation</button>
               </div>
             </form>
             <aside aria-label="Scope and privacy" className={c.scope}>

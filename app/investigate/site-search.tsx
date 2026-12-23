@@ -49,14 +49,14 @@ export function SiteSearch({ base, onSearch, onLookup }: {
       <div className={s.actions}>
         <input id="investigation-name" type="text" inputMode="url" autoCapitalize="off" autoComplete="off"
           spellCheck={false} maxLength={269} placeholder="cdc.gov" value={name}
-          aria-invalid={invalid} aria-describedby="search-hint" onChange={e => change(e.currentTarget.value)} />
+          aria-invalid={invalid} aria-describedby={invalid ? "search-hint search-error" : "search-hint"} onChange={e => change(e.currentTarget.value)} />
         <button type="submit">Find evidence</button>
         {LIVE_SCAN_ENABLED && <button type="button" onClick={investigate}>Investigate online</button>}
       </div>
     </form>
     <div id="search-hint" className={s.muted}>Search stays in this tab. {LIVE_SCAN_ENABLED &&
       "Investigate online opens a plan for your approval."}</div>
-    {invalid && <p role="alert">Enter a public domain only. Leave out paths, accounts and query strings.</p>}
+    {invalid && <p id="search-error" role="alert">Enter a public domain only. Leave out paths, accounts and query strings.</p>}
     <div className={c.try}>Try {cases.map(item => <button key={item.slug} type="button"
       onClick={() => { change(item.domain); search(item.domain); }}>{item.domain}</button>)}</div>
   </div>;
