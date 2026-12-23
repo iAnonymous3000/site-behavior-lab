@@ -202,7 +202,7 @@ a patched recorder and runtime with their own pinned image and controls.
    check the local Linux ARM64 images and locked npm bytes. Use `--help`
    to check supplied build directories. It never pulls, installs or
    starts a container. Complete inputs still require a digest check on the
-   resulting image. Reproduce the full sealed fixture run with the S4 digest
+   resulting image. [Reproduce the full sealed fixture run](../investigation/runner/s5/COMMANDS.md) with the S4 digest
    from the [S5 Dockerfile](../investigation/runner/s5/Dockerfile). The
    scanner stage alone cannot show recorder isolation, process cleanup or
    fresh-container behavior. A diagnostic subset has no pass verdict.

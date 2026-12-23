@@ -34,7 +34,7 @@ BASE=mcr.microsoft.com/playwright@sha256:6e3fb709361521eb27161606e6da6d2674e5e89
 1. Check that no other heavy job (a test gate, another build or browser run) is running on the machine.
 2. `docker image inspect "$BASE" --format '{{.Id}}'` prints
    `sha256:6e3fb709361521eb27161606e6da6d2674e5e89fa16516cb37d6fdd91372273d` (present locally; nothing pulled).
-3. `docker tag "$BASE" sbl-s4-runner-base:6e3fb709` (a local-only name, so nothing can resolve it remotely).
+3. `docker tag "$BASE" sbl-s4-runner-base:6e3fb709` (a local name used by the offline builder).
 
 ## 1. Build (two images, networking off for every step)
 
@@ -101,9 +101,9 @@ socket, no `-e` or `--env-file`. The image's ENV and the driver's literal enviro
 All on loopback: fixture origin `http://127.0.0.1:8081`, guard proxy `127.0.0.1:8899`, Chromium remote debugging
 `127.0.0.1:9222`.
 
-Chromium is started by the driver as the scanner starts it: the 46 switches the scanner's Playwright 1.65.0
-passes, captured from the browser's own argv (`harness/chromium-args.mjs`), with these changes, reported before
-use:
+The driver used the 46 switches captured from the November 2026 scanner's
+Playwright 1.65.0 browser arguments (`harness/chromium-args.mjs`). It reported
+the following changes before use.
 - removed `--remote-debugging-pipe` (Playwright's control channel; no Playwright here)
 - removed `--no-startup-window` (the recorder needs a page target; the browser opens `about:blank`)
 - `--remote-debugging-port=9222` (the scanner reserves a free loopback port)
@@ -144,7 +144,7 @@ log.
 | Memory | 4 GiB, no swap | tmpfs counts against it: `/tmp` 512 MiB + `/work` 512 MiB + shm 256 MiB = 1.25 GiB, leaving about 2.75 GiB for Chromium and two Nodes, one of which handles 64 MiB protocol messages and a 33 MiB script. The VM has 7.7 GiB shared with other sessions |
 | CPU | 2 | One page, one recorder at a time; leaves 8 of 10 for the rest of the machine |
 | Processes | 1024 | The cgroup counts threads: Chromium's processes and threads run to a few hundred, each Node about twenty |
-| Wall clock | 30 minutes, in the image (`timeout -s KILL 1800`), plus a host `docker kill` | 24 recorder invocations in the plan (control 2, negative column 1, source budget 2, POST 1, signals 4, emulation 1, workers 2, commands 10, probe 1) at the 60 s per-invocation deadline is 24 minutes worst case, plus 12 navigations of 1.5 s and browser restarts |
+| Wall clock | 30 minutes, in the image (`timeout -s KILL 1800`), plus a host `docker kill` | 25 recorder invocations in the plan (control 2, negative column 1, source budget 3 including export, POST 1, signals 4, emulation 1, workers 2, commands 10, probe 1) at the 60 s per-invocation deadline is 25 minutes worst case, plus 12 navigations of 1.5 s and browser restarts |
 | Output | `/work` tmpfs 512 MiB, 64 MiB stdout per invocation | My proposal: the plan sets no output-folder budget. Its only figures are the recorder's own fixed budgets (6.8.0 `WEB_RUNTIME_LIMITS`): source 32 MiB, retained events 8 MiB, protocol 64 MiB |
 
 Stops:

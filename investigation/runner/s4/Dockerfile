@@ -8,10 +8,9 @@
 # approved downloads arrive as a read-only named context "dl". Nothing is
 # fetched; a step that needs a file it does not have fails the build.
 #
-# The base is a local-only tag of the scanner's pinned base, the same image
-# as Dockerfile's playwright-base (digest 6e3fb709...). A local-only tag has
-# no registry, so if BuildKit tried to resolve it remotely the build would
-# fail instead of pulling. COMMANDS.md checks the tag's image id first.
+# This local tag names the November 2026 scanner base, Playwright v1.65.0
+# (digest 6e3fb709...). COMMANDS.md checks the tag's image ID first. Keep the
+# builder offline. Newer scanner revisions use a different pinned browser.
 FROM sbl-s4-runner-base:6e3fb709
 
 ARG TARGETARCH

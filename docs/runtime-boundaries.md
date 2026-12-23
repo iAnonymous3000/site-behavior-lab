@@ -98,9 +98,17 @@ The mark does not survive a caller who removes it on purpose. There are two ways
 
 `describeInvestigationSeam(seam)` gives a seam's description without running anything: which hooks are set, the init script's sha256 over its UTF-8 bytes (never its text), and the applicable `afterEnvelope` timeout. `investigationSeamUse(envelope)` gives, for a visit that returned, that same description and how long each hook call took by the scanner's own clock.
 
-1. Before a visit, store the description. A visit that throws returns no envelope, so the description is then the only record.
-2. After a visit that returns, store the use.
-3. Store each beside the scanner's commit.
+S5 records the slot and arm, the scanner commit and build identity in the
+source event, and the envelope time for an instrumented visit that reached
+`afterEnvelope`. New instrumented scanner rows end at that time. Recorder work
+can continue afterwards. A baseline has no such hook and uses the visit end.
+Previously saved scanner windows may include the wait for the recorder. Their
+original times remain part of those records.
+
+S5 does not persist the outputs of either helper above. The record cannot tell
+you each hook's duration or recover the description of a visit that threw.
+A future runner needing that detail can record the description before the
+visit and the hook timing after it returns, alongside the scanner commit.
 
 ### Which checks run on every change
 
