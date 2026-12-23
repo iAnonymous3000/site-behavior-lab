@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { DurableScanJobInternalResponseTooLargeError } from "./durable-scan-job-internal-response";
 import { test } from "node:test";
 import { classifyReportStoreFailure } from "./report-store-failure-reason";
 import {
@@ -126,4 +127,11 @@ test("an unrecognized throw degrades to unknown rather than to its own text", ()
   assert.equal(classifyReportStoreFailure(null), "unknown");
   assert.equal(classifyReportStoreFailure({ status: 700 }), "unknown");
   assert.equal(classifyReportStoreFailure({ code: "not-an-errno" }), "unknown");
+});
+
+test("permanent path faults and oversized responses have distinct categories", () => {
+  assert.equal(classifyReportStoreFailure(new DurableScanJobInternalResponseTooLargeError(100)), "bounds-exceeded");
+  for (const code of ["ENOTDIR", "EROFS"]) {
+    assert.equal(classifyReportStoreFailure(Object.assign(new Error(), { code })), "misconfigured");
+  }
 });

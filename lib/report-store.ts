@@ -14,17 +14,18 @@ import { buildReportShare } from "./report-locator";
 import type { RuntimeScanReport } from "./runtime-scan-report";
 import { NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES } from "./scan-report-v2-r2-limits";
 import { toPublicScanReportR2 } from "./scan-report-v2-r2-projection";
+import { BoundedUtf8FileReadError } from "./bounded-utf8-file";
+import { DurableScanJobInternalResponseTooLargeError } from "./durable-scan-job-internal-response";
+import { isReportRetentionMetadata, retentionEqual, type ReportRetentionMetadata } from "./report-retention-metadata";
 import {
-  isReportRetentionMetadata,
   resolveReportStoreBackend,
-  type ReportRetentionMetadata,
   type ReportRetentionDebtEntry,
   type ReportStoreOperationOptions,
   type ReportStoreBackend,
   type ReportStoreBackendStatus,
   type StoredReportEntry
 } from "./report-store-backend";
-import { R2_LIST_MAX_HEAD_CANDIDATES, ReportStoreRequestTimeoutError } from "./report-store-r2";
+import { R2_LIST_MAX_HEAD_CANDIDATES, ReportStoreRequestTimeoutError, ReportStoreResponseInvalidUtf8Error } from "./report-store-r2";
 import type { ReportResourceViolation } from "./report-resource-policy";
 import { DEFAULT_REPORT_MAX_AGE_DAYS, DEFAULT_REPORT_MAX_COUNT } from "./report-share-retention";
 import { REPORT_ID_PATTERN } from "./report-validation";
@@ -153,21 +154,6 @@ export type PreparedScanReportBundle<T extends RuntimeScanReport = RuntimeScanRe
   retention: ReportRetentionMetadata;
   manifest: ScanReportPublicationManifest;
 };
-
-export type ScanReportBundleReconciliation =
-  | { outcome: "found"; report: StoredScanReport["report"]; stored: StoredScanReport; wire: string }
-  | { outcome: "missing" }
-  | {
-      outcome: "integrity-error";
-      reason:
-        | "invalid-manifest"
-        | "report-size-mismatch"
-        | "report-digest-mismatch"
-        | "retention-mismatch"
-        | "sidecar-without-report"
-        | "sidecar-mismatch"
-        | "stored-bundle-invalid";
-    };
 
 /**
  * The exact bundle a publication would write failed the managed reader, so
@@ -360,9 +346,9 @@ export async function commitPreparedScanReportBundle<T extends RuntimeScanReport
         // A create-only conflict or outcome-unknown sidecar PUT may mean another
         // process completed these exact bytes. Adopt only a fully re-read and
         // validated bundle. Never clean up here: a delayed successful sidecar PUT
-        // or concurrent reconciler can otherwise be turned into a false success
+        // or concurrent writer can otherwise be turned into a false success
         // followed by an unreadable report.
-        if (!(await readExactStoredBundle(backend, bundle.manifest, boundedOptions))) throw error;
+        if (!(await matchesStoredBundle(backend, bundle.manifest, boundedOptions))) throw error;
       }
       await assertSavedBundleSurvived(
         backend,
@@ -375,90 +361,6 @@ export async function commitPreparedScanReportBundle<T extends RuntimeScanReport
     }, boundedOptions.signal)
   );
   return bundle.report;
-}
-
-/**
- * Reconcile every create-only crash window without ever replacing or deleting
- * contradictory bytes. Backend transport errors intentionally propagate so a
- * durable worker can retry them without fabricating a terminal result.
- */
-export async function reconcilePreparedScanReportBundle(
-  manifest: unknown,
-  options: ReportStoreOperationOptions = {}
-): Promise<ScanReportBundleReconciliation> {
-  options.signal?.throwIfAborted();
-  if (!isScanReportPublicationManifest(manifest)) {
-    return { outcome: "integrity-error", reason: "invalid-manifest" };
-  }
-
-  const backend = resolveReportStoreBackend();
-  return withReportStoreMutationLock(async () => {
-    const report = await backend.read(manifest.reportId, options);
-    const sidecarWire = await backend.readSidecar(manifest.reportId, options);
-
-    if (!report) {
-      if (sidecarWire === null) return { outcome: "missing" };
-      if (sidecarWire !== manifest.sidecarWire) {
-        return { outcome: "integrity-error", reason: "sidecar-mismatch" };
-      }
-      // The two GETs are not an atomic snapshot. A writer may have completed
-      // the exact primary between them, so re-read and adopt only a complete,
-      // exact bundle. A stable sidecar-only state is terminal: deleting its
-      // marker can race a late writer and invalidate a successful publication.
-      const concurrentlyCommitted = await readExactStoredBundle(backend, manifest, options);
-      return concurrentlyCommitted ?? {
-        outcome: "integrity-error",
-        reason: "sidecar-without-report"
-      };
-    }
-
-    const reportBytes = Buffer.byteLength(report.contents, "utf8");
-    if (reportBytes !== manifest.reportBytes) {
-      return { outcome: "integrity-error", reason: "report-size-mismatch" };
-    }
-    if (sha256Hex(report.contents) !== manifest.reportWireSha256) {
-      return { outcome: "integrity-error", reason: "report-digest-mismatch" };
-    }
-    if (!retentionEqual(report.retention, manifest.retention)) {
-      return { outcome: "integrity-error", reason: "retention-mismatch" };
-    }
-
-    if (sidecarWire !== null && sidecarWire !== manifest.sidecarWire) {
-      return { outcome: "integrity-error", reason: "sidecar-mismatch" };
-    }
-
-    // Validate the exact primary against the expected sidecar before repairing
-    // a report-only crash. No write occurs for malformed or contradictory bytes.
-    const managed = readManagedReport({
-      reportId: manifest.reportId,
-      reportContents: report.contents,
-      sidecarContents: manifest.sidecarWire,
-      retention: report.retention
-    });
-    if (!managed.ok) {
-      return { outcome: "integrity-error", reason: "stored-bundle-invalid" };
-    }
-
-    if (sidecarWire === null) {
-      try {
-        await backend.writeSidecar(manifest.reportId, manifest.sidecarWire, options);
-      } catch (error) {
-        // Two fenced workers can still overlap at R2 while an old request winds
-        // down. Treat an exact concurrent repair as success, but preserve every
-        // contradictory or partial state for fail-closed handling.
-        const concurrentlyRepaired = await readExactStoredBundle(backend, manifest, options);
-        if (concurrentlyRepaired) return concurrentlyRepaired;
-        throw error;
-      }
-    }
-
-    return {
-      outcome: "found",
-      report: managed.stored.report,
-      stored: managed.stored,
-      wire: managed.wire
-    };
-  }, options.signal);
 }
 
 /**
@@ -485,27 +387,12 @@ export async function readStoredScanReportById(
 ): Promise<StoredReportReadOutcome> {
   if (!REPORT_ID_PATTERN.test(id)) return { outcome: "not-found" };
   const backend = resolveReportStoreBackend();
-  // This is the public permalink read, and it was the only store entry point
-  // with no whole-operation deadline and no signal reaching the backend. Every
-  // R2 call then ran its own full retry budget, so during a bucket brownout a
-  // single unauthenticated GET occupied a Node request for the report, again
-  // for the sidecar, and again for each delete on the expired path. Bound the
-  // whole thing the way commit, prune, and retention status already are.
-  return withReportStoreOperationDeadline(options, async (boundedOptions) => {
+  return withReportStoreOperationDeadline<StoredReportReadOutcome>(options, async (boundedOptions) => {
     const blob = await backend.read(id, boundedOptions);
     if (!blob) return { outcome: "not-found" };
 
     if (blob.retention && isExpired(blob.retention)) {
-      // The retention-debt ledger is durable and shared, and a marker that is
-      // only in flight is indistinguishable from a delete that failed. A prune
-      // pass running concurrently in this process would retry it or count it
-      // against the maintenance signal, and the health probe reports an
-      // unhealthy store while it is outstanding. Take the same mutation FIFO
-      // every other ledger mutation takes.
-      await withReportStoreMutationLock(
-        () => deleteWithRetentionDebt(backend, { id, scope: "bundle" }, boundedOptions),
-        boundedOptions.signal
-      ).catch(() => undefined);
+      scheduleExpiredCleanup(backend, id);
       return { outcome: "not-found" };
     }
     const managed = readManagedReport({
@@ -522,7 +409,29 @@ export async function readStoredScanReportById(
       };
     }
     return { outcome: "found", stored: managed.stored, wire: managed.wire };
+  }).catch((error): StoredReportReadOutcome => {
+    if (error instanceof BoundedUtf8FileReadError || error instanceof ReportStoreResponseInvalidUtf8Error ||
+        error instanceof DurableScanJobInternalResponseTooLargeError) {
+      return { outcome: "unreadable", error: "invalid" };
+    }
+    throw error;
   });
+}
+
+// Expiry determines link availability even during an outage. Cleanup uses
+// its own deadline and the shared mutation queue. Bound the opportunistic
+// work from public requests and let the regular pass handle any backlog.
+const expiring = new Set<string>();
+
+function scheduleExpiredCleanup(backend: ReportStoreBackend, id: string): void {
+  if (expiring.has(id) || expiring.size >= REPORT_PRUNE_MAX_DELETES_PER_PASS) return;
+  expiring.add(id);
+  void withReportStoreOperationDeadline({}, (options) =>
+    withReportStoreMutationLock(
+      () => deleteWithRetentionDebt(backend, { id, scope: "bundle" }, options),
+      options.signal
+    )
+  ).catch(() => {}).finally(() => expiring.delete(id));
 }
 
 export function pruneStoredReports(now = Date.now()): Promise<void> {
@@ -642,11 +551,8 @@ async function pruneStoredReportsUnlocked(
     }
     reportIds.add(entry.id);
     if (entry.retentionUnread) {
-      // The listing held more retention candidates than one listing reads and
-      // left this one unread. Unknown is not missing: the fail-closed branch
-      // below would delete a share for a clock nobody read. Leave it to a later
-      // pass, which reads it once deletes bring the store back under the
-      // listing ceiling, and count it as standing until then.
+      // An unread clock might still protect a live share. Count the row
+      // and retry later after a concurrent file change or listing limit.
       listingPartial = true;
       if (entry.committed) unreadCommittedCount += 1;
       continue;
@@ -916,15 +822,6 @@ function assertPreparedScanReportBundle<T extends RuntimeScanReport>(
   }
 }
 
-function retentionEqual(
-  left: ReportRetentionMetadata | null,
-  right: ReportRetentionMetadata
-): left is ReportRetentionMetadata {
-  return Boolean(
-    left && left.createdAt === right.createdAt && left.expiresAt === right.expiresAt
-  );
-}
-
 function preparationDate(value: Date | number | undefined): Date {
   const date = value === undefined ? new Date() : new Date(value instanceof Date ? value.getTime() : value);
   if (!Number.isFinite(date.getTime())) {
@@ -1056,11 +953,11 @@ async function withReportStoreOperationDeadline<T>(
   }
 }
 
-async function readExactStoredBundle(
+async function matchesStoredBundle(
   backend: ReturnType<typeof resolveReportStoreBackend>,
   manifest: ScanReportPublicationManifest,
   options: ReportStoreOperationOptions = {}
-): Promise<Extract<ScanReportBundleReconciliation, { outcome: "found" }> | null> {
+): Promise<boolean> {
   const report = await backend.read(manifest.reportId, options);
   if (
     !report ||
@@ -1068,10 +965,10 @@ async function readExactStoredBundle(
     sha256Hex(report.contents) !== manifest.reportWireSha256 ||
     !retentionEqual(report.retention, manifest.retention)
   ) {
-    return null;
+    return false;
   }
   const sidecarWire = await backend.readSidecar(manifest.reportId, options);
-  if (sidecarWire !== manifest.sidecarWire) return null;
+  if (sidecarWire !== manifest.sidecarWire) return false;
 
   const managed = readManagedReport({
     reportId: manifest.reportId,
@@ -1079,13 +976,7 @@ async function readExactStoredBundle(
     sidecarContents: sidecarWire,
     retention: report.retention
   });
-  if (!managed.ok) return null;
-  return {
-    outcome: "found",
-    report: managed.stored.report,
-    stored: managed.stored,
-    wire: managed.wire
-  };
+  return managed.ok;
 }
 
 async function assertSavedBundleSurvived(

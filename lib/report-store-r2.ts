@@ -1,11 +1,9 @@
 import { AwsClient } from "aws4fetch";
-import { isCanonicalTimestamp } from "./canonical-timestamp";
+import { isReportRetentionMetadata, retentionEqual, type ReportRetentionMetadata } from "./report-retention-metadata";
 import type {
-  ReportRetentionMetadata,
   ReportStoreBackend,
   ReportStoreOperationOptions,
   ReportRetentionDebtEntry,
-  ReportWriteResult,
   StoredReportBlob,
   StoredReportEntry
 } from "./report-store-backend";
@@ -13,7 +11,7 @@ import {
   SERVER_STORED_PROVENANCE_SIDECAR_MAX_BYTES,
   SERVER_STORED_REPORT_JSON_MAX_BYTES
 } from "./report-resource-limits";
-import { readDurableScanJobInternalResponseBytes } from "./durable-scan-job-internal-response";
+import { DurableScanJobInternalResponseTooLargeError, readDurableScanJobInternalResponseBytes } from "./durable-scan-job-internal-response";
 import { REPORT_ID_PATTERN } from "./report-validation";
 
 const R2_BUCKET_ENV = "SITE_BEHAVIOR_LAB_R2_BUCKET";
@@ -143,7 +141,7 @@ export function createR2ReportStoreBackend(
         // A durable execution fence is authoritative. Retrying after it fires
         // can let a stale publication outlive its coordinator lease.
         if (init.signal?.aborted) throw init.signal.reason;
-        if (error instanceof ReportStoreResponseInvalidUtf8Error) throw error;
+        if (error instanceof ReportStoreResponseInvalidUtf8Error || error instanceof DurableScanJobInternalResponseTooLargeError) throw error;
         outcomeUnknown = true;
         if (attempt >= RETRY_DELAYS_MS.length) throw error;
         await waitForRetry(RETRY_DELAYS_MS[attempt], init.signal);
@@ -227,15 +225,18 @@ export function createR2ReportStoreBackend(
         // Keep the same attempt deadline active through body consumption. A
         // server can return headers and then stall its body; clearing the
         // deadline at headers would still freeze the report-store FIFO.
-        const responseMaxBytes = response.ok
-          ? successMaxBytes
-          : Math.min(successMaxBytes, R2_CONTROL_RESPONSE_MAX_BYTES);
+        // A failed request carries no report bytes. Never decode, log or
+        // misclassify a provider error page as a damaged report.
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => {});
+          return { response, body: "" };
+        }
         // HEAD Object uses Content-Length to describe the stored GET object,
         // even though the HEAD response has no representation body. Do not
         // mistake a healthy large report for an oversized control response;
         // any non-conforming actual body remains stream-bounded below.
         const bodyResponse = responseForBoundedBodyRead(response, init.method);
-        const bytes = await readDurableScanJobInternalResponseBytes(bodyResponse, signal, responseMaxBytes);
+        const bytes = await readDurableScanJobInternalResponseBytes(bodyResponse, signal, successMaxBytes);
         let body: string;
         try {
           body = new TextDecoder("utf-8", {
@@ -262,13 +263,13 @@ export function createR2ReportStoreBackend(
     action: string,
     maxResponseBytes: number,
     signal?: AbortSignal
-  ): Promise<{ contents: string; headers: Headers; lastModifiedMs: number } | null> {
+  ): Promise<{ contents: string; headers: Headers } | null> {
     const { response, body } = await send(input, { method: "GET", signal }, maxResponseBytes);
     if (response.status === 404) {
       return null;
     }
-    assertOk(response, body, action);
-    return { contents: body, headers: response.headers, lastModifiedMs: parseLastModified(response.headers) };
+    assertOk(response, action);
+    return { contents: body, headers: response.headers };
   }
 
   async function readBlob(id: string, options?: ReportStoreOperationOptions): Promise<StoredReportBlob | null> {
@@ -281,20 +282,18 @@ export function createR2ReportStoreBackend(
     if (!stored) return null;
     return {
       contents: stored.contents,
-      lastModifiedMs: stored.lastModifiedMs,
       retention: parseRetentionMetadata(stored.headers)
     };
   }
 
   async function writeCreateOnly(
-    id: string,
     input: string,
     contents: string,
     label: "report" | "report sidecar",
     retention?: ReportRetentionMetadata,
     options?: ReportStoreOperationOptions
-  ): Promise<ReportWriteResult> {
-    if (retention !== undefined && !isRetentionMetadata(retention)) {
+  ): Promise<void> {
+    if (retention !== undefined && !isReportRetentionMetadata(retention)) {
       throw new Error("Invalid report retention metadata.");
     }
     const headers: Record<string, string> = {
@@ -307,7 +306,7 @@ export function createR2ReportStoreBackend(
       headers[EXPIRES_AT_METADATA_HEADER] = retention.expiresAt;
     }
 
-    const { response, body, outcomeUnknown } = await send(input, {
+    const { response, outcomeUnknown } = await send(input, {
       method: "PUT",
       body: contents,
       headers,
@@ -332,27 +331,24 @@ export function createR2ReportStoreBackend(
         const storedRetention = stored ? parseRetentionMetadata(stored.headers) : null;
         if (
           stored?.contents === contents &&
-          (retention === undefined || retentionMetadataEqual(storedRetention, retention))
+          (retention === undefined || retentionEqual(storedRetention, retention))
         ) {
-          // Read-back proves matching bytes, not which identical concurrent
-          // writer won the conditional create. The facade may proceed, but it
-          // must never destructively clean this object up as certainly owned.
-          return { ownership: "ambiguous" };
+          // Read-back confirms matching bytes. Either writer may have won.
+          return;
         }
       }
-      throw new ReportStoreWriteConflictError(`Report ${id} ${label} already exists.`);
+      throw new ReportStoreWriteConflictError(`Stored ${label} already exists.`);
     }
-    assertOk(response, body, `store ${label}`);
-    return { ownership: "certain" };
+    assertOk(response, `store ${label}`);
   }
 
   async function deleteObject(input: string, action: string, signal?: AbortSignal): Promise<void> {
-    const { response, body } = await send(input, { method: "DELETE", signal });
-    if (response.status !== 404) assertOk(response, body, action);
+    const { response } = await send(input, { method: "DELETE", signal });
+    if (response.status !== 404) assertOk(response, action);
   }
 
   async function writeRetentionMarker(input: string, signal?: AbortSignal): Promise<void> {
-    const { response, body } = await send(input, {
+    const { response } = await send(input, {
       method: "PUT",
       body: RETENTION_MARKER_WIRE,
       headers: {
@@ -361,18 +357,18 @@ export function createR2ReportStoreBackend(
       },
       signal
     });
-    assertOk(response, body, "persist report retention marker");
+    assertOk(response, "persist report retention marker");
   }
 
   async function headRetention(
     id: string,
     signal?: AbortSignal
   ): Promise<{ exists: boolean; retention: ReportRetentionMetadata | null }> {
-    const { response, body } = await send(reportObjectUrl(id), { method: "HEAD", signal });
+    const { response } = await send(reportObjectUrl(id), { method: "HEAD", signal });
     if (response.status === 404) {
       return { exists: false, retention: null };
     }
-    assertOk(response, body, "read report metadata");
+    assertOk(response, "read report metadata");
     const retention = parseRetentionMetadata(response.headers);
     return { exists: true, retention };
   }
@@ -380,10 +376,10 @@ export function createR2ReportStoreBackend(
   return {
     kind: "r2",
     write(id, contents, retention, options) {
-      return writeCreateOnly(id, reportObjectUrl(id), contents, "report", retention, options);
+      return writeCreateOnly(reportObjectUrl(id), contents, "report", retention, options);
     },
     async writeSidecar(id, contents, options) {
-      await writeCreateOnly(id, sidecarObjectUrl(id), contents, "report sidecar", undefined, options);
+      await writeCreateOnly(sidecarObjectUrl(id), contents, "report sidecar", undefined, options);
     },
     read(id, options) {
       return readBlob(id, options);
@@ -444,7 +440,7 @@ export function createR2ReportStoreBackend(
           { method: "GET", signal: options?.signal },
           R2_LIST_RESPONSE_MAX_BYTES
         );
-        assertOk(response, body, "list report retention debt");
+        assertOk(response, "list report retention debt");
         pageCount += 1;
         const listed = parseListResult(body, retentionDebtPrefix, {
           maxEntries: 2_001,
@@ -514,7 +510,7 @@ export function createR2ReportStoreBackend(
           { method: "GET", signal: options?.signal },
           R2_LIST_RESPONSE_MAX_BYTES
         );
-        assertOk(response, body, "list reports");
+        assertOk(response, "list reports");
         pageCount += 1;
         const page = parseListResult(body, config.prefix, {
           maxEntries: R2_LIST_MAX_REPORT_ENTRIES - totalReportEntries,
@@ -654,9 +650,14 @@ export function createR2ReportStoreBackend(
 }
 
 export function r2ReportStoreConfigFromEnv(env: NodeJS.ProcessEnv = process.env): R2ReportStoreConfig {
+  const endpoint = requireEnv(R2_ENDPOINT_ENV, env).replace(/\/+$/, "");
+  const url = URL.parse(endpoint);
+  if (!url || !/^https?:\/\//i.test(endpoint) || url.username || url.password || url.search || url.hash) {
+    throw new ReportStoreConfigError(`${R2_ENDPOINT_ENV} must be an HTTP(S) endpoint without credentials, query or fragment.`);
+  }
   return {
     bucket: requireEnv(R2_BUCKET_ENV, env),
-    endpoint: requireEnv(R2_ENDPOINT_ENV, env).replace(/\/+$/, ""),
+    endpoint,
     accessKeyId: requireEnv(R2_ACCESS_KEY_ID_ENV, env),
     secretAccessKey: requireEnv(R2_SECRET_ACCESS_KEY_ENV, env),
     prefix: normalizePrefix(env[R2_PREFIX_ENV])
@@ -834,12 +835,6 @@ function encodeKey(key: string): string {
   return key.split("/").map(encodeURIComponent).join("/");
 }
 
-function parseLastModified(headers: Headers): number {
-  const header = headers.get("last-modified");
-  const parsed = header ? Date.parse(header) : Number.NaN;
-  return Number.isFinite(parsed) ? parsed : Date.now();
-}
-
 function responseForBoundedBodyRead(response: Response, method: string | undefined): Response {
   if (method?.toUpperCase() !== "HEAD" || !response.headers.has("content-length")) return response;
   const headers = new Headers(response.headers);
@@ -856,22 +851,7 @@ function parseRetentionMetadata(headers: Headers): ReportRetentionMetadata | nul
     createdAt: headers.get(CREATED_AT_METADATA_HEADER) ?? "",
     expiresAt: headers.get(EXPIRES_AT_METADATA_HEADER) ?? ""
   };
-  return isRetentionMetadata(value) ? value : null;
-}
-
-function retentionMetadataEqual(left: ReportRetentionMetadata | null, right: ReportRetentionMetadata): boolean {
-  return left?.createdAt === right.createdAt && left.expiresAt === right.expiresAt;
-}
-
-function isRetentionMetadata(value: unknown): value is ReportRetentionMetadata {
-  if (!value || typeof value !== "object") return false;
-  const metadata = value as Partial<ReportRetentionMetadata>;
-  return (
-    Object.keys(value).length === 2 &&
-    isCanonicalTimestamp(metadata.createdAt) &&
-    isCanonicalTimestamp(metadata.expiresAt) &&
-    Date.parse(metadata.expiresAt) > Date.parse(metadata.createdAt)
-  );
+  return isReportRetentionMetadata(value) ? value : null;
 }
 
 function normalizePrefix(raw: string | undefined): string {
@@ -1018,10 +998,10 @@ export class ReportStoreHttpError extends Error {
   }
 }
 
-function assertOk(response: Response, body: string, action: string): void {
+function assertOk(response: Response, action: string): void {
   if (response.ok) return;
   throw new ReportStoreHttpError(
-    `Failed to ${action} (HTTP ${response.status}). ${body.slice(0, 200)}`.trim(),
+    `Failed to ${action} (HTTP ${response.status}).`,
     response.status
   );
 }

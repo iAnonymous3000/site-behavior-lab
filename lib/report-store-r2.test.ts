@@ -86,7 +86,7 @@ function backendWith(responses: (Response | Error)[], overrides: Partial<R2Repor
 
 test("R2 write issues a create-only PUT to the prefixed key", async () => {
   const { backend, requests } = backendWith([new Response(null, { status: 200 })]);
-  assert.deepEqual(await backend.write(VALID_ID, "{}\n", RETENTION), { ownership: "certain" });
+  await backend.write(VALID_ID, "{}\n", RETENTION);
 
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, "PUT");
@@ -197,7 +197,7 @@ test("R2 sidecar reads use the shared server-stored provenance cap", () => {
   assert.equal(R2_SIDECAR_RESPONSE_MAX_BYTES, 16 * 1024);
 });
 
-test("R2 LIST and control bodies reject malformed UTF-8 without retrying", async () => {
+test("R2 validates UTF-8 on successful LIST and control bodies and preserves HTTP failures", async () => {
   const malformed = new Uint8Array([0x3c, 0x78, 0xc3, 0x28, 0x3e]);
   const listed = backendWith([new Response(malformed.slice(), { status: 200 })]);
   await assert.rejects(() => listed.backend.list(), ReportStoreResponseInvalidUtf8Error);
@@ -213,7 +213,7 @@ test("R2 LIST and control bodies reject malformed UTF-8 without retrying", async
   const failedControl = backendWith([new Response(malformed.slice(), { status: 403 })]);
   await assert.rejects(
     () => failedControl.backend.write(VALID_ID, "{}\n"),
-    ReportStoreResponseInvalidUtf8Error
+    /HTTP 403/
   );
   assert.equal(failedControl.requests.length, 1);
 });
@@ -222,13 +222,12 @@ test("R2 streamed byte caps enforce actual bytes and retry an identity length mi
   const underdeclared = new Uint8Array(R2_SIDECAR_RESPONSE_MAX_BYTES + 1).fill(0x20);
   const actualOverflow = backendWith([
     new Response(underdeclared, { status: 200, headers: { "content-length": "1" } }),
-    new Response(underdeclared.slice(), { status: 200, headers: { "content-length": "1" } }),
-    new Response(underdeclared.slice(), { status: 200, headers: { "content-length": "1" } })
   ]);
   await assert.rejects(
     () => actualOverflow.backend.readSidecar(VALID_ID),
     new RegExp(`exceeded ${R2_SIDECAR_RESPONSE_MAX_BYTES} bytes`)
   );
+  assert.equal(actualOverflow.requests.length, 1);
 
   const valid = "{}\n";
   const declaredMismatch = backendWith([
@@ -284,7 +283,7 @@ test("R2 write retries a dropped connection and succeeds", async () => {
   assert.equal(requests.length, 2);
 });
 
-test("R2 matching read-back after an outcome-unknown write reports ambiguous ownership", async () => {
+test("R2 matching read-back allows an ambiguous write to complete", async () => {
   // First PUT lands server-side but the response is lost; the retried
   // create-only PUT then 412s. The read-back proves our write succeeded.
   const { backend, requests } = backendWith([
@@ -295,7 +294,7 @@ test("R2 matching read-back after an outcome-unknown write reports ambiguous own
       headers: retentionHeaders({ "last-modified": "Fri, 20 Jun 2026 12:00:00 GMT" })
     })
   ]);
-  assert.deepEqual(await backend.write(VALID_ID, "{}\n", RETENTION), { ownership: "ambiguous" });
+  await backend.write(VALID_ID, "{}\n", RETENTION);
 
   assert.equal(requests.length, 3);
   assert.equal(requests[2].method, "GET");
@@ -516,7 +515,7 @@ test("R2 read retries a transient failure and succeeds", async () => {
   assert.equal(requests.length, 2);
 });
 
-test("R2 read returns contents, diagnostic last-modified, and immutable retention metadata", async () => {
+test("R2 read returns contents and immutable retention metadata", async () => {
   const lastModified = "Fri, 20 Jun 2026 12:00:00 GMT";
   const { backend } = backendWith([
     new Response("REPORT-JSON", { status: 200, headers: retentionHeaders({ "last-modified": lastModified }) })
@@ -524,7 +523,6 @@ test("R2 read returns contents, diagnostic last-modified, and immutable retentio
 
   assert.deepEqual(await backend.read(VALID_ID), {
     contents: "REPORT-JSON",
-    lastModifiedMs: Date.parse(lastModified),
     retention: RETENTION
   });
 });
@@ -550,12 +548,9 @@ test("R2 report, sidecar, and list reads enforce operation-specific decompressed
     }
   ]) {
     let cancellations = 0;
-    const responses = Array.from(
-      { length: 3 },
-      () => declaredOversizedResponse(scenario.maxBytes, () => { cancellations += 1; })
-    );
+    const responses = [declaredOversizedResponse(scenario.maxBytes, () => { cancellations += 1; })];
     await assert.rejects(() => scenario.run(responses), /exceeded .* bytes/);
-    assert.equal(cancellations, 3);
+    assert.equal(cancellations, 1);
   }
 });
 

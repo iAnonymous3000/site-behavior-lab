@@ -1,5 +1,5 @@
 import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
-import { isCanonicalTimestamp } from "./canonical-timestamp";
+import { isReportRetentionMetadata, type ReportRetentionMetadata } from "./report-retention-metadata";
 import path from "node:path";
 import { BoundedUtf8FileReadError, readBoundedUtf8File } from "./bounded-utf8-file";
 import { committedSidecarFilename } from "./redaction-provenance";
@@ -15,7 +15,6 @@ export type ReportStoreKind = "filesystem" | "r2";
 
 export type StoredReportBlob = {
   contents: string;
-  lastModifiedMs: number;
   /** Immutable creation/expiry clocks; null on legacy or malformed storage. */
   retention: ReportRetentionMetadata | null;
 };
@@ -36,25 +35,10 @@ export type StoredReportEntry = {
    */
   committed: boolean;
   /**
-   * The listing held more retention candidates than one listing may read and
-   * left this one unread, so `retention` is unknown rather than missing. Prune
-   * must neither rank nor delete it until a later listing reads it.
+   * A bounded listing or a concurrent file change prevented reading the
+   * immutable clock. Defer ranking and deletion until the next listing.
    */
   retentionUnread?: true;
-};
-
-export type ReportRetentionMetadata = {
-  createdAt: string;
-  expiresAt: string;
-};
-
-export type ReportWriteResult = {
-  /**
-   * `ambiguous` means an earlier outcome-unknown create may have landed, but an
-   * indistinguishable concurrent writer may instead own the matching object.
-   * Callers must never destructively clean up an ambiguous write.
-   */
-  ownership: "certain" | "ambiguous";
 };
 
 export type ReportStoreOperationOptions = {
@@ -94,7 +78,7 @@ export interface ReportStoreBackend {
     contents: string,
     retention?: ReportRetentionMetadata,
     options?: ReportStoreOperationOptions
-  ): Promise<ReportWriteResult>;
+  ): Promise<void>;
   /** Create-only sidecar write, deliberately after the report write. */
   writeSidecar(id: string, contents: string, options?: ReportStoreOperationOptions): Promise<void>;
   read(id: string, options?: ReportStoreOperationOptions): Promise<StoredReportBlob | null>;
@@ -191,7 +175,6 @@ export function createFilesystemReportStoreBackend(): ReportStoreBackend {
         if (created.length > 0) await removeFiles(created).catch(() => undefined);
         throw error;
       }
-      return { ownership: "certain" };
     },
     async writeSidecar(id, contents, options) {
       options?.signal?.throwIfAborted();
@@ -211,7 +194,7 @@ export function createFilesystemReportStoreBackend(): ReportStoreBackend {
         options?.signal?.throwIfAborted();
         const retention = await readRetentionFile(retentionPath(id), options?.signal);
         options?.signal?.throwIfAborted();
-        return { contents: report.contents, lastModifiedMs: report.lastModifiedMs, retention };
+        return { contents: report.contents, retention };
       } catch (error) {
         if (isErrno(error, "ENOENT")) return null;
         throw error;
@@ -310,7 +293,6 @@ export function createFilesystemReportStoreBackend(): ReportStoreBackend {
         throw error;
       }
 
-      const entryNames = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
       const reportIds = new Set<string>();
       const sidecarIds = new Set<string>();
       for (const entry of entries) {
@@ -329,13 +311,22 @@ export function createFilesystemReportStoreBackend(): ReportStoreBackend {
         try {
           const stats = await stat(diagnosticPath);
           options?.signal?.throwIfAborted();
+          let retention: ReportRetentionMetadata | null = null;
+          let retentionUnread = false;
+          try {
+            if (reportPresent) retention = await readRetentionFile(retentionPath(id), options?.signal);
+          } catch (error) {
+            if (!(error instanceof BoundedUtf8FileReadError && error.reason === "changed-during-read")) throw error;
+            retentionUnread = true;
+          }
           files.push({
             id,
             lastModifiedMs: stats.mtimeMs,
-            retention: reportPresent ? await readRetentionFile(retentionPath(id), options?.signal) : null,
+            retention,
+            ...(retentionUnread ? { retentionUnread: true } : {}),
             reportPresent,
             sidecarPresent,
-            committed: reportPresent && sidecarPresent && entryNames.has(committedSidecarFilename(id))
+            committed: reportPresent && sidecarPresent
           });
         } catch (error) {
           if (!isErrno(error, "ENOENT")) throw error;
@@ -347,17 +338,6 @@ export function createFilesystemReportStoreBackend(): ReportStoreBackend {
       return { kind: "filesystem", path: dir, configuredPath };
     }
   };
-}
-
-export function isReportRetentionMetadata(value: unknown): value is ReportRetentionMetadata {
-  if (!value || typeof value !== "object") return false;
-  const metadata = value as Partial<ReportRetentionMetadata>;
-  return (
-    Object.keys(value).length === 2 &&
-    isCanonicalTimestamp(metadata.createdAt) &&
-    isCanonicalTimestamp(metadata.expiresAt) &&
-    Date.parse(metadata.expiresAt) > Date.parse(metadata.createdAt)
-  );
 }
 
 async function readRetentionFile(file: string, signal?: AbortSignal): Promise<ReportRetentionMetadata | null> {
@@ -372,7 +352,7 @@ async function readRetentionFile(file: string, signal?: AbortSignal): Promise<Re
   } catch (error) {
     if (
       isErrno(error, "ENOENT") ||
-      error instanceof BoundedUtf8FileReadError ||
+      (error instanceof BoundedUtf8FileReadError && error.reason !== "changed-during-read") ||
       error instanceof StrictJsonError
     ) {
       return null;

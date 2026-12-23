@@ -5,15 +5,13 @@ import {
   ReportStoreResponseInvalidUtf8Error,
   ReportStoreWriteConflictError
 } from "./report-store-r2";
+import { DurableScanJobInternalResponseTooLargeError } from "./durable-scan-job-internal-response";
 
 /**
  * Closed vocabulary for a report-store failure on the PUBLIC health projection.
  *
- * `/api/health` is unauthenticated. A backend error message is not: a
- * filesystem store reports absolute container paths, and an R2 failure carries
- * the upstream response body, which can name the bucket, the account, or the
- * signed request. Publishing that text tells an operator nothing the reason
- * token does not, while telling everyone else where the evidence lives.
+ * Backend errors can contain private paths or request details. Only the
+ * failure category belongs in public health and operator logs.
  *
  * Use the same classification for operator logs. Provider messages can carry
  * private data even when the public response has been scrubbed.
@@ -48,7 +46,7 @@ const MAX_CAUSE_DEPTH = 8;
  */
 export function classifyReportStoreFailure(error: unknown): ReportStoreFailureReason {
   if (error instanceof ReportStoreConfigError) return "misconfigured";
-  if (error instanceof ReportStoreListBoundsError) return "bounds-exceeded";
+  if (error instanceof ReportStoreListBoundsError || error instanceof DurableScanJobInternalResponseTooLargeError) return "bounds-exceeded";
   if (error instanceof ReportStoreRequestTimeoutError) return "timed-out";
   if (error instanceof ReportStoreResponseInvalidUtf8Error) return "malformed-response";
   if (error instanceof ReportStoreWriteConflictError) return "write-conflict";
@@ -69,7 +67,7 @@ export function classifyReportStoreFailure(error: unknown): ReportStoreFailureRe
 
     const code = errnoOf(link);
     if (code !== null) {
-      if (code === "ENOENT" || code === "EACCES" || code === "EPERM") return "misconfigured";
+      if (["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EROFS"].includes(code)) return "misconfigured";
       if (code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT") return "timed-out";
       return "unreachable";
     }

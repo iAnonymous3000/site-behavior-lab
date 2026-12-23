@@ -104,8 +104,8 @@ export default async function PrintableReportPage({ params, searchParams }: {
   if (result.outcome === "unreadable") {
     throw new Error(
       result.error === "unsupported-version" || result.error === "unsupported-revision"
-        ? `Report ${id} was written by a newer scanner version; this deployment cannot render it yet.`
-        : `Report ${id} exists but its stored data is unreadable (${result.error}).`
+        ? `The report was written by a newer scanner version; this deployment cannot render it yet.`
+        : `The report exists but its stored data is unreadable (${result.error}).`
     );
   }
 

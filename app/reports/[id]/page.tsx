@@ -135,7 +135,7 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
   if (result.outcome === "unreadable") {
     throw new Error(
       result.error === "unsupported-version" || result.error === "unsupported-revision"
-        ? `Report ${id} was written by a newer scanner version; this deployment cannot render it yet.`
+        ? `The report was written by a newer scanner version; this deployment cannot render it yet.`
         : `Report ${id} exists but its stored data is unreadable (${result.error}).`
     );
   }

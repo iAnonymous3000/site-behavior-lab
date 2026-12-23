@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { BoundedUtf8FileReadError } from "./bounded-utf8-file";
+import * as boundedRead from "./bounded-utf8-file";
 import { createComparisonReport, createGpcComparisonReport } from "./compare-reports";
 import legacy from "./__fixtures__/legacy-visit-checks.json";
 import { buildProvenanceEntry, matchProvenance } from "./redaction-provenance";
@@ -27,7 +28,6 @@ import {
   REPORT_PRUNE_MAX_DELETES_PER_PASS,
   reportStoreRetentionStatus,
   readStoredScanReportById,
-  reconcilePreparedScanReportBundle,
   ReportStoreCapacityExhaustedError,
   reportStoreStatus,
   saveScanReport,
@@ -230,63 +230,23 @@ test("prepareScanReportBundle freezes a strict content-free manifest and exact p
   );
 });
 
-test("commit and reconcile preserve the exact prepared report bundle", async () => {
+test("commit preserves the exact prepared report bundle", async () => {
   const prepared = prepareScanReportBundle(makeScanResult(), {
     shareId: `20260718-${"2".repeat(32)}`,
     now: FIXTURE_NOW
   });
 
   const saved = await commitPreparedScanReportBundle(prepared);
-  const reconciled = await reconcilePreparedScanReportBundle(prepared.manifest);
+  const stored = await readStoredScanReportById(prepared.manifest.reportId);
 
   assert.equal(saved.share?.id, prepared.manifest.reportId);
-  assert.equal(reconciled.outcome, "found");
-  if (reconciled.outcome !== "found") throw new Error("expected found");
-  assert.equal(reconciled.wire, prepared.reportWire);
-  assert.deepEqual(reconciled.report, JSON.parse(prepared.reportWire));
+  assert.equal(stored.outcome, "found");
+  assert.equal(stored.wire, prepared.reportWire);
+  assert.deepEqual(stored.stored.report, JSON.parse(prepared.reportWire));
   assert.equal(
     await readFile(path.join(reportDir, `${prepared.manifest.reportId}.provenance.json`), "utf8"),
     prepared.sidecarWire
   );
-});
-
-test("reconciliation completes an exact report-only crash window", async () => {
-  const prepared = prepareScanReportBundle(makeScanResult(), {
-    shareId: `20260718-${"3".repeat(32)}`,
-    now: FIXTURE_NOW
-  });
-  await writePrimaryOnly(prepared.manifest.reportId, prepared.reportWire, prepared.retention);
-
-  const reconciled = await reconcilePreparedScanReportBundle(prepared.manifest);
-
-  assert.equal(reconciled.outcome, "found");
-  if (reconciled.outcome !== "found") throw new Error("expected found");
-  assert.equal(reconciled.wire, prepared.reportWire);
-  assert.equal(
-    await readFile(path.join(reportDir, `${prepared.manifest.reportId}.provenance.json`), "utf8"),
-    prepared.sidecarWire
-  );
-});
-
-test("reconciliation distinguishes missing storage and fails a stable exact sidecar orphan closed", async () => {
-  const missing = prepareScanReportBundle(makeScanResult(), {
-    shareId: `20260718-${"4".repeat(32)}`,
-    now: FIXTURE_NOW
-  });
-  assert.deepEqual(await reconcilePreparedScanReportBundle(missing.manifest), { outcome: "missing" });
-
-  const orphan = prepareScanReportBundle(makeScanResult(), {
-    shareId: `20260718-${"5".repeat(32)}`,
-    now: FIXTURE_NOW
-  });
-  const orphanPath = path.join(reportDir, `${orphan.manifest.reportId}.provenance.json`);
-  await writeFile(orphanPath, orphan.sidecarWire);
-
-  assert.deepEqual(await reconcilePreparedScanReportBundle(orphan.manifest), {
-    outcome: "integrity-error",
-    reason: "sidecar-without-report"
-  });
-  assert.equal(await readFile(orphanPath, "utf8"), orphan.sidecarWire);
 });
 
 test("commit adopts an exact preexisting sidecar only after the primary makes the full bundle valid", async () => {
@@ -306,49 +266,6 @@ test("commit adopts an exact preexisting sidecar only after the primary makes th
   assert.equal(stored.outcome, "found");
   if (stored.outcome !== "found") throw new Error("expected adopted report");
   assert.equal(stored.wire, prepared.reportWire);
-});
-
-test("R2 reconciliation never deletes a concurrent exact commit after a missing-primary snapshot", async () => {
-  const prepared = prepareScanReportBundle(makeScanResult(), {
-    shareId: `20260718-${"e".repeat(32)}`,
-    now: FIXTURE_NOW
-  });
-  let reportPresent = false;
-  let sidecarPresent = false;
-  let primaryReads = 0;
-  const methods: string[] = [];
-  configureFakeR2(async (request) => {
-    methods.push(request.method);
-    const isSidecar = request.url.endsWith(".json.provenance.json");
-    if (request.method === "GET" && !isSidecar) {
-      primaryReads += 1;
-      if (primaryReads === 1) {
-        // The GET observed 404, then another container completed both PUTs
-        // before reconciliation could read the sidecar.
-        reportPresent = true;
-        sidecarPresent = true;
-        return new Response(null, { status: 404 });
-      }
-      return reportPresent ? r2ReportResponse(prepared) : new Response(null, { status: 404 });
-    }
-    if (request.method === "GET" && isSidecar) {
-      return sidecarPresent
-        ? new Response(prepared.sidecarWire, { status: 200 })
-        : new Response(null, { status: 404 });
-    }
-    if (request.method === "DELETE" && isSidecar) {
-      sidecarPresent = false;
-      return new Response(null, { status: 204 });
-    }
-    throw new Error(`Unexpected fake R2 request: ${request.method} ${request.url}`);
-  });
-
-  const reconciled = await reconcilePreparedScanReportBundle(prepared.manifest);
-
-  assert.equal(reconciled.outcome, "found");
-  assert.equal(reportPresent, true);
-  assert.equal(sidecarPresent, true);
-  assert.equal(methods.includes("DELETE"), false);
 });
 
 test("commit adopts an exact R2 sidecar whose successful PUT response was lost", async () => {
@@ -404,10 +321,6 @@ test("commit adopts an exact R2 sidecar whose successful PUT response was lost",
 });
 
 test("an aborted publication waiting on the mutation lock rejects promptly and never reaches R2", async () => {
-  const blocking = prepareScanReportBundle(makeScanResult(), {
-    shareId: `20260718-${"a".repeat(32)}`,
-    now: FIXTURE_NOW
-  });
   const queued = prepareScanReportBundle(makeScanResult(), {
     shareId: `20260718-${"b".repeat(32)}`,
     now: FIXTURE_NOW
@@ -420,24 +333,14 @@ test("an aborted publication waiting on the mutation lock rejects promptly and n
   const heldFirstRead = new Promise<void>((resolve) => {
     releaseFirstRead = resolve;
   });
-  const requestedIds: string[] = [];
+  const requests: string[] = [];
   configureFakeR2(async (request) => {
-    const id = request.url.includes(blocking.manifest.reportId)
-      ? blocking.manifest.reportId
-      : queued.manifest.reportId;
-    requestedIds.push(id);
-    if (id === queued.manifest.reportId) {
-      throw new Error("An aborted queued publication must never reach R2.");
-    }
-    if (request.method !== "GET") throw new Error(`Unexpected ${request.method} while holding the lock.`);
-    if (!request.url.endsWith(".json.provenance.json")) {
-      announceFirstRead();
-      await heldFirstRead;
-    }
-    return new Response(null, { status: 404 });
+    requests.push(request.method);
+    announceFirstRead();
+    await heldFirstRead;
+    return new Response(null, { status: 403 });
   });
-
-  const holder = reconcilePreparedScanReportBundle(blocking.manifest);
+  const holder = assert.rejects(pruneStoredReports(), /HTTP 403/);
   await firstReadStarted;
   const controller = new AbortController();
   const reason = new DOMException("publication deadline", "TimeoutError");
@@ -446,92 +349,9 @@ test("an aborted publication waiting on the mutation lock rejects promptly and n
 
   await assert.rejects(() => waiting, (error) => error === reason);
   releaseFirstRead();
-  assert.deepEqual(await holder, { outcome: "missing" });
+  await holder;
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.deepEqual(requestedIds, [blocking.manifest.reportId, blocking.manifest.reportId]);
-});
-
-test("reconciliation never mutates contradictory report, retention, or sidecar state", async (t) => {
-  await t.test("report digest mismatch", async () => {
-    const prepared = prepareScanReportBundle(makeScanResult(), {
-      shareId: `20260718-${"6".repeat(32)}`,
-      now: FIXTURE_NOW
-    });
-    const contradictoryWire = prepared.reportWire.replace("example.com", "example.net");
-    assert.equal(Buffer.byteLength(contradictoryWire), prepared.manifest.reportBytes);
-    await writePrimaryOnly(prepared.manifest.reportId, contradictoryWire, prepared.retention);
-
-    assert.deepEqual(await reconcilePreparedScanReportBundle(prepared.manifest), {
-      outcome: "integrity-error",
-      reason: "report-digest-mismatch"
-    });
-    assert.equal(
-      await readFile(path.join(reportDir, `${prepared.manifest.reportId}.json`), "utf8"),
-      contradictoryWire
-    );
-    await assert.rejects(
-      () => access(path.join(reportDir, `${prepared.manifest.reportId}.provenance.json`)),
-      /ENOENT/
-    );
-  });
-
-  await t.test("retention mismatch", async () => {
-    const prepared = prepareScanReportBundle(makeScanResult(), {
-      shareId: `20260718-${"7".repeat(32)}`,
-      now: FIXTURE_NOW
-    });
-    const contradictoryRetention = {
-      createdAt: new Date(FIXTURE_NOW.getTime() + 1_000).toISOString(),
-      expiresAt: new Date(FIXTURE_NOW.getTime() + 1_000 + 7 * 24 * 60 * 60 * 1_000).toISOString()
-    };
-    await writePrimaryOnly(prepared.manifest.reportId, prepared.reportWire, contradictoryRetention);
-
-    assert.deepEqual(await reconcilePreparedScanReportBundle(prepared.manifest), {
-      outcome: "integrity-error",
-      reason: "retention-mismatch"
-    });
-    assert.deepEqual(
-      JSON.parse(await readFile(path.join(reportDir, `${prepared.manifest.reportId}.retention.json`), "utf8")),
-      contradictoryRetention
-    );
-    await assert.rejects(
-      () => access(path.join(reportDir, `${prepared.manifest.reportId}.provenance.json`)),
-      /ENOENT/
-    );
-  });
-
-  await t.test("malformed sidecar", async () => {
-    const prepared = prepareScanReportBundle(makeScanResult(), {
-      shareId: `20260718-${"8".repeat(32)}`,
-      now: FIXTURE_NOW
-    });
-    await writePrimaryOnly(prepared.manifest.reportId, prepared.reportWire, prepared.retention);
-    const sidecarPath = path.join(reportDir, `${prepared.manifest.reportId}.provenance.json`);
-    await writeFile(sidecarPath, "{}\n");
-
-    assert.deepEqual(await reconcilePreparedScanReportBundle(prepared.manifest), {
-      outcome: "integrity-error",
-      reason: "sidecar-mismatch"
-    });
-    assert.equal(await readFile(sidecarPath, "utf8"), "{}\n");
-    assert.equal(
-      await readFile(path.join(reportDir, `${prepared.manifest.reportId}.json`), "utf8"),
-      prepared.reportWire
-    );
-  });
-});
-
-test("reconciliation propagates backend transport faults", async () => {
-  const prepared = prepareScanReportBundle(makeScanResult(), {
-    shareId: `20260718-${"9".repeat(32)}`,
-    now: FIXTURE_NOW
-  });
-  await mkdir(path.join(reportDir, `${prepared.manifest.reportId}.provenance.json`));
-
-  await assert.rejects(
-    () => reconcilePreparedScanReportBundle(prepared.manifest),
-    (error) => error instanceof BoundedUtf8FileReadError && error.reason === "not-regular-file"
-  );
+  assert.deepEqual(requests, ["GET"]);
 });
 
 test("a contradictory sidecar conflict never deletes bytes this save did not create", async () => {
@@ -1135,6 +955,9 @@ test("expired reads stay not-found when physical deletion fails and expose the d
   );
 
   assert.deepEqual(await readStoredScanReportById(id), { outcome: "not-found" });
+  for (let i = 0; i < 100 && (await reportStoreRetentionStatus()).debtCount === 0; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
   assert.equal((await reportStoreRetentionStatus()).debtCount, 1);
 });
 
@@ -1352,14 +1175,6 @@ function r2ReportResponse(prepared: ReturnType<typeof prepareScanReportBundle>):
   });
 }
 
-async function writePrimaryOnly(
-  id: string,
-  reportWire: string,
-  retention: { createdAt: string; expiresAt: string }
-): Promise<void> {
-  await writeFile(path.join(reportDir, `${id}.json`), reportWire);
-  await writeFile(path.join(reportDir, `${id}.retention.json`), `${JSON.stringify(retention)}\n`);
-}
 
 function makeScanResult(options: { gpcEnabled?: boolean; screenshot?: string | null } = {}): ScanResult {
   const payload: ScanRequestPayload = {
@@ -2100,10 +1915,6 @@ test("the public permalink read is bounded by the same whole-operation deadline"
 
 test("an expired permalink read never mutates the retention ledger outside the store mutation FIFO", async () => {
   const expiredId = `20260601-${"c".repeat(32)}`;
-  const holder = prepareScanReportBundle(makeScanResult(), {
-    shareId: `20260718-${"9".repeat(32)}`,
-    now: FIXTURE_NOW
-  });
   let releaseHolder: () => void = () => undefined;
   let announceHolder: () => void = () => undefined;
   const holderStarted = new Promise<void>((resolve) => {
@@ -2112,21 +1923,17 @@ test("an expired permalink read never mutates the retention ledger outside the s
   const heldRead = new Promise<void>((resolve) => {
     releaseHolder = resolve;
   });
-  let announceExpiredRead: () => void = () => undefined;
-  const expiredReadDispatched = new Promise<void>((resolve) => {
-    announceExpiredRead = resolve;
-  });
+  const removed = Promise.withResolvers<void>();
   const requests: string[] = [];
   configureFakeR2(async (request) => {
     const key = decodeURIComponent(new URL(request.url).pathname).replace("/test-reports/", "");
     requests.push(`${request.method} ${key}`);
-    if (request.method === "GET" && key === `reports/${holder.manifest.reportId}.json`) {
+    if (request.method === "GET" && new URL(request.url).searchParams.has("list-type")) {
       announceHolder();
       await heldRead;
-      return new Response(null, { status: 404 });
+      return new Response(null, { status: 403 });
     }
     if (request.method === "GET" && key === `reports/${expiredId}.json`) {
-      announceExpiredRead();
       return new Response("{}\n", {
         status: 200,
         headers: {
@@ -2137,46 +1944,25 @@ test("an expired permalink read never mutates the retention ledger outside the s
       });
     }
     if (request.method === "GET") return new Response(null, { status: 404 });
+    if (request.method === "DELETE" && key.includes("_retention-debt/")) removed.resolve();
     if (request.method === "PUT" || request.method === "DELETE") return new Response(null, { status: 204 });
     throw new Error(`Unexpected fake R2 request: ${request.method} ${key}`);
   });
 
-  const reconciling = reconcilePreparedScanReportBundle(holder.manifest);
+  const holding = assert.rejects(pruneStoredReports(), /HTTP 403/);
   await holderStarted;
-  const expiredRead = readStoredScanReportById(expiredId);
   try {
-    // Wait for the read's own GET to be observed rather than guessing at a
-    // number of event-loop turns. Request signing is asynchronous, so on a
-    // loaded machine the GET lands after any fixed spin and the assertion below
-    // then compares against a list the client is still appending to. That is a
-    // property of the harness, not of the store, and it failed a container
-    // build with an "expected" and "actual" that printed identically.
-    await withTestDeadline(expiredReadDispatched, "the expired permalink read never dispatched its GET");
-    // Only now spin turns, whose job is to give an out-of-FIFO ledger write the
-    // chance to appear if the discipline this test guards were ever broken.
-    for (let turn = 0; turn < 20; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
-
-    // The read itself is still unblocked, but the durable retention-debt ledger
-    // must not be touched while a mutation-lock holder is in flight: a marker a
-    // concurrent prune sees is retried as a debt or holds its maintenance signal.
-    assert.deepEqual(requests, [
-      `GET reports/${holder.manifest.reportId}.json`,
-      `GET reports/${expiredId}.json`
-    ]);
+    const expiredRead = readStoredScanReportById(expiredId);
+    await withTestDeadline(expiredRead.then(() => {}), "the permalink waited for deletion", 1_000);
+    assert.deepEqual(await expiredRead, { outcome: "not-found" });
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1], `GET reports/${expiredId}.json`);
   } finally {
-    // Release even when an assertion above throws. A stranded holder leaves the
-    // held read and the reconcile in flight past the end of the test, where they
-    // later reject on their own deadlines as unhandled rejections that obscure
-    // the real failure.
     releaseHolder();
-    await Promise.allSettled([reconciling, expiredRead]);
+    await holding;
+    await withTestDeadline(removed.promise, "deletion did not follow the holder", 2_000);
   }
-
-  assert.deepEqual(await reconciling, { outcome: "missing" });
-  assert.deepEqual(await expiredRead, { outcome: "not-found" });
-  // The ledger discipline itself is unchanged: mark, delete, then clear.
   assert.deepEqual(requests.slice(2), [
-    `GET reports/${holder.manifest.reportId}.json.provenance.json`,
     `PUT reports/_retention-debt/${expiredId}.json`,
     `DELETE reports/${expiredId}.json.provenance.json`,
     `DELETE reports/${expiredId}.json`,
@@ -2192,4 +1978,50 @@ test("a caller that disconnects aborts the report read it started", async () => 
   const rejects = assert.rejects(() => pending, /abort/i);
   controller.abort();
   await rejects;
+});
+
+test("a changing retention file defers pruning and never makes a live share disappear", async (t) => {
+  const id = (await saveScanReport(makeScanResult())).share!.id;
+  const read = boundedRead.readBoundedUtf8File;
+  const failure = new BoundedUtf8FileReadError("changed-during-read", 512);
+  const hook = t.mock.method(boundedRead, "readBoundedUtf8File", async (...args: Parameters<typeof read>) => {
+    if (String(args[0]).endsWith(".retention.json")) throw failure;
+    return read(...args);
+  });
+  try {
+    const status = await maintainReportStoreRetention();
+    assert.equal(status.maintenanceRequired, true);
+    assert.deepEqual(await readStoredScanReportById(id), { outcome: "unreadable", error: "invalid" });
+  } finally {
+    hook.mock.restore();
+  }
+  await pruneStoredReports();
+  assert.equal((await readStoredScanReportById(id)).outcome, "found");
+});
+
+test("damaged object bytes are unreadable, provider faults are classified without publishing response text", async () => {
+  const id = (await saveScanReport(makeScanResult())).share!.id;
+  const invalid = { outcome: "unreadable", error: "invalid" };
+  const bytes = new Uint8Array([0xc3, 0x28]);
+  await writeFile(path.join(reportDir, id + ".provenance.json"), bytes);
+  assert.deepEqual(await readStoredScanReportById(id), invalid);
+  for (const headers of [undefined, { "content-length": "999999999" }]) {
+    let calls = 0;
+    configureFakeR2(async () => {
+      calls++;
+      return new Response(bytes.slice(), { headers });
+    });
+    assert.deepEqual(await readStoredScanReportById(id), invalid);
+    assert.equal(calls, 1);
+  }
+  configureFakeR2(async () => new Response("sensitive bucket " + id, { status: 403 }));
+  await assert.rejects(readStoredScanReportById(id), (error) => {
+    assert.equal(classifyReportStoreFailure(error), "unauthorized");
+    assert.doesNotMatch(String(error), new RegExp("sensitive|" + id));
+    return true;
+  });
+  for (const endpoint of ["r2.example.invalid", "localhost:8899", "ftp://example.invalid", "https://u:p@r2.example"]) {
+    process.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT = endpoint;
+    assert.throws(reportStoreStatus, (error) => classifyReportStoreFailure(error) === "misconfigured");
+  }
 });
