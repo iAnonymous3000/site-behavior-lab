@@ -69,12 +69,7 @@
    * three weights, so every value above snapped to one of two renderings. The
    * granularity existed only in the source, where it made two elements that
    * look identical appear deliberately different.
-   *
-   * No webfont is vendored here on purpose. This repository records its
-   * third-party artifacts in THIRD_PARTY_INVENTORY.json, and a font binary is
-   * exactly such an artifact; adding one outside that record would put an
-   * uninventoried dependency into a project whose entire claim is that its
-   * inputs are inspectable. */
+   * Local fonts are declared in app/_design/fonts.css. */
   --weight-medium: 600;
   --weight-bold: 700;
 
@@ -2893,19 +2888,6 @@ a {
   font-weight: var(--weight-bold);
 }
 
-/* The card's tone had two carriers and both were pure hue: a left border and
-   this dot. Giving each tone its own SHAPE is the non-colour channel WCAG 1.4.1
-   asks for, and it costs nothing at runtime -- an icon component here would land
-   in the homepage's CI-enforced first-load bundle for a 9px mark.
-   It stays aria-hidden: the card's headline sentence already carries the
-   finding in words. */
-
-/* Square. */
-
-/* Triangle. */
-
-/* Hollow ring, the quietest mark for the quietest tone. */
-
 .featured-card-headline {
   font-size: 14.5px;
   font-weight: var(--weight-medium);
@@ -3292,8 +3274,6 @@ a {
   font-size: 13px;
   font-weight: var(--weight-medium);
 }
-
-/* The border and spacing move to the row so the theme toggle sits on the same rule. */
 
 @media (max-width: 620px) {
   .status-card-grid {
@@ -3749,11 +3729,9 @@ a {
   color: var(--accent-strong);
 }
 
-/* Anchor targets must clear both sticky strips, or following a link parks the
-   heading behind them. Applied at the shell so in-page links on every route
-   land the same way, not just inside the explorer grid. */
-.app-shell [id] {
-  scroll-margin-top: calc(var(--topbar-h) + 52px);
+/* Only the open evidence explorer needs a larger offset for its own navigation. */
+:where(.app-shell [id]) {
+  scroll-margin-top: 16px;
 }
 
 
@@ -5512,14 +5490,16 @@ details[open] > summary .disclosure-chevron {
     display: none !important;
   }
 
+  /* Both the report and profile layers clip these alternatives on screen.
+     Restore their geometry even when those selectors have higher specificity. */
   .print-text-equivalent {
-    position: static;
-    width: auto;
-    height: auto;
-    margin: 0;
-    overflow: visible;
-    clip: auto;
-    white-space: normal;
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    clip: auto !important;
+    clip-path: none !important;
+    white-space: normal !important;
   }
 
   /* Paper needs margins and a size; the browser default is locale-dependent

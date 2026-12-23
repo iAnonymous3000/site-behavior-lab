@@ -551,6 +551,11 @@
   font-family: var(--a-sans);
 }
 
+:global(.da) .controls input::placeholder {
+  color: var(--a-slate);
+  opacity: 1;
+}
+
 :global(.da) .controls :is(input, select):focus-visible,
 :global(.da) .tableWrap:focus-visible,
 :global(.da) .page summary:focus-visible {

@@ -353,7 +353,7 @@ test("the hatching, the texture for not measured, survives forced colors", () =>
   assert.match(tokens, /--a-lim-ink: var\(--a-carbon\);/);
   assert.match(
     tokens,
-    /@media \(forced-colors: active\) \{\s*:root:has\(\.da\) \{\s*--a-hatch-ink: CanvasText;\s*--a-lim-ink: CanvasText;\s*\}\s*\}/
+    /@media \(forced-colors: active\) \{\s*:root:has\(\.da\) \{\s*--a-first: CanvasText;\s*--a-third: LinkText;\s*--a-hatch-ink: CanvasText;\s*--a-lim-ink: CanvasText;\s*\}\s*\}/
   );
 });
 

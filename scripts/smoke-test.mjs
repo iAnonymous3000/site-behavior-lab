@@ -518,7 +518,7 @@ async function expectText(locator, expected) {
 }
 
 async function hasHorizontalOverflow(page) {
-  return page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  return page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) > window.innerWidth + 1);
 }
 
 await apiChecks();

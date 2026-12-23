@@ -42,7 +42,7 @@ export function PlanBuilder() {
 
 const yes = (v: boolean | null) => v === null ? "Unknown" : v ? "Yes" : "No";
 const permission = (v: boolean | null) => v === null ? "Unknown" : v ? "Granted" : "Denied";
-const time = (t: number | null) => t === null ? "—" : (t/1000).toFixed(3) + " s";
+const time = (t: number | null) => t === null ? "time unknown" : (t/1000).toFixed(3) + " s";
 const alias = (n: number | null) => n ? "ID " + n : "No comparable ID";
 const cookieLabel = {ga:"_ga",consent:"Choice",stripeMid:"__stripe_mid",stripeSid:"__stripe_sid",optOut:"Opt-out"};
 function lifetime(seconds:number) {
@@ -80,7 +80,7 @@ function Request({ row, o, highlight }: { row:JourneyRequest; o:Observation; hig
   return <article className={s.traceRow} data-match={highlight || undefined}>
     <div className={s.kicker}>#{row.position} · {time(row.started)} · {row.owner}
       {since !== null && " · " + time(since) + " after confirmation"}</div>
-    <h5>{CHANNEL[row.kind]} · <bdi>{row.destination}</bdi> · {row.method} {row.status ?? "—"}</h5>
+    <h5>{CHANNEL[row.kind]} · <bdi>{row.destination}</bdi> · {row.method} {row.status ?? "status unknown"}</h5>
     <p>{row.sameSite ? "Same site" : "Third party"} · {row.delivery === "blocked-csp" ? "Blocked by page policy" : row.delivery} · response observed {time(row.responded)}
       {!row.complete && " · decoding incomplete"}</p>
     {row.events.length > 0 && <p>Events · {row.events.join(", ")}

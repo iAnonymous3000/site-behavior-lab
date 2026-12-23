@@ -448,6 +448,7 @@
   width: 8px;
   height: 8px;
   background: var(--a-third);
+  forced-color-adjust: none;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }

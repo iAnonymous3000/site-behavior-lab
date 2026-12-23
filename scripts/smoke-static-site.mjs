@@ -171,7 +171,7 @@ async function checkMethodologyGuide(browser, baseUrl) {
     if (!await repeats.locator("table").isVisible() || await repeats.locator("tbody tr").count() !== 27) {
       fail("the December repeat visit table must include all 27 planned sites without JavaScript");
     }
-    if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) {
+    if (await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) > window.innerWidth)) {
       fail("expanded repeat visit results overflow a 320px screen");
     }
     await reference.locator('a[href="#guide"]').click();
@@ -191,7 +191,7 @@ async function checkMethodologyGuide(browser, baseUrl) {
       })
     );
     if (!anchored) fail("methodology limit markers must stay inside their notes and clear of text");
-    if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) {
+    if (await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) > window.innerWidth)) {
       fail("expanded methodology overflows a 320px screen");
     }
     await reference.locator('a[href="#guide"]').click();
@@ -4139,7 +4139,7 @@ async function assertNoHorizontalOverflow(page, label, { scriptsEnabled = true }
 
   const measurement = await page.evaluate(() => {
     const viewportWidth = window.innerWidth;
-    const scrollWidth = document.documentElement.scrollWidth;
+    const scrollWidth = Math.max(document.body.scrollWidth, document.documentElement.scrollWidth);
     const clientWidth = document.documentElement.clientWidth;
     const overflowing = [...document.querySelectorAll("body *")].filter(
       (element) => element.getBoundingClientRect().right > viewportWidth + 1

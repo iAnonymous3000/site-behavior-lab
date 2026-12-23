@@ -141,6 +141,8 @@
    reader's own text color so the texture follows their palette. */
 @media (forced-colors: active) {
   :root:has(.da) {
+    --a-first: CanvasText;
+    --a-third: LinkText;
     --a-hatch-ink: CanvasText;
     --a-lim-ink: CanvasText;
   }

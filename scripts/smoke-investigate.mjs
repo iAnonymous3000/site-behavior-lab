@@ -30,7 +30,7 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     page.on("websocket", () => failures.push("socket"));
     page.on("popup", () => failures.push("popup"));
     const checkWidth = async () => {
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      const overflow = await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) - innerWidth);
       assert.ok(overflow <= 1, "Investigation has horizontal overflow");
     };
     const storage = async () => ({
@@ -327,7 +327,7 @@ export async function checkPublishedStudy(browser,baseUrl,checkAccessibility) {
     assert.equal(res.status(),200);
     await page.getByRole("heading",{level:1,name:/after declining Analytics/}).waitFor();
     await checkAccessibility(page,"Mozilla case study");
-    const checkWidth=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth<=1),
+    const checkWidth=async()=>assert.ok(await page.evaluate(()=>Math.max(document.body.scrollWidth, document.documentElement.scrollWidth)-innerWidth<=1),
       "The study must reflow on a narrow screen");
     await checkWidth();
     const downloads=await page.locator('article a[download]').evaluateAll(links=>links.map(a=>[a.download,a.href]));
@@ -413,7 +413,7 @@ export async function checkPractice(browser, baseUrl, checkAccessibility) {
     await button("Supported").click();
     await page.getByText(/Your reading agrees/).waitFor();
     await checkAccessibility(page, "narrow evidence exercise in dark mode");
-    assert.ok(await page.evaluate(()=> document.documentElement.scrollWidth <= innerWidth + 1));
+    assert.ok(await page.evaluate(()=> Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) <= innerWidth + 1));
     const claimFocused = () => page.waitForFunction(() => {
       const h = document.querySelector("article h2");
       if (!h || document.activeElement !== h) return false;

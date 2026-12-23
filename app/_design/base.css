@@ -350,6 +350,8 @@ body:has(.da) .skip-link:focus {
 
 .da.da .footer-link {
   all: unset;
+  display: inline-block;
+  padding: 4px 0;
   cursor: pointer;
   color: var(--a-slate);
   text-decoration: underline;
@@ -361,7 +363,11 @@ body:has(.da) .skip-link:focus {
   color: var(--a-carbon);
 }
 
-@media screen and (max-width: 900px) {
+@media screen and (max-width: 62em) {
+  .da time {
+    white-space: normal;
+  }
+
   .da.da > .topbar {
     padding: 14px 0 12px;
   }
@@ -376,6 +382,16 @@ body:has(.da) .skip-link:focus {
     margin-left: 0;
     gap: 4px 18px;
     font-size: 0.90625rem;
+  }
+}
+
+@media screen and (max-width: 22em) {
+  .da.da > .topbar {
+    column-gap: 6px;
+  }
+
+  .da.da .brand {
+    font-size: 1.0625rem;
   }
 }
 

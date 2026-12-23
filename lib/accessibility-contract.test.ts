@@ -313,6 +313,9 @@ test("the focus indicator survives forced-colors mode and clears 3:1 in both the
   // no focus indicator at all, because forced-colors drops box-shadow and there is then
   // nothing for the UA to repaint.
   assert.doesNotMatch(css, /:focus-visible \{\s*outline: none;/);
+  const base = source("app/_design/base.css");
+  assert.doesNotMatch(base, /:focus-visible[^{]*\{[^}]*outline:\s*none/);
+  assert.match(base, /\.da :focus-visible,\s*body:has\(\.da\) \.skip-link:focus-visible \{\s*outline: 3px solid var\(--a-focus\);\s*outline-offset: 2px;/);
   assert.match(css, /:focus-visible \{\s*outline: 3px solid transparent;\s*outline-offset: 2px;\s*box-shadow: var\(--ring\);/);
   assert.match(css, /@media \(forced-colors: active\) \{[\s\S]*?outline: 3px solid Highlight;/);
 

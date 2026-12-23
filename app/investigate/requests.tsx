@@ -123,7 +123,7 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
         return <button key={i} type="button" disabled={policy} aria-pressed={phase === p.name}
           onClick={() => { setPhase(phase === p.name ? "" : p.name); firstPage(); }}>
           <b>{phaseLabel(p.name, arm)}</b>
-          {p.status !== "skipped" && <span>{p.startedAtMs}–{p.endedAtMs} ms</span>}
+          {p.status !== "skipped" && <span>{p.startedAtMs} to {p.endedAtMs} ms</span>}
           <span>{p.status} · {policy ? "Policy page traffic is not recorded" : `${count} tagged ${count === 1 ? "row" : "rows"}`}</span>
         </button>;
       })}
@@ -187,7 +187,7 @@ export function RequestBrowser({ rows, arm, visit, initialHost, initialIndex }: 
         <div className={s.pager}>
           <button type="button" aria-disabled={!page}
             onClick={() => { if (page) { setPage(page - 1); setSelected(undefined); } }}>Previous</button>
-          <span>{start + 1}–{start + list.length} of {matches.length}</span>
+          <span>{start + 1} to {start + list.length} of {matches.length}</span>
           <button type="button" aria-disabled={atEnd}
             onClick={() => { if (!atEnd) { setPage(page + 1); setSelected(undefined); } }}>Next</button>
         </div>

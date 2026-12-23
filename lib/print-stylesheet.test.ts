@@ -394,7 +394,7 @@ test("the printable guide's digests fit a phone screen and keep their paper layo
     await page.emulateMedia({ media: "screen" });
     await page.setContent(guide, { waitUntil: "load" });
     const screen = await page.evaluate(() => ({
-      scrollWidth: document.documentElement.scrollWidth,
+      scrollWidth: Math.max(document.body.scrollWidth, document.documentElement.scrollWidth),
       innerWidth: window.innerWidth
     }));
     assert.ok(screen.scrollWidth <= screen.innerWidth, `the guide made a 375 px screen ${screen.scrollWidth} px wide`);
@@ -709,7 +709,7 @@ test("a filter line wraps a long host on a phone", async () => {
             return {
               sheetsApply: getComputedStyle(line).marginBottom === "10px" && box.width < innerWidth,
               fits: line.scrollWidth <= line.clientWidth && [...words.getClientRects()].every((rect) => rect.right <= box.right + 0.5),
-              pageScrolls: document.documentElement.scrollWidth > innerWidth,
+              pageScrolls: Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) > innerWidth,
               clearInView: button.left >= 0 && button.right <= innerWidth && button.top >= 0 && button.bottom <= innerHeight
             };
           });
@@ -742,6 +742,70 @@ test("printed site tables allocate the host column from their first row", async 
     const ratio = await page.locator("table").evaluate(table =>
       table.querySelector("th")!.getBoundingClientRect().width / table.getBoundingClientRect().width);
     assert.ok(ratio > 0.4 && ratio < 0.49, `site column took ${ratio} of the sheet`);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser printout restores the clipped request list and profile explanation", async () => {
+  const page = await browser.newPage();
+  try {
+    const site = readFileSync(path.join(root, "app", "_design", "site.css"), "utf8");
+    await page.setContent(`<!doctype html><style>${SCREEN_SHEETS.join("\n") + site}</style>
+      <div class="app-shell da is-evidence-open">
+        <main><div class="report-grid"><div class="report-evidence-tables">
+          <ol class="visually-hidden print-text-equivalent"><li>Requests to example.test</li></ol>
+        </div></div>
+        <div class="site-profile-page"><span class="visually-hidden print-text-equivalent">Explanation</span></div>
+        </main>
+      </div>`);
+    const clips = () => page.locator(".print-text-equivalent").evaluateAll(elements => elements.map(el =>
+      getComputedStyle(el).clipPath !== "none" || el.getBoundingClientRect().width < 5));
+    assert.deepEqual(await clips(), [true, true]);
+    await page.emulateMedia({ media: "print" });
+    assert.deepEqual(await clips(), [false, false]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("screen width checks catch clipped content inside the page", async () => {
+  const page = await browser.newPage({ viewport: {width: 320, height: 700} });
+  try {
+    await page.setContent(`<!doctype html><style>${SCREEN_SHEETS.join("\n")}</style>
+      <div class="app-shell da"><main><time style="font-size: 1.5rem">Nov 18, 2026, 6:11 PM Eastern Standard Time</time></main></div>`);
+    const width = () => page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth));
+    assert.equal(await width(), 320);
+    await page.locator("main").evaluate(el => { el.style.width = "4801px"; });
+    assert.ok(await width() >= 4801);
+  } finally {
+    await page.close();
+  }
+});
+
+test("host squares and request marks follow forced system colours under either saved theme", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(`<!doctype html><style>${SCREEN_SHEETS.join("\n")}</style>
+      <div class="da"><table class="a-ev"><tbody>
+        <tr class="is-site"><td class="a-h">Site</td></tr><tr><td class="a-h">Other</td></tr>
+      </tbody></table><span class="a-marks"><span class="a-run">ooo</span></span>
+      <span id="ink" style="forced-color-adjust:none;color:CanvasText"></span>
+      <span id="link" style="forced-color-adjust:none;color:LinkText"></span></div>`);
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme, forcedColors: "active" });
+      for (const theme of ["light", "dark"]) {
+        const colors = await page.evaluate(saved => {
+          document.documentElement.dataset.theme = saved;
+          const ink = getComputedStyle(document.querySelector("#ink")!).color;
+          const link = getComputedStyle(document.querySelector("#link")!).color;
+          const squares = [...document.querySelectorAll(".a-h")].map(el => getComputedStyle(el, "::before").backgroundColor);
+          return { ink, link, squares, marks: getComputedStyle(document.querySelector(".a-run")!).backgroundImage };
+        }, theme);
+        assert.deepEqual(colors.squares, [colors.ink, colors.link]);
+        assert.ok(colors.marks.includes(colors.link));
+      }
+    }
   } finally {
     await page.close();
   }

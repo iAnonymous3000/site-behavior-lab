@@ -92,7 +92,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
   let mode = "ready";
   const external = [];
   const button = name => page.getByRole("button", { name, exact: true });
-  const width = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "investigation overflow");
+  const width = async () => assert.ok(await page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) <= innerWidth + 1), "investigation overflow");
   const save = async (name) => {
     const pending = page.waitForEvent("download");
     await button(name).click();
