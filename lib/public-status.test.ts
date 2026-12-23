@@ -53,6 +53,25 @@ test("live status claims endpoint alignment only for fresh, matching, healthy de
   );
 });
 
+test("worker, site and scanner revisions can disagree independently", () => {
+  const check = (workerDeployment: unknown, extra = {}) =>
+    evaluateLiveDeployment(pages(), scanner({ workerDeployment, ...extra }), NOW);
+  assert.equal(evaluateLiveDeployment(pages(), scanner(), NOW).state, "aligned", "standalone scanner");
+  assert.equal(check(SHA).state, "aligned");
+  assert.equal(check(SHA).workerDeployment, SHA);
+  for (const missing of [null, "", {}, "BAD"]) {
+    assert.equal(check(missing).state, "unknown");
+    assert.equal(check(missing).workerDeployment, null);
+    assert.equal(check(missing, { scansAvailable: false }).state, "degraded");
+  }
+  const mismatch = check("c".repeat(40));
+  assert.equal(mismatch.state, "degraded");
+  assert.match(mismatch.summary, /Worker.*scanner.*different/);
+  assert.equal(check("c".repeat(40), { timestamp: new Date(NOW - PUBLIC_STATUS_MAX_HEALTH_AGE_MS - 1).toISOString() }).state, "stale");
+  assert.match(check(SHA, { warnings: ["routine maintenance"] }).summary, /scans available.*degraded/);
+  assert.match(check(SHA, { scansAvailable: false }).summary, /scans unavailable/);
+});
+
 test("live status distinguishes degraded, stale, and unknown evidence", () => {
   assert.equal(evaluateLiveDeployment(pages(), scanner({ deployment: "b".repeat(40) }), NOW).state, "degraded");
   assert.equal(evaluateLiveDeployment(pages(), scanner({ warnings: ["problem"] }), NOW).state, "degraded");
@@ -109,7 +128,7 @@ test("a mismatch past the rollout window, or beside an unhealthy scanner, stays 
   // This path never reaches the rollout check, so it must not report a verdict
   // about a window it did not measure.
   assert.doesNotMatch(faulty.summary, /rollout window/);
-  assert.match(faulty.summary, /degraded posture or unavailable scans/);
+  assert.match(faulty.summary, /scans available.*degraded/i);
 
   // A receipt published before the field existed carries no rollout evidence,
   // so it must not be softened by its absence.

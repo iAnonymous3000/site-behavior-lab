@@ -30,7 +30,7 @@ const PAGES_RECEIPT_URL = STATIC_EXPORT
 
 export function LiveDeploymentStatus() {
   const [evaluation, setEvaluation] = useState<LiveDeploymentEvaluation>(INITIAL);
-  const [checking, setChecking] = useState(true);
+  const [checking, setChecking] = useState(false);
   const latestEvidence = useRef<{ pages: unknown; scanner: unknown } | null>(null);
   const statusOperationRef = useRef<LatestClientOperation | null>(null);
   if (!statusOperationRef.current) statusOperationRef.current = new LatestClientOperation();
@@ -41,7 +41,7 @@ export function LiveDeploymentStatus() {
     if (latest) setEvaluation(evaluateLiveDeployment(latest.pages, latest.scanner));
   }, []);
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (foreground = true) => {
     await runLiveDeploymentStatusCheck(
       statusOperation,
       {
@@ -49,7 +49,7 @@ export function LiveDeploymentStatus() {
         scannerHealthUrl: scannerApiUrl("/api/health")
       },
       {
-        onStart: () => setChecking(true),
+        onStart: () => { if (foreground) setChecking(true); },
         onSuccess: ({ evidence, evaluation: nextEvaluation }) => {
           latestEvidence.current = evidence;
           setEvaluation(nextEvaluation);
@@ -69,12 +69,12 @@ export function LiveDeploymentStatus() {
   useEffect(() => {
     void check();
     const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") void check();
+      if (document.visibilityState === "visible") void check(false);
     }, PUBLIC_STATUS_UI_REFRESH_MS);
     const onVisibility = () => {
       if (document.visibilityState !== "visible") return;
       reevaluateLatest();
-      void check();
+      void check(false);
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -122,6 +122,7 @@ export function LiveDeploymentStatus() {
       <p aria-live="polite" className="status-live-summary">
         {checking ? "Checking the public deployment and scanner health endpoints…" : evaluation.summary}
       </p>
+      <noscript><p>The live check requires JavaScript. Use the site receipt and scanner health links below to inspect both responses.</p></noscript>
       <dl className="status-fact-grid">
         <div>
           <dt>Site revision</dt>
@@ -132,12 +133,17 @@ export function LiveDeploymentStatus() {
           <dd><Commit value={evaluation.scannerDeployment} /></dd>
         </div>
         <div>
+          <dt>Worker revision</dt>
+          <dd>{evaluation.workerDeployment === undefined ? "Not reported" : <Commit value={evaluation.workerDeployment} />}</dd>
+        </div>
+        <div>
           <dt>Health observed</dt>
           <dd>{evaluation.checkedAt ? formatUtc(evaluation.checkedAt) : "Unknown"}</dd>
         </div>
       </dl>
       <p className="status-actions">
-        <button className="secondary-button" type="button" onClick={() => void check()} disabled={checking}>
+        <button className="secondary-button" type="button" aria-disabled={checking}
+          onClick={() => { if (!checking) void check(); }}>
           {checking ? "Checking…" : "Check again"}
         </button>
         <a href={PAGES_RECEIPT_URL}>Site receipt</a>

@@ -183,11 +183,11 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
       <dl className="status-fact-grid">
         <div><dt>Playwright</dt><dd><code>{snapshot.playwrightVersion}</code></dd></div>
         <div><dt>Ad-block engine</dt><dd><code>{snapshot.adblockEngineVersion}</code></dd></div>
-        <div><dt>Service catalog</dt><dd><code>{snapshot.catalogVersion}</code></dd></div>
-        <div><dt>Catalog entries</dt><dd>{snapshot.catalogEntries.toLocaleString()}</dd></div>
+        <div><dt>Historical v1/v2 catalog</dt><dd><code>{snapshot.catalogVersion}</code></dd></div>
+        <div><dt>Historical catalog entries</dt><dd>{snapshot.catalogEntries.toLocaleString()}</dd></div>
       </dl>
       <p>
-        These are the installed measurement versions. Upstream projects may have newer releases. <a href="https://github.com/iAnonymous3000/site-behavior-lab/issues/9">Toolchain update status</a>. Exact browser versions and per-report toolchain identities remain attached to each report. See the{" "}
+        The historical catalog labels v1/v2 reports. See the <Link href="/catalog/">v3 service catalog</Link> for current scans. Upstream projects may have newer releases. <a href="https://github.com/iAnonymous3000/site-behavior-lab/issues/9">Toolchain update status</a>. Exact browser versions and per-report toolchain identities remain attached to each report. See the{" "}
         <Link href="/methodology/">methodology</Link> for what these inputs can and cannot establish.
       </p>
     </section>

@@ -282,6 +282,19 @@
   color: var(--a-slate);
 }
 
+.da.da.da .legal-page .status-live .status-badge {
+  min-width: 11em;
+  text-align: center;
+}
+
+.da.da.da .legal-page .status-live-summary {
+  min-height: 3lh;
+}
+
+@media (max-width: 720px) {
+  .da.da.da .legal-page .status-live-summary { min-height: 6lh; }
+}
+
 .da.da.da .legal-page .status-fact-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -346,6 +359,7 @@
 
 .da.da.da .legal-page .correction-event dt {
   margin: 8px 0 0;
+  overflow-wrap: anywhere;
   font-weight: 400;
   font-size: var(--a-t-fine);
   color: var(--a-slate);

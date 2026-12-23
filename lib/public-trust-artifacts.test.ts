@@ -129,6 +129,14 @@ test("the searchable ledger retains every reference, groups large records and ne
   assert.ok(selected.indexOf(one) >= 0 && selected.indexOf(one) < selected.indexOf("<details>"));
   assert.ok(!search("unmatched").includes("<article"));
   const privateEvent = props.events.find(e => e.state === "privacy-superseded")!;
+  assert.ok(search("https://sitebehavior.org/reports/" + one + "/?from=private").includes(big.eventId));
+  assert.ok(search("Review " + big.eventId + " (historical)").includes(big.eventId));
+  const pairs = search(privateEvent.eventId).split("<dt>").slice(1);
+  assert.equal(pairs.length, privateEvent.reportIds.length);
+  for (const [index, id] of privateEvent.reportIds.entries()) {
+    check(pairs[index], id);
+    check(pairs[index], privateEvent.replacementReportIds![index]);
+  }
   for (const query of [privateEvent.reportIds[0], privateEvent.replacementReportIds![0], privateEvent.eventId.toLowerCase()]) {
     const html = search(query);
     assert.ok(html.includes(privateEvent.eventId));

@@ -16,7 +16,8 @@ export function CorrectionLedger({
   const [query, setQuery] = useState("");
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => setEnabled(true), []);
-  const term = query.trim().toLowerCase();
+  const normalized = query.trim().toLowerCase();
+  const term = normalized.match(/\d{8}-[0-9a-f]{32}|sbl-corr-\d{4}-\d{3,}/)?.[0] ?? normalized;
   const matches = (id: string) => id.toLowerCase().includes(term);
   const visible = term ? events.filter(event =>
     matches(event.eventId) || event.reportIds.some(matches) || event.replacementReportIds?.some(matches)
@@ -30,7 +31,7 @@ export function CorrectionLedger({
           <label htmlFor="correction-id">Find a report or correction ID</label>
           <div>
             <input
-              type="search" id="correction-id" ref={input} value={query} maxLength={100}
+              type="search" id="correction-id" ref={input} value={query} maxLength={2048}
               autoComplete="off" autoCapitalize="off" spellCheck={false} aria-describedby="correction-count"
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -54,26 +55,39 @@ export function CorrectionLedger({
             <time dateTime={event.publishedAt}>{formatPublishedAt(event.publishedAt)}</time>
           </div>
           <p>{event.summary}</p>
-          <dl>
-            <div>
-              <dt>Questioned reports</dt>
-              <dd>
-                <References ids={event.reportIds} term={term}>
-                  {event.reportIds.map((id) => <ReportIdReference id={id} key={id} removedReportIds={removedReportIds} />)}
-                </References>
-              </dd>
-            </div>
-            {event.replacementReportIds?.length ? (
+          {event.state === "privacy-superseded" && event.replacementReportIds ? (
+            <dl>
+              {event.reportIds.map((id, index) => (
+                <div key={id}>
+                  <dt><ReportIdReference id={id} removedReportIds={removedReportIds} /></dt>
+                  <dd className="correction-references">Replaced for privacy by
+                    <ReportIdReference id={event.replacementReportIds![index]} removedReportIds={removedReportIds} />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <dl>
               <div>
-                <dt>Replacement evidence</dt>
+                <dt>Questioned reports</dt>
                 <dd>
-                  <References ids={event.replacementReportIds} term={term}>
-                    {event.replacementReportIds.map((id) => <ReportIdReference id={id} key={id} removedReportIds={removedReportIds} />)}
+                  <References ids={event.reportIds} term={term}>
+                    {event.reportIds.map((id) => <ReportIdReference id={id} key={id} removedReportIds={removedReportIds} />)}
                   </References>
                 </dd>
               </div>
-            ) : null}
-          </dl>
+              {event.replacementReportIds?.length ? (
+                <div>
+                  <dt>Replacement evidence</dt>
+                  <dd>
+                    <References ids={event.replacementReportIds} term={term}>
+                      {event.replacementReportIds.map((id) => <ReportIdReference id={id} key={id} removedReportIds={removedReportIds} />)}
+                    </References>
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          )}
           <p><a href={event.detailsUrl}>Read the public review record</a></p>
         </article>
       ))}

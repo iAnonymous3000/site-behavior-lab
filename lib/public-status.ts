@@ -2,7 +2,7 @@
  * Public status evaluation shared by the status page and its tests.
  *
  * The status UI is deliberately fail-closed: absent or malformed evidence is
- * `unknown`, old evidence is `stale`, and a fresh matching Pages/scanner pair
+ * `unknown`, old evidence is `stale`, and a fresh match across all reported revisions
  * proves endpoint alignment only. It does not prove a successful synthetic
  * scan or persistence round trip.
  */
@@ -31,6 +31,7 @@ export type LiveDeploymentEvaluation = {
   summary: string;
   pagesDeployment: string | null;
   scannerDeployment: string | null;
+  workerDeployment?: string | null;
   checkedAt: string | null;
 };
 
@@ -39,6 +40,7 @@ type PublicScannerHealth = {
   status: "ok" | "degraded";
   timestamp: string;
   deployment: string;
+  workerDeployment?: string | null;
   scansAvailable: boolean;
   warnings: string[];
 };
@@ -84,14 +86,18 @@ export function evaluateLiveDeployment(
   const pagesDeployment = readPagesDeployment(pagesValue);
   const pagesRevisionCommittedAt = readPagesRevisionCommittedAt(pagesValue);
   const scanner = readScannerHealth(scannerValue);
+  const identities = {
+    pagesDeployment,
+    scannerDeployment: scanner?.deployment ?? null,
+    workerDeployment: scanner?.workerDeployment,
+    checkedAt: scanner?.timestamp ?? null
+  };
 
   if (!pagesDeployment || !scanner || !Number.isFinite(nowMs)) {
     return {
       state: "unknown",
       summary: "Live deployment evidence was missing or invalid.",
-      pagesDeployment,
-      scannerDeployment: scanner?.deployment ?? null,
-      checkedAt: scanner?.timestamp ?? null
+      ...identities
     };
   }
 
@@ -103,66 +109,59 @@ export function evaluateLiveDeployment(
         healthFreshness === "stale"
           ? "The last scanner health response is too old to prove current availability."
           : "The scanner health timestamp could not be trusted.",
-      pagesDeployment,
-      scannerDeployment: scanner.deployment,
-      checkedAt: scanner.timestamp
+      ...identities
     };
   }
 
   const scannerUnhealthy =
     !scanner.ok || scanner.status !== "ok" || !scanner.scansAvailable || scanner.warnings.length > 0;
+  const availability = scanner.scansAvailable
+    ? scannerUnhealthy ? "The scanner reports scans available with degraded health." : "The scanner reports scans available."
+    : "The scanner reports scans unavailable.";
 
-  // Healthy endpoints can briefly differ while their tested artifacts deploy.
-  // Only allow a possible rollout for a recent site revision. An older commit
-  // or an unhealthy scanner requires attention; commit age alone cannot prove
-  // how long a deployment has been running.
-  const rolloutAgeMs = revisionAgeMs(pagesRevisionCommittedAt, nowMs);
-  const withinRolloutWindow = rolloutAgeMs !== null && rolloutAgeMs <= PUBLIC_STATUS_MAX_ROLLOUT_MS;
-  if (pagesDeployment !== scanner.deployment && !scannerUnhealthy) {
-    if (withinRolloutWindow) {
-      return {
-        state: "rolling-out",
-        summary:
-          "The site has a recent source revision and the healthy scanner serves a different one. Tested artifacts may still be rolling out; these receipts do not establish when either deployment began.",
-        pagesDeployment,
-        scannerDeployment: scanner.deployment,
-        checkedAt: scanner.timestamp
-      };
-    }
+  // Standalone scanners can omit this field. A Worker that supplies it
+  // must identify the same revision as the scanner it fronts.
+  if (scanner.workerDeployment === null) {
+    return {
+      state: scannerUnhealthy || pagesDeployment !== scanner.deployment ? "degraded" : "unknown",
+      summary: "The Worker revision could not be verified. " + availability,
+      ...identities
+    };
   }
-
-  if (pagesDeployment !== scanner.deployment || scannerUnhealthy) {
+  if (scanner.workerDeployment !== undefined && scanner.workerDeployment !== scanner.deployment) {
     return {
       state: "degraded",
-      // Only claim the window was exceeded when it was actually measured. A
-      // mismatch beside an unhealthy scanner skips the rollout check entirely,
-      // and a receipt with no usable revisionCommittedAt yields no age at all,
-      // so in both of those states the elapsed time is unknown, not over
-      // budget. The measured case also only ages the revision the SITE serves:
-      // the health endpoint publishes a bare SHA with no commit date, so when
-      // the scanner is the surface that moved first this evidence cannot tell a
-      // stuck publish from a rollout arriving in the other order.
-      summary:
-        pagesDeployment !== scanner.deployment
-          ? scannerUnhealthy
-            ? "The public site and scanner are serving different source revisions, and the scanner also reports a degraded posture or unavailable scans."
-            : rolloutAgeMs === null
-              ? "The public site and scanner are serving different source revisions, and the site receipt carries no usable revision date, so how long they have differed is unknown."
-              : "The public site and scanner are serving different source revisions. The site commit is older than the recent-revision allowance; these receipts do not establish when either deployment began."
-          : "The scanner reports a degraded posture or unavailable scans.",
-      pagesDeployment,
-      scannerDeployment: scanner.deployment,
-      checkedAt: scanner.timestamp
+      summary: "The Worker and scanner serve different revisions. This can happen during deployment. " + availability,
+      ...identities
     };
   }
 
+  // Commit age bounds a possible rollout. It cannot establish deployment time.
+  const rolloutAgeMs = revisionAgeMs(pagesRevisionCommittedAt, nowMs);
+  const withinRolloutWindow = rolloutAgeMs !== null && rolloutAgeMs <= PUBLIC_STATUS_MAX_ROLLOUT_MS;
+  if (pagesDeployment !== scanner.deployment) {
+    if (withinRolloutWindow && !scannerUnhealthy) {
+      return {
+        state: "rolling-out",
+        summary: "The site and scanner serve different revisions. The site commit is recent, so an update may still be rolling out.",
+        ...identities
+      };
+    }
+    const timing = scannerUnhealthy ? availability : rolloutAgeMs === null
+      ? "The site receipt has no usable revision date."
+      : "The site commit is older than the recent-revision allowance. The deployment time is unknown.";
+    return {
+      state: "degraded",
+      summary: "The site and scanner serve different revisions. " + timing,
+      ...identities
+    };
+  }
+  if (scannerUnhealthy) return { state: "degraded", summary: availability, ...identities };
+
   return {
     state: "aligned",
-    summary:
-      "The public site receipt and fresh scanner health response identify the same source revision. The scanner reports scans available and no warnings. This check does not submit a scan or verify report persistence.",
-    pagesDeployment,
-    scannerDeployment: scanner.deployment,
-    checkedAt: scanner.timestamp
+    summary: "Reported revisions match. The scanner reports scans available and no warnings. This check does not submit a scan or verify report persistence.",
+    ...identities
   };
 }
 
@@ -211,6 +210,8 @@ function readScannerHealth(value: unknown): PublicScannerHealth | null {
     status: value.status,
     timestamp: value.timestamp,
     deployment: value.deployment,
+    workerDeployment: !Object.hasOwn(value, "workerDeployment") ? undefined
+      : typeof value.workerDeployment === "string" && FULL_GIT_SHA.test(value.workerDeployment) ? value.workerDeployment : null,
     scansAvailable: value.scansAvailable,
     warnings: value.warnings
   };
