@@ -74,6 +74,12 @@ export function describeFingerprintEvidenceV3(fp: FingerprintDetectionV3, scanne
   return { activity: fingerprintActivity(fp), realms: fp.realms, scriptDomains: fp.scriptDomains };
 }
 
+/** The location of a control does not establish activation or consent. */
+export function rejectControlLabelV3(banner: ConsentSummaryV3["banner"], missing: string): string {
+  if (banner.hasFirstLayerReject) return "Found";
+  return banner.secondLayerRejectDetected === true ? "Found in settings" : missing;
+}
+
 /** Use the public view. A click and the signals read afterward are separate observations. */
 export function describeConsentEvidenceV3(consent: ConsentSummaryV3): string {
   const { mode, interaction, verification } = consent;

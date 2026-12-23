@@ -19,7 +19,7 @@ import {
   canonicalJsonV3,
   redactScanReportV3
 } from "../redaction";
-import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
+import { describeConsentEvidenceV3, rejectControlLabelV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
 import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   formatArmProbeCountV3,
@@ -404,7 +404,7 @@ export function formatReportMarkdownV3(
   const consentCell = arm.loadOutcome !== "ok" && arm.probes.consent.status === "complete"
     ? "Result withheld because the requested page was not confirmed"
     : banner.detected
-    ? `${banner.cmp ?? "Consent control detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject: ${banner.hasFirstLayerReject ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, settings: ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"})`
+    ? `${banner.cmp ?? "Consent control detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject: ${rejectControlLabelV3(banner, consentComplete ? "Not detected by this scanner" : "Not checked completely").toLowerCase()}, settings: ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"})`
     : consentComplete
       ? "None detected"
       : consentDeadlineWords

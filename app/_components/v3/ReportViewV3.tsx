@@ -9,7 +9,7 @@ import reportStyles from "./ReportViewV3.module.css";
 import { formatDeltaV3 } from "@/lib/v3/count-format";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3, matchedWithoutBlockV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
 import {
-  describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3,
+  describeConsentEvidenceV3, rejectControlLabelV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3,
   FINGERPRINT_COUNT_SCOPE_V3, SCRIPT_NAME_LIMIT_V3, policyExcerptsV3
 } from "@/lib/v3/report-evidence";
 import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence, visitFindings, printedFindings } from "@/lib/v3/findings";
@@ -1599,11 +1599,8 @@ export function ReportViewV3({
                   </span>
                   <span className={styles.chip}>
                     Reject control:{" "}
-                    {activeArm.consent.banner.hasFirstLayerReject
-                      ? "Found"
-                      : activeConsentComplete
-                        ? "Not detected by this scanner"
-                        : activeConsentIncompleteLabel}
+                    {rejectControlLabelV3(activeArm.consent.banner,
+                      activeConsentComplete ? "Not detected by this scanner" : activeConsentIncompleteLabel)}
                   </span>
                   <span className={styles.chip}>
                     Settings entry:{" "}

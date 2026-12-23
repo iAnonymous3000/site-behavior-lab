@@ -19,7 +19,7 @@ import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence, printedFinding
 import { readerNoticesV3 } from "../reader-notices";
 import { toPublicScanReportV3 } from "../public-report";
 import { redactScanReportV3, snapshotStoredReportV3, storedReportV3Digest } from "../redaction";
-import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
+import { describeConsentEvidenceV3, rejectControlLabelV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
 import { trackingCountDisplayV3, armCountDisplayV3, countProbeStatusV3, formatEntityCountsV3 } from "../count-format";
 import { UNCONFIRMED_DELIVERY_NOTE_V3 } from "../summary-evidence";
 import {
@@ -105,7 +105,7 @@ function coverageForVisit(arm: ScanArmV3, version: string, comparison = false) {
   const consentControlsLine = consentWithheld
     ? "Consent controls were checked, but the result is withheld because the requested page was not confirmed."
     : banner.detected
-    ? `Consent controls (${banner.cmp ?? "unidentified control"}): accept control ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject control ${banner.hasFirstLayerReject ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, settings entry ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}.`
+    ? `Consent controls (${banner.cmp ?? "unidentified control"}): accept control ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject control ${rejectControlLabelV3(banner, consentComplete ? "Not detected by this scanner" : "Not checked completely").toLowerCase()}, settings entry ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}.`
     : consentComplete
       ? "Consent controls: none detected by this scanner."
       : consentDeadline

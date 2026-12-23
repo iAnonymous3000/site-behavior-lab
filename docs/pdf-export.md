@@ -58,6 +58,8 @@ error or invalid PDF bytes, and the render through completion of the cache
 write. Each caller that encounters a miss uses its own render quota. One
 caller disconnecting leaves the others and an active cache fill running.
 
+Renderer v26 distinguishes a reject control in settings from a control on the
+initial banner. The scanner reports activation and verification separately.
 Renderer v25 adds visit-specific findings and gaps, scroll status, reduced
 address notices and the limits of a single visit. A permanent report prints
 the report path. An expiring one prints the deadline and omits its share

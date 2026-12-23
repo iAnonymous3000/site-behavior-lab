@@ -77,7 +77,9 @@ API, and a release tag never declares one.
   and discloses input attempts even if a field rejected the test value.
   The previous producer identities and warning text remain readable.
 
-- PDF renderer v25 prints findings and incomplete checks for each visit.
+- PDF renderer v26 identifies reject controls found in settings. The
+  report page and Markdown use the same evidence. Renderer v25 added
+  findings and incomplete checks for each visit.
   All 26 committed v3 reports gain comparison coverage and scope notes.
   Temporary shares include the expiry but omit the access address. The
   vendor explorer distinguishes group matches from individual services.

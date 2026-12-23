@@ -1885,6 +1885,9 @@ function validateArm(
           issues.push(`${prefix}.consent.banner.${flag} must be a boolean`);
         }
       }
+      if (banner.secondLayerRejectDetected !== undefined && typeof banner.secondLayerRejectDetected !== "boolean") {
+        issues.push(`${prefix}.consent.banner.secondLayerRejectDetected must be a boolean`);
+      }
       if (banner.cmp !== null && typeof banner.cmp !== "string") {
         issues.push(`${prefix}.consent.banner.cmp must be a string or null`);
       }
