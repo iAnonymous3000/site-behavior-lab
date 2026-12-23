@@ -2,10 +2,11 @@
 
 import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { plural } from "@/lib/text-format";
 import { channelCounts, requestSummary } from "@/lib/v3/online/activity";
 import { analyze, type Analysis } from "@/lib/v3/online/analysis";
 import type { Bundle } from "@/lib/v3/online/evidence";
-import { DOCUMENT, METRICS, ratio, STOP, type Reference, type Sample } from "@/lib/v3/online/observations";
+import { CHOICE_SCOPE, DOCUMENT, METRICS, ratio, STOP, type Reference, type Sample } from "@/lib/v3/online/observations";
 import { describeFlow, writerLabel } from "@/lib/v3/online/flow-findings";
 import { signalRecord } from "@/lib/v3/online/signal-coverage";
 import { incomplete } from "@/lib/v3/online/coverage";
@@ -24,6 +25,13 @@ import c from "./online.module.css";
 
 type Show = (reference: Reference, trigger: HTMLButtonElement) => void;
 const ref = (sample: Sample) => ({ sample, matches: [] });
+
+function visitStatus(sample: Sample) {
+  if (sample.reasons.length) return sample.reasons.join(", ");
+  if (!sample.visit) return "Visit missing";
+  if (sample.visit.incompleteNetwork) return "Network inventory incomplete";
+  return incomplete(sample) ? "Route or request field coverage incomplete" : "Visit checks passed";
+}
 
 function Pointers({ items, show }: { items: Reference[]; show: Show }) {
   const choices = new Map<string, Reference>();
@@ -97,7 +105,7 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
   return <section>
     <h3 id="visit-comparison" tabIndex={-1}>What changed across visits?</h3>
     <p>Each cell counts visits with a match out of conclusive visits. Open a condition to see the underlying requests.
-      A persistent cookie can come from an earlier page in that profile.</p>
+      A persistent cookie can come from an earlier page in that profile.{report.sequence.length > 0 && " " + CHOICE_SCOPE}</p>
     {second && <div className={s.choices}>
       <button type="button" aria-pressed={page === "both"} onClick={() => setPage("both")}>Compare both pages</button>
       {(["entry", "related"] as const).map(key => <button key={key} type="button" aria-pressed={key === page}
@@ -109,7 +117,7 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
         {report.patterns.map(item => <option key={item.key} value={item.key}>{item.service} · {item.destination}</option>)}
       </select>
     </label>}
-    {pattern && <p>{pattern.thirdParty ? "Third-party" : "Same-site"} destination · {pattern.profiles.size} profiles with a response.
+    {pattern && <p>{pattern.thirdParty ? "Third-party" : "Same-site"} destination · {plural(pattern.profiles.size, "profile")} with a response.
       {!!pattern.fields.size && " Field categories · " + [...pattern.fields].join(", ")}
       {pattern.partialFields && " Some fields could not be read."}</p>}
     <div className={s.controlGrid} role="region" tabIndex={0} aria-label="Visits by condition">
@@ -195,14 +203,15 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
 function Recipients({ report, show }: { report: Analysis; show: Show }) {
   const [limit, setLimit] = useState(8);
   return <section>
-    <h3 id="report-recipients" tabIndex={-1}>Who did the browser contact?</h3>
+    <h3 id="report-recipients" tabIndex={-1}>Which destinations were recorded?</h3>
     <p>Grouped by registrable domain, including discovery and partial visits. The additional signal pair is excluded.
+      Attempts include requests without a confirmed response.
       The sender may use its own domain for an outside service. Ownership labels are catalog matches.</p>
     <div className={s.controlGrid} role="region" tabIndex={0} aria-label="Destinations and responses">
       <table>
-        <caption>{report.recipients.length} recorded domains · Responses may include cache hits</caption>
+        <caption>{plural(report.recipients.length, "recorded domain")} · Responses may include cache hits</caption>
         <thead><tr><th scope="col">Destination</th><th scope="col">Attempts</th><th scope="col">2xx</th>
-          <th scope="col">Scripts</th><th scope="col">POST</th><th scope="col">After confirmation</th></tr></thead>
+          <th scope="col">Scripts</th><th scope="col">POST</th><th scope="col">After confirmation on the same page</th></tr></thead>
         <tbody>{report.recipients.slice(0, limit).map(r => <tr key={r.site}>
           <th scope="row"><bdi>{r.site}</bdi>
             <div className={s.muted}>{r.thirdParty ? "Third party" : "Same site"}{r.service && " · " + r.service}</div>
@@ -214,7 +223,7 @@ function Recipients({ report, show }: { report: Analysis; show: Show }) {
     </div>
     {report.recipients.length > limit && <button type="button" onClick={() => setLimit(n => n + 20)}>Show more destinations</button>}
     <p className={s.muted}>Script, POST and after-confirmation counts include only successful responses. The last column covers requests
-      first observed after confirmation in that document. The timeline below provides stricter timing for decoded events.</p>
+      first observed after confirmation in that document. The refusal timeline provides stricter timing for decoded events.</p>
   </section>;
 }
 
@@ -226,7 +235,7 @@ function Detail({ record }: { record: Reference }) {
   const status = (value: boolean | null) => value === null ? "unknown" : value ? "on" : "off or absent";
   return <>
     {sample.diagnostic && <p className={s.notice}>Additional test · {sample.diagnostic} Excluded from primary counts.</p>}
-    <p>{sample.step.path} · {sample.step.role} · {sample.reasons.join(", ") || "Visit checks passed"}</p>
+    <p>{sample.step.path} · {sample.step.role} · {visitStatus(sample)}</p>
     <p>Recognized control · {v.control} · Saved state source · {v.readback ?? "unconfirmed"}
       {v.successMessage && " · Success message observed"}</p>
     {v.detail?.scrollMoved !== undefined && <p>{v.detail.scrollMoved
@@ -251,7 +260,7 @@ function Detail({ record }: { record: Reference }) {
       ({ ads: "ad storage", adData: "ad user data", personalization: "ad personalization", analytics: "analytics storage" }[key] ?? key) +
       " " + (value === null ? "unknown" : value ? "granted" : "denied")).join(" · ")}</p>}
     {v.detail && <details key={sample.id + "-" + (record.initiators?.[0]?.request ?? 0)} open={record.initiators?.length ? true : undefined}>
-      <summary>Script initiators · {v.detail.initiators.length} responses{v.detail.limitedInitiators ? " · partial" : ""}</summary>
+      <summary>Script initiators · {plural(v.detail.initiators.length, "response")}{v.detail.limitedInitiators ? " · partial" : ""}</summary>
       <p>Direct call sites for successful main-frame requests. Line and column numbers start at 1. Script labels can be supplied by the page. A matching load is a supporting URL match only.</p>
       {v.detail.initiators.map(item => <div key={item.request} className={c.finding}>
         {record.initiators?.includes(item) && <strong>Referenced by this finding</strong>}
@@ -260,7 +269,7 @@ function Detail({ record }: { record: Reference }) {
     </details>}
     {v.detail?.review && <details key={sample.id + "-flows-" + (record.flows?.[0]?.position ?? 0)}
       open={record.flows?.length ? true : undefined}>
-      <summary>Request paths and field categories · {v.detail.review.flows.length} matches</summary>
+      <summary>Request paths and field categories · {plural(v.detail.review.flows.length, "match", "matches")}</summary>
       <p>{writerLabel(v)}</p>
       <p>Selected successful page, frame and service worker requests where supported. Caller labels come from the browser. A name match alone cannot identify the value or purpose. HTTP headers can set, overwrite or delete cookies.</p>
       {(v.detail.review.limited || v.detail.review.incompleteRoutes || v.detail.review.incompleteFields) &&
@@ -275,7 +284,7 @@ function Detail({ record }: { record: Reference }) {
       {v.incompleteNetwork && <p>Some network activity could not be assessed.</p>}
       {v.beacons.map(b => <p key={b.position}>#{b.position} · {b.format}{b.categories.length > 0 && " · Field categories · " + b.categories.join(", ")}
         {!b.complete && " · Incomplete decoding"}</p>)}
-      {v.recipients.map(r => <p key={r.site}><bdi>{r.site}</bdi> · {r.responses} successful responses out of {r.attempts} attempts
+      {v.recipients.map(r => <p key={r.site}><bdi>{r.site}</bdi> · {plural(r.responses, "successful response")} out of {plural(r.attempts, "attempt")}
         {r.queryEchoes > 0 && " · Query marker matches " + r.queryEchoes}
         {r.fragmentEchoes > 0 && " · Fragment marker matches " + r.fragmentEchoes}</p>)}
     </details>
@@ -303,6 +312,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
   const check = digestInput(expected);
   const list = report.all.filter(s => s.visit);
   const limited = list.filter(incomplete);
+  const missing = report.all.length - list.length;
   const name = "investigation-" + file.startedAt.slice(0, 10);
   const { headline, flagged, government } = report;
   const office = government?.match;
@@ -331,8 +341,8 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
       <p className={s.muted}>{report.coverage}</p>
       <p><strong>{report.study.repeat ? "Repeat mode" : "Standard mode"}</strong> · {report.study.line}</p>
     </header>
-    {file.stop === "interrupted" && <p className={s.notice} role="status">Partial report. The connection ended before the final check.
-      Only finished visits with valid receipts are included. The partial digest was calculated in this tab.</p>}
+    {file.stop === "interrupted" && <p className={s.notice} role="status">Partial report.
+      Only finished visits that passed consistency checks are included. The partial digest was calculated in this tab.</p>}
     <section className={c.lead}>
       <h3>{headline.question}</h3>
       <p>{headline.answer}</p><p className={s.muted}>{headline.limit}</p>
@@ -383,10 +393,12 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
       </details>
     </div>
     {children}
-    {(limited.length > 0 || file.stop !== "complete") && <details className={s.notice}>
-      <summary>{file.stop !== "complete" && "Run stopped early. "}{limited.length} visits with incomplete evidence</summary>
+    {(missing > 0 || limited.length > 0 || file.stop !== "complete") && <details className={s.notice}>
+      <summary>{file.stop !== "complete" && "Run stopped early. "}
+        {missing > 0 && plural(missing, "scheduled visit") + " missing · "}
+        {plural(limited.length, "recorded visit")} with gaps</summary>
       <p>A missing or interrupted observation is never a clean result. The inventory may include partial visits.</p>
-      {limited.map(r => <p key={r.id}>{r.id} · {r.step.path} · {r.reasons.join(", ") || (r.visit!.incompleteNetwork ? "Network inventory incomplete" : "Route or request field coverage incomplete")}</p>)}
+      {limited.map(r => <p key={r.id}>{r.id} · {r.step.path} · {visitStatus(r)}</p>)}
     </details>}
     <Answers key={"answers-" + bundle.sha256} bundle={bundle} report={report} show={show} />
     {report.visitor && <section>

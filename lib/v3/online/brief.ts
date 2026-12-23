@@ -7,7 +7,7 @@ import type { Analysis } from "./analysis";
 import type { Bundle } from "./evidence";
 import { ROUTE } from "./flow-findings";
 import { incomplete } from "./coverage";
-import { beacon, type Sample } from "./observations";
+import { beacon, shown, type Sample } from "./observations";
 import { cited } from "./references";
 
 const unique = <T>(values: T[]) => [...new Set(values)];
@@ -115,7 +115,7 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
       pointers: example?.pointers ?? effective.map(s => s.path) },
     { id: "recipient", question: "Which sites responded?",
       answer: (example ? example.destination + " returned HTTP " + example.status + " for that request. " : "") +
-        (external.length ? "Outside sites included " + external.slice(0, 4).join(", ") + "." :
+        (external.length ? "Outside sites included " + shown(external) + "." :
           !effective.length || gaps.length ? "Coverage is insufficient for an absence claim." :
           "No outside response was recorded in the usable experimental visits."),
       limit: "The inventory can include cache hits and grouped hosts. A response cannot establish who kept the data or where it went next.",

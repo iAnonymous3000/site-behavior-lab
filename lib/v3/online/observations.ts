@@ -16,8 +16,12 @@ export const DOCUMENT: Record<Purpose, string> = {
   "opt-out": "Other privacy controls", vendors: "Vendor list", "cookie-notice": "Cookie notice", related: "Second page"
 };
 
+export const CHOICE_SCOPE = "For saved choices, these counts exclude the visit where the choice was made and any earlier visit in that profile. See the refusal timeline.";
+export const shown = (values: string[]) => values.slice(0, 4).join(", ") +
+  (values.length > 4 ? " and " + (values.length - 4) + " more" : "");
+
 export const STOP: Record<Case["stop"], string> = {
-  complete: "Scheduled visits finished", interrupted: "Connection ended before the final receipt", "entry-unavailable": "The starting page could not be verified",
+  complete: "Scheduled visits finished", interrupted: "The run was stopped or the connection ended before the final check", "entry-unavailable": "The starting page could not be verified",
   challenge: "The site denied access, presented a challenge or limited requests", time: "The observation time limit was reached",
   traffic: "The traffic limit was reached", browser: "The browser could not finish the run",
   "evidence-limit": "The evidence limit was reached"

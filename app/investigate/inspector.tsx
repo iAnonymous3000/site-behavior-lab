@@ -1,6 +1,7 @@
 "use client";
 
 import { Component, useMemo, useRef, useState, type ReactNode } from "react";
+import { plural } from "@/lib/text-format";
 import { describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3 } from "@/lib/v3/report-evidence";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3 } from "@/lib/v3/comparison-presentation";
 import { countProbeStatusV3, fingerprintCoverageV3, formatDeltaV3 } from "@/lib/v3/count-format";
@@ -112,7 +113,7 @@ function Hosts({ arm, rows, open }: { arm: ScanArmV3; rows: InspectionRow[]; ope
         <div>
           <h4 dir="ltr">{label(host)}</h4>
           <div>{[...services].join(", ") || "No service label"} · {group.some(r => r.request.thirdParty) ? "Third party" : "Same site"}</div>
-          <div className={s.muted}>{group.filter(r => r.request.shields.matched).length} list matches
+          <div className={s.muted}>{plural(group.filter(r => r.request.shields.matched).length, "list match", "list matches")}
             {" · "}{group.filter(r => r.result === "Blocked").length} blocked
             {" · "}{group.filter(r => r.result === "Service worker").length} service worker
             {" · "}{group.filter(r => r.result === "Unconfirmed" || r.result === "No status").length} uncertain</div>
@@ -146,7 +147,7 @@ function Stored({ report, arm, locate }: { report: ScanReportV3; arm: ScanArmV3;
         <div>Setter {c.setVia === "http" ? "HTTP" : c.setVia === "js" ? "JavaScript" : "unknown"}
           {c.httpOnly && " · HttpOnly"}{c.secure && " · Secure"}
           {c.sameSite && " · SameSite " + label(c.sameSite)}
-          {c.session ? " · Session" : c.ttlDays === 0 ? " · Non-session, rounded to 0 days" : c.ttlDays !== null && " · " + c.ttlDays + " days"}</div>
+          {c.session ? " · Session" : c.ttlDays === 0 ? " · Non-session, rounded to 0 days" : c.ttlDays !== null && " · " + plural(c.ttlDays, "day")}</div>
         {hints?.scriptAttempt && <div>JavaScript attempted a same-name write on this host.</div>}
         {hints?.changedIn && <div>First changed sample · {phaseLabel(hints.changedIn, arm)} (snapshot label).</div>}
         {index >= 0 && <button type="button" onClick={() => locate(index)}>
@@ -161,7 +162,7 @@ function Stored({ report, arm, locate }: { report: ScanReportV3; arm: ScanArmV3;
     {arm.storage.map((v, i) => <div key={i} className={s.card}>
       <div className={s.kicker}>{phaseLabel(v.phase, arm)} · {label(v.area)}</div>
       <h4><bdi>{label(v.keyOrStore)}</bdi> · <bdi>{label(v.origin) || label(v.domain)}</bdi></h4>
-      <span>{v.thirdParty ? "Third party" : "Same site"} · {v.valueBytes === null ? "Size unknown" : v.valueBytes + " bytes"}</span>
+      <span>{v.thirdParty ? "Third party" : "Same site"} · {v.valueBytes === null ? "Size unknown" : plural(v.valueBytes, "byte")}</span>
     </div>)}
   </div>;
 }

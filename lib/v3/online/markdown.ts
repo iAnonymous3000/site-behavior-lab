@@ -2,7 +2,7 @@ import { channelCounts, requestSummary } from "./activity";
 import { routesIncomplete } from "./collection";
 import type { Analysis } from "./analysis";
 import type { Bundle } from "./evidence";
-import { DOCUMENT, METRICS, ratio, STOP } from "./observations";
+import { CHOICE_SCOPE, DOCUMENT, METRICS, ratio, STOP } from "./observations";
 import { describeFlow, writerLabel } from "./flow-findings";
 import { investigationBrief, traces } from "./brief";
 import { evidenceRows } from "./references";
@@ -63,7 +63,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
   for (const line of answers) lines.push("### " + line.question, "", line.answer, "",
     line.limit, "", line.next, "", "Evidence · " + line.pointers.map(p => "`" + p + "`").join(", "), "");
   lines.push("## Visits by condition", "",
-    "Cells count visits with a match out of conclusive visits. The same profile can contribute to more than one page.", "",
+    "Cells count visits with a match out of conclusive visits. The same profile can contribute to more than one page." + (result.sequence.length ? " " + CHOICE_SCOPE : ""), "",
     "| Condition | Page | " + keys.map(k => METRICS[k]).join(" | ") + " |",
     "|---|---|" + "---|".repeat(keys.length));
   for (const m of result.matrix) {
@@ -130,7 +130,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
     }
   }
   lines.push("", "## Destinations", "",
-    "Counts include discovery and incomplete attempts. The additional signal pair is excluded. Response counts are 2xx and can include cache hits. " +
+    "Attempts include requests without a confirmed response. Counts include discovery and incomplete attempts. The additional signal pair is excluded. Response counts are 2xx and can include cache hits. " +
     "After confirmation counts responses to requests first observed after confirmation in that document.", "",
     "| Site | Party | Requests | Responses | Scripts | POST | After confirmation | Formats |", "|---|---|---|---|---|---|---|---|");
   for (const r of result.recipients) {

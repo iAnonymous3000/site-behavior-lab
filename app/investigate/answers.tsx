@@ -5,6 +5,7 @@ import type { Analysis } from "@/lib/v3/online/analysis";
 import { alternative, investigationBrief, traces, type Trace } from "@/lib/v3/online/brief";
 import type { Bundle } from "@/lib/v3/online/evidence";
 import type { Reference, Sample } from "@/lib/v3/online/observations";
+import { readbackMatches } from "@/lib/v3/online/consent";
 import { ROUTE } from "@/lib/v3/online/flow-findings";
 import { siteLabel } from "@/lib/v3/online/attribution";
 import c from "./online.module.css";
@@ -37,9 +38,15 @@ function Requests({ records, ...props }: Props & { records: Trace[] }) {
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(0);
   const destinations = [...new Set(records.map(t => t.destination))].sort();
+  const saved = new Map(props.report.all.filter(({ step, mode, visit, usable }) =>
+    usable && visit && (step.role === "page" || step.role === "reopened" || step.role === "opt-out-reopened") &&
+    visit.readback && visit.readback === visit.beforeChoice &&
+    readbackMatches(mode, visit.observed.before, visit.beforeChoice)
+  ).map(sample => [sample.id, props.report.name(sample.mode)]));
   const items = records.filter(t => (!site || t.destination === site) &&
     (filter === "all" || (filter === "fields" && t.fields.length) || (filter === "callers" && t.chain.length) ||
-      (filter === "after" && t.afterConfirmation) || (filter === "outside" && t.thirdParty) ||
+      (filter === "after" && t.afterConfirmation) || (filter === "saved" && saved.has(t.visit)) ||
+      (filter === "outside" && t.thirdParty) ||
       (filter === "background" && t.owner !== "page")));
   const size = 6;
   const start = page * size;
@@ -58,7 +65,9 @@ function Requests({ records, ...props }: Props & { records: Trace[] }) {
         <select className={c.selector} value={filter} onChange={e => { setFilter(e.currentTarget.value); setPage(0); }}>
           <option value="all">All selected requests</option><option value="outside">To outside sites</option>
           <option value="fields">With field categories</option><option value="callers">With a caller</option>
-          <option value="after">After confirmation</option><option value="background">From a frame or worker</option>
+          <option value="after">After confirmation on the same page</option>
+          <option value="saved">Visits opened with a saved refusal or preference</option>
+          <option value="background">From a frame or worker</option>
         </select>
       </label>
     </div>
@@ -71,7 +80,8 @@ function Requests({ records, ...props }: Props & { records: Trace[] }) {
     {items.slice(start, start + size).map(t => <div className={c.finding} key={t.visit + "-" + t.position}>
       <h4>{t.visit} · #{t.position} · <bdi>{siteLabel(t.destination)}</bdi></h4>
       <p>{t.usable ? "" : "Inconclusive visit · "}{t.owner}{t.ownerSite && " at " + t.ownerSite} · {t.started} ms · {t.method} · {t.delivery}
-        {t.status !== null && " · HTTP " + t.status}{t.afterConfirmation && " · after confirmation"}{t.afterScroll && " · after scroll"}</p>
+        {t.status !== null && " · HTTP " + t.status}{t.afterConfirmation && " · after confirmation on the same page"}
+        {saved.has(t.visit) && " · opened with a saved choice · " + saved.get(t.visit)}{t.afterScroll && " · after scroll"}</p>
       <p>Recorded GPC header · {t.gpcHeader === null ? "Unknown" : t.gpcHeader ? "Present" : "Absent"}.
         {" "}DNT · {t.dntHeader === null ? "Unknown" : t.dntHeader ? "Present" : "Absent"}.</p>
       <p>{t.format ?? (t.route && ROUTE[t.route]) ?? "Selected request"}{t.events.length ? " · " + t.events.join(", ") : ""}</p>

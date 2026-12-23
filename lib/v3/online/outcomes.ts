@@ -5,7 +5,7 @@ import type { Snapshot, JourneyRequest } from "../journey/evidence";
 import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import { collectionEvidence } from "./collection";
-import { incomplete } from "./coverage";
+import { requestCoverageGap } from "./coverage";
 import { collection as activity, complete, condition, count, every, ratio, type Comparison, type Reference, type Sample } from "./observations";
 import { LEGACY_VERSION } from "./protocol";
 import type { Case, Visit } from "./record";
@@ -280,7 +280,7 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[], 
   const rows = (mode: Variant) => all.filter(s => s.profile >= 0 && s.mode === mode);
   const compare = (mode: Variant) => {
     const group = rows(mode);
-    if (!group.length || group.some(incomplete)) return null;
+    if (!group.length || group.some(requestCoverageGap)) return null;
     const pages = matrix.filter(t => t.mode === mode);
     if (pages.length !== baseline.length || !pages.every(t => t.group.every(quiet))) return null;
     const trials = new Set(group.map(s => s.profile)).size;
@@ -322,9 +322,9 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[], 
   const picks = modes
     .flatMap(mode => { const trial = compare(mode); return trial ? [trial] : []; })
     .sort((a,b) => Number(a.during) - Number(b.during) || b.trials - a.trials);
-  const eligible = file.stop === "complete" && !rows("default").some(incomplete);
+  const eligible = file.stop === "complete" && !rows("default").some(requestCoverageGap);
   const chosen = eligible && active && picks[0];
-  const limit = "This compares recognized analytics, ad and supported account or payment requests on the sampled pages. Other traffic, stored cookies and server processing can remain.";
+  const limit = "This compares recognized analytics, ad and supported account or payment requests on the sampled pages. Request fields can be unreadable even when a response is recorded. Other traffic, stored cookies and server processing can remain.";
   const base = { key: "visitor", question: "What can a visitor do?", limit };
   if (!chosen) {
     const compared = modes.filter(m => rows(m).length);
@@ -354,9 +354,9 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[], 
       ", none of the measured requests appeared on " + paths.join(" or ") + " under this condition.");
   }
   if (chosen.during) steps.push(chosen.continuing
-    ? "Activity was still recorded on the settings page at or after the choice or on reopening."
-    : "Activity was recorded on the settings page before the choice. None of these requests started after the choice or on reopening.");
-  else if (chosen.action) steps.push("The settings page and its reopening were also quiet for those requests.");
+    ? "Matching request attempts were recorded on the settings page at or after the choice or on reopening."
+    : "Matching request attempts were recorded on the settings page before the choice. None were recorded after the choice or on reopening.");
+  else if (chosen.action) steps.push("No matching responses were observed on the settings page or on reopening.");
   const host = new URL(file.origin).hostname;
   const persistent = count(chosen.group, v => v.after ? v.after.persistent > 0 : null);
   const outside = count(chosen.group, v => v.recipients.some(r => r.responses && isThirdParty(host, r.site)));

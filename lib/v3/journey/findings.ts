@@ -1,6 +1,7 @@
 /** Recompute every result. A case never supplies its own verdict. Use the
  * original array positions, even for failed attempts or reversed page order. */
 import { PAUSE_MS, type Journey, type JourneyRequest, type Observation, type Profile } from "./evidence";
+import { plural } from "../../text-format";
 import type { Variant } from "./plan";
 
 export const CONDITION: Record<Variant,string> = {
@@ -350,7 +351,7 @@ export function differenceText(row: {
 
 export function journeyMarkdown(f: JourneyFindings) {
   const lines = ["# Local privacy investigation", "", f.headline, "",
-    f.plannedVisits + " planned visits across " + f.profiles + " profiles. " + f.withGaps + " visits with gaps.",
+    plural(f.plannedVisits, "planned visit") + " across " + plural(f.profiles, "profile") + ". " + plural(f.withGaps, "visit") + " with gaps.",
     "", "## Observations by page", "",
     "| Page | Condition | " + metricKeys.map(k => METRIC[k]).join(" | ") + " |",
     "| --- | --- | " + metricKeys.map(() => "---").join(" | ") + " |",

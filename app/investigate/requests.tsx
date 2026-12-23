@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { plural } from "@/lib/text-format";
 import {
   FILTERS, address, filterRequests, inspectionNotes, label, phaseLabel, type InspectionFilter, type InspectionRow
 } from "@/lib/v3/inspect";
@@ -58,7 +59,7 @@ function Details({ row, search, arm }: { arm: ScanArmV3; row: InspectionRow; sea
       <dt>Referrer policy</dt><dd>{label(response.referrerPolicy) || "Not recorded"}</dd>
       <dt>Policies seen</dt><dd>{policies || "None recorded"}</dd>
       <dt>Set-Cookie</dt><dd>{response.setCookieCount === undefined ? "No count recorded" :
-        response.setCookieCount + " headers"}
+        plural(response.setCookieCount, "header")}
         {response.blockedSetCookieCount !== undefined && " · " + response.blockedSetCookieCount + " explicitly rejected"}</dd>
     </dl>
     <details>

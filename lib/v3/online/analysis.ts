@@ -1,4 +1,5 @@
 import { publicService, publicServiceFindings } from "./public-service";
+import { plural } from "../../text-format";
 import { signalCoverage } from "./signal-coverage";
 import { networkSummary, pageConflict } from "./location";
 import { readbackMatches } from "./consent";
@@ -17,7 +18,7 @@ import { coverage as studyCoverage, pageName } from "./coverage";
 import { attributionFindings } from "./attribution";
 import { adChanges, documentCookies, lifetimes, paymentFindings, references as refs, visitorFinding, type Finding } from "./outcomes";
 import {
-  afterScroll, at, collection, comparison, complete, condition, count, every, field, oldIdentifier, qualifying,
+  CHOICE_SCOPE, shown, afterScroll, at, collection, comparison, complete, condition, count, every, field, oldIdentifier, qualifying,
   ratio, repeated, samples, STOP, viewed, type Comparison, type Metric, type Reference, type Sample
 } from "./observations";
 
@@ -25,7 +26,6 @@ const combined = (...items: Metric[]) => items.flatMap(m => m.refs);
 const unique = (s: string[]) => [...new Set(s)];
 const destinations = (r: Metric) => unique(r.refs.filter(ref => ref.sample.usable)
   .flatMap(ref => [...ref.matches.filter(response).map(row => row.destination), ...(ref.flows ?? []).map(f => f.site)]));
-const shown = (s: string[]) => s.slice(0, 4).join(", ") + (s.length > 4 ? " and " + (s.length - 4) + " more" : "");
 
 function inTrials(m: Metric, noun = "trials") {
   const unknown = m.planned - m.tested;
@@ -210,7 +210,7 @@ function patternNotes(file: Case, matrix: Comparison[], patterns: ReturnType<typ
           (item.service === "ga4" ? "GA4" : item.service) + " at " + item.destination + " on " + control.group[0].step.path + "?",
         answer: "We counted " + page + " visits with a successful response. Default · " +
           ratio(baseline) + ". " + counts.join(". ") + ".",
-        limit: "The same destination and request format were checked each time. A change in this pattern alone cannot establish why the site changed or what other recipients received.",
+        limit: "The same destination and request format were checked each time. A change in this pattern alone cannot establish why the site changed or what other recipients received." + (outcomes.some(x => x.mode === "analytics-off") ? " " + CHOICE_SCOPE : ""),
         refs: combined(baseline, ...outcomes.map(x => x.count))
       });
     }
@@ -552,7 +552,7 @@ export function analyze(bundle: Bundle) {
       "Refusals confirmed · " + controls.confirmed.yes + " of " + controls.confirmed.planned +
       " planned. Read back on reopening · " + controls.saved.yes + " of " + controls.saved.planned;
   const coverage = scope + " · " + (source.noticeFound ? "Privacy notice identified" : "No separate notice verified") +
-    " · " + source.statements.length + " matched statements";
+    " · " + plural(source.statements.length, "matched statement");
   const highlights = notes.filter(n => n.summary && n.key !== headline.key &&
     !(n.key === "documents-analytics-off" && notes.some(other => other.key === "documents-withdraw"))).slice(0, 4);
   const method = [

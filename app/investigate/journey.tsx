@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { plural } from "@/lib/text-format";
 import { CHANNEL, CONDITION, differenceText, journeyFindings, journeyMarkdown, METRIC, metricKeys, PROMISES, resultText } from "@/lib/v3/journey/findings";
 import { passivePlan } from "@/lib/v3/journey/plan";
 import type { Journey, JourneyRequest, Observation, Snapshot } from "@/lib/v3/journey/evidence";
@@ -99,7 +100,7 @@ function Request({ row, o, highlight }: { row:JourneyRequest; o:Observation; hig
 export function WindowDetails({ visit:o, matches, path }: { visit:Observation; matches:string[]; path:string }) {
   return <>
     <p><code>{path}</code> · HTTP {o.status ?? "unknown"} · region reported by page {o.region ?? "unknown"}
-      {" · "}{o.requestsSeen} requests seen · {o.requests.length} retained rows</p>
+      {" · "}{plural(o.requestsSeen, "request")} seen · {plural(o.requests.length, "retained row")}</p>
     {o.gaps.length > 0 && <p className={s.notice}>Incomplete evidence · {o.gaps.join(", ")}</p>}
     <p>Page GPC · {yes(o.gpc)} · Page DNT · {yes(o.dnt)} · Reported consent required · {yes(o.needsConsent)}
       {" · "}Recognized banner visible · {yes(o.bannerVisible)}</p>
@@ -155,7 +156,7 @@ export function JourneyReview({file,names=[],digest,initial}:{file:Journey;names
   };
   return <section className={s.panel} aria-label="Journey findings">
     <div className={s.findings}>
-      <div className={s.kicker}>{info.plannedVisits} planned visits · {info.profiles} profiles · {info.withGaps} visits with gaps</div>
+      <div className={s.kicker}>{plural(info.plannedVisits, "planned visit")} · {plural(info.profiles, "profile")} · {plural(info.withGaps, "visit")} with gaps</div>
       <h3 className={s.studyTitle}>{info.headline}</h3>
       <p>{info.limits[2]}</p>
       <details><summary>Coverage and exports</summary>

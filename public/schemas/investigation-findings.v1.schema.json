@@ -347,7 +347,10 @@
         "fields": {"type":"array","items":{"type":"string"}},
         "pageMatch": {"type":"boolean"},
         "events": {"type":"array","items":{"type":"string"}},
-        "afterConfirmation": {"type":"boolean"},
+        "afterConfirmation": {
+          "type":"boolean",
+          "description":"True when the request started at or after confirmation on this same page. This flag does not carry over to visits opened with a saved refusal."
+        },
         "afterScroll": {"type":"boolean"},
         "chain": {"type":"array","items":{"$ref":"#/$defs/caller"},"maxItems":5},
         "pointers": {"type":"array","items":{"type":"string","pattern":"^/evidence(/[a-zA-Z0-9-]+)+$"},"minItems":1},

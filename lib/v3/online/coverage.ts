@@ -18,9 +18,15 @@ export function pageName(s: Sample) {
   return DOCUMENT[s.step.document];
 }
 
+/** Field decoding can be incomplete even with a confirmed request and
+ * response. Preserve the route-coverage rule for older, combined flags. */
+export function requestCoverageGap(s: Sample) {
+  const v = s.visit;
+  return !s.usable || !v || v.incompleteNetwork || !!v.detail?.review?.limited || routesIncomplete(v);
+}
+
 export function incomplete(s: Sample) {
-  return !s.usable || !s.visit || s.visit.incompleteNetwork || routesIncomplete(s.visit) ||
-    s.visit.beacons.some(b => !b.complete);
+  return requestCoverageGap(s) || !!s.visit?.beacons.some(b => !b.complete);
 }
 
 function failedDiscovery(s: Sample) {

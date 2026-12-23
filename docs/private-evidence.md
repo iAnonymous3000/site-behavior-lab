@@ -85,6 +85,9 @@ Regenerate from a checked original before relying on a copy.
    and `visits`. A slot such as `P3.1` belongs to just that study.
    `diagnostic` marks the additional pair selected after primary trials.
    A planned slot with no observation has a null pointer.
+   In a request trace, `afterConfirmation` covers requests starting at or
+   after confirmation in that same visit. Check the initial consent state
+   separately on a reopened page or any later visit.
 2. Resolve the zero-based JSON Pointers against that original study's root.
    For a case, parse the corresponding string in `originals` first.
    `originalSha256` binds the study file bytes, including whitespace and any

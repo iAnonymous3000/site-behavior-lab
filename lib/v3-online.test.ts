@@ -22,6 +22,7 @@ import { MCP_BYTES } from "./v3/cases/mcp-rpc";
 import { findingsCommand } from "./v3/cli/journey";
 import { publicService } from "./v3/online/public-service";
 import { analyze } from "./v3/online/analysis";
+import { renderTsxComponent } from "./v3-test-render";
 import { channelCounts, requestSummary } from "./v3/online/activity";
 import { startTrace } from "./v3/journey/trace";
 import { observedAddress } from "./v3/online/visit";
@@ -2582,4 +2583,85 @@ test("incomplete values are not mismatches and an invalid evidence file never su
   await feedback(openInvestigation(new Blob([saved]), signal));
   await feedback(openInvestigation(new Blob([raw.replace("example.org", "sensitive.example.org")]), signal));
   await feedback(openInvestigation({ size: 1024 ** 3, arrayBuffer: () => assert.fail("must check size first") }, signal));
+});
+
+test("unread fields preserve a measured visitor comparison but lost routes or network rows do not", () => {
+  // Precommit the follow-up pair so genuine gaps do not add another pair.
+  const f = policyFile();
+  for (const p of f.profiles.filter(p => p.variant === "default")) {
+    const v = p.visits[0];
+    pixel(v, "clarity.ms").complete = false;
+    Object.assign(v.beacons[0], { format: "clarity-collect", complete: false, categories: [] });
+  }
+  const read = () => analyze(openBundle(JSON.stringify(seal(f))));
+  const result = read();
+  assert.match(result.visitor!.answer, /Enable Global Privacy Control/);
+  assert.match(result.visitor!.limit, /unreadable/i);
+  assert.equal(result.study.checks.find(c => c.title === "Default")?.status, "incomplete");
+  const baseline = f.profiles.find(p => p.variant === "default")!.visits[0];
+  const changed = f.profiles.find(p => p.variant === "gpc")!.visits[0];
+  for (const visit of [baseline, changed]) {
+    const review = visit.detail!.review!;
+    review.incompleteFields = true;
+    review.incompleteRoutes = false;
+    assert.match(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    delete review.incompleteRoutes;
+    assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    review.incompleteFields = false;
+    review.incompleteRoutes = true;
+    assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    delete review.incompleteRoutes;
+    review.limited = true;
+    assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    review.limited = false;
+    visit.incompleteNetwork = true;
+    assert.doesNotMatch(analyze(seal(f)).visitor!.answer, /Enable Global Privacy Control/);
+    visit.incompleteNetwork = false;
+  }
+});
+
+test("the screen and Markdown distinguish missing visits from gaps and disclose the comparison window", () => {
+  const file = policyFile();
+  file.stop = "time";
+  file.profiles.length = 1;
+  pixel(file.profiles[0].visits[0], "outside.example", false);
+  file.discovery[0].visit.incompleteNetwork = true;
+  const bundle = seal(file);
+  const report = analyze(bundle);
+  const page = renderTsxComponent("app/investigate/online-report.tsx", "OnlineReport", { bundle });
+  const missing = report.all.filter(s => !s.visit).length;
+  assert.ok(missing > 0);
+  assert.ok(page.includes(missing + " scheduled visits missing · 1 recorded visit with gaps"));
+  assert.match(page, /D1 · \/ · Network inventory incomplete/);
+  for (const text of [page, markdown(bundle, report)]) {
+    assert.match(text, /Attempts include requests without a confirmed response/);
+  }
+});
+
+test("request traces distinguish confirmation on this page from saved refusal on the next two visits", () => {
+  const file = declineCase("/info");
+  const [control, reopened, later] = file.profiles.find(p => p.variant === "analytics-off")!.visits;
+  Object.assign(pixel(control, "after.example"), { started: 7000, responded: 7130 });
+  pixel(reopened, "reopened.example");
+  pixel(later, "later.example");
+  const bundle = seal(file);
+  const html = renderTsxComponent("app/investigate/online-report.tsx", "OnlineReport", { bundle });
+  assert.match(html, /after confirmation on the same page/);
+  assert.match(html, /opened with a saved choice/);
+  assert.match(html, /exclude the visit where the choice was made/);
+  assert.match(markdown(bundle, analyze(bundle)), /exclude the visit where the choice was made/);
+  const copy = portable([{ bundle }], "cited").studies[0];
+  for (const destination of ["after.example", "reopened.example", "later.example"]) {
+    const trace = copy.traces.find(t => t.destination === destination);
+    assert.ok(trace);
+    assert.equal(trace.afterConfirmation, destination === "after.example");
+  }
+});
+
+test("a brief names four responding destinations and counts the rest", () => {
+  const file = policyFile();
+  for (let i = 0; i < 6; i++) pixel(file.profiles[0].visits[0], "outside" + i + ".example");
+  const bundle = seal(file);
+  const report = analyze(bundle);
+  assert.match(markdown(bundle, report), /Outside sites included .* and 2 more\./);
 });
