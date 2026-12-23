@@ -7,10 +7,9 @@
 //
 // The runner's actor holds an attempt id of a generated shape: 32 lowercase hex digits.
 // The shape refuses typed text, and that is all it does: the hex of a short name fits it.
-// NOTHING YET PROVES WHO MINTED AN ID OR WHO CALLS runnerActorFrom. Any code in this isolate
-// can claim system:runner with an id of that shape, and an entry saying so means only that.
-// The per-attempt credential that binds the claim to a real attempt arrives with the
-// runner, at a later batch.
+// Code in this isolate can call runnerActorFrom with an id of that shape. The
+// constructor alone proves no identity. The hosted service takes the id from
+// the attempt credential and checks the case and slot before writing.
 //
 // Both kinds are plain frozen data, the same bytes an entry holds. What makes one an
 // actor is membership of the set below, which only these two functions add to, so

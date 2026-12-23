@@ -219,6 +219,7 @@ test("3. a start that throws, or a registration that is refused, writes no event
     assert.deepEqual(await namesOf(caseId), expectedCalls, planted);
     assert.deepEqual(await phases(caseId), ["B1:starting:pending", "I1:planned:none"], planted);
     assert.deepEqual((await openAnswer(caseId)).runnerFlags, [{ slot: "B1", reason: "container-start-failed" }], planted);
+    assert.match((await world.send(`/cases/${caseId}`)).body, /container-start-failed/);
     const { attemptId } = await attemptOf(caseId, "B1");
     // Asked of the object directly: no binding was registered for a refused registration.
     assert.deepEqual((await world.direct(CASES_BINDING, caseId, { call: "runner-token", caseId, attemptId })).answer, { ok: false, refusal: "token-revoked" }, planted);
@@ -248,7 +249,10 @@ test("5. a destroy that fails leaves the stop, no destroy record and the mark un
   const marks = (await world.direct(CASES_BINDING, caseId, { call: "test-marks" })).answer as { marks: { kind: string; flagged_at_ms: number | null }[] };
   assert.ok(marks.marks.some(({ kind, flagged_at_ms }) => kind === "attempt-deadline" && flagged_at_ms === null));
   await fault(caseId, "destroy-fails", false);
+  // An early delivery must not spin on the overdue attempt while a stop is backed off.
   assert.deepEqual((await world.direct(CASES_BINDING, caseId, { call: "test-run-alarm" })).answer, { ok: true });
+  assert.equal((await namesOf(caseId)).filter((name) => name === "destroy").length, 1);
+  assert.deepEqual(await stopByAlarm(caseId), { ok: true });
   ({ runner } = await recordsOf(caseId));
   assert.notEqual(runner?.destroyed_at_ms, null);
   assert.deepEqual((await namesOf(caseId)).filter((name) => name === "destroy").length, 2);
@@ -444,7 +448,7 @@ test("15. never two runs at once: a live earlier run is destroyed and recorded b
       assert.deepEqual(after[1].detail, { caseId, slot: "B2", attemptId: (await attemptOf(caseId, "B2")).attemptId }, label);
     } else {
       assert.deepEqual(after.map(({ call }) => call), ["destroy"], label);
-      assert.deepEqual((await openAnswer(caseId)).runnerFlags, [{ slot: "B2", reason: "container-destroy-failed" }], label);
+      assert.deepEqual((await openAnswer(caseId)).runnerFlags, [{ slot: "B2", reason: "container-destroy-failed" }, { slot: "B1", reason: "container-stop-unconfirmed" }], label);
       assert.equal((await recordsOf(caseId, "B1")).run?.destroyed_at_ms, null, label);
     }
   }
@@ -588,4 +592,55 @@ test("an upload is accounted for before its bytes reach storage", async () => {
   const { caseId, token } = await withToken();
   assert.equal((await storeObject(caseId, token, { length: 1000, byte: 0x61 })).answer.ok, true);
   assert.deepEqual((await world.direct(CASES_BINDING, caseId, { call: "test-upload-reservation" })).answer, { pending: 1 });
+});
+
+test("closing on a missed baseline and owner cleanup of the last attempt both stop the run", async () => {
+  for (const closedBy of ["baseline_not_met", "completed"]) {
+    const fields = closedBy === "completed" ? CREATE_FIELDS.filter(([, value]) => value !== "I1") : CREATE_FIELDS;
+    const { caseId, token } = await withToken(fields);
+    await b1Finished(caseId, token);
+    if (closedBy === "baseline_not_met") {
+      assert.equal((await command(caseId, "/baseline-rule", [["result", "not_met"]])).status, 303);
+    } else {
+      assert.equal((await command(caseId, "/attempts/B1/cleanup", [["cleanup", "confirmed"]])).status, 303);
+    }
+    assert.equal((await opened(caseId)).state.machine.closedBy, closedBy);
+    assert.ok((await recordsOf(caseId)).runner?.destroyed_at_ms);
+  }
+});
+
+test("a refused stop remains visible after closure and a later alarm can confirm destruction", async () => {
+  for (const source of ["cancel", "runner"]) {
+    const { caseId, token } = await withToken();
+    await fault(caseId, "destroy-fails", true);
+    if (source === "cancel") assert.equal((await command(caseId, "/cancel")).status, 303);
+    else {
+      await b1Finished(caseId, token);
+      assert.equal((await write(caseId, token, "cleanup-confirmed", { slot: "B1" })).answer.ok, true);
+    }
+    assert.equal((await recordsOf(caseId)).runner?.destroyed_at_ms, null);
+    assert.deepEqual((await openAnswer(caseId)).runnerFlags, [{ slot: "B1", reason: "container-stop-unconfirmed" }]);
+    assert.match((await world.send(`/cases/${caseId}`)).body, /container-stop-unconfirmed/);
+    const { answer } = await world.direct(CASES_BINDING, caseId, { call: "test-marks" });
+    assert.ok(typeof answer.alarm === "number" && answer.alarm > Date.now());
+    assert.deepEqual((await storageOf(caseId)).runner_stop_retries.map((row) => row.delay_ms), [60_000]);
+    assert.equal((await stopByAlarm(caseId)).ok, false);
+    assert.deepEqual((await storageOf(caseId)).runner_stop_retries.map((row) => row.delay_ms), [120_000]);
+    await fault(caseId, "destroy-fails", false);
+    assert.deepEqual(await stopByAlarm(caseId), { ok: true });
+    assert.ok((await recordsOf(caseId)).runner?.destroyed_at_ms);
+    assert.deepEqual((await openAnswer(caseId)).runnerFlags, []);
+    assert.equal((await namesOf(caseId)).filter((name) => name === "destroy").length, 3);
+  }
+});
+
+test("a recovered start without a launch record shows a flag and never relaunches from the page", async () => {
+  const caseId = await startedCase();
+  const calls = await namesOf(caseId);
+  await world.direct(CASES_BINDING, caseId, { call: "test-interrupt-start" });
+  assert.deepEqual((await openAnswer(caseId)).runnerFlags, [{ slot: "B1", reason: "container-never-launched" }]);
+  const { body } = await world.send(`/cases/${caseId}`);
+  assert.match(body, /container-never-launched/);
+  assert.match(body, /[Rr]econcile/);
+  assert.deepEqual(await namesOf(caseId), calls);
 });

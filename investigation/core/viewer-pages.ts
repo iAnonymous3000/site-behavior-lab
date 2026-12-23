@@ -25,6 +25,7 @@ import { configurationKey, MAX_TEXT_CHARS } from "./case-events";
 import { continuationOf, denominatorOf, isRunningPhase, retentionOf, SLOT_NAMES, visitBasisOf, type AttemptState, type MachineState } from "./case-machine";
 import type { ListedCase } from "./case-host";
 import type { DueMark } from "./case-supervision";
+import type { RunnerFlag } from "./case-runner";
 import type { CaseView, EvidencePage } from "./case-service";
 import { aggregateRowsOfCase, type CaseState } from "./case-store";
 import { readRow, sourceIdentityOf, type EvidenceRecord, type EvidenceRow, type Fact, type Interpretation, type RowReading, type RowWindow } from "./evidence-model";
@@ -219,7 +220,24 @@ ${review}</section>`;
  * page is also given the deadline marks an alarm has flagged, and then shows them and the owner's
  * commands. With no marks given, as for a case that is not hosted, it shows neither.
  */
-export function casePage(view: CaseView, notice: Notice | null = null, due: readonly DueMark[] | null = null): string {
+const RUNNER_STATUS: Record<RunnerFlag["reason"], string> = {
+  "token-requested-twice": "A second request revoked the runner credential.",
+  "container-start-failed": "The container failed to start.",
+  "container-destroy-failed": "The prior container could not be stopped, so the replacement did not start.",
+  "container-never-launched": "The attempt started in the log, but there is no container launch record.",
+  "container-stop-unconfirmed": "Container shutdown is unconfirmed. The host will retry."
+};
+
+function runnerSection(machine: MachineState, flags: readonly RunnerFlag[]): Markup {
+  if (flags.length === 0) return html``;
+  return html`<div class="banner" role="alert"><strong>Runner status</strong><ul>${flags.map(({ slot, reason }) =>
+    html`<li>Slot <code>${slot}</code> <code>${reason}</code>. ${RUNNER_STATUS[reason]}</li>`)}</ul>
+    ${machine.attempts.some(({ phase }) => isRunningPhase(phase))
+      ? html`<p>Check the runner before using Reconcile. Reconcile ends a running attempt as failed and leaves its cleanup unconfirmed.</p>`
+      : html`<p>Check again for the shutdown record before relying on cleanup.</p>`}</div>`;
+}
+
+export function casePage(view: CaseView, notice: Notice | null = null, due: readonly DueMark[] | null = null, flags: readonly RunnerFlag[] = []): string {
   const { caseId, state } = view;
   if (state === null) {
     const plan = due === null ? html`` : html`<h2>Plan this case</h2><p>The create that made this case stopped after its log began and before its plan was written. Planning it here writes that plan.</p>${postForm(["cases", caseId, "plan"], view.head, "Plan the case", planFields())}`;
@@ -266,7 +284,7 @@ ${postForm(["cases", caseId, "facts"], view.head, "Record fact", html`${textFiel
 ${postForm(["cases", caseId, "assertions"], view.head, "Record assertion", html`${textField("id", "Assertion id")}${areaField("statement", "What was said")}`)}
 ${postForm(["cases", caseId, "interpretations"], view.head, "Record interpretation", html`${textField("id", "Interpretation id")}${areaField("statement", "Statement")}<fieldset><legend>The current facts it cites, at their current versions</legend>${currentFacts.length === 0 ? html`<span class="muted">No current facts.</span>` : currentFacts.map((fact) => html`<label><input type="checkbox" name="cite" value="${attribute(`${fact.id}:${fact.version}`)}"> ${fact.id}, version ${fact.version}</label>`)}</fieldset>`)}`;
 
-  const body = html`<h1>Case ${caseId}</h1>${due === null ? html`` : dueSection(caseId, machine, due)}${overview}
+  const body = html`<h1>Case ${caseId}</h1>${due === null ? html`` : dueSection(caseId, machine, due)}${runnerSection(machine, flags)}${overview}
 <h2>Attempts</h2>${attempts}<h3>Denominator</h3>${denominator}
 <h2>Configurations</h2>${configurations}
 <h2>Facts</h2>${facts}
@@ -435,7 +453,7 @@ function atTime(ms: number): string {
 /** What an alarm flagged, and that nothing was written for it. Each flag sits beside the command that writes it. */
 function dueSection(caseId: string, machine: MachineState, due: readonly DueMark[]): Markup {
   if (due.length === 0) return html``;
-  return html`<div class="banner" role="alert"><strong>A deadline is due, and nothing has been written for it.</strong> An alarm flagged what is below. An alarm holds no token of yours, so it wrote nothing to this case's log, and the case still reads as it did before the deadline. Only a command you send writes it, at the time you send it. No runner exists in this workspace yet, so nothing was stopped.
+  return html`<div class="banner" role="alert"><strong>A deadline is due, and nothing has been written for it.</strong> An alarm flagged what is below. An alarm holds no token of yours, so it wrote nothing to this case's log, and the case still reads as it did before the deadline. Only a command you send writes it, at the time you send it. An attempt deadline requests a stop. Confirm shutdown separately.
 <ul>${due.map((mark) => html`<li>${DUE_TEXT[mark.kind]}${mark.slot === null ? "" : html` Slot <code>${mark.slot}</code>.`} Due ${atTime(mark.dueAtMs)}, flagged ${mark.flaggedAtMs === null ? "not yet" : atTime(mark.flaggedAtMs)}.</li>`)}</ul>
 ${machine.attempts.some(({ phase }) => isRunningPhase(phase)) ? html`<p class="flag">While a flagged attempt still reads as running, the next visit cannot start. Write the attempt's deadline, or reconcile, first.</p>` : html``}
 <p>A runner that was stopped cannot answer for its own cleanup. That line is yours to write too. If you reconcile instead, the cleanup is left unconfirmed, and an unconfirmed cleanup blocks the next visit until you settle it.</p>
@@ -451,7 +469,7 @@ function commandSection(caseId: string, view: CaseView, machine: MachineState): 
   const unsettled = machine.attempts.filter(({ phase, cleanup }) => !isRunningPhase(phase) && (cleanup === "pending" || cleanup === "unconfirmed"));
   const next = planned[0];
   return html`<h2>Commands</h2>
-<p>Each command is written to this case's log as yours, at the head you are viewing, and the case's own rules refuse one that does not apply. A command carries no key of its own: if an answer never reaches you, read the case again before sending the command a second time, since a second send is refused as a conflict when the first one landed. A command is refused once your sign-in has expired, so a start sent at the end of a session can be refused for that alone. Nothing here approves, publishes or exports anything, and no visit is made: this workspace has no runner yet, so a started attempt stays in <code>starting</code> until its deadline or a reconcile is written.</p>
+<p>Each command is written to this case's log as yours, at the head you are viewing, and the case's own rules refuse one that does not apply. A command carries no key of its own: if an answer never reaches you, read the case again before sending the command a second time, since a second send is refused as a conflict when the first one landed. A command is refused once your sign-in has expired, so a start sent at the end of a session can be refused for that alone. A start can launch a visit when this workspace has a runner. The log records the start before launch. No command on this page publishes a report.</p>
 ${machine.planDigest === null ? postForm([...base, "plan", "freeze"], view.head, "Freeze the plan", areaField("plan", `The plan, as text of at most ${MAX_TEXT_CHARS} characters`)) : html``}
 ${planned.length === 0 ? html`` : postForm([...base, "exception"], view.head, "Record an exception", html`<label>Slot<select name="slot">${planned.map(({ slot }) => html`<option value="${attribute(slot)}">${slot}</option>`)}</select></label>${areaField("reason", "Reason")}<p>An exception marks the case exploratory, and nothing clears the mark.</p>`)}
 ${machine.baselineRule === "pending" ? postForm([...base, "baseline-rule"], view.head, "Record the baseline rule", html`<label>Result<select name="result"><option value="met">met</option><option value="not_met">not_met</option></select></label>`) : html``}

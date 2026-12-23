@@ -26,6 +26,7 @@ import { isCaseId, isDigest, type LogEvent } from "./case-log";
 import { SLOT_NAMES } from "./case-machine";
 import type { AccessAnswer, CaseRefusal, CaseService, CommandAnswer } from "./case-service";
 import { isDueMark } from "./case-supervision";
+import type { RunnerFlag } from "./case-runner";
 import { aggregatesPage, attemptPage, casePage, casesPage, createRefusalPage, evidencePage, evidenceRefusalPage, factPage, formRefusalPage, methodPage, notFoundPage, refusalPage, releaseRefusalPage, rowPage } from "./viewer-pages";
 import { pathOf } from "./viewer-text";
 import { HEALTH_PATH, healthResponse, type WorkspaceEnv, type WorkspaceRoutes } from "./workspace-gate";
@@ -363,8 +364,15 @@ const HANDLERS: Readonly<Record<RouteName, Handler>> = {
     if (!answer.ok) return answerRefused(context.caseId, answer);
     // A hosted case answers with the deadline marks an alarm has flagged. Each is held to a mark's shape before a page shows it,
     // and with no commands seam the page shows neither marks nor commands.
-    const due = (answer as { due?: unknown }).due;
-    return htmlResponse(200, casePage(answer.case, null, context.commands !== null && Array.isArray(due) ? due.filter(isDueMark) : null));
+    const { due, runnerFlags } = answer as { due?: unknown; runnerFlags?: unknown };
+    const flags = context.commands === null || !Array.isArray(runnerFlags) ? [] : runnerFlags.filter((value): value is RunnerFlag => {
+      if (!value || typeof value !== "object" || Object.keys(value).length !== 2) return false;
+      const { slot, reason } = value;
+      return SLOT_NAMES.includes(slot) &&
+        (reason === "token-requested-twice" || reason === "container-start-failed" || reason === "container-destroy-failed" ||
+          reason === "container-never-launched" || reason === "container-stop-unconfirmed");
+    });
+    return htmlResponse(200, casePage(answer.case, null, context.commands !== null && Array.isArray(due) ? due.filter(isDueMark) : null, flags));
   },
   attempt: (context) => withCase(context, (view) => attemptPage(view, context.params.slot as string)),
   row: (context) => withCase(context, (view) => rowPage(view, context.params.slot as string, context.params.row as string)),

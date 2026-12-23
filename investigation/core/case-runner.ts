@@ -56,7 +56,7 @@ const TOKEN = /^[0-9a-f]{64}$/;
 export type TokenHolder = Readonly<{ slot: SlotName; attemptId: string; stopped: boolean; destroyed: boolean; requestedTwice: boolean }>;
 
 /** Why the runner of a slot can no longer write, or never started, as the owner's status answer shows it. Never the token. */
-export type RunnerFlag = Readonly<{ slot: SlotName; reason: "token-requested-twice" | "container-start-failed" | "container-destroy-failed" }>;
+export type RunnerFlag = Readonly<{ slot: SlotName; reason: "token-requested-twice" | "container-start-failed" | "container-destroy-failed" | "container-stop-unconfirmed" | "container-never-launched" }>;
 
 export type HandOut = Readonly<{ ok: true; token: string }> | Readonly<{ ok: false; refusal: "token-already-handed" | "token-revoked" }>;
 

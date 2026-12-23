@@ -88,6 +88,10 @@ export type Supervision = Readonly<{
   committedStart(slot: SlotName): void;
   /** The marks an alarm has flagged that this state still wants. */
   flagged(machine: MachineState | null): readonly DueMark[];
+  /** A container can outlive an attempt even after its cleanup was reported. */
+  trackStop(slot: SlotName): Promise<void>;
+  confirmStop(slot: SlotName): void;
+  pendingStops(): readonly SlotName[];
   /** What the object's alarm runs. How many marks it flagged. */
   alarm(): Promise<number>;
 }>;
@@ -106,6 +110,12 @@ const slotKey = (slot: SlotName | null): string => slot ?? "";
 export function supervisionOver({ storage, now, deadlines, stopRunner }: SupervisionWorld): Supervision {
   const { sql } = storage;
   sql.exec("CREATE TABLE IF NOT EXISTS due_marks (kind TEXT NOT NULL, slot TEXT NOT NULL, due_at_ms INTEGER NOT NULL, flagged_at_ms INTEGER, PRIMARY KEY (kind, slot))").toArray();
+  sql.exec("CREATE TABLE IF NOT EXISTS runner_stop_retries (slot TEXT PRIMARY KEY, retry_at_ms INTEGER NOT NULL, delay_ms INTEGER NOT NULL)").toArray();
+  function retries() {
+    return sql.exec("SELECT slot, retry_at_ms, delay_ms FROM runner_stop_retries ORDER BY retry_at_ms").toArray()
+      .flatMap(({ slot, retry_at_ms, delay_ms }) => (SLOT_NAMES as readonly unknown[]).includes(slot)
+        ? [{ slot: slot as SlotName, at: Number(retry_at_ms), delay: Number(delay_ms) }] : []);
+  }
 
   function marks(): DueMark[] {
     return sql
@@ -120,14 +130,30 @@ export function supervisionOver({ storage, now, deadlines, stopRunner }: Supervi
     sql.exec("INSERT INTO due_marks (kind, slot, due_at_ms, flagged_at_ms) VALUES (?, ?, ?, NULL) ON CONFLICT (kind, slot) DO NOTHING", wanted.kind, slotKey(wanted.slot), atMs + deadlines[wanted.kind]).toArray();
   }
 
-  /** The alarm follows the table: the earliest mark not flagged, or no alarm when every mark is flagged or none is left. */
+  // A stop may need another try even on a closed case with no more deadline marks.
   async function arm(): Promise<void> {
-    const [next] = marks().filter(({ flaggedAtMs }) => flaggedAtMs === null);
-    if (next === undefined) await storage.deleteAlarm();
-    else await storage.setAlarm(next.dueAtMs);
+    const stops = retries();
+    const next = marks().find((m) => m.flaggedAtMs === null && !stops.some((s) => s.slot === m.slot));
+    const at = Math.min(next?.dueAtMs ?? Infinity, stops[0]?.at ?? Infinity);
+    if (at === Infinity) await storage.deleteAlarm();
+    else await storage.setAlarm(at);
   }
 
   return {
+    async trackStop(slot) {
+      // Arm before waiting for the platform. Back off on repeated failures, up to one hour.
+      const prior = retries().find((item) => item.slot === slot);
+      const delay = prior ? Math.min(prior.delay * 2, 3_600_000) : 60_000;
+      sql.exec("INSERT OR REPLACE INTO runner_stop_retries (slot, retry_at_ms, delay_ms) VALUES (?, ?, ?)", slot, now() + delay, delay).toArray();
+      await arm();
+    },
+    confirmStop(slot) {
+      sql.exec("DELETE FROM runner_stop_retries WHERE slot = ?", slot).toArray();
+    },
+    pendingStops() {
+      return retries().map(({ slot }) => slot);
+    },
+
     async sync(machine) {
       const wanted = wantedMarks(machine);
       const atMs = now();
@@ -166,17 +192,21 @@ export function supervisionOver({ storage, now, deadlines, stopRunner }: Supervi
 
     async alarm() {
       const atMs = now();
-      const due = marks().filter(({ flaggedAtMs, dueAtMs }) => flaggedAtMs === null && dueAtMs <= atMs);
+      const stops = retries();
+      const due = marks().filter(({ flaggedAtMs, dueAtMs, slot }) =>
+        flaggedAtMs === null && dueAtMs <= atMs && !stops.some((item) => item.slot === slot && item.at > atMs));
       const flag = (mark: DueMark) => {
         sql.exec("UPDATE due_marks SET flagged_at_ms = ? WHERE kind = ? AND slot = ? AND due_at_ms = ? AND flagged_at_ms IS NULL",
           atMs, mark.kind, slotKey(mark.slot), mark.dueAtMs).toArray();
       };
       for (const mark of due) if (mark.kind !== "attempt-deadline") flag(mark);
+      const retry = stops.filter((item) => item.at <= atMs && !due.some(({ slot }) => slot === item.slot));
       for (const mark of due) {
         if (mark.kind !== "attempt-deadline" || mark.slot === null) continue;
         await stopRunner(mark.slot);
         flag(mark);
       }
+      for (const item of retry) await stopRunner(item.slot);
       await arm();
       return due.length;
     }

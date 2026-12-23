@@ -38,10 +38,9 @@
 // Also not shown: that a person meant a command. An entry records what the Worker
 // verified about the token on that request, and no more.
 //
-// A LATER BATCH must decide how a Durable Object gets an actor. isDerivedActor is
-// membership of a set in one isolate, so an actor passed over RPC arrives as a plain
-// object and is refused here. The DO has to verify the token itself, or receive a
-// separately reviewed way in, and that choice should not be made by loosening this.
+// isDerivedActor checks membership in one isolate. An actor passed over RPC
+// arrives as plain data and is refused. The case object derives the actor
+// locally from the verified owner assertion or the runner credential.
 
 import { isAttemptId, isDerivedActor, type Actor } from "./actor";
 import { bytesEqual, canonicalBytes, hasExactly, parseCanonical, sha256Hex, type CanonicalValue } from "./canonical-json";

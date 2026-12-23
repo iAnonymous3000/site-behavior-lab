@@ -198,13 +198,23 @@ test("a hosted case's page shows a flagged deadline as due and unwritten, shows 
     { kind: "case-deadline", slot: "B1", dueAtMs: 1, flaggedAtMs: 2 },
     "case-deadline"
   ];
-  const withDue = (answer: unknown) => ({
+  const withDue = (answer: unknown, runnerFlags?: unknown) => ({
     caseServiceOver: (inner: Parameters<typeof caseServiceOver>[0]) => {
       const service = caseServiceOver(inner);
-      return { ...service, open: async (...args: Parameters<typeof service.open>) => { const opened = await service.open(...args); return opened.ok ? { ...opened, due: answer } : opened; } };
+      return { ...service, open: async (...args: Parameters<typeof service.open>) => { const opened = await service.open(...args); return opened.ok ? { ...opened, due: answer, runnerFlags } : opened; } };
     }
   });
   const { commands } = commandsRecording();
+  const flags = [
+    { slot: "B1", reason: "token-requested-twice" },
+    { slot: "Z9", reason: "container-start-failed" },
+    { slot: "B1", reason: "untrusted-flag" },
+    { slot: "B1", reason: "container-destroy-failed", unexpected: true },
+    "invalid", null
+  ];
+  const flagged = await (await (await viewerWorld({ commands, serviceModule: withDue([], flags) })).send(CASE)).text();
+  assert.match(flagged, /token-requested-twice/);
+  assert.doesNotMatch(flagged, /Z9|untrusted-flag|container-start-failed|container-destroy-failed/);
   const page = await (await (await viewerWorld({ commands, serviceModule: withDue(due) })).send(CASE)).text();
   assert.ok(page.includes("A deadline is due, and nothing has been written for it."));
   assert.ok(page.includes("The attempt&#39;s deadline passed. Slot <code>B2</code>. Due 2026-11-01T12:00:00.000Z, flagged 2026-11-01T12:00:05.000Z."));
@@ -218,6 +228,6 @@ test("a hosted case's page shows a flagged deadline as due and unwritten, shows 
   assert.ok(quiet.includes("<h2>Commands</h2>") && !quiet.includes("A deadline is due"));
   const notHosted = await (await (await viewerWorld({ commands })).send(CASE)).text();
   assert.ok(!notHosted.includes("<h2>Commands</h2>") && !notHosted.includes("A deadline is due"));
-  const noSeam = await (await (await viewerWorld({ serviceModule: withDue(due) })).send(CASE)).text();
-  assert.ok(!noSeam.includes("<h2>Commands</h2>") && !noSeam.includes("A deadline is due"));
+  const noSeam = await (await (await viewerWorld({ serviceModule: withDue(due, flags) })).send(CASE)).text();
+  assert.ok(!noSeam.includes("token-requested-twice") && !noSeam.includes("<h2>Commands</h2>") && !noSeam.includes("A deadline is due"));
 });

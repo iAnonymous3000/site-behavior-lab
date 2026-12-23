@@ -56,10 +56,10 @@
 //
 // Stopping a runner is recorded here, as that attempt's stop record, before its container is
 // destroyed. So a stop revokes the attempt's token even when the destroy fails, and a second stop
-// finds the record there and is done. The destroy record is the other record case-runner.ts keeps,
+// reuses that stop record while retrying shutdown. A separate destroy record is
 // set by case-container.ts only when a destroy has resolved.
 //
-// A case object with a container starts its runner's after the owner's attempt-started has been
+// A case object with a container starts its runner after the owner's attempt-started has been
 // written, and never for a start the case refused: case-container.ts says how. It stops one when
 // the attempt's deadline alarm comes due, when the token is asked for twice, when the container
 // reports its exit, when the runner's own cleanup event is written, and when the owner's command
@@ -114,7 +114,6 @@ export type ListedCase = Readonly<{ caseId: string; reservedAtMs: number; create
 
 export type ListAnswer = Readonly<{ ok: true; cases: readonly ListedCase[]; limit: number }> | AccessAnswer;
 
-/** The seam for the two things no single case answers: making a new one, and listing those there are. */
 export type ReleaseAnswer = Readonly<{ ok: true }> | AccessAnswer | Readonly<{ ok: false; refusal: string; at: string | null }>;
 
 /** The seam for what no single case answers: making a new one, listing those there are, and giving back a reserved id whose case has no log. */
@@ -311,12 +310,20 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
     await runs.destroy(slot);
     await (world.stopRunner ?? (async () => {}))(slot);
   };
+  const launching = new Set<SlotName>();
   const runs = runnerRunsOver({
     storage: own,
     now: world.now,
     container: isContainerSeam(world.container) ? world.container : null,
     handlerFor: world.handlerFor ?? null,
-    recordDestroyed: (slot) => credentials.recordDestroyed(slot),
+    beforeDestroy: async (slot) => {
+      credentials.recordStop(slot);
+      await supervision.trackStop(slot);
+    },
+    recordDestroyed: (slot) => {
+      credentials.recordDestroyed(slot);
+      supervision.confirmStop(slot);
+    },
     recordStop: (slot) => credentials.recordStop(slot),
     onExit: stopRunner
   });
@@ -325,7 +332,7 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
     try {
       await stopRunner(slot);
     } catch {
-      // The next start destroys a live earlier run before it launches.
+      // The write stands. A platform refusal leaves a durable retry and a visible warning.
     }
   };
   const supervision = supervisionOver({ storage, now: world.now, deadlines: world.deadlines ?? DEFAULT_DEADLINES, stopRunner });
@@ -364,8 +371,17 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
     const answer = await synced(await service.open(assertion, caseId));
     if (!answer.ok) return answer;
     const machine = answer.case.state?.machine ?? null;
-    // A flag is shown while its attempt still reads as running, which is while a reconcile is due for it.
-    const runnerFlags = [...credentials.flags(), ...runs.flags()].filter(({ slot }) => machine?.attempts.some((attempt) => attempt.slot === slot && isRunningPhase(attempt.phase)) === true);
+    const runnerFlags: RunnerFlag[] = [...credentials.flags(), ...runs.flags()].filter(({ slot }) =>
+      machine?.attempts.some((attempt) => attempt.slot === slot && isRunningPhase(attempt.phase)) === true);
+    for (const slot of supervision.pendingStops()) runnerFlags.push({ slot, reason: "container-stop-unconfirmed" });
+    if (isContainerSeam(world.container)) {
+      for (const attempt of machine?.attempts ?? []) {
+        if (attempt.phase !== "starting" || launching.has(attempt.slot)) continue;
+        if (own.sql.exec("SELECT slot FROM runner_runs WHERE slot = ?", attempt.slot).toArray().length === 0) {
+          runnerFlags.push({ slot: attempt.slot, reason: "container-never-launched" });
+        }
+      }
+    }
     return { ...answer, due: supervision.flagged(machine), runnerFlags };
   }
 
@@ -379,6 +395,7 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
     const slot = (event as { data?: { slot?: unknown } } | null)?.data?.slot;
     const named = caseId === name && (SLOT_NAMES as readonly unknown[]).includes(slot);
     let writer = commands;
+    let startingHere: SlotName | undefined;
     if (type === "attempt-started" && named) {
       const owner = await ownerFromAssertion(access, assertion);
       if ("ok" in owner) return owner;
@@ -387,6 +404,8 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
       const head = sqlHeadStore(own, { committed() {
         credentials.clearProvisionalStop(starting);
         supervision.committedStart(starting);
+        startingHere = starting;
+        launching.add(starting);
       } });
       writer = caseCommandsOver({ ...access, storesFor: (id) => id === name ? { ...stores, head } : null });
     }
@@ -398,20 +417,27 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
         return opened.ok ? { ok: false, refusal: "environment-not-destroyed", at: slot as SlotName, case: opened.case } : opened;
       }
     }
-    const answer = await synced(await writer.command(assertion, caseId, viewedHead, event));
-    if (!answer.ok) return answer;
-    const machine = answer.case.state?.machine ?? null;
-    if (type === "attempt-started" && named && machine !== null) {
-      // Only a start the case has written launches anything, and only for the attempt it wrote.
-      const attempt = machine.attempts.find((candidate) => candidate.slot === slot && candidate.phase === "starting");
-      if (attempt !== undefined) await runs.launch({ caseId: name as string, slot: attempt.slot, attemptId: attempt.attemptId });
-    }
-    if (typeof type === "string" && ENDING_COMMANDS.includes(type) && machine !== null) {
-      for (const live of runs.liveSlots()) {
-        if (!machine.attempts.some((attempt) => attempt.slot === live && isRunningPhase(attempt.phase))) await stopQuietly(live);
+    try {
+      const answer = await synced(await writer.command(assertion, caseId, viewedHead, event));
+      if (!answer.ok) return answer;
+      const machine = answer.case.state?.machine ?? null;
+      if (machine === null) return answer;
+      if (startingHere !== undefined && !credentials.revoked(startingHere) && currentHead(answer.case.head)) {
+        const attempt = machine.attempts.find((candidate) => candidate.slot === startingHere && candidate.phase === "starting");
+        if (attempt !== undefined) await runs.launch({ caseId, slot: attempt.slot, attemptId: attempt.attemptId });
       }
+      const closedOnBaseline = type === "baseline-rule-recorded" && machine.closedBy === "baseline_not_met";
+      const closedCleanup = machine.closedBy !== null && (type === "cleanup-confirmed" || type === "cleanup-unconfirmed");
+      if ((typeof type === "string" && ENDING_COMMANDS.includes(type)) || closedOnBaseline || closedCleanup) {
+        for (const live of runs.liveSlots()) {
+          if (closedCleanup && live !== slot) continue;
+          if (!machine.attempts.some((candidate) => candidate.slot === live && isRunningPhase(candidate.phase))) await stopQuietly(live);
+        }
+      }
+      return answer;
+    } finally {
+      if (startingHere !== undefined) launching.delete(startingHere);
     }
-    return answer;
   }
 
   async function plan(assertion: string, caseId: string, viewedHead: string, given: unknown): Promise<PlanAnswer> {

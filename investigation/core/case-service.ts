@@ -1,6 +1,5 @@
-// The narrow seam between the viewer and wherever cases live. Today an in-process service
-// over the log's stores answers it. A Durable Object can later sit behind the same three
-// calls, since each takes plain data and gives plain data back.
+// The private case service returns plain data over the log stores. In hosted
+// use the case's Durable Object verifies the owner's assertion in its own isolate.
 //
 // Each call takes the Access assertion the gate verified, as the raw token, and verifies it
 // again here with the same verifier and the same policy. An actor cannot be handed across:

@@ -62,7 +62,7 @@ export type RunFlagReason = "container-start-failed" | "container-destroy-failed
 export type LaunchResult = "launched" | "no-container" | "already-started" | RunFlagReason;
 
 export type RunnerRuns = Readonly<{
-  /** Launch this attempt's container, once. Every refusal is recorded; nothing here throws. */
+  /** Launch the attempt once. Record platform refusals for owner review. */
   launch(props: HandlerProps): Promise<LaunchResult>;
   /** Destroy this slot's container if it is the latest run and not yet destroyed, and record it when the destroy resolves. Throws when the destroy is refused. */
   destroy(slot: SlotName): Promise<void>;
@@ -78,6 +78,8 @@ export type RunnerRunsWorld = Readonly<{
   container: ContainerSeam | null;
   /** The handler's binding for one start, with its props. */
   handlerFor: ((props: HandlerProps) => unknown) | null;
+  /** Persist a reminder before trying to destroy a live container. */
+  beforeDestroy?: (slot: SlotName) => Promise<void>;
   /** Called when a run is destroyed, so the token's records follow. */
   recordDestroyed: (slot: SlotName) => void;
   /** Called when a start is refused, so no token is ever handed for it. */
@@ -111,10 +113,13 @@ export function runnerRunsOver(world: RunnerRunsWorld): RunnerRuns {
     const newest = latest();
     // No run for this slot, a run already destroyed, or a later run in the container: nothing of this slot's is live.
     if (container === null || newest === undefined || newest.slot !== slot || newest.destroyed) return;
+    await world.beforeDestroy?.(slot);
     await container.destroy();
     // Only once the destroy has resolved.
-    mark(slot, "destroyed_at_ms");
-    world.recordDestroyed(slot);
+    storage.transactionSync(() => {
+      mark(slot, "destroyed_at_ms");
+      world.recordDestroyed(slot);
+    });
   }
 
   function observe(slot: SlotName, instance: ContainerSeam) {
@@ -124,7 +129,7 @@ export function runnerRunsOver(world: RunnerRunsWorld): RunnerRuns {
       try {
         await world.onExit(slot);
       } catch {
-        // The attempt deadline retries a refused stop.
+        // The persisted stop reminder survives a refused destroy.
       }
     };
     // On wake a process may already have ended while no monitor existed.

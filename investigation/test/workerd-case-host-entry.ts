@@ -323,6 +323,7 @@ export class InvestigationCase {
     if (call.call === "test-due-now") {
       // Now, not zero: the alarm the object sets from these marks must be a time the platform takes.
       sql.exec("UPDATE due_marks SET due_at_ms = ? WHERE flagged_at_ms IS NULL", Date.now()).toArray();
+      sql.exec("UPDATE runner_stop_retries SET retry_at_ms = ?", Date.now()).toArray();
       return Response.json({ ok: true });
     }
     if (call.call === "test-destroy-record") {
@@ -390,6 +391,11 @@ export class InvestigationCase {
       held.body.release();
       const response = await pending;
       return Response.json({ startedReading, during: answers, first: { status: response.status, answer: await response.json(), pulled: held.body.counted.pulled } });
+    }
+    if (call.call === "test-interrupt-start") {
+      // Model a restored start entry with no matching container launch record.
+      sql.exec("DELETE FROM runner_runs").toArray();
+      return Response.json({ ok: true });
     }
     if (call.call === "test-clear-marks") {
       sql.exec("DELETE FROM due_marks").toArray();

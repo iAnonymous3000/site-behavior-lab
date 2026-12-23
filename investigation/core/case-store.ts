@@ -9,9 +9,8 @@
 //
 // Who acted is read from the entry's actor, and only that. A command takes an actor derived
 // in this isolate, and its data has no field a name could be written to, since decoding
-// refuses any key it does not expect. Nothing here decides how a Durable Object gets an
-// actor: a later batch does, and the current default is that it verifies the token itself,
-// which calls this with what that gives it.
+// refuses any key it does not expect. The hosted service verifies the credential
+// in the same isolate and supplies the resulting actor.
 //
 // A command is checked against the case its caller holds, and the head does not bind that state:
 // an old state or an edited one, sent with the right head, would write an entry no later fold
