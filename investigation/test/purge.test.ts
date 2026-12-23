@@ -266,7 +266,7 @@ test("a purge answers the same on every closed case, however it closed and whate
   await assertCaughtBy("a purge needing a cancelled case", SLICE, broken({ find: "(0, purge_1.purgeStep)(state.closedBy !== null, state.purge, event)", replace: '(0, purge_1.purgeStep)(state.closedBy === "cancelled", state.purge, event)' }));
   await assertCaughtBy("a purge needing nothing pending", SLICE, broken({ find: "(0, purge_1.purgeStep)(state.closedBy !== null, state.purge, event)", replace: "(0, purge_1.purgeStep)(isTerminal(state), state.purge, event)" }));
   await assertCaughtBy("a purge refused on an exploratory case", SLICE, broken({ find: "(0, purge_1.purgeStep)(state.closedBy !== null, state.purge, event)", replace: "(0, purge_1.purgeStep)(state.closedBy !== null && !state.exploratory, state.purge, event)" }));
-  await assertCaughtBy("a purge clearing the exploratory mark", SLICE, broken({ find: "accept(Object.assign(Object.assign({}, state), { purge: result.manifest }))", replace: "accept(Object.assign(Object.assign({}, state), { purge: result.manifest, exploratory: false }))" }));
+  await assertCaughtBy("a purge clearing the exploratory mark", SLICE, broken({ find: "accept({ ...state, purge: result.manifest })", replace: "accept({ ...state, purge: result.manifest, exploratory: false })" }));
 });
 
 test("through the machine a purge is the owner's: a variant that lets anyone is caught", async () => {

@@ -133,7 +133,7 @@ test("A2 catches a dropped not_started and a lost reason", async () => {
   await assertCaughtBy("a lost reason", A2, () =>
     checkA2Reasons(
       loadVariant<typeof storeModule>(require.resolve("../core/case-store"), [
-        { find: "const record = event.reason === null ? state.record : Object.assign(Object.assign({}, state.record), { acquisitionReasons: [...state.record.acquisitionReasons, { slot: event.slot, reason: event.reason }] });", replace: "const record = state.record;" }
+        { find: "const record = event.reason === null ? state.record : { ...state.record, acquisitionReasons: [...state.record.acquisitionReasons, { slot: event.slot, reason: event.reason }] };", replace: "const record = state.record;" }
       ])
     )
   );
@@ -412,7 +412,7 @@ test("A9 catches flags on everything, flags on nothing, and an old version lost"
   await assertCaughtBy("no flags", A9, () => run([{ find: 'return accept(flagDependents(replaced(record, next), fact.id, fact.version, "superseded", atSeq));', replace: "return accept(replaced(record, next));" }]));
   await assertCaughtBy("flags on everything", A9, () => run([{ find: "interpretation.cites.some(({ fact }) => fact === factId)", replace: "true" }]));
   await assertCaughtBy("only a first citation noticed", A9, () => run([{ find: "interpretation.cites.some(({ fact }) => fact === factId)", replace: "interpretation.cites[0].fact === factId" }]));
-  await assertCaughtBy("the old version lost", A9, () => run([{ find: "history: [...fact.history, { version: fact.version, statement: fact.statement, reason: event.reason, atSeq }] });", replace: "history: fact.history });" }]));
+  await assertCaughtBy("the old version lost", A9, () => run([{ find: "history: [...fact.history, { version: fact.version, statement: fact.statement, reason: event.reason, atSeq }]", replace: "history: fact.history" }]));
 });
 
 // A10. Ports "H1 is an unverified assertion, cannot be cited, and retracts into an unknown".

@@ -902,13 +902,13 @@ test("the exploratory mark survives a configuration change after the exception, 
   await checkStaysExploratory(production, owner);
   await assertCaughtBy("a configuration change clearing the mark", STAYS_EXPLORATORY, () =>
     checkStaysExploratory(
-      variant({ find: "return stepped(state, { type: event.type, configuration: (0, case_events_1.configurationKey)(event.configuration), by }, state.record, [...state.configurations, event.configuration]);", replace: "{\n                const changed = stepped(state, { type: event.type, configuration: (0, case_events_1.configurationKey)(event.configuration), by }, state.record, [...state.configurations, event.configuration]);\n                return changed.ok ? { ok: true, state: Object.assign(Object.assign({}, changed.state), { machine: Object.assign(Object.assign({}, changed.state.machine), { exploratory: false }) }) } : changed;\n            }" }),
+      variant({ find: "return stepped(state, { type: event.type, configuration: (0, case_events_1.configurationKey)(event.configuration), by }, state.record, [...state.configurations, event.configuration]);", replace: "{\n                const changed = stepped(state, { type: event.type, configuration: (0, case_events_1.configurationKey)(event.configuration), by }, state.record, [...state.configurations, event.configuration]);\n                return changed.ok ? { ok: true, state: { ...changed.state, machine: { ...changed.state.machine, exploratory: false } } } : changed;\n            }" }),
       owner
     )
   );
   await assertCaughtBy("a purge clearing the mark", STAYS_EXPLORATORY, () =>
     checkStaysExploratory(
-      variant({ find: "default:\n            return stepped(state, Object.assign(Object.assign({}, event), { by }));", replace: "default: {\n                const moved = stepped(state, Object.assign(Object.assign({}, event), { by }));\n                return moved.ok ? { ok: true, state: Object.assign(Object.assign({}, moved.state), { machine: Object.assign(Object.assign({}, moved.state.machine), { exploratory: false }) }) } : moved;\n            }" }),
+      variant({ find: "default:\n            return stepped(state, { ...event, by });", replace: "default: {\n                const moved = stepped(state, { ...event, by });\n                return moved.ok ? { ok: true, state: { ...moved.state, machine: { ...moved.state.machine, exploratory: false } } } : moved;\n            }" }),
       owner
     )
   );
@@ -1025,7 +1025,7 @@ test("a manifest is exactly the raw evidence the log names, and evidence after o
   await assertCaughtBy("a manifest of the right size", MANIFEST_RULE, () => checkManifestRule(variant({ find: "return paths.length === digests.size && paths.every((path) => digests.has(path));", replace: "return paths.length === digests.size;" }), owner));
   await assertCaughtBy("evidence after a manifest kept", MANIFEST_RULE, () => checkManifestRule(variant({ find: 'if (state.machine.purge !== null)\n                return refused("evidence-after-manifest", "row");', replace: "" }), owner));
   await assertCaughtBy("a manifest refused when two rows share one object's bytes", MANIFEST_RULE, () => checkManifestRule(variant({ find: "if (!isSameSet(event.paths, purgeSetOf(state)))", replace: "if (!isSameSet(event.paths, purgeSetOf(state)) || state.record.rows.filter(({ digest }) => digest !== null).length !== event.paths.length)" }), owner));
-  await assertCaughtBy("the manifest's own check ahead of the machine's", MANIFEST_RULE, () => checkManifestRule(variant({ find: 'const result = stepped(state, Object.assign(Object.assign({}, event), { by }));\n            if (!result.ok)\n                return result;\n            // What a manifest', replace: 'if (!isSameSet(event.paths, purgeSetOf(state)))\n                return refused("manifest-not-the-evidence", "paths");\n            const result = stepped(state, Object.assign(Object.assign({}, event), { by }));\n            if (!result.ok)\n                return result;\n            // What a manifest' }), owner));
+  await assertCaughtBy("the manifest's own check ahead of the machine's", MANIFEST_RULE, () => checkManifestRule(variant({ find: 'const result = stepped(state, { ...event, by });\n            if (!result.ok)\n                return result;\n            // What a manifest', replace: 'if (!isSameSet(event.paths, purgeSetOf(state)))\n                return refused("manifest-not-the-evidence", "paths");\n            const result = stepped(state, { ...event, by });\n            if (!result.ok)\n                return result;\n            // What a manifest' }), owner));
 });
 
 const KEPT = "a row may name any bytes, a manifest is what rows name less what the case keeps, and a purge leaves what is kept";
@@ -1132,8 +1132,8 @@ const checkRawStaysRaw = async (module: StoreModule, owner: Actor, only?: string
 };
 
 const byName = (...names: string[]) => (entry: RawCase) => names.includes(entry.name);
-const KEEP_LINE = "return { ok: true, state: Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };";
-const CONTROL_LINE = 'if (event.type === "control-recorded")\n        return { ok: true, state: Object.assign(Object.assign({}, after), { controlObjects: [...new Set([...after.controlObjects, ...named])] }) };';
+const KEEP_LINE = "return { ok: true, state: { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };";
+const CONTROL_LINE = 'if (event.type === "control-recorded")\n        return { ok: true, state: { ...after, controlObjects: [...new Set([...after.controlObjects, ...named])] } };';
 const CONTROL_LISTED = "return new Set([...rowRawOf(state), ...state.controlObjects.filter((digest) => !state.keptObjects.includes(digest))]);";
 /** Each refusal a patch hears ahead of the raw rule. */
 const PATCH_ORDER = ["a runner's patch, after a row", "a second patch, after a row"];
@@ -1162,14 +1162,14 @@ test("a raw capture cannot be moved out of the purge by keeping it afterwards, b
   }
   // A control reported met keeps nothing either.
   for (const name of ["a control reported met under another identity, before a row", "a control reported met under another identity, after a row"]) {
-    await assertCaughtBy(`${name}, with a met control keeping as an owner's event would`, RAW_STAYS, edited('if (event.type === "control-recorded")\n        return { ok: true, state: Object.assign(', 'if (event.type === "control-recorded" && event.result !== "met")\n        return { ok: true, state: Object.assign(', name));
+    await assertCaughtBy(`${name}, with a met control keeping as an owner's event would`, RAW_STAYS, edited('if (event.type === "control-recorded")\n        return { ok: true, state: { ...after, controlObjects:', 'if (event.type === "control-recorded" && event.result !== "met")\n        return { ok: true, state: { ...after, controlObjects:', name));
   }
   // What the owner keeps is never listed, a control's objects included.
   await assertCaughtBy("a miss under the plan's identity, with a control's objects listed though kept", RAW_STAYS, edited(CONTROL_LISTED, "return new Set([...rowRawOf(state), ...state.controlObjects]);", "a miss under the plan's identity, with no visit"));
   // The strict rule, where what only a control named counts as raw: the owner could not adopt the identity a control missed under.
   await assertCaughtBy("a control missing under an identity, then the owner changing to it, with a control's objects counted raw", RAW_STAYS, edited("const raw = rowRawOf(before);", "const raw = purgeSetOf(before);", "a control missing under an identity, then the owner changing to it"));
   // The plan is what keeps a control's fixture under the configuration in force.
-  await assertCaughtBy("a control under the configuration in force, with the plan keeping nothing", RAW_STAYS, edited(KEEP_LINE, `return { ok: true, state: event.type === "case-planned" ? after : Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };`, "a control under the configuration in force, then a row naming its fixture"));
+  await assertCaughtBy("a control under the configuration in force, with the plan keeping nothing", RAW_STAYS, edited(KEEP_LINE, `return { ok: true, state: event.type === "case-planned" ? after : { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };`, "a control under the configuration in force, then a row naming its fixture"));
   // An over-strict rule, each allowed case on its own: it was refused.
   await assertCaughtBy("a control for the plan's identity, refused when a row named what it names", RAW_STAYS, edited(CONTROL_LINE, 'if (event.type === "control-recorded" && before !== null && before.record.rows.some(({ digest }) => digest !== null && named.includes(digest)))\n        return refused("raw-object-cannot-be-kept", "configuration");\n    ' + CONTROL_LINE, "a control for the identity the plan recorded, after a row named its fixture"));
   for (const name of ["a change that keeps the same fixture and criterion, after a row named the fixture", "a patch of the kept fixture's bytes, after a row named them"]) {
@@ -1273,14 +1273,14 @@ test("one object can be kept and then named as a row's bytes, and a manifest lea
   const { owner } = await fresh();
   await checkKept(production, owner);
   const edited = (find: string, replace: string) => () => checkKept(variant({ find, replace }), owner);
-  const KEEP = "return { ok: true, state: Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };";
+  const KEEP = "return { ok: true, state: { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };";
   await assertCaughtBy("nothing kept after all", KEPT, edited(KEEP, "return { ok: true, state: after };"));
   await assertCaughtBy("a kept object listed each time it is named", KEPT, edited("[...new Set([...after.keptObjects, ...named])]", "[...after.keptObjects, ...named]"));
-  await assertCaughtBy("a change's objects not kept", KEPT, edited(KEEP, `return { ok: true, state: event.type === "configuration-changed" ? after : Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };`));
-  await assertCaughtBy("a patch not kept", KEPT, edited(KEEP, `return { ok: true, state: event.type === "source-reconstructed" ? after : Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };`));
-  await assertCaughtBy("a frozen plan not kept", KEPT, edited(KEEP, `return { ok: true, state: event.type === "plan-frozen" ? after : Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };`));
-  await assertCaughtBy("what the first plan names not kept", KEPT, edited(KEEP, `return { ok: true, state: event.type === "case-planned" ? after : Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };`));
-  await assertCaughtBy("nothing kept once a case has closed", KEPT, edited(KEEP, "return { ok: true, state: before !== null && before.machine.closedBy !== null ? after : Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };"));
+  await assertCaughtBy("a change's objects not kept", KEPT, edited(KEEP, `return { ok: true, state: event.type === "configuration-changed" ? after : { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };`));
+  await assertCaughtBy("a patch not kept", KEPT, edited(KEEP, `return { ok: true, state: event.type === "source-reconstructed" ? after : { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };`));
+  await assertCaughtBy("a frozen plan not kept", KEPT, edited(KEEP, `return { ok: true, state: event.type === "plan-frozen" ? after : { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };`));
+  await assertCaughtBy("what the first plan names not kept", KEPT, edited(KEEP, `return { ok: true, state: event.type === "case-planned" ? after : { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };`));
+  await assertCaughtBy("nothing kept once a case has closed", KEPT, edited(KEEP, "return { ok: true, state: before !== null && before.machine.closedBy !== null ? after : { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };"));
   await assertCaughtBy("a row's bytes kept too", KEPT, edited('if (event.type === "evidence-recorded")\n        return { ok: true, state: after };\n    ', ""));
   await assertCaughtBy("a manifest free to list what the case keeps", KEPT, edited("digest === null || keptObjects.includes(digest) ? [] : [digest]", "digest === null ? [] : [digest]"));
   await assertCaughtBy("a late row's bytes left out of the set", KEPT, edited("flatMap(({ digest }) => (digest === null || keptObjects.includes(digest)", 'flatMap(({ digest, state }) => (digest === null || state === "late" || keptObjects.includes(digest)'));

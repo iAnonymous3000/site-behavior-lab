@@ -680,14 +680,14 @@ const CANCEL_HEAD = 'function caseCancelled(state, event) {\n    if (!isOwner(ev
 const DEADLINE_HEAD = 'function caseDeadline(state, event) {\n    if (!isOwner(event.by))\n        return refuse("owner-only");';
 const CLOSED_FLAG = "(0, purge_1.purgeStep)(state.closedBy !== null, state.purge, event)";
 const CLEANUP_HEAD = 'function cleanupEvent(state, event) {\n    const index = indexOfSlot(state, event.slot);';
-const CHANGE_RESET = "configurationChanges: state.configurationChanges + 1, controlMet: false, controlMisses: 0, exceptionFor: null";
-const CLOSE_PLANNED = '{ phase: "not_started", configuration: state.configuration }';
-const NOT_MET_CLOSE = 'return accept(closeWith(Object.assign(Object.assign({}, state), { baselineRule: "not_met" }), "failed", "baseline_not_met"));';
+const CHANGE_RESET = "configurationChanges: state.configurationChanges + 1,\n        controlMet: false,\n        controlMisses: 0,\n        exceptionFor: null";
+const CLOSE_PLANNED = '{ ...attempt, phase: "not_started", configuration: state.configuration }';
+const NOT_MET_CLOSE = 'return accept(closeWith({ ...state, baselineRule: "not_met" }, "failed", "baseline_not_met"));';
 const RECONCILE_RUNNING = '{ phase: "failed", cleanup: "unconfirmed", startRetries: 0 }';
 const STARTING_CHANGE = '{ phase: "starting", cleanup: "pending", configuration: state.configuration }';
 
 const MACHINE_VARIANTS: readonly (readonly [name: string, property: string, plan: PlanInput, edits: readonly SourceEdit[], evidence?: readonly SourceEdit[]])[] = [
-  ["planned slots closed as skipped", M.domain, ONE_EACH, [{ find: CLOSE_PLANNED, replace: '{ phase: "skipped", configuration: state.configuration }' }]],
+  ["planned slots closed as skipped", M.domain, ONE_EACH, [{ find: CLOSE_PLANNED, replace: '{ ...attempt, phase: "skipped", configuration: state.configuration }' }]],
   ["a capture that writes evidence", M.domain, ONE_EACH, [{ find: '{ phase: "capturing", startRetries: 0 }', replace: '{ phase: "capturing", startRetries: 0, evidence: ["row-0"] }' }]],
   ["a change to the configuration in force", M.guard, ONE_EACH, [{ find: 'if (event.configuration === state.configuration)\n        return refuse("configuration-unchanged");', replace: "" }]],
   ["a control while an attempt runs", M.guard, ONE_EACH, [{ find: 'return refuse("plan-not-frozen");\n    if (state.attempts.some(({ phase }) => isRunningPhase(phase)))\n        return refuse("another-attempt-running");\n    if (state.controlMet)', replace: 'return refuse("plan-not-frozen");\n    if (state.controlMet)' }]],
@@ -704,21 +704,21 @@ const MACHINE_VARIANTS: readonly (readonly [name: string, property: string, plan
   ["a control cap gone", M.caps, ONE_EACH, [{ find: 'if (state.controlMisses >= exports.MAX_CONTROL_MISSES)\n        return refuse("control-limit");', replace: "" }]],
   ["a start retry cap gone", M.caps, ONE_EACH, [{ find: 'if (found.attempt.startRetries >= exports.MAX_START_RETRIES)\n        return refuse("start-retry-limit");', replace: "" }]],
   ["a second configuration change", M.caps, ONE_EACH, [{ find: 'if (state.configurationChanges >= exports.MAX_CONFIGURATION_CHANGES)\n        return refuse("configuration-change-spent");', replace: "" }]],
-  ["a close keeping the gate", M.gate, ONE_EACH, [{ find: "return Object.assign(Object.assign(Object.assign({}, state), GATE_AT_CLOSE), { closedBy, attempts:", replace: "return Object.assign(Object.assign({}, state), { closedBy, attempts:" }]],
+  ["a close keeping the gate", M.gate, ONE_EACH, [{ find: "return {\n        ...state,\n        ...GATE_AT_CLOSE,\n        closedBy,\n        attempts:", replace: "return {\n        ...state,\n        closedBy,\n        attempts:" }]],
   ["a change keeping a met control", M.gate, ONE_EACH, [{ find: CHANGE_RESET, replace: "configurationChanges: state.configurationChanges + 1, controlMisses: 0, exceptionFor: null" }]],
-  ["not met leaving slots planned", M.closed, ONE_EACH, [{ find: NOT_MET_CLOSE, replace: 'return accept(Object.assign(Object.assign(Object.assign({}, state), GATE_AT_CLOSE), { baselineRule: "not_met", closedBy: "baseline_not_met" }));' }]],
-  ["a slot closed unstarted with no configuration", M.closed, ONE_EACH, [{ find: CLOSE_PLANNED, replace: '{ phase: "not_started" }' }]],
+  ["not met leaving slots planned", M.closed, ONE_EACH, [{ find: NOT_MET_CLOSE, replace: 'return accept({ ...state, ...GATE_AT_CLOSE, baselineRule: "not_met", closedBy: "baseline_not_met" });' }]],
+  ["a slot closed unstarted with no configuration", M.closed, ONE_EACH, [{ find: CLOSE_PLANNED, replace: '{ ...attempt, phase: "not_started" }' }]],
   ["no close when the last attempt ends", M.closed, ONE_EACH, [{ find: "return accept(closeIfDone(withAttempt(state, index, { phase, startRetries: 0 })));", replace: "return accept(withAttempt(state, index, { phase, startRetries: 0 }));" }]],
-  ["a close leaving the running attempt running", M.closed, ONE_EACH, [{ find: "if (isRunningPhase(attempt.phase))\n                return Object.assign(Object.assign({}, attempt), { phase: runningOutcome, startRetries: 0 });", replace: "" }]],
+  ["a close leaving the running attempt running", M.closed, ONE_EACH, [{ find: "if (isRunningPhase(attempt.phase))\n                return { ...attempt, phase: runningOutcome, startRetries: 0 };", replace: "" }]],
   ["a control on a closed case", M.closedStays, ONE_EACH, [{ find: 'return refuse("not-this-case");\n    if (state.closedBy !== null)\n        return refuse("case-closed");', replace: 'return refuse("not-this-case");' }]],
   ["a rule recorded on a closed case", M.closedStays, ONE_EACH, [{ find: 'function baselineRuleRecorded(state, event) {\n    if (!isOwner(event.by))\n        return refuse("owner-only");\n    if (state.closedBy !== null)\n        return refuse("case-closed");', replace: 'function baselineRuleRecorded(state, event) {\n    if (!isOwner(event.by))\n        return refuse("owner-only");' }]],
   ["the rule recorded again with the other result", M.ruleFixed, ONE_EACH, [{ find: 'if (state.baselineRule !== "pending")\n        return refuse("baseline-rule-already-recorded");', replace: 'if (state.baselineRule !== "pending" && state.baselineRule === event.result)\n        return refuse("baseline-rule-already-recorded");' }]],
-  ["reconcile confirming pending cleanup", M.cleanup, ONE_EACH, [{ find: '(attempt.cleanup === "pending" ? Object.assign(Object.assign({}, attempt), { cleanup: "unconfirmed" }) : attempt)', replace: '(attempt.cleanup === "pending" ? Object.assign(Object.assign({}, attempt), { cleanup: "confirmed" }) : attempt)' }]],
+  ["reconcile confirming pending cleanup", M.cleanup, ONE_EACH, [{ find: '(attempt.cleanup === "pending" ? { ...attempt, cleanup: "unconfirmed" } : attempt)', replace: '(attempt.cleanup === "pending" ? { ...attempt, cleanup: "confirmed" } : attempt)' }]],
   ["reconcile leaving a running attempt's cleanup pending", M.cleanup, ONE_EACH, [{ find: RECONCILE_RUNNING, replace: '{ phase: "failed", startRetries: 0 }' }]],
   ["reconcile timing a running attempt out", M.cleanup, ONE_EACH, [{ find: RECONCILE_RUNNING, replace: '{ phase: "timed_out", cleanup: "unconfirmed", startRetries: 0 }' }]],
   ["cleanup confirmed while the attempt runs", M.cleanup, ONE_EACH, [{ find: 'if (isRunningPhase(attempt.phase))\n        return refuse("attempt-running");', replace: "" }]],
   ["a destroyed environment read as confirmed", M.cleanup, ONE_EACH, [{ find: 'cleanup: event.type === "cleanup-confirmed" ? "confirmed" : "environment_destroyed"', replace: 'cleanup: "confirmed"' }]],
-  ["a change relabelling earlier attempts", M.ranUnder, INSTRUMENTED_PAIR, [{ find: CHANGE_RESET, replace: `${CHANGE_RESET}, attempts: state.attempts.map((attempt) => (attempt.configuration === null ? attempt : Object.assign(Object.assign({}, attempt), { configuration: event.configuration })))` }]],
+  ["a change relabelling earlier attempts", M.ranUnder, INSTRUMENTED_PAIR, [{ find: CHANGE_RESET, replace: `${CHANGE_RESET}, attempts: state.attempts.map((attempt) => (attempt.configuration === null ? attempt : { ...attempt, configuration: event.configuration }))` }]],
   ["a start recording no configuration", M.ranUnder, ONE_EACH, [{ find: STARTING_CHANGE, replace: '{ phase: "starting", cleanup: "pending" }' }]],
   ["dropping not_started", M.agreeDenominator, ONE_EACH, [{ find: 'notStarted: count((phase) => phase === "planned" || phase === "not_started"),', replace: 'notStarted: count((phase) => phase === "planned"),' }]],
   ["terminal reading only the first attempt", M.agreeTerminal, ONE_EACH, [{ find: 'return state.closedBy !== null && !state.attempts.some((attempt) => attempt.cleanup === "pending");', replace: 'return state.closedBy !== null && state.attempts[0].cleanup !== "pending";' }]],
@@ -741,8 +741,8 @@ const MACHINE_VARIANTS: readonly (readonly [name: string, property: string, plan
   ["a purge only of a cancelled case", M.purgeSlice, ONE_EACH, [{ find: CLOSED_FLAG, replace: '(0, purge_1.purgeStep)(state.closedBy === "cancelled", state.purge, event)' }]],
   ["a purge held by pending cleanup", M.purgeSlice, ONE_EACH, [{ find: CLOSED_FLAG, replace: "(0, purge_1.purgeStep)(isTerminal(state), state.purge, event)" }]],
   ["an empty manifest refused while cleanup is pending", M.purgeSlice, ONE_EACH, [{ find: CLOSED_FLAG, replace: '(0, purge_1.purgeStep)(state.closedBy !== null && !(event.type === "purge-manifest-recorded" && event.paths.length === 0 && state.attempts.some((attempt) => attempt.cleanup === "pending")), state.purge, event)' }]],
-  ["a purge clearing the exploratory mark", M.purgeSlice, ONE_EACH, [{ find: "accept(Object.assign(Object.assign({}, state), { purge: result.manifest }))", replace: "accept(Object.assign(Object.assign({}, state), { purge: result.manifest, exploratory: false }))" }]],
-  ["a purge refusal reading the exploratory mark", M.purgeSlice, ONE_EACH, [{ find: "return result.ok ? accept(Object.assign(Object.assign({}, state), { purge: result.manifest })) : refuse(result.refusal);", replace: 'return result.ok ? accept(Object.assign(Object.assign({}, state), { purge: result.manifest })) : refuse(result.refusal !== "case-open" && state.exploratory ? "owner-only" : result.refusal);' }]],
+  ["a purge clearing the exploratory mark", M.purgeSlice, ONE_EACH, [{ find: "accept({ ...state, purge: result.manifest })", replace: "accept({ ...state, purge: result.manifest, exploratory: false })" }]],
+  ["a purge refusal reading the exploratory mark", M.purgeSlice, ONE_EACH, [{ find: "return result.ok ? accept({ ...state, purge: result.manifest }) : refuse(result.refusal);", replace: 'return result.ok ? accept({ ...state, purge: result.manifest }) : refuse(result.refusal !== "case-open" && state.exploratory ? "owner-only" : result.refusal);' }]],
   ["a cleanup refused once a manifest exists", M.purgeSlice, ONE_EACH, [{ find: CLEANUP_HEAD, replace: 'function cleanupEvent(state, event) {\n    if (state.purge !== null)\n        return refuse("case-closed");\n    const index = indexOfSlot(state, event.slot);' }]],
   ["cleanup refused once a listed path reads remaining", M.purgeSlice, ONE_EACH, [{ find: CLEANUP_HEAD, replace: 'function cleanupEvent(state, event) {\n    if (state.purge !== null && state.purge.some((entry) => entry.state === "remains"))\n        return refuse("case-closed");\n    const index = indexOfSlot(state, event.slot);' }]],
   ["a capture from another slot's runner", M.authority, ONE_EACH, [{ find: 'if (!isRunnerOf(by, state.attempts[index]))\n        return "not-this-attempt";', replace: 'if (by.kind !== "system:runner")\n        return "not-this-attempt";' }]],
@@ -765,16 +765,16 @@ const MACHINE_VARIANTS: readonly (readonly [name: string, property: string, plan
       { find: 'if (state.attempts.findIndex(({ phase }) => phase === "planned") !== index)\n        return refuse("exception-not-next");', replace: 'if (state.attempts[index].phase === "planned" && state.attempts.findIndex(({ phase }) => phase === "planned") !== index)\n        return refuse("exception-not-next");' }
     ]
   ],
-  ["a later pass clearing the exploratory mark", M.mark, ONE_EACH, [{ find: "{ controlMet, controlMisses: 0 })", replace: "{ controlMet, controlMisses: 0, exploratory: false })" }]],
-  ["an exception that does not mark the case", M.mark, ONE_EACH, [{ find: "{ exceptionFor: event.slot, exploratory: true }", replace: "{ exceptionFor: event.slot }" }]],
+  ["a later pass clearing the exploratory mark", M.mark, ONE_EACH, [{ find: "{ ...state, controlMet, controlMisses: 0 }", replace: "{ ...state, controlMet, controlMisses: 0, exploratory: false }" }]],
+  ["an exception that does not mark the case", M.mark, ONE_EACH, [{ find: "{ ...state, exceptionFor: event.slot, exploratory: true }", replace: "{ ...state, exceptionFor: event.slot }" }]],
   ["a retry that does not count", M.acyclic, ONE_EACH, [{ find: "{ startRetries: found.attempt.startRetries + 1 }", replace: "{ startRetries: found.attempt.startRetries }" }]],
-  ["a control miss that does not count", M.acyclic, ONE_EACH, [{ find: "Object.assign(Object.assign({}, state), { controlMisses: state.controlMisses + 1 })", replace: "state" }]],
+  ["a control miss that does not count", M.acyclic, ONE_EACH, [{ find: "{ ...state, controlMisses: state.controlMisses + 1 }", replace: "state" }]],
   [
     "a closed case's cleanup that nothing can answer",
     M.sinks,
     ONE_EACH,
     [
-      { find: 'if (state.closedBy !== null)\n        return refuse("case-closed");\n    return accept(closeWith(state, "cancelled", "cancelled"));', replace: 'if (state.closedBy !== null)\n        return refuse("case-closed");\n    return accept(closeWith(Object.assign(Object.assign({}, state), { attempts: state.attempts.map((attempt) => (isRunningPhase(attempt.phase) ? Object.assign(Object.assign({}, attempt), { cleanup: "pending" }) : attempt)) }), "cancelled", "cancelled"));' },
+      { find: 'if (state.closedBy !== null)\n        return refuse("case-closed");\n    return accept(closeWith(state, "cancelled", "cancelled"));', replace: 'if (state.closedBy !== null)\n        return refuse("case-closed");\n    return accept(closeWith({ ...state, attempts: state.attempts.map((attempt) => (isRunningPhase(attempt.phase) ? { ...attempt, cleanup: "pending" } : attempt)) }, "cancelled", "cancelled"));' },
       { find: 'if (!state.attempts.some(({ cleanup }) => cleanup === "pending"))\n        return refuse("nothing-to-reconcile");', replace: 'return refuse("nothing-to-reconcile");' },
       { find: CLEANUP_HEAD, replace: 'function cleanupEvent(state, event) {\n    return refuse("cleanup-settled");\n    const index = indexOfSlot(state, event.slot);' }
     ]
@@ -875,10 +875,10 @@ const WITH_KEPT_ROW = 'if (event.type === "evidence-recorded")\n        return {
 const RAW_CHECK = 'if (named.some((digest) => raw.has(digest)))\n            return refused("raw-object-cannot-be-kept", keptField(event));';
 const LISTED_CHECK = 'if (named.some((digest) => listed.some(({ path }) => path === digest)))\n            return refused("raw-object-cannot-be-kept", keptField(event));';
 const CONTROL_KEEPS = 'if (event.type === "control-recorded")\n        return {';
-const KEEPS = "return { ok: true, state: Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };\n}";
+const KEEPS = "return { ok: true, state: { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };\n}";
 const AFTER_MANIFEST = 'if (state.machine.purge !== null)\n                return refused("evidence-after-manifest", "row");';
 const MANIFEST_CHECK = 'if (!isSameSet(event.paths, purgeSetOf(state)))\n                return refused("manifest-not-the-evidence", "paths");';
-const LATE_LABEL = '(0, case_machine_1.isOutcome)(phaseBefore) ? Object.assign(Object.assign({}, row), { state: "late" }) : row';
+const LATE_LABEL = '(0, case_machine_1.isOutcome)(phaseBefore) ? { ...row, state: "late" } : row';
 const CLAIM_OWNER = 'if (by.kind !== "owner")\n        return refuse("owner-only");';
 
 type FoldVariant = readonly [name: string, property: string, store: readonly SourceEdit[], machine?: readonly SourceEdit[], evidence?: readonly SourceEdit[], instance?: FoldInstance];
@@ -886,14 +886,14 @@ type FoldVariant = readonly [name: string, property: string, store: readonly Sou
 const FOLD_VARIANTS: readonly FoldVariant[] = [
   ["3fef1027: a control keeping nothing while a manifest omits its digests", F.summary, [{ find: "return new Set([...rowRawOf(state), ...state.controlObjects.filter((digest) => !state.keptObjects.includes(digest))]);", replace: "return rowRawOf(state);" }]],
   ["3fef1027: a listed path a control alone named kept by a later patch", F.apart, [{ find: LISTED_CHECK, replace: "" }]],
-  ["a row after the manifest keeping a listed digest", F.apart, [{ find: AFTER_MANIFEST, replace: "" }, { find: WITH_KEPT_ROW, replace: 'if (event.type === "evidence-recorded")\n        return { ok: true, state: Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };' }]],
+  ["a row after the manifest keeping a listed digest", F.apart, [{ find: AFTER_MANIFEST, replace: "" }, { find: WITH_KEPT_ROW, replace: 'if (event.type === "evidence-recorded")\n        return { ok: true, state: { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };' }]],
   ["the raw rule gone", F.rawStays, [{ find: RAW_CHECK, replace: "" }]],
   // Two that pin one half each of an oracle read two ways. The first keeps a row's digest in keptObjects while
   // the owner still cannot keep it, so the shadow never says kept and only the keptObjects half sees it; the
   // second keeps nothing in keptObjects, so a manifest lists what the owner kept and only the shadow half sees it.
-  ["a row keeping its own digest, which stays raw to the owner", F.rawStays, [{ find: WITH_KEPT_ROW, replace: 'if (event.type === "evidence-recorded")\n        return { ok: true, state: Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) };' }, { find: "digest === null || keptObjects.includes(digest) ? [] : [digest]", replace: "digest === null ? [] : [digest]" }]],
+  ["a row keeping its own digest, which stays raw to the owner", F.rawStays, [{ find: WITH_KEPT_ROW, replace: 'if (event.type === "evidence-recorded")\n        return { ok: true, state: { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } };' }, { find: "digest === null || keptObjects.includes(digest) ? [] : [digest]", replace: "digest === null ? [] : [digest]" }]],
   ["the owner's events keeping nothing, so a manifest lists what the owner kept", F.apart, [{ find: KEEPS, replace: "return { ok: true, state: after };\n}" }]],
-  ["the raw rule gone, and nothing after the plan keeping anything", F.rawStays, [{ find: RAW_CHECK, replace: "" }, { find: KEEPS, replace: "return { ok: true, state: before === null ? Object.assign(Object.assign({}, after), { keptObjects: [...new Set([...after.keptObjects, ...named])] }) : after };\n}" }]],
+  ["the raw rule gone, and nothing after the plan keeping anything", F.rawStays, [{ find: RAW_CHECK, replace: "" }, { find: KEEPS, replace: "return { ok: true, state: before === null ? { ...after, keptObjects: [...new Set([...after.keptObjects, ...named])] } : after };\n}" }]],
   ["the kept objects not taken off the purge set", F.manifest, [{ find: "...state.controlObjects.filter((digest) => !state.keptObjects.includes(digest))]", replace: "...state.controlObjects]" }]],
   ["a part of the purge set taken as the whole", F.manifest, [{ find: "return paths.length === digests.size && paths.every((path) => digests.has(path));", replace: "return paths.every((path) => digests.has(path));" }]],
   ["the exact purge set refused when it lists a control's digest", F.manifest, [{ find: MANIFEST_CHECK, replace: 'if (!isSameSet(event.paths, purgeSetOf(state)) || event.paths.some((path) => state.controlObjects.includes(path)))\n                return refused("manifest-not-the-evidence", "paths");' }]],
@@ -910,11 +910,11 @@ const FOLD_VARIANTS: readonly FoldVariant[] = [
   ["a plan from a runner", F.authority, [{ find: 'if (by.kind !== "owner")\n            return refused("owner-only");', replace: "" }]],
   ["a claim from a runner once rows exist", F.authority, [], undefined, [{ find: CLAIM_OWNER, replace: 'if (by.kind !== "owner" && (record.rows.length === 0 || event.type === "source-reconstructed"))\n        return refuse("owner-only");' }]],
   ["an instrument record from any runner once rows exist", F.authority, [], undefined, [{ find: 'if (by.kind !== "system:runner" || by.attemptId !== attempt.attemptId)', replace: 'if (by.kind !== "system:runner" || (by.attemptId !== attempt.attemptId && record.rows.length === 0))' }]],
-  ["a configuration stored with a field no identity has", F.domain, [{ find: "[...state.configurations, event.configuration]", replace: "[...state.configurations, Object.assign({}, event.configuration, { note: 1 })]" }]],
+  ["a configuration stored with a field no identity has", F.domain, [{ find: "[...state.configurations, event.configuration]", replace: "[...state.configurations, { ...event.configuration, note: 1 }]" }]],
   ["a control under another identity taken as in force", F.control, [{ find: 'case "control-recorded":\n            return stepped(state, { type: event.type, configuration: (0, case_events_1.configurationKey)(event.configuration), result: event.result, by });', replace: 'case "control-recorded":\n            return stepped(state, { type: event.type, configuration: state.machine.configuration, result: event.result, by });' }]],
   ["a visit's basis recorded as control while an exception was pending", F.basis, [], [{ find: 'if (state.exceptionFor === slot)\n        return "exception";\n    return state.controlMet ? "control" : null;', replace: 'if (state.controlMet)\n        return "control";\n    return state.exceptionFor === slot ? "exception" : null;' }]],
   ["no late label", F.late, [], undefined, [{ find: LATE_LABEL, replace: "row" }]],
-  ["a row late while its attempt is starting", F.late, [], undefined, [{ find: LATE_LABEL, replace: '((0, case_machine_1.isOutcome)(phaseBefore) || phaseBefore === "starting") ? Object.assign(Object.assign({}, row), { state: "late" }) : row' }]],
+  ["a row late while its attempt is starting", F.late, [], undefined, [{ find: LATE_LABEL, replace: '((0, case_machine_1.isOutcome)(phaseBefore) || phaseBefore === "starting") ? { ...row, state: "late" } : row' }]],
   ["a row taken after the manifest", F.rowTaken, [{ find: AFTER_MANIFEST, replace: "" }]],
   ["a second plan taken", F.planOnce, [{ find: 'if (state !== null)\n            return refused("already-planned");', replace: "" }]],
   ["a patch before the visit ends", F.patch, [], undefined, [{ find: 'return ended ? sourceReconstructed(record, event) : refuse("source-attempt-not-ended", "appliesTo");', replace: "return sourceReconstructed(record, event);" }]]

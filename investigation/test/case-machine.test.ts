@@ -262,7 +262,7 @@ test("a visit needs a control that met its criterion for the current configurati
   await assertCaughtBy("a merely recorded control", VISIT, () => checkMerelyRecorded(machineVariant({ find: met, replace: 'const controlMet = event.configuration === state.configuration && (event.result === "met" || event.result === "not_evaluated");' })));
   await assertCaughtBy("a control from another configuration", VISIT, () => checkOtherConfiguration(machineVariant({ find: met, replace: 'const controlMet = event.result === "met";' })));
   await assertCaughtBy("a control carried across a configuration change", VISIT, () =>
-    checkControlCarriedAcrossChange(machineVariant({ find: "configurationChanges: state.configurationChanges + 1, controlMet: false,", replace: "configurationChanges: state.configurationChanges + 1, controlMet: state.controlMet," }))
+    checkControlCarriedAcrossChange(machineVariant({ find: "configurationChanges: state.configurationChanges + 1,\n        controlMet: false,", replace: "configurationChanges: state.configurationChanges + 1,\n        controlMet: state.controlMet," }))
   );
 });
 
@@ -359,7 +359,7 @@ test("an exception covers one named visit, comes from the owner, and comes first
   await assertCaughtBy("an exception that is not spent", EXCEPTION, () =>
     checkExceptionCovers(
       machineVariant(
-        { find: "return accept(Object.assign(Object.assign({}, started), { exceptionFor: null }));", replace: "return accept(started);" },
+        { find: "return accept({ ...started, exceptionFor: null });", replace: "return accept(started);" },
         { find: "if (state.exceptionFor === slot)", replace: "if (state.exceptionFor !== null)" }
       )
     )
@@ -368,7 +368,7 @@ test("an exception covers one named visit, comes from the owner, and comes first
   await assertCaughtBy("an exception for a later visit", EXCEPTION, () => checkExceptionNotNext(machineVariant({ find: 'if (state.attempts.findIndex(({ phase }) => phase === "planned") !== index)\n        return refuse("exception-not-next");', replace: "" })));
   await assertCaughtBy("a second exception over a waiting one", EXCEPTION, () => checkExceptionPending(machineVariant({ find: 'if (state.exceptionFor !== null)\n        return refuse("exception-pending");', replace: "" })));
   await assertCaughtBy("an exception that survives a configuration change", EXCEPTION, () =>
-    checkExceptionClearedByChange(machineVariant({ find: "controlMet: false, controlMisses: 0, exceptionFor: null }));\n}\nfunction exceptionRecorded", replace: "controlMet: false, controlMisses: 0 }));\n}\nfunction exceptionRecorded" }))
+    checkExceptionClearedByChange(machineVariant({ find: "controlMet: false,\n        controlMisses: 0,\n        exceptionFor: null\n    });\n}\nfunction exceptionRecorded", replace: "controlMet: false,\n        controlMisses: 0\n    });\n}\nfunction exceptionRecorded" }))
   );
 });
 
@@ -411,13 +411,13 @@ const checkExploratory = (module: MachineModule) => {
 
 test("the exploratory mark stays through a later pass, a change and a close", async () => {
   checkExploratory(production);
-  await assertCaughtBy("no mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: "{ exceptionFor: event.slot, exploratory: true }", replace: "{ exceptionFor: event.slot }" })));
-  await assertCaughtBy("a later pass clearing the exploratory mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: "{ controlMet, controlMisses: 0 })", replace: "{ controlMet, controlMisses: 0, exploratory: false })" })));
+  await assertCaughtBy("no mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: "{ ...state, exceptionFor: event.slot, exploratory: true }", replace: "{ ...state, exceptionFor: event.slot }" })));
+  await assertCaughtBy("a later pass clearing the exploratory mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: "{ ...state, controlMet, controlMisses: 0 }", replace: "{ ...state, controlMet, controlMisses: 0, exploratory: false }" })));
   await assertCaughtBy("a change clearing the mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: "configurationChanges: state.configurationChanges + 1,", replace: "configurationChanges: state.configurationChanges + 1, exploratory: false," })));
-  await assertCaughtBy("a purge clearing the mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: "accept(Object.assign(Object.assign({}, state), { purge: result.manifest }))", replace: "accept(Object.assign(Object.assign({}, state), { purge: result.manifest, exploratory: false }))" })));
-  await assertCaughtBy("a completed case clearing the mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: 'Object.assign(Object.assign(Object.assign({}, state), GATE_AT_CLOSE), { closedBy: "completed" })', replace: 'Object.assign(Object.assign(Object.assign({}, state), GATE_AT_CLOSE), { closedBy: "completed", exploratory: false })' })));
+  await assertCaughtBy("a purge clearing the mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: "accept({ ...state, purge: result.manifest })", replace: "accept({ ...state, purge: result.manifest, exploratory: false })" })));
+  await assertCaughtBy("a completed case clearing the mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: '{ ...state, ...GATE_AT_CLOSE, closedBy: "completed" }', replace: '{ ...state, ...GATE_AT_CLOSE, closedBy: "completed", exploratory: false }' })));
   await assertCaughtBy("a close clearing the mark", EXPLORATORY, () => checkExploratory(machineVariant({ find: "const GATE_AT_CLOSE = { controlMet: false,", replace: "const GATE_AT_CLOSE = { exploratory: false, controlMet: false," })));
-  await assertCaughtBy("a mark from any recorded control", EXPLORATORY, () => checkExploratory(machineVariant({ find: "{ controlMet, controlMisses: 0 })", replace: "{ controlMet, controlMisses: 0, exploratory: true })" })));
+  await assertCaughtBy("a mark from any recorded control", EXPLORATORY, () => checkExploratory(machineVariant({ find: "{ ...state, controlMet, controlMisses: 0 }", replace: "{ ...state, controlMet, controlMisses: 0, exploratory: true }" })));
 });
 
 const BASELINE = "instrumented waits on baseline's rule";
@@ -590,7 +590,7 @@ test("instrumented waits on baseline's rule, which holds a floor it can count an
   await assertCaughtBy("no floor", BASELINE, () => checkBaselineFloor(machineVariant({ find: 'if (usable < baselineFloor(baseline))\n        return refuse("baseline-floor-unmet");', replace: "" })));
   await assertCaughtBy("a floor of one", BASELINE, () => checkBaselineFloor(machineVariant({ find: "return Math.min(2, baseline.length);", replace: "return 1;" })));
   await assertCaughtBy("a floor of two whatever was planned", BASELINE, () => checkBaselineFloor(machineVariant({ find: "return Math.min(2, baseline.length);", replace: "return 2;" })));
-  await assertCaughtBy("not_met leaving the case open", BASELINE, () => checkBaselineNotMet(machineVariant({ find: 'accept(closeWith(Object.assign(Object.assign({}, state), { baselineRule: "not_met" }), "failed", "baseline_not_met"))', replace: 'accept(Object.assign(Object.assign({}, state), { baselineRule: "not_met" }))' })));
+  await assertCaughtBy("not_met leaving the case open", BASELINE, () => checkBaselineNotMet(machineVariant({ find: 'accept(closeWith({ ...state, baselineRule: "not_met" }, "failed", "baseline_not_met"))', replace: 'accept({ ...state, baselineRule: "not_met" })' })));
   await assertCaughtBy("the rule from anyone", BASELINE, () => checkBaselineOwner(machineVariant({ find: 'function baselineRuleRecorded(state, event) {\n    if (!isOwner(event.by))\n        return refuse("owner-only");', replace: "function baselineRuleRecorded(state, event) {" })));
   await assertCaughtBy("the rule rewritten", BASELINE, () => checkBaselineOnce(machineVariant({ find: 'if (state.baselineRule !== "pending")\n        return refuse("baseline-rule-already-recorded");', replace: "" })));
   await assertCaughtBy("a rule in a plan with one arm", BASELINE, () => checkNoRuleInOneArm(machineVariant({ find: 'if (state.baselineRule === "not_applicable")\n        return refuse("no-baseline");', replace: "" })));
@@ -745,9 +745,9 @@ test("a cancel and a deadline never wait on cleanup", async () => {
   const waitsOn = 'if (state.attempts.some(({ cleanup }) => isCleanupUnresolved(cleanup)))\n        return refuse("cleanup-unresolved");';
   await assertCaughtBy("a cancel waiting on cleanup", NO_WAITING, () => checkCancelNeverWaits(machineVariant({ find: 'return accept(closeWith(state, "cancelled", "cancelled"));', replace: `${waitsOn}\n    return accept(closeWith(state, "cancelled", "cancelled"));` })));
   await assertCaughtBy("a deadline waiting on cleanup", NO_WAITING, () => checkDeadlineNeverWaits(machineVariant({ find: 'return accept(closeWith(state, "timed_out", "deadline"));', replace: `${waitsOn}\n    return accept(closeWith(state, "timed_out", "deadline"));` })));
-  await assertCaughtBy("a cancel resolving cleanup on paper", NO_WAITING, () => checkCancelNeverWaits(machineVariant({ find: 'return accept(closeWith(state, "cancelled", "cancelled"));', replace: 'return accept(closeWith(Object.assign(Object.assign({}, state), { attempts: state.attempts.map((attempt) => (attempt.cleanup === "pending" ? Object.assign(Object.assign({}, attempt), { cleanup: "confirmed" }) : attempt)) }), "cancelled", "cancelled"));' })));
+  await assertCaughtBy("a cancel resolving cleanup on paper", NO_WAITING, () => checkCancelNeverWaits(machineVariant({ find: 'return accept(closeWith(state, "cancelled", "cancelled"));', replace: 'return accept(closeWith({ ...state, attempts: state.attempts.map((attempt) => (attempt.cleanup === "pending" ? { ...attempt, cleanup: "confirmed" } : attempt)) }, "cancelled", "cancelled"));' })));
   await assertCaughtBy("a cancel counting a running attempt as failed", NO_WAITING, () => checkCancelNeverWaits(machineVariant({ find: 'closeWith(state, "cancelled", "cancelled")', replace: 'closeWith(state, "failed", "cancelled")' })));
-  await assertCaughtBy("a close leaving a slot planned", NO_WAITING, () => checkCancelNeverWaits(machineVariant({ find: 'if (attempt.phase === "planned")\n                return Object.assign(Object.assign({}, attempt), { phase: "not_started", configuration: state.configuration });', replace: "" })));
+  await assertCaughtBy("a close leaving a slot planned", NO_WAITING, () => checkCancelNeverWaits(machineVariant({ find: 'if (attempt.phase === "planned")\n                return { ...attempt, phase: "not_started", configuration: state.configuration };', replace: "" })));
 });
 
 const SUPERVISOR = "a supervisor's event ends a running attempt without the capture's help";
@@ -939,7 +939,7 @@ test("a start retry is counted in the state and capped, so the machine cannot lo
   await assertCaughtBy("a retry after the capture began", RETRIES, () => checkRetries(machineVariant({ find: 'function attemptStartRetried(state, event) {\n    const found = runnerEvent(state, event.by, event.slot);\n    if (typeof found === "string")\n        return refuse(found);\n    if (found.attempt.phase !== "starting")\n        return refuse("wrong-phase");', replace: 'function attemptStartRetried(state, event) {\n    const found = runnerEvent(state, event.by, event.slot);\n    if (typeof found === "string")\n        return refuse(found);' })));
   await assertCaughtBy("a count kept past the start", RETRIES, () => checkRetries(machineVariant({ find: '{ phase: "capturing", startRetries: 0 }', replace: '{ phase: "capturing" }' })));
   await assertCaughtBy("a count kept past a finish", RETRIES, () => checkRetries(machineVariant({ find: "return accept(closeIfDone(withAttempt(state, index, { phase, startRetries: 0 })));", replace: "return accept(closeIfDone(withAttempt(state, index, { phase })));" })));
-  await assertCaughtBy("a count kept past a close", RETRIES, () => checkRetries(machineVariant({ find: "{ phase: runningOutcome, startRetries: 0 }", replace: "{ phase: runningOutcome }" })));
+  await assertCaughtBy("a count kept past a close", RETRIES, () => checkRetries(machineVariant({ find: "{ ...attempt, phase: runningOutcome, startRetries: 0 }", replace: "{ ...attempt, phase: runningOutcome }" })));
   await assertCaughtBy("a count kept past a reconcile", RETRIES, () => checkRetries(machineVariant({ find: '{ phase: "failed", cleanup: "unconfirmed", startRetries: 0 }', replace: '{ phase: "failed", cleanup: "unconfirmed" }' })));
 });
 
@@ -965,8 +965,8 @@ test("one configuration change, with each attempt recording what it ran under", 
   await assertCaughtBy("a second change", CONFIGURATION, () => checkConfiguration(machineVariant({ find: 'if (state.configurationChanges >= exports.MAX_CONFIGURATION_CHANGES)\n        return refuse("configuration-change-spent");', replace: "" })));
   await assertCaughtBy("a change to the same configuration", CONFIGURATION, () => checkConfiguration(machineVariant({ find: 'if (event.configuration === state.configuration)\n        return refuse("configuration-unchanged");', replace: "" })));
   await assertCaughtBy("an attempt with no configuration recorded", CONFIGURATION, () => checkConfiguration(machineVariant({ find: '{ phase: "starting", cleanup: "pending", configuration: state.configuration }', replace: '{ phase: "starting", cleanup: "pending" }' })));
-  await assertCaughtBy("an unstarted slot with no configuration recorded", CONFIGURATION, () => checkConfiguration(machineVariant({ find: '{ phase: "not_started", configuration: state.configuration }', replace: '{ phase: "not_started" }' })));
-  await assertCaughtBy("a change rewriting what already ran", CONFIGURATION, () => checkConfiguration(machineVariant({ find: "configuration: event.configuration, configurationChanges: state.configurationChanges + 1,", replace: "configuration: event.configuration, attempts: state.attempts.map((attempt) => Object.assign(Object.assign({}, attempt), { configuration: attempt.configuration === null ? null : event.configuration })), configurationChanges: state.configurationChanges + 1," })));
+  await assertCaughtBy("an unstarted slot with no configuration recorded", CONFIGURATION, () => checkConfiguration(machineVariant({ find: '{ ...attempt, phase: "not_started", configuration: state.configuration }', replace: '{ ...attempt, phase: "not_started" }' })));
+  await assertCaughtBy("a change rewriting what already ran", CONFIGURATION, () => checkConfiguration(machineVariant({ find: "configuration: event.configuration,\n        configurationChanges: state.configurationChanges + 1,", replace: "configuration: event.configuration, attempts: state.attempts.map((attempt) => ({ ...attempt, configuration: attempt.configuration === null ? null : event.configuration })), configurationChanges: state.configurationChanges + 1," })));
 });
 
 const CLEANUP = "cleanup moves forward only, once an attempt has ended";

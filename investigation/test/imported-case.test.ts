@@ -264,11 +264,11 @@ for (const [name, edits] of [
   ["a fact link that drops the reading's limits", [{ find: '"limits" in reading ? [...new Set([...row.limits, ...limitsOfReading(reading)])] : row.limits', replace: "row.limits" }]],
   ["a fact retraction that takes a held unknown id", [{ find: 'if (event.unknown !== null && isIdTaken(c, event.unknown.id))\n        return refuse("id-taken", "unknown.id");', replace: "" }]],
   ["an assertion retraction that takes a held unknown id", [{ find: 'if (claim.status === "retracted")\n        return refuse("assertion-already-retracted", "assertion");\n    if (isIdTaken(c, event.unknown.id))\n        return refuse("id-taken", "unknown.id");', replace: 'if (claim.status === "retracted")\n        return refuse("assertion-already-retracted", "assertion");' }]],
-  ["a retracted assertion that keeps no unknown", [{ find: "existing)), unknowns: [...c.unknowns, unknownFrom(event.unknown)] }) };", replace: "existing)) }) };" }]],
+  ["a retracted assertion that keeps no unknown", [{ find: "existing)), unknowns: [...c.unknowns, unknownFrom(event.unknown)] } };", replace: "existing)) } };" }]],
   ["an assertion that a cite accepts", [{ find: 'if (claim.kind === "assertion")\n        return refuse("cites-assertion", "cites");', replace: "" }]],
-  ["a reaffirm that keeps the flag", [{ find: 'review: "current", flags: [], reaffirmations: claim.reaffirmations + 1 });', replace: 'review: "current", reaffirmations: claim.reaffirmations + 1 });' }]],
+  ["a reaffirm that keeps the flag", [{ find: 'review: "current", flags: [], reaffirmations: claim.reaffirmations + 1 };', replace: 'review: "current", reaffirmations: claim.reaffirmations + 1 };' }]],
   ["a reaffirm with no cites", [{ find: 'if (claim.review !== "needs_review")\n        return refuse("not-flagged", "interpretation");\n    if (event.cites.length === 0)\n        return refuse("interpretation-needs-cites", "cites");', replace: 'if (claim.review !== "needs_review")\n        return refuse("not-flagged", "interpretation");' }]],
-  ["a sequence that does not advance", [{ find: "return result.ok ? { ok: true, case: Object.assign(Object.assign({}, result.case), { claimSeq: atSeq }) } : result;", replace: "return result;" }]]
+  ["a sequence that does not advance", [{ find: "return result.ok ? { ok: true, case: { ...result.case, claimSeq: atSeq } } : result;", replace: "return result;" }]]
 ] as const) {
   test(`the walk catches ${name}`, async () => {
     const drifted = variant(...edits);
