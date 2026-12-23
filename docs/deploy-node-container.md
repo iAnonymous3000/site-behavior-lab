@@ -53,20 +53,25 @@ docker build \
   --build-arg NEXT_PUBLIC_SITE_BEHAVIOR_LAB_LIBRARY_ORIGIN=https://scan.example.org \
   --build-arg NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY= \
   -t site-behavior-lab .
-docker run --rm -p 3000:3000 \
+docker run --rm -p 127.0.0.1:3000:3000 \
   --env-file .env.production \
   -v site-behavior-lab-reports:/var/lib/site-behavior-lab/reports \
   site-behavior-lab
 ```
+A reverse proxy on another host needs a private interface binding and a
+firewall that permits only that proxy. During a graceful server shutdown,
+allow for an active online investigation to drain within its 12-minute
+budget. A shorter platform grace period can interrupt it.
 
 The three `NEXT_PUBLIC_` arguments are baked into the client bundle and cannot
 be changed at run time. Without them the `Dockerfile` falls back to this
 project's own values: canonical URLs and social cards name
 `scan.sitebehavior.org`, `/status/` compares your build against
 `sitebehavior.org`, and the bundle carries this project's Turnstile site key.
-For B1 the library origin is the container's own origin; for B2 it is your
-Pages origin. Pass your own Turnstile site key instead of the empty one if you
-gate with Turnstile (step 3).
+Set the library origin to the container origin for B1 and to your Pages
+origin for B2. It also determines where v3 report pages link to the
+published Markdown summary and JSON. Use your own Turnstile site key
+if you enable Turnstile (step 3).
 
 Validate the container path end to end before exposing it:
 
@@ -92,7 +97,7 @@ Start from [.env.example](../.env.example). For a public-but-safe deployment:
 | `SITE_BEHAVIOR_LAB_REPORT_STORE_OPERATION_TIMEOUT_MS` | `30000` | Whole publication/pruning deadline, including mutation-queue wait, listing, and bounded physical deletes. Values are capped at two minutes. |
 | `SITE_BEHAVIOR_LAB_SCANNER_EGRESS` | a reviewed public label, or the committed-r2 alias `controlled-self-hosted` | Shown in report methodology and JSON export. The alias emits the generic public label. Put the stable region in `SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION`; other unreviewed labels are canonicalized and degrade health. |
 | `SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS` | `1` | **Only** once Cloudflare fronts the origin and you block direct origin access (step 3). The per-client limits then key on the rightmost `X-Forwarded-For` entry and ignore `X-Real-IP`; without a trusted proxy this lets clients spoof their rate-limit identity. Left unset, every caller shares one bucket (20 scan tokens a minute in total). |
-| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | `0` (or `1`) | **No longer read:** no application code reads it since the retired `POST /api/scan` route and its `/api/scans/:jobId` polling were removed, and a live scan answers in one `POST /api/v3/scan` request. The Containers front Worker still sets it to `1` for the container, where it has no effect. The rest of this row describes the design. `1` returns `202 + jobId` so long scans do not hold the HTTP connection. With durable jobs off, execution remains single-process/in-memory and is suitable for one node. |
+| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | unset | **No longer read:** Retired with `POST /api/scan` and job polling. A live scan now answers in one `POST /api/v3/scan` request. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:** restart-safe jobs belonged to the retired `POST /api/scan` route and its private Node routes, so setting this flag to `1` starts no job. The rest of this row describes the design. Cloudflare Containers only. `1` makes the Durable Object the restart-safe queue authority. Its encrypted payload, execution state, and persistent drain schedule commit before `202`; work uses oldest-first fenced leases with at most two attempts. Requires async scans, R2/public-r2 readiness, every setting below, the live privacy disclosure, and the no-polling lease-expiry gate. The committed deployment config stays `0` until those checks pass. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY` | unset | **Worker-only secret:** canonical base64url encoding of exactly 32 random bytes for application AES-256-GCM encryption. Never expose it publicly or forward it into Node. Drain the 75-minute active-job window before rotating unless the deployed code explicitly supports both key versions. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS_INTERNAL_TOKEN` | unset | **Separate Worker-to-Node secret**, forwarded only to authenticate the private prepare/execute/heartbeat/publication/reconciliation channel. Never reuse the public scan token, Turnstile secret, R2 credentials, or encryption key. |
@@ -148,7 +153,10 @@ guard cannot reach `169.254.169.254` even if an egress rule is misconfigured.
 
 **Skip this for B1, the container already serves the UI at its own origin.** Do
 this only to add a separate cached Pages marketing/gallery door. Build the Pages
-artifact pointing at the container origin:
+artifact pointing at the container origin. Before committing the build
+inputs, replace `https://scan.sitebehavior.org` in the `connect-src`
+directive of [public/_headers](../public/_headers) with the exact scanner
+origin. Otherwise the browser blocks the API even when CORS is correct.
 
 ```bash
 NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE=https://scan.example.org \

@@ -126,6 +126,29 @@ test("the production Worker refuses a client past the ingress preflight ceiling 
     assert.deepEqual(await ingressState(), { preflights: start.preflights + 2, peeks: 0 });
 
     // The Worker supplies its own revision, even if the scanner says otherwise.
+    const posture = async (method: "POST" | "DELETE") => {
+      const changed = await mf!.dispatchFetch("https://scanner.invalid/__harness/old-container", { method });
+      assert.equal(changed.status, 204);
+      const result = await mf!.dispatchFetch("https://scanner.invalid/api/health", {
+        headers: { "cf-connecting-ip": "203.0.113.24" }
+      });
+      return await result.json() as {
+        status: string; scansAvailable: boolean; openAccess: boolean;
+        checks: { scanAccess: string; v3Readiness: string }; warnings: string[];
+      };
+    };
+    const stale = await posture("POST");
+    assert.equal(stale.status, "degraded");
+    assert.equal(stale.openAccess, false);
+    assert.equal(stale.scansAvailable, false);
+    assert.equal(stale.checks.scanAccess, "refused");
+    assert.equal(stale.checks.v3Readiness, "unavailable");
+    assert.ok(stale.warnings.some(w => w.includes("still requires an access key")));
+    const replaced = await posture("DELETE");
+    assert.equal(replaced.openAccess, true);
+    assert.equal(replaced.scansAvailable, true);
+    assert.equal(replaced.checks.v3Readiness, "ready");
+
     const health = async (index: number) => mf!.dispatchFetch(
       "https://scanner.invalid/" + (index % 2 ? "%61pi/health/" : "api/health"),
       { method: index % 2 ? "HEAD" : "GET", headers: { "cf-connecting-ip": "203.0.113.23" } }

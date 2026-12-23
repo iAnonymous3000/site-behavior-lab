@@ -309,20 +309,19 @@ It does not rewrite v3 shares under `v3/reports/`.
 
 Do not deploy a stricter managed-report provenance gate before retained R2
 shares have matching public bytes and sidecars. If the stricter reader is
-already live, treat this as an incident: pause promotion and gate scanner writes
-before running inventory. A successful new save may prune metadata-free legacy
-objects, and an old writer left active during remediation can create a report
-outside the preflight worklist.
+already live, pause promotion and identify every active writer before inventory.
+An older save can prune metadata-free objects or introduce a new legacy share.
 
 1. Pause automatic production promotion by setting the repository Actions
    variable `SITE_BEHAVIOR_LAB_PROMOTION_PAUSED=1`. Do not advance
    `production` until the final dry run below is clean.
-2. Gate new scans by setting a temporary, strong
-   `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` secret on the scanner (or equivalently
-   block `POST /api/v3/scan` at the edge), then confirm `/api/health` reports
-   `authenticated: true` and `openAccess: false`. Keep the gate in place for
-   this entire procedure. Wait for every scan accepted before the gate to
-   finish; a scan still running can write R2 after ingress is closed.
+2. Since `ac24536e` the live scanner writes no new shares under `reports/`.
+   If any **older** writer still serves traffic, gate its legacy write routes
+   (including `POST /api/scan`) or set a strong temporary
+   `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` and verify the restriction.
+   Wait for every scan accepted before the gate to finish and stop any
+   other writers to this prefix throughout the
+   migration. Blocking `POST /api/v3/scan` alone leaves old writers untouched.
 3. Determine the exact `SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS` used by the
    legacy writer. Its default was `7`. If that value changed while the retained
    legacy population was being written, stop and establish object-specific
@@ -381,22 +380,63 @@ dry-run, apply, and final dry-run JSON receipts and require the apply transition
 counts to equal preflight and the final counts to be zero. Pass the historical
 max age explicitly (the shown value is the legacy default):
 
+Use a dedicated Bash session with `jq`, an unused loopback port and no
+`.dev.vars` override. Keep the receipts outside the checkout. Run this block
+first. It waits for the local listener and saves only a preview.
+
 ```bash
-TOKEN=$(openssl rand -hex 32)
-npx wrangler dev --remote -c wrangler.r2-remediation.jsonc --port 8791 \
-  --var "SITE_BEHAVIOR_LAB_R2_REMEDIATION_APPLY_TOKEN:$TOKEN" \
-  --var "SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS:7" &
-DEV_PID=$!
-
-curl --fail-with-body http://127.0.0.1:8791/
-curl --fail-with-body -X POST \
-  -H "Authorization: Bearer $TOKEN" \
-  http://127.0.0.1:8791/apply
-curl --fail-with-body http://127.0.0.1:8791/
-
-kill "$DEV_PID"
-unset TOKEN
+set -euo pipefail
+set +x
+umask 077
+receipts=$(mktemp -d "${TMPDIR:-/tmp}/sbl-preview.XXXXXXXX")
+printf 'Private receipts in %s\n' "$receipts"
+cleanup_sbl_preview() {
+  if [[ -n "${preview_pid:-}" ]]; then
+    kill "$preview_pid" 2>/dev/null || true
+    wait "$preview_pid" 2>/dev/null || true
+  fi
+  rm -f "$receipts/apply.env" "$receipts/auth.header"
+}
+trap cleanup_sbl_preview EXIT
+token=$(openssl rand -hex 32)
+printf 'SITE_BEHAVIOR_LAB_R2_REMEDIATION_APPLY_TOKEN=%s\n' "$token" > "$receipts/apply.env"
+printf 'Authorization: Bearer %s\n' "$token" > "$receipts/auth.header"
+unset token
+node node_modules/wrangler/bin/wrangler.js dev --remote -c wrangler.r2-remediation.jsonc \
+  --ip 127.0.0.1 --port 8791 --show-interactive-dev-session=false \
+  --env-file "$receipts/apply.env" --var "SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS:7" &
+preview_pid=$!
+endpoint=http://127.0.0.1:8791
+curl --silent --show-error --fail-with-body --retry-connrefused --retry 20 --retry-delay 1 \
+  --retry-max-time 30 --output "$receipts/preview.json" "$endpoint/"
+kill -0 "$preview_pid"
+jq -e 'select(.mode=="dry-run" and .ready and .issues==0)' "$receipts/preview.json"
 ```
+
+**Stop here and review the saved preview.** Check the bucket, inventory,
+historical lifetime, proposed rewrites and redaction changes against the
+approved migration. Leave published corpus evidence and pinned sidecars
+untouched. If anything is unexpected, exit this shell and investigate.
+With authorization for the reviewed writes, run this separate block in the
+same session. A failed apply can leave partial writes. Keep writers stopped,
+retain the receipts and inspect the bucket before trying again.
+
+```bash
+kill -0 "$preview_pid"
+jq -e '.mode=="dry-run" and .ready and .issues==0 and .rewrites>0' "$receipts/preview.json"
+curl --fail-with-body --header "@$receipts/auth.header" --request POST \
+  --output "$receipts/apply.json" "$endpoint/apply"
+jq -e --slurpfile before "$receipts/preview.json" \
+  '.mode=="apply" and .ready and .issues==0 and .applied==$before[0].rewrites
+   and .readbacks==.applied and .transitionAudit==$before[0].transitionAudit' "$receipts/apply.json"
+curl --fail-with-body --output "$receipts/final.json" "$endpoint/"
+jq -e '.mode=="dry-run" and .ready and .issues==0 and .rewrites==0' "$receipts/final.json"
+exit
+```
+
+If the preview already has zero rewrites and zero issues, keep it as the
+read-only receipt and exit. Archive the JSON files privately before temporary
+storage is reclaimed.
 
 For a metadata-free report with no sidecar, the planner derives `createdAt` from
 the R2 object's original `uploaded` (the R2/HTTP Last-Modified clock) and
@@ -416,14 +456,14 @@ sidecar. Managed-reader and redaction fixed-point checks run after readback.
 These checks detect a missed in-flight write; the write gate is what prevents a
 new write in the remaining interval between the barrier and PUTs.
 
-Keep the scan gate in place while the compatible revision passes CI. Then clear
-`SITE_BEHAVIOR_LAB_PROMOTION_PAUSED` and rerun CI on `main`, allowing that exact
-tested SHA to advance `production` and deploy through the normal path. After the
-new live SHA and health are verified, run `GET /` once more and require
-`issues: 0` and `rewrites: 0` (expired legacy objects may still be counted and
-remain skipped). Only then remove the temporary scan token and deliberately
-restore the intended public posture. There must be no ungated old-writer window
-between remediation and rollout.
+Keep any legacy write gate in place while the compatible revision passes CI.
+After the authorized promotion and deployment, verify the live SHA, then
+repeat the preview and require `issues: 0` and `rewrites: 0` (expired legacy
+objects can still be counted). Only then remove the temporary key. Replace
+any container started with that key, because a running process keeps its
+original environment. Check health again and confirm a permitted scan
+through the public UI or the Production Health synthetic before declaring
+public access restored. The synthetic does not test a visitor challenge.
 
 This is a coordinated cutover, not a claim that live R2 is already remediated.
 The repository can prove the planner and local corpus path; only the operator
@@ -436,25 +476,31 @@ SHA rather than reopening an old-writer window.
 
 For the reference deployment, use [the tested image
 workflow](#production-deployment-from-the-tested-image). Leave automatic
-Workers Builds off. For an independent deployment, review the build
-origin, Worker name and bindings, then run the wrapper's `--check` on
-a clean revision with your own configuration. Never use the reference
-project's credentials, domains, or buckets for a fork.
+Workers Builds off. Never use the reference project's credentials, domains,
+or buckets for a fork.
 
-## 5. Point the existing Pages site at it
+For an independent deployment, copy the reviewed configuration to a root-level
+file such as `wrangler.container.self.jsonc`. Set your own bindings, domains,
+image defaults and secrets, keeping the secrets out of Git. Commit the
+configuration, check it with
+`node scripts/deploy-container.mjs --check --config wrangler.container.self.jsonc`
+and deploy it with
+`node scripts/deploy-container.mjs --config wrangler.container.self.jsonc`.
+The reference production configuration requires the signed image receipt and
+tested Worker through [the deployment workflow](#production-deployment-from-the-tested-image).
 
-In the Cloudflare **Pages** project (sitebehavior.org) production env, set and redeploy:
+## 5. Connect Pages to the scanner
 
-```
-NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE = https://scan.sitebehavior.org
-```
+For the reference site the `pages` job in [CI](../.github/workflows/ci.yml)
+sets `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE` and the public
+`NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY`. Promotion ships the
+tested export through **Deploy Tested Pages**. Editing the Pages dashboard
+cannot change an already compiled bundle.
 
-No code change, the UI reads `/api/health` and lights up the **Shields** and GPC toggles.
-The scanner's browser CORS allow-list is preconfigured to `https://sitebehavior.org` via
-the `SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN` var in `wrangler.container.jsonc` (the front Worker
-forwards it into the container); edit that var if your Pages origin differs, or set it to
-`*` for an open scanner. For an open scanner also add `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_OPEN_ACCESS=1`
-to the Pages build; for Turnstile add `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY=<site-key>`.
+For a separate site, set the API origin and site key at build time. Allow
+the scanner origin in `connect-src` in [public/_headers](../public/_headers)
+and set the Worker's `SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN` to the exact UI
+origin. Verify `/api/health` and the GPC and Shields controls in the browser.
 
 ## 6. Security: the SSRF backstop is weaker here, gate accordingly
 
@@ -484,11 +530,20 @@ Shields comparison, and confirms a
 link-local SSRF target (`169.254.169.254`) is refused. Each scan is one synchronous
 `POST /api/v3/scan` request:
 
+Use a gated scanner with approved targets only. For the open public scanner,
+follow [the visitor verification steps](go-live-public-scanner.md#verify).
+
 ```bash
-SCAN_BASE_URL=https://scan.sitebehavior.org \
-  SMOKE_SCAN_ACCESS_TOKEN=<the scan token> \
-  SMOKE_EXPECTED_STORAGE=r2 \
-  npm run test:smoke:scanner
+(
+  set -euo pipefail
+  set +x
+  printf 'Gated scanner access token: ' >&2
+  IFS= read -r -s SMOKE_SCAN_ACCESS_TOKEN
+  printf '\n' >&2
+  export SMOKE_SCAN_ACCESS_TOKEN
+  SCAN_BASE_URL='https://<gated-scanner-origin>' SMOKE_EXPECTED_STORAGE=r2 \
+    npm run test:smoke:scanner
+)
 ```
 
 R2 is the smoke default. A self-host intentionally using a filesystem store must
@@ -594,13 +649,16 @@ digests; it does not replace the underlying receipts.
    reviewed. Cloudflare Containers internet-disable/interception is not a drop-in
    control for the current raw-TCP proxy path.
 
-The reference deployment satisfied the first three receipts on 2026-07-29. It
+The 2026-07-29 receipts describe the routes and infrastructure in use then. The deployment
 proved the combined WAF ceiling on both `POST /api/scan` and
 `GET /api/scan/admission` at ten requests per ten seconds per IP with a
 ten-second block. For each route, the eleventh bounded invalid request received
 `429` plus `Retry-After: 10`, Security Events matched
 `scan-api-rate-limit` to the exact method and path, and the ordinary application
-`400` returned after the block expired. A bounded seven-day Workers
+`400` returned after the block expired. Both routes have since been retired. Receipt 1
+remains open for the v3 routes until both have current evidence.
+
+A bounded seven-day Workers
 Observability dashboard query returned 80 visible `/api/health` matches spanning
 dashboard timestamps `2026-07-22 18:23` through `2026-07-29 11:25`; a separate
 `/reports/` query returned eight visible matches spanning `2026-07-22 13:04`

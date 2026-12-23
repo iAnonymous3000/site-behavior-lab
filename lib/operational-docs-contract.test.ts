@@ -63,7 +63,7 @@ test("operations docs distinguish the active synthetic from the active required 
   }
 });
 
-test("current operator docs record the fresh WAF and seven-day log receipts", () => {
+test("operator docs distinguish the historical WAF and seven-day log receipts from current v3 coverage", () => {
   const readme = source("README.md");
   // The receipts moved out of the README into the operations document on
   // 2026-09-02; the README keeps only the one-paragraph posture summary,
@@ -121,6 +121,11 @@ test("current operator docs record the fresh WAF and seven-day log receipts", ()
     assert.doesNotMatch(document, /fresh historical seven-day[\s\S]{0,60}(?:required|pending)/i);
     assert.doesNotMatch(document, /recovery-route WAF[\s\S]{0,40}(?:missing|pending|required)/i);
   }
+
+  assert.match(containerRunbook, /Both routes have since been retired\. Receipt 1\s+remains open for the v3 routes/);
+  assert.match(containerRunbook, /--output "\$receipts\/preview\.json"[\s\S]*Stop here and review[\s\S]*--request POST[\s\S]*--output "\$receipts\/final\.json"/);
+  assert.match(goLive, /Deploy Tested Pages/);
+  assert.match(goLive, /Deploy Tested Container/);
 
   // The README states none of this since 2026-11-16: it points to
   // docs/operations.md, which is pinned here. It may still never call the
@@ -976,7 +981,7 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
       [
         "| `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:**",
         "| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:**",
-        "| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | `0` (or `1`) | **No longer read:**",
+        "| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | unset | **No longer read:**",
         "## 7. Roll out durable execution (Cloudflare Containers only) **No longer runs.**",
         "The Phase-2 path and the scheduled rescans described next depended on the retired `POST /api/scan` route or on the private Node routes removed with it, and no longer run.",
         "neither state means durable jobs or watches can run: both are computed from configuration, not from the routes."

@@ -938,7 +938,10 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
 3. **Set the open-access vars** in `wrangler.container.jsonc` (check
    `SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS=1` and the optional per-minute /
    per-day limits). Make sure **no** `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` secret is set on this
-   Worker, a token forces the gated posture.
+   Worker. A token forces the gated posture.
+   If you removed a temporary key, replace any container started with it.
+   Running containers retain their original environment. Verify a new scan
+   before announcing public access.
 
 4. **Set the Turnstile secret** so the gate verifies tokens:
 
@@ -956,8 +959,10 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
    both routes. Preserve the dated legacy WAF receipts below as history.
    They do not establish coverage of the current endpoints.
 
-7. **Point the public site at the scanner.** Rebuild and deploy Cloudflare Pages
-   with:
+7. **Point the public site at the scanner.** The reference site uses the
+   `pages` job of [CI](../.github/workflows/ci.yml). The promotion workflow
+   ships the tested export. Pages dashboard changes cannot rewrite it.
+   Set these variables in the build that creates your site's artifact.
 
    - `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE` = the scanner origin
    - `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY` = the Turnstile **site
@@ -1071,19 +1076,12 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
 
 ## Sharing live-scan results
 
-A freshly scanned report is stored in R2 and served by the scanner's own Node
-app, so its permalink lives on the **scan API origin**, not the static Pages
-site (which only pre-renders the committed corpus). With the public site pointed
-at the scanner, the report's Share button and "Post on X" / "Copy post" actions
-resolve to:
-
-```
-https://scan.sitebehavior.org/reports/<id>
-```
-
-That link renders the full report (request log, findings, Shields diff) for
-anyone, backed by R2. Downloading the JSON/CSV still works as an offline,
-re-uploadable copy.
+Fresh share links use the scanner's origin, for example
+`https://scan.sitebehavior.org/v3/reports/<id>`. Anyone with the link can
+open the unlisted report until its expiry. Save the JSON before it expires
+to retain the evidence. The public library serves the published corpus
+separately. The earlier `/reports/:id` and `/api/reports/:id` routes serve
+historical reports.
 
 Runtime report HTML/RSC, the printable rendering, and both generated social-card
 routes are deliberately request-rendered: each request re-reads R2 and applies
@@ -1093,12 +1091,12 @@ store and charges all four representations in one atomic Durable Object
 namespace before it forwards to Node: 120 reads per client and 1,200 reads
 globally per fixed minute. Both a per-client and a global refusal leave every
 counter unchanged, and 429 or fail-closed 503 responses are `no-store`. Any
-method other than `GET`/`HEAD` on `/reports/*` is answered 405 at the edge and
+method other than `GET`/`HEAD` on `/v3/reports/*` or `/reports/*` is answered 405 at the edge and
 never forwarded: Next renders a page for a `POST` too, so a forwarded one would
 have bought the full read and render with the quota never consulted.
 
-The report JSON (`/api/reports/:id`) and the PDF export
-(`/api/reports/:id/pdf`) are charged the same way. Each has a per-client
+The report JSON (`/api/v3/reports/:id`) and the PDF export
+(`/api/v3/reports/:id/pdf`) are charged the same way. Each has a per-client
 bucket of its own, so a client's read of one kind never spends its allowance
 for another, and the two share one global bucket, apart from the pages':
 
@@ -1144,14 +1142,11 @@ For the link to **unfurl with its Open Graph / X card** (headline + key counts),
 the scanner image must be built with the public origin baked in, because
 `NEXT_PUBLIC_*` values are inlined by `next build`:
 
-- The committed Dockerfile already defaults
-  `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://scan.sitebehavior.org`, because
-  Workers Builds does not pass custom Docker build arguments. Self-hosters on a
-  different public origin must override that build argument in their own image
-  build.
-
-Without it, shared links still render the report; they just won't show a card
-image.
+- The committed Dockerfile defaults to
+  `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://scan.sitebehavior.org`.
+  Use your own HTTPS origin when building an independent image.
+  Set `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_LIBRARY_ORIGIN` to your public library
+  for the links from published v3 report pages.
 
 ## Roll back
 
@@ -1187,23 +1182,15 @@ hard failure when the tested SHA is no longer reachable from `main`. CI owns
 the direct path because runs dispatched by repo-writing workflows with
 `GITHUB_TOKEN` do not reliably cascade into a third `workflow_run`.
 
-One-time dashboard setup (no API token needed):
-
-1. Cloudflare Pages project **sitebehavior.org**: Settings > Builds &
-   deployments > production branch = `production`; either disable
-   non-production (preview) branch builds or protect every preview with
-   Cloudflare Access. The reference deployment disables automatic previews and
-   keeps existing previews Access-protected.
-2. The scanner's **Workers Builds** (wrangler.container.jsonc project):
-   Settings > Builds > branch = `production`; disable non-production branch
-   builds.
-
-Current reference state (2026-09-05): scanner non-production builds are disabled.
-Pages automatic preview deployments are disabled; existing preview deployments
-remain Access-protected. Enable build caching in both
-projects. The Pages wrapper maps only Webpack/SWC compiler data into the
-provider's cached `.next/cache` directory; it still regenerates the schema,
-report manifest, corpus statistics, deployment receipt, and exported pages.
+Production pushes trigger [Deploy Tested Pages](../.github/workflows/deploy-pages.yml)
+and [Deploy Tested Container](../.github/workflows/deploy-container.yml).
+Keep automatic provider builds disabled so a second build cannot replace
+the attested artifacts. Retain the settings recorded on 2026-09-05.
+Scanner non-production builds are disabled, Pages automatic preview
+deployments are disabled and existing preview deployments remain
+Access-protected. Recheck those settings when changing providers or branches.
+See [the deployment guide](deploy-cloudflare-containers.md) for
+the deployment credentials, branch restrictions and live checks.
 
 Require TLS 1.2 or newer on the `sitebehavior.org` zone, retaining TLS 1.3.
 Verify the scanner hostname independently: Pages has its own TLS floor.

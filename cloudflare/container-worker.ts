@@ -3948,8 +3948,12 @@ async function patchHealthResponse(response: Response, env: Env, signal?: AbortS
         allowUnauthenticated: env.SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS,
         turnstileSecret: env.TURNSTILE_SECRET_KEY
       });
+      // A running container keeps its original environment. Removing the
+      // Worker secret alone cannot open a container that still requires it.
+      const staleContainerGate = !gate.authenticated &&
+        (health.authenticated === true || health.checks.scanAccess === "configured");
       health.authenticated = gate.authenticated;
-      health.openAccess = gate.openAccess;
+      health.openAccess = gate.openAccess && !staleContainerGate;
       health.turnstile = gate.turnstile;
       // A configuration that refuses EVERY scan must never present as a green
       // scanner: surface the exact fail-closed reasons and degrade the status.
@@ -3961,6 +3965,10 @@ async function patchHealthResponse(response: Response, env: Env, signal?: AbortS
         turnstileSecret: env.TURNSTILE_SECRET_KEY,
         acceptNoTurnstileRisk: env.SITE_BEHAVIOR_LAB_ACCEPT_NO_TURNSTILE_RISK
       });
+      if (staleContainerGate) {
+        refusals.push("The scanner container still requires an access key. Replace it before reopening public scans.");
+        health.checks.v3Readiness = "unavailable";
+      }
       health.scansAvailable = scansAvailableAfterEdgeOverlay(health.scansAvailable, refusals);
       health.checks = withPublicScanAccessCheck(health.checks, gate, refusals);
       const durableJobs = await durableJobsEdgeHealthCheck(health.checks, env);

@@ -13,10 +13,9 @@
 > published Shields-diff evidence corpus) with its scan-API base pointed at the
 > container. The Cloudflare **Browser Run Worker** is retired: its
 > preflight-only DNS check cannot pin the browser's eventual connection, so its
-> deployment was deleted from Cloudflare on 2026-07-09. The code stays in-repo only
-> for gated legacy self-hosting and ships with no `workers.dev` alias; it is not a
-> production fallback or a second live lane. The analysis below is the
-> decision record that led to Option B, keep it. Production currently routes to
+> deployment was deleted from Cloudflare on 2026-07-09. The implementation
+> has also been removed. The analysis below records the decision that
+> led to Option B. Production currently routes to
 > one warm singleton container. Bounded durable-execution sharding was
 > implemented behind its own flag, but it routed only restart-safe jobs, which
 > no longer run since the retired `POST /api/scan` route and its private Node
@@ -76,7 +75,7 @@ volume. Cloudflare WAF rate rules front the endpoint.
 ### Option B, Node-container scanner, Cloudflare for edge + storage (recommended)
 
 Run the **Node/Playwright scanner as a container** behind a trusted reverse proxy
-(the path already documented in the README "Production Deployment" section). Keep
+(see [Node container deployment](deploy-node-container.md)). Keep
 Cloudflare in front for the **static UI, CDN, WAF, and report store** (R2). The
 Browser Run code has now been deleted outright rather than kept as a gated edge
 fallback or part of the production topology.
@@ -141,14 +140,9 @@ sharding were retired with `POST /api/scan` on 2026-11-26):
    provisioned. Keep filesystem for local development. Atomic per-client quotas
    come from the front Worker's Durable Object SQLite transaction, backed by WAF
    and the existing in-process Node limits.
-3. **Corpus activation (P3).** Independent of topology, expand
-   [public/featured-sites.json](../public/featured-sites.json) (81 curated sites)
-   and run the featured-scan workflow. Repository-dispatch production is
-   unconditionally r2; the scheduled refresh is r2 once the controlled runner
-   variable `FEATURED_RUNNER_LABEL` is configured and otherwise takes a loudly
-   disclosed frozen-v1 fallback. Deliberate frozen v1 is an explicit manual
-   compatibility lane. The committed corpus has cleared
-   `CORPUS_MIN_SAMPLE = 50`, so corpus-relative percentiles are active.
+3. **Corpus activation (P3), retired.** The [featured corpus history](featured-corpus-r2-rollout.md)
+   records the former refresh process. No workflow now appends to the
+   committed historical corpus.
 4. **Shields diff (P4).** Already in the Node path under Option B, surface it as a
    first-class public comparison mode; no Worker port needed.
 5. **Durable async jobs (P5).** Retired: both phases depended on the retired
@@ -182,7 +176,7 @@ When two container revisions overlap against shared R2 (and optionally shared D1
   backward for upgraded readers.
 - **Immutable digest-addressed seed blobs and fenced D1 writes:** When a newer
   manifest corrects an existing seed report ID, hydration writes the new bytes to
-  `v3/reports/<reportId>.<reportDigest>.json`, advances the D1 generation watermark
+  `v3/corpus/reports/<reportId>.<reportDigest>.json`, advances the D1 generation watermark
   before mutating rows, and fences every D1 `INSERT`/`UPDATE`/`DELETE` on
   `seed_manifest_generated_at <= effectiveManifestIso`. Upgraded readers resolve
   `meta.r2Key` first and verify the stored canonical digest against D1.

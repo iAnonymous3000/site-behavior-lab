@@ -39,6 +39,11 @@ export class ScanAdmissionPathHarness extends DurableObject {
   private preflights = 0;
   private peeks = 0;
   private failIngress = false;
+  private accessKeyRequired = false;
+
+  setAccessKeyRequired(required: boolean) {
+    this.accessKeyRequired = required;
+  }
   private pending: "idle" | "pending" | "aborted" | "expired" = "idle";
 
   cancellationState() {
@@ -108,6 +113,7 @@ export class ScanAdmissionPathHarness extends DurableObject {
     if (route === "/api/health") {
       return Response.json({
         ok: true, status: "ok", scansAvailable: true, checks: { v3Readiness: "ready" }, capabilities: {}, warnings: [],
+        authenticated: this.accessKeyRequired,
         workerDeployment: "b".repeat(40), workerBundleSha256: "c".repeat(64)
       });
     }
@@ -179,6 +185,11 @@ const HARNESS_OPERATOR_KEY = "harness-operator-key-0123456789abcdef";
 export default {
   async fetch(incoming: Request, env: Record<string, unknown>, ctx: ExecutionContext) {
     const scanner = env.SCANNER as DurableObjectNamespace<ScanAdmissionPathHarness>;
+    if (new URL(incoming.url).pathname === "/__harness/old-container") {
+      const stub = scanner.get(scanner.idFromName("cf-singleton-container"));
+      await stub.setAccessKeyRequired(incoming.method === "POST");
+      return new Response(null, { status: 204 });
+    }
     if (new URL(incoming.url).pathname === "/__harness/ingress") {
       const stub = scanner.get(scanner.idFromName("cf-singleton-container"));
       return Response.json(await stub.ingressState(incoming.method === "POST"));
