@@ -8893,6 +8893,10 @@ export function verifyContainerPackageInventory(
     SHA256,
     "container package inventory packageSetDigest"
   );
+  requireValue(
+    inventory.packageSetDigest === createHash("sha256").update(JSON.stringify(inventory.packages)).digest("hex"),
+    "container package inventory packageSetDigest does not match the package list"
+  );
 }
 
 function measurementRuntimeFromContainerEvidence(

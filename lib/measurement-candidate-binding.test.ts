@@ -3066,6 +3066,19 @@ RUN test "$(node --version)" = "v${calibrationNodeVersion}"
     writeJson(path.join(root, ...MEASUREMENT_CANDIDATE_ATTESTATION_BUNDLE_PATH.split("/")), {
       mediaType: "application/vnd.dev.sigstore.bundle+json;version=0.3"
     });
+    const inventoryPackages = [
+      {
+        key: "os:deb:fixture@1.0#amd64",
+        packageType: "deb",
+        name: "fixture",
+        version: "1.0",
+        architecture: "amd64",
+        sourceName: null,
+        sourceVersion: null,
+        detectedLicenses: ["MIT"],
+        evidenceDigest: "4".repeat(64)
+      }
+    ];
     writeJson(path.join(root, ...MEASUREMENT_CANDIDATE_PACKAGE_INVENTORY_PATH.split("/")), {
       schemaVersion: 1,
       artifactKind: "site-behavior-container-image-package-inventory",
@@ -3090,20 +3103,8 @@ RUN test "$(node --version)" = "v${calibrationNodeVersion}"
         packagesWithoutDetectedLicenses: 0,
         classifiedLicenseFindingCount: 1
       },
-      packageSetDigest: "3".repeat(64),
-      packages: [
-        {
-          key: "os:deb:fixture@1.0#amd64",
-          packageType: "deb",
-          name: "fixture",
-          version: "1.0",
-          architecture: "amd64",
-          sourceName: null,
-          sourceVersion: null,
-          detectedLicenses: ["MIT"],
-          evidenceDigest: "4".repeat(64)
-        }
-      ]
+      packageSetDigest: sha256Hex(JSON.stringify(inventoryPackages)),
+      packages: inventoryPackages
     });
     writeJson(
       path.join(root, ...MEASUREMENT_CANDIDATE_PACKAGE_ATTESTATION_BUNDLE_PATH.split("/")),
