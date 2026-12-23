@@ -322,6 +322,11 @@ test("one verified candidate covers the complete fixed post-freeze evidence carr
   const inspected = inspectFixture(fixture.root);
   assert.ok(inspected);
   assert.equal(inspected.candidateCommit, fixture.candidate);
+  assert.deepEqual(inspected.calibrationStudies[0].censoringPolicy, {
+    id: MEASUREMENT_CALIBRATION_POLICY_ASSIGNMENTS_ID,
+    path: MEASUREMENT_CALIBRATION_POLICY_ASSIGNMENTS_PATH,
+    sha256: inspected.calibrationPolicy.policyArtifactSha256
+  });
   assert.equal(inspected.carrierCommit, fixture.carrier);
   assert.notEqual(inspected.candidateCommit, inspected.carrierCommit);
   assert.equal(
@@ -1049,6 +1054,7 @@ test("the candidate policy rejects descriptive and underpowered calibration anal
   const fixture = makeFixture(t);
   const inspected = inspectFixture(fixture.root);
   assert.ok(inspected);
+  assert.match(inspected.calibrationStudies[0].analysisPolicyProblems.join(" "), /two-class-accuracy/);
   const studyValue = JSON.parse(
     readFileSync(
       path.join(fixture.root, ...fixture.studyPath.split("/")),
@@ -2328,6 +2334,7 @@ function makeFixture(
     includeCensoredCase?: boolean;
     preregistrationDeclaredAt?: string;
     invalidCensoringPolicy?: boolean;
+    heldDetector?: boolean;
     substituteFrameCase?: boolean;
     runtimeRecordedAt?: string;
     includeCalibrationStudy?: boolean;
@@ -2552,6 +2559,17 @@ RUN test "$(node --version)" = "v${calibrationNodeVersion}"
         "utf8"
       )
     ) as Record<string, unknown>;
+    // Only the synthetic success fixture declares a two-class pixel study.
+    // The actual assignment covers endpoint rules and cannot justify a rate.
+    const detectors = committedPolicy.detectors as Record<string, Record<string, unknown>>;
+    if (options.adequateCalibrationStudy) {
+      const twoClass = detectors["consent-banner"];
+      Object.assign(detectors["pixel-events"], {
+        primary: twoClass.primary,
+        publicationProfile: twoClass.publicationProfile
+      });
+    }
+    if (options.heldDetector) detectors["pixel-events"] = detectors["fingerprint-heuristics"];
     if (options.invalidCensoringPolicy) {
       (committedPolicy.censorReasons as string[])[3] = "not-an-analyzer-reason";
     }
@@ -4881,3 +4899,8 @@ function commitAll(root: string, message: string): void {
 function git(root: string, args: string[]): string {
   return runFixtureGit(root, args);
 }
+
+test("the final verifier refuses a held detector even when the candidate and carrier agree", (t) => {
+  const fixture = makeFixture(t, { heldDetector: true });
+  assert.throws(() => inspectFixture(fixture.root), /approved proceed assignment/);
+});

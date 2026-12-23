@@ -445,3 +445,24 @@ test("the v3 projector maps every censored row to both-unknown, inventing nothin
     { caseId: "c", kind: "both-unknown", reason: "reference-label-uncertain" }
   ]);
 });
+
+test("publication requires meaningful rates, explicit limits and the classes behind each claim", () => {
+  const result = analyze(repeat(150, () => scored("present", "detected")));
+  const valid = {
+    claimedClasses: ["reference-present"], minimumPerClaimedClass: 100,
+    claimedRates: ["sensitivity"], maxWorstCaseHalfWidth: 0.1
+  } as const;
+  for (const change of [
+    { claimedRates: [] }, { claimedRates: ["missing"] }, { claimedClasses: [] },
+    { claimedClasses: ["predicted-detected"] }, { claimedClasses: undefined },
+    { minimumPerClaimedClass: undefined }, { maxWorstCaseHalfWidth: undefined },
+    { maxWorstCaseHalfWidth: NaN }, { maxWorstCaseHalfWidth: Infinity }
+  ]) {
+    const profile = { ...valid, ...change } as Parameters<typeof evaluatePublication>[1];
+    assert.equal(evaluatePublication(result, profile).publishable, false);
+  }
+  assert.equal(evaluatePublication(result, valid).publishable, true);
+  assert.equal(evaluatePublication(result, {
+    ...valid, claimedClasses: [], minimumPerClaimedClass: null
+  }).publishable, true);
+});

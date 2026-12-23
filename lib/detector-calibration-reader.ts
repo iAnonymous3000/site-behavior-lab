@@ -1,12 +1,8 @@
 import {
-  isEligibleCalibrationStatus,
+  calibrationRateProblems,
   type DetectorCalibrationAnalysis,
   type DetectorCalibrationIneligibilityReason
 } from "./detector-calibration";
-import {
-  MEASUREMENT_CALIBRATION_MAXIMUM_WORST_CASE_HALF_WIDTH,
-  MEASUREMENT_CALIBRATION_MINIMUM_CLASS_DENOMINATOR
-} from "./measurement-candidate-binding";
 import { DETECTOR_IDS, type DetectorId } from "./scan-report-v2";
 
 /**
@@ -72,38 +68,7 @@ export type DetectorCalibrationReaderClaim = {
  * so, and a reader-facing rate has to clear the same bar as a released one.
  */
 export function calibrationRatesQuotable(analysis: DetectorCalibrationAnalysis): boolean {
-  if (!isEligibleCalibrationStatus(analysis.status)) return false;
-  if (analysis.rates === null) return false;
-  if (analysis.uncertainty.method !== "wilson-score-95") return false;
-  if (!analysis.inference.conditionalTargetPopulationRateClaimAllowed) return false;
-  if (analysis.inference.measurementCondition === null) return false;
-  if (
-    typeof analysis.inference.conditionalRateClaim !== "string" ||
-    analysis.inference.conditionalRateClaim.length === 0
-  ) {
-    return false;
-  }
-  for (const field of [
-    "referencePresent",
-    "referenceAbsent",
-    "predictedDetected",
-    "predictedNotDetected"
-  ] as const) {
-    if (analysis.denominators[field] < MEASUREMENT_CALIBRATION_MINIMUM_CLASS_DENOMINATOR) {
-      return false;
-    }
-  }
-  for (const rate of Object.values(analysis.rates)) {
-    const interval = rate.interval95;
-    if (interval === null) return false;
-    if (
-      (interval.upper - interval.lower) / 2 >
-      MEASUREMENT_CALIBRATION_MAXIMUM_WORST_CASE_HALF_WIDTH + Number.EPSILON
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return calibrationRateProblems(analysis).length === 0;
 }
 
 /**
@@ -235,15 +200,14 @@ export function detectorCalibrationReaderSentence(
   const outsideNote =
     outside.length === 0
       ? ""
-      : ` A published rate exists for ${outside.map((claim) => claim.detector).join(", ")}, but it ` +
-        "does not describe this visit: that evidence was incomplete here, and the rate was measured " +
-        "only over complete cases.";
+      : ` Published rates for ${outside.map(claim => claim.detector).join(", ")} do not apply to this visit. ` +
+        "The report lacks complete evidence under the measured conditions.";
 
   if (published.length === 0) {
-    const base =
-      "Detector accuracy is unmeasured. No calibration study currently publishes a precision or " +
-      "recall for the detectors on this page, so a detector match here is a recorded observation, " +
-      "not a calibrated classification.";
+    const base = outside.length > 0
+      ? "No published accuracy rate applies to this visit. A detector match here is a recorded observation."
+      : "Detector accuracy is unmeasured. No calibration study currently publishes a precision or " +
+        "recall for the detectors on this page. A detector match here is a recorded observation.";
     if (recorded.length === 0) return `${base}${outsideNote}`;
     // The per-reason detail stays on the claim and renders on the study
     // register. Spelled out here it ran to five clauses inside a sentence
@@ -256,15 +220,12 @@ export function detectorCalibrationReaderSentence(
     );
   }
 
-  const names = published.map((claim) => claim.detector).join(", ");
+  const details = published.map(claim => `${claim.detector}. ${claim.conditionalRateClaim}`).join(" ");
   const remaining = claims.length - published.length - outside.length;
   const rest =
     remaining > 0
       ? ` The other ${remaining === 1 ? "detector" : `${remaining} detectors`} on this page ` +
         "still have no published rate."
       : "";
-  return (
-    `Published detector accuracy is available for ${names}. ` +
-    `${published[0]?.conditionalRateClaim ?? ""}${rest}${outsideNote}`.trim()
-  );
+  return `Published detector accuracy is available for ${details}${rest}${outsideNote}`.trim();
 }

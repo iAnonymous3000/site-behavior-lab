@@ -42,6 +42,7 @@ function DetectorChecks() {
         forms, GA4 contact fields and Adobe Edge events. We also tested populated and blank email
         fields in forms for seven analytics services, Google Ads request paths, empty batches,
         browser permission checks and ordinary files whose paths resemble analytics endpoints.
+        These known examples guided the fixes. They cannot estimate error rates on real sites.
       </p>
       <p>
         We separately tested {limits.length} large or incomplete messages.{" "}

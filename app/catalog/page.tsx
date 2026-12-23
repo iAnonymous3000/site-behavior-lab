@@ -101,9 +101,10 @@ export default function CatalogPage() {
       <section className={styles.section} aria-labelledby="validation-heading">
         <h2 id="validation-heading">Detector validation fixture coverage</h2>
         <p className={styles.sectionIntro}>
-          The matrix below is generated from exact, source-controlled cases in the repository test suite: at least one
-          positive, one negative, and one adversarial or failure-boundary case for every detector. {realChromiumCases} selected
-          cases run in real Chromium; the others test deterministic detector logic.
+          These tests cover the detectors behind the historical v1 and v2 reports. The v3 scanner
+          has a <a href={`${sitePagesBasePath()}/methodology/#validation`}>separate evaluation</a>. Each detector below has
+          a positive example, a negative example and a failure or boundary case. {realChromiumCases} selected
+          cases run in Chromium. The others test detector logic directly.
         </p>
         <p className={`${styles.note} a-lim`}>
           This is an acceptance-fixture inventory, not a representative labeled web corpus. It does not support a
@@ -119,20 +120,14 @@ export default function CatalogPage() {
                 ? "committed studies exist, but none is eligible against this exact release."
                 : "external labeled corpus required."}
           </strong>{" "}
-          The repository contains {calibration.calibrationStudies} committed calibration{" "}
-          {calibration.calibrationStudies === 1 ? "study" : "studies"}, of which{" "}
-          {calibration.eligibleCalibrationStudies} {calibration.eligibleCalibrationStudies === 1 ? "is" : "are"}{" "}
-          eligible under the current release identity, carrying {calibration.labeledCalibrationCases} eligible
-          labeled {calibration.labeledCalibrationCases === 1 ? "case" : "cases"}
-          {calibration.ineligibleStudyLabeledCases > 0
-            ? `; a further ${calibration.ineligibleStudyLabeledCases} labeled ${
-                calibration.ineligibleStudyLabeledCases === 1 ? "case" : "cases"
-              } in ineligible studies ${
-                calibration.ineligibleStudyLabeledCases === 1 ? "supports" : "support"
-              } no rate`
-            : ""}
-          . Eligibility is re-derived on every build against the exact current release identity, so a study bound to
-          an earlier build, catalog, or filter-list revision demotes itself automatically. {calibration.evidenceGate}
+          Of {calibration.calibrationStudies} committed calibration {calibration.calibrationStudies === 1 ? "study" : "studies"},{" "}
+          {calibration.eligibleCalibrationStudies} qualify for publication with {calibration.labeledCalibrationCases} labeled{" "}
+          {calibration.labeledCalibrationCases === 1 ? "case" : "cases"}.
+          {calibration.ineligibleStudyLabeledCases > 0 && <>
+            {" "}Studies without a publishable rate contain {calibration.ineligibleStudyLabeledCases} labeled{" "}
+            {calibration.ineligibleStudyLabeledCases === 1 ? "case" : "cases"}.
+          </>}{" "}
+          {calibration.evidenceGate}
         </p>
         <p className={styles.note}>
           The published <a href={`${sitePagesBasePath()}${calibration.studySchemaPath}`}>{calibration.studySchema} JSON Schema</a> keeps acceptance
@@ -160,6 +155,13 @@ export default function CatalogPage() {
                     {study.completeCases} complete {study.completeCases === 1 ? "case" : "cases"}
                     {study.censoredCases > 0 ? `, ${study.censoredCases} censored` : ""}
                   </p>
+                  {!study.ratePublishable && study.ineligibilityReasons.length === 0 && (
+                    <p className={styles.studyWhy}>
+                      {study.status === "invalid" ? "The study record failed validation." :
+                        study.status === "descriptive-only" ? "These results describe only the recorded cases." :
+                          "The estimate does not meet the detector’s publication requirements."}
+                    </p>
+                  )}
                   {study.ineligibilityReasons.length > 0 && (
                     <>
                       <p className={styles.studyWhy}>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DETECTOR_CALIBRATION_ANALYSIS_VERSION,
+  detectorCalibrationReadiness,
   type DetectorCalibrationAnalysis,
   type DetectorCalibrationRateId
 } from "./detector-calibration";
@@ -270,8 +271,9 @@ test("a publishable rate is not claimed to cover a run whose evidence was incomp
   );
   assert.equal(claims[0]!.state, "rates-published-outside-this-run");
   const sentence = detectorCalibrationReaderSentence(claims);
-  assert.match(sentence, /Detector accuracy is unmeasured/);
-  assert.match(sentence, /does not describe this visit/);
+  assert.match(sentence, /No published accuracy rate applies to this visit/);
+  assert.match(sentence, /do not apply to this visit/);
+  assert.doesNotMatch(sentence, /unmeasured|No calibration study/);
 });
 
 test("a publishable rate survives applicability when this run completed the detector", () => {
@@ -296,4 +298,30 @@ test("applicability fails closed: it can demote a rate but never promote one", (
   );
   assert.equal(claims[0]!.state, "study-recorded-not-eligible");
   assert.equal(/\d/.test(detectorCalibrationReaderSentence(claims)), false);
+});
+
+test("only the two assigned two-class detectors can publish complete-case accuracy", () => {
+  for (const detector of ["cname-uncloaking", "consent-banner"] as const) {
+    assert.equal(calibrationRatesQuotable(publishableAnalysis({ detector })), true);
+  }
+  for (const detector of ["keystroke-exfiltration", "pixel-events", "fingerprint-heuristics", "privacy-policy", null] as const) {
+    assert.equal(calibrationRatesQuotable(publishableAnalysis({ detector })), false);
+  }
+  const invalid = publishableAnalysis();
+  invalid.rates!.precision.interval95!.lower = NaN;
+  assert.equal(calibrationRatesQuotable(invalid), false);
+});
+
+test("the register and reader publish the condition of every qualifying detector", () => {
+  const studies = [
+    publishableAnalysis({ detector: "consent-banner" }),
+    publishableAnalysis({ detector: "cname-uncloaking" })
+  ];
+  studies[0].inference.conditionalRateClaim = "Only on landing pages with a banner.";
+  studies[1].inference.conditionalRateClaim = "Only where DNS queries completed.";
+  const register = detectorCalibrationReadiness(studies);
+  assert.equal(register.eligibleCalibrationStudies, 2);
+  assert.equal(register.calibrationRateClaimsAvailable, true);
+  const sentence = detectorCalibrationReaderSentence(detectorCalibrationReaderClaims(studies));
+  for (const study of studies) assert.ok(sentence.includes(study.inference.conditionalRateClaim!));
 });

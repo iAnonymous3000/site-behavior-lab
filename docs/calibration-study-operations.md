@@ -1,11 +1,24 @@
 # Detector calibration operations
 
-This is the operator contract for producing release-grade detector calibration
-evidence. It does not create a label corpus, choose a censoring policy, or turn
-an ineligible study into a rate claim. The pure analyzer in
-`lib/detector-calibration.ts` remains authoritative.
+## Current limits
 
-The workflow supports all six governed detectors:
+This document describes the research protocol. The 1.1.0 programme needs a
+new candidate binding contract before it can support a release. The existing
+verifier still pins target 1.0.0, requires durable jobs enabled (currently
+disabled), a `runner-cycles` gate, and the retired
+`activate-measurement-freeze.yml` workflow. It also binds receipts to the
+retired `calibration-study.yml`, `aa-study.yml` and `archive-aa-study.yml`
+workflows. Preserve these checks for original evidence. The current tree
+cannot produce a fresh binding by running the steps below.
+
+New studies use the [approved assignments](calibration-censoring-policy-decision.md).
+The historical complete-case analyzer can assess only the two-class accuracy
+profile with a complete denominator. It refuses publication for sensitivity-only
+and rule-conformance studies. A detector on hold cannot enter the final binding.
+The v4 analyzer and the full treatment of partial cases still need integration
+before a new study can support those claims.
+
+The protocol recognizes six detector IDs.
 
 - `fingerprint-heuristics`
 - `keystroke-exfiltration`
@@ -112,11 +125,12 @@ complete authenticated roster are authorized before acquisition starts.
    merges first, close the conflicting PR and rerun assembly. Do not hand-merge
    generated evidence.
 
-Calibration is perishable. The study release identity binds the exact build,
-detector implementation, registry, methodology, normalization, tracker
-catalog, Brave lists, Node, Playwright, Chromium, operating system,
-architecture, runner, and egress. A later change to a bound identity makes the
-study ineligible; it does not silently transfer old rates to new code.
+The study pins its build, detector implementation, registry, methodology,
+normalization, tracker catalog, filter lists, Node and Playwright. The verifier
+also compares the study's recorded Chromium, operating system and architecture
+with the bound runtime receipt. It does not sample the current runner or network
+location at read time. Egress evidence belongs to the acquisition record. A
+change in today's deployment alone does not automatically withdraw a rate.
 
 The study contract every COMMITTED study satisfies is
 `/schemas/detector-calibration-study.v3.schema.json`, and v3 remains the

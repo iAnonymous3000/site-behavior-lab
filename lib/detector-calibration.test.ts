@@ -42,7 +42,7 @@ test("acceptance fixtures remain explicitly separate from calibration evidence",
     labelProvenanceGate:
       "Every complete case requires immutable prediction, evidence, and label artifacts plus at least two distinct labeler ids and an independent precommitted blind-tiebreaker identity.",
     evidenceGate:
-      "A preselected, release-bound, independently labeled case corpus with a declared sampling frame, immutable artifacts, and complete planned denominator is still required."
+      "Calibration requires a preselected, release-bound, independently labeled set of cases, a declared sampling frame, immutable artifacts and a complete planned denominator."
   });
 });
 
@@ -79,20 +79,17 @@ test("readiness derives from re-analysis: descriptive studies never clear the cl
   assert.equal(descriptiveOnly.eligibleCalibrationStudies, 0);
   assert.equal(descriptiveOnly.labeledCalibrationCases, 0);
   assert.equal(descriptiveOnly.calibrationRateClaimsAvailable, false);
+  assert.equal(descriptiveOnly.ineligibleStudyLabeledCases, 8);
 
-  const eligible = analyze(study("simple-random"));
-  assert.equal(eligible.status, "sample-estimate");
-  const flipped = detectorCalibrationReadiness([
-    ineligible,
-    descriptive,
-    eligible
-  ]);
-  assert.equal(flipped.status, "eligible-studies-recorded");
-  assert.equal(flipped.calibrationStudies, 3);
-  assert.equal(flipped.eligibleCalibrationStudies, 1);
-  assert.equal(flipped.labeledCalibrationCases, 4);
-  assert.equal(flipped.ineligibleStudyLabeledCases, 4);
-  assert.equal(flipped.calibrationRateClaimsAvailable, true);
+  const underpowered = analyze(study("simple-random"));
+  assert.equal(underpowered.status, "sample-estimate");
+  const mixed = detectorCalibrationReadiness([ineligible, descriptive, underpowered]);
+  assert.equal(mixed.status, "committed-studies-ineligible");
+  assert.equal(mixed.calibrationStudies, 3);
+  assert.equal(mixed.eligibleCalibrationStudies, 0);
+  assert.equal(mixed.labeledCalibrationCases, 0);
+  assert.equal(mixed.ineligibleStudyLabeledCases, 12);
+  assert.equal(mixed.calibrationRateClaimsAvailable, false);
 });
 
 test("a complete convenience study reports denominators and point rates without population uncertainty", () => {

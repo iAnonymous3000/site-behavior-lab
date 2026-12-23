@@ -84,7 +84,7 @@ export default function MethodologyPage() {
           <p>
             A detector flags a pattern. A script can check fonts to lay out a page, for example.
             We cannot tell its purpose from that check alone.{" "}
-            {calibration.status === "eligible-studies-recorded"
+            {calibration.calibrationRateClaimsAvailable
               ? <a href="#detector-calibration">Check which detectors have published accuracy rates.</a>
               : "We have no published accuracy rates for these detectors."}{" "}
             <a href="#validation">See validation and reliability results.</a>
@@ -1191,8 +1191,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           into a precision and a recall.
           {" "}
           <strong>
-            {calibration.status === "eligible-studies-recorded"
-              ? "Eligible studies are recorded for this exact release."
+            {calibration.calibrationRateClaimsAvailable
+              ? "Some studies meet the publication requirements for this release."
               : "No detector in this release has a published precision or recall."}
           </strong>{" "}
           The repository holds {calibration.calibrationStudies} committed{" "}
@@ -1206,21 +1206,23 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           reference labels are all committed and timestamped before the first scan runs, so nobody can
           choose a population or a label after seeing how the detector did. Labels come from independent
           reviewers who never see the detector&apos;s answer, with a separate blind tiebreaker precommitted
-          for disagreements. Sampling must be simple-random with independent units. Every case that failed
-          to capture makes the whole study ineligible rather than quietly becoming a negative, because a
-          page that never loaded cannot test anything. Each of the four class denominators must reach{" "}
-          {MEASUREMENT_CALIBRATION_MINIMUM_CLASS_DENOMINATOR}, and every Wilson 95% interval must be no
-          wider than plus or minus{" "}
-          {Math.round(MEASUREMENT_CALIBRATION_MAXIMUM_WORST_CASE_HALF_WIDTH * 100)} points.
+          for disagreements. Accuracy estimates require independent, randomly sampled cases.
+          A failed capture stays in the study. It cannot count as evidence that a detector found nothing.
+          The approved plan for new studies sets rules per detector. Unresolved cases widen the range of
+          possible results for accuracy claims. Other studies measure only sensitivity or agreement with
+          particular rules.
         </p>
         <p>
-          Rates are also <strong>perishable</strong>, and that is intentional. A study binds the exact
-          build, detector implementation, registry, methodology, normalization, tracker catalog, Brave
-          lists, Node, Playwright, Chromium, operating system, architecture and egress it measured. When
-          any of those moves, the study stops applying and its rate is withdrawn automatically rather than
-          being carried forward onto code it never measured. Eligibility is recomputed on every build, so
-          this page and every report state the current answer, not a remembered one. A study also never
-          becomes a reason to adjust the detector it measured: findings open the next study.
+          The current publication check supports only complete two-class studies. Each of the four groups
+          (reference present or absent, prediction positive or negative) must include at least{" "}
+          {MEASUREMENT_CALIBRATION_MINIMUM_CLASS_DENOMINATOR} cases. A Wilson 95% interval can be at most
+          plus or minus {Math.round(MEASUREMENT_CALIBRATION_MAXIMUM_WORST_CASE_HALF_WIDTH * 100)} percentage points.
+        </p>
+        <p>
+          We recheck each study against the build, detector, registry, methodology, normalization, catalogs,
+          filter lists, Node and Playwright it measured. Chromium, operating system and architecture are checked
+          against the study’s runtime record. A change to the live server or its network location alone does
+          not withdraw an earlier result. Interpret rates only under the study’s recorded conditions.
         </p>
         <p>
           Two things that would otherwise read as detector error are declared as limits instead.

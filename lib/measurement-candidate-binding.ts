@@ -22,6 +22,8 @@ import { canonicalJson } from "./canonical-json";
 import { evaluateDetectorCausalInputs } from "./detector-causal-inputs";
 import {
   analyzeDetectorCalibrationStudy,
+  calibrationRateProblems,
+  twoClassAccuracyProfile,
   detectorCalibrationMeasurementCondition,
   detectorCalibrationRuntimeDigest,
   type DetectorCalibrationAnalysis
@@ -270,7 +272,7 @@ export type MeasurementCalibrationStudy = {
   samplingFramePath: string;
   samplingFrameSha256: string;
   censoringPolicy: {
-    id: typeof MEASUREMENT_CALIBRATION_CENSORING_POLICY_ID;
+    id: typeof MEASUREMENT_CALIBRATION_POLICY_ASSIGNMENTS_ID;
     path: string;
     sha256: string;
   };
@@ -485,6 +487,7 @@ export type MeasurementCalibrationPolicyProfile = {
   analyzerVersion: string;
   decidedBy: string;
   decidedAt: string;
+  detectors: ReturnType<typeof measurementCalibrationAssignmentsSemanticProjection>;
 };
 
 /** HISTORICAL shape of the superseded global policy profile. */
@@ -683,57 +686,10 @@ export function measurementCalibrationAnalysisPolicyProblems(
   analysis: DetectorCalibrationAnalysis,
   policy: MeasurementCalibrationPolicyProfile
 ): string[] {
-  // The two-class publication numbers keep their ONE home; the assignments
-  // profile no longer restates them per decision block.
-  const ratePublicationEligibility = measurementCalibrationRatePublicationEligibility();
-  void policy;
-  const problems: string[] = [];
-  if (
-    analysis.status !== "sample-estimate" ||
-    analysis.uncertainty.method !== "wilson-score-95" ||
-    analysis.inference.conditionalTargetPopulationRateClaimAllowed !== true ||
-    analysis.inference.measurementCondition === null ||
-    typeof analysis.inference.conditionalRateClaim !== "string" ||
-    analysis.inference.conditionalRateClaim.length === 0
-  ) {
-    problems.push(
-      "study must be a release-bound v2 simple-random, independent, blinded sample estimate with an exact fixed measurement condition, explicit conditional claim, and Wilson 95% intervals"
-    );
+  if (policy.id !== MEASUREMENT_CALIBRATION_POLICY_ASSIGNMENTS_ID || !policy.detectors) {
+    return ["the approved per-detector assignments are missing"];
   }
-  for (const field of [
-    "referencePresent",
-    "referenceAbsent",
-    "predictedDetected",
-    "predictedNotDetected"
-  ] as const) {
-    const minimum = ratePublicationEligibility.minimumDenominators[field];
-    if (analysis.denominators[field] < minimum) {
-      problems.push(
-        `${field} denominator ${analysis.denominators[field]} is below the policy minimum ${minimum}`
-      );
-    }
-  }
-  if (analysis.rates === null) {
-    problems.push("study does not expose recomputed calibration rates");
-  } else {
-    for (const [rateId, rate] of Object.entries(analysis.rates)) {
-      const interval = rate.interval95;
-      if (
-        interval === null ||
-        interval.method !==
-          ratePublicationEligibility.uncertainty.method ||
-        (interval.upper - interval.lower) / 2 >
-          ratePublicationEligibility.uncertainty
-            .maximumWorstCaseHalfWidth +
-            Number.EPSILON
-      ) {
-        problems.push(
-          `${rateId} does not meet the policy's Wilson 95% maximum half-width`
-        );
-      }
-    }
-  }
-  return problems;
+  return calibrationRateProblems(analysis, policy.detectors);
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -900,12 +856,6 @@ const EVIDENCE_PATH_POLICIES: Readonly<
 });
 
 /**
- * Structurally inspect the binding and C..S Git history.
- *
- * This deliberately returns `required-external-verification`, never
- * "verified". Release readiness must call verifiedMeasurementCandidateBinding.
- */
-/**
  * The single deferral predicate: a gate kind's evidence stays required
  * unless the kind is BOTH absent from the manifest's live gate set AND
  * carried in deferredGates with an explicit target release. Deleting a gate
@@ -967,6 +917,12 @@ function manifestRequiresAaStudyInputs(rootDir: string): boolean {
   }
 }
 
+/**
+ * Structurally inspect the binding and C..S Git history.
+ *
+ * This deliberately returns `required-external-verification`, never
+ * "verified". Release readiness must call verifiedMeasurementCandidateBinding.
+ */
 export function inspectMeasurementCandidateBinding(
   rootDir: string = process.cwd(),
   options: Omit<MeasurementCandidateBindingOptions, "attestationVerifier"> = {}
@@ -1214,73 +1170,7 @@ export function verifiedMeasurementCandidateAcquisitionContext(
   rootDir: string = process.cwd(),
   options: MeasurementCandidateBindingOptions = {}
 ): VerifiedMeasurementCandidateBinding | null {
-  const inspected = inspectMeasurementCandidateBindingInternal(
-    rootDir,
-    options,
-    false
-  );
-  if (!inspected) return null;
-  requireCalibrationStudyPolicyAdequacy(inspected.calibrationStudies);
-  const containerRequest = attestationRequest(
-    inspected.attestationVerifications.containerEvidence
-  );
-  const packageRequest = attestationRequest(
-    inspected.attestationVerifications.containerPackageInventory
-  );
-  const verifier =
-    options.attestationVerifier ??
-    ((request: MeasurementCandidateAttestationRequest) =>
-      verifyAttestationWithGh(request, rootDir));
-  verifier(containerRequest);
-  verifier(packageRequest);
-  const postCandidateRequests =
-    inspected.postCandidateAttestationVerifications.map((request) =>
-      attestationRequest(request)
-    );
-  for (const request of postCandidateRequests) verifier(request);
-  const calibrationCeremonyVerifier =
-    options.calibrationCeremonyVerifier ??
-    verifyCalibrationCeremonyWithCanonicalCli;
-  for (const study of inspected.calibrationStudies) {
-    calibrationCeremonyVerifier({
-      rootDir,
-      repository: MEASUREMENT_CANDIDATE_REPOSITORY,
-      studyId: study.studyId,
-      candidateCommit: inspected.candidateCommit,
-      labelRosterAuthorizationPath:
-        study.labelRosterAuthorizationPath,
-      labelRosterAuthorizationSha256:
-        study.labelRosterAuthorizationSha256,
-      rosterSelectionLedgerPath: study.rosterSelectionLedgerPath,
-      rosterSelectionLedgerSha256: study.rosterSelectionLedgerSha256,
-      acquisitionAttemptLedgerPath:
-        study.acquisitionAttemptLedgerPath,
-      acquisitionAttemptLedgerSha256:
-        study.acquisitionAttemptLedgerSha256
-    });
-  }
-  return {
-    ...inspected,
-    postCandidateAttestationVerifications:
-      postCandidateRequests.map((request, index) => ({
-        ...request,
-        evidencePath:
-          inspected.postCandidateAttestationVerifications[index].evidencePath,
-        producerCommit:
-          inspected.postCandidateAttestationVerifications[index].producerCommit,
-        status: "verified-by-gh-attestation" as const
-      })),
-    attestationVerifications: {
-      containerEvidence: {
-        ...containerRequest,
-        status: "verified-by-gh-attestation"
-      },
-      containerPackageInventory: {
-        ...packageRequest,
-        status: "verified-by-gh-attestation"
-      }
-    }
-  };
+  return verifiedMeasurementCandidateBinding(rootDir, { ...options, requireCalibrationStudies: false });
 }
 
 function requireCalibrationStudyPolicyAdequacy(
@@ -3479,7 +3369,7 @@ function verifyCalibrationPreregistration(
   approvedPolicy: MeasurementCalibrationPolicyProfile
 ): {
   censoringPolicy: {
-    id: typeof MEASUREMENT_CALIBRATION_CENSORING_POLICY_ID;
+    id: typeof MEASUREMENT_CALIBRATION_POLICY_ASSIGNMENTS_ID;
     path: string;
     sha256: string;
   };
@@ -3576,18 +3466,11 @@ function verifyCalibrationPreregistration(
     SHA256,
     `${label} candidate preregistration.censoringPolicy.sha256`
   );
-  // The id-equality require above already pins the assignments id (the
-  // approved profile can carry no other), so only the assignments verifier
-  // can run here. No committed preregistration ever bound the superseded
-  // zero-censoring artifact; its historical readability is enforced at the
-  // ARTIFACT level by the readiness superseded-block recheck, and its
-  // verifier stays exported for out-of-band verification of history.
-  verifyCalibrationCensoringPolicyAssignments(
-    rootDir,
-    label,
-    candidateCommit,
-    censoringPolicySha256,
-    verifyCandidateBlobs
+  // The policy decision already verified the candidate artifact, including
+  // its approval and digest. Enforce the detector assignment here too.
+  requireValue(
+    approvedPolicy.detectors[detector]?.disposition === "proceed",
+    `${label} detector must have an approved proceed assignment`
   );
   requireValue(
     censoringPolicySha256 === approvedPolicy.policyArtifactSha256 &&
@@ -3649,7 +3532,7 @@ function verifyCalibrationPreregistration(
   );
   return {
     censoringPolicy: {
-      id: MEASUREMENT_CALIBRATION_CENSORING_POLICY_ID,
+      id: MEASUREMENT_CALIBRATION_POLICY_ASSIGNMENTS_ID,
       path: censoringPolicyPath,
       sha256: censoringPolicySha256
     },
@@ -4249,6 +4132,10 @@ export function verifyCalibrationCensoringPolicyAssignments(
     )
   );
   const profiles = requiredRecord(artifact.publicationProfiles, `${label} publicationProfiles`);
+  requireValue(
+    canonicalJson(profiles["two-class-accuracy"]) === canonicalJson(twoClassAccuracyProfile),
+    `${label} two-class-accuracy must match the supported publication profile`
+  );
   const referenceProtocol = requiredRecord(artifact.referenceProtocol, `${label} referenceProtocol`);
   requireExactOrderedKeys(
     referenceProtocol,
@@ -4393,10 +4280,11 @@ function verifyCalibrationPolicyDecision(
     artifact.analyzerVersion,
     "approved calibration policy analyzerVersion"
   );
+  const detectors = measurementCalibrationAssignmentsSemanticProjection(artifact);
   const dispositionSha256 = measurementCalibrationPolicyAssignmentsDispositionSha256({
     policyArtifactSha256,
     analyzerVersion,
-    detectors: measurementCalibrationAssignmentsSemanticProjection(artifact)
+    detectors
   });
   requireValue(
     bindingPolicy.dispositionSha256 === dispositionSha256,
@@ -4447,6 +4335,7 @@ function verifyCalibrationPolicyDecision(
     policyArtifactSha256,
     dispositionSha256,
     analyzerVersion,
+    detectors,
     decidedBy,
     decidedAt
   };

@@ -6,6 +6,7 @@
  * separately labeled case corpus with an accountable planned denominator.
  */
 import packageManifest from "../package.json";
+import calibrationAssignments from "../research/measurement-candidate/calibration-censoring-policy-assignments.json";
 import braveListManifest from "./adblock-wasm/brave-default-filters.meta.json";
 import { FULL_GIT_SHA, recordedBuildCommit } from "./build-provenance";
 import { detectorValidationMetadata } from "./detector-validation";
@@ -390,6 +391,7 @@ export type DetectorCalibrationStudySummary = {
   completeCases: number;
   censoredCases: number;
   ineligibilityReasons: DetectorCalibrationIneligibilityReason[];
+  ratePublishable: boolean;
 };
 
 export type DetectorCalibrationReadiness = {
@@ -400,7 +402,7 @@ export type DetectorCalibrationReadiness = {
   acceptanceFixtureCases: number;
   acceptanceFixturesExcludedFromCalibration: true;
   calibrationStudies: number;
-  /** Studies whose re-analysis against the current release is not ineligible/invalid. */
+  /** Studies that support a published estimate under the assigned profile. */
   eligibleCalibrationStudies: number;
   /** Complete (fully labeled and adjudicated) cases across ELIGIBLE studies only. */
   labeledCalibrationCases: number;
@@ -416,20 +418,64 @@ export type DetectorCalibrationReadiness = {
 };
 
 /**
- * Derive repository truth from re-analysis of the committed studies against
- * the CURRENT release identity. Acceptance fixtures are never relabeled as a
- * calibration corpus; a study committed under an earlier build stays visible
- * here but counts as ineligible until it is re-run under the exact current
- * identity, so any commit to the release identity re-zeroes the eligible
- * columns by construction rather than by someone remembering to.
- */
-/**
- * The ONE definition of "this study's analysis supports calibration claims".
- * Readiness derivation and the release gate both consume it; restating the
- * status pair anywhere else is the drift this export exists to prevent.
+ * Only a sample estimate can qualify. The assigned publication profile,
+ * denominators and intervals are checked separately by calibrationRateProblems.
  */
 export function isEligibleCalibrationStatus(status: DetectorCalibrationAnalysis["status"]): boolean {
   return status === "sample-estimate";
+}
+
+export const twoClassAccuracyProfile = calibrationAssignments.publicationProfiles["two-class-accuracy"];
+
+// This analyzer can establish complete, two-class accuracy only. The
+// sensitivity and endpoint-strata profiles need their own denominators.
+type PublicationAssignments = Readonly<Record<string, {
+  disposition: string;
+  publicationProfile: string | null;
+  primary: { inferenceScope: string; policy: string } | null;
+}>>;
+
+export function calibrationRateProblems(
+  analysis: DetectorCalibrationAnalysis,
+  detectors: PublicationAssignments = calibrationAssignments.detectors
+): string[] {
+  const problems: string[] = [];
+  const assignment = analysis.detector && detectors[analysis.detector];
+  if (assignment?.disposition !== "proceed") {
+    problems.push("detector is on hold or lacks an approved publication assignment");
+  } else if (assignment.publicationProfile !== twoClassAccuracyProfile.id ||
+      assignment.primary?.inferenceScope !== "target-population" ||
+      assignment.primary.policy !== "bounded-censoring-with-sensitivity-analysis") {
+    problems.push("the complete-case analyzer supports only the two-class-accuracy publication profile");
+  }
+  if (!isEligibleCalibrationStatus(analysis.status) ||
+      analysis.uncertainty.method !== "wilson-score-95" ||
+      analysis.inference.conditionalTargetPopulationRateClaimAllowed !== true ||
+      !analysis.inference.measurementCondition ||
+      !analysis.inference.conditionalRateClaim?.trim()) {
+    problems.push("study must be a release-bound simple-random, independent, blinded sample estimate with an exact fixed measurement condition, explicit conditional claim, and Wilson 95% intervals");
+  }
+  for (const field of ["referencePresent", "referenceAbsent", "predictedDetected", "predictedNotDetected"] as const) {
+    const count = analysis.denominators[field];
+    const minimum = twoClassAccuracyProfile.minimumPerClaimedClass;
+    if (!Number.isSafeInteger(count) || count < minimum) {
+      problems.push(`${field} denominator ${count} is below the policy minimum ${minimum} or invalid`);
+    }
+  }
+  if (!analysis.rates) {
+    problems.push("study does not expose recomputed calibration rates");
+  } else {
+    for (const id of DETECTOR_CALIBRATION_RATE_IDS) {
+      const interval = analysis.rates[id]?.interval95;
+      if (interval?.method !== "wilson-score" ||
+          !Number.isFinite(interval.lower) || !Number.isFinite(interval.upper) ||
+          interval.lower < 0 || interval.upper > 1 || interval.upper < interval.lower ||
+          (interval.upper - interval.lower) / 2 > twoClassAccuracyProfile.maxWorstCaseHalfWidth + Number.EPSILON) {
+        problems.push(`${id} does not meet the policy's Wilson 95% maximum half-width`);
+      }
+    }
+  }
+  return problems;
 }
 
 export function detectorCalibrationReadiness(
@@ -441,14 +487,13 @@ export function detectorCalibrationReadiness(
     status: analysis.status,
     completeCases: analysis.denominators.completeCases,
     censoredCases: analysis.denominators.censoredCases,
-    ineligibilityReasons: [...analysis.ineligibilityReasons]
+    ineligibilityReasons: [...analysis.ineligibilityReasons],
+    ratePublishable: calibrationRateProblems(analysis).length === 0
   }));
-  const eligible = analyses.filter((analysis) => isEligibleCalibrationStatus(analysis.status));
-  const ineligible = analyses.filter(
-    (analysis) => analysis.status === "ineligible" || analysis.status === "invalid"
-  );
+  const eligible = studies.filter(study => study.ratePublishable);
+  const ineligible = studies.filter(study => !study.ratePublishable);
   const labeledCalibrationCases = eligible.reduce(
-    (total, analysis) => total + analysis.denominators.completeCases,
+    (total, analysis) => total + analysis.completeCases,
     0
   );
   return {
@@ -464,10 +509,10 @@ export function detectorCalibrationReadiness(
     eligibleCalibrationStudies: eligible.length,
     labeledCalibrationCases,
     ineligibleStudyLabeledCases: ineligible.reduce(
-      (total, analysis) => total + analysis.denominators.completeCases,
+      (total, analysis) => total + analysis.completeCases,
       0
     ),
-    calibrationRateClaimsAvailable: eligible.some((analysis) => analysis.rates !== null),
+    calibrationRateClaimsAvailable: eligible.length > 0,
     studies,
     studySchema: "detector-calibration-study.v3",
     studySchemaPath: "/schemas/detector-calibration-study.v3.schema.json",
@@ -476,7 +521,7 @@ export function detectorCalibrationReadiness(
     labelProvenanceGate:
       "Every complete case requires immutable prediction, evidence, and label artifacts plus at least two distinct labeler ids and an independent precommitted blind-tiebreaker identity.",
     evidenceGate:
-      "A preselected, release-bound, independently labeled case corpus with a declared sampling frame, immutable artifacts, and complete planned denominator is still required."
+      "Calibration requires a preselected, release-bound, independently labeled set of cases, a declared sampling frame, immutable artifacts and a complete planned denominator."
   };
 }
 

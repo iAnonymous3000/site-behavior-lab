@@ -3,13 +3,9 @@
  * analyzer behaviors item 2 of the step-3 censoring decision requires
  * (docs/calibration-censoring-policy-decision.md).
  *
- * DELIBERATELY SELF-CONTAINED. This module is not yet wired into
- * detector-calibration-analysis-v3, the policy artifact, or the readiness
- * binding: wiring changes the candidate-resident artifact bytes and their
- * digests, and the decision record reserves the approval of those exact bytes
- * for a named human AFTER the behaviors exist. What lives here is the
- * behavior, versioned on its own so the later wiring is an integration, not a
- * redefinition.
+ * The per-detector assignments approved on 2026-08-25 name this analyzer.
+ * The v4 pilot exercises the model separately. Connecting it to publication
+ * and release readiness remains part of the 1.1.0 calibration work.
  *
  * The input domain is a neutral projection of study case rows rather than the
  * study schema itself, because the current v3 wire cannot yet represent a
@@ -509,6 +505,19 @@ export function evaluatePublication(
   problems: string[];
 } {
   const problems: string[] = [];
+  if (!Array.isArray(profile.claimedRates) || profile.claimedRates.length === 0 ||
+      !profile.claimedRates.every(id => CENSORING_RATE_IDS.includes(id))) {
+    problems.push("a publication profile must name at least one rate and only known rates");
+  }
+  if (!Number.isFinite(profile.maxWorstCaseHalfWidth) || profile.maxWorstCaseHalfWidth <= 0 ||
+      profile.maxWorstCaseHalfWidth > 0.5) {
+    problems.push("the maximum worst-case half-width must be finite and in (0, 0.5]");
+  }
+  if (!Array.isArray(profile.claimedClasses) || (profile.minimumPerClaimedClass !== null &&
+      (!Number.isSafeInteger(profile.minimumPerClaimedClass) || profile.minimumPerClaimedClass < 1))) {
+    problems.push("the class list and minimum must be explicit");
+  }
+  if (problems.length) return { publishable: false, problems };
   const margins = analysis.policyC.guaranteedMargins;
   const marginOf = {
     "reference-present": margins.referencePresent,
@@ -516,7 +525,22 @@ export function evaluatePublication(
     "predicted-detected": margins.predictedDetected,
     "predicted-not-detected": margins.predictedNotDetected
   } as const;
+  if (profile.claimedClasses.some(name => !Object.hasOwn(marginOf, name))) {
+    problems.push("unknown claimed class");
+  }
   if (profile.minimumPerClaimedClass !== null) {
+    const requiredClass = {
+      sensitivity: "reference-present", falseNegativeRate: "reference-present",
+      specificity: "reference-absent", falsePositiveRate: "reference-absent",
+      precision: "predicted-detected", negativePredictiveValue: "predicted-not-detected"
+    } as const;
+    for (const rate of profile.claimedRates) {
+      // An accuracy claim depends on the entire population.
+      const required = rate === "accuracy" ? ["reference-present", "reference-absent"] as const : [requiredClass[rate]];
+      for (const name of required) {
+        if (!profile.claimedClasses.includes(name)) problems.push(`${rate} requires the ${name} class`);
+      }
+    }
     for (const claimed of profile.claimedClasses) {
       if (marginOf[claimed] < profile.minimumPerClaimedClass) {
         problems.push(
@@ -533,7 +557,7 @@ export function evaluatePublication(
       );
       continue;
     }
-    if (envelope.envelopeHalfWidth === null) {
+    if (envelope.envelopeHalfWidth === null || !Number.isFinite(envelope.envelopeHalfWidth)) {
       problems.push(`${rateId}: no realizable assignment produced an interval`);
       continue;
     }
