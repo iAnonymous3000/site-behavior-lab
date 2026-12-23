@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./bounded-spawn";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -229,7 +229,7 @@ test("F24: the required app join job requires action-smoke to succeed and fails 
     .join("\n");
 
   const runGate = (actionSmokeResult: string, workerResult = "success") =>
-    spawnSync("bash", ["-c", script], {
+    spawnSyncBounded("bash", ["-c", script], {
       encoding: "utf8",
       env: {
         ...process.env,

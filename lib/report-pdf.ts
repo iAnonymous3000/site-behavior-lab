@@ -1,12 +1,13 @@
 import { publicLibraryOrigin, siteBaseUrl } from "./site-url";
 import {
-  browserForRendering, discardPdfBrowser, reservePdfRender, ReportPdfUnavailableError,
+  browserForRendering, retirePdfBrowser, reservePdfRender, ReportPdfUnavailableError,
   type RenderBrowser, type RenderPage
 } from "./local-pdf-browser";
 export { ReportPdfUnavailableError, seedRenderBrowserForTests, memoizedRenderBrowserForTests } from "./local-pdf-browser";
 import { REPORT_PDF_MAX_BYTES } from "./report-pdf-limits";
 import { REPORT_ID_PATTERN } from "./report-validation";
 import { withScannerOperationDeadline } from "./scanner-resource-lifecycle";
+import { waitForScanOperationV3 } from "./v3/scanner/wait-for-operation";
 
 /**
  * Render one report's printable page to PDF, inside the container.
@@ -84,8 +85,7 @@ export function reportPdfFilename(id: string, domain: string): string {
  *
  * A render that exceeds the ceiling is REFUSED, never clipped: a silently
  * truncated evidence PDF is worse than no PDF. An empty one is a renderer
- * fault, not an empty report. The ceiling is roughly seventeen times the
- * largest document the committed corpus produces (1.38 MB).
+ * fault.
  */
 export function assertRenderedPdfWithinCeiling(byteLength: number): void {
   if (byteLength === 0) {
@@ -125,20 +125,20 @@ export async function renderReportPdf(
     pageCloseTimeoutMsForTests?: number;
   } = {}
 ): Promise<Uint8Array> {
-  // `.test()` alone is not enough to make an id safe to paste into a path:
-  // JavaScript's `$` also matches before a single trailing newline, so
-  // "<id>\n" passes REPORT_ID_PATTERN. Requiring the match to consume the whole
-  // string closes that, and closes it here rather than by widening a pattern
-  // the wire validator also depends on.
-  const match = REPORT_ID_PATTERN.exec(id);
-  if (!match || match[0] !== id) {
+  if (!REPORT_ID_PATTERN.test(id)) {
     throw new ReportPdfUnavailableError("Not a report id.", 400);
   }
   const release = reservePdfRender();
   const renderTimeoutMs = renderTimeoutMsForTests ?? RENDER_TIMEOUT_MS;
-  let page: RenderPage | null = null;
+  let closePage: (() => void) | undefined;
   try {
     const browser = browserForTests ?? (await browserForRendering(signal));
+    const reclaim = (opened: RenderPage) => {
+      void withScannerOperationDeadline(() => opened.close(), {
+        label: "Report PDF page close",
+        timeoutMs: pageCloseTimeoutMsForTests ?? PAGE_CLOSE_TIMEOUT_MS
+      }).catch(() => retirePdfBrowser(browser));
+    };
     // ONE deadline over the whole render. Playwright issues page.pdf() with the
     // protocol's no-timeout option, so page.setDefaultTimeout cannot reach it:
     // without this bound a renderer wedged on layout never returns, the slot is
@@ -146,9 +146,16 @@ export async function renderReportPdf(
     // never succeed. page.close() has the same property, which is why it is
     // detached in the finally rather than awaited.
     return await withScannerOperationDeadline<Uint8Array>(
-      async () => {
-        const opened = await browser.newPage();
-        page = opened;
+      async operationSignal => {
+        operationSignal.throwIfAborted();
+        const opened = await waitForScanOperationV3(browser.newPage(), operationSignal, reclaim);
+        closePage = () => reclaim(opened);
+        // Abortion can race the handoff between the promise and its owner.
+        if (operationSignal.aborted) {
+          closePage();
+          closePage = undefined;
+          operationSignal.throwIfAborted();
+        }
         opened.setDefaultTimeout(renderTimeoutMs);
 
         const query = expectedWireSha256 ? `?sha256=${encodeURIComponent(expectedWireSha256)}` : "";
@@ -163,6 +170,7 @@ export async function renderReportPdf(
           waitUntil: "networkidle",
           timeout: renderTimeoutMs
         });
+        operationSignal.throwIfAborted();
         if (!response || !response.ok()) {
           throw new ReportPdfUnavailableError(
             `The printable page answered ${response?.status() ?? "no response"}.`,
@@ -190,6 +198,7 @@ export async function renderReportPdf(
         // and preferCSSPageSize makes that rule win. `format` is only the
         // fallback if that rule is ever removed, and it names the same paper so
         // the two cannot disagree.
+        operationSignal.throwIfAborted();
         const pdf = await opened.pdf({
           format: "Letter",
           printBackground: false,
@@ -220,53 +229,11 @@ export async function renderReportPdf(
           )
       }
     ).catch((error: unknown) => {
-      // The render lost its deadline, or the caller went away, or Playwright
-      // itself failed. Only a refusal that PROVES the browser is still healthy
-      // keeps it outright: a 404 (the print page answered) and a 413 (a
-      // complete document, merely too large). An empty document is decided here
-      // too but is deliberately NOT in that set, because zero bytes back from
-      // page.pdf() is evidence the renderer itself is wrong.
-      const decided =
-        error instanceof ReportPdfUnavailableError && (error.status === 404 || error.status === 413);
-      if (!decided) {
-        // Everything else USED to destroy the shared browser. That was wrong for
-        // the most common case by far: a reader navigating away aborts the
-        // request, which is expected (the route answers 499 for it), and it was
-        // being treated as a wedged renderer. One reader pressing Escape threw
-        // away a healthy Chromium, and repeating it kept the shared renderer
-        // permanently cold at no cost to the abandoner.
-        //
-        // The real constraint is narrower: page.close() is unbounded in
-        // Playwright, so a WEDGED page cannot be reclaimed by closing it. So
-        // try the page on a deadline, detached, and escalate to destroying the
-        // browser only when that close actually misses. An abort or a plain
-        // Playwright error closes its page and leaves the browser to the next
-        // reader; only a genuinely stuck page costs a relaunch.
-        const abandoned = page;
-        page = null;
-        void (async () => {
-          const reclaimed = await withScannerOperationDeadline<void>(
-            () => abandoned?.close() ?? Promise.resolve(),
-            {
-              label: "Report PDF page close",
-              timeoutMs: pageCloseTimeoutMsForTests ?? PAGE_CLOSE_TIMEOUT_MS,
-              createTimeoutError: () =>
-                new ReportPdfUnavailableError("The render page did not close in time.", 503)
-            }
-          ).then(
-            () => true,
-            () => false
-          );
-          if (reclaimed) return;
-
-          // The page is stuck. Evict the memo BEFORE closing, exactly as
-          // the idle reaper does: `disconnected` clears it too, but lands
-          // an event-loop turn or more later (measured 4-8ms), and a caller
-          // admitted in between gets a browser mid-shutdown and fails newPage()
-          // with an untyped TargetClosedError. An isConnected() check on reuse
-          // does not close that window; it stays true until `disconnected`.
-          discardPdfBrowser(browser);
-        })();
+      // If Chromium never produced a page, there is no handle to reclaim.
+      // Stop reusing that launch on our own deadline. A caller cancellation
+      // alone says nothing about browser health.
+      if (!closePage && !signal?.aborted && error instanceof ReportPdfUnavailableError && error.status === 504) {
+        retirePdfBrowser(browser);
       }
       throw error;
     });
@@ -275,6 +242,6 @@ export async function renderReportPdf(
     // Playwright, so awaiting it here would put an unbounded operation on the
     // path that frees the only render slot.
     release();
-    void (page as RenderPage | null)?.close().catch(() => undefined);
+    closePage?.();
   }
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./bounded-spawn";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -69,7 +69,7 @@ function runStep(options: { release: "promoted" | "skipped" | "outside"; exactRu
       ].join("\n") + "\n"
     );
     chmodSync(path.join(bin, "gh"), 0o755);
-    const result = spawnSync("bash", ["-c", stepScript()], {
+    const result = spawnSyncBounded("bash", ["-c", stepScript()], {
       cwd: work,
       encoding: "utf8",
       // The step's own git calls get the fixture configuration too.

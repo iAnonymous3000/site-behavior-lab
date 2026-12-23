@@ -34,8 +34,7 @@ test("a report id that is not a report id never reaches the browser", async () =
     "",
     "..",
     "a b",
-    // REPORT_ID_PATTERN.test() alone accepts this: JavaScript's `$` matches
-    // before a single trailing newline. The renderer must not.
+    // The non-multiline report ID pattern rejects trailing line breaks.
     "20260101-" + "a".repeat(32) + "\n"
   ];
 
@@ -278,7 +277,7 @@ test("a long domain is bounded so the filename stays usable", () => {
   assert.ok(filename.endsWith(`${id}.pdf`));
 });
 
-test("a failed render evicts the memoized browser before the slot is freed", async () => {
+test("a failed render with a reclaimable page leaves the shared renderer available", async () => {
   // The defect: the failure path closed the browser but left it memoized, and
   // `disconnected` only clears the memo when the close actually lands (measured
   // at 4-8ms). The finally frees the single slot in the SAME tick, so a caller
@@ -504,4 +503,83 @@ test("the render reads the print page over loopback, so the edge's report quotas
     }
   }
   assert.deepEqual(visited, [`http://127.0.0.1:3999/reports/${id}/print?sha256=${digest}`]);
+});
+
+function controlledPdfPage() {
+  return {
+    setDefaultTimeout() {},
+    async evaluate() { return undefined as never; },
+    async goto() { return { ok: () => true, status: () => 200 }; },
+    async pdf() { return Buffer.from("%PDF-fixture"); },
+    async close() {}
+  };
+}
+
+test("an opening page that arrives after caller cancellation closes without navigating", async t => {
+  const opening = Promise.withResolvers<ReturnType<typeof controlledPdfPage>>();
+  const started = Promise.withResolvers<void>();
+  const abort = new AbortController();
+  let navigations = 0, closed = 0;
+  const browser = {
+    newPage() { started.resolve(); return opening.promise; },
+    async close() { assert.fail("caller abort must not evict the browser"); }
+  };
+  seedRenderBrowserForTests(browser);
+  t.after(() => seedRenderBrowserForTests(null));
+  const pending = renderReportPdf("20260101-" + "e".repeat(32), { signal: abort.signal });
+  await started.promise;
+  abort.abort();
+  await assert.rejects(pending);
+  opening.resolve({
+    ...controlledPdfPage(),
+    async goto() { navigations++; return { ok: () => true, status: () => 200 }; },
+    async close() { closed++; }
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, 1);
+  assert.equal(navigations, 0);
+  assert.equal(memoizedRenderBrowserForTests(), browser);
+});
+
+test("a newPage deadline retires an unresponsive launch", async t => {
+  let closed = 0;
+  seedRenderBrowserForTests({
+    async newPage() { return new Promise<never>(() => {}); },
+    async close() { closed++; }
+  });
+  t.after(() => seedRenderBrowserForTests(null));
+  await assert.rejects(renderReportPdf("20260101-" + "f".repeat(32), { renderTimeoutMsForTests: 50 }),
+    (e: unknown) => e instanceof ReportPdfUnavailableError && e.status === 504);
+  assert.equal(memoizedRenderBrowserForTests(), null);
+  assert.equal(closed, 1);
+});
+
+test("late page cleanup detaches a browser without killing the next reader's render", async t => {
+  const releasePdf = Promise.withResolvers<Buffer>();
+  const working = Promise.withResolvers<void>();
+  const reclaim = Promise.withResolvers<void>();
+  const id = "20260101-" + "a".repeat(32);
+  let opens = 0, closed = 0;
+  seedRenderBrowserForTests({
+    async newPage() {
+      if (++opens === 1) return {
+        ...controlledPdfPage(),
+        async pdf() { throw new Error("render failed"); },
+        async close() { await reclaim.promise; }
+      };
+      return { ...controlledPdfPage(), async pdf() { working.resolve(); return releasePdf.promise; } };
+    },
+    async close() { closed++; }
+  });
+  t.after(() => seedRenderBrowserForTests(null));
+  await assert.rejects(renderReportPdf(id), /render failed/);
+  const second = renderReportPdf(id);
+  await working.promise;
+  reclaim.reject(new Error("page failed to close"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(memoizedRenderBrowserForTests(), null);
+  assert.equal(closed, 0);
+  releasePdf.resolve(Buffer.from("%PDF-complete"));
+  assert.equal(Buffer.from(await second).toString(), "%PDF-complete");
+  assert.equal(closed, 1);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./bounded-spawn";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -155,7 +155,7 @@ function runArchiveWorkflow(scenario: FixtureScenario) {
       `${JSON.stringify({ schemaVersion: 2, release: { version: "1.0.0-rc.1", tag: "v1.0.0-rc.1" } }, null, 2)}\n`
   });
 
-  const download = spawnSync("bash", ["-c", downloadScript], {
+  const download = spawnSyncBounded("bash", ["-c", downloadScript], {
     cwd: work,
     encoding: "utf8",
     env: baseEnv
@@ -170,8 +170,8 @@ function runArchiveWorkflow(scenario: FixtureScenario) {
       })
   );
 
-  let publish: ReturnType<typeof spawnSync> | null = null;
-  let secondPublish: ReturnType<typeof spawnSync> | null = null;
+  let publish: ReturnType<typeof spawnSyncBounded> | null = null;
+  let secondPublish: ReturnType<typeof spawnSyncBounded> | null = null;
   let proposalBranchExists = false;
   let mainAfter = mainBefore;
   if (scenario.runPublish && download.status === 0) {
@@ -182,12 +182,12 @@ function runArchiveWorkflow(scenario: FixtureScenario) {
       RECEIPT_VERSION: outputs.version ?? "",
       RECEIPT_DIGEST: outputs.digest ?? ""
     };
-    publish = spawnSync("bash", ["-c", publishScript], {
+    publish = spawnSyncBounded("bash", ["-c", publishScript], {
       cwd: work,
       encoding: "utf8",
       env: publishEnv
     });
-    secondPublish = spawnSync("bash", ["-c", publishScript], {
+    secondPublish = spawnSyncBounded("bash", ["-c", publishScript], {
       cwd: work,
       encoding: "utf8",
       env: publishEnv

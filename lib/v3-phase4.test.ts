@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSyncBounded } from "./bounded-spawn";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -840,7 +840,7 @@ test("L12: action.yml names a --fail-on check, not the baseline, when exit 3 com
     "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked the evidence to decide; the step log names the check and the reason.";
   const BASELINE = "::error title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is ";
   const run = (comparability: string, failOnInsufficient: string): string => {
-    const out = spawnSync("bash", ["-c", `set -euo pipefail\n${block}\necho "OUTCOME=$OUTCOME"`], {
+    const out = spawnSyncBounded("bash", ["-c", `set -euo pipefail\n${block}\necho "OUTCOME=$OUTCOME"`], {
       encoding: "utf8",
       env: {
         PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -2162,7 +2162,7 @@ process.exit(0);
     const ghSummary = path.join(dir, `gh-sum-${Math.random().toString(16).slice(2)}`);
     await writeFile(ghOutput, "", "utf8");
     await writeFile(ghSummary, "", "utf8");
-    const res = spawnSync("bash", ["-c", scanScript], {
+    const res = spawnSyncBounded("bash", ["-c", scanScript], {
       cwd: workDir,
       encoding: "utf8",
       env: {

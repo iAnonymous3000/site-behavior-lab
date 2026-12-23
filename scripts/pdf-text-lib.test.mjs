@@ -57,13 +57,13 @@ const COMPOSITE_CMAP = [
   [0x0129, "K"]
 ];
 
-function documentWith(contentStream, { fontDictionary, cmapPairs }) {
+function documentWith(contentStream, { fontDictionary, cmapPairs, cmap }) {
   return pdf([
     object(1, "/Type /Catalog\n/Pages 2 0 R"),
     object(2, "/Type /Pages\n/Kids [3 0 R]\n/Count 1"),
     object(3, "/Type /Page\n/Parent 2 0 R\n/Resources <</Font <</F1 4 0 R>>>>\n/Contents 6 0 R"),
     object(4, `/Type /Font\n${fontDictionary}\n/ToUnicode 5 0 R`),
-    object(5, "", toUnicodeStream(cmapPairs)),
+    object(5, "", cmap ?? toUnicodeStream(cmapPairs)),
     object(6, "", Buffer.from(contentStream, "latin1"))
   ]);
 }
@@ -249,4 +249,12 @@ test("phrase matching is whitespace-insensitive on both sides", () => {
   assert.equal(pdfTextIncludes(text, "Approved use"), true);
   assert.equal(pdfTextIncludes(text, "  Approved\n use "), true);
   assert.equal(pdfTextIncludes(text, "Approved abuse"), false);
+});
+
+test("a Unicode range retains the leading surrogate and advances the final unit", () => {
+  const document = documentWith("BT\n/F1 12 Tf\n<01280129> Tj\nET\n", {
+    fontDictionary: "/Subtype /Type0\n/Encoding /Identity-H",
+    cmap: Buffer.from("beginbfrange\n<0128> <0129> <D83DDE00>\nendbfrange", "latin1")
+  });
+  assert.equal(pdfText(document).trim(), "\u{1f600}\u{1f601}");
 });

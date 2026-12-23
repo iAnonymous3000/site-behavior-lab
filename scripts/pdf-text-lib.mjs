@@ -134,11 +134,17 @@ function parseToUnicodeCMap(source) {
     for (const range of block.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g)) {
       const low = parseInt(range[1], 16);
       const high = parseInt(range[2], 16);
-      const destination = parseInt(range[3], 16);
-      // A subset font's range is small; a malformed one must not spin.
-      if (high - low > 65_535) throw new PdfShapeError("implausible bfrange width");
+      // A destination is a UTF-16BE string, possibly multiple code units.
+      // The last unit advances within a range. A malformed code outside
+      // the safe integer range must never stall the loop.
+      if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low > high ||
+          high - low > 65_535 || range[3].length % 4) throw new PdfShapeError("implausible bfrange width");
+      const destination = decode(range[3]);
+      const prefix = destination.slice(0, -1);
+      const last = destination.charCodeAt(destination.length - 1);
+      if (last + high - low > 0xffff) throw new PdfShapeError("bfrange destination overflow");
       for (let code = low; code <= high; code += 1) {
-        map.set(code, String.fromCharCode(destination + (code - low)));
+        map.set(code, prefix + String.fromCharCode(last + (code - low)));
       }
     }
   }

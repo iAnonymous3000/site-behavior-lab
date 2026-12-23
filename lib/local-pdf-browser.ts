@@ -50,6 +50,7 @@ type PdfPool = {
   launchedBrowser: RenderBrowser | null;
   idleTimer: NodeJS.Timeout | null;
   active: number;
+  retiring?: Set<RenderBrowser>;
 };
 
 const key = Symbol.for("site-behavior-lab.local-pdf-renderer");
@@ -91,6 +92,10 @@ export function reservePdfRender(): () => void {
     if (!held) return;
     held = false;
     pool.active--;
+    if (pool.active === 0 && pool.retiring?.size) {
+      for (const old of pool.retiring) void old.close().catch(() => {});
+      pool.retiring.clear();
+    }
     if (pool.active === 0 && pool.launchPromise) {
       pool.idleTimer = setTimeout(() => {
         pool.idleTimer = null;
@@ -99,6 +104,19 @@ export function reservePdfRender(): () => void {
       pool.idleTimer.unref?.();
     }
   };
+}
+
+// A detached page cleanup can fail after another print has acquired the
+// slot. Remove the unhealthy launch immediately but spare its current user.
+export function retirePdfBrowser(browser: RenderBrowser): void {
+  if (browser === pool.launchedBrowser) {
+    pool.launchedBrowser = null;
+    pool.launchPromise = null;
+    if (pool.idleTimer) clearTimeout(pool.idleTimer);
+    pool.idleTimer = null;
+  }
+  if (pool.active) (pool.retiring ??= new Set()).add(browser);
+  else void browser.close().catch(() => {});
 }
 
 export function discardPdfBrowser(browser?: RenderBrowser): void {
