@@ -24,9 +24,11 @@ import {
 } from "./detector-calibration";
 import {
   detectorCalibrationReaderClaims,
+  reportDetectorScope,
+  withRunApplicability,
   type DetectorCalibrationReaderClaim
 } from "./detector-calibration-reader";
-import type { DetectorId } from "./scan-report-v2";
+import type { ReportView } from "./scan-report-views";
 
 /**
  * Discover and re-analyze the committed calibration studies.
@@ -58,6 +60,8 @@ const CALIBRATION_DIR = "calibration";
 export type CommittedCalibrationStudy = {
   studyDir: string;
   analysis: DetectorCalibrationAnalysis;
+  buildCommit: string | null;
+  browserVersion: string | null;
 };
 
 export type CommittedCalibrationSourceOptions = {
@@ -148,10 +152,15 @@ export function committedCalibrationStudyAnalyses(
             ).runtime.runtimeDigest
           : null;
     }
+    const expectedBuildCommit = bound ? sourceBinding?.candidateCommit ?? null : carrierCommit;
+    const release = (study as { release?: { runtime?: { browserVersion?: unknown } } } | null)?.release;
+    const browser = release?.runtime?.browserVersion;
     studies.push({
       studyDir: entry.name,
+      buildCommit: expectedBuildCommit,
+      browserVersion: typeof browser === "string" ? browser : null,
       analysis: analyzeDetectorCalibrationStudy(study, {
-        expectedBuildCommit: bound ? sourceBinding?.candidateCommit ?? null : carrierCommit,
+        expectedBuildCommit,
         expectedRuntimeDigest
       })
     });
@@ -170,15 +179,24 @@ export function committedCalibrationStudyAnalyses(
  * lib/detector-calibration-reader.ts for the fail-closed publication rule.
  */
 export function committedDetectorCalibrationReaderClaims(
-  detectors?: ReadonlyArray<DetectorId>,
+  view: ReportView,
   rootDir: string = process.cwd(),
   env: NodeJS.ProcessEnv = process.env,
   options: CommittedCalibrationSourceOptions = {}
 ): DetectorCalibrationReaderClaim[] {
-  return detectorCalibrationReaderClaims(
-    committedCalibrationStudyAnalyses(rootDir, env, options).map((study) => study.analysis),
-    detectors
-  );
+  const studies = committedCalibrationStudyAnalyses(rootDir, env, options);
+  const scope = reportDetectorScope(view);
+  const claims = detectorCalibrationReaderClaims(studies.map(study => study.analysis), scope.qualified);
+  const applicable = new Set(scope.rateApplicable.filter(id => {
+    const claim = claims.find(entry => entry.detector === id);
+    const matches = studies.filter(({ analysis }) =>
+      analysis.detector === id && analysis.studyId === claim?.studyId);
+    if (matches.length !== 1) return false;
+    const { buildCommit, browserVersion } = matches[0];
+    return !!buildCommit && !!browserVersion && view.runs.every(run =>
+      run.provenance?.buildCommit === buildCommit && run.conditions.browserVersion === browserVersion);
+  }));
+  return withRunApplicability(claims, applicable);
 }
 
 /** Readiness over the committed studies, re-analyzed against the current identity. */

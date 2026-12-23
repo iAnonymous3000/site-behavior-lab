@@ -1,9 +1,52 @@
 import {
   calibrationRateProblems,
+  detectorCalibrationMeasurementCondition,
   type DetectorCalibrationAnalysis,
   type DetectorCalibrationIneligibilityReason
 } from "./detector-calibration";
 import { DETECTOR_IDS, type DetectorId } from "./scan-report-v2";
+import { evaluateDetectorCausalInputs } from "./detector-causal-inputs";
+import { DETECTOR_REGISTRY_DIGEST, DETECTOR_VERSIONS } from "./measurement-kernel";
+import { NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION } from "./scan-report-v2-r2-producer-contract";
+import type { ReportView } from "./scan-report-views";
+
+/** Keep every observation in scope. A rate needs compatible, complete inputs on every arm. */
+export function reportDetectorScope(view: ReportView): {
+  qualified: DetectorId[];
+  rateApplicable: DetectorId[];
+} {
+  const ran = new Set<string>();
+  let ledgerRecorded = false;
+  for (const run of view.runs) {
+    if (!run.detectors) continue;
+    ledgerRecorded = true;
+    for (const [id, entry] of Object.entries(run.detectors)) {
+      if (entry.status === "complete" || entry.status === "partial") ran.add(id);
+    }
+  }
+  const applicable = (id: DetectorId) => {
+    // The private banner observation is absent from public reports. The
+    // verified post-reload pixel arm is outside the passive study design.
+    if (id === "consent-banner" || id === "pixel-events" || view.revision !== 2) return false;
+    const condition = detectorCalibrationMeasurementCondition(id);
+    return view.runs.length > 0 && view.runs.every(run => {
+      const entry = run.detectors?.[id];
+      return entry?.status === "complete" && entry.version === DETECTOR_VERSIONS[id] &&
+        run.provenance?.methodologyVersion === NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION &&
+        run.provenance.detectorRegistry.digest === DETECTOR_REGISTRY_DIGEST &&
+        run.conditions.deviceKind === condition.device && !run.conditions.viewport.isMobile &&
+        run.conditions.gpcEnabled === condition.gpcEnabled &&
+        run.conditions.consentMode === condition.consentMode &&
+        run.conditions.shieldsMode !== "block-simulation" &&
+        run.quality.outcome === "complete" &&
+        evaluateDetectorCausalInputs({ quality: run.quality, qualityFacts: run.quality.facts }, id).complete;
+    });
+  };
+  return {
+    qualified: ledgerRecorded ? DETECTOR_IDS.filter(id => ran.has(id)) : [...DETECTOR_IDS],
+    rateApplicable: DETECTOR_IDS.filter(applicable)
+  };
+}
 
 /**
  * What a REPORT READER may be told about a detector's measured accuracy.

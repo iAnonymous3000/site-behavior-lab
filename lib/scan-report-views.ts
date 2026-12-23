@@ -66,12 +66,10 @@ import type {
   ScanResult,
   StorageRecord
 } from "./types";
-import { DETECTOR_IDS } from "./scan-report-v2";
 import type {
   ArmVerification,
   CaptureLossEntry,
   CookieMutation,
-  DetectorId,
   DetectorStatus,
   EvidenceStrength,
   Fingerprints,
@@ -166,6 +164,7 @@ export type RunConditionsView = {
   browserVersion: string | null;
   timezone: string;
   locale: string;
+  deviceKind?: "desktop" | "mobile";
   viewport: { width: number; height: number; isMobile: boolean };
   gpcEnabled: boolean;
   /** "off" | "classification" | "block-simulation"; null when never recorded. */
@@ -572,6 +571,7 @@ function runViewFromV2(run: ScanRunV2 | ScanRunV2R2, label: RunView["label"]): R
       browserVersion: run.conditions.browser.version,
       timezone: run.conditions.timezone,
       locale: run.conditions.locale,
+      deviceKind: run.conditions.device.kind,
       viewport: { ...run.conditions.device.viewport },
       gpcEnabled: run.conditions.gpc,
       shieldsMode: run.conditions.shields,
@@ -1139,52 +1139,6 @@ function legacyClaims(report: Extract<ScanReport, { reportType: "comparison" }>)
     ...deniedClaims(),
     decision,
     ...claimsFromDecision(decision)
-  };
-}
-
-/**
- * Detector scope for what this report may say about measured accuracy.
- *
- * Two different sets, because they answer two different questions and
- * conflating them lets a page attach a rate to a run the study that produced
- * that rate would have thrown away.
- *
- * `qualified` is every detector the page could be showing output for, and is
- * what the "accuracy is unmeasured" sentence covers. Over-inclusion there is
- * harmless: qualifying a detector that did not run states no falsehood. v1
- * reports recorded no ledger at all, so their honest scope is all six.
- *
- * `rateApplicable` is narrower and fails closed: only detectors whose ledger
- * on THIS run says `complete`. A `partial` detector is precisely the case a
- * calibration study censors as `eligibility-criteria-not-met`
- * (scripts/calibration-study-lib.mjs), so a published rate derived from
- * complete cases says nothing about a run whose evidence was truncated. v1
- * reports contribute nothing here, because a missing ledger cannot establish
- * that any detector completed.
- *
- * On a comparison the page shows both runs, so a rate applies only where
- * EVERY run's ledger says `complete`: complete on one arm and partial on the
- * other is the truncated case on the other arm. A run with no ledger leaves
- * nothing applicable, for the same reason as v1.
- */
-export function reportDetectorScope(view: ReportView): {
-  qualified: DetectorId[];
-  rateApplicable: DetectorId[];
-} {
-  const ran = new Set<string>();
-  let ledgerRecorded = false;
-  for (const run of view.runs) {
-    if (!run.detectors) continue;
-    ledgerRecorded = true;
-    for (const [id, entry] of Object.entries(run.detectors)) {
-      if (entry.status === "complete" || entry.status === "partial") ran.add(id);
-    }
-  }
-  const completeOnEveryRun = (id: DetectorId) =>
-    view.runs.length > 0 && view.runs.every((run) => run.detectors?.[id]?.status === "complete");
-  return {
-    qualified: ledgerRecorded ? DETECTOR_IDS.filter((id) => ran.has(id)) : [...DETECTOR_IDS],
-    rateApplicable: DETECTOR_IDS.filter(completeOnEveryRun)
   };
 }
 

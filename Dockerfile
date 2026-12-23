@@ -281,6 +281,22 @@ COPY --from=build /app/lib/adblock-wasm ./lib/adblock-wasm
 COPY --from=build /app/lib/trust-kernel-wasm ./lib/trust-kernel-wasm
 COPY --from=build /app/lib/og-fonts ./lib/og-fonts
 COPY --from=build /app/public ./public
+
+# The report and print routes re-evaluate public studies at render time.
+# Copy only the reader inputs. Evidence artifacts stay outside the runner.
+RUN --mount=type=bind,from=build,source=/app/calibration,target=/studies \
+    set -eu; mkdir -p calibration; \
+    for source in /studies/*; do \
+      [ -d "$source" ] && [ ! -L "$source" ] && [ -f "$source/study.json" ] || continue; \
+      destination="calibration/${source##*/}"; mkdir "$destination"; \
+      for file in study.json runtime-receipt.json; do \
+        if [ -f "$source/$file" ]; then \
+          test ! -L "$source/$file"; cp "$source/$file" "$destination/$file"; \
+        fi; \
+      done; \
+    done; \
+    test -s calibration/pixel-events-pilot-2026-07-28/study.json
+
 COPY --from=build /app/scripts/public-build-commit.mjs ./scripts/public-build-commit.mjs
 COPY --from=build /app/next.config.mjs ./next.config.mjs
 

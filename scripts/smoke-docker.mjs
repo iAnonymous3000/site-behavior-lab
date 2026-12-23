@@ -302,6 +302,7 @@ async function assertPrintableReportRoute(baseUrl) {
   for (const [needle, why] of [
     ["print-evidence-footer", "the printed evidence footer"],
     ["Exact evidence bytes", "the wire digest sentence"],
+    ["A study has been recorded for pixel-events", "the committed pilot with no publishable accuracy rate"],
     ["Approved use", "the approved use boundary"],
     ["app-footer-caveat", "the standing scope caveat"],
     ["request-evidence", "the request log the interactive route defers"]
@@ -400,6 +401,7 @@ async function assertReportPdfRoute(baseUrl, reportId, wire, expectedRequestRows
   for (const [phrase, why] of [
     ["Approved use", "the approved use boundary"],
     ["Exact evidence bytes", "the wire digest sentence"],
+    ["A study has been recorded for pixel-events", "the committed pilot with no publishable accuracy rate"],
     ["This print is a rendering, not the evidence", "the standing rendering caveat"],
     ["Evidence receipt", "the evidence receipt"]
   ]) {

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { detectorCalibrationReaderSentence } from "./detector-calibration-reader";
+import { makePublicSingleReportV2R2 } from "./scan-report-v2-r2-fixtures";
+import { viewFromV2 } from "./scan-report-views";
 import {
   committedCalibrationStudyAnalyses,
+  committedDetectorCalibrationReaderClaims,
   committedDetectorCalibrationReadiness
 } from "./detector-calibration-source";
 
@@ -44,4 +51,17 @@ test("a missing calibration directory reads as no studies, not an error", () => 
   const readiness = committedDetectorCalibrationReadiness("/nonexistent-root", {});
   assert.equal(readiness.status, "external-labeled-corpus-required");
   assert.equal(readiness.calibrationStudies, 0);
+});
+
+test("a Git-less report renderer still sees the public pilot without its source artifacts", t => {
+  const root = mkdtempSync(path.join(tmpdir(), "sbl-calibration-reader-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = "calibration/pixel-events-pilot-2026-07-28/study.json";
+  mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+  copyFileSync(file, path.join(root, file));
+  const view = viewFromV2(makePublicSingleReportV2R2(), 2);
+  const claims = committedDetectorCalibrationReaderClaims(view, root, {
+    NODE_ENV: "production", SITE_BEHAVIOR_LAB_BUILD_COMMIT: "a".repeat(40)
+  });
+  assert.match(detectorCalibrationReaderSentence(claims), /study has been recorded for pixel-events and does not support a published rate/);
 });
