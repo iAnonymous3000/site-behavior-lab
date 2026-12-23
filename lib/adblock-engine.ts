@@ -14,8 +14,7 @@ import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 
 function resolveAdblockDir(): string {
   const rel = path.join("lib", "adblock-wasm");
-  const cwdDir = path.join(process.cwd(), rel);
-  if (existsSync(path.join(cwdDir, "brave-default-filters.txt.gz"))) return cwdDir;
+  // CLI and Action callers may have an unrelated lib/ tree in their workspace.
   if (typeof __dirname === "string") {
     let dir = __dirname;
     for (let i = 0; i < 8; i += 1) {
@@ -26,7 +25,7 @@ function resolveAdblockDir(): string {
       dir = parent;
     }
   }
-  return cwdDir;
+  return path.join(process.cwd(), rel);
 }
 
 const ADBLOCK_DIR = resolveAdblockDir();

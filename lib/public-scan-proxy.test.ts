@@ -3,6 +3,7 @@ import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { Duplex } from "node:stream";
 import { test } from "node:test";
+import { addressComparison } from "./address-kernel-comparison";
 import { makeSyntheticArmV3 } from "./v3-test-fixtures";
 import { applyProxyCoverageV3 } from "./v3/scanner";
 import { visitLimits } from "./v3/online/run";
@@ -705,7 +706,11 @@ test("public scan proxy rejects an upstream 101 response without leaving the dow
 test("invalid upstream response diagnostics are target-free and not capped with blocked-target examples", async (t) => {
   const requestCount = MAX_RECORDED_PROXY_BLOCKS + 5;
   const upstream = net.createServer((socket) => {
-    socket.end(Buffer.from("HTTP/1.1 200 Bad\x07Phrase\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "latin1"));
+    // Consume the request first. Closing with unread data can reset a socket
+    // before the proxy sees any of the malformed response.
+    socket.once("data", () => {
+      socket.end(Buffer.from("HTTP/1.1 200 Bad\x07Phrase\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "latin1"));
+    });
   });
   const upstreamSockets = trackServerSockets(upstream);
   await listen(upstream);
@@ -727,7 +732,8 @@ test("invalid upstream response diagnostics are target-free and not capped with 
   assert.equal(proxy.blockedTargets.length, MAX_RECORDED_PROXY_BLOCKS);
   assert.equal(
     proxy.blockedTargets.every((entry) => entry.reason === "invalid-upstream-response"),
-    true
+    true,
+    JSON.stringify(proxy.getDiagnostics().blockedTargetCounts)
   );
   assert.equal(proxy.getDiagnostics().invalidUpstreamResponseCount, requestCount);
   const arm = makeSyntheticArmV3();
@@ -1919,4 +1925,22 @@ test("a failed first dial uses only verified addresses and pins the first succes
   assert.equal(lookups, 2);
   assert.deepEqual(dials, ["1.1.1.1", "8.8.8.8", "8.8.8.8", "1.1.1.1", "8.8.8.8", "8.8.8.8"]);
   assert.deepEqual(proxy.blockedTargets, []);
+});
+
+test("a verifier outage is a local failure for both literal and resolved addresses", async t => {
+  t.mock.method(addressComparison, "available", () => false);
+  t.mock.method(addressComparison, "isPublicIpAddressCompared", () => false);
+  let attempts = 0;
+  const proxy = await startPublicScanProxy({
+    resolveHost: async () => [{ address: "1.1.1.1", family: 4 }],
+    connectUpstreamForTests: () => { attempts++; throw new Error("unexpected dial"); }
+  });
+  t.after(() => proxy.close());
+  for (const host of ["1.1.1.1", "public.test", "localhost"]) {
+    await assert.rejects(proxyGet(proxy.server, `http://${host}/`));
+  }
+  assert.equal(attempts, 0);
+  assert.deepEqual(proxy.blockedTargets.map(row => row.reason), [
+    "local-upstream-failure", "local-upstream-failure", "non-public-address"
+  ]);
 });

@@ -216,7 +216,7 @@ test("isPublicIpAddress still admits ordinary public addresses in both families"
     "2a03:2880:f12f:83:face:b00c:0:25de",
     "2c0f:fb50:4003:802::200e",
     "3ffe::1",
-    // Inside 2001::/23, the assignments the registry marks reachable.
+    // Inside 2001::/23, the assignments admitted by scanner policy.
     "2001:1::1",
     "2001:1::2",
     "2001:1::3",

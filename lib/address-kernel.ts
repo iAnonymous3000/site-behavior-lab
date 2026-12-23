@@ -38,13 +38,10 @@ export const ADDRESS_KERNEL_SHA256 = "9d614600142aa5e37adf7b14dbb2eb78816ca89d6b
 export const ADDRESS_KERNEL_FILE = path.join("lib", "trust-kernel-wasm", "sbl_trust_kernel_wasm.wasm");
 
 /**
- * Resolve the vendored trust-kernel WASM path cleanly from either process.cwd()
- * (Next.js runtime / repo root) or the package root containing this module
- * (out-of-repo `sbl` CLI and GitHub Action invocations).
+ * Use assets next to the running package before consulting a caller's
+ * workspace. Bundles without a module directory still use the app root.
  */
 export function resolveDefaultAddressKernelFile(): string {
-  const cwdPath = path.join(process.cwd(), ADDRESS_KERNEL_FILE);
-  if (existsSync(cwdPath)) return cwdPath;
   if (typeof __dirname === "string") {
     let dir = __dirname;
     for (let i = 0; i < 8; i += 1) {
@@ -55,7 +52,7 @@ export function resolveDefaultAddressKernelFile(): string {
       dir = parent;
     }
   }
-  return cwdPath;
+  return path.join(process.cwd(), ADDRESS_KERNEL_FILE);
 }
 
 export type AddressValue =

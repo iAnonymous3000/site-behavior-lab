@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSyncBounded } from "./bounded-spawn";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -184,4 +185,19 @@ test("a value spelled another way is the same value, where the reference follows
     assert.equal(isPublicIpAddress(spelled), false, spelled);
     assert.equal(publicByValue(spelled), true, spelled);
   }
+});
+
+test("the package kernel takes precedence over an unrelated caller's workspace", t => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "sbl-kernel-caller-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const decoy = path.join(cwd, ADDRESS_KERNEL_FILE);
+  mkdirSync(path.dirname(decoy), { recursive: true });
+  writeFileSync(decoy, "");
+  const result = spawnSyncBounded(process.execPath, ["-e", `
+    const kernel = require(process.argv[1]);
+    process.stdout.write(kernel.resolveDefaultAddressKernelFile());
+    kernel.loadAddressKernel();
+  `, require.resolve("./address-kernel")], { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, path.resolve(root, ADDRESS_KERNEL_FILE));
 });

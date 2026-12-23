@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { isPublicIpAddress } from "./ip-safety";
 import { normalizeScanUrl } from "./scan-prefill";
+import { shieldsFilterMatchDetail, type ShieldsRunMeasurement } from "./report-insights";
 import { assertOrdered, requireIndex, sliceBetween, sliceToNext } from "./source-markers";
 
 /**
@@ -47,24 +48,20 @@ test("a URL carrying credentials is refused in the browser, before any request",
   assert.equal(normalizeScanUrl("https://example.com/a@b"), "https://example.com/a@b");
 });
 
-/**
- * 2001::/23 is IANA's IETF Protocol Assignments block. The guard used to
- * enumerate a few non-reachable prefixes inside it and treat the rest as
- * public, so ORCHID and unallocated protocol space passed a check whose whole
- * job is refusing addresses that are not globally reachable.
- */
-test("IPv6 protocol-assignment space defaults to refused, with the registry's exceptions allowed", () => {
+// The policy deliberately excludes two identifier ranges marked globally
+// reachable by IANA. A new allocation must not widen the allowed set.
+test("IPv6 protocol-assignment space defaults to refused, with scanner exceptions allowed", () => {
   for (const address of [
     "2001::1", // Teredo
     "2001:1::4", // unallocated inside 2001:1::/32
     "2001:2::1", // BMWG benchmarking
     "2001:10::1", // deprecated ORCHID
-    "2001:20::1", // ORCHIDv2
-    "2001:30::1", // unallocated
+    "2001:20::1", // ORCHIDv2 (excluded by policy)
+    "2001:30::1", // Drone Remote ID (excluded by policy)
     "2001:4:113::1", // neighbour of AS112-v6, not allocated
     "2001:db8::1" // documentation, and OUTSIDE the /23, so it needs its own rule
   ]) {
-    assert.equal(isPublicIpAddress(address), false, `${address} is not globally reachable`);
+    assert.equal(isPublicIpAddress(address), false, `${address} should be refused`);
   }
 
   // Refusing these would be a real regression: IANA marks them reachable.
@@ -225,14 +222,17 @@ test("the Shields stat is denominated by requests the engine actually evaluated"
     "the stat's detail must come from the shared builder"
   );
   const insights = source("lib/report-insights.ts");
-  assert.match(
-    insights,
-    /`verified over \$\{formatCount\(measurement\.evaluated\)\}/,
-    "the recorded branch must use the evaluated count as its denominator"
-  );
-  // Discriminated on origin, so there is no unreachable "recorded but unknown
-  // denominator" branch to write copy for.
-  assert.match(insights, /\{ origin: "recorded"; evaluated: number \}/);
+  const recorded: ShieldsRunMeasurement = {
+    origin: "recorded", kind: "filter-matches", count: 2, evaluated: 7
+  };
+  const legacy: ShieldsRunMeasurement = {
+    origin: "legacy-derived", kind: "filter-matches", count: 2, evaluated: null
+  };
+  assert.match(shieldsFilterMatchDetail(recorded), /verified over 7 requests/);
+  assert.match(shieldsFilterMatchDetail(legacy), /no engine readback recorded/);
+  // @ts-expect-error A recorded measurement requires the evaluated denominator.
+  const invalid: ShieldsRunMeasurement = { ...recorded, evaluated: null };
+  void invalid;
   assert.doesNotMatch(
     shields,
     /retainedCountLabel\(\s*run\.counts\.totalRequests/,

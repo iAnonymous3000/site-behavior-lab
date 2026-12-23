@@ -96,17 +96,10 @@ function isPublicIpv6(address: string): boolean {
   // there, and treating it as public would reopen the internal-network
   // boundary.
   if (first < 0x2000 || first > 0x3fff) return false;
-  // 2001::/23 is IANA's IETF Protocol Assignments block. Enumerating the few
-  // non-reachable prefixes inside it left the rest treated as public, so
-  // 2001:1::4, 2001:10::/28 (deprecated ORCHID), 2001:20::/28 (ORCHIDv2), and
-  // 2001:3::/32's unallocated neighbours all passed a guard whose whole job is
-  // refusing addresses that are not globally reachable. Default-deny the block
-  // and allow only what the registry marks Globally Reachable = True.
-  //
-  // Enumerating the exceptions rather than the exclusions is the safer shape:
-  // a new protocol assignment defaults to refused (a scan target we decline,
-  // which is visible and recoverable) instead of defaulting to allowed (a
-  // boundary hole, which is neither).
+  // Default-deny IETF protocol assignments. New allocations require explicit
+  // review. Our policy also excludes two IANA globally reachable identifier
+  // ranges, 2001:20::/28 (ORCHIDv2) and 2001:30::/28 (Drone Remote ID).
+  // https://www.iana.org/assignments/iana-ipv6-special-registry/
   if (first === 0x2001 && second <= 0x01ff) {
     return isGloballyReachableProtocolAssignment(address, second, third);
   }
@@ -122,13 +115,7 @@ function isPublicIpv6(address: string): boolean {
   return true;
 }
 
-/**
- * The only prefixes inside 2001::/23 that IANA marks Globally Reachable = True.
- *
- * Kept as an explicit allow-list so the surrounding default-deny cannot be
- * widened by accident. Refusing one of these would be a real regression: they
- * are routable, and a scanner that declines them is declining honest targets.
- */
+/** The subset of 2001::/23 admitted as public scan targets. */
 function isGloballyReachableProtocolAssignment(
   address: string,
   second: number,
@@ -145,9 +132,7 @@ function isGloballyReachableProtocolAssignment(
   if (second === 0x0003) return true;
   // 2001:4:112::/48, the AS112-v6 redirection service.
   if (second === 0x0004) return third === 0x0112;
-  // 2001:20::/28, ORCHIDv2, is NOT globally reachable and is refused by the
-  // caller's default-deny, as are 2001::/32 (Teredo), 2001:2::/48 (BMWG
-  // benchmarking), 2001:10::/28 (deprecated ORCHID), and 2001:db8::/32 (docs).
+  // All other assignments and unallocated space remain outside the allow-list.
   return false;
 }
 

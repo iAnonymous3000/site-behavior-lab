@@ -5,6 +5,7 @@ import { type Duplex, type Readable, type Writable } from "node:stream";
 import { addressComparison, isPublicIpAddressCompared } from "./address-kernel-comparison";
 import { RESPONSE_BYTE_CAPTURE_LOSS_DETAIL } from "./capture-loss-detail-contract";
 import { isIpAddress, normalizeHostname } from "./ip-safety";
+import { PublicScanError } from "./public-errors";
 import { assertPublicHttpUrlShape, isAuthoritativeDnsFailure } from "./url-safety";
 
 export type ResolvedHostAddress = {
@@ -804,8 +805,10 @@ async function resolvePinnedTarget(
   // separately so its refusal is never recorded as a private-address block.
   try {
     assertPublicHttpUrlShape(urlWithoutPort(targetUrl.protocol, hostname));
-  } catch {
-    throw new ProxyTargetBlockedError("non-public-address");
+  } catch (error) {
+    throw new ProxyTargetBlockedError(
+      error instanceof PublicScanError && error.status === 503 ? "local-upstream-failure" : "non-public-address"
+    );
   }
   if (!state.allowNonStandardPorts && targetUrl.port) {
     throw new ProxyTargetBlockedError("blocked-port");

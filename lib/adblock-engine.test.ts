@@ -155,14 +155,23 @@ test("isolated adblock loads require the pinned glue, WASM and decoded rules", t
   const folder = path.join(cwd, "lib/adblock-wasm");
   mkdirSync(folder, { recursive: true });
   const assets = ["sbl_adblock_wasm.js", "sbl_adblock_wasm_bg.wasm", "brave-default-filters.txt.gz"];
-  const load = () => {
+  // Give the corruption and recovery tests their own package, including its
+  // adjacent assets. A caller's current directory must never shadow them.
+  const isolated = path.join(cwd, "lib/adblock-engine.js");
+  mkdirSync(path.join(cwd, "tools/adblock-wasm"), { recursive: true });
+  for (const file of [
+    "lib/adblock-engine.js", "lib/legacy-methodology.js", "lib/adblock-wasm/brave-default-filters.meta.json",
+    "tools/adblock-wasm/reproducibility-contract.json"
+  ]) copyFileSync(path.resolve(__dirname, "..", file), path.join(cwd, file));
+  const env = { ...process.env, NODE_PATH: path.resolve("node_modules") };
+  const load = (entry = isolated) => {
     const child = spawnSyncBounded(process.execPath, ["-e", `
       const api = require(process.argv[1]);
       Promise.all([api.getAdblockEngine(), api.getAdblockEngine()]).then(([engine, same]) => {
         if (engine !== same) process.exitCode = 1;
         process.stdout.write(engine ? "available" : "disabled");
       });
-    `, require.resolve("./adblock-engine")], { cwd, encoding: "utf8" });
+    `, entry], { cwd, env, encoding: "utf8" });
     assert.equal(child.status, 0, child.stderr);
     return child.stdout;
   };
@@ -185,7 +194,7 @@ test("isolated adblock loads require the pinned glue, WASM and decoded rules", t
       assert.ok(await again);
       assert.equal(again, api.getAdblockEngine());
     })();
-  `, require.resolve("./adblock-engine")], { cwd, encoding: "utf8" });
+  `, isolated], { cwd, env, encoding: "utf8" });
   assert.equal(recovery.status, 0, recovery.stderr);
   for (const name of assets) {
     const target = path.join(folder, name);
@@ -195,6 +204,7 @@ test("isolated adblock loads require the pinned glue, WASM and decoded rules", t
     else bytes[Math.floor(bytes.length / 2)] ^= 1;
     writeFileSync(target, bytes);
     assert.equal(load(), "disabled", name);
+    assert.equal(load(require.resolve("./adblock-engine")), "available", name);
     copyFileSync(path.join("lib/adblock-wasm", name), target);
   }
 });
