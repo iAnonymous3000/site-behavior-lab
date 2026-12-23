@@ -112,11 +112,11 @@ export function CorpusExplorerV3({
 
   const {
     filters, update, items, total, stats, loading, loadingMore, hasMore, loadMore,
-    failed, fromSnapshot, indexChanged, refresh
+    filterError, failed, fromSnapshot, indexChanged, refresh
   } = useCorpusSearchV3(initialItems, initialStats, "newest", 200);
-  const corpusError = indexChanged ? "The index changed while you were browsing." : failed
-    ? items.length ? "Could not load additional corpus rows." : "Corpus index API is unavailable on this surface."
-    : null;
+  const corpusError = filterError ?? (indexChanged ? "The index changed while you were browsing." : failed
+    ? items.length ? "Could not load additional corpus rows." : "We couldn’t load the report index."
+    : null);
 
   const turnstileRequired = health?.scansAvailable && health.turnstileRequired;
   const turnstileSiteKeyConfigured = Boolean(LIVE_SCAN_TURNSTILE_SITE_KEY);
@@ -496,6 +496,7 @@ export function CorpusExplorerV3({
       {/* Faceted Searchable Corpus Explorer */}
       <section className={styles.panel}>
         <h2 className={styles.sectionTitle}>Searchable Evidence Corpus ({total ?? "…"} matching sites)</h2>
+        <p>The scanner receives domain searches and filters as you type. Use public names only.</p>
         <div className={styles.formGrid}>
           <label className={styles.fieldLabel}>
             Search domain
@@ -554,7 +555,7 @@ export function CorpusExplorerV3({
           {corpusError && (
             <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginBottom: 12 }}>
               {corpusError}
-              {indexChanged && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
+              {(indexChanged || (failed && !items.length)) && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
             </div>
           )}
           {loading ? (

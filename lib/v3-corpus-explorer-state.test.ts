@@ -14,7 +14,7 @@ const liveScan = { receiptVersion: 1, scannerVersion: makeSyntheticReportV3().pr
 // real component's effects against a stubbed fetch and a stubbed snapshot
 // loader.
 
-const UNAVAILABLE = "Corpus index API is unavailable on this surface.";
+const UNAVAILABLE = "We couldn’t load the report index.";
 const NO_MATCH = "No v3 reports match these filters yet.";
 
 const realFetch = globalThis.fetch;
@@ -54,6 +54,7 @@ async function settled(
 test("when the corpus list cannot load, the explorer does not also say no report matches the filters", async (t) => {
   globalThis.fetch = (async () => new Response("{}", { status: 503 })) as typeof fetch;
   const markup = await settled(t, null, (m) => m.includes(UNAVAILABLE), "the corpus error");
+  assert.match(markup, /Refresh results/);
   assert.equal(markup.includes(NO_MATCH), false, "nothing loaded, so the page cannot say no report matches");
 });
 
@@ -477,6 +478,40 @@ test("the explorer can retry a failed viewer chunk without losing the unlisted l
 });
 
 for (const [name, sort, delay] of [["CorpusExplorerV3", "newest", 200], ["DeepCorpusSection", "third-parties", 150]] as const) {
+  test(`${name} sends only a public domain, rejects unsafe filters locally and recovers from an outage`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const calls: URL[] = [];
+    globalThis.fetch = async input => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname !== "/api/v3/corpus" || url.searchParams.has("view")) return Response.json({});
+      calls.push(url);
+      if (calls.length === 1) return new Response(null, { status: 503 });
+      return Response.json({ items: [makeIndexedRow(1)], total: 1 });
+    };
+    const view = mountSearch(null, name);
+    view.render();
+    t.mock.timers.tick(delay);
+    await view.waitFor(m => m.includes("Refresh results"), "index retry");
+    const retry = view.findElement((type, props) => type === "button" && props.children === "Refresh results");
+    (retry.onClick as () => void)();
+    view.render();
+    t.mock.timers.tick(delay);
+    await view.waitFor(m => m.includes("site-1.example"), "retried index");
+    for (const privateValue of ["user@shop.example", "shop.example?state=private", "example/private", "https://", "name%40host"]) {
+      changeDomain(view, privateValue);
+      t.mock.timers.tick(delay);
+      await view.waitFor(m => m.includes("Check the domain"), "invalid filter");
+    }
+    assert.equal(calls.length, 2);
+    changeDomain(view, "https://user:" + "x".repeat(150) + "@www.store.shop.example/path?private=one#fragment");
+    t.mock.timers.tick(delay);
+    await view.waitFor(m => m.includes("site-1.example"), "hostname filter");
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].searchParams.get("q"), "store.shop.example");
+    assert.doesNotMatch(calls[2].href, /user|xxx|private|fragment|path/);
+    view.unmount();
+  });
+
   test(`F23: ${name} cancels stale pages before the debounce and ignores late first-page answers`, async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const more = Promise.withResolvers<Response>();
@@ -671,7 +706,7 @@ test("DeepCorpusSection keeps loading through snapshot fallback, avoids false ze
 
   snapshot.resolve(null);
   const failed = await outageView.waitFor(
-    (m) => m.includes("Signal index is currently unavailable."),
+    (m) => m.includes("We couldn’t load the report index."),
     "outage error"
   );
   assert.equal(failed.includes("No indexed multi-arm visits match"), false);

@@ -144,6 +144,11 @@ export default function PrivacyPage() {
           Checking a digest happens locally too. A file or digest can identify a case.
         </p>
         <p>
+          The live report index sends domain searches and filters to the scanner as you type.
+          If you paste a full HTTP or HTTPS address into the domain filter, the browser sends
+          only the hostname. Use public vendor and organization names. Leave out private details.
+        </p>
+        <p>
           Find evidence searches the public snapshot in your tab. Reviewing a new scan or investigation
           passes the domain to a separate form in a URL fragment, which browser history or extensions may record.
           You decide whether to submit it. A downloaded test plan contains the page paths you entered.

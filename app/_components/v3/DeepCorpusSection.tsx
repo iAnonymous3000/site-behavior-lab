@@ -40,11 +40,11 @@ export function DeepCorpusSection({
 } = {}) {
   const {
     filters, update, items, total, stats, loading, loadingMore, hasMore, loadMore,
-    failed, fromSnapshot, indexChanged, refresh
+    filterError, failed, fromSnapshot, indexChanged, refresh
   } = useCorpusSearchV3(initialItems, initialStats, directory ? "newest" : "third-parties", 150);
-  const listError = indexChanged ? "The index changed while you were browsing." : failed
-    ? items.length ? "Could not load additional indexed visits." : "Signal index is currently unavailable."
-    : null;
+  const listError = filterError ?? (indexChanged ? "The index changed while you were browsing." : failed
+    ? items.length ? "Could not load additional indexed visits." : "We couldn’t load the report index."
+    : null);
 
   // Never pass the shared site lookup to the live query. It may contain a
   // pasted private URL, and the local snapshot and archive must match it too.
@@ -69,6 +69,7 @@ export function DeepCorpusSection({
         />
       )}
 
+      <p>The scanner receives these filters as you type. Use public names only.</p>
       <div className={styles.formGrid}>
         {!directory && (
           <label className={styles.fieldLabel}>
@@ -167,7 +168,7 @@ export function DeepCorpusSection({
         {listError && (
           <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginBottom: 12 }}>
             {listError}
-            {indexChanged && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
+            {(indexChanged || (failed && !items.length)) && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
           </div>
         )}
 

@@ -20,7 +20,7 @@ type Page = {
 };
 
 type Request = { filters: Filters; previous?: Page };
-type Outcome = Page | "index-changed" | null;
+type Outcome = Page | "index-changed" | "invalid-filter" | null;
 
 function summaryStats(stats: CorpusOverviewStatsV3 | null | undefined) {
   if (!stats || !Number.isFinite(stats.medianThirdPartyDomains) || stats.medianThirdPartyDomains < 0) return null;
@@ -30,6 +30,32 @@ function summaryStats(stats: CorpusOverviewStatsV3 | null | undefined) {
   ];
   return counts.every((n) => Number.isSafeInteger(n) && n >= 0) && stats.totalReports >= stats.distinctSites
     ? stats : null;
+}
+
+// Keep pasted paths and credentials out of both the live index request
+// and the fallback search. Parse before the API's 128-character bound.
+function publicFilters(filters: Filters): Filters | null {
+  let q = filters.q.trim();
+  const entity = filters.entity.trim();
+  const parentOrg = filters.parentOrg.trim();
+  if ([entity, parentOrg].some(value => value.length > 128 || /[\/\\?#@:%=\p{C}]/u.test(value.replaceAll(" / ", " ")))) return null;
+  if (q) {
+    if (/^https?:\/\/[^/\\]/i.test(q)) {
+      try {
+        const host = new URL(q).hostname;
+        if (!host.includes(".")) return null;
+        q = host;
+      } catch {
+        return null;
+      }
+    } else if (!/^[\p{L}\p{M}\p{N}.-]+$/u.test(q)) return null;
+    if (/[^\x00-\x7f]/.test(q)) {
+      try { q = new URL("https://" + q).hostname; } catch { return null; }
+    }
+    q = q.toLowerCase().replace(/^www\./, "");
+    if (q.length > 128 || !/^[a-z0-9.-]+$/.test(q) || !/[a-z0-9]/.test(q) || q.includes("..")) return null;
+  }
+  return { ...filters, q, entity, parentOrg };
 }
 
 function queryString(filters: Filters, offset: number) {
@@ -62,7 +88,9 @@ async function fetchCorpus<T>(query: URLSearchParams | string, signal: AbortSign
   }
 }
 
-async function loadPage({ filters, previous }: Request, signal: AbortSignal): Promise<Outcome> {
+async function loadPage({ filters: input, previous }: Request, signal: AbortSignal): Promise<Outcome> {
+  const filters = publicFilters(input);
+  if (!filters) return "invalid-filter";
   const offset = previous?.items.length ?? 0;
   let snapshot = previous?.snapshot;
   if (!snapshot) {
@@ -147,7 +175,7 @@ export function useCorpusSearchV3(
   const current = result?.request === request ? result : null;
   const outcome = current?.page;
   const indexChanged = outcome === "index-changed";
-  const page = indexChanged ? undefined : outcome ?? request.previous;
+  const page = typeof outcome === "string" ? undefined : outcome ?? request.previous;
   const hasMore = !!page && page.items.length < page.total;
   return {
     filters: request.filters,
@@ -158,6 +186,7 @@ export function useCorpusSearchV3(
     total: page?.total,
     loading: !current && !page,
     loadingMore: !current && !!page,
+    filterError: outcome === "invalid-filter" ? "Check the domain and filters. Use a site name or a vendor name without private details." : null,
     failed: current?.page === null,
     indexChanged,
     refresh() {
