@@ -117,7 +117,7 @@ export function resolveScannerEgressRegion(env: NodeJS.ProcessEnv = process.env)
 // Unicode code points, and free of C0/C1 control characters. Normalizing outer
 // whitespace preserves the scanner's historical environment-variable behavior
 // while ensuring the stored value itself is bounded.
-function r2SafeEgressText(value: string): string | null {
+export function r2SafeEgressText(value: string): string | null {
   const normalized = value.trim();
   if (!normalized || normalized.toLowerCase() === "unknown") return null;
   if (Array.from(normalized).length > MAX_R2_EGRESS_REGION_CHARS || CONTROL_CHARACTERS.test(normalized)) return null;

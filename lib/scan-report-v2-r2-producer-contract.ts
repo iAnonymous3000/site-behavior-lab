@@ -32,6 +32,11 @@ import {
 } from "./scan-report-v2";
 import type { ScanRunV2R2 } from "./scan-report-v2-r2";
 
+/** The same envelope for generated IDs at write time and managed readback. */
+export function isOpaqueProducerToken(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
+}
+
 /**
  * Public-array ceilings are part of the producer identity, not merely memory
  * safeguards. Managed reads replay the limits pinned on the selected row so a
@@ -298,7 +303,7 @@ export const HISTORICAL_DETECTOR_V4_RESOURCE_BUDGET_V2_NODE_R2_METHODOLOGY_VERSI
  * single-day epoch that completed framework-wrapped visits and direct PDF
  * policies. Closed when bounded-stack attribution honesty revised the
  * fingerprint observer to @3: same methodology components as the v4 closing
- * row and the active epoch, so the method string matches both, and only the
+ * row and the following v6 epoch, so the method string matches both, and only the
  * detector registry and detector versions separate these rows. Every value is
  * a pinned literal per this file's closed-epoch rule.
  */
@@ -328,9 +333,9 @@ export const HISTORICAL_R2_LISTS_2026_08_04_ADBLOCK_IDENTITY = Object.freeze({
  * mechanism (deployed 2026-08-17 until gpc-worker-application-v2 revised how
  * the GPC arm treats Web Workers). The committed corpus holds no v6 report,
  * but live scans could publish under it during that window, so its rows stay
- * replayable. Same registry and detector versions as the active epoch: no
+ * replayable. Same registry and detector versions as the following GPC epoch. No
  * detector's semantics moved, so ONLY the methodology component separates
- * these closed rows from the active pair, and the methodology literal here
+ * these closed rows from the GPC pair, and the methodology literal here
  * must never gain the `gpc-worker-application-v2` suffix. Every value is a
  * pinned literal per this file's closed-epoch rule.
  */
@@ -437,10 +442,8 @@ const PAGEGRAPH_68C3_NORMALIZATION =
 const PAGEGRAPH_EC26_NORMALIZATION =
   `${V4_NORMALIZATION_PREFIX}ec263b9176229101c26212bf1cef8a04cdeb167777a2f8501a842b4eab53d0ae${PAGEGRAPH_TLDTS_749_NORMALIZATION_SUFFIX}`;
 
-// The 6c78 policy digest under the OLD public-suffix engine. The active
-// identity keeps that digest and moves to tldts@7.4.10, so this pair is the one
-// place in the ledger where two identities share a policy-digest name and are
-// told apart by the engine component.
+// The 6c78 digest under tldts@7.4.9. The following tldts@7.4.10
+// epoch kept that policy digest and changed the engine component.
 const NODE_6C78_TLDTS_749_NORMALIZATION =
   `${V4_NORMALIZATION_PREFIX}6c78c05523e1f16c88264d0144af33587bd6dc11e04d337a6af2d58190639266${NODE_TLDTS_749_NORMALIZATION_SUFFIX}`;
 const PAGEGRAPH_6C78_TLDTS_749_NORMALIZATION =
@@ -693,12 +696,9 @@ export const HISTORICAL_NODE_R2_V4_ADBLOCK_IDENTITY = Object.freeze({
  * made the scheduled job structurally unable to pass; #146 fixed that and the
  * claim outlived it.)
  *
- * WHEN THIS GOES STALE, THE SYMPTOM DOES NOT NAME THE CAUSE.
- * `assertNodeProducerContract` throws `unknown Node producer tuple`, the r2
- * redactor throws with it, and the managed reader relabels the whole thing
- * `redaction-not-idempotent` -- which reads as a redaction bug that does not
- * exist. `brave-snapshot-adoption.test.ts` now fails first and says so
- * directly; `npm run lists:adoption` prints the replacement literal.
+ * A stale identity causes an unknown Node producer tuple. The managed
+ * reader reports `producer-contract-mismatch`. The adoption test checks the
+ * identity directly and `npm run lists:adoption` prints the replacement.
  *
  * Every outgoing production identity must be retained as a closed row,
  * regardless of the committed report count. `npm run lists:adoption` reminds

@@ -299,7 +299,8 @@ function redactRun(run: ScanRunV2R2, sourceVersion: number): void {
 
   run.toolchain = {
     ...run.toolchain,
-    normalizationVersion: normalization ?? normalizationAfterRedaction(run, sourceVersion)
+    // The producer check above rejects every other observer.
+    normalizationVersion: normalization!
   };
   run.fingerprints = buildFingerprints({
     conditions: run.conditions,

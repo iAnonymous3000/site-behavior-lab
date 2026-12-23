@@ -901,3 +901,23 @@ test("managed v1 requires a screenshot-free named-field projection throughout", 
     assert.equal(result.reason, "redaction-not-idempotent");
   }
 });
+
+test("a matching sidecar cannot bless a Node methodology the producer could not write", () => {
+  const mutations: Array<(run: ReturnType<typeof makePublicSingleReportV2R2>["run"]) => void> = [
+    run => { run.conditions.timezone = "operator-specific timezone"; },
+    run => { run.conditions.locale = run.conditions.language = "private text"; },
+    run => { run.conditions.browser.version = "126.0.0.0 extra"; },
+    run => { run.runId = "private run"; },
+    run => { run.toolchain.adblock!.fetchedAt = "private text"; }
+  ];
+  for (const mutate of mutations) {
+    const report = makePublicSingleReportV2R2();
+    report.run.privacy.redactionVersion = REDACTION_VERSION;
+    mutate(report.run);
+    report.run.fingerprints = buildFingerprints(report.run);
+    const fixed = redactPublicScanReportV2R2(report);
+    assert.deepEqual(readWithOwnSidecar(fixed), {
+      ok: false, error: "invalid", reason: "producer-vocabulary-mismatch"
+    });
+  }
+});

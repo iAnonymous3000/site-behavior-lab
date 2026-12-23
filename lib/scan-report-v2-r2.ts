@@ -1,7 +1,8 @@
 /**
  * ScanReport v2 REVISION 2 wire types, exactly as specified by the accepted
- * r2-a4 addendum (docs/scan-report-v2-rfc.md, section 15). These are the current
- * producer and reader contract; the published r2 schema is also frozen.
+ * r2-a4 addendum (docs/scan-report-v2-rfc.md, section 15). Live visits write
+ * v3. Published r2 reports remain readable and the frozen r2 wire is still
+ * built for PageGraph imports, calibration and qualification.
  *
  * The r1 types and schema are FROZEN (executable hash gate in
  * scripts/build-schema.mjs); this module never modifies them, it composes them

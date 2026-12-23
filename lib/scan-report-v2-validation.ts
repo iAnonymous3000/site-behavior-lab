@@ -854,7 +854,7 @@ export function isScanRunV2(value: unknown, schemaRevision: 1 | 2 = 1): value is
   return structurallyValid && hasValidPageGraphUnsupportedSet(value as ScanRunV2, schemaRevision);
 }
 
-function isArmVerification(value: unknown, phaseCount: number): value is ArmVerification {
+export function isArmVerification(value: unknown, phaseCount: number): value is ArmVerification {
   return (
     record(value, ARM_KEYS) &&
     typeof value.axis === "string" &&

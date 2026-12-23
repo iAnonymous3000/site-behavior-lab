@@ -26,9 +26,9 @@ import {
   redactPublicScanReportV2R2,
   type R2RedactionRemediationFailure
 } from "./scan-report-v2-r2-remediation";
-import { R2ProducerContractError } from "./scan-report-v2-r2-producer-contract";
+import { isOpaqueProducerToken, R2ProducerContractError } from "./scan-report-v2-r2-producer-contract";
 import type { PublicScanReportV2R2 } from "./scan-report-v2-r2";
-import { PUBLIC_SCANNER_EGRESS_LABELS } from "./scanner-egress";
+import { PUBLIC_SCANNER_EGRESS_LABELS, r2SafeEgressText } from "./scanner-egress";
 import { SeamVisitRefusal } from "./seam-visit-mark";
 import { parseStrictJson } from "./strict-json";
 import type { ScanReport } from "./types";
@@ -192,13 +192,11 @@ export function readManagedReport(input: {
   // the reviewed sanitizer; otherwise a forged v4 marker plus a matching
   // sidecar could bless unsafe evidence. Older versions continue below to the
   // provenance/version check so ordinary reads never perform a migration.
-  if (
-    reportRead.stored.schemaVersion === 2 &&
-    reportRead.stored.schemaRevision === 2 &&
-    embeddedRedactionVersions(reportRead.stored).every((version) => version === REDACTION_VERSION)
-  ) {
+  const r2 = reportRead.stored.schemaVersion === 2 ? reportRead.stored.report : null;
+  const runs = r2 ? r2ReportRuns(r2) : [];
+  if (r2 && runs.every((run) => run.privacy.redactionVersion === REDACTION_VERSION)) {
     try {
-      const redacted = redactPublicScanReportV2R2(reportRead.stored.report);
+      const redacted = redactPublicScanReportV2R2(r2);
       if (publicReportDigest(redacted) !== provenance.entry.publicDigest) {
         return redactionFailure("digest-mismatch");
       }
@@ -208,17 +206,12 @@ export function readManagedReport(input: {
       }
       return redactionFailure(error instanceof R2RedactionRemediationError ? error.reason : "exception");
     }
-    if (!hasPublicEgressLabels(reportRead.stored.report)) {
+    if (!hasProducerVocabulary(r2, runs)) {
       return failure("producer-vocabulary-mismatch");
     }
   }
 
-  if (
-    reportRead.stored.schemaVersion === 2 &&
-    embeddedRedactionVersions(reportRead.stored).some(
-      (version) => version !== provenance.entry.redactionVersion
-    )
-  ) {
+  if (runs.some((run) => run.privacy.redactionVersion !== provenance.entry.redactionVersion)) {
     return failure("redaction-version-mismatch");
   }
   if (!input.retention) return failure("missing-retention-metadata");
@@ -278,29 +271,25 @@ function hasProducerComparisonTitle(report: ScanReport): boolean {
   return report.reportType !== "comparison" || PRODUCER_COMPARISON_TITLES.has(report.title);
 }
 
-function hasPublicEgressLabels(report: PublicScanReportV2R2): boolean {
-  return r2ReportRuns(report).every(
-    (run) => run.provenance.observer !== "node-playwright" || PUBLIC_EGRESS_LABELS.has(run.conditions.egress.label)
-  );
-}
-
-function embeddedRedactionVersions(stored: Extract<StoredScanReport, { schemaVersion: 2 }>): number[] {
-  if (stored.report.reportType === "single") return [stored.report.run.privacy.redactionVersion];
-
-  const versions = [
-    stored.report.baseline.privacy.redactionVersion,
-    stored.report.variant.privacy.redactionVersion
-  ];
-  if (
-    stored.schemaRevision === 2 &&
-    stored.report.experiment.kind === "intervention" &&
-    stored.report.experiment.supportingPairs !== undefined
-  ) {
-    for (const pair of stored.report.experiment.supportingPairs) {
-      versions.push(pair.baseline.privacy.redactionVersion, pair.variant.privacy.redactionVersion);
-    }
+function hasProducerVocabulary(report: PublicScanReportV2R2, runs: ReturnType<typeof r2ReportRuns>): boolean {
+  // Imports describe a browser chosen by the operator. The Node scanner
+  // controls these values. Region is operator text with a bounded envelope.
+  for (const run of runs) {
+    if (run.provenance.observer !== "node-playwright") continue;
+    const { timezone, locale, language, browser, egress } = run.conditions;
+    if (
+      !PUBLIC_EGRESS_LABELS.has(egress.label) ||
+      (egress.region !== undefined && r2SafeEgressText(egress.region) !== egress.region) ||
+      timezone !== "UTC" || locale !== "en-US" || language !== "en-US" ||
+      browser.name !== "chromium" || !/^\d{1,10}(?:\.\d{1,10}){3}$/.test(browser.version) ||
+      !isOpaqueProducerToken(run.runId) || (run.toolchain.adblock !== null && !isCanonicalTimestamp(run.toolchain.adblock.fetchedAt))
+    ) return false;
   }
-  return versions;
+  if (report.reportType === "single" || report.baseline.provenance.observer !== "node-playwright") return true;
+  const experiment = report.experiment;
+  return isOpaqueProducerToken(experiment.pairId) &&
+    (experiment.kind !== "intervention" ||
+      (experiment.supportingPairs ?? []).every((pair) => isOpaqueProducerToken(pair.pairId)));
 }
 
 function provenanceFailure(match: Exclude<ProvenanceMatch, { status: "matched" }>): ManagedReportReadResult {

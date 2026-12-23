@@ -14,12 +14,11 @@ import type { ConditionVector, DetectorLedger, PhaseSpan } from "./scan-report-v
  *
  * Every rule here predates the oldest committed r2 report, and the one rule
  * changed since was a widening, so every earlier Node producer meets this
- * version. The reader applies it to every Node r2 run. That holds only while
- * the rule never narrows: a change that would refuse a run an earlier producer
- * wrote needs a new version pinned per producer tuple, as the phase-omission
- * contract is (lib/detector-phase-omission.ts), never an edit here. The
- * version is a code constant only: it enters no report, no digest and no
- * producer tuple.
+ * version. The reader applies it to every Node r2 run. A narrower rule must
+ * select a predicate by the recorded producer tuple. The phase-omission
+ * version on each row is descriptive today. A narrowing must pass that
+ * version into the predicate and preserve the earlier rule. This phase-plan
+ * version enters no report, digest or tuple.
  */
 export const NODE_R2_PHASE_PLAN_CONTRACT_VERSION = "node-phase-plan-v1";
 

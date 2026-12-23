@@ -17,7 +17,9 @@
  */
 import type { DetectorStatus } from "./scan-report-v2";
 
-/** Bump when the vocabulary or the rule below changes; epochs pin this. */
+/** Producer rows record this version. The reader currently uses the same
+ * widened rule for all rows. Before narrowing, dispatch by the row's
+ * version so historical producers retain their own rule. */
 export const PHASE_OMISSION_CONTRACT_VERSION = "phase-omission-v2";
 
 // Private and frozen. An exported Set is still mutable at runtime, which would

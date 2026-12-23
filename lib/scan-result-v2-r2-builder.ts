@@ -102,6 +102,7 @@ import { trackerCatalogMetadata } from "./tracker-catalog";
 import { findTrackerMatch } from "./tracker-catalog";
 import { MAX_RECORDED_REQUESTS } from "./scan-runtime";
 import {
+  isOpaqueProducerToken,
   NODE_R2_PUBLIC_LIMITS,
   NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION
 } from "./scan-report-v2-r2-producer-contract";
@@ -496,7 +497,7 @@ function assertProducerIdentity(runId: string, startedAt: string): void {
 }
 
 function assertOpaqueProducerToken(value: string, label: "runId" | "pairId"): void {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) {
+  if (!isOpaqueProducerToken(value)) {
     throw new Error(`${label} must be a bounded producer-generated opaque token.`);
   }
 }

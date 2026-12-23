@@ -6,6 +6,8 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import { toPublicScanReportR2 } from "./scan-report-v2-r2-projection";
 import { isPublicScanReportV2 } from "./scan-report-v2-validation";
 import { isEphemeralScanReportR2, isPublicScanReportV2R2 } from "./scan-report-v2-r2-validation";
 import {
@@ -850,4 +852,26 @@ test("a consent result outcome named after an Object.prototype member is refused
     assert.doesNotThrow(() => isPublicScanReportV2R2(report), outcome);
     assert.equal(isPublicScanReportV2R2(report), false, outcome);
   }
+});
+
+test("the compiled r2 strip preserves own __proto__ fields for unknown-key rejection", () => {
+  const fixture = makeConsentSingleReportV2R2();
+  assert.ok(isPublicScanReportV2R2(fixture));
+  const { consent } = fixture.run.evidence;
+  assert.ok(consent);
+  for (const object of [fixture, fixture.run, fixture.run.evidence, consent, consent.verificationObservations[0]]) {
+    // JSON.parse creates an own data property. A downlevel rest helper used
+    // to turn it into an inherited property before r1 checked the key list.
+    Object.defineProperty(object, "__proto__", { value: { extra: true }, enumerable: true, configurable: true });
+    assert.equal(isPublicScanReportV2R2(JSON.parse(JSON.stringify(fixture))), false);
+    Reflect.deleteProperty(object, "__proto__");
+  }
+});
+
+test("projection preserves request initiators in a published r2 comparison", async () => {
+  const wire = await readFile("public/reports/20260814-001603a1f90af9cd2fee0e1c9be85758.json", "utf8");
+  const report: unknown = JSON.parse(wire);
+  assert.ok(isPublicScanReportV2R2(report) && report.reportType === "comparison");
+  assert.ok(report.baseline.evidence.requests.some((row) => row.provenance));
+  assert.deepEqual(toPublicScanReportR2(report), JSON.parse(wire));
 });

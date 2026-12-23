@@ -17,7 +17,7 @@
 import { isConnectionInspectionEvidence } from "./connection-inspection-evidence";
 import { isScrollCheckEvidence } from "./scroll-check-evidence";
 import { isRecord } from "./guards";
-import { isPublicComparisonReportV2, isPublicSingleReportV2, isScanRunV2 } from "./scan-report-v2-validation";
+import { isArmVerification, isPublicComparisonReportV2, isPublicSingleReportV2, isScanRunV2 } from "./scan-report-v2-validation";
 import type {
   BannerTransitionR2,
   ConsentObservationResultR2,
@@ -57,19 +57,6 @@ const SHIELDS_FACTS_KEYS = new Set([
 ]);
 const SUPPORTING_PAIR_KEYS = new Set(["pairId", "order", "baseline", "variant", "verification"]);
 const VERIFICATION_KEYS = new Set(["baseline", "variant"]);
-const ARM_KEYS = new Set(["axis", "expected", "observed", "method", "outcome", "phaseId"]);
-const INTERVENTION_AXES = new Set(["gpc", "shields", "consent"]);
-const ARM_OUTCOMES = new Set(["passed", "failed", "inconclusive"]);
-const AXIS_STATES = new Set([
-  "gpc:on",
-  "gpc:off",
-  "shields:off",
-  "shields:classification",
-  "shields:block-simulation",
-  "consent:observe",
-  "consent:accept-all",
-  "consent:reject-all"
-]);
 const SHA256 = /^[0-9a-f]{64}$/;
 
 function isCount(value: unknown): value is number {
@@ -198,23 +185,6 @@ function validateAndStripRun(value: unknown): Record<string, unknown> | null {
   };
 }
 
-function isArmShape(value: unknown, phaseCount: number): boolean {
-  return (
-    isRecord(value) &&
-    only(value, ARM_KEYS) &&
-    typeof value.axis === "string" &&
-    INTERVENTION_AXES.has(value.axis) &&
-    typeof value.expected === "string" &&
-    AXIS_STATES.has(value.expected) &&
-    (value.observed === null || (typeof value.observed === "string" && AXIS_STATES.has(value.observed))) &&
-    typeof value.method === "string" &&
-    value.method.length > 0 &&
-    typeof value.outcome === "string" &&
-    ARM_OUTCOMES.has(value.outcome) &&
-    isPhaseId(value.phaseId, phaseCount)
-  );
-}
-
 function isSupportingPair(value: unknown): value is SupportingPairR2 {
   if (!isRecord(value) || !only(value, SUPPORTING_PAIR_KEYS)) return false;
   if (typeof value.pairId !== "string" || value.pairId.length === 0) return false;
@@ -226,8 +196,8 @@ function isSupportingPair(value: unknown): value is SupportingPairR2 {
   return (
     isRecord(verification) &&
     only(verification, VERIFICATION_KEYS) &&
-    isArmShape(verification.baseline, (baseline.phases as unknown[]).length) &&
-    isArmShape(verification.variant, (variant.phases as unknown[]).length)
+    isArmVerification(verification.baseline, (baseline.phases as unknown[]).length) &&
+    isArmVerification(verification.variant, (variant.phases as unknown[]).length)
   );
 }
 
