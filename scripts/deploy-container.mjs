@@ -116,7 +116,7 @@ function resolveBuildCommit({ requireClean }) {
       );
     }
   }
-  return workersCommit ?? localCommit;
+  return localCommit;
 }
 
 async function main() {

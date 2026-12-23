@@ -216,6 +216,9 @@ export async function investigate(input: Intent, parent: AbortSignal, progress: 
   await assertPublicHttpUrl(new URL(intent.origin), { signal });
   const storage = partitionedStorageProfileV3();
   const browser = await waitForScanOperationV3(launchWithinCapacity(() => chromium.launch({
+    // Next stops accepting connections on SIGTERM and drains active requests.
+    // Keep this request's browser until cancellation, deadline or normal cleanup.
+    handleSIGTERM: false,
     headless: true, chromiumSandbox: chromiumSandboxEnabled(), env: browserProcessEnvironment(), timeout: 15_000,
     ignoreDefaultArgs: storage.ignoreDefaultArgs,
     args: [...storage.args, "--disable-background-networking", "--disable-sync", "--metrics-recording-only",

@@ -82,12 +82,12 @@ runFixtureGit(FIXTURE_ROOT, ["add", "."]);
 runFixtureGit(FIXTURE_ROOT, ["commit", "--quiet", "-m", "fixture"]);
 const COMMIT = runFixtureGit(FIXTURE_ROOT, ["rev-parse", "HEAD"]).trim();
 
-function run(args: string[]) {
+function run(args: string[], workersCommit = COMMIT) {
   return spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd: FIXTURE_ROOT,
     encoding: "utf8",
     env: {
-      ...process.env, WORKERS_CI_COMMIT_SHA: COMMIT, WRANGLER_CI_OVERRIDE_NAME: "wrong-worker",
+      ...process.env, WORKERS_CI_COMMIT_SHA: workersCommit, WRANGLER_CI_OVERRIDE_NAME: "wrong-worker",
       CLOUDFLARE_API_TOKEN: "fixture-deployer", CLOUDFLARE_API_BASE_URL: "https://wrong.invalid",
       STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN: "fixture"
     }
@@ -106,6 +106,14 @@ test("container deploy check preserves the production default", () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), `Container deploy config pins ${COMMIT}.`);
   assert.deepEqual(generatedConfigs(), []);
+});
+
+test("an empty Workers CI hint still pins the checked-out Git commit", () => {
+  for (const hint of ["", "   "]) {
+    const result = run(["--check"], hint);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), `Container deploy config pins ${COMMIT}.`);
+  }
 });
 
 test("container deploy check accepts a safe repo-root staging config", () => {
