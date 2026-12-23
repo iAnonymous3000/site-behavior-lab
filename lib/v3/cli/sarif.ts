@@ -572,7 +572,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
       ruleId: "SBL-POLICY-GAP",
       level: "note",
       message: {
-        text: `These tracking names were not found in the page that was read (${arm.policy.url}): ${arm.policy.unmentionedEntities.slice(0, 8).join(", ")}.`
+        text: `These tracking names were not found in the page that was read (${arm.policy.url}): ${arm.policy.unmentionedEntities.slice(0, 8).join(", ")}. The policy may use a different name or describe a category of services.`
       },
       partialFingerprints: makeFingerprint("SBL-POLICY-GAP", `${report.canonicalDomain}:${arm.policy.url}`),
       locations: makeLocation(artifactUri),

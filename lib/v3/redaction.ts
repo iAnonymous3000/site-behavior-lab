@@ -581,7 +581,10 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
           ...(sentinels.length > 0
             ? {
                 mentionedEntities: arm.policy.mentionedEntities.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel")),
-                unmentionedEntities: arm.policy.unmentionedEntities.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel"))
+                unmentionedEntities: arm.policy.unmentionedEntities.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel")),
+                ...(arm.policy.uncertainEntities ? {
+                  uncertainEntities: arm.policy.uncertainEntities.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel"))
+                } : {})
               }
             : {})
         }

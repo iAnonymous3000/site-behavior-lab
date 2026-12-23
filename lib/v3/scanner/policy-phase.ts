@@ -170,10 +170,11 @@ export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">,
   }
   // A readable frame can still provide the policy. Only a finished search
   // can support a negative result when no candidate qualifies.
-  const selected = selectPrivacyPolicyUrlV3(candidates, firstPartyReg, partyKey);
+  let offSite = false;
+  const selected = selectPrivacyPolicyUrlV3(candidates, firstPartyReg, partyKey, () => { offSite = true; });
   return selected
     ? { selected, reason: null } as const
-    : { selected: null, reason: failure ?? "no-policy-link-found" } as const;
+    : { selected: null, reason: failure ?? (offSite ? "policy-link-off-site" : "no-policy-link-found") } as const;
 }
 
 async function fetchPolicyText(

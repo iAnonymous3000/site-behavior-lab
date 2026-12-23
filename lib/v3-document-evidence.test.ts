@@ -159,7 +159,7 @@ for (const stage of ["handle", "selection"] as const) {
       async select() {
         calls.push("select");
         if (stage === "selection") await pause();
-        return { point: { x: 1, y: 1 }, label: "Accept All" };
+        return { actionable: true, settings: false, point: { x: 1, y: 1 }, label: "Accept All" };
       },
       activate() { calls.push("activate"); return true; }
     };
@@ -202,7 +202,7 @@ test("a lost consent click response preserves the banner and never retries in an
     framesRead++;
     const controls = {
       metrics: { detected: true, cmp: "OneTrust", hasFirstLayerAccept: true },
-      select: () => ({ point: { x: 1, y: 1 }, label: "Accept All" }),
+      select: () => ({ actionable: true, settings: false, point: { x: 1, y: 1 }, label: "Accept All" }),
       activate() {
         activations++;
         throw new Error("document closed");
@@ -228,7 +228,7 @@ test("a pending settings fallback is released even when the preferred click fail
       metrics: {
         detected: true, cmp: null, hasFirstLayerAccept: false, hasFirstLayerReject: direct, hasSettingsEntry: !direct
       },
-      select: () => ({ point: { x: 1, y: 1 }, label: direct ? "Reject all" : "Cookie settings" }),
+      select: () => ({ actionable: true, settings: !direct, point: { x: 1, y: 1 }, label: direct ? "Reject all" : "Cookie settings" }),
       activate() { calls.push("activate " + name); throw new Error("lost click response"); }
     };
     return {
@@ -567,4 +567,16 @@ test("a missing passive observation or pending HTTP response cannot justify a cl
     assert.equal(buildReportHighlightsV3(arm).some(h => h.id === "minimal-footprint"), false);
     assert.equal(canCompareArmsV3(arm, arm), false);
   }
+});
+
+test("a policy link outside the allowed hosts is distinguished from an empty or incomplete search", async () => {
+  const off = { href: "https://outside.test/privacy", text: "Privacy policy" };
+  const local = { href: "https://shop.example/privacy", text: "Privacy policy" };
+  const search = (...links: (typeof off)[]) => findPolicyLinkV3(policyPage(async () => links), "shop.example");
+  assert.deepEqual(await search(off), { selected: null, reason: "policy-link-off-site" });
+  assert.equal((await search(off, local)).selected?.url, local.href);
+  assert.equal((await search({ ...off, text: "Privacy policy examples" })).reason, "no-policy-link-found");
+  assert.equal((await search({ href: "https://outside.test/", text: "Help" })).reason, "no-policy-link-found");
+  const failed = policyPage(async () => [off], async () => { throw new Error("detached"); });
+  assert.equal((await findPolicyLinkV3(failed, "shop.example")).reason, "policy-probe-error");
 });

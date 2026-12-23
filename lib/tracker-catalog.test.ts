@@ -13,11 +13,11 @@ import {
 
 test("tracker catalog metadata describes the bundled source without third-party provenance claims", () => {
   assert.equal(trackerCatalogMetadata.source, "Hand-curated service catalog");
-  assert.equal(trackerCatalogMetadata.version, "hand-curated-2026.08");
+  assert.equal(trackerCatalogMetadata.version, "hand-curated-2026.12");
   assert.equal(trackerCatalogMetadata.region, "US-biased");
   assert.equal(trackerCatalogMetadata.license, "AGPL-3.0-or-later");
   assert.match(trackerCatalogMetadata.digest, /^[a-f0-9]{64}$/);
-  assert.equal(trackerCatalogMetadata.provenanceVersion, "catalog-review-v3");
+  assert.equal(trackerCatalogMetadata.provenanceVersion, "catalog-review-v4");
   assert.equal(trackerCatalogMetadata.reviewedEntries, trackerCatalogMetadata.entries);
   assert.match(trackerCatalogMetadata.provenanceDigest, /^[a-f0-9]{64}$/);
 });
@@ -145,4 +145,17 @@ test("findTrackerMatch does not match embedded suffix lookalikes", () => {
 test("findTrackerMatch ignores malformed hostnames", () => {
   assert.equal(findTrackerMatch("%2a.googleapis.com"), null);
   assert.equal(findTrackerMatch("assets_polaris.edgekey.net"), null);
+});
+
+test("the December catalog removes only the unrelated waste-management domain", () => {
+  assert.equal(findTrackerMatch("www.rubicon.com"), null);
+  assert.equal(findTrackerMatch("rubiconproject.com")?.entity, "Magnite");
+  const old = JSON.parse(canonicalTrackerCatalogContents());
+  old.push({
+    domain: "rubicon.com", entity: "Magnite", category: "advertising / supply-side platform", confidence: "curated",
+    prevalence: null, fingerprinting: null, cookiePrevalence: null
+  });
+  old.sort((a: { domain: string }, b: { domain: string }) => a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0);
+  assert.equal(createHash("sha256").update(JSON.stringify(old)).digest("hex"),
+    "e94970de235fc80254de8ed99b94316a252e52aa1c2e748c8fbfc3c093b908f4");
 });

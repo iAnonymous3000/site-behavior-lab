@@ -266,6 +266,9 @@ function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): st
     reasons.push("Insufficient evidence for privacy policy disclosure because at least one policy was truncated.");
   }
   if (prevArm.policy && currArm.policy) {
+    if (prevArm.policy.uncertainEntities?.length || currArm.policy.uncertainEntities?.length) {
+      reasons.push("At least one policy name check was inconclusive. The full counts cannot be compared.");
+    }
     if (prevArm.policy.nameMatching !== currArm.policy.nameMatching) {
       reasons.push("The scans used different rules for matching service names in the privacy policy.");
     } else if (policyNamesMayBeCappedV3(prevArm.policy) || policyNamesMayBeCappedV3(currArm.policy)) {
@@ -884,7 +887,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
         title: currUnmentioned > prevUnmentioned
           ? `More observed tracking names were missing from the policy page the scanner read (${prevUnmentioned} -> ${currUnmentioned})`
           : "Different observed tracking names were missing from the policy page the scanner read",
-        detail: `Not found in the page that was read: ${newlyMissing.slice(0, 6).join(", ")}.`
+        detail: `Not found in the page that was read: ${newlyMissing.slice(0, 6).join(", ")}. The policy may use a different name or describe a category of services.`
       });
     }
   }

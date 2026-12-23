@@ -151,6 +151,6 @@ test("roles remain outside detector matches and the frozen catalog identity", ()
   assert.equal("serviceRoles" in match, false);
   assert.equal(
     trackerCatalogMetadata.digest,
-    "e94970de235fc80254de8ed99b94316a252e52aa1c2e748c8fbfc3c093b908f4"
+    "2e0cca30e5b700ff21262eb71b913ac66da74a8415e93f4357eca133a434308e"
   );
 });

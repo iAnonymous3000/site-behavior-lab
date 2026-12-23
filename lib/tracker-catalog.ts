@@ -172,7 +172,7 @@ const catalog: CatalogEntry[] = [
     category: "advertising"
   },
   {
-    suffixes: ["magnite.com", "rubicon.com", "rubiconproject.com"],
+    suffixes: ["magnite.com", "rubiconproject.com"],
     entity: "Magnite",
     category: "advertising / supply-side platform"
   },
@@ -439,7 +439,7 @@ if (catalogValidationIssues.length > 0) {
 
 export const trackerCatalogMetadata = {
   source: "Hand-curated service catalog",
-  version: "hand-curated-2026.08",
+  version: "hand-curated-2026.12",
   region: "US-biased",
   entries: curatedOverrideCount,
   curatedOverrides: curatedOverrideCount,
@@ -450,7 +450,7 @@ export const trackerCatalogMetadata = {
   // SHA-256 of canonicalTrackerCatalogContents(). Kept as a checked-in
   // constant so this shared Node/Cloudflare module does not require a
   // runtime-specific crypto API merely to expose immutable build metadata.
-  digest: "e94970de235fc80254de8ed99b94316a252e52aa1c2e748c8fbfc3c093b908f4"
+  digest: "2e0cca30e5b700ff21262eb71b913ac66da74a8415e93f4357eca133a434308e"
 };
 
 /**

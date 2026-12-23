@@ -21,6 +21,38 @@ same company can cross the scanner's registrable-domain boundary.
    the observed request. Report a disputed label with the redacted host,
    capture ID and supporting source. Keep private URLs out of public issues.
 
+## Classification changes in sbl-v3.33.0
+
+Reviewed December 23, 2026. The organization is a grouping for the product
+or service. Group totals can change without any change in recipients.
+
+- [Rubicon](https://www.rubicon.com/privacy-policy/) describes a waste and
+  recycling service. Both current catalogs remove `rubicon.com` from Magnite
+  and retain `rubiconproject.com`. The private catalog becomes
+  `hand-curated-2026.12` with 145 suffixes. Earlier reports retain their
+  declared identities.
+- [Lotame](https://www.lotame.com/company/about-us/) belongs to Publicis
+  Groupe. [Zeta Global acquired LiveIntent](https://investors.zetaglobal.com/news/news-details/2024/Zeta-Global-Completes-Acquisition-of-LiveIntent/default.aspx).
+  [Didomi acquired Sourcepoint](https://www.didomi.io/blog/quarterly-product-update-summer-2025).
+- [Outbrain changed its corporate name to Teads](https://investors.teads.com/news-releases/news-release-details/outbrain-completes-change-corporate-name-teads).
+  Keep the two service labels distinct and group both under Teads.
+- [Statsig's update](https://statsig.com/blog/openai-acquisition) and
+  [Amplitude's announcement](https://www.amplitude.com/blog/amplitude-and-statsig-partnership)
+  place the Statsig product with Amplitude. The product relationship
+  is the basis for this grouping.
+- [Mediascope documents its counter](https://metrix.mediascope.net/help/).
+  Separate `tns-counter.ru` from Kantar.
+- We could not substantiate the Epsilon label for `emxdgt.com`.
+  [A third-party directory](https://www.netify.ai/resources/domains/emxdgt.com)
+  suggests a different association but cannot establish current control.
+  Leave the suffix unassigned. Disregard the old attribution in the WebMD
+  redirect chain. The hop itself remains evidence.
+
+The [previous table](../lib/v3/catalog-f4d55db5.ts) preserves all 469
+suffixes and the exact policy terms used for those reports. Reconstruct
+historical redirects with that digest. Compare names, organization groups
+and tracking counts only within a catalog version.
+
 ## Classification changes in sbl-v3.23.0
 
 - [Shopify's asset documentation](https://shopify.dev/docs/storefronts/themes/best-practices/performance/use-shopify-cdn)

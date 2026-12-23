@@ -850,3 +850,14 @@ The same fixture measured a frame that a page creates. A script appended an `<if
 Not tested: whether any real site does either of these things; the font, WebGL, audio and WebRTC evidence split between frames in the same way; other ways for a script to reach a window (a popup, a `srcdoc` frame, a frame of another origin); whether a page can make the scanner read a count other than the observer's own (the scanner reads each frame's count by calling the function under that fixed name); and any browser build other than the one named. The fixture test `lib/fingerprint-observer-visibility-fixture.test.ts` repeats both measurements with each build's browser and fails if either result changes.
 
 </details>
+
+### Policy names and service ownership
+
+A word in a policy may be a product name, a company name or ordinary prose.
+Starting in `sbl-v3.33.0` a match on a known ambiguous word alone leaves the
+name undecided. A policy can describe a category or use another trade name.
+The reader withholds affected earlier name results because the original
+search tokens and full policy text cannot be recovered. An older report
+with no eligible policy link may have seen a link on a different domain.
+See the [catalog review](v3-service-labels.md) before relying on ownership
+counts or comparing historical labels.

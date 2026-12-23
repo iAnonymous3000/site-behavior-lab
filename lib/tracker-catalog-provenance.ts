@@ -20,7 +20,7 @@ type EntitySource = {
   reviewedAt?: string;
 };
 
-export const TRACKER_CATALOG_REVIEW_VERSION = "catalog-review-v3";
+export const TRACKER_CATALOG_REVIEW_VERSION = "catalog-review-v4";
 /** Release date for this reviewed-catalog revision and its newly added sources. */
 export const TRACKER_CATALOG_REVIEW_DATE = "2026-08-01";
 /* Earlier revisions' entries keep the date they were actually reviewed on:

@@ -204,3 +204,45 @@ test("equal totals cannot hide replacements of a tracking alias or a policy name
   right.leadArm.probes.cname = { status: "partial", reason: "host-cap-reached" };
   assert.equal(alerts().length, 0);
 });
+
+test("ambiguous words neither confirm nor exclude the service, and specific terms take precedence", () => {
+  const names = ["Microsoft Clarity", "Plausible", "Twilio Segment", "AppLovin / Adjust", "Snap"];
+  const prose = "For clarity, we adjust each segment. This is plausible in a snap.";
+  const result = policy(prose, names);
+  assert.deepEqual(result.mentionedEntities, []);
+  assert.deepEqual(result.unmentionedEntities, []);
+  assert.deepEqual(result.uncertainEntities, [...names].sort());
+  const specific = policy(prose + " Microsoft Clarity, Plausible Analytics, segment.io, Adjust SDK, Snapchat Ads.", names);
+  assert.deepEqual(specific.mentionedEntities, [...names].sort());
+  assert.equal(specific.uncertainEntities, undefined);
+  const report = makeSyntheticReportV3();
+  report.leadArm.policy = result;
+  const json = serializeV3ReportForDownload(report);
+  assert.deepEqual(verifyReportV3Json(json).issues, []);
+  assert.deepEqual(JSON.parse(json).leadArm.policy.uncertainEntities, result.uncertainEntities);
+  assert.equal(diffScanReportsV3(report, report).comparability.families.policy.status, "insufficient-evidence");
+});
+
+test("recognized advertising names cover product aliases and keep sibling products separate", () => {
+  for (const [entity, terms] of Object.entries({
+    "Meta Pixel / Facebook": ["Facebook Pixel", "Facebook Ads", "Meta Ads"],
+    "X (Twitter)": ["Twitter Ads", "Twitter Pixel", "X (formerly Twitter)", "X Ads"],
+    "Snap": ["Snapchat Ads", "Snapchat Pixel"], "Microsoft Advertising": ["Bing Ads", "Microsoft Ads"],
+    "Amazon Ads": ["Amazon Advertising"], "Awin affiliate network": ["Awin"]
+  })) {
+    for (const term of terms) assert.deepEqual(policy("We use " + term, [entity, "ShareASale"]).mentionedEntities, [entity], term);
+  }
+  const historical = makeSyntheticReportV3();
+  historical.provenance.scannerVersion = "sbl-v3.32.0";
+  historical.leadArm.policy = {
+    ...policy("Privacy notice.", []), nameMatching: "service-specific",
+    mentionedEntities: ["Microsoft Clarity"], unmentionedEntities: ["Amazon Ads", "HubSpot"]
+  };
+  const display = toPublicScanReportV3(historical, "display");
+  assert.deepEqual(display.leadArm.policy?.uncertainEntities, ["Microsoft Clarity", "Amazon Ads"]);
+  assert.deepEqual(display.leadArm.policy?.unmentionedEntities, ["HubSpot"]);
+  assert.deepEqual(historical.leadArm.policy.unmentionedEntities, ["Amazon Ads", "HubSpot"]);
+  const finding = reportToSarifV3(historical).runs[0].results.find(r => r.ruleId === "SBL-POLICY-GAP");
+  assert.match(finding!.message.text, /HubSpot.*different name/);
+  assert.doesNotMatch(finding!.message.text, /Amazon Ads/);
+});

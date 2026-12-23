@@ -169,6 +169,14 @@ const HISTORICAL_TRACKER_CATALOGS = Object.freeze([
     entries: 137,
     curatedOverrides: 137,
     license: "AGPL-3.0-or-later"
+  }),
+  Object.freeze({
+    source: "Hand-curated service catalog",
+    version: "hand-curated-2026.08",
+    region: "US-biased",
+    entries: 146,
+    curatedOverrides: 146,
+    license: "AGPL-3.0-or-later"
   })
 ] satisfies readonly ScanConditions["trackerCatalog"][]);
 
@@ -230,11 +238,17 @@ const KNOWN_PIXEL_MATCH_FIELDS = new Set([
   "external_id"
 ]);
 const KNOWN_POLICY_CLAIM_KINDS = new Set(["no-cookies", "no-third-party-cookies", "no-selling-or-sharing", "honors-gpc"]);
+// Read the exact removed label on historical inputs. The scanner and
+// the current producer validate matches against the live catalog alone.
+const RETIRED_RUBICON_MATCH: TrackerMatch = {
+  domain: "rubicon.com", entity: "Magnite",
+  category: "advertising / supply-side platform", confidence: "curated"
+};
 const CURATED_TRACKER_MATCHES = (JSON.parse(canonicalTrackerCatalogContents()) as Array<{ domain: string }>)
   .flatMap((entry) => {
     const match = findTrackerMatch(entry.domain);
     return match === null ? [] : [match];
-  });
+  }).concat(RETIRED_RUBICON_MATCH);
 // A catalog suffix is reviewed instrument metadata, not an observed tenant
 // hostname. Some hosting entries (azurefd.net / azureedge.net) are themselves
 // public suffixes and therefore have no registrable domain. Keep those exact
@@ -1150,7 +1164,8 @@ export function redactTrackerMatch(
   if (tracker.confidence === "curated") {
     const expected = observedHost.includes("{label}")
       ? markerAwareCuratedTrackerMatch(observedHost, tracker)
-      : findTrackerMatch(observedHost);
+      : findTrackerMatch(observedHost) ??
+        (/^(?:[^.]+\.)*rubicon\.com$/i.test(observedHost) ? RETIRED_RUBICON_MATCH : null);
     if (expected === null || canonicalJson(expected) !== canonicalJson(tracker)) return null;
   } else if (tracker.confidence === "shields-list") {
     const domain = publicRegistrableDomain(observedHost);

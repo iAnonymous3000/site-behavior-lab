@@ -7,6 +7,7 @@
  * and functional categories.
  */
 
+import { CATALOG_F4D55DB5, CATALOG_F4D55DB5_DIGEST } from "./catalog-f4d55db5";
 import { PUBLISHED_CATALOG_DIGEST_V3, PUBLISHED_CATALOG_V3 } from "./published-catalog";
 import { sha256Hex } from "../sha256";
 import {
@@ -39,7 +40,7 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "Firebase", parentOrg: "Alphabet", category: "analytics", region: "US", suffixes: ["firebaseio.com", "firebaselogging-pa.googleapis.com", "firebaseinstallations.googleapis.com"], aliases: ["firebase", "google"] },
 
   // --- Meta ---
-  { entity: "Meta Pixel / Facebook", parentOrg: "Meta", category: "advertising", region: "US", suffixes: ["connect.facebook.net", "atdmt.com"], aliases: ["meta", "facebook", "meta pixel"] },
+  { entity: "Meta Pixel / Facebook", parentOrg: "Meta", category: "advertising", region: "US", suffixes: ["connect.facebook.net", "atdmt.com"], aliases: ["meta", "facebook", "meta pixel", "facebook pixel", "facebook ads", "meta ads"] },
   { entity: "Meta static assets", parentOrg: "Meta", category: "cdn-infra", region: "US", suffixes: ["fbcdn.net", "fbsbx.com"], aliases: ["meta"] },
   { entity: "Facebook services", parentOrg: "Meta", category: "other", region: "US", suffixes: ["facebook.com", "facebook.net"], aliases: ["facebook", "meta"] },
   { entity: "Instagram", parentOrg: "Meta", category: "social-widget", region: "US", suffixes: ["instagram.com"], aliases: ["instagram", "meta"] },
@@ -47,7 +48,7 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "WhatsApp", parentOrg: "Meta", category: "social-widget", region: "US", suffixes: ["whatsapp.com", "whatsapp.net"], aliases: ["whatsapp", "meta"] },
 
   // --- Microsoft ---
-  { entity: "Microsoft Advertising", parentOrg: "Microsoft", category: "advertising", region: "US", suffixes: ["bat.bing.com", "adnxs.com", "adnxs-simple.com", "appnexus.com", "xandr.com"], aliases: ["microsoft", "bing", "xandr", "appnexus"] },
+  { entity: "Microsoft Advertising", parentOrg: "Microsoft", category: "advertising", region: "US", suffixes: ["bat.bing.com", "adnxs.com", "adnxs-simple.com", "appnexus.com", "xandr.com"], aliases: ["microsoft", "bing", "xandr", "appnexus", "bing ads", "microsoft ads"] },
   { entity: "Bing services", parentOrg: "Microsoft", category: "other", region: "US", suffixes: ["bing.com"], aliases: ["bing", "microsoft"] },
   { entity: "Microsoft Clarity", parentOrg: "Microsoft", category: "session-replay", region: "US", suffixes: ["clarity.ms"], aliases: ["clarity", "microsoft clarity", "microsoft"] },
   { entity: "LinkedIn", parentOrg: "Microsoft", category: "advertising", region: "US", suffixes: ["ads.linkedin.com", "px.ads.linkedin.com", "snap.licdn.com", "bizographics.com"], aliases: ["linkedin", "microsoft"] },
@@ -57,7 +58,7 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "Application Insights", parentOrg: "Microsoft", category: "error-monitoring", region: "US", suffixes: ["monitor.azure.com", "dc.services.visualstudio.com"], aliases: ["microsoft"] },
 
   // --- Amazon ---
-  { entity: "Amazon Ads", parentOrg: "Amazon", category: "advertising", region: "US", suffixes: ["amazon-adsystem.com", "assoc-amazon.com", "serving-sys.com", "sizmek.com"], aliases: ["amazon", "amazon ads", "sizmek"] },
+  { entity: "Amazon Ads", parentOrg: "Amazon", category: "advertising", region: "US", suffixes: ["amazon-adsystem.com", "assoc-amazon.com", "serving-sys.com", "sizmek.com"], aliases: ["amazon", "amazon ads", "sizmek", "amazon advertising"] },
   { entity: "Amazon CloudFront", parentOrg: "Amazon", category: "cdn-infra", region: "US", suffixes: ["cloudfront.net"], aliases: ["amazon", "aws", "cloudfront"] },
   { entity: "Twitch", parentOrg: "Amazon", category: "social-widget", region: "US", suffixes: ["twitch.tv", "ttvnw.net", "jtvnw.net"], aliases: ["twitch", "amazon"] },
 
@@ -67,12 +68,12 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "ByteDance assets", parentOrg: "ByteDance", category: "cdn-infra", region: "APAC", suffixes: ["tiktokcdn.com", "ibytedtos.com"], aliases: ["bytedance"] },
 
   // --- X Corp ---
-  { entity: "X (Twitter)", parentOrg: "X Corp", category: "advertising", region: "US", suffixes: ["ads-twitter.com", "analytics.twitter.com"], aliases: ["twitter", "x corp"] },
+  { entity: "X (Twitter)", parentOrg: "X Corp", category: "advertising", region: "US", suffixes: ["ads-twitter.com", "analytics.twitter.com"], aliases: ["twitter", "x corp", "twitter ads", "twitter pixel", "x (formerly twitter)", "x ads"] },
   { entity: "X services", parentOrg: "X Corp", category: "other", region: "US", suffixes: ["x.com", "twitter.com", "t.co"], aliases: ["twitter", "x corp"] },
   { entity: "X media", parentOrg: "X Corp", category: "cdn-infra", region: "US", suffixes: ["twimg.com"], aliases: ["twitter", "x corp"] },
 
   // --- Snap / Pinterest / Reddit / Quora / Nextdoor ---
-  { entity: "Snap", parentOrg: "Snap Inc.", category: "advertising", region: "US", suffixes: ["sc-static.net", "tr.snapchat.com"], aliases: ["snapchat", "snap"] },
+  { entity: "Snap", parentOrg: "Snap Inc.", category: "advertising", region: "US", suffixes: ["sc-static.net", "tr.snapchat.com"], aliases: ["snapchat", "snap", "snapchat ads", "snapchat pixel"] },
   { entity: "Snap services", parentOrg: "Snap Inc.", category: "other", region: "US", suffixes: ["snapchat.com", "snapkit.com"], aliases: ["snapchat", "snap"] },
   { entity: "Pinterest", parentOrg: "Pinterest", category: "advertising", region: "US", suffixes: ["ct.pinterest.com"], aliases: ["pinterest"] },
   { entity: "Pinterest services", parentOrg: "Pinterest", category: "other", region: "US", suffixes: ["pinterest.com"], aliases: ["pinterest"] },
@@ -101,9 +102,9 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "The Trade Desk", parentOrg: "The Trade Desk", category: "advertising", region: "US", suffixes: ["adsrvr.org", "thetradedesk.com", "uidapi.com"], aliases: ["the trade desk", "tradedesk", "uid2"] },
   { entity: "Criteo", parentOrg: "Criteo", category: "advertising", region: "EU", suffixes: ["criteo.com", "criteo.net", "gum.criteo.com"], aliases: ["criteo"] },
   { entity: "Taboola", parentOrg: "Taboola", category: "advertising", region: "US", suffixes: ["taboola.com", "taboolasyndication.com", "trc.taboola.com"], aliases: ["taboola"] },
-  { entity: "Outbrain", parentOrg: "Outbrain", category: "advertising", region: "US", suffixes: ["outbrain.com", "outbrainimg.com", "zemanta.com"], aliases: ["outbrain", "zemanta"] },
-  { entity: "Teads", parentOrg: "Outbrain", category: "advertising", region: "EU", suffixes: ["teads.tv", "a.teads.tv"], aliases: ["teads"] },
-  { entity: "Magnite", parentOrg: "Magnite", category: "advertising", region: "US", suffixes: ["rubiconproject.com", "rubicon.com", "magnite.com", "spotxchange.com", "spotx.tv"], aliases: ["magnite", "rubicon", "spotx"] },
+  { entity: "Outbrain", parentOrg: "Teads", category: "advertising", region: "US", suffixes: ["outbrain.com", "outbrainimg.com", "zemanta.com"], aliases: ["outbrain", "zemanta"] },
+  { entity: "Teads", parentOrg: "Teads", category: "advertising", region: "EU", suffixes: ["teads.tv", "a.teads.tv"], aliases: ["teads"] },
+  { entity: "Magnite", parentOrg: "Magnite", category: "advertising", region: "US", suffixes: ["rubiconproject.com", "magnite.com", "spotxchange.com", "spotx.tv"], aliases: ["magnite", "rubicon", "spotx"] },
   { entity: "PubMatic", parentOrg: "PubMatic", category: "advertising", region: "US", suffixes: ["pubmatic.com", "ads.pubmatic.com"], aliases: ["pubmatic"] },
   { entity: "OpenX", parentOrg: "OpenX", category: "advertising", region: "US", suffixes: ["openx.net", "openx.com"], aliases: ["openx"] },
   { entity: "Index Exchange", parentOrg: "Index Exchange", category: "advertising", region: "US", suffixes: ["casalemedia.com", "indexexchange.com", "indexww.com"], aliases: ["index exchange", "casale media"] },
@@ -132,17 +133,17 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "Improve Digital", parentOrg: "Azerion", category: "advertising", region: "EU", suffixes: ["360yield.com", "improvedigital.com"], aliases: ["improve digital", "azerion"] },
   { entity: "Seedtag", parentOrg: "Seedtag", category: "advertising", region: "EU", suffixes: ["seedtag.com"], aliases: ["seedtag"] },
   { entity: "Ogury", parentOrg: "Ogury", category: "advertising", region: "EU", suffixes: ["ogury.com", "presage.io"], aliases: ["ogury"] },
-  { entity: "AppLovin / Adjust", parentOrg: "AppLovin", category: "advertising", region: "US", suffixes: ["applovin.com", "adjust.com"], aliases: ["applovin", "adjust"] },
+  { entity: "AppLovin / Adjust", parentOrg: "AppLovin", category: "advertising", region: "US", suffixes: ["applovin.com", "adjust.com"], aliases: ["applovin", "adjust", "adjust sdk"] },
   { entity: "Unity Ads / ironSource", parentOrg: "Unity", category: "advertising", region: "US", suffixes: ["unityads.unity3d.com", "supersonicads.com"], aliases: ["unity", "ironsource"] },
 
   // --- Identity Brokers & Data Management ---
   { entity: "LiveRamp", parentOrg: "LiveRamp", category: "identity-broker", region: "US", suffixes: ["rlcdn.com", "liveramp.com", "pippio.com", "idsync.rlcdn.com"], aliases: ["liveramp"] },
   { entity: "ID5", parentOrg: "ID5", category: "identity-broker", region: "UK", suffixes: ["id5-sync.com", "id5.io"], aliases: ["id5"] },
-  { entity: "Lotame", parentOrg: "Lotame", category: "identity-broker", region: "US", suffixes: ["crwdcntrl.net", "lotame.com"], aliases: ["lotame"] },
-  { entity: "Epsilon / Conversant", parentOrg: "Publicis Groupe", category: "identity-broker", region: "US", suffixes: ["dotomi.com", "conversantmedia.com", "emxdgt.com", "epsilon.com"], aliases: ["epsilon", "conversant", "publicis"] },
+  { entity: "Lotame", parentOrg: "Publicis Groupe", category: "identity-broker", region: "US", suffixes: ["crwdcntrl.net", "lotame.com"], aliases: ["lotame"] },
+  { entity: "Epsilon / Conversant", parentOrg: "Publicis Groupe", category: "identity-broker", region: "US", suffixes: ["dotomi.com", "conversantmedia.com", "epsilon.com"], aliases: ["epsilon", "conversant", "publicis"] },
   { entity: "Tapad", parentOrg: "Experian", category: "identity-broker", region: "US", suffixes: ["tapad.com"], aliases: ["tapad", "experian"] },
   { entity: "Neustar / TransUnion", parentOrg: "TransUnion", category: "identity-broker", region: "US", suffixes: ["agkn.com", "neustar.biz"], aliases: ["neustar", "transunion"] },
-  { entity: "LiveIntent", parentOrg: "LiveIntent", category: "identity-broker", region: "US", suffixes: ["liadm.com", "liveintent.com"], aliases: ["liveintent"] },
+  { entity: "LiveIntent", parentOrg: "Zeta Global", category: "identity-broker", region: "US", suffixes: ["liadm.com", "liveintent.com"], aliases: ["liveintent"] },
   { entity: "Zeotap", parentOrg: "Zeotap", category: "identity-broker", region: "EU", suffixes: ["zeotap.com"], aliases: ["zeotap"] },
   { entity: "Permutive", parentOrg: "Permutive", category: "identity-broker", region: "UK", suffixes: ["permutive.com", "permutive.app"], aliases: ["permutive"] },
   { entity: "6sense", parentOrg: "6sense", category: "identity-broker", region: "US", suffixes: ["6sc.co", "6sense.com"], aliases: ["6sense"] },
@@ -167,7 +168,7 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "Decibel", parentOrg: "Medallia", category: "session-replay", region: "UK", suffixes: ["decibelinsight.net"], aliases: ["decibel", "medallia"] },
 
   // --- CDPs, Tag Managers & Product Analytics ---
-  { entity: "Twilio Segment", parentOrg: "Twilio", category: "cdp", region: "US", suffixes: ["segment.io", "segment.com", "cdn.segment.com", "api.segment.io"], aliases: ["segment", "twilio"] },
+  { entity: "Twilio Segment", parentOrg: "Twilio", category: "cdp", region: "US", suffixes: ["segment.io", "segment.com", "cdn.segment.com", "api.segment.io"], aliases: ["segment", "twilio", "segment.io", "segment.com"] },
   { entity: "Tealium", parentOrg: "Tealium", category: "tag-manager", region: "US", suffixes: ["tealiumiq.com", "tiqcdn.com", "tealium.com"], aliases: ["tealium"] },
   { entity: "mParticle", parentOrg: "Rokt", category: "cdp", region: "US", suffixes: ["mparticle.com"], aliases: ["mparticle"] },
   { entity: "RudderStack", parentOrg: "RudderStack", category: "cdp", region: "US", suffixes: ["rudderlabs.com", "rudderstack.com"], aliases: ["rudderstack"] },
@@ -176,7 +177,7 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "PostHog", parentOrg: "PostHog", category: "analytics", region: "US", suffixes: ["posthog.com", "us.i.posthog.com", "eu.i.posthog.com"], aliases: ["posthog"] },
   { entity: "Snowplow", parentOrg: "Snowplow", category: "analytics", region: "UK", suffixes: ["snowplowanalytics.com", "snplow.net"], aliases: ["snowplow"] },
   { entity: "Pendo", parentOrg: "Pendo", category: "analytics", region: "US", suffixes: ["pendo.io"], aliases: ["pendo"] },
-  { entity: "Statsig", parentOrg: "Statsig", category: "analytics", region: "US", suffixes: ["statsig.com", "statsigapi.net"], aliases: ["statsig"] },
+  { entity: "Statsig", parentOrg: "Amplitude", category: "analytics", region: "US", suffixes: ["statsig.com", "statsigapi.net"], aliases: ["statsig"] },
   { entity: "Optimizely", parentOrg: "Optimizely", category: "analytics", region: "US", suffixes: ["optimizely.com", "optimizelyedge.com"], aliases: ["optimizely"] },
   { entity: "VWO", parentOrg: "Wingify", category: "analytics", region: "APAC", suffixes: ["visualwebsiteoptimizer.com", "vwo.com"], aliases: ["vwo", "wingify"] },
   { entity: "AB Tasty", parentOrg: "AB Tasty", category: "analytics", region: "EU", suffixes: ["abtasty.com"], aliases: ["ab tasty"] },
@@ -185,7 +186,7 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "Parse.ly", parentOrg: "Automattic", category: "analytics", region: "US", suffixes: ["parsely.com"], aliases: ["parse.ly", "automattic"] },
   { entity: "Matomo", parentOrg: "InnoCraft", category: "analytics", region: "EU", suffixes: ["matomo.cloud", "matomo.org"], aliases: ["matomo", "piwik"] },
   { entity: "Piwik PRO", parentOrg: "Piwik PRO", category: "analytics", region: "EU", suffixes: ["piwik.pro", "containers.piwik.pro"], aliases: ["piwik pro"] },
-  { entity: "Plausible", parentOrg: "Plausible Insights", category: "analytics", region: "EU", suffixes: ["plausible.io"], aliases: ["plausible"] },
+  { entity: "Plausible", parentOrg: "Plausible Insights", category: "analytics", region: "EU", suffixes: ["plausible.io"], aliases: ["plausible", "plausible analytics", "plausible.io"] },
   { entity: "Fathom Analytics", parentOrg: "Conva Ventures", category: "analytics", region: "US", suffixes: ["usefathom.com"], aliases: ["fathom"] },
   { entity: "Cloudflare Web Analytics", parentOrg: "Cloudflare", category: "analytics", region: "US", suffixes: ["cloudflareinsights.com"], aliases: ["cloudflare"] },
 
@@ -198,7 +199,8 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "Mapp Intelligence (Webtrekk)", parentOrg: "Mapp Digital", category: "analytics", region: "EU", suffixes: ["webtrekk.net", "wt-eu02.net", "mapp.com"], aliases: ["mapp", "webtrekk"] },
   { entity: "INFOnline (IOAM)", parentOrg: "INFOnline", category: "analytics", region: "EU", suffixes: ["ioam.de", "ivwbox.de"], aliases: ["infonline", "ioam", "ivw"] },
   { entity: "Gemius", parentOrg: "Gemius", category: "analytics", region: "EU", suffixes: ["hit.gemius.pl", "gemius.pl"], aliases: ["gemius"] },
-  { entity: "Kantar", parentOrg: "Kantar", category: "analytics", region: "UK", suffixes: ["kantar.com", "tns-counter.ru", "research-int.se"], aliases: ["kantar"] },
+  { entity: "Kantar", parentOrg: "Kantar", category: "analytics", region: "UK", suffixes: ["kantar.com", "research-int.se"], aliases: ["kantar"] },
+  { entity: "Mediascope", parentOrg: "Mediascope", category: "analytics", region: "RU", suffixes: ["tns-counter.ru"], aliases: ["mediascope"] },
   { entity: "Stape (sGTM Host)", parentOrg: "Stape", category: "server-side-tagging", region: "US", suffixes: ["stape.io", "stape.net", "stape.eu"], aliases: ["stape"] },
   { entity: "Addingwell (sGTM Host)", parentOrg: "Addingwell", category: "server-side-tagging", region: "EU", suffixes: ["addingwell.io"], aliases: ["addingwell"] },
 
@@ -234,7 +236,7 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "Cookiebot (Usercentrics)", parentOrg: "Usercentrics", category: "consent-platform", region: "EU", suffixes: ["cookiebot.com", "cookiebot.eu"], aliases: ["cookiebot", "usercentrics"] },
   { entity: "Usercentrics", parentOrg: "Usercentrics", category: "consent-platform", region: "EU", suffixes: ["usercentrics.eu", "usercentrics.com"], aliases: ["usercentrics"] },
   { entity: "Didomi", parentOrg: "Didomi", category: "consent-platform", region: "EU", suffixes: ["didomi.io", "privacy-center.org"], aliases: ["didomi"] },
-  { entity: "Sourcepoint", parentOrg: "Sourcepoint", category: "consent-platform", region: "US", suffixes: ["sp-prod.net", "sourcepoint.com", "privacy-mgmt.com"], aliases: ["sourcepoint"] },
+  { entity: "Sourcepoint", parentOrg: "Didomi", category: "consent-platform", region: "US", suffixes: ["sp-prod.net", "sourcepoint.com", "privacy-mgmt.com"], aliases: ["sourcepoint"] },
   { entity: "TrustArc", parentOrg: "TrustArc", category: "consent-platform", region: "US", suffixes: ["trustarc.com", "truste.com"], aliases: ["trustarc", "truste"] },
   { entity: "Quantcast Choice", parentOrg: "InMobi", category: "consent-platform", region: "US", suffixes: ["quantcast.mgr.consensu.org", "cmp.inmobi.com"], aliases: ["quantcast choice", "inmobi"] },
   { entity: "CookieYes", parentOrg: "CookieYes", category: "consent-platform", region: "UK", suffixes: ["cookieyes.com"], aliases: ["cookieyes"] },
@@ -334,7 +336,7 @@ for (const entry of GLOBAL_ENTITY_CATALOG_V3) {
   // solely from a reference to its owner.
   const service = entry.entity.split(" / ")[0].toLowerCase();
   const specific = aliases.filter(name =>
-    aliasUses.get(name) === 1 && (name !== parentLower || service.startsWith(name + " ("))
+    aliasUses.get(name) === 1 && (name !== parentLower || (name === "awin" && service === "awin affiliate network") || service.startsWith(name + " ("))
   );
   if (!entry.entity.trim() || !parentLower || !entry.suffixes.length || entityAliasIndex.has(entry.entity)) {
     throw new Error(`Invalid or duplicate service name: ${entry.entity}`);
@@ -377,23 +379,32 @@ export const GLOBAL_ENTITY_CATALOG_V3_STATS = {
   )
 };
 
+const archivedCatalogs = new Map<string, readonly (readonly [
+  string, string, ServiceCategoryV3, EntityRegionV3, readonly string[], (readonly string[])?
+])[]>([
+  [PUBLISHED_CATALOG_DIGEST_V3, PUBLISHED_CATALOG_V3],
+  [CATALOG_F4D55DB5_DIGEST, CATALOG_F4D55DB5]
+]);
+const archivedIndexes = new Map<string, Map<string, IndexedEntry>>();
+
 export function hasEntityCatalogV3(digest: string): boolean {
-  return digest === GLOBAL_ENTITY_CATALOG_V3_STATS.digest || digest === PUBLISHED_CATALOG_DIGEST_V3;
+  return digest === GLOBAL_ENTITY_CATALOG_V3_STATS.digest || archivedCatalogs.has(digest);
 }
 
-let publishedIndex: Map<string, IndexedEntry> | undefined;
 function lookupIndex(digest?: string) {
   if (digest === undefined || digest === GLOBAL_ENTITY_CATALOG_V3_STATS.digest) return domainIndex;
-  if (digest !== PUBLISHED_CATALOG_DIGEST_V3) return null;
-  if (!publishedIndex) {
-    publishedIndex = new Map();
-    for (const [entity, parentOrg, category, region, suffixes] of PUBLISHED_CATALOG_V3) {
-      for (const matchedDomain of suffixes) {
-        publishedIndex.set(matchedDomain, { entity, parentOrg, category, region, matchedDomain, aliases: [] });
-      }
+  const catalog = archivedCatalogs.get(digest);
+  if (!catalog) return null;
+  const cached = archivedIndexes.get(digest);
+  if (cached) return cached;
+  const index = new Map<string, IndexedEntry>();
+  for (const [entity, parentOrg, category, region, suffixes, aliases = []] of catalog) {
+    for (const matchedDomain of suffixes) {
+      index.set(matchedDomain, { entity, parentOrg, category, region, matchedDomain, aliases });
     }
   }
-  return publishedIndex;
+  archivedIndexes.set(digest, index);
+  return index;
 }
 
 /** The longest matching suffix wins. Never substitute a new catalog for an unknown one. */

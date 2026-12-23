@@ -6,6 +6,7 @@
  * Entity names are checked separately against the text using catalog aliases.
  */
 
+import { ambiguous } from "../policy-names";
 import { entityPolicyAliasesV3 } from "../entity-catalog";
 import type { PolicyClaimKindV3, PolicySummaryV3 } from "../schema";
 
@@ -163,7 +164,8 @@ export function policyPassages(normalized: string, separateParagraphs = false): 
 export function selectPrivacyPolicyUrlV3(
   candidates: readonly PolicyLinkCandidateV3[],
   siteRegistrableDomain: string,
-  registrableDomain: (host: string) => string
+  registrableDomain: (host: string) => string,
+  onOffSite?: () => void
 ): { url: string; fromIframe: boolean } | null {
   const siteReg = siteRegistrableDomain.toLowerCase();
   let best: { url: string; fromIframe: boolean; score: number } | null = null;
@@ -179,7 +181,7 @@ export function selectPrivacyPolicyUrlV3(
     const reg = registrableDomain(parsed.hostname).toLowerCase();
     const isSameSite = reg === siteReg;
     const isPolicyHost = POLICY_HOSTING_DOMAINS.has(reg);
-    if ((!isSameSite && !isPolicyHost) || isPrivacyTopicPathV3(parsed.pathname) || isPolicyGuideV3(candidate.text)) continue;
+    if (isPrivacyTopicPathV3(parsed.pathname) || isPolicyGuideV3(candidate.text)) continue;
 
     let score = 0;
     if (POLICY_PATH_RE.test(parsed.pathname)) score += 60;
@@ -187,6 +189,10 @@ export function selectPrivacyPolicyUrlV3(
     if (isSameSite) score += 15;
     if (!candidate.fromIframe) score += 5;
     if (score < 45) continue;
+    if (!isSameSite && !isPolicyHost) {
+      onOffSite?.();
+      continue;
+    }
 
     if (!best || score > best.score) {
       best = { url: parsed.toString(), fromIframe: Boolean(candidate.fromIframe), score };
@@ -215,11 +221,13 @@ export function analyzePolicyTextV3(input: {
   const lowered = normalized.toLowerCase();
   const mentionedEntities: string[] = [];
   const unmentionedEntities: string[] = [];
+  const uncertainEntities: string[] = [];
 
   for (const entity of [...new Set(input.observedEntities)].sort((a, b) => a.localeCompare(b))) {
     const aliases = entityPolicyAliasesV3(entity);
-    const found = aliases.some(alias => policyAlias(lowered, alias) >= 0);
-    if (found) mentionedEntities.push(entity);
+    const matches = aliases.filter(alias => policyAlias(lowered, alias) >= 0);
+    if (matches.some(alias => !ambiguous(alias))) mentionedEntities.push(entity);
+    else if (matches.length) uncertainEntities.push(entity);
     else unmentionedEntities.push(entity);
   }
 
@@ -231,7 +239,8 @@ export function analyzePolicyTextV3(input: {
     fromIframe: Boolean(input.fromIframe),
     ...(truncated ? { truncated: true } : {}),
     claims: policyPassages(body),
-    nameMatching: "service-specific",
+    nameMatching: "service-specific-v2",
+    ...(uncertainEntities.length ? { uncertainEntities } : {}),
     mentionedEntities,
     // Keep the whole catalog-bounded result. Highlights and SARIF may
     // sample names, but the comparison needs the complete set.

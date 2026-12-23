@@ -622,7 +622,8 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "policy-coverage-unverified": "the scanner could not establish that the complete policy had loaded",
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
   "policy-text-truncated": "the privacy policy page exceeded the text inspection limit",
-  "no-policy-link-found": "no privacy policy link was found on the page",
+  "no-policy-link-found": "no eligible privacy policy link was found among the links checked",
+  "policy-link-off-site": "a privacy policy link led to another domain outside the scope of this check, so it was not read",
   "policy-probe-error": "the privacy policy check stopped with an error",
   "redirect-catalog-unavailable": "the original service catalog is unavailable for one or more redirects",
   "recorded-by-older-scanner": "withheld because this visit was recorded by an older or unrecognized scanner version"
@@ -981,7 +982,9 @@ export type PolicyClaimKindV3 =
 
 export type PolicySummaryV3 = {
   /** Prior scans accepted shared brand names and retained at most 30 missing names. */
-  nameMatching?: "service-specific";
+  nameMatching?: "service-specific" | "service-specific-v2";
+  /** Ambiguous words or incomplete historical alias coverage. */
+  uncertainEntities?: string[];
   url: string;
   language: string | null;
   textLength: number;
@@ -993,7 +996,7 @@ export type PolicySummaryV3 = {
 };
 
 export function policyNamesMayBeCappedV3(policy: PolicySummaryV3): boolean {
-  return !policy.nameMatching && policy.unmentionedEntities.length === 30;
+  return !policy.nameMatching && policy.unmentionedEntities.length + (policy.uncertainEntities?.length ?? 0) >= 30;
 }
 
 export type ArmConditionsV3 = {
@@ -1899,7 +1902,7 @@ function validateArm(
       issues.push(`${prefix}.policy must be an object or null`);
     } else {
       const policy = arm.policy as Partial<PolicySummaryV3>;
-      if (policy.nameMatching !== undefined && policy.nameMatching !== "service-specific") {
+      if (policy.nameMatching !== undefined && policy.nameMatching !== "service-specific" && policy.nameMatching !== "service-specific-v2") {
         issues.push(`${prefix}.policy.nameMatching is unrecognized`);
       }
       if (typeof policy.url !== "string") issues.push(`${prefix}.policy.url must be a string`);
@@ -1907,11 +1910,12 @@ function validateArm(
         issues.push(`${prefix}.policy.textLength must be a non-negative finite number`);
       }
       if (!Array.isArray(policy.claims)) issues.push(`${prefix}.policy.claims must be an array`);
-      if (!Array.isArray(policy.mentionedEntities)) {
-        issues.push(`${prefix}.policy.mentionedEntities must be an array`);
-      }
-      if (!Array.isArray(policy.unmentionedEntities)) {
-        issues.push(`${prefix}.policy.unmentionedEntities must be an array`);
+      for (const key of ["mentionedEntities", "unmentionedEntities", "uncertainEntities"] as const) {
+        const names = policy[key];
+        if (key === "uncertainEntities" && names === undefined) continue;
+        if (!Array.isArray(names) || names.some(n => typeof n !== "string")) {
+          issues.push(`${prefix}.policy.${key} must be an array of names`);
+        }
       }
     }
   }

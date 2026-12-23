@@ -1,6 +1,8 @@
 import { googleCollectionRouteV3 } from "./google-beacon";
 import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../privacy-policy";
 import { isPrivacyTopicPathV3 } from "./probes/policy-probe";
+import { ambiguous } from "./policy-names";
+import { entityPolicyAliasesV3 } from "./entity-catalog";
 import { qualifyLegacyTypingV3 } from "./typing-evidence";
 import { fingerprintCoverageV3, resolveBeaconCoverageV3 } from "./count-format";
 import { extractAllArmEntitiesWithOwnershipV3, summarizeArmEntitiesV3, visitFirstPartyV3 } from "./entity-evidence";
@@ -118,6 +120,31 @@ function qualifyPermissionChecks(arm: ScanArmV3, version: string, catalogDigest?
   };
 }
 
+// The previous search retained neither the matched token nor the full text.
+const expandedPolicyNames = new Set([
+  "Meta Pixel / Facebook", "Microsoft Advertising", "Amazon Ads", "X (Twitter)", "Snap",
+  "Awin affiliate network", "AppLovin / Adjust", "Twilio Segment", "Plausible"
+]);
+function qualifyPolicyNames(arm: ScanArmV3): ScanArmV3 {
+  const p = arm.policy;
+  if (!p || p.nameMatching === "service-specific-v2") return arm;
+  const unknown = [
+    ...p.mentionedEntities.filter(n => entityPolicyAliasesV3(n).some(ambiguous)),
+    ...p.unmentionedEntities.filter(n => expandedPolicyNames.has(n))
+  ];
+  if (!unknown.length) return arm;
+  const withheld = new Set([...(p.uncertainEntities ?? []), ...unknown]);
+  return {
+    ...arm,
+    policy: {
+      ...p,
+      mentionedEntities: p.mentionedEntities.filter(n => !withheld.has(n)),
+      unmentionedEntities: p.unmentionedEntities.filter(n => !withheld.has(n)),
+      uncertainEntities: [...withheld]
+    }
+  };
+}
+
 /** Reinterpret evidence that older captures cannot establish. Keep the
  * recorded JSON, provenance and direct observations available for replay. */
 export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalogDigest?: string): ScanArmV3 {
@@ -125,6 +152,7 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalo
   const subject = qualifyPageSubjectV3(input, version);
   let arm = qualifyPermissionChecks(old ? qualifyLegacyTypingV3(subject) : subject, version, catalogDigest);
   arm = qualifyAliasPings(arm, version, catalogDigest);
+  if (isPreV333ScannerVersionV3(version)) arm = qualifyPolicyNames(arm);
   const fingerprinting = fingerprintCoverageV3(arm);
   if (fingerprinting !== arm.probes.fingerprinting) arm = { ...arm, probes: { ...arm.probes, fingerprinting } };
   const reason = arm.probes.network.reason;

@@ -1,4 +1,5 @@
 import { PUBLISHED_CATALOG_DIGEST_V3 } from "./published-catalog";
+import { CATALOG_F4D55DB5_DIGEST } from "./catalog-f4d55db5";
 import { partyKey } from "../domain-utils";
 import { extractThirdPartyRedirectHopsV3, visitFirstPartyV3 } from "./entity-evidence";
 import { lookupEntityV3 } from "./entity-catalog";
@@ -13,6 +14,11 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
   const requested = URL.canParse(report.targetUrl) ? new URL(report.targetUrl).hostname : "";
   let repeated = 0;
   for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    if (arm.policy?.uncertainEntities?.length) {
+      notices.add(arm.policy.nameMatching === "service-specific-v2"
+        ? "Some service names matched ordinary words. The report leaves these names undecided."
+        : "Earlier policy checks could miss alternate service names or match ordinary words. The reader withholds those name conclusions. Check the original notice.");
+    }
     if (isPreV333ScannerVersionV3(scannerVersion) && arm.fingerprinting.some(f =>
         f.kind === "canvas" || f.kind === "webgl" || f.kind === "audio")) {
       notices.add("Earlier graphics and audio checks could combine calls separated by a reset or made on different contexts. These are matches under the earlier rules. The recorded totals cannot establish a match under the current rules.");
@@ -46,7 +52,9 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
   if (repeated) {
     notices.add(`In this report, ${repeated} zero-byte repeat${repeated === 1 ? "" : "s"} may reflect browser cache reuse. The original transfers establish host contact. Request totals may include local reads.`);
   }
-  if (report.provenance.engineVersions.entityCatalogDigest === PUBLISHED_CATALOG_DIGEST_V3) {
+  const regrouped = new Set<string>();
+  const digest = engineVersions.entityCatalogDigest;
+  if (digest === PUBLISHED_CATALOG_DIGEST_V3 || digest === CATALOG_F4D55DB5_DIGEST) {
     for (const arm of [report.leadArm, ...report.comparisonArms]) {
       const site = visitFirstPartyV3(arm, report.canonicalDomain);
       const entities = arm.cnameCloaks.map(c => c.entity);
@@ -54,11 +62,24 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
         if (row.entity) entities.push(row.entity);
         if (row.fromServiceWorker) continue;
         for (const { host } of extractThirdPartyRedirectHopsV3(row, site)) {
-          const entity = lookupEntityV3(host, PUBLISHED_CATALOG_DIGEST_V3);
+          const entity = lookupEntityV3(host, digest);
           if (entity) entities.push(entity);
         }
       }
       for (const entity of entities) {
+        if (!entity) continue;
+        if (entity.matchedDomain === "emxdgt.com" || entity.matchedDomain === "rubicon.com") {
+          notices.add(`Catalog correction. Disregard the attribution for ${entity.matchedDomain} and any tracking inference based only on that label. Counts retain the original classification.`);
+          continue;
+        }
+        const current = typeof entity.matchedDomain === "string" ? lookupEntityV3(entity.matchedDomain) : null;
+        if (current && current.parentOrg !== entity.parentOrg && [
+          "Lotame", "LiveIntent", "Sourcepoint", "Outbrain", "Teads", "Statsig", "Mediascope"
+        ].includes(current.entity)) {
+          regrouped.add(current.entity === current.parentOrg
+            ? `${current.entity} as its own group`
+            : `${current.entity} under ${current.parentOrg}`);
+        }
         if (entity?.entity === "Criteo Retail / Impact / CJ Affiliate") {
           notices.add(entity.matchedDomain === "rakuten.com"
             ? "Catalog correction. The recorded Rakuten host was grouped with unrelated affiliates. Disregard the Publicis attribution and any tracking inference based only on that label."
@@ -73,6 +94,9 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
         }
       }
     }
+  }
+  if (regrouped.size) {
+    notices.add(`Organization counts use the previous catalog. The current catalog lists ${[...regrouped].join(", ")}.`);
   }
   return [...notices];
 }

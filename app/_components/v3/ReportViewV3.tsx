@@ -1814,6 +1814,7 @@ export function ReportViewV3({
                     This scan recorded up to 30 missing service names. More may have been missing.
                   </p>
                 )}
+                <p>These checks look for known names in the text. A policy may use a different name or describe a category of services.</p>
                 <div className={styles.chipsRow}>
                   {activeArm.policy.mentionedEntities.map((m) => (
                     <span key={m} className={`${styles.chip} ${styles.chipOk}`}>
@@ -1824,6 +1825,9 @@ export function ReportViewV3({
                     <span key={u} className={`${styles.chip} ${styles.chipWarn}`}>
                       Not found in page: {u}
                     </span>
+                  ))}
+                  {activeArm.policy.uncertainEntities?.map((u) => (
+                    <span key={u} className={styles.chip}>Name check inconclusive: {u}</span>
                   ))}
                 </div>
               </div>
@@ -1866,7 +1870,10 @@ function formatMissingPolicyNotice(probe: ProbeCoverageV3): string {
     return "The search for a privacy policy link timed out.";
   }
   if (probe.status === "unavailable" && probe.reason === "no-policy-link-found") {
-    return "The scanner found no privacy policy link among the links it checked.";
+    return "The scanner found no eligible privacy policy link among the links it checked.";
+  }
+  if (probe.reason === "policy-link-off-site") {
+    return "A privacy policy link led to another domain outside the scope of this check, so the scanner did not read it.";
   }
   if (probe.reason === "policy-fetch-failed") {
     return "A privacy policy link was discovered, but fetching the policy page failed during this visit.";

@@ -5,6 +5,7 @@ import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageMatchV3, renderTsxComponent } from "./v3-test-render";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { GLOBAL_ENTITY_CATALOG_V3, GLOBAL_ENTITY_CATALOG_V3_STATS, lookupEntityV3 } from "./v3/entity-catalog";
+import { CATALOG_F4D55DB5, CATALOG_F4D55DB5_DIGEST } from "./v3/catalog-f4d55db5";
 import { PUBLISHED_CATALOG_DIGEST_V3, PUBLISHED_CATALOG_V3 } from "./v3/published-catalog";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { readerNoticesV3 } from "./v3/reader-notices";
@@ -90,4 +91,33 @@ test("known attribution corrections travel with historical reader and export vie
     req.entity = lookupEntityV3(domain);
     assert.deepEqual(readerNoticesV3(report), []);
   }
+});
+
+test("the original 469 suffixes and policy terms remain bound to their digest", () => {
+  const rows = CATALOG_F4D55DB5.flatMap(([name, parent, category, region, domains, aliases]) =>
+    domains.map(domain => {
+      const hit = lookupEntityV3("test." + domain, CATALOG_F4D55DB5_DIGEST);
+      assert.deepEqual(hit, { matchedDomain: domain, entity: name, parentOrg: parent, category, region, confidence: "curated" });
+      return [domain, name, parent, category, region, aliases] as const;
+    })
+  ).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  assert.equal(rows.length, 469);
+  assert.equal(createHash("sha256").update(JSON.stringify(rows)).digest("hex"), CATALOG_F4D55DB5_DIGEST);
+  assert.equal(CATALOG_F4D55DB5_DIGEST, "f4d55db58fbb8d026226fa78de701992feae9402875c8c248d86b484f50bd77e");
+  assert.equal(lookupEntityV3("rubicon.com"), null);
+  assert.equal(lookupEntityV3("emxdgt.com"), null);
+  for (const [domain, parent] of Object.entries({
+    "rubiconproject.com": "Magnite", "tns-counter.ru": "Mediascope", "kantar.com": "Kantar",
+    "crwdcntrl.net": "Publicis Groupe", "liadm.com": "Zeta Global", "sp-prod.net": "Didomi",
+    "statsig.com": "Amplitude", "outbrain.com": "Teads", "teads.tv": "Teads"
+  })) assert.equal(lookupEntityV3(domain)?.parentOrg, parent);
+});
+
+test("the old catalog correction covers redirect hops even when the last recipient was different", () => {
+  const report = makeSyntheticReportV3();
+  report.provenance.engineVersions.entityCatalogDigest = CATALOG_F4D55DB5_DIGEST;
+  report.leadArm.network[0].redirectChain = ["https://sub.emxdgt.com/", "https://liadm.com/"];
+  const text = readerNoticesV3(report).join(" ");
+  assert.match(text, /Disregard the attribution for emxdgt.com/);
+  assert.match(text, /LiveIntent under Zeta Global/);
 });

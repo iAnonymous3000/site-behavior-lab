@@ -19,6 +19,13 @@ API, and a release tag never declares one.
   readback. The reader identifies earlier simulated checks, flags possible
   cache reuse and withholds comparisons affected by simulated checks.
   See [measurement limits](docs/limitations.md#filtering-and-network-coverage-in-v333).
+- The [service catalog review](docs/v3-service-labels.md) updates organization
+  groupings and withdraws unsupported labels. Five published v3 reports
+  receive catalog notes. Three reports have six policy name results
+  withheld because older searches could miss alternate names. Six distinct
+  reports are affected across both changes. Stored bytes stay unchanged.
+  New readings distinguish ambiguous names, policies outside the permitted
+  hosts and missing links. The private catalog drops one unrelated host.
 - The [filter review](docs/filter-engine-review-2026-12-23.md) covers
   compiled regular expressions and overlapping Standard matches. Event
   streams now use XHR rules. Older filter totals and downstream page activity

@@ -2,19 +2,13 @@ import { GLOBAL_ENTITY_CATALOG_V3, entityPolicyAliasesV3 } from "../entity-catal
 import { isTrackingServiceCategoryV3 } from "../schema";
 import { list, number, object, oneOf, text } from "../journey/shape";
 import { sha256BytesHex } from "../../sha256";
+import { ambiguous } from "../policy-names";
 import { policyAlias } from "../probes/policy-probe";
 
 export const services = [...new Set(GLOBAL_ENTITY_CATALOG_V3.filter(item =>
   isTrackingServiceCategoryV3(item.category)).map(item => item.entity))];
 
-// A lexical match is a lead. These terms are particularly likely to be
-// ordinary prose. Never treat a lone match as naming or omitting a vendor.
-const common = new Set([
-  "adjust", "amplitude", "attentive", "clarity", "conversant", "decibel", "drift", "epsilon", "fathom",
-  "heap", "intercom", "iterable", "moat", "nextdoor", "oath", "piano", "plausible", "rubicon", "segment",
-  "snap", "snowplow", "stape", "braze", "glassbox", "vk", "qq", "ias"
-]);
-export const ambiguous = (alias: string) => common.has(alias);
+export { ambiguous } from "../policy-names";
 const serviceAliases = services.map(name => ({
   name, aliases: [...entityPolicyAliasesV3(name)].sort((a, b) =>
     Number(ambiguous(a)) - Number(ambiguous(b)) || b.length - a.length)

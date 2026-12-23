@@ -1958,7 +1958,8 @@ test("closed v15 reports keep their exact identity when v16 moves four detectors
     RETIRED_V16_PAGEGRAPH_NORMALIZATION
   );
   for (const row of [closedPageGraphRow, currentPageGraphRow]) {
-    assert.deepEqual(row.trackerCatalog, livePageGraphRow.trackerCatalog, row.id);
+    assert.deepEqual(row.trackerCatalog, PAGEGRAPH_R2_PRODUCER_TUPLES.at(23)!.trackerCatalog, row.id);
+    assert.notDeepEqual(row.trackerCatalog, livePageGraphRow.trackerCatalog, row.id);
     assert.notEqual(row.trackerCatalog, livePageGraphRow.trackerCatalog, row.id);
   }
   // A report mixing any one moved component across the two identities, in
@@ -2133,7 +2134,8 @@ test("closed v16 reports keep their exact identity when v17 moves only the publi
     RETIRED_V16_PAGEGRAPH_NORMALIZATION.replace("+tldts@7.4.13+", "+tldts@7.4.16+"),
     RETIRED_V17_PAGEGRAPH_NORMALIZATION
   );
-  assert.deepEqual(closedPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
+  assert.deepEqual(closedPageGraphRow.trackerCatalog, PAGEGRAPH_R2_PRODUCER_TUPLES.at(23)!.trackerCatalog);
+  assert.notDeepEqual(closedPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
   assert.notEqual(closedPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
   // One comparison may not pair them: the normalization moved, so a pair
   // across it is ineligible for every family.
@@ -3171,7 +3173,8 @@ test("closed v25 reports keep their exact identity when v26 moves the fingerprin
   // and a catalog copy; the new active row follows the live constants.
   assert.equal(closedPageGraphRow.normalizationVersion, RETIRED_V20_PAGEGRAPH_NORMALIZATION);
   assert.equal(livePageGraphRow.normalizationVersion, PAGEGRAPH_R2_NORMALIZATION_VERSION);
-  assert.deepEqual(closedPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
+  assert.deepEqual(closedPageGraphRow.trackerCatalog, PAGEGRAPH_R2_PRODUCER_TUPLES.at(23)!.trackerCatalog);
+  assert.notDeepEqual(closedPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
   assert.notEqual(closedPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
   // A report mixing one moved component across the two identities, in either
   // direction, matches no row.
@@ -4355,7 +4358,8 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
   assert.equal(sha256Hex(canonicalJson(frozenPageGraphRow)), "d4c563e362f8c7aeef7d84dde107505c51178c8ae6139874c563686f8f7ae8e9");
   assert.equal(frozenPageGraphRow.normalizationVersion, RETIRED_V26_PAGEGRAPH_NORMALIZATION);
   assert.equal(livePageGraphRow.normalizationVersion, PAGEGRAPH_R2_NORMALIZATION_VERSION);
-  assert.deepEqual(frozenPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
+  assert.equal(frozenPageGraphRow.trackerCatalog, PAGEGRAPH_R2_PRODUCER_TUPLES.at(23)!.trackerCatalog);
+  assert.notDeepEqual(frozenPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
   assert.notEqual(frozenPageGraphRow.trackerCatalog, livePageGraphRow.trackerCatalog);
   assert.equal(PAGEGRAPH_R2_PRODUCER_TUPLES.at(-1), livePageGraphRow);
   // A report mixing either moved component across the two identities, in
@@ -4488,8 +4492,10 @@ test("the 2027-02 toolchain appends two Node producers and one PageGraph produce
   });
   const active = PAGEGRAPH_R2_PRODUCER_TUPLES.at(-1)!;
   assert.equal(active.id, CURRENT_PAGEGRAPH_ROW);
-  assert.notEqual(active.trackerCatalog, current.trackerCatalog);
+  assert.notDeepEqual(active.trackerCatalog, current.trackerCatalog);
   assert.deepEqual(active, { ...current, id: CURRENT_PAGEGRAPH_ROW,
+    trackerCatalog: { source: "Hand-curated service catalog", version: "hand-curated-2026.12",
+      entries: 145, digest: "2e0cca30e5b700ff21262eb71b913ac66da74a8415e93f4357eca133a434308e" },
     normalizationVersion: current.normalizationVersion.replace("3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1", PUBLIC_STRING_POLICY_DIGEST) });
 });
 
@@ -4666,6 +4672,8 @@ test("the updated measurement rules retain every earlier tuple and reject mixed 
     assert.notEqual(before.methodologyVersion, after.methodologyVersion);
     assert.deepEqual(after.detectorRegistry, { version: "node-detectors-v30", digest: "7b8f68e79601f52cb80dccb301ea54e262c9754c14d305e9f250ebd234622bd3" });
     assert.deepEqual(after.adblockIdentity, before.adblockIdentity);
+    assert.notDeepEqual(before.trackerCatalog, after.trackerCatalog);
+    assert.deepEqual(after.trackerCatalog, PAGEGRAPH_R2_PRODUCER_TUPLES.at(-1)!.trackerCatalog);
     for (const [row, other] of [[before, after], [after, before]]) {
       assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(row)));
       for (const key of ["fingerprint-heuristics", "consent-banner", "pixel-events", "privacy-policy", "keystroke-exfiltration"] as const) {
@@ -4689,7 +4697,8 @@ function beforeObservationPolicy() {
   ]);
   const fixedWarnings = now.fixedWarnings.filter(text => !added.has(text));
   assert.equal(fixedWarnings.length, now.fixedWarnings.length - 8);
-  return { ...now, fixedWarnings, dynamicWarningPatterns: "scanner-warning-patterns-v10" };
+  assert.equal(now.historicalTrackerCatalogs[2].version, "hand-curated-2026.08");
+  return { ...now, historicalTrackerCatalogs: now.historicalTrackerCatalogs.slice(0, 2), fixedWarnings, dynamicWarningPatterns: "scanner-warning-patterns-v10" };
 }
 
 test("the observation update preserves the exact previous public vocabulary and both producer histories", () => {

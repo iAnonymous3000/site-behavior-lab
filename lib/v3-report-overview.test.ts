@@ -267,7 +267,8 @@ test("the privacy policy tab distinguishes a timeout from an unsuccessful link s
   arm.loadOutcome = "ok";
   const unavailable = (reason?: string) => notice({ status: "unavailable", reason });
   assert.match(unavailable("policy-link-timeout"), /search for a privacy policy link timed out/i);
-  assert.match(unavailable("no-policy-link-found"), /no privacy policy link/i);
+  assert.match(unavailable("no-policy-link-found"), /no eligible privacy policy link/i);
+  assert.match(unavailable("policy-link-off-site"), /another domain.*did not read/i);
   assert.match(unavailable("policy-fetch-failed"), /fetching the policy page failed/i);
   assert.match(unavailable("policy-text-unreadable"), /readable policy text could not be extracted/i);
   assert.match(unavailable("policy-probe-error"), /error during this visit/i);
