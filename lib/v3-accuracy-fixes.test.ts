@@ -5,7 +5,7 @@ import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { getDetailedAdblockEngine } from "./adblock-engine";
+import { getAdblockEngine } from "./adblock-engine";
 import { partyKey } from "./domain-utils";
 import { acquireScanSlot } from "./scan-limits";
 import {
@@ -926,7 +926,7 @@ test("Shields marks blocked only when stopped, excludes blocked rows from contac
   );
 
   // 2. CdpSessionCollectorV3 must set blocked=true ONLY when actually stopped by the route.
-  const adblockEngine = await getDetailedAdblockEngine();
+  const adblockEngine = await getAdblockEngine();
   assert.ok(adblockEngine, "bundled adblock engine should load");
   const fakeHandlers = new Map<string, (params: Record<string, unknown>) => void>();
   const fakeCdp = {

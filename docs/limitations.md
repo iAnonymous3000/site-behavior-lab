@@ -105,6 +105,15 @@ distinguishes a failed load from a measurement that did not run.
 
 ### Filtering and network coverage in v3.33
 
+The [engine review](filter-engine-review-2026-12-23.md) covers the regex
+and same-site fixes. Chromium classifies EventSource as XHR in
+[request conversion](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/loader/fetch/url_loader/request_conversion.cc).
+The scanner uses that type from `sbl-v3.33.0`. Our wrapper adds exact-host
+`strict1p` and `strict3p` handling to adblock-rust 0.13.7. It keeps
+the Facebook and Twitter embed exception tags off and passes list lines
+through without evaluating `!#if` branches. These choices describe the
+simulation only. The historical first-party comparison below predates v3.
+
 In older Shields simulations, Playwright could approve a cross-origin
 permission check locally. A recorded 204 on that check does not establish
 contact. A later upload may have reached the server even if the server
@@ -476,7 +485,10 @@ CNAME checks use the observed request window, DNS results and applicable
 document exceptions. The simulation applies a wildcard such as
 `google.*` only at a recognized ICANN suffix. A tenant of a private
 hosting suffix does not inherit that exception. These checks can identify
-matching aliases after collection.
+matching aliases after collection. In versions 3.29 through 3.32 a
+generic third-party ping rule could match an unrelated hosting provider.
+The reader withholds these uncertain filter-only aliases and dependent
+typing labels. New visits check a substitute hostname in memory only.
 They cannot undo contact or demonstrate that a particular Brave version
 would have stopped it. Capture gaps, unobserved workers and truncated
 network evidence limit negative findings. Compare reports within the

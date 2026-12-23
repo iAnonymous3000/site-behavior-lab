@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { sha256Hex, sourceManifestDigest } from "./brave-list-digests.mjs";
+import { assertSourceCoverage, sha256Hex, sourceManifestDigest } from "./brave-list-digests.mjs";
 
 export const CATALOG_COMMIT = "87e925ec3ed08b28b96460b7615b033c52971fa9";
 export const CATALOG_SHA256 = "d701b93f8988851c1637548071bed1fe3f4a4abc8b138d4f3109d9373c3a3b0e";
@@ -199,7 +199,7 @@ async function main() {
   const sources = [];
   const failures = [];
   let aggregateBytes = 0;
-  for (const url of urls) {
+  for (const [index, url] of urls.entries()) {
     try {
       const text = await fetchTextWithRetry(url, {
         ...fetchOptions,
@@ -207,6 +207,7 @@ async function main() {
         allowedUrls: reviewedUrls
       });
       const bytes = Buffer.from(text, "utf8");
+      assertSourceCoverage(url, bytes, currentMetadata.sources[index].bytes);
       aggregateBytes += bytes.length;
       if (aggregateBytes > AGGREGATE_SOURCE_MAX_BYTES) {
         throw new Error(`Aggregate Brave filter-list input exceeds ${AGGREGATE_SOURCE_MAX_BYTES} bytes.`);
@@ -259,7 +260,10 @@ function reviewedSourceUrls(metadata) {
   if (!metadata || !Array.isArray(metadata.sources) || metadata.sources.length === 0) {
     throw new Error("Committed Brave metadata must provide a non-empty reviewed source lock.");
   }
-  const urls = metadata.sources.map((source) => validateApprovedSourceUrl(source?.url));
+  const urls = metadata.sources.map((source) => {
+    if (!Number.isSafeInteger(source?.bytes) || source.bytes < 1) throw new Error("Invalid reviewed filter size.");
+    return validateApprovedSourceUrl(source.url);
+  });
   if (new Set(urls).size !== urls.length) throw new Error("Committed Brave source lock contains a duplicate URL.");
   return urls;
 }

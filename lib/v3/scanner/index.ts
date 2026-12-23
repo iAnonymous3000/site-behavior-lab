@@ -14,7 +14,7 @@ import { sha256Hex } from "../../sha256";
 import { randomBytes } from "node:crypto";
 import net from "node:net";
 import { chromium, type Browser } from "playwright";
-import { adblockListMeta, checkAdblockDetailed, getDetailedAdblockEngine } from "../../adblock-engine";
+import { adblockListMeta, checkAdblockDetailed, getAdblockEngine } from "../../adblock-engine";
 import { browserProcessEnvironment } from "../../browser-process-env";
 import { chromiumSandboxEnabled } from "../../chromium-sandbox";
 import { canonicalVisitDomainV3 } from "../visit-match";
@@ -364,7 +364,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
 
     const adblockEngine = deps.adblockEngine !== undefined
       ? deps.adblockEngine
-      : await waitForScanOperationV3(getDetailedAdblockEngine(), effectiveSignal);
+      : await waitForScanOperationV3(getAdblockEngine(), effectiveSignal);
     const borrow = async (previous?: Browser) => {
       if (borrowedBrowser) releaseSharedBrowser(borrowedBrowser);
       borrowedBrowser = undefined;

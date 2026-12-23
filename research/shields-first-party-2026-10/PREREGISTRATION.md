@@ -12,6 +12,13 @@ Lab's list-based simulation) and to hold any change to the simulation itself
 until this study's results have been reviewed. Nothing in this study changes the
 scanner, a stored report or an identity.
 
+## Applicability noted 2026-12-23
+
+This uncollected study describes the October all-lists simulation. Its
+predictions do not describe public v3 Standard, which limits same-site
+blocks. Keep this design historical. A study of v3 needs a new declaration
+with the exact scanner, mode and list snapshot before collection.
+
 ## Why
 
 The scanner checks every eligible request against all six default-enabled

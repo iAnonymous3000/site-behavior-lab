@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
@@ -27,9 +28,9 @@ type BraveListFetchHelpers = {
   ): Promise<string>;
 };
 
-const nativeImport = new Function("specifier", "return import(specifier)") as (
+const nativeImport = new Function("specifier", "return import(specifier)") as <T = BraveListFetchHelpers>(
   specifier: string
-) => Promise<BraveListFetchHelpers>;
+) => Promise<T>;
 const helpers = nativeImport(
   pathToFileURL(path.join(process.cwd(), "scripts", "fetch-brave-lists.mjs")).href
 );
@@ -401,4 +402,20 @@ test("Brave-list length checks distinguish decoded gzip from identity bytes", as
     }),
     /does not match Content-Length/
   );
+});
+
+test("one emptied source cannot hide in a large aggregate or be excused by matching new metadata", async () => {
+  const { assertSourceCoverage } = await nativeImport<{
+    assertSourceCoverage(url: string, data: Buffer, before?: number): void;
+  }>(pathToFileURL(path.join(process.cwd(), "scripts", "brave-list-digests.mjs")).href);
+  const meta = JSON.parse(readFileSync("lib/adblock-wasm/brave-default-filters.meta.json", "utf8"));
+  for (const { url, bytes } of meta.sources) {
+    const empty = Buffer.from("! Title: source without rules\n");
+    assert.throws(() => assertSourceCoverage(url, empty, bytes), /needs review|no rules/);
+    assert.throws(() => assertSourceCoverage(url, empty), /no rules/);
+  }
+  const url = "https://example.org/list";
+  const rule = Buffer.from("||tracker.example^\n");
+  assert.throws(() => assertSourceCoverage(url, rule, rule.length * 2 + 1), /needs review/);
+  assert.doesNotThrow(() => assertSourceCoverage(url, rule, rule.length * 2));
 });

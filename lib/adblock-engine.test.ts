@@ -11,7 +11,6 @@ import {
   adblockListMeta,
   checkAdblockDetailed,
   getAdblockEngine,
-  getDetailedAdblockEngine,
   mapRequestType,
   shortFilterListName
 } from "./adblock-engine";
@@ -99,7 +98,7 @@ test("a sendBeacon or <a ping> request is typed ping, which is a different filte
 });
 
 test("mapRequestType falls back to 'other' for unknown or non-network types", () => {
-  assert.equal(mapRequestType("eventsource"), "other");
+  assert.equal(mapRequestType("eventsource"), "xmlhttprequest");
   assert.equal(mapRequestType("manifest"), "other");
   assert.equal(mapRequestType("texttrack"), "other");
   assert.equal(mapRequestType("totally-unknown"), "other");
@@ -159,7 +158,7 @@ test("isolated adblock loads require the pinned glue, WASM and decoded rules", t
   const load = () => {
     const child = spawnSyncBounded(process.execPath, ["-e", `
       const api = require(process.argv[1]);
-      Promise.all([api.getDetailedAdblockEngine(), api.getAdblockEngine()]).then(([engine, same]) => {
+      Promise.all([api.getAdblockEngine(), api.getAdblockEngine()]).then(([engine, same]) => {
         if (engine !== same) process.exitCode = 1;
         process.stdout.write(engine ? "available" : "disabled");
       });
@@ -178,11 +177,11 @@ test("isolated adblock loads require the pinned glue, WASM and decoded rules", t
     (async () => {
       fs.writeFileSync(file, "");
       const failed = api.getAdblockEngine();
-      assert.equal(failed, api.getDetailedAdblockEngine());
+      assert.equal(failed, api.getAdblockEngine());
       assert.equal(await failed, null);
       fs.writeFileSync(file, original);
       const again = api.getAdblockEngine();
-      assert.equal(again, api.getDetailedAdblockEngine());
+      assert.equal(again, api.getAdblockEngine());
       assert.ok(await again);
       assert.equal(again, api.getAdblockEngine());
     })();
@@ -201,7 +200,7 @@ test("isolated adblock loads require the pinned glue, WASM and decoded rules", t
 });
 
 test("the desktop simulation uses one detailed ruleset and skips mobile-only lists", async () => {
-  const detailed = await getDetailedAdblockEngine();
+  const detailed = await getAdblockEngine();
   assert.ok(detailed);
   assert.equal((await getAdblockEngine()) === detailed, true);
   assert.equal(detailed.sourceCount?.(), vendoredMetadata().sourceCount);
@@ -310,7 +309,7 @@ test("detailed adblock engine exposes matched rule, originating list, exceptions
   assert.equal(stripped.rewrittenUrl, "https://clean.example/page?keep=1");
 
   // Real vendored Brave lists load cleanly and attribute doubleclick.net with rule + list
-  const live = await getDetailedAdblockEngine();
+  const live = await getAdblockEngine();
   assert.ok(live, "detailed adblock engine must load vendored Brave lists");
   assert.equal(live.sourceCount?.(), vendoredMetadata().sourceCount);
   const liveHit = checkAdblockDetailed(
@@ -322,4 +321,35 @@ test("detailed adblock engine exposes matched rule, originating list, exceptions
   assert.equal(liveHit.shouldBlockStandard, true);
   assert.ok(liveHit.filter && liveHit.filter.length > 0);
   assert.ok(liveHit.filterList && liveHit.filterList.startsWith("https://"));
+});
+
+test("event streams honor XHR block rules and exemptions", () => {
+  const type = mapRequestType("eventsource");
+  const url = "https://stream.example/events";
+  const source = "https://site.example/";
+  const block = syntheticEngine("||stream.example^$xhr");
+  const allow = syntheticEngine("||stream.example^\n@@||stream.example^$xhr");
+  assert.equal(block.check(url, source, type), true);
+  assert.equal(allow.check(url, source, type), false);
+  assert.equal(block.check(url, source, "other"), false);
+  assert.equal(allow.check(url, source, "other"), true);
+});
+
+test("compiled rules honor regex exceptions and independent first-party matches", () => {
+  const engine = syntheticEngine([
+    "! ===== source: https://lists.example/filters.txt =====",
+    "||shop.example/ad.js$script",
+    "/ads[0-9]+[.]js/$script",
+    "@@/allow-ads[0-9]+[.]js/$script",
+    "@@||shop.example/ad.js?except$script",
+    "! ===== source: https://lists.example/brave-firstparty.txt =====",
+    "||shop.example/ad.js$script"
+  ].join("\n"), { debug: true });
+  const check = (path: string) => checkAdblockDetailed(engine, "https://shop.example/" + path, "https://shop.example/", "script");
+  assert.equal(check("ads2.js").shouldBlockAggressive, true);
+  assert.equal(check("allow-ads2.js").shouldBlockAggressive, false);
+  assert.equal(check("ad.js").shouldBlockStandard, true);
+  assert.equal(check("ad.js").filterList, "https://lists.example/brave-firstparty.txt");
+  assert.equal(check("ad.js").filterLine, 1);
+  assert.equal(check("ad.js?except").shouldBlockStandard, false);
 });

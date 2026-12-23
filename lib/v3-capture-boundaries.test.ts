@@ -3,12 +3,13 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { partyKey } from "./domain-utils";
+import { checkAdblockDetailed, getAdblockEngine } from "./adblock-engine";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
 import { createArmLifecycleV3 } from "./v3/scanner/arm-lifecycle";
 import { MAX_CAPTURE_URL_CHARS } from "./v3/capture-limits";
 import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
 
-async function fixture() {
+async function fixture(engine?: NonNullable<Awaited<ReturnType<typeof getAdblockEngine>>>) {
   const sources: string[] = [];
   const queries: string[][] = [];
   const cdp = Object.assign(new EventEmitter(), { async send() { return {}; }, async detach() {} });
@@ -17,13 +18,13 @@ async function fixture() {
     context: { serviceWorkers: () => [], on() {}, cookies: async () => [], newCDPSession: async () => cdp } as unknown as BrowserContext,
     firstPartyHost: "shop.example",
     shieldsMode: "standard",
-    adblockEngine: {
+    adblockEngine: engine ?? {
       check: () => false, checkWithMethod: () => false,
       skipCnameForDocument: source => source === "https://except.example/",
       checkDetailed(url, source, type, method) {
         sources.push(source);
         queries.push([url, source, type, method]);
-        return JSON.stringify({ shouldBlockAggressive: url === "https://ads.example:444/send?event=1" && method === "POST" });
+        return JSON.stringify({ filter: url.startsWith("https://ads.example:") ? "||ads.example^" : null, shouldBlockAggressive: url === "https://ads.example:444/send?event=1" && method === "POST" });
       }
     },
     startedAtEpochMs: Date.now()
@@ -264,4 +265,30 @@ test("a pending request cannot spend same-URL route evidence before the actual a
     assert.deepEqual(results().map(row => [row.id, row.status, row.shields.blocked]),
       [[2, null, true], [3, 200, false]], failure);
   }
+});
+
+test("a generic third-party ping rule cannot turn an ordinary hosting alias into a tracker", async () => {
+  const engine = await getAdblockEngine();
+  assert.ok(engine);
+  const { cdp, collector } = await fixture(engine);
+  const site = "https://shop.example/";
+  const host = "metrics.shop.example";
+  const target = "static.example-cdn.invalid";
+  const hypothetical = checkAdblockDetailed(engine, "https://" + target + "/b", site, "ping", "POST");
+  assert.ok(hypothetical.shouldBlockAggressive);
+  assert.match(hypothetical.filter ?? "", /^\*?\$/);
+  cdp.emit("Network.requestWillBeSent", {
+    requestId: "ping", documentURL: site, type: "Ping", request: { url: "https://" + host + "/b", method: "POST" }
+  });
+  cdp.emit("Network.responseReceived", { requestId: "ping", response: { status: 204, headers: {} } });
+  const captured = collector.snapshotNetworkEvidence(site, false);
+  assert.equal(captured.network[0]?.resourceType, "ping");
+  const follow = async (name: string) => runCnameProbeV3(captured.network, "shop.example", {
+    registrableDomain: partyKey, shieldsMatchHost: captured.shieldsMatchHost,
+    resolveCnameChain: async () => ({ chain: [name], terminated: true })
+  });
+  assert.equal(captured.shieldsMatchHost?.(target, host), false);
+  assert.deepEqual((await follow(target)).cloaks, []);
+  assert.equal((await follow("analytics.google-analytics.com")).cloaks.length, 1);
+  await collector.detach();
 });

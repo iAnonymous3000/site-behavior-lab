@@ -3,15 +3,15 @@
 // Validates the vendored Brave Shields snapshot end to end: loads the WASM
 // engine with the (freshly fetched) filter lists and asserts that a known ad
 // URL is blocked while an ordinary first-party asset is not. Run after
-// `npm run lists:brave` (and by the scheduled refresh workflow) so a corrupted
-// or gutted list snapshot can never be committed silently.
+// `npm run lists:brave` to check source integrity, rule presence and sample
+// decisions. The fetcher also checks for large per-source size drops.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { sha256Hex, sourceManifestDigest } from "./brave-list-digests.mjs";
+import { assertSourceCoverage, sha256Hex, sourceManifestDigest } from "./brave-list-digests.mjs";
 
 const require = createRequire(import.meta.url);
 const adblockDir = path.join(process.cwd(), "lib", "adblock-wasm");
@@ -89,6 +89,7 @@ for (let index = 0; index < meta.sources.length; index += 1) {
   const sourceBytes = Buffer.from(rules.slice(contentStart, appendedSeparatorIndex), "utf8");
   assert.equal(source.bytes, sourceBytes.length, `byte count does not match embedded rules for ${source.url}`);
   assert.equal(source.sha256, sha256Hex(sourceBytes), `SHA-256 does not match embedded rules for ${source.url}`);
+  assertSourceCoverage(source.url, sourceBytes);
 }
 
 const { AdblockEngine } = require(path.join(adblockDir, "sbl_adblock_wasm.js"));

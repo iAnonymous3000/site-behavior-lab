@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { adblockEngineStatus, getDetailedAdblockEngine, type AdblockEngineStatus } from "./adblock-engine";
+import { adblockEngineStatus, getAdblockEngine, type AdblockEngineStatus } from "./adblock-engine";
 import { recordedBuildCommit } from "./build-provenance";
 import { scanAccessTokenConfigured } from "./access-control";
 import { chromiumSandboxEnabled } from "./chromium-sandbox";
@@ -183,7 +183,7 @@ export function chromiumPreloadEstimate(now = Date.now()) {
 
 export async function runtimeStatus(
   // The v3 and legacy APIs share the same integrity-checked engine.
-  getAdblockStatus: () => Promise<RuntimeStatusAdblockCheck> = () => adblockEngineStatus(getDetailedAdblockEngine)
+  getAdblockStatus: () => Promise<RuntimeStatusAdblockCheck> = () => adblockEngineStatus(getAdblockEngine)
 ): Promise<RuntimeStatus> {
   const adblock = await getAdblockStatus();
   const capability = producerCapability("node");

@@ -161,3 +161,29 @@ test("only earlier Shields preflights are identified as local and excluded from 
     }
   }
 });
+
+test("an older ping to a list-only alias leaves traffic visible but cannot identify a recipient", async () => {
+  const { qualifyRecordedVisitV3 } = await import("./v3/page-subject");
+  const { readerNoticesV3 } = await import("./v3/reader-notices");
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  const host = "metrics.shop.example", target = "edge.example.net";
+  const row = { ...arm.network[0], id: 21, resourceType: "ping", method: "POST", domain: host, url: "https://" + host + "/b" };
+  arm.network.push(row);
+  arm.cnameCloaks = [{ host, targetDomain: target, cnameChain: [target], requestCount: 1, shieldsMatched: true,
+    entity: { entity: "example.net", parentOrg: "example.net", category: "other", region: "GLOBAL",
+      confidence: "cname-uncloaked", matchedDomain: "example.net" } }];
+  arm.keystrokes.leaks = [{ domain: host, registrableDomain: "shop.example", thirdParty: false,
+    cnameTarget: target, transport: "http-body", phase: "active-input", encoding: "plain" }];
+  const saved = JSON.stringify(arm);
+  const display = qualifyRecordedVisitV3(arm, "sbl-v3.32.0");
+  assert.equal(display.network.length, arm.network.length);
+  assert.equal(display.probes.cname.reason, "alias-filter-unverified");
+  assert.equal(display.summary.cnameCloaksCount, 0);
+  assert.equal(display.keystrokes.leaks.length, 0);
+  assert.match(readerNoticesV3({ ...report, leadArm: display }).join(" "), /generic rule/);
+  assert.equal(JSON.stringify(arm), saved);
+  assert.equal(qualifyRecordedVisitV3(arm, "sbl-v3.33.0").cnameCloaks.length, 1);
+  arm.cnameCloaks[0].entity.category = "analytics";
+  assert.equal(qualifyRecordedVisitV3(arm, "sbl-v3.32.0").cnameCloaks.length, 1);
+});

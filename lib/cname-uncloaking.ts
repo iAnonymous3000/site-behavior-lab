@@ -10,11 +10,10 @@ export type { CnameCloak } from "./types";
  * tracker (`example.eulerian.net`). Request-URL matching alone (this scanner's
  * default, and Blacklight's) sees only the first-party name and misses it.
  *
- * This module is the pure decision layer: given the first-party subdomains the
- * page contacted and their resolved CNAME chains, it decides which ones are
- * actually cloaked trackers, reusing the existing tracker catalog / Brave
- * ad-block engine as the "is this a tracking service" oracle, so it needs no new
- * curated list and does not flag plain CDN/infra CNAMEs (those aren't trackers).
+ * The legacy decision layer matches a request's aliases against the catalog
+ * and filter lists. A list hit can describe a generic request pattern rather
+ * than identify the operator of a CDN. Historical readers qualify these hits.
+ * The live v3 probe checks for destination-specific matches separately.
  *
  * The scanner injects DNS resolution + the registrable-domain and tracker
  * matchers; this file stays free of Node/DNS APIs so it is unit-testable and

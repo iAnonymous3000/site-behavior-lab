@@ -12,6 +12,9 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
   const requested = URL.canParse(report.targetUrl) ? new URL(report.targetUrl).hostname : "";
   let repeated = 0;
   for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    if (arm.probes.cname.reason === "alias-filter-unverified") {
+      notices.add("A generic rule could have matched any hosting provider for a ping. The reader withholds the affected alias and typing classifications. The recorded requests remain available.");
+    }
     if (hasSimulatedPreflightsV3(arm, scannerVersion)) {
       notices.add("Earlier Shields simulations answered cross-origin permission checks locally. The display excludes these checks from contacts and withholds affected comparisons. A later request could have gone through even if the server would have refused permission.");
     }

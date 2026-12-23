@@ -798,7 +798,7 @@ test("runtimeStatus treats explicit open access as intentional, not a degradatio
 
 test("Shields availability follows the detailed engine used by v3 scans", async t => {
   process.env[ALLOW_UNAUTHENTICATED_SCANS_ENV] = "1";
-  t.mock.method(adblock, "getDetailedAdblockEngine", async () => null);
+  t.mock.method(adblock, "getAdblockEngine", async () => null);
 
   const status = await runtimeStatus();
   assert.equal(status.scansAvailable, true);

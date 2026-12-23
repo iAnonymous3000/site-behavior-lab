@@ -94,7 +94,8 @@ export const REQUEST_TYPE_MAP: Record<string, string> = {
   fetch: "xmlhttprequest",
   websocket: "websocket",
   ping: "ping",
-  eventsource: "other",
+  // Chromium converts EVENT_SOURCE, FETCH and XML_HTTP_REQUEST to kXhr.
+  eventsource: "xmlhttprequest",
   manifest: "other",
   texttrack: "other",
   cspreport: "other",
@@ -216,10 +217,6 @@ export function getAdblockEngine(): Promise<AdblockEngineLike | null> {
     if (!engine) delete processCache[ENGINE];
     return engine;
   });
-}
-
-export function getDetailedAdblockEngine(): Promise<AdblockEngineLike | null> {
-  return getAdblockEngine();
 }
 
 const EMPTY_DETAILED_RESULT: AdblockDetailedResult = {

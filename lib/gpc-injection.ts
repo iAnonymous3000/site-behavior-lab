@@ -5,7 +5,7 @@ import { isRecord } from "./guards";
 export const GPC_WORKER_CAPTURE_LOSS_WARNING =
   "The scan blocked or could not verify one or more Web Workers while applying the simulated GPC signal; request evidence may be incomplete.";
 
-const MAX_REGISTERED_WORKER_URL_LENGTH = 16_384;
+const MAX_WORKER_CAPABILITY_LENGTH = 16_384;
 
 type WorkerConstructor = new (...args: unknown[]) => object;
 
@@ -17,7 +17,6 @@ export type GpcWorkerInitScriptArgs = {
 type GpcWorkerRegistration = {
   capability: string;
   kind: "dedicated" | "shared";
-  protocol: string;
 };
 
 /**
@@ -180,23 +179,19 @@ export function installGlobalPrivacyControlWithWorkerRegistration(args: GpcWorke
         // would in the baseline arm, before any accounting.
         const worker = nativeConstruct(target, constructorArgs, newTarget);
 
-        const scriptURL = constructorArgs[0];
-        const options = constructorArgs[1];
-        const baseURL = typeof document === "object" && document ? document.baseURI : globalThis.location.href;
-        let protocol = "unresolved";
-        let resolvedHref: string | null = null;
-        try {
-          const resolved = new NativeURL(String(scriptURL), baseURL);
-          resolved.hash = "";
-          protocol = resolved.protocol;
-          resolvedHref = resolved.href;
-        } catch {
-          // The native constructor accepted what this wrap could not resolve
-          // (a TrustedScriptURL policy, for instance). The construction still
-          // counts; only the protocol detail is unavailable.
-        }
-
         if (name === "SharedWorker") {
+          const [scriptURL, options] = constructorArgs;
+          let resolvedHref: string | null = null;
+          if (typeof scriptURL === "string") {
+            try {
+              const base = typeof document === "object" && document ? document.baseURI : globalThis.location.href;
+              const resolved = new NativeURL(scriptURL, base);
+              resolved.hash = "";
+              resolvedHref = resolved.href;
+            } catch {
+              // Keep the construction without inferring a shared identity.
+            }
+          }
           // Primitive SharedWorker names have a stable, side-effect-free
           // identity, and repeat constructions join the same worker realm.
           // Never read a page-controlled dictionary getter here; dictionary
@@ -211,8 +206,7 @@ export function installGlobalPrivacyControlWithWorkerRegistration(args: GpcWorke
 
         notify({
           capability: args.capability,
-          kind: name === "Worker" ? "dedicated" : "shared",
-          protocol
+          kind: name === "Worker" ? "dedicated" : "shared"
         });
         return worker;
       }
@@ -304,9 +298,8 @@ function isWorkerRegistration(value: unknown): value is GpcWorkerRegistration {
   if (!isRecord(value)) return false;
   return (
     typeof value.capability === "string" &&
-    value.capability.length <= MAX_REGISTERED_WORKER_URL_LENGTH &&
-    (value.kind === "dedicated" || value.kind === "shared") &&
-    typeof value.protocol === "string"
+    value.capability.length <= MAX_WORKER_CAPABILITY_LENGTH &&
+    (value.kind === "dedicated" || value.kind === "shared")
   );
 }
 

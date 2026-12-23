@@ -1218,11 +1218,19 @@ export class CdpNetworkV3 {
     }
     return (target: string, requestedHost: string) => {
       if (target.length > 253 || !/^[a-z0-9._-]+$/.test(target)) return false;
-      return byHost.get(requestedHost)?.some(({ url, source, type, method }) => {
+      return byHost.get(requestedHost.toLowerCase().replace(/\.$/, ""))?.some(({ url, source, type, method }) => {
         const alias = URL.parse(url);
         if (!alias) return false;
         alias.hostname = target;
-        return alias.hostname === target && checkAdblockDetailed(engine, alias.href, source, type, method).shouldBlockAggressive;
+        if (alias.hostname !== target) return false;
+        const result = checkAdblockDetailed(engine, alias.href, source, type, method);
+        if (!result.shouldBlockAggressive || !result.filter) return false;
+        // A rule such as *$ping,third-party can match every hosting provider.
+        // Compare the same request to an unrelated hostname inside the filter
+        // engine only. A rule independent of the target cannot identify it.
+        if (/^\*?\$(?!.*\bto=)/i.test(result.filter)) return false;
+        alias.hostname = "alias-control.invalid";
+        return checkAdblockDetailed(engine, alias.href, source, type, method).filter !== result.filter;
       }) ?? false;
     };
   }

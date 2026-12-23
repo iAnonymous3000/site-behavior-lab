@@ -19,6 +19,11 @@ API, and a release tag never declares one.
   readback. The reader identifies earlier simulated checks, flags possible
   cache reuse and withholds comparisons affected by simulated checks.
   See [measurement limits](docs/limitations.md#filtering-and-network-coverage-in-v333).
+- The [filter review](docs/filter-engine-review-2026-12-23.md) covers
+  compiled regular expressions and overlapping Standard matches. Event
+  streams now use XHR rules. Older filter totals and downstream page activity
+  can differ. Alias labels require destination-specific filter evidence
+  or a catalog match. No published v3 seed met the old ping exclusion.
 - Blank or unverified pages, crashes and skipped checks have distinct limits.
   The v3 scanner, journeys and online investigations recognize additional
   challenge screens. Hosted studies use `sbl-online/7`. Earlier files retain

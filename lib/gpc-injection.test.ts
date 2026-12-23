@@ -117,10 +117,10 @@ test("constructions of every scheme run natively, keep exact arguments, and are 
   assert.deepEqual(
     JSON.parse(JSON.stringify(registrations)),
     [
-      { capability: session.initScriptArgs.capability, kind: "dedicated", protocol: "https:" },
-      { capability: session.initScriptArgs.capability, kind: "dedicated", protocol: "blob:" },
-      { capability: session.initScriptArgs.capability, kind: "dedicated", protocol: "data:" },
-      { capability: session.initScriptArgs.capability, kind: "shared", protocol: "https:" }
+      { capability: session.initScriptArgs.capability, kind: "dedicated" },
+      { capability: session.initScriptArgs.capability, kind: "dedicated" },
+      { capability: session.initScriptArgs.capability, kind: "dedicated" },
+      { capability: session.initScriptArgs.capability, kind: "shared" }
     ]
   );
   const diagnostics = session.diagnostics();
@@ -149,8 +149,10 @@ test("repeat primitive-name SharedWorker constructions join one realm and count 
 
 test("registrations without the per-context capability are ignored", () => {
   const session = createGpcWorkerInjectionSession({ witness: new DedicatedWorkerWitness(), randomBytes: FIXED_RANDOM_BYTES });
-  session.register({}, { capability: "forged", kind: "dedicated", protocol: "https:" });
-  session.register({}, { capability: session.initScriptArgs.capability, kind: "dedicated" });
+  session.register({}, { capability: "forged", kind: "dedicated" });
+  session.register({}, { kind: "dedicated" });
+  session.register({}, { capability: session.initScriptArgs.capability });
+  session.register({}, { capability: session.initScriptArgs.capability, kind: "other" });
   session.register({}, "not-a-registration");
   assert.equal(session.diagnostics().dedicatedWorkerConstructionCount, 0);
 });
@@ -313,8 +315,8 @@ test("a nested or constructor-bypassing attach cannot stand in for a page-level 
 
 test("a session without a verification source discloses every construction as loss", () => {
   const session = createGpcWorkerInjectionSession({ witness: new DedicatedWorkerWitness(), randomBytes: FIXED_RANDOM_BYTES });
-  session.register({}, { capability: session.initScriptArgs.capability, kind: "dedicated", protocol: "https:" });
-  session.register({}, { capability: session.initScriptArgs.capability, kind: "shared", protocol: "https:" });
+  session.register({}, { capability: session.initScriptArgs.capability, kind: "dedicated" });
+  session.register({}, { capability: session.initScriptArgs.capability, kind: "shared" });
   assert.equal(session.checkpoint().diagnostics.captureLossCount, 2);
 
   session.setVerificationDiagnosticsSource(() => ({
@@ -332,7 +334,7 @@ test("a session without a verification source discloses every construction as lo
 test("the browser-side witness discloses dedicated workers the construction count never saw", () => {
   const witness = new DedicatedWorkerWitness();
   const session = createGpcWorkerInjectionSession({ witness, randomBytes: FIXED_RANDOM_BYTES });
-  session.register({}, { capability: session.initScriptArgs.capability, kind: "dedicated", protocol: "https:" });
+  session.register({}, { capability: session.initScriptArgs.capability, kind: "dedicated" });
   witness.observe();
   witness.observe();
   // No channel: one wrapped construction, two workers the browser started.

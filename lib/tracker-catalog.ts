@@ -22,6 +22,8 @@ type IndexedCatalogEntry = {
   cookiePrevalence?: number;
 };
 
+// The three optional scores currently have no source. Keep explicit nulls
+// in the canonical form because archived catalog digests include those keys.
 type CanonicalCatalogEntry = {
   domain: string;
   entity: string;

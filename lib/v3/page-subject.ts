@@ -4,7 +4,7 @@ import { qualifyLegacyTypingV3 } from "./typing-evidence";
 import { resolveBeaconCoverageV3 } from "./count-format";
 import { extractAllArmEntitiesWithOwnershipV3, summarizeArmEntitiesV3, visitFirstPartyV3 } from "./entity-evidence";
 import { countThirdPartyTrackingRequestsV3, recomputeContactedNetworkCountsV3, recordedShieldsCountsV3 } from "./visit-evidence";
-import { hasSimulatedPreflightsV3, isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, type ScanArmV3 } from "./schema";
+import { hasSimulatedPreflightsV3, isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, isPreV329ScannerVersionV3, isPreV333ScannerVersionV3, isTrackingServiceCategoryV3, type ScanArmV3 } from "./schema";
 
 type DocumentRow = {
   resourceType: string;
@@ -53,6 +53,38 @@ export function qualifyPageSubjectV3(arm: ScanArmV3, scannerVersion: string): Sc
   };
 }
 
+// 3.29–3.32 kept no alias rule text. A generic ping match could have
+// generated the label, so retain the request but withhold that inference.
+function qualifyAliasPings(arm: ScanArmV3, version: string, catalogDigest?: string): ScanArmV3 {
+  if (!arm.cnameCloaks.length || isPreV329ScannerVersionV3(version) || !isPreV333ScannerVersionV3(version)) return arm;
+  const pings = new Set<string>();
+  for (const row of arm.network) {
+    if (row.resourceType !== "ping" || row.fromServiceWorker) continue;
+    if (!row.shields.blocked) pings.add(row.domain.replace(/\.$/, ""));
+    for (const hop of row.redirectChain) {
+      const url = URL.parse(hop);
+      if (url) pings.add(url.hostname.replace(/\.$/, ""));
+    }
+  }
+  const uncertain = new Set(arm.cnameCloaks.filter(c => c.shieldsMatched &&
+    !isTrackingServiceCategoryV3(c.entity.category) && pings.has(c.host)).map(c => c.host));
+  if (!uncertain.size) return arm;
+  const cnameCloaks = arm.cnameCloaks.filter(c => !uncertain.has(c.host));
+  const leaks = arm.keystrokes.leaks.filter(l => !l.cnameTarget || !uncertain.has(l.domain));
+  const probes = { ...arm.probes };
+  for (const key of ["cname", "keystrokes"] as const) {
+    if (probes[key].status === "complete") probes[key] = { status: "partial", reason: "alias-filter-unverified" };
+  }
+  const entities = extractAllArmEntitiesWithOwnershipV3({
+    network: arm.network, firstPartyDomain: visitFirstPartyV3(arm, ""), cnameCloaks, catalogDigest
+  });
+  return {
+    ...arm, probes, cnameCloaks, keystrokes: { ...arm.keystrokes, leaks },
+    summary: { ...arm.summary, ...summarizeArmEntitiesV3(entities),
+      cnameCloaksCount: cnameCloaks.length, keystrokeLeaksCount: leaks.length }
+  };
+}
+
 // Playwright answered these locally. Any later sends remain observations,
 // but the server might have denied permission in an ordinary browser.
 function qualifyPermissionChecks(arm: ScanArmV3, version: string, catalogDigest?: string): ScanArmV3 {
@@ -91,6 +123,7 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalo
   const old = isPreV331ScannerVersionV3(version);
   const subject = qualifyPageSubjectV3(input, version);
   let arm = qualifyPermissionChecks(old ? qualifyLegacyTypingV3(subject) : subject, version, catalogDigest);
+  arm = qualifyAliasPings(arm, version, catalogDigest);
   const reason = arm.probes.network.reason;
   if (reason?.startsWith("proxy-") && arm.probes.websockets.status === "complete") {
     arm = { ...arm, probes: { ...arm.probes, websockets: { status: "partial", reason } } };

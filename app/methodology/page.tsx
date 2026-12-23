@@ -781,10 +781,19 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           From sbl-v3.33.0, Chromium performs the server’s cross-origin permission checks during filtering.
           Earlier simulations could approve those checks locally, allowing a request the server would have refused.
           Standard mode applies a blocking rule only when the request is third-party, the matching rule comes from Brave&apos;s
-          first-party list, or the rule itself targets first-party requests. The simulation applies network rules
+          first-party list, or the rule itself targets first-party requests. A cookie-notice or app-promotion
+          rule alone may therefore give a different result from native Standard mode on the same site.
+          From <code>sbl-v3.33.0</code> overlapping first-party matches and regular expressions count.
+          Event streams use XHR rules. The simulation applies network rules
           in Chromium and omits cosmetic filtering. Brave applies protections that no filter list
           expresses, so a blocked count describes this engine and list snapshot in this scanner. It does not
           establish what Brave would have done, or a lower bound on it.
+        </p>
+        <p>
+          This simulation leaves social embed exception tags off, honors strict hostname rules
+          (<code>strict1p</code> and <code>strict3p</code>) and reads both sides of filter-list
+          conditional blocks. DNS alias checks require a catalogued tracking category or a filter
+          that distinguishes the destination. A generic ping rule cannot establish the operator.
         </p>
       </section>
 

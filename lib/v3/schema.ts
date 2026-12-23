@@ -559,6 +559,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "probe-disabled": "this check was disabled for this visit",
   "request-cap-reached": "the per-visit request recording limit was reached",
   "simulated-preflight": "this older Shields simulation answered cross-origin permission checks locally",
+  "alias-filter-unverified": "a generic ping rule may have produced this older alias classification",
   "shields-filter-unavailable": "the browser could not start the requested Shields simulation",
   "page-content-unverified": "the scanner could not confirm working content on two checks",
   "page-crashed": "the page crashed during observation",
