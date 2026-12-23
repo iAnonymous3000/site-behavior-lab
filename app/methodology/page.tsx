@@ -406,7 +406,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.23.0</code>, the hosted browser uses Chromium’s storage partitioning.
             We check each accessible frame’s storage key and mark gaps in coverage if a partition cannot
             be inspected. Identical names in different partitions count separately. The phase records when
-            the scanner first saw a name. It gives no creation time. A zero
+            the scanner first saw a name. It gives no creation time.
+            Earlier samples cover up to 12 frames, so a key in another frame may first appear at the final read. A zero
             recorded for a name before <code>sbl-v3.6.0</code> does not mean the database or cache was empty.
             Older local and session storage sizes counted UTF-16 code units. Reports omit stored values
             and database contents.

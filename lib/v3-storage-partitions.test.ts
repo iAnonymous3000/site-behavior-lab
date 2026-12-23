@@ -7,6 +7,11 @@ import { CdpStorageV3 } from "./v3/scanner/cdp-storage";
 import type { CdpReadSourceV3 } from "./v3/scanner/cdp-read";
 import { partitionedStorageProfileV3 } from "./v3/scanner/chromium-profile";
 import { resolveStorageProbeCoverageV3 } from "./v3/scanner/probe-coverage";
+import { findPolicyLinkV3 } from "./v3/scanner/policy-phase";
+import { buildFingerprintInitScriptV3 } from "./v3/probes/fingerprint-probe";
+import { fingerprintObserverInitScript } from "./fingerprint-observer";
+import { readFingerprint } from "./v3/online/capture";
+import { readFrameBatch } from "./frame-reads";
 
 test("an embedded site and a nested same-origin document retain their own storage inventories", async t => {
   const server = http.createServer((req, res) => {
@@ -122,4 +127,77 @@ test("an inaccessible embedded target cannot turn a first-party zero into a comp
     assert.deepEqual(read.storageCoverage[area], { attempted: 2, succeeded: 1, failed: 1 });
   }
   assert.equal(resolveStorageProbeCoverageV3({ ...read, deadlineExceeded: false }).status, "partial");
+});
+
+test("a sandboxed duplicate of a readable host has no storage partition and still runs scripts", { timeout: 25_000 }, async t => {
+  const browser = await chromium.launch(partitionedStorageProfileV3());
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://example.org";
+  await page.route("**/*", r => r.fulfill({ contentType: "text/html", body: r.request().url() === origin + "/"
+    ? '<iframe src="/child" sandbox="allow-scripts"></iframe><iframe src="/child"></iframe>'
+    : '<script>window.ran=true;localStorage.setItem("key", "local-only")</script>' }));
+  const collector = new CdpSessionCollectorV3({ page, context: page.context(), firstPartyHost: "example.org",
+    shieldsMode: "off", adblockEngine: null, startedAtEpochMs: Date.now() });
+  t.after(() => collector.detach());
+  assert.ok(await collector.attach());
+  await page.goto(origin);
+  assert.deepEqual(await Promise.all(page.frames().slice(1).map(f => f.evaluate("window.ran"))), [true, true]);
+  assert.deepEqual((await Promise.all(page.frames().slice(1).map(f => f.evaluate("self.origin")))).sort(), [origin, "null"]);
+  const { storage, storageCoverage } = await collector.collectStorageCookiesAndTelemetry();
+  for (const [area, stats] of Object.entries(storageCoverage)) {
+    assert.equal(stats.failed, 0, area + " " + JSON.stringify(stats));
+    assert.ok(stats.succeeded > 0);
+  }
+  assert.equal(storageCoverage.localStorage.attempted, 2);
+  assert.ok(storage.some(item => item.keyOrStore === "key"));
+  assert.doesNotMatch(JSON.stringify(storage), /local-only/);
+});
+
+test("a frame's claim of opacity alone cannot suppress failed storage reads", async () => {
+  const frame = {
+    url: () => "https://example.org/",
+    evaluate: async () => ({ local: [], session: [], localOk: false, sessionOk: false, opaque: true }),
+    isDetached: () => false
+  };
+  const source = { cdp: null, page: { frames: () => [frame] }, firstPartyReg: "example.org" } as unknown as CdpReadSourceV3;
+  const read = new CdpStorageV3(source).startRead();
+  await read.readFrames([]);
+  await read.readInventories();
+  assert.ok(Object.values(read.storageCoverage).every(stats => stats.failed === 1));
+});
+
+test("a frame pass bounds stalled reads without changing order or admitting late results", async () => {
+  const later = Promise.withResolvers<number>();
+  const values = await readFrameBatch([0,1,2,3], async n => {
+    if (n === 1) return later.promise;
+    if (n === 2) throw new Error();
+    return n;
+  }, 40);
+  later.resolve(1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(values, [0,null,null,3]);
+});
+
+test("uncommitted lazy frames share one read budget and do not hide later evidence", { timeout: 20_000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(fingerprintObserverInitScript, "example.org");
+  await page.addInitScript({ content: buildFingerprintInitScriptV3() });
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body:
+    route.request().url().endsWith("/ready") ? '<a href="/privacy">Privacy policy</a><script>sessionStorage.setItem("later","synthetic")</script>' :
+    '<iframe loading="lazy" style="display:none" src="/lazy"></iframe>'.repeat(5) + '<iframe src="/ready"></iframe>' }));
+  await page.goto("https://example.org/");
+  assert.equal(page.frames().length, 7);
+  const read = new CdpStorageV3({ page, firstPartyReg: "example.org" } as CdpReadSourceV3).startRead();
+  const start = performance.now();
+  const [fingerprint, policy] = await Promise.all([readFingerprint(page),
+    findPolicyLinkV3(page, "example.org"), read.readFrames([])]);
+  assert.ok(performance.now() - start < 9_000);
+  assert.equal(fingerprint?.limited, true);
+  assert.equal(fingerprint?.readable, 2);
+  assert.ok(policy.selected);
+  assert.equal(read.unreadableFingerprintFrames, 5);
+  assert.ok(read.storage.some(item => item.keyOrStore === "later"));
 });

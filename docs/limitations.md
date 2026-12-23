@@ -221,6 +221,11 @@ can reflect reuse across frames. Earlier positive transfers still count.
   establish server retention. A key's phase records when the scanner first
   saw it. The page may have written it earlier. The report includes storage keys, IndexedDB
   database names and Cache Storage names across frames, omitting values.
+  Earlier snapshots sample up to 12 frames for local and session storage.
+  Keys outside that sample can first appear at the final read.
+  From `sbl-v3.33.0` we exclude a frame that has no storage partition only
+  when the page and browser agree it has an opaque origin and both web
+  storage reads fail. Its script behavior still matters.
   Database and cache names are read only at the end, in the default bucket.
   Earlier visits can miss stores in embedded frames. From `sbl-v3.23.0`,
   the scanner removes [Playwright's partitioning override](https://github.com/microsoft/playwright/blob/v1.66.1/packages/playwright-core/src/server/chromium/chromiumSwitches.ts)
@@ -241,6 +246,18 @@ can reflect reuse across frames. Earlier positive transfers still count.
   recording can add page script activity. Its two windows cannot cover
   every frame or worker, and enabling the profiler can change the visit.
   Browser API calls alone cannot establish an intent to fingerprint.
+- **Document coverage.** A page can detect the observer and behave
+  differently. A quiet result cannot tell us what another visitor would see.
+  A canvas drawn in one frame and read through another can leave two sets
+  of calls without a match. A final read cannot recover documents that left
+  earlier. From `sbl-v3.33.0` the scanner limits coverage for lost documents,
+  including a possible frame replacement after a history update. A changed
+  top document also limits counts when reading earlier reports.
+  The v3 observer leaves listener inspection to the separate investigation
+  checks. It recognizes implied mutation flags and avoids replaying option
+  getters. Stack locations are evidence supplied by the page environment.
+  They can be missing or misleading. Enough font checks with unknown callers
+  to affect a match now limit coverage.
 - **Fingerprinting events.** Each instrumented document or worker has
   600 slots for auxiliary observations. Earlier scanners could miss every
   later signal after a chart filled the log with text measurements. From

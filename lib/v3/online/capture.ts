@@ -1,3 +1,4 @@
+import { readFrameBatch } from "../../frame-reads";
 import type { Page, Request, Response } from "playwright";
 import { isThirdParty, partyKey, partyRegistrableDomain } from "../../domain-utils";
 import { collectFingerprintObservationsWithCoverage } from "../../fingerprint-observer";
@@ -223,9 +224,12 @@ export async function readFingerprint(page: Page, detail?: Detail): Promise<Visi
   const frames: Detail["frames"] = [];
   let readable = 0;
   let limited = all.length > 32;
-  for (const [i, frame] of all.slice(0, 32).entries()) {
-    const before = frame.url();
-    const result = await collectFingerprintObservationsWithCoverage([frame]);
+  const selected = all.slice(0, 32).map(frame => ({ frame, before: frame.url() }));
+  const readings = await readFrameBatch(selected, ({ frame }) =>
+    collectFingerprintObservationsWithCoverage([frame]), 2_200);
+  for (const [i, result] of readings.entries()) {
+    if (!result) { limited = true; continue; }
+    const { frame, before } = selected[i];
     readable += result.readableFrames;
     if (result.summaryWithheldFrames || frame.url() !== before) limited = true;
     const signals = result.observations.detections.map(d => d.kind).filter(k => k !== "keystroke-exfiltration");

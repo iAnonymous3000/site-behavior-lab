@@ -1,3 +1,4 @@
+import { readFrameBatch } from "./frame-reads";
 import type { FingerprintDetectionSummary, FingerprintEventSummary } from "./types";
 import { isRecord } from "./guards";
 import { isFingerprintDetectionSummary } from "./fingerprint-detection-guard";
@@ -239,7 +240,7 @@ export type FingerprintObserverRealmArgs = {
  * can reach it, and nothing in a document.
  */
 export function fingerprintObserverInitScript(
-  firstPartySiteKey?: string,
+  firstPartySiteKey?: string | { listeners: false },
   realmArgs?: FingerprintObserverRealmArgs
 ): boolean | undefined {
   // Declared by the host, never read from the realm. A shared worker held at
@@ -2059,7 +2060,9 @@ export function fingerprintObserverInitScript(
   // Listener coverage attributes user-input listeners in a document; a
   // worker realm has no user input to listen to, so its addEventListener stays
   // native and no registration there captures a stack.
-  if (!workerRealm) wrapEventTargetAddEventListener();
+  if (!workerRealm && (typeof firstPartySiteKey !== "object" || firstPartySiteKey?.listeners !== false)) {
+    wrapEventTargetAddEventListener();
+  }
 
   if (webglPrototype) {
     wrapWebglGetParameter(webglPrototype, "getParameter", "webgl.getParameter");
@@ -2199,7 +2202,8 @@ export function fingerprintObserverInitScript(
  */
 export async function collectFingerprintObservationsWithCoverage(
   frames: FingerprintFrameLike[],
-  workerRealms?: FingerprintWorkerRealmReadout | Promise<FingerprintWorkerRealmReadout>
+  workerRealms?: FingerprintWorkerRealmReadout | Promise<FingerprintWorkerRealmReadout>,
+  onDetection?: (kind: FingerprintDetectionSummary["kind"], source: "frame" | "worker", index: number) => void
 ): Promise<FingerprintObservationCollection> {
   const merged = new Map<string, number>();
   const detections = new Map<FingerprintDetectionSummary["kind"], FingerprintDetectionSummary>();
@@ -2208,32 +2212,27 @@ export async function collectFingerprintObservationsWithCoverage(
   let canvasEvidenceBoundedFrames = 0;
   let canvasFontEvidenceBoundedFrames = 0;
   let summaryWithheldFrames = 0;
-  const mergeSnapshot = (normalized: NonNullable<ReturnType<typeof normalizeFingerprintSnapshot>>) => {
+  const mergeSnapshot = (normalized: NormalizedFingerprintSnapshot, source: "frame" | "worker", index: number) => {
     for (const [api, count] of Object.entries(normalized.events)) {
       merged.set(api, (merged.get(api) ?? 0) + count);
     }
     for (const detection of normalized.detections) {
+      onDetection?.(detection.kind, source, index);
       mergeFingerprintDetection(detections, detection);
     }
   };
 
-  for (const frame of frames) {
-    let snapshot: unknown;
-    try {
-      snapshot = await frame.evaluate(() => {
-        type FingerprintWindow = Window & {
-          __siteBehaviorLabFingerprintEvents?: Record<string, number>;
-          __siteBehaviorLabFingerprintSnapshot?: () => unknown;
-        };
-        const fingerprintWindow = window as FingerprintWindow;
-        return typeof fingerprintWindow.__siteBehaviorLabFingerprintSnapshot === "function"
-          ? fingerprintWindow.__siteBehaviorLabFingerprintSnapshot()
-          : null;
-      });
-    } catch {
-      continue;
-    }
-
+  const snapshots = await readFrameBatch(frames, frame => frame.evaluate(() => {
+    type FingerprintWindow = Window & {
+      __siteBehaviorLabFingerprintEvents?: Record<string, number>;
+      __siteBehaviorLabFingerprintSnapshot?: () => unknown;
+    };
+    const fingerprintWindow = window as FingerprintWindow;
+    return typeof fingerprintWindow.__siteBehaviorLabFingerprintSnapshot === "function"
+      ? fingerprintWindow.__siteBehaviorLabFingerprintSnapshot()
+      : null;
+  }), 2_000);
+  for (const [index, snapshot] of snapshots.entries()) {
     const normalized = normalizeFingerprintSnapshot(snapshot);
     if (!normalized) continue;
     readableFrames += 1;
@@ -2241,7 +2240,7 @@ export async function collectFingerprintObservationsWithCoverage(
     if (normalized.canvasEvidenceBounded) canvasEvidenceBoundedFrames += 1;
     if (normalized.canvasFontEvidenceBounded) canvasFontEvidenceBoundedFrames += 1;
     if (snapshotWithheldSummary(normalized)) summaryWithheldFrames += 1;
-    mergeSnapshot(normalized);
+    mergeSnapshot(normalized, "frame", index);
   }
 
   let attemptedWorkerRealms = 0;
@@ -2252,7 +2251,7 @@ export async function collectFingerprintObservationsWithCoverage(
     attemptedWorkerRealms = readout.readableSnapshots.length + readout.unreadRealms;
     // Passed through as counted: not a realm, so it moves neither term above.
     sharedWorkersEndedAtOnce = readout.sharedWorkersEndedAtOnce;
-    for (const snapshot of readout.readableSnapshots) {
+    for (const [index, snapshot] of readout.readableSnapshots.entries()) {
       const normalized = normalizeFingerprintSnapshot(snapshot);
       // A worker realm registers no listeners through the observer, so a
       // snapshot flagging bounded listener attribution is not one it produces.
@@ -2262,7 +2261,7 @@ export async function collectFingerprintObservationsWithCoverage(
       // its own, and the realm's unread count already discloses it.
       if (!normalized || snapshotWithheldSummary(normalized)) continue;
       readableWorkerRealms += 1;
-      mergeSnapshot(normalized);
+      mergeSnapshot(normalized, "worker", index);
     }
     // A realm read in full whose document could be shown neither current nor
     // replaced cannot have its evidence credited to the visit, so it is

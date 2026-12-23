@@ -3,7 +3,7 @@
 import { Component, useMemo, useRef, useState, type ReactNode } from "react";
 import { describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3 } from "@/lib/v3/report-evidence";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3 } from "@/lib/v3/comparison-presentation";
-import { countProbeStatusV3, formatDeltaV3 } from "@/lib/v3/count-format";
+import { countProbeStatusV3, fingerprintCoverageV3, formatDeltaV3 } from "@/lib/v3/count-format";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
 import { formatLoadOutcomeV3, formatProbeReasonV3, type ProbeCoverageV3, type ScanArmV3, type ScanReportV3 } from "@/lib/v3/schema";
 import { typingScopeV3 } from "@/lib/v3/typing-evidence";
@@ -155,6 +155,8 @@ function Stored({ report, arm, locate }: { report: ScanReportV3; arm: ScanArmV3;
     })}
     <h3>Storage snapshots</h3>
     <div className={s.muted}><Coverage name="Storage capture" probe={arm.probes.storage} /> · {arm.storage.length} recorded rows</div>
+    <p>The phase shows when the scanner first saw a key. It may have been written earlier.
+      Earlier samples cover up to 12 frames. Database and cache names are checked only at the end.</p>
     {sizes && <p>{sizes}</p>}
     {arm.storage.map((v, i) => <div key={i} className={s.card}>
       <div className={s.kicker}>{phaseLabel(v.phase, arm)} · {label(v.area)}</div>
@@ -173,7 +175,7 @@ function Signals({ report, arm }: { report: ScanReportV3; arm: ScanArmV3 }) {
     <div className={s.muted}><Coverage probe={arm.probes.keystrokes} name="Typing check" /></div>
     <p>{typingScopeV3(arm)}</p>
     <h3>Browser API activity</h3>
-    <div className={s.muted}><Coverage probe={arm.probes.fingerprinting} name="Fingerprinting check" /></div>
+    <div className={s.muted}><Coverage probe={fingerprintCoverageV3(arm)} name="Fingerprinting check" /></div>
     <p>An API call can serve many purposes. These groups cannot prove tracking intent or link a call to a particular request.</p>
     {arm.fingerprinting.map((signal, i) => {
       const { activity, limitation, realms, scriptDomains } = describeFingerprintEvidenceV3(signal, report.provenance.scannerVersion);

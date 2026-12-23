@@ -1,5 +1,6 @@
 import {
   hasIncompleteScrollV3,
+  hasUnverifiedDocumentV3,
   beaconEvidenceIssueV3,
   hasCurrentDerivedCountsV3,
   hasCurrentTypingCountsV3,
@@ -54,9 +55,15 @@ function countDisplay(load: IndexedReportRowV3["loadOutcome"], ...statuses: Stat
 // network capture. Cookies and other independent checks keep their own status.
 const NETWORK_DEPENDENT_PROBES = new Set(["adblockLists", "beacons", "cname", "keystrokes"]);
 
+export function fingerprintCoverageV3(arm: ScanArmV3): ProbeCoverageV3 {
+  const probe = arm.probes.fingerprinting;
+  return countProbeStatusV3(probe) === "complete" && hasUnverifiedDocumentV3(arm)
+    ? { status: "partial", reason: "unreadable-frame" } : probe;
+}
+
 export function armCountDisplayV3(arm: ScanArmV3, name: keyof ScanArmV3["probes"]) {
   const status = name === "adblockLists" && isAdblockListsUnavailableV3(arm)
-    ? "unavailable" : countProbeStatusV3(arm.probes[name]);
+    ? "unavailable" : countProbeStatusV3(name === "fingerprinting" ? fingerprintCoverageV3(arm) : arm.probes[name]);
   return NETWORK_DEPENDENT_PROBES.has(name)
     ? countDisplay(arm.loadOutcome, status, countProbeStatusV3(arm.probes.network))
     : countDisplay(arm.loadOutcome, status);

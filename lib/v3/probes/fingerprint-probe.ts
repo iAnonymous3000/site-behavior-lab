@@ -60,6 +60,10 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     const isTop = typeof window !== "undefined" && window === window.top;
     const effectiveRealm = ${JSON.stringify(realm)} === "main" && !isTop ? "iframe" : ${JSON.stringify(realm)};
     const state = { events: [], droppedEvents: 0 };
+    const append = Function.prototype.call.bind(Array.prototype.push);
+    const map = Function.prototype.call.bind(Array.prototype.map);
+    const StackError = Error;
+    const Address = URL;
     const keptByApi = new Map();
     // Keep attempted names out of the public event log. An attempt need
     // not succeed. Only report a name if this document can also read it.
@@ -81,12 +85,14 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
 
     function extractScriptDomain(fontDetail) {
       try {
-        const stack = new Error().stack || "";
+        const stack = new StackError().stack || "";
         const lines = stack.split("\\n").slice(1, 20);
         for (const line of lines) {
-          const match = /https?:\\/\\/[^\\s)]+/i.exec(line);
-          if (match && match[0]) {
-            const parsed = new URL(match[0].replace(/:\\d+(?::\\d+)?$/, ""));
+          // Match only the final source location. Function names can look
+          // like URLs, including names a page assigns to inline functions.
+          const match = /(?:^\\s*at\\s+|\\()(https?:\\/\\/[^\\s()]+):\\d+:\\d+\\)?$/i.exec(line);
+          if (match) {
+            const parsed = new Address(match[1]);
             // Different scripts can share a CDN. Keep only a realm-local
             // source number in telemetry, never the URL from the stack.
             if (fontDetail && parsed.href.length <= 2048) {
@@ -156,7 +162,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       // Reserve the slot before stack formatting can run page code.
       const event = { api, realm: effectiveRealm, scriptDomain: null, detail: detail || undefined };
       if (retain) {
-        state.events.push(event);
+        append(state.events, event);
         keptByApi.set(api, kept + 1);
       }
       event.scriptDomain = extractScriptDomain(font ? detail : undefined);
@@ -173,11 +179,14 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
           configurable: true,
           writable: true,
           value: function(...args) {
+            // A rejected observation never took effect.
+            const observing = api === "mutationObserver.observe";
+            const result = observing ? orig.apply(this, args) : undefined;
             try {
               const detail = extractDetail ? extractDetail(this, args) : undefined;
               if (detail !== null) record(api, detail);
             } catch {}
-            return orig.apply(this, args);
+            return observing ? result : orig.apply(this, args);
           }
         });
       } catch {}
@@ -302,7 +311,22 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
         const [target, opts] = args;
         if (!target || typeof document === "undefined" ||
             (target !== document && target !== document.documentElement && target !== document.body)) return null;
-        if (!opts || !opts.subtree || !opts.attributes || !opts.characterData) return null;
+        if (!opts) return null;
+        // Avoid reading option getters again after native IDL conversion.
+        const option = key => {
+          for (let obj = opts, depth = 0; obj && depth < 8; depth++, obj = Object.getPrototypeOf(obj)) {
+            const d = Object.getOwnPropertyDescriptor(obj, key);
+            if (d) {
+              if (!("value" in d)) throw new TypeError();
+              return d.value;
+            }
+          }
+        };
+        if (!option("subtree")) return null;
+        const a = option("attributes"), c = option("characterData");
+        const attributes = a === undefined ? option("attributeOldValue") !== undefined || option("attributeFilter") !== undefined : a;
+        const characterData = c === undefined ? option("characterDataOldValue") !== undefined : c;
+        if (!attributes || !characterData) return null;
         return { root: true, subtree: true, attributes: true, characterData: true };
       });
     }
@@ -383,12 +407,12 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
             const retained = new Set(state.events);
             for (const examples of fontExamples.values()) {
               if (examples.size !== minFamilies) continue;
-              for (const e of examples.values()) if (!retained.has(e)) thresholdEvidence.push(copy(e));
+              for (const e of examples.values()) if (!retained.has(e)) append(thresholdEvidence, copy(e));
             }
-            for (const e of hintExamples) if (!retained.has(e)) thresholdEvidence.push(copy(e));
+            for (const e of hintExamples) if (!retained.has(e)) append(thresholdEvidence, copy(e));
           }
           return {
-            events: state.events.map(copy),
+            events: map(state.events, copy),
             thresholdEvidence,
             droppedEvents: state.droppedEvents
           };
@@ -588,6 +612,24 @@ export function mergeReferenceFingerprintDetectionsV3(
   }
 
   return detections.sort((a, b) => SIGNAL_KIND_ORDER.indexOf(a.kind) - SIGNAL_KIND_ORDER.indexOf(b.kind));
+}
+
+/** Enough distinct fonts for a possible finding in a single execution
+ * context, but a missing source could prevent the caller test. */
+export function hasUnassignedFontChecksV3(events: readonly RawFingerprintEventV3[]): boolean {
+  const contexts = new Map<unknown, { families: Set<string>; unknown: boolean }>();
+  for (const e of events) {
+    if (e.api !== "fonts.check") continue;
+    const family = checkedFontFamily(e.detail?.font);
+    if (!family) continue;
+    const ctx = e.detail?.ctx;
+    const entry = contexts.get(ctx) ?? { families: new Set<string>(), unknown: false };
+    contexts.set(ctx, entry);
+    entry.families.add(family);
+    entry.unknown ||= !e.scriptDomain || !e.detail?.source;
+    if (entry.unknown && entry.families.size >= FONT_FAMILY_THRESHOLD) return true;
+  }
+  return false;
 }
 
 // Chromium already validated the shorthand in FontFaceSet.check. Accept only

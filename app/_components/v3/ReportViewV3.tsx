@@ -26,7 +26,7 @@ import {
   buildPhaseTimelineV3,
   type DeveloperShieldsRuleRowV3
 } from "@/lib/v3/dev-mode";
-import { armCountDisplayV3, countProbeStatusV3, serviceCountDisplayV3, trackingCountDisplayV3 } from "@/lib/v3/count-format";
+import { armCountDisplayV3, countProbeStatusV3, fingerprintCoverageV3, serviceCountDisplayV3, trackingCountDisplayV3 } from "@/lib/v3/count-format";
 import { normalizeFirstPartyRegV3 } from "@/lib/v3/entity-evidence";
 import { hasUnconfirmedDeliveryV3, UNCONFIRMED_DELIVERY_NOTE_V3 } from "@/lib/v3/summary-evidence";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
@@ -239,7 +239,7 @@ export function ReportViewV3({
     notRunLabel: "Not tested",
     forceNotRun: activeArm.keystrokes.fieldsTyped === 0 && !hasTransmissionWithoutReadbackV3(activeArm)
   });
-  const fingerprinting = activeArm.probes.fingerprinting;
+  const fingerprinting = fingerprintCoverageV3(activeArm);
   const fingerprintStatus = countProbeStatusV3(fingerprinting);
   // Other omissions can count unread frames and worker contexts together.
   // Their event totals are unknown.
@@ -1436,6 +1436,7 @@ export function ReportViewV3({
               </h3>
               <p className={reportStyles.evidenceIntro}>
                 The phase shows when the scanner first saw a key. The page may have written it earlier.
+                Earlier snapshots sample up to 12 frames. Other keys can first appear in the final read.
                 IndexedDB and cache names are checked only at the end. Separate storage partitions can contain the same name.
               </p>
               <p className={reportStyles.evidenceIntro}>

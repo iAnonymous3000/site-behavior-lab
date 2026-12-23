@@ -1,4 +1,5 @@
 import type { Frame } from "playwright";
+import { readFrameBatch } from "../../frame-reads";
 import { partyKey } from "../../domain-utils";
 import { MAX_STORAGE_KEY_CHARS } from "../capture-limits";
 import { attributeDomainV3 } from "../entity-catalog";
@@ -15,6 +16,74 @@ import { waitForScanOperationV3 } from "./wait-for-operation";
 
 export const MAX_V3_STORAGE = 1_000;
 const FRAME_EVAL_TIMEOUT_MS = 5_000;
+
+async function frameSnapshot({ frame, url }: StorageFrame) {
+  if (!/^https?:\/\//.test(url)) {
+    // srcdoc and inherited origins can execute scripts without a
+    // separately attributable storage partition.
+    const fp = await frame.evaluate(
+      key => (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined,
+      FINGERPRINT_V3_GLOBAL_KEY
+    );
+    return { fp, storage: null };
+  }
+  const storage = await frame.evaluate(
+    ({ key, limit }: { key: string; limit: number }) => {
+      const fp = (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined;
+      // Measure the UTF-8 representation inside the frame. Only the
+      // length crosses the boundary, never the stored value.
+      const encoder = new TextEncoder();
+      const local: { key: string; bytes: number }[] = [];
+      const session: { key: string; bytes: number }[] = [];
+      let localOmitted = 0;
+      let sessionOmitted = 0;
+      let localOk = false;
+      let sessionOk = false;
+      try {
+        const totalLocal = window.localStorage.length;
+        const localLimit = Math.min(totalLocal, 200);
+        for (let i = 0; i < localLimit; i++) {
+          const k = window.localStorage.key(i);
+          if (k !== null) {
+            if (k.length > limit) { localOmitted++; continue; }
+            const v = window.localStorage.getItem(k);
+            if (v === null) throw new Error("Storage changed during enumeration");
+            local.push({ key: k, bytes: encoder.encode(v).byteLength });
+          }
+        }
+        localOmitted += totalLocal - localLimit;
+        localOk = true;
+      } catch {}
+      try {
+        const totalSession = window.sessionStorage.length;
+        const sessionLimit = Math.min(totalSession, 200);
+        for (let i = 0; i < sessionLimit; i++) {
+          const k = window.sessionStorage.key(i);
+          if (k !== null) {
+            if (k.length > limit) { sessionOmitted++; continue; }
+            const v = window.sessionStorage.getItem(k);
+            if (v === null) throw new Error("Storage changed during enumeration");
+            session.push({ key: k, bytes: encoder.encode(v).byteLength });
+          }
+        }
+        sessionOmitted += totalSession - sessionLimit;
+        sessionOk = true;
+      } catch {}
+      return {
+        opaque: self.origin === "null",
+        fp,
+        local,
+        session,
+        localOmitted,
+        sessionOmitted,
+        localOk,
+        sessionOk
+      };
+    },
+    { key: FINGERPRINT_V3_GLOBAL_KEY, limit: MAX_STORAGE_KEY_CHARS }
+  );
+  return { fp: storage?.fp, storage };
+}
 // Distinguish an A-B-A chain from A-A even for the same key name. This
 // history is limited to the document APIs, which supply no CDP storage key.
 function documentPartition(frame: Frame, origin: string): string {
@@ -56,15 +125,15 @@ export class CdpStorageV3 {
   }
 
   async snapshotPhase(phase: ScanPhaseName, isCurrent: () => boolean, hasDocument: () => boolean): Promise<void> {
-    for (const frame of this.source.page.frames().slice(0, 12)) {
+    await Promise.all(this.source.page.frames().slice(0, 12).map(async frame => {
       if (!isCurrent()) return;
       const frameUrl = frame.url();
-      if (!frameUrl.startsWith("http://") && !frameUrl.startsWith("https://")) continue;
+      if (!frameUrl.startsWith("http://") && !frameUrl.startsWith("https://")) return;
       let origin: string;
       try {
         origin = new URL(frameUrl).origin;
       } catch {
-        continue;
+        return;
       }
       try {
         const pending = frame.evaluate((limit: number) => {
@@ -85,7 +154,7 @@ export class CdpStorageV3 {
           return { local, session };
         }, MAX_STORAGE_KEY_CHARS);
         const remember = (snap: Awaited<typeof pending>) => {
-          if (!isCurrent() || frame.isDetached() || this.source.page.isClosed()) return;
+          if (!isCurrent() || frame.isDetached() || frame.url() !== frameUrl || this.source.page.isClosed()) return;
           const partition = documentPartition(frame, origin);
           for (const k of snap.local) {
             const sk = `${partition}|localStorage|${k}`;
@@ -107,7 +176,7 @@ export class CdpStorageV3 {
       } catch {
         // Cross-origin frame detached or still loading
       }
-    }
+    }));
   }
 
   startRead(): StorageRead {
@@ -171,21 +240,13 @@ class StorageRead {
       }
       droppedFingerprintEvents += fp.droppedEvents;
     };
-    const frames = signal?.aborted ? [] : this.source.page.frames();
-    for (let frameIdx = 0; frameIdx < frames.length; frameIdx += 1) {
-      if (signal?.aborted) break;
-      const frame = frames[frameIdx];
-      const frameUrl = frame.url();
-      if (!frameUrl.startsWith("http://") && !frameUrl.startsWith("https://")) {
-        // srcdoc and inherited/opaque origins can run scripts. Do not invent
-        // a storage partition or cookie setter from their frame URL.
-        try {
-          const snapshot = await raceTimeout(frame.evaluate(
-            key => (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined,
-            FINGERPRINT_V3_GLOBAL_KEY
-          ), FRAME_EVAL_TIMEOUT_MS, undefined, signal);
-          readFingerprint(snapshot, frameIdx);
-        } catch { this.unreadableFingerprintFrames++; }
+    const frames: StorageFrame[] = (signal?.aborted ? [] : this.source.page.frames()).map(frame => ({ frame, url: frame.url() }));
+    const results = await readFrameBatch(frames, frameSnapshot, FRAME_EVAL_TIMEOUT_MS, signal);
+    for (const [frameIdx, entry] of frames.entries()) {
+      const { frame, url: frameUrl } = entry;
+      const result = results[frameIdx];
+      if (!/^https?:\/\//.test(frameUrl)) {
+        readFingerprint(result?.fp, frameIdx);
         continue;
       }
       let origin: string;
@@ -194,7 +255,7 @@ class StorageRead {
         const parsed = new URL(frameUrl);
         origin = parsed.origin;
         host = parsed.hostname.toLowerCase();
-        this.frames.push({ frame, url: frameUrl });
+        this.frames.push(entry);
       } catch {
         this.unreadableFingerprintFrames++;
         continue;
@@ -207,71 +268,14 @@ class StorageRead {
       storageCoverage.localStorage.attempted += 1;
       storageCoverage.sessionStorage.attempted += 1;
       try {
-        const snapshot = await raceTimeout(
-          frame.evaluate(
-            ({ key, limit }: { key: string; limit: number }) => {
-              const fp = (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined;
-              // Measure the UTF-8 representation inside the frame. Only the
-              // length crosses the boundary, never the stored value.
-              const encoder = new TextEncoder();
-              const local: { key: string; bytes: number }[] = [];
-              const session: { key: string; bytes: number }[] = [];
-              let localOmitted = 0;
-              let sessionOmitted = 0;
-              let localOk = false;
-              let sessionOk = false;
-              try {
-                const totalLocal = window.localStorage.length;
-                const localLimit = Math.min(totalLocal, 200);
-                for (let i = 0; i < localLimit; i++) {
-                  const k = window.localStorage.key(i);
-                  if (k !== null) {
-                    if (k.length > limit) { localOmitted++; continue; }
-                    const v = window.localStorage.getItem(k);
-                    if (v === null) throw new Error("Storage changed during enumeration");
-                    local.push({ key: k, bytes: encoder.encode(v).byteLength });
-                  }
-                }
-                localOmitted += totalLocal - localLimit;
-                localOk = true;
-              } catch {}
-              try {
-                const totalSession = window.sessionStorage.length;
-                const sessionLimit = Math.min(totalSession, 200);
-                for (let i = 0; i < sessionLimit; i++) {
-                  const k = window.sessionStorage.key(i);
-                  if (k !== null) {
-                    if (k.length > limit) { sessionOmitted++; continue; }
-                    const v = window.sessionStorage.getItem(k);
-                    if (v === null) throw new Error("Storage changed during enumeration");
-                    session.push({ key: k, bytes: encoder.encode(v).byteLength });
-                  }
-                }
-                sessionOmitted += totalSession - sessionLimit;
-                sessionOk = true;
-              } catch {}
-              return {
-                fp,
-                local,
-                session,
-                localOmitted,
-                sessionOmitted,
-                localOk,
-                sessionOk
-              };
-            },
-            { key: FINGERPRINT_V3_GLOBAL_KEY, limit: MAX_STORAGE_KEY_CHARS }
-          ),
-          FRAME_EVAL_TIMEOUT_MS,
-          null,
-          signal
-        );
-        if (!snapshot) {
+        const snapshot = result?.storage;
+        if (!snapshot || frame.url() !== frameUrl || frame.isDetached?.()) {
           this.unreadableFingerprintFrames++;
           storageCoverage.localStorage.failed += 1;
           storageCoverage.sessionStorage.failed += 1;
           continue;
         }
+        if (snapshot.opaque && !snapshot.localOk && !snapshot.sessionOk) entry.opaque = true;
         if (snapshot.localOk) storageCoverage.localStorage.succeeded += 1;
         else storageCoverage.localStorage.failed += 1;
         if (snapshot.sessionOk) storageCoverage.sessionStorage.succeeded += 1;
@@ -367,6 +371,13 @@ class StorageRead {
         } catch {
           stats.failed++;
         }
+      }
+    }, () => {
+      // An opaque origin has no storage to inspect. Remove the failed DOM
+      // reads only when the browser independently confirms that origin.
+      for (const stats of [this.storageCoverage.localStorage, this.storageCoverage.sessionStorage]) {
+        stats.attempted--;
+        stats.failed--;
       }
     });
     for (const family of [this.storageCoverage.indexedDB, this.storageCoverage.cacheStorage]) {

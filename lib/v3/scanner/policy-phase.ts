@@ -1,3 +1,4 @@
+import { readFrameBatch } from "../../frame-reads";
 import type { Page } from "playwright";
 import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../../privacy-policy";
 import { partyKey } from "../../domain-utils";
@@ -131,46 +132,41 @@ export async function runPolicyPhaseV3(phase: InteractionPhaseV3, input: {
 export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">, firstPartyReg: string, signal?: AbortSignal) {
   const candidates: PolicyLinkCandidateV3[] = [];
   let failure: "policy-link-timeout" | "policy-probe-error" | undefined;
-  for (const frame of page.frames()) {
-    signal?.throwIfAborted();
-    const isIframe = frame !== page.mainFrame();
+  signal?.throwIfAborted();
+  const frames = page.frames();
+  const results = await readFrameBatch(frames, async frame => {
     try {
-      const links = await withEvalTimeout(
-        frame.evaluate(({ path, label }) => {
-          const res: { href: string; text: string }[] = [];
-          let incomplete = false;
-          const pathMatch = new RegExp(path, "i"), textMatch = new RegExp(label, "iu");
-          const seen = new Set<string>();
-          for (const selector of ["footer a[href], [role=contentinfo] a[href]", "a[href]"]) {
-            const links = document.querySelectorAll<HTMLAnchorElement>(selector);
-            if (links.length > 10_000) incomplete = true;
-            for (let i = 0; i < Math.min(links.length, 10_000); i++) {
-              if (res.length === 400) { incomplete = true; break; }
-              const anchor = links[i];
-              if (!anchor.href) continue;
-              if (anchor.href.length > 8192) { incomplete = true; continue; }
-              const text = (anchor.innerText || anchor.getAttribute("aria-label") || "").trim().slice(0, 120);
-              if (!pathMatch.test(anchor.pathname) && !textMatch.test(text)) continue;
-              const key = JSON.stringify([anchor.href, text]);
-              if (seen.has(key)) continue;
-              seen.add(key);
-              res.push({ href: anchor.href, text });
-            }
+      return await frame.evaluate(({ path, label }) => {
+        const res: { href: string; text: string }[] = [];
+        let incomplete = false;
+        const pathMatch = new RegExp(path, "i"), textMatch = new RegExp(label, "iu");
+        const seen = new Set<string>();
+        for (const selector of ["footer a[href], [role=contentinfo] a[href]", "a[href]"]) {
+          const links = document.querySelectorAll<HTMLAnchorElement>(selector);
+          if (links.length > 10_000) incomplete = true;
+          for (let i = 0; i < Math.min(links.length, 10_000); i++) {
+            if (res.length === 400) { incomplete = true; break; }
+            const anchor = links[i];
+            if (!anchor.href) continue;
+            if (anchor.href.length > 8192) { incomplete = true; continue; }
+            const text = (anchor.innerText || anchor.getAttribute("aria-label") || "").trim().slice(0, 120);
+            if (!pathMatch.test(anchor.pathname) && !textMatch.test(text)) continue;
+            const key = JSON.stringify([anchor.href, text]);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            res.push({ href: anchor.href, text });
           }
-          return { candidates: res, incomplete };
-        }, { path: POLICY_PATH_RE.source, label: POLICY_LINK_TEXT_RE.source }),
-        4_000,
-        null
-      );
-      if (links === null) {
-        failure = "policy-link-timeout";
-        continue;
-      }
-      if (links.incomplete) failure ??= "policy-probe-error";
-      for (const link of links.candidates) candidates.push({ ...link, fromIframe: isIframe });
-    } catch {
-      failure ??= "policy-probe-error";
-    }
+        }
+        return { candidates: res, incomplete };
+      }, { path: POLICY_PATH_RE.source, label: POLICY_LINK_TEXT_RE.source });
+    } catch { return undefined; }
+  }, 4_000, signal);
+  signal?.throwIfAborted();
+  for (const [i, links] of results.entries()) {
+    if (links === null) { failure = "policy-link-timeout"; continue; }
+    if (links === undefined) { failure ??= "policy-probe-error"; continue; }
+    if (links.incomplete) failure ??= "policy-probe-error";
+    for (const link of links.candidates) candidates.push({ ...link, fromIframe: frames[i] !== page.mainFrame() });
   }
   // A readable frame can still provide the policy. Only a finished search
   // can support a negative result when no candidate qualifies.

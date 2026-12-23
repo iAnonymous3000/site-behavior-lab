@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { watchFrameLoss } from "../../frame-reads";
 import { classifyPageSubject } from "../../bot-wall-classifier";
 import { setTimeout as wait } from "node:timers/promises";
 import type { BrowserContext, Page, Route } from "playwright";
@@ -103,6 +104,7 @@ async function measure(page: Page, input: Input, result: Result) {
   });
   const finishNetwork = network(page, visit, markers);
   const readContexts = input.extended ? watchContexts(page) : null;
+  const lostDocuments = watchFrameLoss(page, true);
   let stage: Gap = "navigation";
   let navigating = true;
   let documentRequests = 0;
@@ -227,6 +229,7 @@ async function measure(page: Page, input: Input, result: Result) {
     if (observed(page.url()) !== address) mark(visit, "wrong-page");
     if (visit.detail?.review) visit.detail.review.writer = await firstWriter(page).catch(() => null);
     visit.fingerprint = await readFingerprint(page, visit.detail).catch(() => null);
+    if (visit.fingerprint && lostDocuments()) visit.fingerprint.limited = true;
   } catch {
     mark(visit, signal.aborted ? "deadline" : stage);
   } finally {

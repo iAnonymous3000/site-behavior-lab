@@ -12,6 +12,7 @@
  */
 
 import type { Browser, BrowserContext, Page } from "playwright";
+import { watchFrameLoss } from "../../frame-reads";
 import { VisitTargetsV3 } from "./visit-targets";
 import { lacksPageContentV3, minimalDocumentIssueV3 } from "../page-subject";
 import type { checkAdblockDetailed } from "../../adblock-engine";
@@ -47,6 +48,7 @@ import {
 } from "../probes/cname-probe";
 import {
   buildFingerprintInitScriptV3,
+  hasUnassignedFontChecksV3,
   combineFingerprintDetectionsV3,
   FINGERPRINT_V3_GLOBAL_KEY,
   type ReferenceDetectionRealmsV3
@@ -309,7 +311,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const context = await stopped.acquireContext(contextPromise);
     // Install the shared reference fingerprint observer first, then the v3
     // stack-attribution and v3-only probe wrapper outside it (plus GPC when enabled).
-    await waitForSetup(() => context.addInitScript(fingerprintObserverInitScript, firstPartyReg));
+    // v3 measures typed transmissions separately. A listener attribution
+    // failure must not erase this document's unrelated graphics evidence.
+    await waitForSetup(() => context.addInitScript(fingerprintObserverInitScript, { listeners: false } as const));
     await waitForSetup(() => context.addInitScript(buildFingerprintInitScriptV3("main")));
     await waitForSetup(() => context.addInitScript(installConsentApiRuntimeV3));
     if (options.conditions.gpcEnabled) {
@@ -326,6 +330,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const page = await openPage();
     if (!page) return unstarted("arm-deadline-exceeded");
     stopped.signal.throwIfAborted();
+    const lostChildren = watchFrameLoss(page, false);
     collector = new CdpSessionCollectorV3({
       page,
       context,
@@ -507,6 +512,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       if (networkWindow && evidence.cookies.length) {
         activeCollector.linkCookieAttempts(evidence.cookies, networkWindow.captured.cookieResponses,
           evidence.fingerprinting.find(row => row.kind === "document-cookie-writes")?.count ?? 0);
+      }
+      if (coverage.fingerprinting.status === "complete" &&
+          (signal === "document-changed" || signal === "document-unverified" || lostChildren())) {
+        coverage = { ...coverage, fingerprinting: { status: "partial", reason: "unreadable-frame" } };
       }
       const arm = buildMeasuredArmV3(options, {
         ...evidence,
@@ -737,68 +746,22 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       null
     );
     assertNotAborted();
-    const refFp =
-      resolvedWorkerReadout === null
-        ? null
-        : await withEvalTimeout(
-            collectFingerprintObservationsWithCoverage(page.frames(), resolvedWorkerReadout).catch(() => null),
-            5_000,
-            null
-          );
+    // Attribute each detection from the same immutable read that produced
+    // it. The worker installer returns dedicated snapshots before shared ones.
+    const realmsByRefKind: ReferenceDetectionRealmsV3 = {};
+    const framesAtRead = page.frames();
+    const mainFrame = page.mainFrame();
+    const refFp = resolvedWorkerReadout === null ? null : await withEvalTimeout(
+      collectFingerprintObservationsWithCoverage(framesAtRead, resolvedWorkerReadout, (kind, source, index) => {
+        const realm = source === "frame"
+          ? framesAtRead[index] === mainFrame ? "main" : "iframe"
+          : index < resolvedWorkerReadout.diagnostics.readable ? "dedicated-worker" : "shared-worker";
+        const existing = realmsByRefKind[kind] ?? [];
+        if (!existing.includes(realm)) realmsByRefKind[kind] = [...existing, realm];
+      }).catch(() => null), 5_000, null
+    );
     assertNotAborted();
     const deadlineExceededAtObserverRead = deadlineExceeded;
-    const realmsByRefKind: ReferenceDetectionRealmsV3 = {};
-    if (refFp && refFp.observations.detections.length > 0 && resolvedWorkerReadout) {
-      const recordRealmKinds = (
-        detections: readonly { kind: keyof ReferenceDetectionRealmsV3 }[],
-        realm: "main" | "iframe" | "dedicated-worker" | "shared-worker"
-      ) => {
-        for (const d of detections) {
-          const existing = realmsByRefKind[d.kind] ?? [];
-          if (!existing.includes(realm)) {
-            realmsByRefKind[d.kind] = [...existing, realm];
-          }
-        }
-      };
-      const mainFrame = page.mainFrame();
-      const childFrames = page.frames().filter((f) => f !== mainFrame);
-      const mainFp = await withEvalTimeout(
-        collectFingerprintObservationsWithCoverage([mainFrame]).catch(() => null),
-        2_000,
-        null
-      );
-      if (mainFp) recordRealmKinds(mainFp.observations.detections, "main");
-      assertNotAborted();
-      if (childFrames.length > 0) {
-        const iframeFp = await withEvalTimeout(
-          collectFingerprintObservationsWithCoverage(childFrames).catch(() => null),
-          2_000,
-          null
-        );
-        if (iframeFp) recordRealmKinds(iframeFp.observations.detections, "iframe");
-      }
-      const dedicatedCount = resolvedWorkerReadout.diagnostics.readable;
-      const dedicatedSnapshots = resolvedWorkerReadout.readableSnapshots.slice(0, dedicatedCount);
-      const sharedSnapshots = resolvedWorkerReadout.readableSnapshots.slice(dedicatedCount);
-      if (dedicatedSnapshots.length > 0) {
-        const dedicatedFp = await collectFingerprintObservationsWithCoverage([], {
-          readableSnapshots: dedicatedSnapshots,
-          unscopedSnapshots: [],
-          unreadRealms: 0,
-          sharedWorkersEndedAtOnce: 0
-        });
-        recordRealmKinds(dedicatedFp.observations.detections, "dedicated-worker");
-      }
-      if (sharedSnapshots.length > 0) {
-        const sharedFp = await collectFingerprintObservationsWithCoverage([], {
-          readableSnapshots: sharedSnapshots,
-          unscopedSnapshots: [],
-          unreadRealms: 0,
-          sharedWorkersEndedAtOnce: 0
-        });
-        recordRealmKinds(sharedFp.observations.detections, "shared-worker");
-      }
-    }
     evidence.fingerprinting = combineFingerprintDetectionsV3(
       refFp?.observations.detections ?? [],
       collected.fingerprintEvents,
@@ -814,48 +777,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     );
     const unobservedServiceWorkers = Math.max(serviceWorkers.length, captured.serviceWorkerTargetIds.size,
       captured.serviceWorkerLaunches, captured.serviceWorkersObserved);
-    let canvasWithheldFrames = 0;
-    if (refFp) {
-      if (refFp.canvasEvidenceBoundedFrames > 0 && refFp.canvasFontEvidenceBoundedFrames > 0) {
-        let distinct = 0;
-        let allEvaluated = true;
-        for (const frame of page.frames()) {
-          assertNotAborted();
-          const frameFp = await withEvalTimeout(
-            collectFingerprintObservationsWithCoverage([frame]).catch(() => null),
-            1_000,
-            null
-          );
-          if (!frameFp) {
-            allEvaluated = false;
-            continue;
-          }
-          if (frameFp.canvasEvidenceBoundedFrames > 0 || frameFp.canvasFontEvidenceBoundedFrames > 0) {
-            distinct += 1;
-          }
-        }
-        if (resolvedWorkerReadout) {
-          for (const snap of [
-            ...resolvedWorkerReadout.readableSnapshots,
-            ...resolvedWorkerReadout.unscopedSnapshots
-          ]) {
-            const workerFp = await collectFingerprintObservationsWithCoverage([], {
-              readableSnapshots: [snap],
-              unscopedSnapshots: [],
-              unreadRealms: 0,
-              sharedWorkersEndedAtOnce: 0
-            });
-            if (workerFp.canvasEvidenceBoundedFrames > 0 || workerFp.canvasFontEvidenceBoundedFrames > 0) {
-              distinct += 1;
-            }
-          }
-        }
-        const minPossible = Math.max(refFp.canvasEvidenceBoundedFrames, refFp.canvasFontEvidenceBoundedFrames);
-        canvasWithheldFrames = allEvaluated ? Math.max(distinct, minPossible) : minPossible;
-      } else {
-        canvasWithheldFrames = refFp.canvasEvidenceBoundedFrames + refFp.canvasFontEvidenceBoundedFrames;
-      }
-    }
+    // Listener capture is off here. This is the union of the two canvas
+    // limits per frame. Unread workers are counted above.
+    const canvasWithheldFrames = refFp?.summaryWithheldFrames ?? 0;
     const fpCoverage = resolveFingerprintingProbeCoverageV3({
       observerReadReturned: refFp !== null,
       unreadWorkerRealms,
@@ -868,6 +792,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     });
     if (fpCoverage.status !== "complete") {
       probes.fingerprinting = fpCoverage;
+    } else if (hasUnassignedFontChecksV3(collected.fingerprintEvents)) {
+      probes.fingerprinting = { status: "partial", reason: "font-caller-unverified" };
     }
 
     // Even at the deadline, identify unresolved hosts without starting DNS.

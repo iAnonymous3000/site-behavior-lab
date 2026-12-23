@@ -2,7 +2,7 @@ import type { CDPSession, Frame } from "playwright";
 import type { CdpReadSourceV3 } from "./cdp-read";
 import { waitForScanOperationV3 } from "./wait-for-operation";
 
-export type StorageFrame = { frame: Frame; url: string };
+export type StorageFrame = { frame: Frame; url: string; opaque?: boolean };
 export type InventoryScope = { storageKey: string } | { securityOrigin: string };
 
 /** The protocol omits fragments in Page.Frame.url. Keep query and path
@@ -29,16 +29,19 @@ export async function readStoragePartitionsV3(
   source: CdpReadSourceV3,
   frames: readonly StorageFrame[],
   signal: AbortSignal,
-  read: (session: CDPSession, origin: string, scope: InventoryScope) => Promise<void>
+  read: (session: CDPSession, origin: string, scope: InventoryScope) => Promise<void>,
+  onOpaque?: () => void
 ): Promise<number> {
   const main = source.cdp;
   if (!main) return frames.length;
   const remaining = new Map<string, number>();
   const visited = new Set<string>();
   const partitions = new Set<string>();
-  for (const { url } of frames) {
+  const opaque = new Map<string, number>();
+  for (const { frame, url, opaque: reported } of frames) {
     const doc = documentUrl(url);
     remaining.set(doc, (remaining.get(doc) ?? 0) + 1);
+    if (reported && frame.url() === url && !frame.isDetached?.()) opaque.set(doc, (opaque.get(doc) ?? 0) + 1);
   }
   const seen = (doc: string) => {
     const count = remaining.get(doc) ?? 0;
@@ -57,6 +60,16 @@ export async function readStoragePartitionsV3(
       const doc = documentUrl(frame.url);
       if (visited.has(frame.id) || !remaining.has(doc)) continue;
       const origin = new URL(doc).origin;
+      // Match multiplicities, including two embeddings of the same URL
+      // with different sandbox policies. A page value alone is insufficient.
+      const count = opaque.get(doc) ?? 0;
+      if (count && frame.securityOrigin === "://") {
+        visited.add(frame.id);
+        seen(doc);
+        opaque.set(doc, count - 1);
+        onOpaque?.();
+        continue;
+      }
       if (frame.securityOrigin !== origin) continue;
       const key = await readKey(session, frame.id, signal).catch(() => null);
       if (!key || !key.startsWith(origin + "/")) continue;

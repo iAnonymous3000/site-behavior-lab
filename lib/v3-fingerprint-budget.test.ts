@@ -7,12 +7,15 @@ import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import {
   analyzeFingerprintTelemetryV3, buildFingerprintInitScriptV3, FINGERPRINT_V3_GLOBAL_KEY,
-  fingerprintEvidenceV3, mergeReferenceFingerprintDetectionsV3, type RawFingerprintEventV3, type RawFingerprintSnapshotV3
+  fingerprintEvidenceV3, hasUnassignedFontChecksV3, mergeReferenceFingerprintDetectionsV3, type RawFingerprintEventV3, type RawFingerprintSnapshotV3
 } from "./v3/probes/fingerprint-probe";
 import { CdpWorkersV3 } from "./v3/scanner/cdp-workers";
 import { resolveFingerprintingProbeCoverageV3 } from "./v3/scanner/probe-coverage";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
 import type { FingerprintSignalKindV3 } from "./v3/schema";
+import { armCountDisplayV3 } from "./v3/count-format";
+import { qualifyRecordedVisitV3 } from "./v3/page-subject";
+import { watchFrameLoss } from "./frame-reads";
 
 test("unrelated browser calls leave room for late evidence and genuine overflow still limits coverage", async t => {
   const browser = await chromium.launch({ headless: true });
@@ -472,4 +475,100 @@ test("summary, highlights, SARIF and the strict gate agree on every fingerprint 
       assert.equal(item?.level, level, kind);
     }
   }
+});
+
+test("page array overrides, URL-shaped names and missing script locations do not conceal gaps or misname callers", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript({ content: buildFingerprintInitScriptV3() });
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><script>
+    const run = function() {
+      for (let i=0;i<12;i++) document.fonts.check("12px Family"+i);
+      const o = new MutationObserver(()=>{});
+      o.observe(document, {subtree:true, attributeOldValue:true, characterDataOldValue:true});
+      o.observe(document, {subtree:true, attributeFilter:["type"], characterDataOldValue:false});
+      o.observe(document, {subtree:true, attributes:false, attributeOldValue:false, characterData:true});
+      try {o.observe(document, {subtree:true, attributes:true, characterData:false, characterDataOldValue:true})} catch {}
+      let reads = 0;
+      o.observe(document, {subtree:true, get attributes(){ reads++; return true; }, characterData:true});
+      window.reads = reads;
+    };
+    Object.defineProperty(run, "name", {value:"https://unrelated.example/test"});
+    if (location.pathname === "/limited") Error.stackTraceLimit = 1;
+    const {push, map} = Array.prototype;
+    Array.prototype.push = () => 0;
+    Array.prototype.map = () => [];
+    try { run(); window.copy = window[${JSON.stringify(FINGERPRINT_V3_GLOBAL_KEY)}]; }
+    finally { Array.prototype.push = push; Array.prototype.map = map; }
+  </script>` }));
+  for (const limited of [false, true]) {
+    await page.goto("https://fixture.example/" + (limited ? "limited" : ""));
+    const raw = await page.evaluate("window.copy") as RawFingerprintSnapshotV3;
+    assert.equal(await page.evaluate("window.reads"), 1);
+    assert.equal(raw.events.filter(e => e.api === "mutationObserver.observe").length, 2);
+    assert.equal(hasUnassignedFontChecksV3(raw.events), limited);
+    assert.equal(hasUnassignedFontChecksV3(raw.events.slice(0,9)), false);
+    assert.ok(!raw.events.some(e => e.scriptDomain === "unrelated.example"));
+    const fonts = analyzeFingerprintTelemetryV3(raw.events).find(f => f.kind === "dom-font-enumeration");
+    assert.deepEqual(fonts?.scriptDomains, limited ? undefined : ["fixture.example"]);
+  }
+});
+
+test("frame removal and replacement limit final observations even when remaining frames read successfully", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const change of ["remove", "reload", "hash", "main"]) {
+    const page = await browser.newPage();
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body:
+      route.request().url().endsWith("/frame") ? "<body>Frame" : '<iframe src="/frame"></iframe>' }));
+    const lostChildren = watchFrameLoss(page, false);
+    const lost = watchFrameLoss(page, true);
+    await page.goto("https://fixture.example/");
+    const child = page.frames()[1];
+    assert.equal(lost(), false);
+    if (change === "remove") await page.evaluate(() => document.querySelector("iframe")!.remove());
+    if (change === "reload") await child.goto("https://fixture.example/frame");
+    if (change === "hash") await child.goto("https://fixture.example/frame#section");
+    if (change === "main") await page.reload();
+    assert.equal(lost(), change !== "hash", change);
+    assert.equal(lostChildren(), change !== "hash", change);
+    await page.close();
+  }
+});
+
+test("complete historical fingerprint counts require one verifiable document", () => {
+  for (const reason of ["document-changed", "document-unverified"] as const) {
+    const arm = makeSyntheticReportV3().leadArm;
+    arm.probes.fingerprinting = { status: "complete" };
+    arm.gpcPageReadbackReason = reason;
+    assert.equal(armCountDisplayV3(arm, "fingerprinting").format(0), "Unknown");
+    assert.equal(armCountDisplayV3(arm, "fingerprinting").format(2), "at least 2");
+    assert.equal(qualifyRecordedVisitV3(arm, "sbl-v3.32.0").probes.fingerprinting.status, "partial");
+    assert.equal(arm.probes.fingerprinting.status, "complete");
+  }
+});
+
+test("v3 keeps graphics in the same read even when listener stacks are unavailable", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(fingerprintObserverInitScript, { listeners: false } as const);
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: `
+    <input id="text"><canvas></canvas><script>
+      const c = document.querySelector("canvas"), ctx = c.getContext("2d");
+      ctx.fillText("abcdefghijklm", 1, 20);
+      c.toDataURL();
+      Object.defineProperty(Error,"stackTraceLimit",{ value:0, writable:false, configurable:false });
+      document.querySelector("input").addEventListener("input", () => {});
+    </script>` }));
+  await page.goto("https://fixture.example/");
+  let reads = 0;
+  const seen: string[] = [];
+  const fp = await collectFingerprintObservationsWithCoverage([{
+    evaluate: fn => { reads++; return page.evaluate(fn); }
+  }], undefined, (kind, source, index) => seen.push([kind, source, index].join("/")));
+  assert.equal(fp.readableFrames, 1);
+  assert.equal(reads, 1);
+  assert.deepEqual(seen, ["canvas-fingerprinting/frame/0"]);
 });
