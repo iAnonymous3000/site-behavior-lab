@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { runSblCli } from "./v3/cli";
 import { openInvestigation, openInspectionFile } from "./v3/inspect";
 import { design, parsePlan, passivePlan, planSha256 } from "./v3/journey/plan";
-import { readJourney, type Journey } from "./v3/journey/evidence";
+import { JOURNEY, readJourney, type Journey } from "./v3/journey/evidence";
 import { journeyFindings, journeyMarkdown } from "./v3/journey/findings";
 import { ProfileAliases, preference, reduceHeaders, reduceRequest } from "./v3/journey/reduce";
 import { HeaderMatches } from "./v3/journey/trace";
@@ -227,4 +227,51 @@ test("journey rejects a robot check even without boilerplate in the body", async
   } as unknown as Parameters<typeof describePage>[0], { ...settings(), promises: [] }, visit);
   assert.equal(await check("Robot Check"), false);
   assert.equal(await check("Robot Checklist"), true);
+});
+
+test("journey evidence scopes inconclusive traffic to the affected timing, cookie or request row", () => {
+  const file = study(), [start, opened, home] = file.profiles[0].visits;
+  const check = (key: string) => journeyFindings(readJourney(file)).checks.find(c => c.key === key)!;
+  start.requests[3].responded = start.save! + 400;
+  assert.equal(check("first-field").unknown, 1);
+  for (const row of start.requests.filter(r => r.events.includes("page_view"))) row.responded = start.choice! + 1;
+  assert.equal(check("pre-choice").unknown, 1);
+  home.requests[0].wire!.refused = null;
+  assert.equal(check("refusal-cookie").unknown, 1);
+  opened.before!.analytics = true;
+  opened.gaps.push("persistence");
+  assert.equal(check("saved-refusal").tested, 1);
+  assert.equal(check("saved-refusal").yes, 0);
+  assert.equal(check("reopen").unknown, 1);
+  opened.before!.analytics = null;
+  assert.equal(check("saved-refusal").unknown, 1);
+  assert.match(journeyMarkdown(journeyFindings(file)), /## Gaps and statements/);
+});
+
+test("local v2 can disclose a partial or redirected independent beacon without erasing a GA4 answer", () => {
+  const file = study();
+  const start = file.profiles[0].visits[0];
+  const row = { ...start.requests[0], position: ++start.requestsSeen, kind: "other-beacon" as const,
+    complete: false, wire: null, delivery: "redirected" as const, responded: null, status: null };
+  start.requests.push(row);
+  assert.throws(() => readJourney(file));
+  file.schema = JOURNEY;
+  assert.equal(journeyFindings(readJourney(file)).checks.find(c => c.key === "prior-id")?.yes, 1);
+  const scroll = start.requests[4];
+  scroll.client = scroll.wire!.ga;
+  const checks = journeyFindings(readJourney(file)).checks;
+  assert.equal(checks.find(c => c.key === "prior-id")?.yes, 0);
+  assert.equal(checks.find(c => c.key === "reused-id")?.yes, 1);
+  const doc = start.requests[0];
+  doc.status = start.status = 999;
+  start.gaps.push("navigation");
+  assert.equal(readJourney(file).profiles[0].visits[0].status, 999);
+  file.schema = "sbl-journey/1";
+  start.requests.pop();
+  assert.throws(() => readJourney(file));
+  file.schema = JOURNEY;
+  doc.status = start.status = 200;
+  start.gaps.pop();
+  scroll.complete = false;
+  assert.throws(() => readJourney(file));
 });

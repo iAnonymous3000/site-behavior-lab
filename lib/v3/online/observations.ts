@@ -197,7 +197,7 @@ export function comparison(file: Case, all: Sample[]) {
 export type Comparison = ReturnType<typeof comparison>[number];
 export const METRICS: Record<keyof Comparison["metrics"], string> = {
   collection: "Analytics or ad request", pageView: "GA4 page view", cookies: "Persistent cookie in jar",
-  outsiders: "Third-party response", account: "Mozilla account flow", stripe: "Stripe POST", tags: "Google tag script"
+  outsiders: "Third-party response", account: "Mozilla account flow", stripe: "Stripe POST", tags: "Tag Manager script (/gtm.js)"
 };
 
 export function at(samples: Sample[], mode: Variant, doc: Purpose) {

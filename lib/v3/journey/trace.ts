@@ -1,7 +1,7 @@
 import type { CDPSession, Page, Request, Response } from "playwright";
 import { raceTimeout } from "../scanner/cdp-read";
 import { parseStrictJson } from "../../strict-json";
-import { MAX_REQUESTS, MAX_ROWS, type Gap, type JourneyRequest, type Observation, type Wire } from "./evidence";
+import { independentRedirect, MAX_REQUESTS, MAX_ROWS, type Gap, type JourneyRequest, type Observation, type Wire } from "./evidence";
 import { ProfileAliases, reduceHeaders, reduceRequest, type BeaconDetails, type Markers } from "./reduce";
 import type { Settings } from "./plan";
 
@@ -76,7 +76,7 @@ async function checkPaymentLinks(page: Page, cdp: CDPSession, flow: string | nul
 
 export async function startTrace(page: Page, o: Observation, first: string, aliases: ProfileAliases,
   settings: Settings, markers: Markers | null, gap: (g: Gap) => void,
-  additional?: { flows?: ReturnType<typeof import("../online/flows").captureFlows>; refusal: (pairs: string[]) => boolean | null; beacon: BeaconDetails;
+  additional?: { flows?: ReturnType<typeof import("../online/flows").captureFlows>; refusal?: (pairs: string[]) => boolean | null; beacon?: BeaconDetails; localJourney?: boolean;
     incomplete?: () => void; partialFields?: (row: JourneyRequest) => boolean; initiators?: {
     request: (position: number, id: string, url: string, method: string, resource: string | undefined,
       frame: { scriptId: string; url: string; lineNumber: number; columnNumber: number } | undefined) => void;
@@ -176,6 +176,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       row.started = start;
     }
     additional?.flows?.secondary?.(response, row.started);
+    if (response.status() < 100 || response.status() > (additional?.incomplete ? 999 : 599)) { gap("requests"); return; }
     row.responded = elapsed(); // conservative upper bound, before any awaited header read
     row.status = response.status();
     row.delivery = response.fromServiceWorker() ? "local" : "response";
@@ -257,8 +258,12 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       settled.set(request, await headers);
     })).then(() => true), 1500, false);
     if (!complete) gap("missing-headers");
+    function redirect(row: JourneyRequest) {
+      row.delivery = "redirected";
+      if (!additional?.localJourney || !independentRedirect(row)) gap("redirect");
+    }
     for (const [request, { row }] of pending) {
-      if (request.redirectedFrom() || request.redirectedTo()) { row.delivery = "redirected"; gap("redirect"); }
+      if (request.redirectedFrom() || request.redirectedTo()) redirect(row);
       if (row.delivery === "response") row.wire = settled.get(request) ?? null;
       o.requests.push(row);
     }
@@ -266,8 +271,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     for (const {id,row} of rows) {
       const reply = responses.get(id);
       if (header.ambiguous(id)) {
-        row.delivery = "redirected";
-        gap("redirect");
+        redirect(row);
       } else if (!reply && blocked.has(id) && row.kind !== "document") {
         row.delivery = "blocked-csp";
       } else if (reply && reply.status >= 100 && reply.status <= (additional?.incomplete ? 999 : 599) &&

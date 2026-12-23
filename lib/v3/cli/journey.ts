@@ -7,7 +7,7 @@ import { read } from "./read";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../../report-resource-limits";
 import { findingsMarkdown, findingsV3 } from "../findings";
 import { prepareInspection } from "../inspect";
-import { JOURNEY, readJourney } from "../journey/evidence";
+import { JOURNEY, LEGACY_JOURNEY, readJourney } from "../journey/evidence";
 import { changesChoice, design, parsePlan, passivePlan, PLAN_LIMIT, REPORT_LIMIT, type JourneyPlan } from "../journey/plan";
 import { check } from "../journey/shape";
 import { LOCAL_RECORDING, recordedVisit } from "../local-recording";
@@ -77,7 +77,7 @@ export async function findingsCommand(args: string[], out: Writer, err: Writer) 
     }
     check(size <= BROWSER_V3_SCAN_RESPONSE_MAX_BYTES && !opts.key && !opts.checkpoint && !opts.disclosure);
     const plan = opts.plan ? await loadPlan(opts.plan) : undefined;
-    if (input?.schema === JOURNEY) {
+    if (input?.schema === JOURNEY || input?.schema === LEGACY_JOURNEY) {
       check(size <= REPORT_LIMIT);
       const file = readJourney(input,plan);
       const { journeyFindings, journeyMarkdown } = await import("../journey/findings");

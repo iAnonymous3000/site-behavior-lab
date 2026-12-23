@@ -12,7 +12,7 @@ export const CONDITION: Record<Variant,string> = {
   withdraw: "Analytics off after a prior visit"
 };
 export const CHANNEL: Record<JourneyRequest["kind"],string> = {
-  document: "Document", "tag-script": "Google tag script", ga4: "GA4 pattern",
+  document: "Document", "tag-script": "Tag Manager script (/gtm.js)", ga4: "GA4 pattern",
   "other-beacon": "Other analytics or ad pattern", "account-flow": "Mozilla account attribution",
   "stripe-js": "Stripe script", "stripe-signal": "Stripe POST"
 };
@@ -48,10 +48,10 @@ function evidence(p: Profile, i: number, o: Observation, value: Verdict, rows: R
   return {path, result: uncertain ? null : value, rows: rows.map(r => path + "/requests/" + o.requests.indexOf(r))};
 }
 
-function observed(p: Profile, i: number, o: Observation, test: (r:Row) => boolean) {
-  const matches = o.requests.filter(test);
-  const qualifying = matches.filter(response);
-  return evidence(p,i,o,qualifying.length > 0 ? true : matches.length ? null : false, matches);
+function observed(p: Profile, i: number, o: Observation, test: (r:Row) => boolean, end?: number | null) {
+  const matches = o.requests.filter(r => test(r) && (end == null || r.started < end));
+  const answered = matches.some(r => response(r) && (end === undefined || end !== null && r.responded !== null && r.responded < end));
+  return evidence(p,i,o,answered ? true : end === null || matches.some(r => r.delivery !== "blocked-csp") ? null : false, matches);
 }
 
 /** Count profiles, never events. A single off-origin contact is not proof
@@ -62,7 +62,7 @@ const measures = {
 };
 export const METRIC = {
   analytics: "Analytics or ad pattern", pageView: "GA4 page view", account: "Mozilla account flow",
-  stripe: "Stripe POST", tag: "Google tag script"
+  stripe: "Stripe POST", tag: "Tag Manager script (/gtm.js)"
 };
 export const metricKeys = Object.keys(measures) as (keyof typeof measures)[];
 
@@ -100,8 +100,11 @@ function questions(file: Journey) {
     rows.filter(({p}) => variants.includes(p.variant)).map(({p,i,o}) => run(p,i,o));
   const decline: Variant[] = ["analytics-off"];
   const checks = [
-    challenge("prior-id", "Did an old identifier travel with a denied-state scroll event?",
-      "After Analytics was refused, a scroll request carried the refusal and the earlier analytics cookie alongside a different event client ID.",
+    ...[false, true].map(reused => challenge(reused ? "reused-id" : "prior-id",
+      reused ? "Was the old analytics cookie also the event ID on a denied-state scroll?" :
+        "Did the old analytics cookie accompany a different event ID on a denied-state scroll?",
+      "After Analytics was refused, a scroll request carried the refusal and the earlier analytics cookie " +
+        (reused ? "with the same ID in the event." : "alongside a different event client ID."),
       "A browser can attach cookies automatically. The server’s use or forwarding of an ID is unknown.",
       on(decline,(p,i,o) => {
         const old = o.before?.ga;
@@ -109,17 +112,19 @@ function questions(file: Journey) {
           r.responded !== null && r.responded < (o.choice ?? 0));
         const after = o.requests.filter(r => later(o,r) && scroll(r));
         const same = after.filter(r => response(r) && r.sameSite && r.gcs?.[3] === "0" && r.wire?.refused === true &&
-          r.wire.ga === old && r.client !== null && r.client !== old && opening.some(a => a.destination === r.destination));
-        const missing = !old || !opening.length || !after.length || o.after?.mode.analytics !== false ||
+          r.wire.ga === old && r.client !== null && (r.client === old) === reused && opening.some(a => a.destination === r.destination));
+        const missing = !after.length ||
           after.some(r => !response(r) || !r.client || !r.gcs || !r.wire || r.wire.refused === null ||
             (r.wire.gaPresent && !r.wire.ga));
-        return evidence(p,i,o,missing ? null : same.length > 0,[...opening,...after]);
-      })),
-    challenge("open-scroll","Did analytics continue in the open settings document?",
+        const result = !old || !opening.length || o.after?.mode.analytics !== false ? null :
+          same.length ? true : missing ? null : false;
+        return evidence(p,i,o,result,[...opening,...after]);
+      }))),
+    challenge("open-scroll","Did a GA4 scroll event follow the confirmed refusal in the open document?",
       "A GA4 scroll request received a response during scrolling at least six seconds after the refusal was confirmed.",
       "The timing places the request in the scroll window. A background task could also run during it.",
       on(decline,(p,i,o) => observed(p,i,o,r => scroll(r) && later(o,r)))),
-    challenge("reopen","Did the same collection pattern appear on reopening the settings page?",
+    challenge("reopen","Did GA4 requests receive responses on reopening the settings page?",
       "A GA4 request received a response in a fresh document with the refusal still saved.",
       "A zero only covers the observed window in this profile. Compare it with the still-open document.",
       on(decline,(p,i) => observed(p,i,p.visits[1],ga))),
@@ -127,12 +132,12 @@ function questions(file: Journey) {
       "A form_start event identified the Analytics refusal field and received a response before Save or during a no-save trial.",
       "The first field touched can reveal an action. It does not establish a submitted choice.",
       on(["preview","analytics-off"],(p,i,o) => observed(p,i,o,r => r.firstField === "analytics-no" &&
-        o.choice !== null && r.started >= o.choice && r.responded !== null && r.responded < (o.save ?? o.scroll ?? 0)))),
+        o.choice !== null && r.started >= o.choice, o.save ?? o.scroll))),
     challenge("field-control","Did changing the first control change the field reported?",
       "A form_start event named the Preference refusal field when it was selected first.",
       "Check the untouched control and the trial that subsequently declined both options.",
       on(["preference-off","both-off"],(p,i,o) => observed(p,i,o,r => r.firstField === "preference-no" &&
-        o.choice !== null && r.started >= o.choice && r.responded !== null && r.responded < (o.save ?? 0)))),
+        o.choice !== null && r.started >= o.choice, o.save))),
     challenge("untouched","Did scrolling alone produce a form start?",
       "A form_start event was detected in the no-choice control.",
       "Check that a scroll occurred even if there was no form interaction.",
@@ -149,7 +154,7 @@ function questions(file: Journey) {
       "A GA4 page view had a response before the first tested choice or the untouched control's scroll.",
       "The starting default and a deliberate opt-in are different evidence.",
       on(["analytics-off","untouched","preference-off","both-off","preview"],(p,i,o) =>
-        observed(p,i,o,r => initial(o,r) && r.responded !== null && r.responded < (o.choice ?? o.scroll ?? 0)))),
+        observed(p,i,o,r => initial(o,r), o.choice ?? o.scroll))),
     challenge("advertising","Did advertising signals become granted after changing Preference alone?",
       "The tag queue changed all three advertising flags from denied to granted while Analytics stayed on. They remained granted on reopening.",
       "Signals describe settings. They cannot establish ad delivery, audience creation or data sale.",
@@ -168,7 +173,7 @@ function questions(file: Journey) {
         const next = p.visits.find(k => k.page === 1)!;
         const docs = next.requests.filter(r => r.kind === "document");
         const w = docs[0]?.wire;
-        const result = evidence(p,i,next,o.before?.ga && w && (!w.gaPresent || w.ga) ?
+        const result = evidence(p,i,next,o.before?.ga && w && w.refused !== null && (!w.gaPresent || w.ga) ?
           w.ga === o.before.ga && w.refused === true : null,docs);
         result.rows.push("/profiles/" + i + "/visits/0/before");
         return result;
@@ -196,25 +201,43 @@ function questions(file: Journey) {
       })));
   }
   if (file.pageCount > 1) {
-    checks.push(challenge("cross-page","Did two pages use the same analytics client ID?",
+    checks.push(challenge("cross-page","Did page views on pages 1 and 2 use the same analytics client ID at the same destination?",
       "Page views on two different pages carried the same client alias to the same reduced destination in a fresh profile.",
       "An alias match cannot identify a person. Aliases are unrelated across profiles.",
       on(["default"],(p,i) => {
         const a = p.visits.find(o => o.page === 1)!;
         const b = p.visits.find(o => o.page === 2)!;
-        const first = a.requests.filter(r => pageView(r) && response(r) && r.client !== null);
-        const second = b.requests.filter(r => pageView(r) && response(r) && r.client !== null);
-        const joined = first.some(x => second.some(y => y.client === x.client && y.destination === x.destination));
+        const first = a.requests.filter(pageView);
+        const second = b.requests.filter(pageView);
+        const readable = (r: Row) => response(r) && r.client !== null;
+        const joined = first.some(x => readable(x) && second.some(y => readable(y) && y.client === x.client && y.destination === x.destination));
         const later = p.visits.indexOf(a) > p.visits.indexOf(b) ? a : b;
-        const result = evidence(p,i,later,first.length && second.length ? joined : null);
+        const complete = !!first.length && !!second.length && [...first,...second].every(readable);
+        const result = evidence(p,i,later,joined ? true : complete ? false : null);
         result.rows = [...evidence(p,i,a,null,first).rows,...evidence(p,i,b,null,second).rows];
         return result;
       })));
   }
+  // A contradictory readback remains visible even when the visit cannot
+  // be used to compare traffic.
+  function saved(p: Profile, i: number, o: Observation): Receipt {
+    const next = p.visits[1], telemetry = p.variant === "telemetry-off";
+    const state = telemetry ? next.before?.optOut : next.before?.analytics;
+    const wasSaved = telemetry ? o.after?.optOut === true : o.after?.analytics === false;
+    const read = evidence(p,i,next,state == null ? null : state === telemetry);
+    if (o.confirmed === null || !wasSaved || o.gaps.length) read.result = null;
+    else if (state === !telemetry && next.gaps.every(g => g === "persistence")) read.result = false;
+    read.rows.push("/profiles/" + i + "/visits/0/after", read.path + "/before");
+    return read;
+  }
+  checks.push(challenge("saved-refusal","Was Analytics still off when the settings page reopened?",
+    "The confirmed negative state was read back on reopening.",
+    "A negative result means Analytics read back as enabled. Missing or ambiguous state remains inconclusive.",
+    on(decline,saved)));
   checks.push(challenge("telemetry","Was the separate telemetry opt-out saved on reopening?",
     "The opt-out cookie persisted when a new document opened.",
     "Check the other channels separately. This test does not classify all telemetry submissions.",
-    on(["telemetry-off"],(p,i) => evidence(p,i,p.visits[1],p.visits[1].before?.optOut ?? null))));
+    on(["telemetry-off"],saved)));
   checks.push(challenge("combined","Did GA4 requests appear on the form with GPC already active?",
     "A GA4 request had a response in the GPC plus refusal profile.",
     "An absent match only covers the recorded document window.",
@@ -270,6 +293,8 @@ export function journeyFindings(file: Journey) {
     if (row.variant !== "gpc" && row.variant !== "dnt") return [];
     const cell = (name: keyof typeof measures) => row.cells.find(c => c.key === name)!;
     const view = cell("pageView");
+    const baseline = controls.find(r => r.page === row.page && r.variant === "default")?.cells.find(c => c.key === "pageView");
+    if (!baseline?.yes || baseline.unknown) return [];
     if (view.unknown || view.yes || !view.tested) return [];
     return (["account","stripe"] as const).flatMap(key => {
       const c = cell(key);
@@ -291,21 +316,22 @@ export function journeyFindings(file: Journey) {
       }];
     });
   });
-  const lead = ["prior-id","first-field","withdraw-analytics","withdraw-stripe"]
+  const lead = ["prior-id","reused-id","first-field","withdraw-analytics","withdraw-stripe"]
     .map(k => checks.find(c => c.yes && c.key === k)).find(Boolean);
   const change = differences.find(c => c.channel === "pageView") ?? differences[0];
   const first = controls.find(r => r.variant === "default" && r.page === 1)?.cells[0];
-  const headline = lead ? lead.meaning + " (" + resultText(lead) + " profiles)" : split.length
+  const headline = lead ? lead.meaning + " Profiles with this observation · " + resultText(lead) + "." : split.length
     ? "A browser signal coincided with no observed GA4 page view and continuing traffic on another measured channel."
     : change ? differenceText(change)
     : withGaps ? "Some observations were incomplete. Review the gaps before interpreting the results."
-    : first?.tested ? "On page 1, a recognized analytics or ad request had a 2xx response in " +
-      resultText(first) + " default visits." : "Compare the observed channels across the tested browser conditions.";
+    : first?.tested ? "Default visits to page 1 with a recognized analytics or ad response · " +
+      resultText(first) + "." : "Compare the observed channels across the tested browser conditions.";
   return {
     schema:"sbl-journey-findings/1", headline, plannedVisits:records.length, profiles:file.profiles.length, withGaps,
     checks, controls, differences, split, records,
     limits:[
       "The unit is a fresh browser profile. Visits within a profile share state. They are not independent people.",
+      "Redirects cannot establish contact with a recipient. Incomplete fields cannot establish absence.",
       "The table counts profiles with a 2xx response to a matching request. A missing match is limited to the measured windows and supported formats.",
       "A positive match cannot establish storage, forwarding, purpose or legal compliance. A browser may attach cookies automatically.",
       "Signals are simulated in desktop Chromium. Site behavior can vary by region, browser, timing and experiments. Repeat before attributing a difference."
@@ -342,17 +368,18 @@ export function journeyMarkdown(f: JourneyFindings) {
   }
   lines.push("");
   for (const c of f.checks) {
-    lines.push("## " + c.question,"",resultText(c) + " profiles with this observation.",
+    lines.push("## " + c.question,"","Profiles with this observation · " + resultText(c) + ".",
       c.yes ? c.meaning : c.tested ? "No qualifying example in the evaluated profiles." : "The evidence could not answer this.",
       c.limit,"");
     for (const r of c.records) lines.push("- " + (r.result === null ? "Inconclusive" : r.result ? "Observed" : "Not observed") +
       " · " + [r.path,...r.rows].join(" · "));
     lines.push("");
   }
+  if (f.records.some(r => r.gaps.length || r.promises.length)) lines.push("## Gaps and statements", "");
   for (const r of f.records) {
     if (r.gaps.length) lines.push("- " + r.path + " · " + r.gaps.join(", "));
     for (const q of r.promises) lines.push("- " + r.path + " · statement " + (q.index + 1) + " · " +
-      (q.visible ? "visible" : q.found ? "in document text" : q.found === false ? "no exact match" : "unknown") + ". " + PROMISES[q.kind]);
+      (q.visible ? "visible" : q.found ? "in document text" : q.found === false ? "no text match" : "unknown") + ". " + PROMISES[q.kind]);
   }
   return lines.join("\n");
 }

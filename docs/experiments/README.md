@@ -11,6 +11,23 @@ automatically selects a bounded set of visits. It works in a browser
 without local installation. [Online scope and verification](../online-investigation.md)
 explains the differences from the locally planned studies below.
 
+### Reading older and current journeys
+
+The recorder writes `sbl-journey/2`. Readers also accept `sbl-journey/1`,
+including the pinned Mozilla observations and plans. Findings are derived
+from those inputs. The current reader separates a repeated event ID from a
+changed one, verifies the default before highlighting a signal difference,
+and reports readback on reopening separately from traffic.
+
+Version 2 retains nonstandard HTTP statuses and explicitly recorded
+browser policy blocks. Failed resolution or restricted proxy coverage
+can withhold comparisons. A redirected non-document, non-GA4 row remains
+unconfirmed. An incomplete other-beacon row cannot rule out a field.
+These two row limitations no longer invalidate unrelated channels.
+Regional defaults alone cannot establish which consent state applied.
+Phrase checks ignore case, repeated whitespace and spaces before punctuation.
+Compare measurements from like versions.
+
 ## Verify the example without visiting Mozilla
 
 With Node 26.15.1 in this checkout, run the standalone check. It requires
@@ -183,7 +200,7 @@ activity between documents. A worker serving a cached page request is
 different from a worker making its own request. A 2xx observation cannot
 prove downstream use or exclude all caching.
 
-The recorder recognizes selected beacon formats, the Google tag script,
+The recorder recognizes selected beacon formats, Google Tag Manager’s `/gtm.js` script,
 Mozilla account flow and Stripe routes. It keeps selected GA4 event
 categories, field-presence flags, page region, cookie-name presence,
 approximate lifetimes and elapsed times. Within one profile, only a matching

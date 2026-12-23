@@ -5,7 +5,7 @@ import { parseJsonTextWithPolicy } from "../client-fetch-policy";
 import { sha256BytesHex } from "../sha256";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
 import { countProbeStatusV3 } from "./count-format";
-import { JOURNEY, readJourney, type Journey } from "./journey/evidence";
+import { JOURNEY, LEGACY_JOURNEY, readJourney, type Journey } from "./journey/evidence";
 import { openDownload, type Bundle } from "./online/evidence";
 import { REPORT_LIMIT } from "./journey/plan";
 import { LOCAL_RECORDING, recordedVisit, type ScriptActivity } from "./local-recording";
@@ -117,7 +117,7 @@ export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">
     signal.throwIfAborted();
     return { online, original };
   }
-  if (input?.schema === JOURNEY) {
+  if (input?.schema === JOURNEY || input?.schema === LEGACY_JOURNEY) {
     if (bytes.byteLength > REPORT_LIMIT) throw new Error("Journey file is too large.");
     return {journey:readJourney(input), sha256};
   }

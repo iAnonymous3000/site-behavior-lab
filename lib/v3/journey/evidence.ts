@@ -6,7 +6,8 @@ import { check, bool, distinct, list, number, object, oneOf, optional, text } fr
 import { changesChoice, design, pathFor, planSha256, promiseKind, role, savesSettings, sendsDnt, sendsGpc, variant, VARIANTS,
   type JourneyPlan, type Variant } from "./plan";
 
-export const JOURNEY = "sbl-journey/1";
+export const LEGACY_JOURNEY = "sbl-journey/1";
+export const JOURNEY = "sbl-journey/2";
 export const PAUSE_MS = 6000;
 export const MAX_REQUESTS = 1500;
 export const MAX_ROWS = 192;
@@ -66,7 +67,7 @@ const profile = object({
 export type Profile = ReturnType<typeof profile>;
 
 const readFile = object({
-  schema: oneOf(JOURNEY), site: reducedHost, planSha256: text(/^[a-f0-9]{64}$/),
+  schema: oneOf(LEGACY_JOURNEY, JOURNEY), site: reducedHost, planSha256: text(/^[a-f0-9]{64}$/),
   startedAt: text(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
   chromium: text(/^\d{1,4}(\.\d{1,6}){3}$/),
   pageCount: number(1,6), variants: list(variant,VARIANTS.length,1),
@@ -89,7 +90,12 @@ export function signalObserved(v: Variant, page: Observation) {
     nav.wire.gpc === sendsGpc(v) && nav.wire.dnt === sendsDnt(v);
 }
 
-function validateVisit(p: Profile, o: Observation, site: string) {
+// These rows stay visible. A redirected request has no confirmed recipient
+// and an incomplete beacon cannot establish field absence.
+export const independentRedirect = (r: JourneyRequest) => r.kind !== "ga4" && r.kind !== "document";
+export const partialJourneyFields = (r: JourneyRequest) => r.kind === "other-beacon";
+
+function validateVisit(p: Profile, o: Observation, site: string, current: boolean) {
   distinct(o.gaps);
   distinct(o.promises.map(q => q.index));
   for (const q of o.promises) check(q.visible !== true || q.found === true);
@@ -104,7 +110,7 @@ function validateVisit(p: Profile, o: Observation, site: string) {
   check(o.scroll === null || o.confirmed === null || o.scroll - o.confirmed >= PAUSE_MS || o.gaps.includes("timing"));
   check(o.taggedLinks === null || (o.paymentLinks !== null && o.taggedLinks <= o.paymentLinks));
   check(o.matchedLinks === null || (o.taggedLinks !== null && o.matchedLinks <= o.taggedLinks));
-  validateRequestEvidence(o, site, p.variant);
+  validateRequestEvidence(o, site, p.variant, current ? partialJourneyFields : undefined, current ? "journey" : "legacy");
   if (!o.gaps.length) {
     check(o.status === 200 && o.before && o.after && o.scroll !== null && o.bottom);
     check(o.scroll >= PAUSE_MS - 100 && o.duration - o.scroll >= PAUSE_MS - 100);
@@ -131,8 +137,8 @@ function validateVisit(p: Profile, o: Observation, site: string) {
 
 // Validate shared wire evidence independently of the local recipe's schedule.
 export function validateRequestEvidence(o: Observation, site: string, mode: Variant,
-  partialFields?: (row: JourneyRequest) => boolean, hostedV7 = false) {
-  check(hostedV7 || (o.status ?? 0) <= 599);
+  partialFields?: (row: JourneyRequest) => boolean, format: "journey" | "online" | "legacy" = "legacy") {
+  check(format !== "legacy" || (o.status ?? 0) <= 599);
   distinct(o.requests.map(r => r.position));
   check(o.requests.every((r,i) => !i || r.position > o.requests[i-1].position));
   for (const r of o.requests) {
@@ -146,11 +152,12 @@ export function validateRequestEvidence(o: Observation, site: string, mode: Vari
       !r.firstField && (r.kind === "account-flow" || r.fields.length === 0));
     check(r.fields.every(k => (k==="entrypoint" || k==="campaign") === (r.kind==="account-flow")));
     if (r.queryMarker || r.fragmentMarker) check(r.fields.includes("page-location"));
-    check(hostedV7 || (r.status ?? 0) <= 599);
+    check(format !== "legacy" || (r.status ?? 0) <= 599);
     const blocked = r.delivery === "blocked-csp";
-    if (blocked) check(hostedV7 && r.kind !== "document" && r.owner === "page" && r.wire === null);
+    if (blocked) check(format !== "legacy" && r.kind !== "document" && r.owner === "page" && r.wire === null);
     if (blocked || r.delivery === "unknown") check(r.status === null && r.responded === null);
-    if (!o.gaps.length) check((r.complete || partialFields?.(r)) && r.delivery !== "unknown" && r.delivery !== "redirected" &&
+    if (!o.gaps.length) check((r.complete || partialFields?.(r)) && r.delivery !== "unknown" &&
+      (r.delivery !== "redirected" || (format === "journey" && independentRedirect(r) && r.wire === null)) &&
       (blocked || r.delivery === "local" || r.wire !== null || (r.kind !== "ga4" && r.kind !== "document")));
     check(r.position <= o.requestsSeen && r.started <= o.duration);
     check(r.responded === null || (r.responded >= r.started && r.responded <= o.duration));
@@ -186,7 +193,7 @@ export function readJourney(value: unknown, plan?: JourneyPlan): Journey {
     check(e.variant === p.variant && e.round === p.round && p.visits.length === e.steps.length);
     for (const [j,o] of p.visits.entries()) {
       check(o.role === e.steps[j].role && o.page === e.steps[j].page);
-      validateVisit(p,o,file.site);
+      validateVisit(p,o,file.site,file.schema === JOURNEY);
       if (plan) {
         for (const promise of o.promises) {
           const item = plan.promises[promise.index];

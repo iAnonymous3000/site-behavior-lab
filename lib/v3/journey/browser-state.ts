@@ -15,15 +15,22 @@ export async function browserState(page: Page, plan: Pick<JourneyPlan, "settings
     // cannot attest that the tag acted on it.
     const layer = (window as unknown as {dataLayer?: unknown[]}).dataLayer;
     function last(key: string) {
+      let fallback: boolean | null = null;
+      let scoped = false;
       if (Array.isArray(layer)) {
         for (let i = layer.length - 1; i >= Math.max(0,layer.length - 512); i--) {
           const x = layer[i] as {0?:string;1?:string;2?:Record<string,unknown>} | null;
           if (x?.[0] !== "consent" || (x[1] !== "update" && x[1] !== "default")) continue;
           const v = x[2]?.[key];
-          if (v === "denied" || v === "granted") return v === "granted";
+          if (v !== "denied" && v !== "granted") continue;
+          // A regional default cannot be assigned without geographic
+          // resolution. An explicit update takes precedence over defaults.
+          if (x[1] === "update") return v === "granted";
+          if (x[2] && Object.hasOwn(x[2], "region")) scoped = true;
+          else fallback ??= v === "granted";
         }
       }
-      return null;
+      return scoped || Array.isArray(layer) && layer.length > 512 ? null : fallback;
     }
     const selected = (id?: string | null) => {
       const no = id && document.getElementById(id);
@@ -78,6 +85,7 @@ export async function describePage(page: Page, plan: JourneyPlan, o: Observation
     const need = root.getAttribute("data-needs-consent")?.toLowerCase();
     const banner = document.querySelector("#moz-consent-banner, .moz-consent-banner");
     const normal = (s: string) => s.replace(/\s+/g," ").trim();
+    const joined = (s: string) => normal(s).toLowerCase().replace(/\s+([,.;:!?])/g, "$1");
     const body = document.body?.innerText ?? "";
     const excerpt = normal(body.slice(0,250000));
     // Closed disclosures can contain the text of a promise. Distinguish a
@@ -85,9 +93,10 @@ export async function describePage(page: Page, plan: JourneyPlan, o: Observation
     const walker = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
     let content = "";
     for (let n = walker.nextNode(); n && content.length <= 250000; n = walker.nextNode()) {
-      if (!n.parentElement?.closest("script,style,noscript,template")) content += " " + n.textContent?.slice(0,250001);
+      if (n.parentElement?.closest("script,style,noscript,template")) continue;
+      content += (n.textContent ?? "").slice(0,250001 - content.length);
     }
-    const documentText = normal(content);
+    const documentText = joined(content), renderedText = joined(excerpt);
     const gpc = (navigator as Navigator & {globalPrivacyControl?: boolean}).globalPrivacyControl;
     return {
       region: country && /^[A-Z]{2}$/.test(country) ? country : null,
@@ -96,8 +105,9 @@ export async function describePage(page: Page, plan: JourneyPlan, o: Observation
       gpc: gpc === true, dnt: navigator.doNotTrack === "1",
       title: document.title.slice(0, 512), text: excerpt.slice(0, 16_000),
       matches: questions.map(text => {
-        const visible = excerpt.includes(normal(text)) ? true : body.length > 250000 ? null : false;
-        return { visible, found: visible || documentText.includes(normal(text)) ? true :
+        const needle = joined(text);
+        const visible = needle && renderedText.includes(needle) ? true : body.length > 250000 ? null : false;
+        return { visible, found: visible || !!needle && documentText.includes(needle) ? true :
           content.length > 250000 || visible === null ? null : false };
       })
     };
@@ -109,6 +119,7 @@ export async function describePage(page: Page, plan: JourneyPlan, o: Observation
   o.dnt = evidence.dnt;
   o.promises = promises.map(({index,kind}, i) => ({ index, kind, ...evidence.matches[i] }));
   // Page text is a transient input and never part of the journey file.
+  if (!evidence.text && !isChallengeTitle(evidence.title) && !o.gaps.includes("state")) o.gaps.push("state");
   return !!evidence.text && !isChallengeTitle(evidence.title) && classifyPageSubject({
     pageTitle: evidence.title, pageText: evidence.text, status: o.status,
     totalRequests: o.requestsSeen, navigationSettled: true

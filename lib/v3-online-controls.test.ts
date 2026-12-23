@@ -187,3 +187,33 @@ test("online navigation preserves a nonstandard status and honors challenge or b
     assert.ok(!visit.observed.gaps.includes("closed"));
   }
 });
+
+test("a regional default is unknown until updated and hidden inline policy text is not visible text", { timeout: 25_000 }, async t => {
+  const { browserState, describePage } = await import("./v3/journey/browser-state");
+  const { passivePlan } = await import("./v3/journey/plan");
+  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(), ...partitionedStorageProfileV3() });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const aliases = new ProfileAliases();
+  t.after(() => aliases.dispose());
+  const page = await fixture(context,
+    '<p style="text-transform:uppercase">We protect visitor data.</p>' +
+    '<details><summary>Policy</summary>We never share data with <a>our partners</a>, even when you ask.</details>' +
+    '<script>window.dataLayer=[["consent","default",{analytics_storage:"granted",ad_storage:"denied"}],' +
+    '["consent","default",{analytics_storage:"denied",region:["DE"]}]]</script>');
+  const plan = passivePlan([url]);
+  const before = await browserState(page, plan, aliases);
+  assert.equal(before.mode.analytics, null);
+  assert.equal(before.mode.ads, false);
+  await page.evaluate('window.dataLayer.push(["consent","update",{analytics_storage:"granted"}])');
+  assert.equal((await browserState(page, plan, aliases)).mode.analytics, true);
+  const o = blankVisit("entry", { role: "page", page: 1 }).observed;
+  o.status = 200;
+  plan.promises = ["We protect visitor data.", "We never share data with our partners, even when you ask."].map(
+    phrase => ({ path: "/", kind: "no-cookies", phrase }));
+  assert.ok(await describePage(page, plan, o));
+  assert.deepEqual(o.promises.map(p => [p.found, p.visible]), [[true, true], [true, false]]);
+  await page.evaluate("document.body.replaceChildren()");
+  assert.equal(await describePage(page, plan, o), false);
+  assert.ok(o.gaps.includes("state"));
+});

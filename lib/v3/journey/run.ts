@@ -11,7 +11,7 @@ import { partitionedStorageProfileV3 } from "../scanner/chromium-profile";
 import { buildArmContextOptionsV3 } from "../scanner/run-arm";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { browserState, choose, describePage } from "./browser-state";
-import { choiceSaved, JOURNEY, PAUSE_MS, readJourney, signalObserved, type Gap, type Observation, type Profile } from "./evidence";
+import { choiceSaved, JOURNEY, partialJourneyFields, PAUSE_MS, readJourney, signalObserved, type Gap, type Observation, type Profile } from "./evidence";
 import { changesChoice, design, parsePlan, pathFor, planSha256, savesSettings, sendsDnt, sendsGpc, steps,
   type JourneyPlan, type Step, type Variant } from "./plan";
 import { ProfileAliases } from "./reduce";
@@ -51,7 +51,9 @@ async function observe(page: Page, plan: JourneyPlan, o: Observation, v: Variant
   } : null;
   if (markers) { url.searchParams.set("sbl_check",markers.query); url.hash = markers.fragment; }
   let stage: Gap = "navigation";
-  const trace = await startTrace(page,o,url.hostname,aliases,plan.settings,markers,reason => mark(o,reason));
+  const trace = await startTrace(page,o,url.hostname,aliases,plan.settings,markers,reason => mark(o,reason), {
+    localJourney: true, partialFields: partialJourneyFields, incomplete: () => mark(o, "requests")
+  });
   const snapshot = () => browserState(page,plan,aliases);
   page.on("popup", popup => { mark(o,"wrong-page"); void popup.close().catch(() => {}); });
   page.on("crash", () => mark(o,"closed"));
@@ -59,14 +61,15 @@ async function observe(page: Page, plan: JourneyPlan, o: Observation, v: Variant
   try {
     signal.throwIfAborted();
     const nav = await page.goto(url.href,{waitUntil:"domcontentloaded",timeout: 20000});
-    o.status = nav?.status() || null;
+    const status = nav?.status();
+    o.status = status !== undefined && Number.isInteger(status) && status >= 100 && status <= 999 ? status : null;
     if (o.status !== 200) { mark(o,"navigation"); return; }
     await wait(PAUSE_MS,undefined,{signal});
     // Fail closed before interaction. A redirect to another origin or a
     // different settings document cannot silently inherit permission.
     if (page.url() !== url.href) { mark(o,"wrong-page"); return; }
     stage = "state";
-    if (!await describePage(page,plan,o)) { mark(o,"challenge"); return; }
+    if (!await describePage(page,plan,o)) { if (!o.gaps.includes("state")) mark(o,"challenge"); return; }
     o.before = await snapshot();
     const settings = o.role === "settings" || o.role === "opt-out";
     const expectSaved = o.role !== "prior" && (savesSettings(v) || v === "telemetry-off");

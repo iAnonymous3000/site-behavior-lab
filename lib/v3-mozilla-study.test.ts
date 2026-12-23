@@ -65,7 +65,7 @@ test("the reproducible results include both negative controls and the pre-existi
   const {result}=studyAssets("controls");
   const counted=Object.fromEntries(result.checks.map(c=>[c.key,[c.yes,c.tested]]));
   assert.deepEqual(counted,{
-    "prior-id":[2,2],"open-scroll":[2,2],reopen:[0,2],"first-field":[4,4],"field-control":[4,4],
+    "prior-id":[2,2],"reused-id":[0,2],"saved-refusal":[2,2],"open-scroll":[2,2],reopen:[0,2],"first-field":[4,4],"field-control":[4,4],
     untouched:[0,2],preselected:[10,10],"pre-choice":[10,10],advertising:[2,2],
     "refusal-cookie":[2,2],"cross-page":[2,2],telemetry:[2,2],combined:[0,2],
     "queryMarker-1":[2,2],"fragmentMarker-1":[0,2],"attribution-2":[6,6],"link-control-2":[0,2],
@@ -95,4 +95,18 @@ test("a missing signal, uncertain ID or unobservable visit cannot turn into a ve
   assert.equal(facts.checks.find(c=>c.key==="prior-id")?.unknown,2);
   assert.equal(facts.differences.filter(c=>c.variant==="dnt").length,0);
   assert.equal(facts.split.filter(c=>c.variant==="dnt").length,0);
+});
+
+test("a signal split requires positive complete GA4 controls for the same page", () => {
+  const { file } = studyAssets("controls");
+  const split = () => journeyFindings(readJourney(file)).split;
+  assert.ok(split().length > 0);
+  const controls = file.profiles.filter(p => p.variant === "default");
+  controls[0].visits[0].gaps.push("requests");
+  assert.equal(split().length, 0);
+  controls[0].visits[0].gaps.pop();
+  for (const p of controls) for (const v of p.visits) {
+    for (const r of v.requests) r.events = r.events.filter(e => e !== "page_view");
+  }
+  assert.equal(split().length, 0);
 });

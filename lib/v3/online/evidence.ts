@@ -69,7 +69,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   distinct(o.gaps);
   if (visit.detail?.review?.incompleteRoutes !== undefined) check(version === ONLINE_VERSION);
   if (visit.detail?.scrollMoved !== undefined) check(version === ONLINE_VERSION && o.scroll !== null);
-  validateRequestEvidence(o, site, mode, hasPartialFields(version) ? row => partialBeaconFields(visit, row) : undefined, version === ONLINE_VERSION);
+  validateRequestEvidence(o, site, mode, hasPartialFields(version) ? row => partialBeaconFields(visit, row) : undefined, version === ONLINE_VERSION ? "online" : "legacy");
   verifyDetail(visit);
   validateReview(visit);
   for (const [source, state] of [[visit.beforeChoice, o.before], [visit.afterChoice, o.after]] as const) {
