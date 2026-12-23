@@ -62,27 +62,14 @@
   width: 100%;
 }
 
-/* Sticky to the PAGE, not to the wrapper.
- *
- * `overflow-x: auto` on .siteTableWrap computes overflow-y to auto, which makes
- * the wrapper the scroll container for anything sticky inside it. With no height
- * constraint that container never scrolls, so `top: 0` was a no-op and the column
- * labels left the viewport around row twelve of a hundred and five -- on a table
- * whose entire purpose is sorting by those columns. Offsetting from the shared
- * top-bar height parks the header just under the site chrome instead.
- *
- * Only above the stacking breakpoint. --topbar-h becomes 96px at <=720px, and
- * that is exactly where the rows stack into cards and `thead` is hidden, so the
- * mobile value of the token never reaches this rule. Correct, but correct by
- * arrangement rather than by construction: do not "fix" the offset to match the
- * two-row bar. */
+/* The wrapper does not scroll. The column headings stick to the top
+ * of the viewport until the mobile layout replaces them. */
 .siteTable thead th {
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
   padding: 0;
   position: sticky;
   text-align: left;
-  top: calc(var(--topbar-h) - 1px);
   z-index: 1;
 }
 
@@ -142,14 +129,6 @@
   background: var(--surface-2);
 }
 
-/* The tone stays a hairline on the row's leading edge: the headline sentence
-   beside it carries the finding in words, so this is emphasis, not the only
-   channel. */
-.siteTable tbody tr:global(.tone-alarm) { box-shadow: inset 3px 0 0 var(--sig-loud); }
-.siteTable tbody tr:global(.tone-warn) { box-shadow: inset 3px 0 0 var(--sig-warn); }
-.siteTable tbody tr:global(.tone-info) { box-shadow: inset 3px 0 0 var(--sig-info); }
-.siteTable tbody tr:global(.tone-calm) { box-shadow: inset 3px 0 0 var(--sig-ok); }
-
 /* globals.css styles bare `th` as a column header: uppercase, 11px, tracked
    out, muted. That is right for a header row and wrong for a row header, and it
    leaked in here because the selector is unqualified. Reset explicitly rather
@@ -163,6 +142,13 @@
   text-align: left;
   text-transform: none;
   width: 44%;
+}
+
+/* Fixed print layout measures columns from the first row of headers. */
+@media print {
+  .siteTable thead th:first-child {
+    width: 44%;
+  }
 }
 
 /* Fixed shares for the counts so the numbers line up in a column a reader can

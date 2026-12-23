@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
-import { publishedReportCorrections } from "./published-report-corrections";
 import { siteHistoryLookCloserHrefFrom } from "./report-site-history";
 import { reportActivation } from "./report-trust";
 import { makePublicSingleReportV2R2 } from "./scan-report-v2-r2-fixtures";
@@ -16,16 +15,15 @@ const THIRD = "20260723-cccccccccccccccccccccccccccccccc";
 test("only a public, attributable archive report can offer a newer visit", () => {
   const report = makePublicSingleReportV2R2();
   const href = `/v3/reports/${OTHER}`;
-  const render = (permanent: boolean) => renderTsxComponent("app/_components/report-page-context.tsx", "ReportPageContext", {
-    corrections: publishedReportCorrections(ID),
+  const render = (permanent: boolean) => renderTsxComponent("app/_design/record-block.tsx", "ReportRecordLinks", {
     id: ID,
-    identity: "Archived visit",
     newerReport: createElement("a", { href }, "Newer visit"),
     permanent,
     reportUrl: `https://example.org/reports/${ID}/`,
     view: viewFromV2(report, 2)
   });
   assert.equal(render(true).includes(href), true);
+  assert.ok(render(true).indexOf("Report an evidence problem") < render(true).indexOf("Newer visit"));
   assert.equal(render(false).includes(href), false);
   report.run.subject.requested = { ...report.run.subject.requested, origin: "https://{label}.example.com" };
   assert.equal(render(true).includes(href), false);

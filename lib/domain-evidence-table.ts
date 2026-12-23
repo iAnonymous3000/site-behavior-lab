@@ -139,7 +139,7 @@ export function buildDomainEvidenceTable(
   return {
     state,
     matched: domains.length,
-    countLabel: plural(recorded.length, "recorded domain"),
+    countLabel: plural(recorded.length, "recorded domain") + (label ? ` · ${label} visit` : ""),
     caption: DOMAIN_TABLE_NEW_COPY.caption(label),
     whenColumn,
     rows,

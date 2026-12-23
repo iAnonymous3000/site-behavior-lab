@@ -661,8 +661,8 @@
   }
 
 
-  /* A two-visit figure can be taller than what is left of a page: it may
-     break between rows, never inside one. */
+  /* Browser print of the interactive report can split a figure between
+     visits. The dedicated printable route keeps the figure together. */
   .da .a-plate {
     border: 0.75pt solid #000;
     padding: 3mm 5mm;
@@ -721,9 +721,7 @@
     break-inside: avoid;
   }
 
-  /* A two-visit figure breaks between its visits and nowhere inside one: each
-     visit's label and rows are one block. A single visit's rows may still
-     break between rows, since one visit can be taller than a page leaves. */
+  /* Keep the label and rows of each paired visit in one block. */
   .da .a-visit.is-one-of-two {
     break-inside: avoid;
   }

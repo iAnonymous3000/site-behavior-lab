@@ -433,12 +433,8 @@ body:has(.da) {
   margin: 14px 0 0;
 }
 
-/* On screen the record opens the page: the site is the largest type, with
-   the visit and the requested address under it as label over value. The
-   report id (4th pair), the digest (5th) and the scanner (last) are the
-   receipt's on screen and stay in the markup for paper. A format note that
-   is a row of the record (record-block.tsx) is the 6th pair of seven and is
-   shown under the address. */
+/* On screen the receipt carries the ID, digest and scanner. The format
+   row belongs under the address even when a local file has no ID or digest. */
 @media screen {
   /* The rule and the small type above are paper's. */
   .da.da.da .report-identity {
@@ -506,16 +502,17 @@ body:has(.da) {
     grid-area: 3 / 2;
   }
 
-  .da.da.da .a-rec :is(dt, dd):is(:nth-of-type(4), :nth-of-type(5), :last-of-type) {
+  .da.da.da .a-rec :is(.a-record-id, .a-record-digest, .a-record-scanner),
+  .da.da.da .a-rec :is(.a-record-id, .a-record-digest, .a-record-scanner) + dd {
     display: none;
   }
 
-  .da.da.da .a-rec dt:nth-of-type(6) {
+  .da.da.da .a-rec .a-record-schema {
     grid-area: 4 / 1 / auto / -1;
     margin-top: 8px;
   }
 
-  .da.da.da .a-rec dd:nth-of-type(6) {
+  .da.da.da .a-rec .a-record-schema + dd {
     grid-area: 5 / 1 / auto / -1;
   }
 
@@ -1252,12 +1249,12 @@ body:has(.da) {
     grid-area: 4 / 1 / auto / -1;
   }
 
-  .da.da.da .a-rec dt:nth-of-type(6) {
+  .da.da.da .a-rec .a-record-schema {
     grid-area: 5 / 1;
     margin-top: 4px;
   }
 
-  .da.da.da .a-rec dd:nth-of-type(6) {
+  .da.da.da .a-rec .a-record-schema + dd {
     grid-area: 5 / 2;
     margin-top: 4px;
   }
@@ -1347,27 +1344,27 @@ body:has(.da) {
      is placed last and spans the width. */
   .da.da .a-rec dt:nth-of-type(1),
   .da.da .a-rec dt:nth-of-type(1) + dd,
-  .da.da .a-rec dt:nth-of-type(4),
-  .da.da .a-rec dt:nth-of-type(4) + dd {
+  .da.da .a-rec .a-record-id,
+  .da.da .a-rec .a-record-id + dd {
     grid-column: 1;
   }
 
   .da.da .a-rec dt:nth-of-type(2),
   .da.da .a-rec dt:nth-of-type(2) + dd,
-  .da.da .a-rec dt:nth-of-type(6),
-  .da.da .a-rec dt:nth-of-type(6) + dd {
+  .da.da .a-rec .a-record-schema,
+  .da.da .a-rec .a-record-schema + dd {
     grid-column: 2;
   }
 
   .da.da .a-rec dt:nth-of-type(3),
   .da.da .a-rec dt:nth-of-type(3) + dd,
-  .da.da .a-rec dt:nth-of-type(7),
-  .da.da .a-rec dt:nth-of-type(7) + dd {
+  .da.da .a-rec .a-record-scanner,
+  .da.da .a-rec .a-record-scanner + dd {
     grid-column: 3;
   }
 
-  .da.da .a-rec dt:nth-of-type(5),
-  .da.da .a-rec dt:nth-of-type(5) + dd {
+  .da.da .a-rec .a-record-digest,
+  .da.da .a-rec .a-record-digest + dd {
     grid-column: 1 / -1;
     order: 1;
   }

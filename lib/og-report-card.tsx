@@ -3,6 +3,7 @@ import { publishedReportCorrections } from "./published-report-corrections";
 import {
   HEADLINE_KICKER,
   buildReportHeadline,
+  statsVisit,
   type ReportHeadline,
   type ReportHeadlineStat
 } from "./report-headline";
@@ -116,6 +117,7 @@ export function buildReportCardLayout(view: ReportView) {
     subhead: buildReportCardSubhead(view, headline, (text) =>
       text.length <= OG_REPORT_SUBHEAD_MAX_CHARACTERS && lineCount(text, "sans400", 22, CARD_TEXT_WIDTH) <= 3
     ),
+    statsVisit: headline.semantic.runScope === "pair" || !headline.stats.length ? null : statsVisit(view, headline.focusArm),
     stats: buildReportCardStats(headline)
   };
 }
@@ -186,25 +188,29 @@ export function renderReportCard(view: ReportView): ImageResponse {
         <div style={{ display: "flex", marginTop: 16, fontSize: 22, lineHeight: "30px", color: SLATE }}>{card.subhead}</div>
 
         {card.stats.length > 0 && (
-          // A rule across the text width, 24 px above the numerals, anchors the
-          // foot row when the sentence is short.
-          <div style={{ display: "flex", marginTop: "auto", paddingTop: 24, borderTop: `1px solid ${RULE}` }}>
-            {card.stats.map((stat, index) => (
-              <div key={stat.label} style={{ display: "flex", flexDirection: "column", marginLeft: index === 0 ? 0 : 48 }}>
-                <div style={{ display: "flex", fontFamily: "STIX Two Text", fontWeight: 500, fontSize: 40, lineHeight: "44px" }}>
-                  {/* STIX Two Text has no "≥" (it is in STIX Two Math), so the
-                      sign is set in Atkinson and the figure in STIX, as the
-                      browser does on the site. */}
-                  {String(stat.value).match(/^[^0-9]+/) && (
-                    <span style={{ fontFamily: "Atkinson Hyperlegible Next", fontWeight: 400 }}>
-                      {String(stat.value).match(/^[^0-9]+/)![0]}
-                    </span>
-                  )}
-                  <span>{String(stat.value).replace(/^[^0-9]+/, "")}</span>
+          // A single-visit caption fits in the existing space above the numerals.
+          <div style={{ display: "flex", flexDirection: "column", marginTop: "auto", borderTop: `1px solid ${RULE}` }}>
+            <div style={{ display: "flex", height: 24, fontSize: 18, lineHeight: "24px", color: SLATE }}>
+              {card.statsVisit ? `Figures from the “${card.statsVisit}” visit` : ""}
+            </div>
+            <div style={{ display: "flex" }}>
+              {card.stats.map((stat, index) => (
+                <div key={stat.label} style={{ display: "flex", flexDirection: "column", marginLeft: index === 0 ? 0 : 48 }}>
+                  <div style={{ display: "flex", fontFamily: "STIX Two Text", fontWeight: 500, fontSize: 40, lineHeight: "44px" }}>
+                    {/* STIX Two Text has no "≥" (it is in STIX Two Math), so the
+                        sign is set in Atkinson and the figure in STIX, as the
+                        browser does on the site. */}
+                    {String(stat.value).match(/^[^0-9]+/) && (
+                      <span style={{ fontFamily: "Atkinson Hyperlegible Next", fontWeight: 400 }}>
+                        {String(stat.value).match(/^[^0-9]+/)![0]}
+                      </span>
+                    )}
+                    <span>{String(stat.value).replace(/^[^0-9]+/, "")}</span>
+                  </div>
+                  <div style={{ display: "flex", fontSize: 20, lineHeight: "26px" }}>{stat.label}</div>
                 </div>
-                <div style={{ display: "flex", fontSize: 20, lineHeight: "26px" }}>{stat.label}</div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -231,7 +237,7 @@ export function buildReportCardAttribution(view: ReportView, domain = buildRepor
   const scanDate = date && !Number.isNaN(date.getTime())
     ? date.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" })
     : "date not recorded";
-  return `${truncate(domain, 42)} · ${view.reportType === "comparison" ? "latest visit" : "scanned"} ${scanDate}`;
+  return `${truncate(domain, 42)} · ${view.reportType === "comparison" ? "visited" : "scanned"} ${scanDate}`;
 }
 
 /**

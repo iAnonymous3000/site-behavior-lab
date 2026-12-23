@@ -171,7 +171,7 @@
   display: block;
 }
 
-.da.da.da .report-grid :is(.data-section, .side-card, .viz-card, .warnings) h2,
+.da.da.da .report-grid :is(.data-section, .side-card, .viz-card, .warnings) :is(h2, .visit-section-title),
 .da.da.da .report-grid .comparison-card h2 {
   margin: 0;
   font: var(--a-w-title) var(--a-t-h3) / 1.2 var(--a-serif);
@@ -186,7 +186,7 @@
   letter-spacing: 0;
 }
 
-.da.da.da .report-grid :is(.data-section, .side-card) > :is(.section-heading, h2) {
+.da.da.da .report-grid :is(.data-section, .side-card) > :is(.section-heading, :is(h2, .visit-section-title)) {
   grid-column: 1;
   grid-row: 1;
 }
@@ -1187,7 +1187,7 @@
   margin: 22px 0 0;
 }
 
-.da.da.da .report-grid .state-change-disclosure h3 {
+.da.da.da .report-grid .state-change-disclosure :is(h3, h4) {
   margin: 0;
   font: 600 var(--a-t-body) / 1.3 var(--a-sans);
 }
@@ -1224,7 +1224,7 @@
   display: contents;
 }
 
-.da.da.da .report-grid .causal-graph-card > .section-heading > h2 {
+.da.da.da .report-grid .causal-graph-card > .section-heading > :is(h2, .visit-section-title) {
   grid-column: 1;
   grid-row: 1;
 }
@@ -1426,7 +1426,7 @@
   .da.da.da .report-grid .causal-graph-card > .section-heading > .muted,
   .da.da.da .report-grid .causal-graph-card > .attribution-coverage-note,
   .da.da.da .report-grid .causal-graph-card .attribution-coverage,
-  .da.da.da .report-grid .causal-graph-card > .section-heading > h2 {
+  .da.da.da .report-grid .causal-graph-card > .section-heading > :is(h2, .visit-section-title) {
     grid-column: 1;
     grid-row: auto;
   }
@@ -1449,6 +1449,17 @@
   .da.da.da .report-grid .attribution-edge-control {
     grid-template-columns: minmax(0, 1fr) auto;
     min-height: 44px;
+  }
+
+  .da.da.da.printable-report .report-grid .attribution-edge-control {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .da.da.da.printable-report .report-grid .attribution-edge-meta {
+    grid-column: 1;
+    grid-row: 2;
+    white-space: normal;
+    padding-left: 8px;
   }
 
   .da.da.da .report-grid .attribution-edge-control .a-marks {

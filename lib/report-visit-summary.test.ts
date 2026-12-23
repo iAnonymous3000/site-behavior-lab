@@ -512,13 +512,11 @@ test("where a visit ran from is named in words for every admitted egress label",
 test("the board states the summary right after its bottom line, and the header keeps its place", () => {
   const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const context = source("app/_components/report-page-context.tsx");
-  const header = context.slice(context.indexOf('<header className="report-identity">'), context.indexOf("</header>"));
-  // The verdict keeps the place it had: the header gains nothing, and loses
-  // only its machine-worded quality line, whose "recorded by the scanner" or
-  // "derived from status and warnings" is the receipt's to state, per visit.
+  const header = source("app/_design/record-block.tsx");
   assert.doesNotMatch(context, /<ReportVisitSummaryBlock|buildReportVisitSummary\(|report-url-landed/);
   assert.doesNotMatch(header, /runQualitySummary|report-identity-quality/);
-  assert.match(header, /<p className="report-identity-when">\{formatTimestamp\(run\.startedAt \?\? view\.scannedAt\)\}<\/p>/);
+  assert.match(header, /const started = run\.startedAt \?\? view\.scannedAt;/);
+  assert.match(header, /<time dateTime=\{started \?\? undefined\}>\{readableVisitStart\(started\)/);
   assert.match(context, /<ReceiptFact term="Run quality"><span>\{runQualitySummary\(run\)\}<\/span><\/ReceiptFact>/);
 
   // The board renders it directly after the bottom-line card, before every

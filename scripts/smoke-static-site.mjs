@@ -815,15 +815,29 @@ async function main() {
     await expectCardCount(page, Math.min(archivePageSize, matchingDomainCount));
     pass("static archive search filters reports");
 
-    await page.getByLabel("Report type").selectOption("comparison");
-    const matchingComparisonCount = manifest.reports.filter(
-      (report) => report.reportType === "comparison" && searchableReportText(report).includes(firstReport.domain.toLowerCase())
-    ).length;
-    await expectCardCount(page, Math.min(archivePageSize, matchingComparisonCount));
-    pass("static archive type filter combines with search");
+    for (const [label, field] of [["Report type", "reportType"], ["Device", "device"]]) {
+      const values = new Set(manifest.reports.map(report => report[field]));
+      const control = page.locator(".static-gallery-controls").getByLabel(label);
+      if (values.size > 1) {
+        await control.selectOption(firstReport[field]);
+        const count = manifest.reports.filter(
+          report => report[field] === firstReport[field] && searchableReportText(report).includes(firstReport.domain.toLowerCase())
+        ).length;
+        await expectCardCount(page, Math.min(archivePageSize, count));
+        await control.selectOption("all");
+      } else if (await control.count()) fail(`redundant archive filter ${label}`);
+    }
+    pass("static archive only offers filters with more than one option");
 
     await page.getByLabel("Search reports").fill("");
-    await page.getByLabel("Report type").selectOption("all");
+    await page.getByLabel("Sort reports").selectOption("trackers");
+    const top = page.locator(".static-report-card").first();
+    const highest = Math.max(...manifest.reports.map(report => report.metrics.knownTrackerRequests));
+    await expectText(top.locator(".static-report-meta"), highest.toLocaleString("en-US") + " catalogued service request");
+    const topSite = await top.locator("strong").innerText();
+    if (!topSite || !manifest.reports.some(report => report.metrics.knownTrackerRequests === highest && report.domain === topSite)) {
+      fail("archive cards should lead with the site name and show the sort count");
+    }
     await page.getByLabel("Sort reports").selectOption("thirdParty");
     await expectCardCount(page, Math.min(archivePageSize, manifest.reports.length));
     while ((await page.getByRole("button", { name: /Show \d+ more reports/ }).count()) > 0) {
@@ -845,8 +859,10 @@ async function main() {
     await page.locator(".static-compare-upload input").nth(0).setInputFiles(singleReportFixture);
     await page.locator(".static-compare-upload input").nth(1).setInputFiles(singleReportFixture);
     await page.waitForFunction(
-      (name) =>
-        [...document.querySelectorAll(".compare-upload-label")].filter((label) => label.textContent?.trim() === name).length === 2,
+      (name) => {
+        const labels = [...document.querySelectorAll(".compare-upload-label")].map(label => label.textContent?.trim());
+        return labels[0] === "Before file · " + name && labels[1] === "After file · " + name;
+      },
       path.basename(singleReportFixture)
     );
     await page.getByRole("button", { name: "Compare files" }).click();
@@ -859,7 +875,7 @@ async function main() {
     await page.waitForFunction(
       ([beforeName, afterName]) => {
         const labels = [...document.querySelectorAll(".compare-upload-label")].map((label) => label.textContent?.trim());
-        return labels[0] === beforeName && labels[1] === afterName;
+        return labels[0] === "Before file · " + beforeName && labels[1] === "After file · " + afterName;
       },
       [path.basename(rescanReportFixture), path.basename(singleReportFixture)]
     );

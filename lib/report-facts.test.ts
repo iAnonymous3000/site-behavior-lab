@@ -9,6 +9,7 @@ import {
   comparisonExactClaimDeltaBlockers,
   comparisonSupportsExactClaimDelta,
   hostCatalogMatchScope,
+  identifiedHostCatalogMatchLabel,
   comparisonSupportsStorageDelta,
   retainedCountLabel,
   type RunFacts
@@ -1055,6 +1056,7 @@ test("a host's catalog label is scoped to the requests that carry it", () => {
 
   const host = facts.arms?.baseline.identity.hosts.find((entry) => entry.host === "{label}.google.com");
   assert.ok(host);
+  assert.match(identifiedHostCatalogMatchLabel(host) ?? "", /catalog match on 1 of 9 requests/);
   // A visit with requests and no match counts beside one that is fully matched.
   assert.equal(
     hostCatalogMatchScope([

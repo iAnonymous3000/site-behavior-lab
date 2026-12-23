@@ -1,5 +1,5 @@
 "use client";
-import { useEvidenceIds, usePrintVisit } from "./print-mode";
+import { VisitSectionHeading, useEvidenceIds, usePrintVisit } from "./print-mode";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, Database, Fingerprint, Radar } from "lucide-react";
@@ -147,6 +147,9 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
     [domains, query]
   );
   const shown = filtered.slice(0, printComplete ? PRINT_ROW_CAPS.domains : 100);
+  const filterNotice = query.trim()
+    ? `This domain table is filtered and shows ${shown.length.toLocaleString("en-US")} of ${plural(domains.length, "recorded domain")}.`
+    : null;
 
   useEffect(() => {
     if (!evidenceTarget) return;
@@ -163,12 +166,13 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
     return (
       <details id={evidenceId("domain-evidence")} ref={detailsRef} className="data-section disclosure" open>
         <summary className="section-heading">
-          <h2>Domain evidence</h2>
+          <VisitSectionHeading>Domain evidence</VisitSectionHeading>
           <span className="count-badge" role="status" aria-live="polite">
             {table.matched === domains.length ? plural(domains.length, "recorded domain") : `${table.matched} of ${domains.length} recorded domains`}
           </span>
           <ChevronDown className="disclosure-chevron" size={16} aria-hidden="true" />
         </summary>
+        {filterNotice && <p className="print-only">{filterNotice}</p>}
         {table.notes.length > 0 && (
           <div className="ev-limits">
             {table.notes.map((note) => <p className="a-lim" key={note}>{note}</p>)}
@@ -203,9 +207,9 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
               {table.rows.map((row) => (
                 <tr className={row.site ? "is-site" : undefined} key={row.recordedHost}>
                   <td className="a-h">{row.host}<AliasEvidence aliases={aliases.get(row.recordedHost)} /></td>
-                  <td className="a-num">{row.requests.toLocaleString("en-US")}</td>
-                  <td className="a-t"><TimeStrip ticks={row.ticks} label={row.stripLabel} /></td>
-                  <td className="a-c">{row.catalogMatch ?? <span className="a-q">{aliases.has(row.recordedHost) ? "No direct host match" : "No catalog match"}</span>}</td>
+                  <td className="a-num" data-l="Requests">{row.requests.toLocaleString("en-US")}</td>
+                  <td className="a-t" data-l={table.whenColumn}><TimeStrip ticks={row.ticks} label={row.stripLabel} /></td>
+                  <td className="a-c" data-l="Catalog match">{row.catalogMatch ?? <span className="a-q">{aliases.has(row.recordedHost) ? "No direct host match" : "No catalog match"}</span>}</td>
                   <td className="a-e a-x" data-l="Role">{row.role}</td>
                   <td className="a-x" data-l="Resource types">{row.resourceTypes}</td>
                 </tr>
@@ -222,6 +226,7 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
   }
 
   const paperLimits = [
+    ...(filterNotice ? [filterNotice] : []),
     ...(filtered.length > 0 && facts.evidence.requests.state === "censored"
       ? ["These are retained domain rows, not a complete inventory."] : []),
     ...(filtered.length > 0 && !facts.subject.describesSubject
@@ -230,8 +235,8 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
   return (
     <details id={evidenceId("domain-evidence")} ref={detailsRef} className="data-section disclosure" open>
       <summary className="section-heading">
-        <h2>Domain evidence</h2>
-        <span className="count-badge">{plural(domains.length, "recorded domain")}</span>
+        <VisitSectionHeading>Domain evidence</VisitSectionHeading>
+        <span className="count-badge" role="status">{filtered.length === domains.length ? plural(domains.length, "recorded domain") : `${filtered.length} of ${plural(domains.length, "recorded domain")}`}</span>
         <ChevronDown className="disclosure-chevron" size={16} aria-hidden="true" />
       </summary>
       <div className="section-tools disclosure-tools">
@@ -459,7 +464,7 @@ function RequestTable({
       }}
     >
       <summary className="section-heading">
-        <h2>Request log</h2>
+        <VisitSectionHeading>Request log</VisitSectionHeading>
         <span className="count-badge" role="status" aria-live="polite">
           {filtered.length === requests.length
             ? plural(requests.length, "recorded request")
@@ -603,6 +608,7 @@ function RequestTable({
         )}
       {printComplete && <p className="print-row-key">Request references name this visit's retained JSON rows in order (B = baseline, V = variant, S = single). R0001 is the first request row.</p>}
       {printComplete && filtersActive && <p className="print-row-key">{printedFilterLine(shown.length, requests.length)}</p>}
+      {!printComplete && filtersActive && <p className="print-only">This request log is filtered and shows {shown.length.toLocaleString("en-US")} of {plural(requests.length, "retained row")}.</p>}
       <div
         className={`table-wrap request-table${hasPhases ? " has-phase-column" : ""}`}
         role="region"

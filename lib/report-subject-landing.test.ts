@@ -159,8 +159,8 @@ test("comparisons label the arm that landed elsewhere and state an identical pai
 
 test("the permalink states the landing in its identity block and receipt, and labels both addresses", () => {
   const context = source("app/_components/report-page-context.tsx");
-  const identity = context.slice(context.indexOf('<header className="report-identity">'), context.indexOf("</header>"));
-  assert.match(identity, /Requested address<\/span>\s*\{displayPublicUrl\(run\.conditions\.requestedUrl\)\}/);
+  const identity = source("app/_design/record-block.tsx");
+  assert.match(identity, /<dt>Requested address<\/dt>[\s\S]*?displayPublicUrl\(run\.conditions\.requestedUrl\)/);
   assert.match(identity, /\{crossSiteLandingLines\(view\)\.map\(/);
   const receipt = context.slice(context.indexOf("function RunReceipt"));
   assert.match(receipt, /const landingNote = crossSiteLandingNote\(run\);/);

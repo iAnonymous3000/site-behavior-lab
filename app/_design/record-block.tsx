@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { reportActivation } from "@/lib/report-trust";
 import { crossSiteLandingLines } from "@/lib/report-subject-landing";
 import { readableVisitStart, unshownVisitStart } from "@/lib/visit-timestamp";
@@ -81,7 +81,7 @@ export function ReportRecord({
           </SiteHeading>
         </dd>
         {/* The row is named for the visit the timestamp belongs to, never the pair. */}
-        <dt>{runVisitLabel(run)}</dt>
+        <dt>{recordVisitLabel(view)}</dt>
         {/* An opened file can hold any string here; only an instant is formatted, as the header does. */}
         <dd><time dateTime={started ?? undefined}>{readableVisitStart(started) ?? unshownVisitStart(started)}</time></dd>
         <dt>Requested address</dt>
@@ -97,7 +97,7 @@ export function ReportRecord({
         </dd>
         {id && (
           <>
-            <dt>Report ID</dt>
+            <dt className="a-record-id">Report ID</dt>
             <dd className="a-mono">
               {dash > 0 ? <><span>{id.slice(0, dash)}</span><wbr /><span>{id.slice(dash)}</span></> : <span>{id}</span>}
             </dd>
@@ -105,7 +105,7 @@ export function ReportRecord({
         )}
         {evidenceSha256 && (
           <>
-            <dt>Evidence SHA-256</dt>
+            <dt className="a-record-digest">Evidence SHA-256</dt>
             <dd className="a-mono a-digest">
               <span>{evidenceSha256.slice(0, half)}</span>
               <span>{evidenceSha256.slice(half)}</span>
@@ -114,38 +114,33 @@ export function ReportRecord({
         )}
         {formatChip && (
           <>
-            <dt>Schema</dt>
+            <dt className="a-record-schema">Schema</dt>
             <dd>{formatChip}</dd>
           </>
         )}
-        <dt>Scanner</dt>
+        <dt className="a-record-scanner">Scanner</dt>
         <dd>{run.conditions.automation}</dd>
       </dl>
     </header>
   );
 }
 
-/**
- * The record's actions: the site's history, a new visit of the same route or
- * site, the way down to the findings, and the evidence-problem form.
- *
- * They follow the finding sentence and its limits in the source, and on a
- * wide screen they sit directly under the sentence, above the figure
- * (app/_design/report.css), so focus reaches them where they are seen. The
- * history is the one filled button, a new visit the open one; the rest are
- * links. The same labels, from the same function, as the shared header's.
- *
- * The findings link names the board by its own heading and lands it 16px
- * below the top of the window (the board's scroll margin), as a #history link
- * lands a site page's history.
- */
+function recordVisitLabel(view: ReportView) {
+  const run = displayRunView(view);
+  const condition = run.label && view.comparison?.runLabels[run.label];
+  return condition ? `${runVisitLabel(run)} (${condition})` : runVisitLabel(run);
+}
+
+/** Keep the site's newer observation in the same focus order as the visible actions. */
 export function ReportRecordLinks({
   id,
+  newerReport,
   permanent,
   reportUrl,
   view
 }: {
   id: string;
+  newerReport?: ReactNode;
   permanent: boolean;
   reportUrl: string;
   view: ReportView;
@@ -169,6 +164,7 @@ export function ReportRecordLinks({
           <span className="a-vh"> (opens in a new tab)</span>
         </a>
       </span>
+      {profileHref && newerReport}
     </div>
   );
 }
@@ -192,7 +188,7 @@ export function RecordDateline({ view }: { view: ReportView }) {
   return (
     <p className="a-dateline">
       <span className="a-dateline-l">Site</span> <span className="a-mono">{displayHost(run.domain)}</span>
-      <span className="a-dateline-l">{runVisitLabel(run)}</span>{" "}
+      <span className="a-dateline-l">{recordVisitLabel(view)}</span>{" "}
       <time dateTime={started ?? undefined}>{readableVisitStart(started) ?? unshownVisitStart(started)}</time>
     </p>
   );

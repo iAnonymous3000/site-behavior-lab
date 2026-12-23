@@ -24,6 +24,7 @@ type OgReportCardModule = {
     sentenceSize: { size: number; lineHeight: number };
     limit: string;
     subhead: string;
+    statsVisit: string | null;
     stats: ReportHeadline["stats"];
   };
 };
@@ -117,7 +118,7 @@ test("report social-card attribution names the observed site and UTC scan date",
   const og = loadOgReportCardModule();
   const view = stableOverLimitShieldsView();
   const attribution = og.buildReportCardAttribution(view);
-  assert.match(attribution, new RegExp(`^${RegExp.escape(view.domain)} · latest visit `));
+  assert.match(attribution, new RegExp(`^${RegExp.escape(view.domain)} · visited `));
   assert.doesNotMatch(attribution, /date not recorded/);
 
   const withoutDate = structuredClone(view);
@@ -125,7 +126,7 @@ test("report social-card attribution names the observed site and UTC scan date",
   withoutDate.latestRunAt = null;
   assert.equal(
     og.buildReportCardAttribution(withoutDate, "example.com"),
-    "example.com · latest visit date not recorded"
+    "example.com · visited date not recorded"
   );
 });
 
@@ -303,6 +304,14 @@ test("every committed card states its limit whole and sets its sentence in at mo
     const view = readReportView(name);
     const headline = buildReportHeadline(view);
     const card = og.buildReportCardLayout(view);
+    if (card.stats.length && view.comparison) {
+      const arm = headline.focusArm ?? (view.comparison.temporalPair ? "variant" : "baseline");
+      const label = view.comparison.runLabels[arm];
+      assert.equal(card.statsVisit, label, name);
+      if (!publishedReportCorrections(view.reportId).currentSubjectEvent) {
+        assert.ok(headline.shareText.includes(`The “${label}” visit recorded`), name);
+      }
+    } else assert.equal(card.statsVisit, null, name);
     cards += 1;
     // The limit is the headline's caveat (or the correction sentence), in full.
     const expected = publishedReportCorrections(view.reportId).currentSubjectEvent

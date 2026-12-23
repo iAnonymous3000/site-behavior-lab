@@ -22,7 +22,7 @@ import { PrintEvidenceFooter } from "@/app/_components/print-evidence-footer";
 import { ReportEvidenceReceipt, ReportPageContext } from "@/app/_components/report-page-context";
 import { ReportRenderer } from "@/app/_components/report-renderer";
 import { ReportVisitSummaryBlock } from "@/app/_components/report-visit-summary-block";
-import { ReportRecord, RecordDateline, schemaNotePlacement } from "@/app/_design/record-block";
+import { ReportRecord, schemaNotePlacement } from "@/app/_design/record-block";
 import { ReportPageSummary } from "@/app/_design/report-summary";
 import { RequestFigure } from "@/app/_design/request-figure";
 import { comparisonVisitOrderLine } from "@/lib/comparison-visit-order";
@@ -161,7 +161,6 @@ export default async function PrintableReportPage({ params, searchParams }: {
           corrections={correction}
           permanent={committed}
           identity={<ReportRecord evidenceSha256={result.wireSha256} id={id} view={view} />}
-          omitIncompleteNotice
           reportUrl={reportUrl}
           view={view}
         />
@@ -169,7 +168,7 @@ export default async function PrintableReportPage({ params, searchParams }: {
           basePath=""
           printed
           headline={headline}
-          dateline={<RecordDateline view={view} />}
+          dateline={null}
           incompleteNotice={degradedRunNotice(view)}
           schemaLimit={schemaNotePlacement(view).limit}
           recordLinks={null}

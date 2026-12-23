@@ -19,7 +19,7 @@ import {
   TopThirdParties,
   Warnings
 } from "./report-tables";
-import { PrintCompleteProvider, PrintVisitProvider, useEvidenceIds } from "./print-mode";
+import { VisitSectionHeading, PrintCompleteProvider, PrintVisitProvider, useEvidenceIds } from "./print-mode";
 import { VisitPhasesAndStateChanges } from "./visit-phases-and-state-changes";
 import { shareForLoadedReport } from "@/lib/client-report-reader";
 import { consentChoiceLabel } from "@/lib/consent-interaction";
@@ -613,7 +613,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
   const screenshotCard = (<>
           {screenshot && (
             <section className="side-card screenshot-card">
-              <h2>Viewport</h2>
+              <VisitSectionHeading>Viewport</VisitSectionHeading>
               {/* Intrinsic size from the recorded viewport, which is exact for the
                   non-fullPage capture this is. Without it the image had no reserved
                   box and its arrival pushed the whole evidence sidebar down. */}
@@ -645,7 +645,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
   </>);
   const thirdParties = (
           <section className="side-card" id={evidenceId("third-parties")}>
-            <h2>Top Third Parties</h2>
+            <VisitSectionHeading>Top Third Parties</VisitSectionHeading>
             <TopThirdParties facts={displayedFacts} />
           </section>
   );
@@ -654,7 +654,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
             (blocker) => blocker !== "subject-not-established"
           )) && (
             <section className="side-card" id={evidenceId("pixels")}>
-              <h2>Advertising Pixels</h2>
+              <VisitSectionHeading>Advertising Pixels</VisitSectionHeading>
               <PixelEventsList pixels={displayedRun.evidence.pixelEvents} facts={displayedFacts} corrected={publishedReportCorrections(reportView.reportId).suppressIndexing} />
             </section>
           )}
@@ -662,7 +662,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
   </>);
   const cookies = (
           <section className="side-card" id={evidenceId("cookies")}>
-            <h2>Cookies</h2>
+            <VisitSectionHeading>Cookies</VisitSectionHeading>
             <CookieList
               cookies={displayedRun.evidence.cookies}
               facts={displayedFacts}
@@ -671,7 +671,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
   );
   const storage = (
           <section className="side-card" id={evidenceId("storage")}>
-            <h2>Storage</h2>
+            <VisitSectionHeading>Storage</VisitSectionHeading>
             <StorageList
               storage={displayedRun.evidence.storage}
               facts={displayedFacts}
@@ -680,7 +680,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
   );
   const signals = (
           <section className="side-card" id={evidenceId("signals")}>
-            <h2>Browser Behavior Signals</h2>
+            <VisitSectionHeading>Browser Behavior Signals</VisitSectionHeading>
             <FingerprintList
               events={displayedRun.evidence.fingerprintEvents}
               detections={displayedRun.evidence.fingerprintDetections}
@@ -690,7 +690,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
   );
   const methodology = (
           <section className="side-card methodology" id={evidenceId("conditions")}>
-            <h2>Methodology</h2>
+            <VisitSectionHeading>Methodology</VisitSectionHeading>
             <dl>
               <div><dt>Schema</dt><dd>{schemaProvenanceLabel(reportView)}</dd></div>
               <div><dt>Run quality</dt><dd>{runQualitySummary(displayedRun)}</dd></div>

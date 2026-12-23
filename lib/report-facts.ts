@@ -733,9 +733,11 @@ export function identifiedHostCatalogMatchLabel(
   const labels = matches.map(
     (match) => `${match.entity}: ${match.categories.join(", ")}`
   );
-  return matches.length === 1
+  const label = matches.length === 1
     ? labels[0]
     : `${labels.join("; ")} (multiple exact matches; see request rows)`;
+  const scope = hostCatalogMatchScope([{ label: "", host }]);
+  return scope ? `${label} · ${scope}` : label;
 }
 
 /**
@@ -763,7 +765,7 @@ export function hostCatalogMatchScope(
   const partial = counted.filter((side) => side.matched < side.requests);
   if (partial.length === 0) return null;
   return `catalog match on ${partial
-    .map((side) => `${side.matched.toLocaleString("en-US")} of ${side.requests.toLocaleString("en-US")} ${side.label} requests`)
+    .map((side) => `${side.matched.toLocaleString("en-US")} of ${side.requests.toLocaleString("en-US")} ${side.label ? side.label + " " : ""}requests`)
     .join(" and ")} (by the retained request rows)`;
 }
 

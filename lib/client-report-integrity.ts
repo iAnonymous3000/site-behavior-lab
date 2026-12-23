@@ -41,7 +41,7 @@ export async function parseDigestBoundReportJson(
   }
 
   if (actualSha256 !== expectedSha256) {
-    throw new ClientReportIntegrityError(`${label} did not match the evidence used to render this page.`);
+    throw new ClientReportIntegrityError(`${label} did not match the published evidence digest.`);
   }
   return parseJsonBytesWithPolicy(bytes, label);
 }

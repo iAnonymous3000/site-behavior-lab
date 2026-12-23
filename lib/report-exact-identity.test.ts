@@ -103,7 +103,7 @@ test("reader-valid Sentry plus Meta shared-host rows reach facts, findings, head
   assert.match(headline.headline, /catalogued Meta domains/);
   assert.match(
     headline.subhead,
-    /1 distinct catalogued tracking-service entity/
+    /1 distinct catalogued tracking-related service/
   );
 
   const directory = directoryReportPresentationForView(view);
@@ -148,7 +148,7 @@ test("reader-valid Meta plus VWO shared-host rows never inherit the summary's Me
 
   const headline = buildReportHeadline(view, facts);
   assert.match(headline.headline, /catalogued Meta domains/);
-  assert.match(headline.subhead, /2 distinct catalogued tracking-service entities/);
+  assert.match(headline.subhead, /2 distinct catalogued tracking-related services/);
 
   const directory = directoryReportPresentationForView(view);
   assert.equal(directory.headline, headline.headline);

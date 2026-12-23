@@ -374,15 +374,6 @@ export function SiteBehaviorApp({
     showOpenedReport(comparison);
   }
 
-  function rejectCreatedComparison(message: string) {
-    reportOpenOperation.cancel();
-    setLoading(false);
-    setLoaded(null);
-    setLiveV3Result(null);
-    setUploadedV3(null);
-    setError(message);
-  }
-
   function backToLibrary() {
     setLoaded(null);
     setLiveV3Result(null);
@@ -538,7 +529,6 @@ export function SiteBehaviorApp({
                 onUploadPageGraph={loadPageGraphFile}
                 onUploadError={surfaceReportOperationError}
                 onCreateComparison={acceptCreatedComparison}
-                onComparisonError={rejectCreatedComparison}
                 liveScanEnabled={LIVE_SCAN_ENABLED}
                 staticExport={STATIC_EXPORT}
                 staticReports={staticReports}
@@ -708,7 +698,6 @@ function EmptyState({
   onUploadPageGraph,
   onUploadError,
   onCreateComparison,
-  onComparisonError,
   liveScanEnabled,
   staticExport,
   staticReports,
@@ -726,7 +715,6 @@ function EmptyState({
   /** Surfaces picker-side rejections (e.g. the size cap) that never reach the upload handlers. */
   onUploadError: (message: string) => void;
   onCreateComparison: (comparison: LoadedReport) => void;
-  onComparisonError: (message: string) => void;
   liveScanEnabled: boolean;
   staticExport: boolean;
   staticReports: StaticReportManifestEntry[] | null;
@@ -827,7 +815,6 @@ function EmptyState({
                     onLoadArchive();
                   }}
                   onCreateComparison={onCreateComparison}
-                  onComparisonError={onComparisonError}
                 />
               </Suspense>
             </section>

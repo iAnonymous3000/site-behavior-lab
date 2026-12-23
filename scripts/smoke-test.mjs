@@ -474,7 +474,16 @@ async function uiChecks() {
     await page.goto(`${baseUrl}/reports/${historicalId}/print/`, { waitUntil: "networkidle" });
     await page.waitForFunction(() => document.documentElement.dataset.reportPrintReady === "true", null, { timeout: 30_000 });
     if (await hasHorizontalOverflow(page)) fail("mobile historical printable report has page-level horizontal overflow");
-    pass("mobile historical printable report fits viewport");
+    const sections = await page.locator(".print-visit").evaluateAll(visits => visits.map(visit => ({
+      visitHeadings: visit.querySelectorAll("h2").length,
+      titles: [...visit.querySelectorAll("h3")].map(heading => heading.textContent?.trim())
+    })));
+    const expected = historicalIndex.reports[0].reportType === "comparison" ? 2 : 1;
+    if (sections.length !== expected || sections.some(({ visitHeadings, titles }) =>
+      visitHeadings !== 1 || !titles.includes("Domain evidence") || !titles.includes("Request log"))) {
+      fail("printable evidence headings do not nest under each visit");
+    }
+    pass("mobile historical printable report fits viewport and groups evidence by visit");
   } finally {
     await browser.close();
   }

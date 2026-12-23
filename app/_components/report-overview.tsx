@@ -1,5 +1,5 @@
 "use client";
-import { useEvidenceIds, usePrintComplete, usePrintVisit } from "./print-mode";
+import { VisitSectionHeading, useEvidenceIds, usePrintComplete, usePrintVisit } from "./print-mode";
 
 import {
   AlertOctagon,
@@ -591,7 +591,7 @@ export function TrafficViz({ facts }: { facts: RunFacts }) {
 
   return (
     <section className="viz-card" id={evidenceId("traffic")}>
-      <h2>{facts.evidence.requests.state === "censored" ? "Retained request composition & timeline" : "Request composition & timeline"}</h2>
+      <VisitSectionHeading>{facts.evidence.requests.state === "censored" ? "Retained request composition & timeline" : "Request composition & timeline"}</VisitSectionHeading>
       {/* The composition bar is paper's: on screen the report's request figure
           draws the same three counts, which stay as text over the timeline. */}
       {printComplete && <div

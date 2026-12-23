@@ -114,6 +114,7 @@ test("the domain table is a bounded excerpt that says what it leaves out", () =>
   const { facts, evidenceArm } = buildFrozen("20261019-35a2deb55fb041d4989532b0c0690449");
   const arm = facts.arms![evidenceArm!];
   const table = buildDomainEvidenceTable(arm, "No blocking");
+  assert.match(table.countLabel, /recorded domains · No blocking visit/);
   assert.equal(table.rows.length, DOMAIN_TABLE_ROWS);
   assert.ok(arm.run.evidence.domains.length > DOMAIN_TABLE_ROWS);
   assert.match(table.overflow ?? "", /^\+\d+ more in /);
@@ -168,7 +169,7 @@ test("new figure and table wording carries no dash characters", () => {
   for (const source of sources) assert.doesNotMatch(source, /[–—]/);
 });
 
-test("the record block's labels are ones the shared report header and receipt already print", () => {
+test("the record labels site, requested address, actions and the same fields as the receipt", () => {
   const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const record = read("app/_design/record-block.tsx");
   const shared = read("app/_components/report-page-context.tsx");
@@ -184,8 +185,8 @@ test("the record block's labels are ones the shared report header and receipt al
     'term="Schema"',
     'term="Scanner"'
   ]) {
-    assert.ok(shared.includes(label), `the shared header or receipt no longer prints ${label}`);
-    const text = label.startsWith("term=") ? `<dt>${label.slice(6, -1)}</dt>` : label;
+    if (label.startsWith("term=")) assert.ok(shared.includes(label), `the receipt no longer prints ${label}`);
+    const text = label.startsWith("term=") ? `>${label.slice(6, -1)}</dt>` : label;
     assert.ok(record.includes(text), `the record block does not print ${text}`);
   }
 });
@@ -430,11 +431,12 @@ test("on screen the record shows the site, the visit and the address; the id, di
   const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const record = read("app/_design/record-block.tsx");
   const sheet = read("app/_design/report.css");
-  // The markup still carries every row, in the order the print rules count.
-  const labels = [...record.matchAll(/<dt>([^<{]+)<\/dt>/g)].map((match) => match[1]);
+  // Optional record rows use their own classes, independent of position.
+  const labels = [...record.matchAll(/<dt(?: className="[^"]+")?>([^<{]+)<\/dt>/g)].map((match) => match[1]);
   assert.deepEqual(labels, ["Site", "Requested address", "Report ID", "Evidence SHA-256", "Schema", "Scanner"]);
   // The rule that leaves the three out is a screen rule, so paper prints them.
-  const hide = sheet.indexOf(".da.da.da .a-rec :is(dt, dd):is(:nth-of-type(4), :nth-of-type(5), :last-of-type) {\n    display: none;");
+  const hide = sheet.indexOf(".da.da.da .a-rec :is(.a-record-id, .a-record-digest, .a-record-scanner) + dd {\n    display: none;");
+  assert.doesNotMatch(sheet, /\.a-rec[^\{]+nth-of-type\([4-9]\)/);
   assert.ok(hide > 0, "the screen rule that leaves the id, digest and scanner out of the top is gone");
   const before = sheet.slice(0, hide);
   assert.ok(before.lastIndexOf("@media screen {") > before.lastIndexOf("@media print"), "that rule is not inside a screen block");
@@ -587,7 +589,7 @@ test("the record's actions follow the finding sentence and its limits in the sou
   assert.ok(at < summary.indexOf("\n      {figure}\n"), "the actions are not before the figure");
   // One element, in the summary. The summary stays when the explorer opens,
   // so the client holds no second copy to show in its place.
-  assert.equal([...page.matchAll(/<ReportRecordLinks /g)].length, 1);
+  assert.equal([...page.matchAll(/<ReportRecordLinks\s/g)].length, 1);
   assert.equal([...page.matchAll(/recordLinks=\{recordLinks\}/g)].length, 1);
   assert.equal([...summary.matchAll(/\{recordLinks\}/g)].length, 1);
   const client = read("app/reports/[id]/saved-report-client.tsx");

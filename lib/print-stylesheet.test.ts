@@ -88,7 +88,7 @@ const FIXTURE_BODY = `<body>
         <ol class="visually-hidden print-text-equivalent" id="maplist"><li>3 requests to example.test</li></ol>
       </section>
       <p class="print-only" id="armprint">Evidence below is from the baseline visit.</p>
-      <div class="arm-switcher" id="armswitcher"><span>Evidence shown:</span><button class="arm-option">Baseline</button></div>
+      <div class="evidence-bar" id="evidencebar"><div class="arm-switcher" id="armswitcher"><span>Evidence shown:</span><button class="arm-option">Baseline</button></div></div>
       <div class="evidence-receipt-links" id="receiptlinks"><a href="#">Open report JSON</a></div>
       <a href="#">Source<span class="visually-hidden" id="newtab"> (opens in a new tab)</span></a>
       <p class="visually-hidden" role="status" aria-live="polite" id="live">3 results</p>
@@ -161,6 +161,7 @@ const PROBED_IDS = [
   "footerlinks",
   "caveat",
   "armprint",
+  "evidencebar",
   "armswitcher",
   "printfooter"
 ] as const;
@@ -257,6 +258,7 @@ test("controls and screen-reader scaffolding stay off paper", () => {
   assert.equal(visible.receiptlinks, false, "link buttons carry no text on paper");
   assert.equal(visible.footerlinks, false, "footer navigation is not evidence");
   assert.equal(visible.armswitcher, false, "the arm switcher is a control; its print-only replacement carries the fact");
+  assert.equal(visible.evidencebar, false, "the sticky wrapper must not cover evidence in browser print");
   // The attribution map's interactive layer. Its relationship list, which is
   // marked print-text-equivalent, is what carries those relationships onto
   // paper, so hiding the controls loses no evidence.
@@ -732,4 +734,23 @@ test("a filter line wraps a long host on a phone", async () => {
     }
   }
   assert.deepEqual(problems, [], "a long host does not fit the filter line");
+});
+
+test("printed site tables allocate the host column from their first row", async () => {
+  const css = readFileSync(path.join(root, "app", "_components", "site-evidence-table.module.css"), "utf8")
+    .replaceAll(":global(.da)", ".da");
+  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  try {
+    await page.emulateMedia({ media: "print" });
+    await page.setContent(`<style>${globalsCss}\n${css}</style>
+      <div class="da"><table class="siteTable"><thead><tr>
+      <th>Site</th><th>Requests</th><th>Cookies</th><th>Domains</th><th>Visit</th>
+      </tr></thead><tbody><tr><th scope="row">subdomain.example.org</th>
+      <td>1</td><td>2</td><td>3</td><td>Today</td></tr></tbody></table></div>`);
+    const ratio = await page.locator("table").evaluate(table =>
+      table.querySelector("th")!.getBoundingClientRect().width / table.getBoundingClientRect().width);
+    assert.ok(ratio > 0.4 && ratio < 0.49, `site column took ${ratio} of the sheet`);
+  } finally {
+    await page.close();
+  }
 });

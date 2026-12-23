@@ -260,13 +260,3 @@ export function SiteEvidenceTable({
     </div>
   );
 }
-
-/**
- * Whether this row's count for `key` is a real measurement.
- *
- * A withheld cookie count is carried as a zero with `cookieEvidenceComplete`
- * false, so sorting on the raw number alone would rank a site whose cookies were
- * never measured next to one that genuinely set none. The directory already
- * refuses to publish that number as a figure; it must not publish it as a rank
- * either.
- */

@@ -1406,6 +1406,11 @@
   flex: 1 1 320px;
 }
 
+.da.da.da .static-report-main :is(strong, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .da.da.da .static-report-main strong {
   color: var(--a-link);
   font: 600 var(--a-t-limit) / 1.35 var(--a-sans);

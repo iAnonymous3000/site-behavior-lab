@@ -29,15 +29,7 @@ export function staticReportRequestEvidenceStatus(
   return notices.length ? notices.join(". ") : null;
 }
 
-/**
- * The counts a report card carries but does not render visibly.
- *
- * Deliberately NOT staticReportCardLabel: that one restates the third-party request
- * count, the evidence status, and the Shields count, all of which the card already
- * shows. Announcing it alongside the visible text would read every one of those twice.
- * This is the additional evidence only, so the link's accessible name stays the visible
- * text plus what is genuinely missing from it.
- */
+/** Additional retained counts, including the archive's catalog sort key. */
 export function staticReportCardExtraEvidenceLabel(report: StaticReportManifestEntry): string {
   return [
     staticReportRequestCountLabel(report, report.metrics.knownTrackerRequests, "catalogued service request"),

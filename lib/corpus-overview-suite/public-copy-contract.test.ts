@@ -247,7 +247,7 @@ test("public metric copy keeps request rows and distinct service entities separa
   assert.match(staticGallery, /Most retained catalog matches/);
   assert.doesNotMatch(staticGallery, /Most third-party</);
   assert.doesNotMatch(staticGallery, /Most catalogued-service requests</);
-  assert.match(evidenceNavigation, /label: "Show catalog-matched requests"/);
+  assert.match(evidenceNavigation, /label: `Show requests to \$\{FINDING_REQUEST_FILTERS\[filter\]\}/);
   // The corpus-percentile section moved from the README into the operations
   // document on 2026-09-02; the sentences it pins moved with it verbatim.
   const operations = source("docs/operations.md");

@@ -1,5 +1,5 @@
 "use client";
-import { useEvidenceIds, usePrintComplete } from "./print-mode";
+import { VisitSectionHeading, useEvidenceIds, usePrintComplete } from "./print-mode";
 
 import { useId, useMemo, useState } from "react";
 import {
@@ -91,7 +91,7 @@ function CausalityGraph({
     return (
       <section className="data-section causal-graph-card" id={evidenceId("causal-map")} aria-labelledby={headingId}>
         <div className="section-heading">
-          <h2 id={headingId}>{printComplete ? "Request attribution map" : "Request attribution"}</h2>
+          <VisitSectionHeading id={headingId}>{printComplete ? "Request attribution map" : "Request attribution"}</VisitSectionHeading>
           <span className="muted">Withheld because its retained rows do not reconcile with the report totals.</span>
         </div>
         <p className="attribution-map-empty">
@@ -111,7 +111,7 @@ function CausalityGraph({
     return (
       <section className="data-section causal-graph-card" id={evidenceId("causal-map")} aria-labelledby={headingId}>
         <div className="section-heading">
-          <h2 id={headingId}>{printComplete ? "Request attribution map" : "Request attribution"}</h2>
+          <VisitSectionHeading id={headingId}>{printComplete ? "Request attribution map" : "Request attribution"}</VisitSectionHeading>
         </div>
         <p className="attribution-map-empty">
           This report contains no recorded initiators. It cannot show which scripts or documents started these requests.
@@ -150,7 +150,7 @@ function CausalityGraph({
       id={evidenceId("causal-map")}
     >
       <div className="section-heading">
-        <h2 id={headingId}>{printComplete ? "Request attribution map" : "Request attribution"}</h2>
+        <VisitSectionHeading id={headingId}>{printComplete ? "Request attribution map" : "Request attribution"}</VisitSectionHeading>
         <span className="muted">
           {instrumented
             ? "Which recorded actor each third-party request is attributed to, from the supplied PageGraph provenance. Asterisks mark subdomain labels hidden for privacy."

@@ -46,3 +46,11 @@ export function useEvidenceIds() {
   return (id: string) => arm ? `${arm}-${id}` : id;
 }
 export function usePrintVisit() { return useContext(PrintVisitContext); }
+
+/** On paper each visit already has an h2. Keep its evidence beneath it
+ * in the document outline and PDF bookmarks. */
+export function VisitSectionHeading({ id, children }: { id?: string; children: ReactNode }) {
+  return usePrintComplete()
+    ? <h3 className="visit-section-title" id={id}>{children}</h3>
+    : <h2 id={id}>{children}</h2>;
+}

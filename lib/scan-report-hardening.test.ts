@@ -32,6 +32,7 @@ import {
   viewFromV2
 } from "./scan-report-view";
 import { degradedRunNotice, runCensorshipNotes, runQualitySummary } from "./scan-report-censorship";
+import { renderTsxComponent } from "./v3-test-render";
 import { ledgerPinnedReportView } from "./pinned-reports";
 import { makeGpcInterventionReportV2R2 } from "./scan-report-v2-r2-fixtures";
 import { evaluateComparability, evaluateQuality } from "./scan-report-v2-evaluators";
@@ -717,14 +718,24 @@ test("the report header chip states the format caveats in reader words", () => {
   if (r1.ok) assert.equal(reportFormatChip(toReportView(r1.stored)), "Earlier format: limited, descriptive only");
   assert.equal(reportFormatChip(viewFromV2(makeGpcInterventionReportV2R2(), 2)), null);
 
-  // The chip leads both report headers; the precise label stays in the
-  // receipt's and the methodology block's Schema fields.
+  // Only saved reports have an ID and digest. Opening an r1 file must
+  // leave the same format row even when both earlier fields are absent.
   const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const context = source("app/_components/report-page-context.tsx");
   const header = source("app/_components/report-header.tsx");
-  for (const [file, contents] of [["report-page-context.tsx", context], ["report-header.tsx", header]]) {
-    assert.match(contents, /\{formatChip && <span className="report-provenance">\{formatChip\}<\/span>\}/, file);
-    assert.doesNotMatch(contents, /className="report-provenance">\{schemaProvenanceLabel/, file);
+  assert.match(header, /\{formatChip && <span className="report-provenance">\{formatChip\}<\/span>\}/);
+  assert.doesNotMatch(header, /className="report-provenance">\{schemaProvenanceLabel/);
+  const record = "app/_design/record-block.tsx";
+  if (r1.ok) {
+    for (const extra of [{}, { id: "20260701-" + "1".repeat(32), evidenceSha256: "a".repeat(64) }]) {
+      const markup = renderTsxComponent(record, "ReportRecord", { view: toReportView(r1.stored), ...extra });
+      assert.match(markup, /<dt class="a-record-schema">Schema<\/dt><dd>Earlier format: limited, descriptive only<\/dd>/);
+    }
+  }
+  const view = viewFromV2(makeGpcInterventionReportV2R2(), 2);
+  for (const component of ["ReportRecord", "RecordDateline"]) {
+    const markup = renderTsxComponent(record, component, { view });
+    assert.match(markup, /(?:Baseline|Variant) visit \(GPC (?:off|on)\)/);
   }
   assert.match(context, /<ReceiptFact term="Schema"><span>\{schemaProvenanceLabel\(view\)\}<\/span><\/ReceiptFact>/);
   assert.match(
@@ -733,11 +744,7 @@ test("the report header chip states the format caveats in reader words", () => {
   );
 });
 
-/**
- * The incomplete-evidence notice. No committed report has a degraded run, so
- * the corpus can never exercise this: it has to be driven from fixtures or it
- * is untested on every surface that renders it.
- */
+// Isolate each cause in a fixture so changes to the archive cannot remove coverage.
 test("an incomplete visit is announced above the numbers it qualifies, and a clean one is not", () => {
   const clean = readStoredScanReport(makeScanReportV1());
   assert.equal(clean.ok, true);

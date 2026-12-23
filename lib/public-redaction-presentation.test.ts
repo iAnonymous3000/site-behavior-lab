@@ -14,7 +14,7 @@ function source(file: string): string {
 test("reader-facing report surfaces format canonical redaction tokens", () => {
   const requestTable = source("app/_components/report-tables.tsx");
   const header = source("app/_components/report-header.tsx");
-  const savedContext = source("app/_components/report-page-context.tsx");
+  const savedContext = source("app/_design/record-block.tsx");
   const gallery = source("app/_components/static-gallery.tsx");
   const causalMap = source("app/_components/causality-graph.tsx");
   const attributionModel = source("lib/request-attribution-map.ts");

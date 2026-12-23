@@ -1,4 +1,3 @@
-import { INCOMPLETE_VISIT_NOTICE } from "@/lib/incomplete-visit-notice";
 import { publishedReportCorrections } from "@/lib/published-report-corrections";
 import { completeDocumentExportRefusal } from "@/lib/complete-document-export";
 import { reportPdfExportQuery } from "@/lib/report-pdf-export-query";
@@ -14,57 +13,27 @@ import { committedDetectorCalibrationReaderClaims } from "@/lib/detector-calibra
 import { COVERAGE_BOUNDARY_PATH, coverageBoundarySentence } from "@/lib/detector-coverage-boundary";
 import { reportActivation } from "@/lib/report-trust";
 import { formatReportTimestamp } from "@/lib/report-visit-summary";
-import { degradedRunNotice, runQualitySummary } from "@/lib/scan-report-censorship";
-import { crossSiteLandingLines, crossSiteLandingNote } from "@/lib/report-subject-landing";
+import { runQualitySummary } from "@/lib/scan-report-censorship";
+import { crossSiteLandingNote } from "@/lib/report-subject-landing";
 import {
   completedVisitsPhrase,
-  displayRunView,
   reportDetectorScope,
-  reportFormatChip,
   runVisitLabel,
   schemaProvenanceLabel,
   type ReportView,
   type RunView
 } from "@/lib/scan-report-views";
 import { printableReportHref, reportPdfHref, sitePagesBasePath } from "@/lib/site-url";
-import { displayHost, displayPublicUrl } from "@/lib/text-format";
+import { displayHost } from "@/lib/text-format";
 
 const SOURCE_REPOSITORY = "https://github.com/iAnonymous3000/site-behavior-lab";
 
-// The incomplete-visit notice's label and title, shared with the permalink's
-// and the homepage record's limit lines (lib/incomplete-visit-notice.ts).
-export { INCOMPLETE_VISIT_NOTICE };
-
-/**
- * Server-rendered identity, activation and verification surface for a saved
- * report. Keeping these outside the client report renderer makes history,
- * rescanning, source provenance, JSON evidence, and corrections useful before
- * hydration and visible to non-JavaScript crawlers.
- *
- * Split from the receipt on purpose. A report page used to open with four
- * consecutive blocks of machinery -- evidence quality, retention status, the
- * integrity receipt, then the recorded-visit facts -- and only reached the
- * plain-language finding fifth. A reader following a shared link wants the
- * subject and the finding first and the provenance when they decide to check
- * it, so `ReportEvidenceReceipt` renders after the evidence instead.
- *
- * The `<h1>` is the SITE, not the headline sentence. The headline is the lead
- * finding and it already leads the banner below; making it the heading too
- * printed the same sentence three times on one page. It also gives the report
- * page the same subject-first heading as `/sites/<domain>/`.
- *
- * The run-quality line ("complete; recorded by the scanner") no longer sits
- * under the address: the receipt states each visit's exact quality with that
- * basis, and the board says what was checked, and the outcome in plain words,
- * right after its bottom line (ReportVisitSummaryBlock). Nothing else here
- * changed, so the verdict banner below starts no lower than it did.
- */
+/** The saved and print routes supply the same record. The summary
+ * carries limitations and the receipt follows the evidence. */
 export function ReportPageContext({
   corrections,
   id,
   identity,
-  newerReport,
-  omitIncompleteNotice,
   permanent,
   reportUrl,
   view
@@ -72,27 +41,11 @@ export function ReportPageContext({
   corrections: ReportCorrections;
   id: string;
   permanent: boolean;
-  /**
-   * Replaces the identity header on the permalink, which renders the same
-   * facts as labelled rows (app/_design/record-block.tsx). The printable
-   * route passes none and keeps the header below.
-   */
-  identity?: ReactNode;
-  /** Link from an archived permalink to a later published visit to the same site. */
-  newerReport?: ReactNode;
-  /**
-   * The permalink states the incomplete-visit notice itself, as a limit line
-   * under its finding sentence, from INCOMPLETE_VISIT_NOTICE and the same
-   * degradedRunNotice; it sets this so the notice is not printed twice.
-   */
-  omitIncompleteNotice?: boolean;
+  identity: ReactNode;
   reportUrl: string;
   view: ReportView;
 }) {
   const activation = reportActivation({ id, reportUrl, siteHistoryAvailable: permanent, view });
-  const degradedNotice = degradedRunNotice(view);
-  const run = displayRunView(view);
-  const formatChip = reportFormatChip(view);
   const profileHref = activation.profilePath
     ? `${sitePagesBasePath()}${activation.profilePath}/`
     : null;
@@ -115,74 +68,12 @@ export function ReportPageContext({
         </ol>
       </nav>
 
-      {identity ?? (
-      <header className="report-identity">
-        <div className="report-identity-title">
-          {/* Names the arm below it, not the report. The domain, URL and
-              timestamp that follow all come from the display run, so a pair
-              count here would caption one visit with two. */}
-          <p className="eyebrow">
-            {runVisitLabel(run)} {formatChip && <span className="report-provenance">{formatChip}</span>}
-          </p>
-          <h1>{displayHost(run.domain)}</h1>
-          <p className="report-url">
-            <span className="report-url-label">Requested address</span>
-            {displayPublicUrl(run.conditions.requestedUrl)}
-          </p>
-          {/* The heading names where the visit LANDED. When that is another
-              site, say so here, beside the address that was asked for,
-              rather than leave a reader to reconcile the two. */}
-          {crossSiteLandingLines(view).map((line) => (
-            <p className="report-identity-landing" key={line}>{line}</p>
-          ))}
-        </div>
-        <p className="report-identity-when">{formatTimestamp(run.startedAt ?? view.scannedAt)}</p>
-        {/* Actions, not prose. The retention sentence these used to sit beside
-            is a statement about provenance, so it moved down to the receipt and
-            left the three things a reader can DO with this report right under
-            its title. */}
-        <div className="report-identity-actions">
-          {profileHref && (
-            <a className="primary-button" href={profileHref}>
-              View site history
-            </a>
-          )}
-          {activation.exactRescanHref ? (
-            <Link className="secondary-button" href={activation.exactRescanHref}>
-              Scan this exact route again
-            </Link>
-          ) : (
-            activation.siteRescanHref && (
-              <Link className="secondary-button" href={activation.siteRescanHref}>
-                Scan this site again
-              </Link>
-            )
-          )}
-          <a className="topbar-link" href={activation.evidenceIssueUrl} target="_blank" rel="noreferrer">
-            Report an evidence problem
-            <span className="visually-hidden"> (opens in a new tab)</span>
-          </a>
-        </div>
-      </header>
-      )}
+      {identity}
 
       {(corrections.currentSubjectEvent || corrections.replacementEvents.length > 0) && (
         <ReportCorrectionNotice corrections={corrections} />
       )}
 
-      {profileHref && newerReport && <p className="report-identity-actions">{newerReport}</p>}
-
-      {/* Above the fold and above the numbers it qualifies. The evidence
-          receipt already carries per-visit run quality, but it sits several
-          facts down inside a section a reader scrolling to the tables never
-          reads, and on paper the tables look complete for pages. */}
-      {degradedNotice && !omitIncompleteNotice && (
-        <section className="report-incomplete-notice" role="status" aria-labelledby="report-incomplete-title">
-          <p className="eyebrow">{INCOMPLETE_VISIT_NOTICE.label}</p>
-          <h2 id="report-incomplete-title">{INCOMPLETE_VISIT_NOTICE.title}</h2>
-          <p>{degradedNotice}</p>
-        </section>
-      )}
     </div>
   );
 }
@@ -257,7 +148,7 @@ export function ReportEvidenceReceipt({
         <dl className="evidence-receipt-summary">
           <ReceiptFact term="Report ID"><code>{id}</code></ReceiptFact>
           <ReceiptFact term="Site"><span>{displayHost(view.domain)}</span></ReceiptFact>
-          <ReceiptFact term={view.reportType === "comparison" ? "Latest visit" : "Scan date"}>
+          <ReceiptFact term={view.reportType === "comparison" ? "Visit date" : "Scan date"}>
             <time dateTime={(view.latestRunAt ?? view.scannedAt) ?? undefined}>
               {formatTimestamp(view.latestRunAt ?? view.scannedAt)}
             </time>

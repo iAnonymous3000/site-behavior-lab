@@ -99,14 +99,14 @@
   .da.da.da.printable-report .a-rec dd:nth-of-type(2) { grid-area: 4 / 1; }
   .da.da.da.printable-report .a-rec dt:nth-of-type(3) { grid-area: 3 / 2; }
   .da.da.da.printable-report .a-rec dd:nth-of-type(3) { grid-area: 4 / 2; }
-  .da.da.da.printable-report .a-rec dt:last-of-type { grid-area: 3 / 3; }
-  .da.da.da.printable-report .a-rec dd:last-of-type { grid-area: 4 / 3; }
-  .da.da.da.printable-report .a-rec dt:nth-of-type(4) { grid-area: 5 / 1 / auto / -1; }
-  .da.da.da.printable-report .a-rec dd:nth-of-type(4) { grid-area: 6 / 1 / auto / -1; }
-  .da.da.da.printable-report .a-rec dt:nth-of-type(5) { grid-area: 7 / 1 / auto / -1; }
-  .da.da.da.printable-report .a-rec dd:nth-of-type(5) { grid-area: 8 / 1 / auto / -1; }
-  .da.da.da.printable-report .a-rec dt:nth-of-type(6):not(:last-of-type) { grid-area: 9 / 1 / auto / -1; }
-  .da.da.da.printable-report .a-rec dd:nth-of-type(6):not(:last-of-type) { grid-area: 10 / 1 / auto / -1; }
+  .da.da.da.printable-report .a-rec .a-record-scanner { grid-area: 3 / 3; }
+  .da.da.da.printable-report .a-rec .a-record-scanner + dd { grid-area: 4 / 3; }
+  .da.da.da.printable-report .a-rec .a-record-id { grid-area: 5 / 1 / auto / -1; }
+  .da.da.da.printable-report .a-rec .a-record-id + dd { grid-area: 6 / 1 / auto / -1; }
+  .da.da.da.printable-report .a-rec .a-record-digest { grid-area: 7 / 1 / auto / -1; }
+  .da.da.da.printable-report .a-rec .a-record-digest + dd { grid-area: 8 / 1 / auto / -1; }
+  .da.da.da.printable-report .a-rec .a-record-schema { grid-area: 9 / 1 / auto / -1; }
+  .da.da.da.printable-report .a-rec .a-record-schema + dd { grid-area: 10 / 1 / auto / -1; }
 
   .da.da.da.printable-report .a-rec h1 {
     margin: 0;
@@ -230,7 +230,7 @@
     padding-top: 3mm;
   }
 
-  .da.da.da.printable-report .report-grid :is(.data-section, .side-card, .viz-card, .warnings, .comparison-card) h2 {
+  .da.da.da.printable-report .report-grid :is(.data-section, .side-card, .viz-card, .warnings, .comparison-card) :is(h2, .visit-section-title) {
     font: 600 13pt / 16pt var(--a-serif);
   }
 

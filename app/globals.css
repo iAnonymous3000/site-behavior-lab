@@ -5412,6 +5412,7 @@ details[open] > summary .disclosure-chevron {
   .attribution-selection,
   .disclosure-chevron,
   .evidence-receipt-links,
+  .evidence-bar,
   .arm-switcher {
     display: none !important;
   }

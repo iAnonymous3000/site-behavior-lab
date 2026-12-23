@@ -39,8 +39,8 @@ export function EvidenceTable({ table }: { table: DomainEvidenceTable }) {
             {table.rows.map((row, index) => (
               <tr className={row.site ? "is-site" : undefined} key={index}>
                 <td className="a-h">{row.host}</td>
-                <td className="a-num">{row.requests.toLocaleString("en-US")}</td>
-                <td className="a-t">
+                <td className="a-num" data-l={COPY.columnRequests}>{row.requests.toLocaleString("en-US")}</td>
+                <td className="a-t" data-l={table.whenColumn}>
                   <svg
                     className="a-strip"
                     viewBox={`0 0 ${STRIP_WIDTH} 10`}
@@ -51,7 +51,7 @@ export function EvidenceTable({ table }: { table: DomainEvidenceTable }) {
                     <path d={row.ticks.map((tick) => `M${Math.round(tick * STRIP_WIDTH * 10) / 10} 0V10`).join("")} />
                   </svg>
                 </td>
-                <td className="a-c">
+                <td className="a-c" data-l={COPY.columnCatalogMatch}>
                   {row.catalogMatch ?? <span className="a-q">{COPY.noCatalogMatch}</span>}
                 </td>
                 <td className="a-e a-x" data-l={COPY.columnRole}>{row.role}</td>

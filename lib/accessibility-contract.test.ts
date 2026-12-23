@@ -166,7 +166,8 @@ test("links that retarget the tab say so in their accessible name", () => {
     "app/site-behavior-app.tsx",
     "app/_components/report-header.tsx",
     "app/_components/report-overview.tsx",
-    "app/_components/report-page-context.tsx"
+    "app/_components/report-page-context.tsx",
+    "app/_design/record-block.tsx"
   ];
 
   let announced = 0;
@@ -174,7 +175,7 @@ test("links that retarget the tab say so in their accessible name", () => {
   for (const file of files) {
     const contents = source(file);
     retargeted += (contents.match(/target="_blank"/g) ?? []).length;
-    announced += (contents.match(/className="visually-hidden">[^<]*opens in a new tab/g) ?? []).length;
+    announced += (contents.match(/className="(?:visually-hidden|a-vh)">[^<]*opens in a new tab/g) ?? []).length;
   }
 
   // 9 with the evidence package beside the permalink PDF preview (scheduled-rescans

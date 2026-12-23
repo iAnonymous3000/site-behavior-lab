@@ -1,5 +1,5 @@
 "use client";
-import { useEvidenceIds } from "./print-mode";
+import { VisitSectionHeading, useEvidenceIds } from "./print-mode";
 
 import { AlertTriangle, ChevronDown, Cookie, Database } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -23,6 +23,7 @@ import { familyUnsupportedOnRun, type RunView } from "@/lib/scan-report-views";
 export function VisitPhasesAndStateChanges({ run }: { run: RunView }) {
   const evidenceId = useEvidenceIds();
   const printComplete = usePrintComplete();
+  const LedgerHeading = printComplete ? "h4" : "h3";
   const evidence = useMemo(() => buildVisitPhaseEvidence(run), [run]);
   const [ledgerOpened, setLedgerOpened] = useState(false);
 
@@ -48,7 +49,7 @@ export function VisitPhasesAndStateChanges({ run }: { run: RunView }) {
       <div className="section-heading visit-phase-heading">
         <div>
           <p className="eyebrow">Recorded visit structure</p>
-          <h2 id={evidenceId("visit-phases-title")}>Visit phases &amp; state changes</h2>
+          <VisitSectionHeading id={evidenceId("visit-phases-title")}>Visit phases &amp; state changes</VisitSectionHeading>
         </div>
         <span className="count-badge">{plural(evidence.phases.length, "phase")}</span>
       </div>
@@ -132,7 +133,7 @@ export function VisitPhasesAndStateChanges({ run }: { run: RunView }) {
         }}
       >
         <summary className="section-heading">
-          <h3>Cookie &amp; storage snapshot ledger</h3>
+          <LedgerHeading>Cookie &amp; storage snapshot ledger</LedgerHeading>
           <span className="count-badge">{plural(evidence.changes.length, "change record")}</span>
           <ChevronDown className="disclosure-chevron" size={16} aria-hidden="true" />
         </summary>
@@ -190,7 +191,7 @@ export function VisitPhasesAndStateChanges({ run }: { run: RunView }) {
 
             {evidence.hiddenNameRecords > 0 && (
               <p className="state-change-note">
-                {plural(evidence.hiddenNameRecords, "change record")} hide unreviewed names or keys because they can
+                {plural(evidence.hiddenNameRecords, "change record")} {evidence.hiddenNameRecords === 1 ? "hides" : "hide"} unreviewed names or keys because they can
                 contain identifiers.
               </p>
             )}

@@ -2,6 +2,7 @@ import { SHARE_TAGLINE } from "./report-post";
 import {
   comparisonArmViews,
   completedVisitsPhrase,
+  displayRunView,
   type ReportView,
   type RunView
 } from "./scan-report-views";
@@ -415,7 +416,7 @@ function buildUncorrectedReportHeadline(
       // A pair-framed sentence describes a difference between two visits, while
       // the chips are one arm's counts with no arm label. The page captions them
       // with its visit label; the share text travels alone, so it quotes none.
-      shareText: buildShareText(headline, quotedChips, reportCaveat, pairCaveat ?? shareNote),
+      shareText: buildShareText(headline, quotedChips, reportCaveat, pairCaveat ?? shareNote, statsVisit(view, focusArm)),
       semantic: {
         story: "observed-activity",
         reassuring: tone === "calm",
@@ -1535,12 +1536,27 @@ function buildStats(facts: RunFacts, trackingCount: number): ReportHeadlineStat[
  * was shipping the punch without the qualification. That is the overclaim this
  * project exists to avoid, on the surface with the widest reach.
  */
-function buildShareText(headline: string, stats: ReportHeadlineStat[], caveat: string, addition: string | null): string {
+/** Do not carry free-form upload labels into a post or a fixed-width card. */
+export function statsVisit(view: ReportView, focusArm?: "baseline" | "variant"): string | null {
+  const arm = focusArm ?? displayRunView(view).label;
+  if (!arm || !view.comparison) return null;
+  const label = view.comparison.runLabels[arm];
+  const standard = /^(?:GPC (?:on|off)|No blocking|Brave-list blocking|(?:Accept|Reject)-all (?:attempt|click)|Before|After)$/;
+  return standard.test(label) ? label : arm === "baseline" ? "Baseline" : "Variant";
+}
+
+function buildShareText(
+  headline: string,
+  stats: ReportHeadlineStat[],
+  caveat: string,
+  addition: string | null,
+  visit: string | null
+): string {
   const top = stats
     .slice(0, 2)
     .map((stat) => `${stat.value} ${stat.label}`)
     .join(" · ");
-  const claim = top ? `${headline} ${top}.` : headline;
+  const claim = top ? `${headline} ${visit ? `The “${visit}” visit recorded ` : ""}${top}.` : headline;
   // A phase note or a comparison caveat follows the claim it qualifies.
   return addition ? `${claim} ${addition} ${caveat} ${SHARE_TAGLINE}` : `${claim} ${caveat} ${SHARE_TAGLINE}`;
 }

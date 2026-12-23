@@ -45,14 +45,12 @@ function StaticReportGallery({
   reports,
   error,
   onRetry,
-  onCreateComparison,
-  onComparisonError
+  onCreateComparison
 }: {
   reports: StaticReportManifestEntry[] | null;
   error: string | null;
   onRetry: () => void;
   onCreateComparison: (comparison: LoadedReport) => void;
-  onComparisonError: (message: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | "comparison" | "single">("all");
@@ -92,14 +90,17 @@ function StaticReportGallery({
   );
   const selectedHistoryGroup = historyGroups.find((group) => group.key === historyGroupKey) ?? historyGroups[0] ?? null;
 
+  const showTypeFilter = reports?.some(report => report.reportType !== reports[0].reportType);
+  const showDeviceFilter = reports?.some(report => report.device !== reports[0].device);
+
   const filteredReports = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     const matches = (reports ?? []).filter((report) => {
       const searchable = `${report.title} ${report.domain} ${displayHost(report.domain)} ${report.requestedUrl} ${displayPublicUrl(report.requestedUrl)}`.toLowerCase();
       return (
         (!normalizedQuery || searchable.includes(normalizedQuery)) &&
-        (typeFilter === "all" || report.reportType === typeFilter) &&
-        (deviceFilter === "all" || report.device === deviceFilter)
+        (!showTypeFilter || typeFilter === "all" || report.reportType === typeFilter) &&
+        (!showDeviceFilter || deviceFilter === "all" || report.device === deviceFilter)
       );
     });
 
@@ -109,7 +110,7 @@ function StaticReportGallery({
       if (sortBy === "trackers") return b.metrics.knownTrackerRequests - a.metrics.knownTrackerRequests || a.domain.localeCompare(b.domain);
       return Date.parse(b.scannedAt) - Date.parse(a.scannedAt);
     });
-  }, [deviceFilter, query, reports, sortBy, typeFilter]);
+  }, [deviceFilter, query, reports, showDeviceFilter, showTypeFilter, sortBy, typeFilter]);
 
   useEffect(() => {
     pendingFocusIndexRef.current = null;
@@ -177,7 +178,7 @@ function StaticReportGallery({
       async (signal) => {
         const [beforeReport, afterReport] = await loadStaticTemporalPair(before, after, signal);
         const comparison = createLoadedTemporalComparison(beforeReport, afterReport);
-        if (!comparison.ok) throw new ComparisonSelectionError(comparison.message);
+        if (!comparison.ok) throw new Error(comparison.message);
         const comparisonSources = archiveSourceVisits(
           { report: beforeReport, id: before.id },
           { report: afterReport, id: after.id }
@@ -196,7 +197,6 @@ function StaticReportGallery({
           if (!isCurrentComparisonIntent(intentEpoch)) return;
           const message = readError instanceof Error ? readError.message : "Saved reports could not be compared.";
           setCompareError(message);
-          if (!(readError instanceof ComparisonSelectionError)) onComparisonError(message);
         },
         onSettled: () => setCompareLoading(false)
       }
@@ -293,7 +293,7 @@ function StaticReportGallery({
   if (reports.length === 0) {
     return (
       <div className="static-gallery-empty">
-        <span>{error ?? "No generated reports committed yet."}</span>
+        <span>No generated reports committed yet.</span>
       </div>
     );
   }
@@ -325,22 +325,26 @@ function StaticReportGallery({
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
         </label>
-        <label>
-          <span className="visually-hidden">Report type</span>
-          <select value={typeFilter} onChange={(event) => setTypeFilter(event.currentTarget.value as "all" | "comparison" | "single")}>
-            <option value="all">All types</option>
-            <option value="comparison">Comparisons</option>
-            <option value="single">Single scans</option>
-          </select>
-        </label>
-        <label>
-          <span className="visually-hidden">Device</span>
-          <select value={deviceFilter} onChange={(event) => setDeviceFilter(event.currentTarget.value as "all" | ScanDevice)}>
-            <option value="all">All devices</option>
-            <option value="desktop">Desktop</option>
-            <option value="mobile">Mobile</option>
-          </select>
-        </label>
+        {showTypeFilter && (
+          <label>
+            <span className="visually-hidden">Report type</span>
+            <select value={typeFilter} onChange={(event) => setTypeFilter(event.currentTarget.value as "all" | "comparison" | "single")}>
+              <option value="all">All types</option>
+              <option value="comparison">Comparisons</option>
+              <option value="single">Single scans</option>
+            </select>
+          </label>
+        )}
+        {showDeviceFilter && (
+          <label>
+            <span className="visually-hidden">Device</span>
+            <select value={deviceFilter} onChange={(event) => setDeviceFilter(event.currentTarget.value as "all" | ScanDevice)}>
+              <option value="all">All devices</option>
+              <option value="desktop">Desktop</option>
+              <option value="mobile">Mobile</option>
+            </select>
+          </label>
+        )}
         <label>
           <span className="visually-hidden">Sort reports</span>
           <select value={sortBy} onChange={(event) => setSortBy(event.currentTarget.value as "newest" | "domain" | "thirdParty" | "trackers")}>
@@ -354,97 +358,95 @@ function StaticReportGallery({
           </select>
         </label>
       </div>
-      {reports.length > 0 && (
-        <section className="static-compare-panel" aria-labelledby="static-compare-title">
-          <div className="static-compare-heading">
-            <div>
-              <h3 id="static-compare-title">Compare reports</h3>
-              <p>Descriptive raw and catalogued-service differences between compatible visits</p>
-            </div>
-            {selectedHistoryGroup && (
-              <button className="primary-button" type="button" onClick={() => void compareArchiveReports()} disabled={compareLoading}>
-                {compareLoading && <Loader2 className="spin" size={17} aria-hidden="true" />}
-                Compare
-              </button>
-            )}
+      <section className="static-compare-panel" aria-labelledby="static-compare-title">
+        <div className="static-compare-heading">
+          <div>
+            <h3 id="static-compare-title">Compare reports</h3>
+            <p>Descriptive raw and catalogued-service differences between compatible visits</p>
           </div>
-          {selectedHistoryGroup ? (
-            <>
-              <div className="static-compare-controls">
-                <label>
-                  <span>Site history</span>
-                  <select
-                    value={selectedHistoryGroup.key}
-                    onChange={(event) => changeComparisonSelection(() => setHistoryGroupKey(event.currentTarget.value))}
-                  >
-                    {historyGroups.map((group) => (
-                      <option key={group.key} value={group.key}>
-                        {group.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span>Before</span>
-                  <select
-                    value={beforeReportId}
-                    onChange={(event) => changeComparisonSelection(() => setBeforeReportId(event.currentTarget.value))}
-                  >
-                    {selectedHistoryGroup.reports.map((report) => (
-                      <option key={report.id} value={report.id}>
-                        {staticReportOptionLabel(report)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span>After</span>
-                  <select
-                    value={afterReportId}
-                    onChange={(event) => changeComparisonSelection(() => setAfterReportId(event.currentTarget.value))}
-                  >
-                    {selectedHistoryGroup.reports.map((report) => (
-                      <option key={report.id} value={report.id}>
-                        {staticReportOptionLabel(report)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="static-compare-note">
-                {historyGroupMethodNote(selectedHistoryGroup)}
-                {" "}For paired reports the comparison uses the baseline visit, or the later visit from a before-and-after pair.
-                The result links back to both original reports.
-              </p>
-              {correctedReportsWithheld && (
-                <p className="static-compare-note">{CORRECTED_REPORTS_WITHHELD_NOTE}</p>
-              )}
-            </>
-          ) : (
-            <p className="static-compare-note">
-              The public archive currently has no two successful, uncapped passive visits with the same route,
-              scanner method, browser, device, conditions, catalog, Brave-list source and list count. Upload two
-              compatible single-scan JSON files below to use the stricter full-snapshot gate.
-            </p>
-          )}
-          <div className="static-compare-upload">
-            <CompareUploadButton
-              label={uploadBefore ? uploadBefore.name : "Open before JSON"}
-              onUploadReport={(file) => openCompareUpload(file, "before")}
-              onError={(message) => surfaceCompareUploadError("before", message)}
-            />
-            <CompareUploadButton
-              label={uploadAfter ? uploadAfter.name : "Open after JSON"}
-              onUploadReport={(file) => openCompareUpload(file, "after")}
-              onError={(message) => surfaceCompareUploadError("after", message)}
-            />
-            <button className="secondary-button" type="button" onClick={compareUploadedReports}>
-              Compare files
+          {selectedHistoryGroup && (
+            <button className="primary-button" type="button" onClick={() => void compareArchiveReports()} disabled={compareLoading}>
+              {compareLoading && <Loader2 className="spin" size={17} aria-hidden="true" />}
+              Compare
             </button>
-          </div>
-          {compareError && <p className="static-compare-error" role="alert">{compareError}</p>}
-        </section>
-      )}
+          )}
+        </div>
+        {selectedHistoryGroup ? (
+          <>
+            <div className="static-compare-controls">
+              <label>
+                <span>Site history</span>
+                <select
+                  value={selectedHistoryGroup.key}
+                  onChange={(event) => changeComparisonSelection(() => setHistoryGroupKey(event.currentTarget.value))}
+                >
+                  {historyGroups.map((group) => (
+                    <option key={group.key} value={group.key}>
+                      {group.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>Before</span>
+                <select
+                  value={beforeReportId}
+                  onChange={(event) => changeComparisonSelection(() => setBeforeReportId(event.currentTarget.value))}
+                >
+                  {selectedHistoryGroup.reports.map((report) => (
+                    <option key={report.id} value={report.id}>
+                      {staticReportOptionLabel(report)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>After</span>
+                <select
+                  value={afterReportId}
+                  onChange={(event) => changeComparisonSelection(() => setAfterReportId(event.currentTarget.value))}
+                >
+                  {selectedHistoryGroup.reports.map((report) => (
+                    <option key={report.id} value={report.id}>
+                      {staticReportOptionLabel(report)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="static-compare-note">
+              {historyGroupMethodNote(selectedHistoryGroup)}
+              {" "}For paired reports the comparison uses the baseline visit, or the later visit from a before-and-after pair.
+              The result links back to both original reports.
+            </p>
+            {correctedReportsWithheld && (
+              <p className="static-compare-note">{CORRECTED_REPORTS_WITHHELD_NOTE}</p>
+            )}
+          </>
+        ) : (
+          <p className="static-compare-note">
+            The public archive currently has no two successful, uncapped passive visits with the same route,
+            scanner method, browser, device, conditions, catalog, Brave-list source and list count. Upload two
+            compatible single-scan JSON files below to use the stricter full-snapshot gate.
+          </p>
+        )}
+        <div className="static-compare-upload">
+          <CompareUploadButton
+            label={uploadBefore ? `Before file · ${uploadBefore.name}` : "Open before JSON"}
+            onUploadReport={(file) => openCompareUpload(file, "before")}
+            onError={(message) => surfaceCompareUploadError("before", message)}
+          />
+          <CompareUploadButton
+            label={uploadAfter ? `After file · ${uploadAfter.name}` : "Open after JSON"}
+            onUploadReport={(file) => openCompareUpload(file, "after")}
+            onError={(message) => surfaceCompareUploadError("after", message)}
+          />
+          <button className="secondary-button" type="button" onClick={compareUploadedReports}>
+            Compare files
+          </button>
+        </div>
+        {compareError && <p className="static-compare-error" role="alert">{compareError}</p>}
+      </section>
       <div className="static-report-list">
         {visibleReports.map((report, index) => (
           <StaticReportCard
@@ -490,15 +492,15 @@ function StaticReportCard({
       ref={focusRef}
     >
       <span className="static-report-main">
-        <strong>{report.title || displayHost(report.domain)}</strong>
+        <strong>{displayHost(report.domain)}</strong>
         <small>
-          {displayHost(report.domain)} · {formatDateTime(report.scannedAt)}
+          {report.title && `${report.title} · `}{formatDateTime(report.scannedAt)}
         </small>
         <em>{displayPublicUrl(report.requestedUrl)}</em>
       </span>
       <span className="static-report-meta">
-        <span className="visually-hidden print-text-equivalent">{staticReportCardExtraEvidenceLabel(report)}</span>
         <b>{staticReportRequestCountLabel(report, report.metrics.thirdPartyRequests, "third-party request")}</b>
+        <small>{staticReportCardExtraEvidenceLabel(report)}</small>
         <small>
           {report.comparisonType === "shields" && (report.metrics.shieldsBlockedRequests ?? 0) > 0
             ? `${staticReportRequestCountLabel(
@@ -584,13 +586,6 @@ async function loadStaticTemporalPair(
     throw error;
   } finally {
     signal.removeEventListener("abort", abortPair);
-  }
-}
-
-class ComparisonSelectionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ComparisonSelectionError";
   }
 }
 

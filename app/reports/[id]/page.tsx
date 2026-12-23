@@ -204,9 +204,19 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
         jsonUrl
       });
 
-  // The record's three links, after the numbers.
+  // The actions follow the finding and its limitations.
   const recordLinks = (
-    <ReportRecordLinks id={id} permanent={result.origin === "committed"} reportUrl={reportUrl} view={view} />
+    <ReportRecordLinks
+      id={id}
+      permanent={result.origin === "committed"}
+      reportUrl={reportUrl}
+      view={view}
+      newerReport={observation?.newer ? (
+        <a className="topbar-link" href={observation.report.href}>
+          View the newer report for this site from {observation.date}{observation.report.jsonOnly ? " (JSON)" : ""}
+        </a>
+      ) : null}
+    />
   );
 
   return (
@@ -228,13 +238,7 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
             id={id}
             corrections={correction}
             permanent={result.origin === "committed"}
-            newerReport={observation?.newer ? (
-              <a className="topbar-link" href={observation.report.href}>
-                View the newer report for this site from {observation.date}{observation.report.jsonOnly ? " (JSON)" : ""}
-              </a>
-            ) : null}
             identity={<ReportRecord evidenceSha256={result.wireSha256} id={id} view={view} />}
-            omitIncompleteNotice
             reportUrl={reportUrl}
             view={view}
           />
