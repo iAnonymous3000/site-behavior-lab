@@ -195,7 +195,7 @@ function Recipients({ report, show }: { report: Analysis; show: Show }) {
   const [limit, setLimit] = useState(8);
   return <section>
     <h3 id="report-recipients" tabIndex={-1}>Who did the browser contact?</h3>
-    <p>Grouped by registrable domain, including discovery and partial visits.
+    <p>Grouped by registrable domain, including discovery and partial visits. The additional signal pair is excluded.
       The sender may use its own domain for an outside service. Ownership labels are catalog matches.</p>
     <div className={s.controlGrid} role="region" tabIndex={0} aria-label="Destinations and responses">
       <table>

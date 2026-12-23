@@ -472,7 +472,7 @@ test("notice matching is suppressed for missing, short, cut-off or unidentified 
   file.discovery.pop();
   v.notice = inspectNotice(generic + "We use Google Analytics.", false, true,
     { domain: "example.org", blocks: [], detail: v.detail! });
-  assert.deepEqual(analyze(seal(file)).source.named, ["Google Analytics"]);
+  assert.deepEqual(analyze(seal(file)).source.mentioned, ["Google Analytics"]);
   assert.deepEqual(analyze(seal(file)).source.unmatched, []);
 });
 
@@ -1160,7 +1160,11 @@ test("require an order-matched positive control and the same tool, separate deli
   assert.equal(result().review, false);
   controls[1].site = "googletagmanager.com";
   controls[1].route = "google-ads-tag";
-  assert.match(result().answer, /consistent with suppression/);
+  assert.doesNotMatch(result().answer, /consistent with suppression/);
+  assert.match(result().answer, /remarketing requests still received responses/);
+  const quiet = structuredClone(f);
+  for (const p of quiet.profiles.filter(p => p.variant === "dnt")) p.visits[0].detail!.review!.flows.length = 0;
+  assert.match(analyze(seal(quiet)).source.statements[0].answer, /consistent with suppression/);
   const other = visits("dnt").map(v => addFlow(v));
   other[2].site = "bing.com";
   other[2].route = "bing-uet";
@@ -1227,7 +1231,7 @@ test("only a verified predecessor can introduce linked documents and a newer for
   const g = addFlow(home, { route: "google-analytics-tag" });
   const result = analyze(seal(f));
   assert.deepEqual(result.source.mentioned, ["Google Analytics"]);
-  assert.deepEqual(result.source.named, ["Google Analytics"]);
+  assert.deepEqual(result.source.mentioned, ["Google Analytics"]);
   assert.match(result.source.services[0].answer, /linked document · D3/);
   assert.equal(result.source.services[0].terms[0].block, 2);
   assert.match(result.source.services[0].pointers[0], /review\/flows\/0$/);
@@ -1463,7 +1467,7 @@ test("shared tag hosts, precise script routes, topic-only text and missing suppl
   assert.equal(inspect().services[0].terms[0].alias, "ga4");
   flow.route = "tag-manager";
   assert.equal(inspect().services[0].name, "Google Tag Manager");
-  assert.deepEqual(inspect().named, []);
+  assert.ok(!inspect().mentioned.includes("Google Tag Manager"));
 });
 
 test("ordinary words are withheld from both named and missing service lists, and no surrounding prose leaves the page", () => {
@@ -1473,7 +1477,7 @@ test("ordinary words are withheld from both named and missing service lists, and
   home.recipients.push({ site: "clarity.ms", attempts: 1, responses: 1, scripts: 1, posts: 0,
     firstResponse: 200, afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0 });
   const answer = analyze(seal(f)).source;
-  assert.deepEqual(answer.named, []);
+  assert.ok(!answer.mentioned.includes("Microsoft Clarity"));
   assert.deepEqual(answer.unmatched, []);
   assert.ok(answer.services[0].uncertain);
   assert.match(answer.services[0].answer, /ordinary word/);
@@ -1482,7 +1486,7 @@ test("ordinary words are withheld from both named and missing service lists, and
   notice.notice = inspectNotice("For clarity, read the next block.\n\nWe use Microsoft Clarity.", false, true,
     { domain: "example.org", blocks: [], detail: notice.detail! });
   const direct = analyze(seal(f)).source;
-  assert.deepEqual(direct.named, ["Microsoft Clarity"]);
+  assert.ok(direct.mentioned.includes("Microsoft Clarity"));
   assert.deepEqual(direct.unmatched, []);
   assert.equal(direct.services[0].terms[0].alias, "microsoft clarity");
   assert.equal(direct.services[0].terms[0].block, 2);
@@ -2177,4 +2181,169 @@ test("online observations flag a robot check even on HTTP success", async () => 
       blocks: [], links: [], country: null, gpc: false, dnt: false, needsConsent: null, banner: false, clipped: false })
   } as unknown as Parameters<typeof readPage>[0], visit, false);
   assert.ok(visit.observed.gaps.includes("challenge"));
+});
+
+test("quiet refusal conclusions require every sampled later page and both saved readbacks", () => {
+  const file = asCurrent(declineCase("/info"));
+  const get = () => analyze(openBundle(JSON.stringify(seal(file))));
+  const trial = file.profiles.find(t => t.variant === "analytics-off")!;
+  const reopened = trial.visits.find(v => v.observed.role === "reopened")!;
+  const next = trial.visits.find(v => v.document === "related")!;
+  assert.match(get().headline.answer, /no matching requests after confirmation/);
+  next.incompleteNetwork = true;
+  assert.doesNotMatch(get().headline.answer, /no matching requests/);
+  next.incompleteNetwork = false;
+  reopened.observed.gaps.push("persistence");
+  reopened.observed.before!.analytics = true;
+  assert.match(get().notes.find(n => n.key === "choice")!.answer, /Analytics on after a confirmed refusal/);
+  assert.doesNotMatch(get().headline.answer, /no matching requests/);
+  reopened.observed.before!.analytics = false;
+  reopened.observed.gaps.pop();
+  pixel(next, "example.net");
+  const report = get();
+  assert.match(report.headline.answer, /later pages.*example\.net.*1\/2/);
+  assert.ok(report.headline.refs.some(ref => ref.sample.step.document === "related" && ref.matches.length));
+  assert.doesNotMatch(report.headline.answer, /no matching requests/);
+});
+
+test("before-choice activity, changes between action and confirmation and later persistence are distinct", () => {
+  const f = asCurrent(declineCase("/info"));
+  for (const p of f.profiles.filter(p => p.variant === "default" || p.variant === "gpc" || p.variant === "dnt")) {
+    pixel(p.visits.find(v => v.document === "entry")!, "example.net");
+  }
+  const visitor = () => analyze(seal(f)).visitor!.answer;
+  assert.match(visitor(), /before the choice/);
+  const first = f.profiles.find(t => t.variant === "analytics-off")!.visits[0];
+  const late = pixel(first, "example.com");
+  late.started = 6300;
+  late.responded = 6400;
+  assert.match(visitor(), /at or after the choice/);
+});
+
+test("a script-only baseline distinguishes events, incomplete routes and the second sampled page", () => {
+  const f = policyFile("We retain analytics data for 12 months.", "/info");
+  const samples = f.profiles.filter(p => p.variant === "default");
+  for (const p of samples) addFlow(p.visits[0]);
+  const next = samples[0].visits[1];
+  pixel(next, "example.net");
+  next.beacons[0].categories = [];
+  const get = () => analyze(openBundle(JSON.stringify(seal(f))));
+  assert.match(get().headline.answer, /no supported.*event.*script requests.*second sampled page · 1\/2/i);
+  assert.ok(get().headline.refs.some(r => r.sample.step.document === "related" && r.matches.length));
+  const partial = samples[0].visits[0];
+  partial.observed.gaps.push("scroll");
+  addFlow(partial, { site: "example.org", script: false, route: "matomo-record" });
+  assert.equal(get().notes.find(n => n.key === "partial-requests")!.refs[0].flows![0].route, "matomo-record");
+});
+
+test("marker checks include embedded document loads and exclude the test's own navigation", () => {
+  for (const embedded of [true, false]) {
+    const context = new EventEmitter();
+    const top = { page: () => page };
+    const page = { mainFrame: () => top, context: () => context };
+    const v = clean(step("entry"));
+    const stop = observeNetwork(page as unknown as import("playwright").Page, v, { query: "query-test", fragment: "hash-test" });
+    const req = { url: () => "https://other.example.net/?v=query-test", resourceType: () => "document",
+      frame: () => embedded ? { page: () => page } : top, isNavigationRequest: () => true, method: () => "POST",
+      postDataBuffer: () => Buffer.from("hash-test") };
+    context.emit("request", req);
+    context.emit("response", { request: () => req, status: () => 200, fromServiceWorker: () => false });
+    stop();
+    assert.equal(v.recipients[0].queryEchoes, Number(embedded));
+    assert.equal(v.recipients[0].fragmentEchoes, Number(embedded));
+    assert.doesNotMatch(JSON.stringify(v), /query-test|hash-test/);
+  }
+});
+
+function gaView(v: ReturnType<typeof clean>, destination: string, owner: "frame" | "page" = "page") {
+  const row = pixel(v, destination);
+  row.kind = "ga4";
+  row.wire = v.observed.requests[0].wire;
+  row.owner = owner;
+  row.events = ["page_view"];
+  row.client = 1;
+  v.beacons[v.beacons.length - 1] = { position: row.position, format: "ga4", categories: [], complete: true };
+  return row;
+}
+
+test("GA4 alias comparison spans destinations but an unreadable page view cannot prove difference", () => {
+  const f = policyFile("We do not use Google Analytics.", "/info");
+  const trials = f.profiles.filter(p => p.variant === "default");
+  for (const p of trials) {
+    gaView(p.visits.find(v => v.document === "entry")!, "example.net", "frame");
+    gaView(p.visits.find(v => v.document === "related")!, "example.com");
+  }
+  const get = () => analyze(openBundle(JSON.stringify(seal(f))));
+  const payload = () => get().notes.find(n => n.key === "payload")!.answer;
+  assert.match(payload(), /across both pages · 2\/2/);
+  assert.equal(get().source.statements[0].review, false);
+  assert.match(get().source.statements[0].answer, /Embedded-frame GA4 responses · 2\/2/);
+  for (const p of trials) p.visits.find(v => v.document === "entry")!.observed.requests[1].owner = "page";
+  assert.equal(get().source.statements[0].review, true);
+  for (const p of trials) p.visits.find(v => v.document === "related")!.observed.requests[1].client = null;
+  assert.match(payload(), /across both pages · Unknown · 2 inconclusive/);
+});
+
+test("supported ad pixels, GA4 after refusal and DNT cookies get their own policy checks", () => {
+  for (const quote of ["We do not use third-party advertising pixels.", "We do not use advertising pixels without consent."]) {
+    const f = policyFile(quote);
+    for (const p of f.profiles.filter(p => p.variant === "default")) pixel(p.visits[0], "example.net");
+    const report = analyze(openBundle(JSON.stringify(seal(f))));
+    assert.ok(report.source.statements[0].review, quote);
+    assert.match(report.notes.find(n => n.key === "categories")!.answer, /email\) · 2 visits/);
+  }
+  const saved = asCurrent(declineCase());
+  saved.discovery.push(policyFile("If you reject analytics cookies, we will not use Google Analytics.").discovery[1]);
+  for (const p of saved.profiles.filter(p => p.variant === "analytics-off")) gaView(p.visits[1], "example.net");
+  const clause = analyze(openBundle(JSON.stringify(seal(saved)))).source.statements[0];
+  assert.ok(clause.review);
+  assert.match(clause.answer, /GA4 responses outside embedded frames · 2\/2/);
+  const f = policyFile("We do not use analytics cookies when you send a Do Not Track signal.");
+  for (const p of f.profiles.filter(p => p.variant === "dnt")) p.visits[0].observed.before!.gaPresent = true;
+  assert.ok(analyze(seal(f)).source.statements[0].review);
+});
+
+test("signal failures stay in document coverage and long cookie lifetimes use independent units", () => {
+  const f = policyFile("We retain analytics data for 12 months.");
+  for (const p of f.profiles.filter(p => p.variant === "gpc")) {
+    const v = p.visits[0];
+    v.observed.requests[0].wire!.gpc = false;
+    v.observed.gaps.push("signal");
+  }
+  for (const p of f.profiles.filter(p => p.variant === "default")) {
+    const after = p.visits[0].observed.after!;
+    after.gaPresent = true;
+    after.ttl.ga = p.round === 1 ? 31 : 86397;
+  }
+  for (const p of schedule(f).slice(f.profiles.length)) {
+    const v = clean(p.visits[0], p.variant);
+    v.detail = blankVisit("entry", v.observed, true).detail;
+    f.profiles.push({ variant: p.variant, round: p.round, visits: [v] });
+  }
+  const notes = analyze(openBundle(JSON.stringify(seal(f)))).notes;
+  assert.match(notes.find(n => n.key === "gpc-transmission")!.answer, /Excluded because the signal was unconfirmed · 2/);
+  assert.match(notes.find(n => n.key === "lifetimes")!.answer, /31 seconds to 1 day/);
+});
+
+test("a positive diagnostic signal visit qualifies visitor advice without changing primary totals", () => {
+  const f = policyFile("We retain analytics data for 12 months.");
+  const base = f.profiles.filter(p => p.variant === "default");
+  for (const p of base) {
+    const o = p.visits[0].observed;
+    o.requests.push({ ...o.requests[0], position: ++o.requestsSeen, sameSite: false,
+      kind: "account-flow", destination: "accounts.firefox.com" });
+  }
+  pixel(base[0].visits[0], "example.net");
+  const pair = schedule(f).slice(f.profiles.length);
+  assert.equal(pair.length, 2);
+  for (const p of pair) {
+    const v = clean(p.visits[0], p.variant);
+    v.detail = blankVisit("entry", v.observed, true).detail;
+    if (p.variant === "gpc") pixel(v, "example.net");
+    f.profiles.push({ variant: p.variant, round: p.round, visits: [v] });
+  }
+  const report = analyze(openBundle(JSON.stringify(seal(f))));
+  assert.equal(report.matrix.find(m => m.mode === "gpc")!.metrics.collection.yes, 0);
+  assert.match(report.visitor!.answer, /separate extra.*did record a matching response/);
+  assert.ok(report.visitor!.refs.some(r => !!r.sample.diagnostic));
 });

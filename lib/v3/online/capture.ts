@@ -241,8 +241,9 @@ export async function readFingerprint(page: Page, detail?: Detail): Promise<Visi
 }
 
 /** Breadth alongside the CDP event timeline. Use Playwright request identity,
- * never a URL join. Counts here may include cached responses. A marker echo
- * is searched only in a subresource URL/body, never in the navigation. */
+ * never a URL join. Counts here may include cached responses.
+ * Exclude the top-level navigation, which carries the original markers.
+ * An embedded document URL or form can transmit them independently. */
 export function network(page: Page, v: Visit, markers: Markers | null) {
   const context = page.context();
   const start = performance.now();
@@ -268,7 +269,7 @@ export function network(page: Page, v: Visit, markers: Markers | null) {
       }
       recipient.attempts++;
       const item = { recipient, after: v.observed.confirmed !== null, query: false, fragment: false };
-      if (markers && !r.isNavigationRequest()) {
+      if (markers && (!r.isNavigationRequest() || r.frame() !== r.frame().page().mainFrame())) {
         const body = r.postDataBuffer();
         inspected += r.url().length + (body?.length ?? 0);
         if (inspected <= 4 * 1024 * 1024 && (body?.length ?? 0) <= 64000 && r.url().length <= 32768) {

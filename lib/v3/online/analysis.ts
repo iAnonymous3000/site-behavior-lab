@@ -11,12 +11,13 @@ import type { Bundle } from "./evidence";
 import { partialBeaconFields, type Case, type Visit } from "./record";
 import { chooseControls } from "./schedule";
 import { disclosures } from "./disclosures";
-import { flowFindings } from "./flow-findings";
+import { adScripts, analyticsScripts, flowFindings, flowMetric } from "./flow-findings";
+import { collectionEvidence } from "./collection";
 import { coverage as studyCoverage, pageName } from "./coverage";
 import { attributionFindings } from "./attribution";
 import { adChanges, documentCookies, lifetimes, paymentFindings, references as refs, visitorFinding, type Finding } from "./outcomes";
 import {
-  afterScroll, at, beacon, collection, comparison, complete, condition, count, every, field, oldIdentifier, qualifying,
+  afterScroll, at, collection, comparison, complete, condition, count, every, field, oldIdentifier, qualifying,
   ratio, repeated, samples, STOP, viewed, type Comparison, type Metric, type Reference, type Sample
 } from "./observations";
 
@@ -25,6 +26,14 @@ const unique = (s: string[]) => [...new Set(s)];
 const destinations = (r: Metric) => unique(r.refs.filter(ref => ref.sample.usable)
   .flatMap(ref => [...ref.matches.filter(response).map(row => row.destination), ...(ref.flows ?? []).map(f => f.site)]));
 const shown = (s: string[]) => s.slice(0, 4).join(", ") + (s.length > 4 ? " and " + (s.length - 4) + " more" : "");
+
+function inTrials(m: Metric, noun = "trials") {
+  const unknown = m.planned - m.tested;
+  const label = m.tested === 1 ? noun.replace(/s$/, "") : noun;
+  return unknown
+    ? `${m.yes} of ${m.tested} conclusive ${label} (${unknown} inconclusive)`
+    : ratio(m) + " " + label;
+}
 
 function controlSummary(file: Case, rows: Sample[]) {
   const { settings, optOut } = chooseControls(file.discovery);
@@ -35,6 +44,13 @@ function controlSummary(file: Case, rows: Sample[]) {
   const expected = (v: Visit) => readbackMatches("analytics-off", v.observed.after, v.afterChoice);
   const confirmed = count(fresh, v => v.observed.confirmed !== null && expected(v));
   const saved = count(reopen, v => readbackMatches("analytics-off", v.observed.before, v.beforeChoice) && expected(v));
+  const reversed = reopen.filter(s => {
+    const v = s.visit;
+    const first = fresh.find(a => a.profile === s.profile);
+    return v?.observed.before?.analytics === true && !!v.beforeChoice && v.observed.gaps.includes("persistence") &&
+      !!first?.usable && !!first.visit && first.visit.observed.confirmed !== null && expected(first.visit) &&
+      first.visit.afterChoice === v.beforeChoice;
+  });
   const old = count(fresh, v => {
     if (oldIdentifier(v).length) return true;
     const later = v.observed.requests.filter(r => afterScroll(v, r) && r.events.includes("scroll"));
@@ -44,6 +60,7 @@ function controlSummary(file: Case, rows: Sample[]) {
   const after = collection(fresh, "confirmed");
   const open = collection(fresh, "scroll");
   const reopened = collection(reopen);
+  const subsequent = collection(rows.filter(s => s.mode === "analytics-off" && s.step.role === "page"));
   const pre = collection(fresh, "before");
   const exposed = qualifying(fresh, (v, r) => r.firstField === "analytics-no" && field(v, r));
   const preview = qualifying(rows.filter(s => s.mode === "preview"), (v, r) => r.firstField === "analytics-no" && field(v, r));
@@ -59,6 +76,8 @@ function controlSummary(file: Case, rows: Sample[]) {
   const groupResult = fresh.some(s => s.visit?.readback === "onetrust");
   const summary = !fresh.length ? explanation : explanation + " Confirmation and a negative cookie state · " +
     ratio(confirmed) + ". Negative state on reopening · " + ratio(saved) + "." +
+    (reversed.length ? " On " + reversed.length + " reopening" + (reversed.length === 1 ? "" : "s") +
+      ", the same choice source showed Analytics on after a confirmed refusal. These visits are excluded from traffic comparisons." : "") +
     (groupResult ? " The choice cookie showed all reported groups except C0001 off. The group numbers alone do not identify Analytics." : "");
   const notes: Finding[] = [{
     key: "choice", question: "Could the refusal be saved and read back?", answer: summary,
@@ -72,9 +91,10 @@ function controlSummary(file: Case, rows: Sample[]) {
         ". From confirmation to the end of the visit · " + ratio(after) +
         ". During the scroll at least six seconds after confirmation · " + ratio(open) +
         ". In a new document with the choice saved · " + ratio(reopened) + "." +
+        (subsequent.planned ? " On later sampled pages with the refusal saved · " + ratio(subsequent) + "." : "") +
         (open.yes ? " The still-open page contacted " + shown(destinations(open)) + " during the later window." : ""),
       limit: "A background task can coincide with scrolling. A zero applies only to this window and these request formats.",
-      refs: combined(pre, after, reopened)
+      refs: combined(pre, after, reopened, subsequent)
     });
     if (old.yes) notes.push({
       key: "identifier", question: "Did the browser still send the old cookie after refusal?",
@@ -133,7 +153,7 @@ function controlSummary(file: Case, rows: Sample[]) {
       refs: [...refs(others), ...continued.refs]
     });
   }
-  return { notes, confirmed, pre, after, open, reopened, saved, old, exposed, form, settings };
+  return { notes, confirmed, pre, after, open, reopened, subsequent, saved, old, exposed, form, settings };
 }
 
 function signalNotes(matrix: Comparison[]) {
@@ -233,7 +253,7 @@ function dataNotes(file: Case, rows: Sample[]) {
   if (sensitive.size) result.push({
     key: "categories", question: "Did a measurement request contain fields for personal identifiers?",
     answer: "The browser received responses to requests with these field types on default visits. " +
-      shown([...sensitive].map(([key, item]) => key + " (" + [...item.fields].join(", ") + ")")) + ".",
+      shown([...sensitive].map(([key, item]) => key + " (" + [...item.fields].join(", ") + ") · " + item.refs.length + (item.refs.length === 1 ? " visit" : " visits"))) + ".",
     limit: "The decoder recognizes field categories. It discards values and cannot establish whose data, if anyone’s, a field represented. A placeholder or a hash can match.",
     refs: [...sensitive.values()].flatMap(item => item.refs)
   });
@@ -253,10 +273,12 @@ function dataNotes(file: Case, rows: Sample[]) {
   const joined = count(home.filter(s => related.has(s.profile)), (v, s) => {
     const other = related.get(s.profile);
     if (!other?.usable || !other.visit) return null;
-    const comparable = (page: Visit) => page.observed.requests.filter(r => viewed(r) && response(r) && r.client !== null);
-    const first = comparable(v);
-    const second = comparable(other.visit);
-    return first.length && second.length ? first.some(a => second.some(b => a.client === b.client && a.destination === b.destination)) : null;
+    const views = (page: Visit) => page.observed.requests.filter(viewed);
+    const first = views(v), second = views(other.visit);
+    const ids = new Set(first.filter(response).map(r => r.client));
+    if (second.some(r => r.client !== null && response(r) && ids.has(r.client))) return true;
+    return !v.incompleteNetwork && !other.visit.incompleteNetwork && first.length && second.length &&
+      [...first, ...second].every(r => response(r) && r.client !== null) ? false : null;
   });
   if (pageViews.yes || fields.length) result.push({
     key: "payload", question: "What did the page-view payload expose?",
@@ -264,7 +286,7 @@ function dataNotes(file: Case, rows: Sample[]) {
       ". Page-view client ID matched the outgoing _ga cookie · " + ratio(matched) + "." +
       (fields.length ? " Fields included " + fields.join(", ").replaceAll("-", " ") + "." : "") +
       (file.related ? " Same event client ID across both pages · " + ratio(joined) + "." : ""),
-    limit: "The ID check needs readable IDs on the request and outgoing cookie. A same-site collection endpoint does not prove that another company received the data.",
+    limit: "The outgoing cookie comparison needs both IDs. The across-page check compares readable event IDs within each profile, including across destinations. An endpoint alone cannot establish forwarding.",
     refs: [...pageViews.refs, ...refs(ordinary.filter(s => s.step.page === 2))]
   });
   const markers = rows.filter(s => s.mode === "markers");
@@ -355,22 +377,23 @@ function partialResponses(all: Sample[]): Finding[] {
     const docs = o.requests.filter(r => r.kind === "document");
     if (o.status !== 200 || docs.length !== 1 || !response(docs[0]) || !docs[0].sameSite ||
       o.gaps.some(g => ["navigation", "wrong-page", "challenge"].includes(g))) continue;
-    const matches = o.requests.filter(r => r.complete && beacon(r) && response(r));
-    if (matches.length) refs.push({ sample, matches });
+    const evidence = collectionEvidence(sample.visit);
+    const matches = evidence.matches.filter(response);
+    if (matches.length || evidence.flows.length) refs.push({ sample, matches, flows: evidence.flows });
   }
   if (!refs.length) return [];
   return [{
     key: "partial-requests", question: "What could we see on visits left out of the comparison?",
     answer: "We recorded successful responses to analytics or ad requests from " +
-      shown(unique(refs.flatMap(ref => ref.matches.map(r => r.destination)))) + " on incomplete default visits.",
+      shown(unique(refs.flatMap(ref => [...ref.matches.map(r => r.destination), ...(ref.flows ?? []).map(f => f.site)]))) + " on incomplete default visits.",
     limit: "Other evidence was missing or unreliable. These observations cannot establish totals or show what changed with a privacy setting.",
     refs
   }];
 }
 
 function lead(file: Case, questions: Finding[], defaultView: Comparison | undefined,
-  controls: ReturnType<typeof controlSummary>, policy: Finding | undefined) {
-  const { old, exposed, pre, after, open, reopened, confirmed, saved } = controls;
+  controls: ReturnType<typeof controlSummary>, policy: Finding | undefined, related?: Comparison) {
+  const { old, exposed, pre, after, open, reopened, subsequent, confirmed, saved } = controls;
   const matched = (key: string) => questions.find(x => x.key === key)!;
   if (!defaultView) return {
     ...matched("choice"), question: "Could the starting page be investigated?",
@@ -387,28 +410,31 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
   if (exposed.yes) return {
     ...matched("first-field"),
     refs: [...exposed.refs, ...(open.yes ? open.refs : []), ...crossRefs],
-    answer: "The Analytics refusal field appeared in a measurement request before Save in " + ratio(exposed) + " fresh trials." +
-      (open.yes ? " Collection also continued in the open document in " + ratio(open) + " trials." : "") + cross
+    answer: "The Analytics refusal field appeared in a measurement request before Save in " + inTrials(exposed, "fresh trials") + "." +
+      (open.yes ? " Collection also continued in the open document in " + inTrials(open) + "." : "") + cross
   };
   if (open.yes) return {
     ...matched("post"), refs: [...open.refs, ...crossRefs],
     answer: "After confirmation and a six-second pause, the still-open page sent recognized requests in " +
-      ratio(open) + " trials. Responding destinations included " + shown(destinations(open)) + "." + cross
+      inTrials(open) + ". Responding destinations included " + shown(destinations(open)) + "." + cross
   };
-  if (after.yes || reopened.yes) {
+  if (after.yes || reopened.yes || subsequent.yes) {
     const detail = after.yes ? "After confirmation, the still-open page received responses from " + shown(destinations(after)) +
-      " in " + ratio(after) + " trials. " : "";
+      " in " + inTrials(after) + ". " : "";
     const later = reopened.yes ? "On reopening with the refusal saved, " + shown(destinations(reopened)) +
-      " answered requests in " + ratio(reopened) + " trials." : "Matching responses on reopening · " + ratio(reopened) + ".";
-    return { ...matched("post"), answer: detail + later,
-      refs: after.yes ? combined(after, reopened) : reopened.refs };
+      " answered requests in " + inTrials(reopened) + "." : "Matching responses on reopening · " + ratio(reopened) + ".";
+    const pages = subsequent.yes ? " On later pages with the refusal saved, " + shown(destinations(subsequent)) +
+      " answered requests in " + inTrials(subsequent, "visits") + "." : "";
+    return { ...matched("post"), answer: detail + later + pages, refs: combined(after, reopened, subsequent) };
   }
-  if (repeated(pre) && every(pre) && every(confirmed) && every(saved) && repeated(after) && repeated(reopened)) {
+  if (repeated(pre) && every(pre) && every(confirmed) && every(saved) && repeated(after) && repeated(reopened) &&
+      (!subsequent.planned || complete(subsequent))) {
     return {
       ...matched("post"), question: "What changed after the refusal?",
       answer: "Both trials recorded analytics or ad responses before the choice. Responding destinations included " +
         shown(destinations(pre)) + ". " +
-        "We saw no matching requests after confirmation, including during the later scroll and when we reopened the page with the refusal saved."
+        "We saw no matching requests after confirmation, including during the later scroll and when we reopened the page with the refusal saved." +
+        (subsequent.planned ? " We also saw none on the later sampled pages." : "")
     };
   }
   if (policy) return policy;
@@ -425,7 +451,7 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
   if (first.yes) return {
     ...baseline,
     answer: "The homepage sent recognized analytics or ad requests to " + shown(destinations(first)) +
-      " and received responses on " + ratio(first) + " default visits.",
+      " and received responses on " + inTrials(first, "default visits") + ".",
     limit: "These responses show which destinations answered. They cannot tell us what the recipients kept or how they used it."
   };
   const partial = questions.find(q => q.key === "partial-requests");
@@ -433,11 +459,17 @@ function lead(file: Case, questions: Finding[], defaultView: Comparison | undefi
   const outsider = defaultView.metrics.outsiders;
   const persistent = defaultView.metrics.cookies;
   const text = !complete(first) ? "The homepage evidence was incomplete. Some collection may be missing." :
-    "No supported analytics or ad response was observed on the homepage in " + first.tested + " default visits.";
+    "No supported analytics or ad event was observed on the homepage in " + first.tested + " default visits.";
+  const scripts = flowMetric(defaultView.group, f => adScripts.includes(f.route) || analyticsScripts.includes(f.route));
+  const next = related?.metrics.collection;
   return {
     ...baseline,
-    answer: text + " Third-party responses · " + ratio(outsider) + ". Persistent cookies · " + ratio(persistent) + ".",
-    limit: "Unrecognized formats, other pages and server-side processing remain outside this result."
+    answer: text + (scripts.yes ? " Recognized analytics or ad script requests received responses on " +
+      inTrials(scripts, "visits") + ". A script response does not establish execution." : "") +
+      (next ? " Recognized events on the second sampled page · " + ratio(next) + "." : "") +
+      " Third-party responses · " + ratio(outsider) + ". Persistent cookies · " + ratio(persistent) + ".",
+    refs: [...first.refs, ...(scripts.yes ? scripts.refs : []), ...(next?.refs ?? [])],
+    limit: "Unrecognized formats, untested pages and server-side processing remain outside this result."
   };
 }
 
@@ -464,8 +496,9 @@ export function analyze(bundle: Bundle) {
     limit: "Check the scope of statement " + flagged.id + ". A shared script can serve several purposes. A response alone cannot show execution or use.",
     refs: [...refs([flagged.sample]), ...flagged.signalLead.refs]
   } : undefined;
-  const headline = lead(file, notes, first, controls, priority);
-  const visitor = visitorFinding(file, all, matrix);
+  const headline = lead(file, notes, first, controls, priority,
+    matrix.find(m => m.mode === "default" && m.document === "related"));
+  const visitor = visitorFinding(file, all, matrix, diagnostic);
   const study = studyCoverage(file, full);
   if (diagnostic.length) {
     const results = diagnostic.map(s => collection([s]));

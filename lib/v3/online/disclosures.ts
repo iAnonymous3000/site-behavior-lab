@@ -85,7 +85,7 @@ export function disclosures(rows: Sample[], host: string) {
   });
   return {
     statements: policyResults(rows, host), noticeFound: docs.some(s => !linked(s)), mentioned, services,
-    named: services.map(s => s.name).filter(n => mentioned.includes(n)),
+
     unmatched: comparable ? services.filter(s => !s.uncertain && !mentioned.includes(s.name)).map(s => s.name) : []
   };
 }

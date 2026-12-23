@@ -130,7 +130,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
     }
   }
   lines.push("", "## Destinations", "",
-    "Counts include discovery and incomplete attempts. Response counts are 2xx and can include cache hits. " +
+    "Counts include discovery and incomplete attempts. The additional signal pair is excluded. Response counts are 2xx and can include cache hits. " +
     "After confirmation counts responses to requests first observed after confirmation in that document.", "",
     "| Site | Party | Requests | Responses | Scripts | POST | After confirmation | Formats |", "|---|---|---|---|---|---|---|---|");
   for (const r of result.recipients) {

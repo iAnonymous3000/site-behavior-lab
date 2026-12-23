@@ -73,7 +73,7 @@ export function attributionFindings(rows: Sample[]): Finding[] {
         " with an account or Stripe response and " + withoutFlows.yes + "/" + withoutFlows.tested + " without either." : "";
     findings.push({
       key: "frames-" + doc, question: "Which frames showed signals on " + sample[0].step.path + "?",
-      answer: "Across experimental content visits, including diagnostics · " + ratio(anySignal) + ". Signals · " +
+      answer: "Across experimental content visits, excluding the additional signal pair · " + ratio(anySignal) + ". Signals · " +
         flags.map(s => s.replaceAll("-", " ")).join(", ") + "." +
         (domains.length ? " Observed in frames at " + domains.slice(0, 4).join(", ") + (domains.length > 4 ? " and others." : ".") : "") + link,
       limit: "A frame is the observation location. Co-occurrence cannot identify the responsible script, prove fingerprinting intent or show that data was sent.",

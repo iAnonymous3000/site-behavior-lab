@@ -8,7 +8,7 @@ import { CONDITION, response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Purpose } from "./discovery";
 import type { Case, Initiator, Visit } from "./record";
-import { hasPartialFields } from "./protocol";
+import { hasPartialFields, ONLINE_VERSION } from "./protocol";
 import { chooseControls, schedule, type VisitStep } from "./schedule";
 
 export const DOCUMENT: Record<Purpose, string> = {
@@ -57,17 +57,19 @@ export function identifiedNotice(file: Case, visit: Visit) {
 }
 
 function interpretedVisit(file: Case, visit: Visit): Visit {
-  if (hasPartialFields(file.intent.version)) return visit;
-  const notice = visit.notice?.identified && !identifiedNotice(file, visit)
+  if (file.intent.version === ONLINE_VERSION) return visit;
+  const notice = !hasPartialFields(file.intent.version) && visit.notice?.identified && !identifiedNotice(file, visit)
     ? { ...visit.notice, identified: false, mentioned: null } : visit.notice;
   // Earlier decoders could call opaque or partially inspected bodies
   // complete. Keep the response and any observed fields, never infer absence.
-  const partial = new Set(visit.beacons.filter(b => b.complete &&
-    (b.format === "clarity-collect" || b.format === "cloudflare-zaraz")).map(b => b.position));
+  const ambiguous = (b: Visit["beacons"][number]) => b.format === "google-ads" && b.categories.includes("email");
+  const partial = new Set(visit.beacons.filter(b => ambiguous(b) || (!hasPartialFields(file.intent.version) &&
+    b.complete && (b.format === "clarity-collect" || b.format === "cloudflare-zaraz"))).map(b => b.position));
   if (!partial.size) return notice === visit.notice ? visit : { ...visit, notice };
   return {
     ...visit, notice,
-    beacons: visit.beacons.map(b => partial.has(b.position) ? { ...b, complete: false } : b),
+    beacons: visit.beacons.map(b => partial.has(b.position) ? { ...b, complete: false,
+      categories: ambiguous(b) ? b.categories.filter(k => k !== "email") : b.categories } : b),
     observed: { ...visit.observed, requests: visit.observed.requests.map(r =>
       partial.has(r.position) ? { ...r, complete: false } : r) }
   };

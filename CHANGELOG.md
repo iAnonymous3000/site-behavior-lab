@@ -32,7 +32,11 @@ API, and a release tag never declares one.
 - Blank or unverified pages, crashes and skipped checks have distinct limits.
   The v3 scanner, journeys and online investigations recognize additional
   challenge screens. Hosted studies use `sbl-online/7`. Earlier files retain
-  their study versions. The scanner recognizes short labels on known consent
+  their study versions. Hosted marker tests now include requests that load
+  embedded pages. The reader checks later pages and contradictory evidence
+  before summarizing refusals, separates script and event responses and
+  distinguishes embedded Google Analytics traffic in policy comparisons.
+  The scanner recognizes short labels on known consent
   controls without clicking them. Consent provider identification checks
   the applicability of cookies and recognizes more catalogued providers.
 

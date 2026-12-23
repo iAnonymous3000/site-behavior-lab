@@ -18,8 +18,14 @@ const names = Object.keys(labels) as (keyof typeof labels)[];
 type Mode = Snapshot["mode"];
 const grants = (m: Mode | null | undefined) => names.filter(k => m?.[k] === true);
 const allKnown = (m: Mode | null | undefined) => !!m && names.every(k => m[k] !== null);
-const range = (values: number[]) => Math.min(...values) === Math.max(...values) ? String(values[0]) :
-  Math.min(...values) + "–" + Math.max(...values);
+function lifetime(seconds: number) {
+  const rounded = Math.round(seconds);
+  const minutes = Math.round(seconds / 60);
+  const hours = Math.round(seconds / 3600);
+  const [value, unit] = rounded < 60 ? [rounded, "second"] : minutes < 60 ? [minutes, "minute"] :
+    hours < 24 ? [hours, "hour"] : [Math.round(seconds / 86400), "day"];
+  return value + " " + unit + (value === 1 ? "" : "s");
+}
 const primary = (rows: Sample[], mode: Variant) => rows.filter(s => s.profile >= 0 && s.mode === mode && s.step.role === "settings");
 const state = (v: Visit) => v.detail ? v.detail.confirmedMode : v.observed.after?.mode;
 const code = (r: JourneyRequest) => r.gcs + "/" + Number(r.npa);
@@ -181,11 +187,10 @@ export function lifetimes(rows: Sample[]): Finding[] {
     const selected = examples.filter(s => s.visit!.observed.after!.ttl[key] !== null);
     if (!selected.length) continue;
     const durations = selected.map(s => s.visit!.observed.after!.ttl[key]!);
-    const unit = Math.min(...durations) >= 86400 ? 86400 : Math.min(...durations) >= 60 ? 60 : 1;
+    const shortest = lifetime(Math.min(...durations)), longest = lifetime(Math.max(...durations));
     const low = selected[durations.indexOf(Math.min(...durations))], high = selected[durations.indexOf(Math.max(...durations))];
     refs.add(low); refs.add(high);
-    values.push(labels[key] + " about " + range(durations.map(t => Math.round(t / unit))) +
-      (unit === 86400 ? " days" : unit === 60 ? " minutes" : " seconds"));
+    values.push(labels[key] + " about " + shortest + (longest === shortest ? "" : " to " + longest));
   }
   for (const [flag, label] of [["choiceSecure", "Choice"], ["optOutSecure", "Opt-out"]] as const) {
     const known = examples.filter(s => s.visit!.detail?.[flag] != null);
@@ -268,7 +273,7 @@ function quiet(s: Sample) {
  * page with positive controls, including the change and the reopening.
  * A single diagnostic is identified as such and never outranks a repeat
  * solely because its denominator is smaller. */
-export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]): Finding | null {
+export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[], diagnostic: Sample[] = []): Finding | null {
   const baseline = matrix.filter(t => t.mode === "default");
   const { settings, optOut } = chooseControls(file.discovery);
   if (!baseline.length) return null;
@@ -299,7 +304,15 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]):
       (state(s.visit!)?.[k] || s.visit!.observed.after?.mode[k] ||
         opened.some(o => o.profile === s.profile && o.visit!.observed.before?.mode[k]))))) return null;
     const during = action && ![...changed, ...opened].every(quiet);
-    return { mode, group, trials, pages, during, action, telemetry, gpc: mode === "gpc" || mode === "gpc-analytics-off" };
+    const continuing = action && (opened.some(s => !quiet(s)) || changed.some(s => {
+      const v = s.visit!;
+      const when = v.observed.choice;
+      if (when === null) return false;
+      const { matches, flows } = collectionEvidence(v);
+      return [...matches, ...flows, ...v.observed.requests.filter(r =>
+        r.kind === "account-flow" || r.kind === "stripe-signal")].some(r => r.started >= when);
+    }));
+    return { mode, group, trials, pages, during, continuing, action, telemetry, gpc: mode === "gpc" || mode === "gpc-analytics-off" };
   };
   // At least one of the same three outcomes must repeat on the same
   // default page. Do not compare a single unrelated background response.
@@ -340,7 +353,9 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]):
     steps.push("In " + (chosen.trials === 1 ? "one diagnostic profile" : chosen.trials + " fresh profiles") +
       ", none of the measured requests appeared on " + paths.join(" or ") + " under this condition.");
   }
-  if (chosen.during) steps.push("Activity was still recorded on the settings page.");
+  if (chosen.during) steps.push(chosen.continuing
+    ? "Activity was still recorded on the settings page at or after the choice or on reopening."
+    : "Activity was recorded on the settings page before the choice. None of these requests started after the choice or on reopening.");
   else if (chosen.action) steps.push("The settings page and its reopening were also quiet for those requests.");
   const host = new URL(file.origin).hostname;
   const persistent = count(chosen.group, v => v.after ? v.after.persistent > 0 : null);
@@ -350,6 +365,11 @@ export function visitorFinding(file: Case, all: Sample[], matrix: Comparison[]):
       ". Visits with third-party responses in the inventory · " + ratio(outside) + ".");
   }
   if (chosen.gpc) steps.push("GPC was simulated with both the browser property and header.");
+  const exceptions = diagnostic.filter(s => s.mode === chosen.mode && s.usable && !!s.visit &&
+    (collectionEvidence(s.visit).result === true || s.visit.observed.requests.some(r => response(r) &&
+      (r.kind === "account-flow" || r.kind === "stripe-signal"))));
+  if (exceptions.length) steps.push("A separate extra " + condition(file, chosen.mode) +
+    " visit did record a matching response. It is outside the primary comparison, so the result varied.");
   return { ...base, answer: steps.join(" "), refs: [...active.metrics.collection.refs, ...active.metrics.account.refs,
-    ...active.metrics.stripe.refs, ...references(chosen.group)] };
+    ...active.metrics.stripe.refs, ...references(chosen.group), ...references(exceptions)] };
 }

@@ -25,17 +25,22 @@ export function signalRecord(v: Visit) {
 }
 
 export function signalCoverage(all: Sample[]): Finding[] {
-  const tested = all.filter(s => s.profile >= 0 && s.usable && !!s.visit && sendsGpc(s.mode));
-  if (!tested.length) return [];
+  const planned = all.filter(s => s.profile >= 0 && sendsGpc(s.mode));
+  if (!planned.length) return [];
+  const tested = planned.filter(s => s.usable && !!s.visit);
   const checks = tested.map(s => signalRecord(s.visit!));
+  const documents = planned.flatMap(s => s.visit ? [signalRecord(s.visit).documentGpc] : []);
+  const readable = documents.filter(gpc => gpc !== null);
+  const excluded = planned.filter(s => s.visit?.observed.gaps.includes("signal")).length;
   const targets = tested.filter(s => s.mode !== "gpc-header");
   const contexts = targets.flatMap(s => s.visit!.detail?.review?.contexts?.rows ?? []);
   const partial = targets.filter(s => {
     const coverage = s.visit!.detail?.review?.contexts;
     return !coverage || coverage.limited;
   });
-  const refs: Reference[] = tested.map(sample => {
-    const v = sample.visit!;
+  const refs: Reference[] = planned.map(sample => {
+    const v = sample.visit;
+    if (!v || !sample.usable) return { sample, matches: v?.observed.requests.filter(r => r.kind === "document") ?? [] };
     const { matches, flows } = collectionEvidence(v);
     const positions = new Set([...matches.filter(response), ...flows].map(r => r.position));
     return { sample, flows, matches: v.observed.requests.filter(r => r.kind === "document" || positions.has(r.position)) };
@@ -44,8 +49,10 @@ export function signalCoverage(all: Sample[]): Finding[] {
     checks.reduce((n, x) => n + x[key], 0);
   const findings: Finding[] = [{
     key: "gpc-transmission", question: "Where could the GPC signal be verified?",
-    answer: "On usable GPC visits, " + checks.filter(x => x.documentGpc).length + "/" + tested.length +
-      " document requests had Sec-GPC. For " + sum("requests") + " recognized analytics or ad requests with 2xx responses, " +
+    answer: "Of " + planned.length + " planned GPC visits, " + readable.length + " had a readable document header. " +
+      (readable.length ? readable.filter(Boolean).length + "/" + readable.length + " document requests had Sec-GPC. " : "") +
+      "Excluded because the signal was unconfirmed · " + excluded + ". On " + tested.length + " usable visits, " +
+      "of " + sum("requests") + " recognized analytics or ad requests with 2xx responses, " +
       sum("withGpc") + " had the signal, " + sum("withoutGpc") + " lacked it and " + sum("unreadable") +
       " had no readable header record. This includes header-only trials.",
     limit: "These are browser header observations for supported requests. Delivery to other services and the handling of an opt-out require separate evidence.",

@@ -85,8 +85,9 @@ export function policyFile(text = adsPromise, related: string | null = null) {
   return f;
 }
 
-export function declineCase() {
+export function declineCase(related: string | null = null) {
   const f = base();
+  f.related = related;
   f.discovery[0].visit.control = "reject-all";
   f.profiles = schedule(f).map(t => ({
     variant: t.variant, round: t.round, visits: t.visits.map(s => {
@@ -100,10 +101,11 @@ export function declineCase() {
         v.observed.duration = 20000;
         pixel(v, "example.net");
       }
-      if (s.role === "settings" || s.role === "reopened") {
+    if (s.role === "settings" || s.role === "reopened" ||
+        s.role === "page" && ["analytics-off", "withdraw", "gpc-analytics-off"].includes(t.variant)) {
         v.afterChoice = v.readback = "explicit";
         v.observed.after!.analytics = false;
-        if (s.role === "reopened") {
+      if (s.role !== "settings") {
           v.beforeChoice = "explicit";
           v.observed.before!.analytics = false;
         }

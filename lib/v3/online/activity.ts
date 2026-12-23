@@ -24,6 +24,8 @@ export function timeline(all: Sample[]) {
     const selection = rows.find(r => field(v, r));
     const beforeSave = rows.filter(r => r !== selection && beacon(r) && o.save !== null && o.choice !== null &&
       r.started >= o.choice && r.responded !== null && r.responded < o.save);
+    const pending = rows.filter(r => r !== selection && beacon(r) && o.choice !== null && o.confirmed !== null &&
+      r.started >= o.choice && r.started < o.confirmed && !beforeSave.includes(r));
     const after = rows.filter(r => afterScroll(v, r));
     const later = paired.find(r => r.destination === first?.destination && afterScroll(v, r)) ??
       after.find(r => r.events.includes("scroll") && r.wire?.refused) ?? after[0];
@@ -43,6 +45,8 @@ export function timeline(all: Sample[]) {
         "Form start named the Analytics refusal field" : "Form start", selection)] : []),
       ...(beforeSave.length ? [stage("Between choice and Save", beforeSave[0].started, describe(beforeSave), batch(beforeSave))] : []),
       ...(o.save !== null ? [stage("Save", o.save, "Save action started")] : []),
+      ...(pending.length ? [stage("Before confirmation", pending[0].started,
+        "Collection requests started after the choice and before confirmation · " + pending.length, batch(pending))] : []),
       ...(o.confirmed !== null ? [stage("Confirmation", o.confirmed, "Interface changed and a refusal cookie was read back")] : []),
       ...(pause ? [stage("Before scrolling", pause.started, "Collection request after confirmation", pause)] : []),
       ...(o.scroll !== null ? [stage("Scroll", o.scroll, o.bottom ? "Scrolled to the bottom" : "Scroll attempted")] : []),
