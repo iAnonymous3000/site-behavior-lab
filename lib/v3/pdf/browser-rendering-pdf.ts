@@ -433,17 +433,18 @@ export async function renderReportV3Pdf(
       // A local export can be followed by immediate process exit. For
       // remote storage keep the result joinable during the bounded write
       // without charging the download for an R2 round trip.
-      const fill = render.then(async ({ pdf }) => {
-        if (!cacheStore) return;
+      const ready = cacheStore ? render.then(async result => {
         try {
-          await waitForPdfTask(cacheStore.putBinary(cacheKey, pdf, "application/pdf"), AbortSignal.timeout(15_000));
+          await waitForPdfTask(cacheStore.putBinary(cacheKey, result.pdf, "application/pdf"), AbortSignal.timeout(15_000));
         } catch {
           console.error("PDF cache write failed.");
         }
-      });
-      flight.render = cacheStore?.binaryBackend === "filesystem"
-        ? render.then(async result => { await fill; return result; }) : render;
-      void fill.then(release, release);
+        return result;
+      }) : render;
+      // Attach cleanup directly to the work that owns this reference. A
+      // completed uncached request must not serve the next independent call.
+      void ready.then(release, release);
+      flight.render = cacheStore?.binaryBackend === "r2" ? render : ready;
     }
     return waitForPdfTask(flight.render, signal);
   } finally {

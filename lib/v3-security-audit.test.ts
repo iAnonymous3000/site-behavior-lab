@@ -467,7 +467,7 @@ test("PDF cache hits name the configured backend only when the source is unambig
 test("PDF route reads once per uncontended cache lookup and meters only misses", async () => {
   const report = makeSyntheticReportV3();
   const expectedKey = reportPdfBlobKeyV3(report);
-  const expectedHtml = renderReportV3PrintHtml(report);
+  const expectedHtml = renderReportV3PrintHtml(report, { expiresAt: null });
   const store = memoryPdfStore();
   let reads = 0, charges = 0, renders = 0;
   store.getBinary = async (key) => {
