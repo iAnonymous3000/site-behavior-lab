@@ -7,7 +7,7 @@ import { qualifyLegacyTypingV3 } from "./typing-evidence";
 import { fingerprintCoverageV3, resolveBeaconCoverageV3 } from "./count-format";
 import { extractAllArmEntitiesWithOwnershipV3, summarizeArmEntitiesV3, visitFirstPartyV3 } from "./entity-evidence";
 import { countThirdPartyTrackingRequestsV3, recomputeContactedNetworkCountsV3, recordedShieldsCountsV3 } from "./visit-evidence";
-import { hasSimulatedPreflightsV3, isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, isPreV329ScannerVersionV3, isPreV333ScannerVersionV3, isTrackingServiceCategoryV3, type ScanArmV3 } from "./schema";
+import { proxyInterruptionV3, hasSimulatedPreflightsV3, isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, isPreV329ScannerVersionV3, isPreV333ScannerVersionV3, isTrackingServiceCategoryV3, type ScanArmV3 } from "./schema";
 
 type DocumentRow = {
   resourceType: string;
@@ -155,8 +155,8 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalo
   if (isPreV333ScannerVersionV3(version)) arm = qualifyPolicyNames(arm);
   const fingerprinting = fingerprintCoverageV3(arm);
   if (fingerprinting !== arm.probes.fingerprinting) arm = { ...arm, probes: { ...arm.probes, fingerprinting } };
-  const reason = arm.probes.network.reason;
-  if (reason?.startsWith("proxy-") && arm.probes.websockets.status === "complete") {
+  const reason = proxyInterruptionV3(arm);
+  if (reason && arm.probes.websockets.status === "complete") {
     arm = { ...arm, probes: { ...arm.probes, websockets: { status: "partial", reason } } };
   }
   const topic = arm.policy && URL.canParse(arm.policy.url) && isPrivacyTopicPathV3(new URL(arm.policy.url).pathname);

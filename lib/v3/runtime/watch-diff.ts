@@ -35,6 +35,7 @@ import {
   hasInconsistentLoadV3,
   hasTransmissionWithoutReadbackV3,
   hasUnverifiedDocumentV3,
+  proxyInterruptionV3,
   haveComparableTypingCountsV3,
   isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
@@ -311,6 +312,12 @@ export function evaluateDiffComparabilityV3(
   }
 
   // Even consent verification uses cookies and messages collected after scrolling.
+  for (const [arm, visit] of [[prevArm, "baseline"], [currArm, "current"]] as const) {
+    const interrupted = proxyInterruptionV3(arm);
+    if (interrupted) {
+      globalReasons.push(`Insufficient evidence because the proxy interrupted the ${visit} visit (${formatProbeReasonV3(interrupted)}). This may have changed which scripts ran.`);
+    }
+  }
   if (hasIncompleteScrollV3(prevArm) || hasIncompleteScrollV3(currArm)) {
     globalReasons.push("Insufficient evidence because a requested scroll check did not finish.");
   }

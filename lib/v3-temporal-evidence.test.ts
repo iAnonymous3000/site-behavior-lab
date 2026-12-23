@@ -431,3 +431,26 @@ test("the diff API and both CLI JSON paths suppress every directional value for 
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).diff, diff);
 });
+
+test("a proxy interruption can change the whole page, unlike a request log cap", () => {
+  for (const reason of ["proxy-capture-limit-reached", "proxy-invalid-upstream-response", "proxy-upstream-failure",
+    "proxy-non-public-target-blocked", "proxy-header-limit", "proxy-dns-lookup-failed", "proxy-port-blocked", "proxy-upgrade-blocked"]) {
+    const { before, after } = visits();
+    before.leadArm.probes.network = { status: "partial", reason };
+    assertWithheld(before, after, /proxy interrupted/);
+    const visible = publicDiffV3(diffScanReportsV3(before, after));
+    assert.equal(visible.metrics.cookiesDelta, null);
+    assert.equal(visible.fingerprintsAdded, null);
+    assert.equal(visible.fingerprintsRemoved, null);
+    assert.deepEqual(evaluateFailOnRulesV3(before, null, ["fingerprinting"]).map(row => row.kind), ["insufficient-evidence"]);
+    after.leadArm.probes.network = { status: "partial", reason };
+    assert.deepEqual(evaluateFailOnRulesV3(after, null, ["fingerprinting"]).map(row => row.kind), ["policy-violation"]);
+  }
+  const { before, after } = visits();
+  before.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 2 };
+  assert.deepEqual(evaluateFailOnRulesV3(before, null, ["fingerprinting"]), []);
+  const families = diffScanReportsV3(before, after).comparability.families;
+  assert.equal(families.cookies.status, "comparable");
+  assert.equal(families.fingerprinting.status, "comparable");
+  assert.equal(families.network.status, "insufficient-evidence");
+});

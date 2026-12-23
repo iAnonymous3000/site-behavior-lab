@@ -39,6 +39,7 @@ import {
   hasInconsistentLoadV3,
   hasTransmissionWithoutReadbackV3,
   hasUnverifiedDocumentV3,
+  proxyInterruptionV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
@@ -162,6 +163,10 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string,
     }
     if (hasUnverifiedDocumentV3(arm)) {
       return gap(`Insufficient evidence to evaluate ${rule} because the observations could not be tied to one document.`);
+    }
+    const interrupted = proxyInterruptionV3(arm);
+    if (interrupted) {
+      return gap(`Insufficient evidence to evaluate ${rule} because the proxy interrupted this visit (${formatProbeReasonV3(interrupted)}).`);
     }
     if (hasIncompleteScrollV3(arm)) {
       return gap(`Insufficient evidence to evaluate ${rule} because the scroll check did not finish.`);

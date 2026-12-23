@@ -19,6 +19,9 @@ API, and a release tag never declares one.
   readback. The reader identifies earlier simulated checks, flags possible
   cache reuse and withholds comparisons affected by simulated checks.
   See [measurement limits](docs/limitations.md#filtering-and-network-coverage-in-v333).
+- Temporal comparisons withhold changes when the scanner's proxy
+  interrupted either visit. A positive fingerprint observation survives.
+  A negative gate needs an uninterrupted visit.
 - The [service catalog review](docs/v3-service-labels.md) updates organization
   groupings and withdraws unsupported labels. Five published v3 reports
   receive catalog notes. Three reports have six policy name results
@@ -86,6 +89,7 @@ Historical reader review on 2026-12-23
   comparisons or ranking. The original evidence remains available.
   Additional consent hosts add 58 consent-tooling cards and revise two.
   More conservative alias and policy quote checks revise 56 policy cards.
+  Two summary cards now include the recorded loss of short-lived workers.
   PageGraph imports make no claim about when a choice occurred.
 - Clarified the coverage of older policy reads and of visits that ended
   before the network settled. See the [historical limits](docs/limitations.md#historical-v1v2-measurements).

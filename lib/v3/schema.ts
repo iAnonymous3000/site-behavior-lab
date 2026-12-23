@@ -457,6 +457,13 @@ export function completedPhaseV3(arm: Pick<ScanArmV3, "phases">, name: ScanPhase
   return phases.length === 1 && phases[0].status === "completed" && phases[0].reason === undefined;
 }
 
+/** A proxy refusal can change which scripts execute, even with a complete
+ * browser observer. A request log cap alone does not change the page. */
+export function proxyInterruptionV3(arm: Pick<ScanArmV3, "probes">): string | null {
+  const reason = arm.probes.network.reason;
+  return typeof reason === "string" && reason.startsWith("proxy-") ? reason : null;
+}
+
 /** A clean network trace alone does not establish that the planned interaction ran. */
 export function hasIncompleteScrollV3(arm: Pick<ScanArmV3, "conditions" | "phases">): boolean {
   return arm.conditions.scrollCheck && !completedPhaseV3(arm, "scroll-interaction");
