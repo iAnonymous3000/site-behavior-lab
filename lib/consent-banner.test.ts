@@ -39,3 +39,14 @@ test("detectConsentPlatform does not match a lookalike suffix", () => {
   // notcookielaw.org must not match cookielaw.org.
   assert.equal(detectConsentPlatform([{ domain: "notcookielaw.org" }]), null);
 });
+
+test("additional consent loaders match domain boundaries and preserve unknown framework hosts", () => {
+  for (const [domain, vendor] of [
+    ["message.privacy-mgmt.com", "Sourcepoint"], ["global.ketchcdn.com", "Ketch"],
+    ["cdn.ketchjs.com", "Ketch"], ["transcend-cdn.com", "Transcend"],
+    ["sdk.privacy-center.org", "Didomi"], ["cmp.inmobi.com", "Quantcast Choice"]
+  ]) {
+    assert.equal(detectConsentPlatform([{ domain }])?.name, vendor);
+    assert.equal(detectConsentPlatform([{ domain: domain + ".example" }]), null);
+  }
+});

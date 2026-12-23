@@ -3,6 +3,7 @@ import { loadCorpusOverview } from "@/lib/corpus-overview";
 import { loadCommittedCorpusStats } from "@/lib/current-scan-cohort";
 import { buildFrontPageRecord, buildSiteRowMarks } from "@/lib/homepage-figures";
 import { committedReportLocation } from "@/lib/report-locator";
+import { publishedReportCorrections } from "@/lib/published-report-corrections";
 import { readStoredReportForId } from "@/lib/report-source";
 import { FrontPageRecordBlock, SiteRowKey, SiteRowMarksRun } from "./_design/front-page-record";
 import { clientReportRuntime } from "./client-runtime";
@@ -72,7 +73,9 @@ export default async function Home() {
     trackerRequests: entry.trackerRequests,
     requestCapped: entry.capped,
     requestEvidenceComplete: entry.requestEvidenceComplete,
-    successfulLoad: entry.reportHasSuccessfulLoad
+    // The featured figures describe the lead visit, even when its partner succeeded.
+    successfulLoad: entry.runOutcome === "complete" && entry.status !== null && entry.status < 400 &&
+      !publishedReportCorrections(entry.id).suppressIndexing
   }));
   const homepageDiscovery = buildHomepageDiscovery(featuredSiteConfigJson, discoveryReports);
 

@@ -22,15 +22,23 @@ API, and a release tag never declares one.
 - Blank or unverified pages, crashes and skipped checks have distinct limits.
   The v3 scanner, journeys and online investigations recognize additional
   challenge screens. Hosted studies use `sbl-online/7`. Earlier files retain
-  their study versions.
+  their study versions. The scanner recognizes short labels on known consent
+  controls without clicking them. Consent provider identification checks
+  the applicability of cookies and recognizes more catalogued providers.
 
 Historical reader review on 2026-12-23
 
 - Corrected how the reader attributes service responses, labels hosts and
   interprets policy and comparison evidence. Of 1,029 committed historical
   reports, 1,022 have a changed finding or headline presentation. The
-  gallery updates 44 headlines and four severity labels. No recorded visit,
+  gallery updates 47 headlines and four severity labels. No recorded visit,
   report ID, evidence digest or provenance sidecar changed.
+- The reader now flags three reports with sparse visits that cannot
+  establish the page identity. These visits no longer qualify for paired
+  comparisons or ranking. The original evidence remains available.
+  Additional consent hosts add 58 consent-tooling cards and revise two.
+  More conservative alias and policy quote checks revise 56 policy cards.
+  PageGraph imports make no claim about when a choice occurred.
 - Clarified the coverage of older policy reads and of visits that ended
   before the network settled. See the [historical limits](docs/limitations.md#historical-v1v2-measurements).
 - Restore opening of four saved v1 comparisons published before the pixel

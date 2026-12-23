@@ -47,6 +47,7 @@ import {
   runKeystrokeProbePageLeft,
   runPageLeftSubjectBeforeState
 } from "./comparison-eligibility";
+import { archivedSubjectLimit } from "./archived-subject";
 import { summarizeDomains } from "./domain-summaries";
 import { recordedPlaywrightVersion } from "./legacy-methodology";
 import { mergePixelEventSummaries } from "./pixel-event-merge";
@@ -798,6 +799,8 @@ function runViewFromV1(result: ScanResult, label: RunView["label"], scannedAt: s
   if (typeof result.summary.status === "number" && result.summary.status >= 400) reasons.push("http-error-status");
   if (runHitSuspectedChallengeOrSoftBlock(result)) reasons.push("suspected-challenge-or-soft-block");
   if (runHitPageSubjectUnverified(result)) reasons.push("page-subject-unverified");
+  const subjectLimit = archivedSubjectLimit(result);
+  if (subjectLimit) reasons.push("page-subject-unverified", subjectLimit);
   if (runHitRequestCap(result)) reasons.push("budget-exhausted:request-cap");
   if (runHitResponseByteCap(result)) reasons.push("budget-exhausted:response-byte-cap");
   if (runHitUploadByteCap(result)) reasons.push("budget-exhausted:upload-byte-cap");

@@ -1,4 +1,5 @@
 import type { ComparisonScanResult, ScanResult } from "./types";
+import { archivedSubjectLimit } from "./archived-subject";
 import {
   PAGE_SUBJECT_UNVERIFIED_WARNING,
   SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_WARNING
@@ -141,7 +142,7 @@ export function comparisonEligibility(report: ComparisonScanResult): ComparisonE
         `The "${label}" visit showed a suspected challenge, robot check, or blocking consent interstitial, not a trustworthy normal page load.`
       );
     }
-    if (runHitPageSubjectUnverified(run)) {
+    if (runHitPageSubjectUnverified(run) || archivedSubjectLimit(run)) {
       reasons.push(
         `The "${label}" visit could not verify that the rendered document was the requested page, so its evidence cannot support a comparison.`
       );

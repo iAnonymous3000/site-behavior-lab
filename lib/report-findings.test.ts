@@ -1138,7 +1138,7 @@ test("card sentences stay short on branches no committed report reaches", () => 
   };
   const pixelCard = byId(buildFindings(viewFromV1Report(pixels), null), "privacy-policy");
   assert.match(pixelCard.title, /may conflict/);
-  assert.match(pixelCard.lead, /IF those fields held real visitor data, many regulators treat that as sharing\./);
+  assert.match(pixelCard.lead, /cannot establish that they held personal information/);
   assert.match(pixelCard.lead, /never stores the values\.$/);
   assertSentencesAtMost(pixelCard, MAX_CARD_SENTENCE_WORDS);
 
@@ -2832,6 +2832,12 @@ test("surfaces pre-consent tracking when a consent-management platform is presen
   assert.match(card.detail, /records requests made before the scanner made a consent choice/);
   assert.match(card.detail, /does not determine whether any request required consent/);
   assert.match(card.detail, /whether the site's behavior complied with applicable law/);
+  const imported = structuredClone(withCmp);
+  imported.conditions.automation = "brave-pagegraph";
+  const observed = byId(buildFindings(viewFromV1Report(imported), null), "consent-banner");
+  assert.equal(observed.level, "info");
+  assert.match(observed.lead, /OneTrust.*does not record whether a consent choice/);
+  assert.doesNotMatch(JSON.stringify(observed), /before any choice|before the scanner|never click|before consent/);
   assert.doesNotMatch(card.detail, /not permitted under GDPR\/ePrivacy/);
 
   const cmpOnly = makeResult({
@@ -6394,7 +6400,7 @@ test("a policy read that stored its full list of unnamed companies discloses the
   const unchecked = "This read checked at most 12 unnamed companies, so 9 more observed tracking companies were not checked: LinkedIn, Lotame and StackAdapt, plus 6 others.";
   assert.equal(
     npr.evidence,
-    `Policy at https://www.npr.org/…/privacy-policy; 0 checkable statements matched; 2 named in the policy, of 9 checked tracking companies with a known result. Policy mentions of Magnite, Amazon Ads and Index Exchange, plus 2 others are unknown because the historical alias matcher was incomplete. ${unchecked}`
+    `Policy at https://www.npr.org/…/privacy-policy; 0 checkable statements matched; 2 named in the policy, of 8 checked tracking companies with a known result. Policy mentions of Magnite, Amazon Ads and Index Exchange, plus 3 others are unknown because the historical alias matcher was incomplete. ${unchecked}`
   );
   assert.ok(npr.lead.endsWith(` ${unchecked}`), npr.lead);
 

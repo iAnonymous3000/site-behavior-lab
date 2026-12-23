@@ -6,7 +6,7 @@ import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { evaluateConsentVerificationV3, type RawConsentApisSnapshotV3 } from "./v3/probes/consent-probe";
 import { emptyConsentApisV3, installConsentApiRuntimeV3, readConsentApisV3 } from "./v3/scanner/consent-apis";
-import { runConsentPhaseInPage } from "./v3/scanner/consent-phase";
+import { runConsentPhaseInPage, verifyConsentChoiceV3 } from "./v3/scanner/consent-phase";
 
 const verify = (apis: RawConsentApisSnapshotV3, value?: string) => evaluateConsentVerificationV3({
   mode: "reject-all", clicked: true, clickedAtMs: 1, googleConsentMode: [], apis,
@@ -188,4 +188,57 @@ test("only a single active decision can qualify a consent cookie, never embedded
   assert.equal(bot("{stamp:'valid',necessary:true,marketing:false,statistics:false}").consistency, "verified");
   assert.equal(bot("{stamp:'valid',necessary:true,marketing:true,statistics:false}").cmpCookies[0].state, "mixed");
   assert.doesNotMatch(JSON.stringify(state(active, closed)), /C0001|AlertBox|interactionCount|2026-05/);
+});
+
+test("vendor control labels can be observed without authorizing a choice", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const [accept, reject, recognized] of [
+    ["Accept", "Reject", true], ["I accept", "Refuse", true], ["Allow", "Deny", true],
+    ["Accept cookies", "Reject cookies", true], ["Partner list", "More options", false]
+  ] as const) {
+    await page.setContent(`<button id="onetrust-accept-btn-handler">${accept}</button>
+      <button id="onetrust-reject-all-handler">${reject}</button>
+      <script>window.clicks = 0; document.onclick = () => window.clicks++</script>`);
+    for (const mode of ["reject-all", "accept-all"] as const) {
+      await page.evaluate("window.clicks = 0");
+      const { consent } = await runConsentPhaseInPage(page, mode, async () => 100);
+      assert.equal(consent.banner.hasFirstLayerAccept, recognized);
+      assert.equal(consent.banner.hasFirstLayerReject, recognized);
+      assert.equal(consent.interaction.clicked, false);
+      // Opening the pre-existing settings entry is not a consent choice.
+      const opensSettings = mode === "reject-all" && reject === "More options";
+      assert.equal(consent.banner.hasSettingsEntry, reject === "More options");
+      assert.equal(await page.evaluate("window.clicks"), opensSettings ? 1 : 0, `${mode}: ${reject}`);
+    }
+  }
+});
+
+test("platform fallback respects eligible hosts, applicable cookies and selector priority", () => {
+  const check = (host: string, options: { blocked?: boolean; worker?: boolean; selector?: string; cookie?: string; domain?: string } = {}) => {
+    const arm = makeSyntheticReportV3().leadArm;
+    arm.consent.banner.cmp = options.selector ?? null;
+    const row = arm.network[0];
+    arm.network = [{ ...row, domain: host, fromServiceWorker: options.worker ?? false,
+      shields: { ...row.shields, blocked: options.blocked ?? false } }];
+    verifyConsentChoiceV3(arm, emptyConsentApisV3(), {
+      cmpCookiePageHostname: "site.example",
+      rawCmpCookies: !options.cookie ? [] : [{ name: "CookieConsent", value: options.cookie,
+        path: "/", appliesToPage: true, domain: options.domain ?? "site.example" }]
+    });
+    return arm.consent.banner.cmp;
+  };
+  assert.equal(check("cdn.cookielaw.org"), "OneTrust");
+  assert.equal(check("cdn.cookielaw.org", { selector: "TrustArc" }), "TrustArc");
+  assert.equal(check("cdn.cookielaw.org", { blocked: true }), null);
+  assert.equal(check("cdn.cookielaw.org", { worker: true }), null);
+  assert.equal(check("notcookielaw.org"), null);
+  assert.equal(check("transcend.io."), "Transcend");
+  assert.equal(check("consentmanager.mgr.consensu.org"), "ConsentManager");
+  assert.equal(check("fundingchoicesmessages.google.com"), "Google Funding Choices");
+  const cookie = "{stamp:'valid',necessary:true,marketing:false,statistics:false}";
+  assert.equal(check("example.org", { cookie }), "Cookiebot");
+  assert.equal(check("example.org", { cookie: "yes" }), null);
+  assert.equal(check("example.org", { cookie, domain: "other.example" }), null);
 });

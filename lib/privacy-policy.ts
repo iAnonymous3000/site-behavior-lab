@@ -770,7 +770,11 @@ export function isCurrentlyCheckablePolicyClaim(claim: PrivacyPolicyClaim): bool
   if (claim.kind === "no-cookies" || claim.kind === "no-third-party-cookies") {
     return blanketCookieClaimKind(claim.quote) === claim.kind;
   }
-  return noSellingOrSharingClaimScope(claim.quote) === "blanket";
+  // Older detectors stored local negations inside conditions. Require the
+  // entire retained sentence to express the promise before testing it.
+  const sentence = normalizePolicySignal(claim.quote);
+  return noSellingOrSharingClaimScope(sentence) === "blanket" &&
+    /^(?:we|our (?:web)?site|this (?:web)?site) (?:do(?:es)? not|don't|doesn't|never|will not|won't) (?:rent, )?(?:sell,? (?:or|nor|and) share|share,? (?:or|nor|and) sell) (?:your )?personal (?:data|information)(?: with anyone)?[.!]?$/.test(sentence);
 }
 
 /**

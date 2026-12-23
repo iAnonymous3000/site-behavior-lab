@@ -19,6 +19,7 @@ import {
   trackerOwnershipBreakdown,
   trackerResponseQualification
 } from "./report-insights";
+import { archivedSubjectExplanation } from "./archived-subject";
 import { requestedHostIsGeneralized } from "./corpus-site-domain";
 import { reviewedOwnershipRelationship } from "./reviewed-ownership";
 import { publishedReportCorrections } from "./published-report-corrections";
@@ -472,10 +473,12 @@ function buildUncorrectedReportHeadline(
   }
 
   if (facts.subject.kind === "unverified") {
+    const limit = archivedSubjectExplanation(run.quality.reasons);
     return finish(
       "info",
-      `${domain}'s rendered page could not be verified as the requested page.`,
-      `The bounded page-content collector was unavailable or unreadable, so tracker, cookie, and fingerprinting counts cannot support a privacy conclusion about ${domain}'s normal behavior. Re-scan for a verified page load.`,
+      limit ? `This sparse visit did not establish which page ${domain} served.` : `${domain}'s rendered page could not be verified as the requested page.`,
+      limit ? `${limit} These counts describe only the returned document.` :
+        `The bounded page-content collector was unavailable or unreadable, so tracker, cookie, and fingerprinting counts cannot support a privacy conclusion about ${domain}'s normal behavior. Re-scan for a verified page load.`,
       [{ label: "Page subject", value: "Unverified", emphasis: true }],
       undefined,
       { story: "subject-unverified", subjectScope: "returned-document" }

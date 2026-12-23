@@ -20,6 +20,7 @@
  * drift.
  */
 
+import { archivedSubjectExplanation } from "./archived-subject";
 import { publishedReportCorrections } from "./published-report-corrections";
 import { corpusCohortIdentityForView } from "./corpus-cohort";
 import { fingerprintWorkerScope, type FingerprintWorkerScope } from "./fingerprint-worker-scope";
@@ -387,7 +388,10 @@ const POLICY_ALIAS_RELIABLE_FROM: Readonly<Record<string, number>> = {
   "Yahoo Advertising": 7,
   Equativ: 7,
   Magnite: 7,
-  "Microsoft Clarity": 7
+  "Microsoft Clarity": 7,
+  // Earlier tables did not recognize ScorecardResearch or Visual Website Optimizer.
+  Comscore: 17,
+  VWO: 17
 };
 
 /**
@@ -1030,7 +1034,8 @@ export function buildFindings(
   // name, so the headline is never calm over this card.
   const consentPlatform = facts.signals.consentPlatform;
   if (consentPlatform) {
-    const preConsentTrackers = trackingEntities.length;
+    const imported = run.conditions.automation === "brave-pagegraph";
+    const preConsentTrackers = imported ? 0 : trackingEntities.length;
     const consentPlatformAnswered =
       (run.evidence.domains.find((domain) => domain.domain === consentPlatform.domain)?.statuses.length ?? 0) > 0;
     const answeredPreConsentTrackers = trackingEntities.filter((entity) => respondedEntities.has(entity.entity)).length;
@@ -1065,7 +1070,9 @@ export function buildFindings(
       // no tracker, the timing is its own sentence: a framework endpoint's
       // phrase ran that lead to 35 words.
       lead:
-        preConsentTrackers > 0
+        imported
+          ? `The capture includes a request to ${consentPlatformPhrase}. It does not record whether a consent choice was made.`
+          : preConsentTrackers > 0
           ? `${visibleDomain} sent a request to ${consentPlatformPhrase}. The request log included ${retainedCountPhrase(
               preConsentTrackers,
               "distinct catalogued tracking-related service",
@@ -1082,7 +1089,9 @@ export function buildFindings(
               frameworkEndpoint ? " This scan could not name the platform that served it." : ""
             } Tracker-service observations are reported separately so this positive tooling signal does not imply an absence.`,
       detail:
-        'A request to the platform\'s loader proves the page attempted to fetch consent tooling. An observed response supports delivery, but neither fact proves a banner was visibly shown to this scanner. Banner display can vary by region and visit context. The scanner never clicks a banner in this mode, so this report records requests made before the scanner made a consent choice. It does not determine whether any request required consent or whether the site\'s behavior complied with applicable law. More tracking-service entities or requests may appear after "Accept" than this report captures, so the counts here are lower bounds for users who consent.',
+        imported
+          ? "A request for consent tooling does not establish that a banner appeared or when other requests occurred relative to a choice."
+          : 'A request to the platform\'s loader proves the page attempted to fetch consent tooling. An observed response supports delivery, but neither fact proves a banner was visibly shown to this scanner. Banner display can vary by region and visit context. The scanner never clicks a banner in this mode, so this report records requests made before the scanner made a consent choice. It does not determine whether any request required consent or whether the site\'s behavior complied with applicable law. More tracking-service entities or requests may appear after "Accept" than this report captures, so the counts here are lower bounds for users who consent.',
       evidence: `${
         frameworkEndpoint ? "Consent framework endpoint" : "Consent platform"
       } detected via a request to ${displayHost(consentPlatform.domain)}.`,
@@ -1199,7 +1208,7 @@ export function buildFindings(
       conditionalConflicts.push(
         `the policy says personal information is not sold or shared. Advertising events to ${humanList(
           pixelsWithIdentifiers.map((pixel) => pixel.product)
-        )} carried populated personal-identifier fields in this visit. IF those fields held real visitor data, many regulators treat that as sharing. However, the scanner only checks those fields for being non-empty and never stores the values`
+        )} carried populated personal-identifier fields in this visit. The scanner checked only whether these fields were populated. It cannot establish that they held personal information or that the policy applied to the exchange. It never stores the values`
       );
       quotes.push(noSellingOrSharing.quote);
     }
@@ -1240,6 +1249,9 @@ export function buildFindings(
     const unknownPolicyMentions = trackingNames.filter(entity =>
       policyUnmentionedEntityNames.has(entity) && (
         policyDetectorOrdinal < (POLICY_ALIAS_RELIABLE_FROM[entity] ?? 0) ||
+        // 36c4f0f8 introduced the standalone Meta and X matchers together.
+        (!policyDetectorOrdinal && (entity === "Meta" || entity === "X") &&
+          !(Date.parse(run.startedAt ?? "") >= Date.parse("2026-07-28T08:53:47Z"))) ||
         (policyDetectorOrdinal < 16 && policyEntityAliases(entity).some(alias => alias.includes(" ")))
       ));
     for (const entity of unknownPolicyMentions) policyUnmentionedEntityNames.delete(entity);
@@ -2501,6 +2513,7 @@ export function buildFindings(
       level: "info",
       title: `Bottom line: ${visibleDomain}'s rendered page subject was not verified`,
       lead:
+        archivedSubjectExplanation(run.quality.reasons) ??
         "The bounded page-content collector was unavailable or unreadable, so the scanner could not establish that the rendered document was the requested page.",
       detail:
         "Tracker, cookie, storage, and fingerprinting counts remain raw evidence from that unverified document, not a positive privacy conclusion about the site's normal behavior. Re-scan for a verified page load.",

@@ -13,6 +13,7 @@ import {
   tcfReadIsSettledAndApplies
 } from "../../consent-verification";
 import { isThirdParty } from "../../domain-utils";
+import { lookupEntityV3 } from "../entity-catalog";
 import { cookieBotFieldsV3, ONE_TRUST_CLOSED, oneTrustGroupsV3, validOneTrustClosureV3 } from "../consent-cookie";
 import type {
   ConsentBannerAuditV3,
@@ -20,7 +21,6 @@ import type {
   ConsentSignalStateV3,
   ConsentSummaryV3,
   ConsentVerificationV3,
-  CookieRecordV3,
   GoogleConsentModeSignalV3
 } from "../schema";
 
@@ -263,8 +263,12 @@ export function prepareConsentControlsInPage(input: {
     const selectors = [...rule.accept, ...rule.reject, ...rule.settings];
     if (!selectors.some((sel) => query(sel).some((el) => pointOf(el)))) continue;
     matched = rule;
-    accept = find(rule.accept, acceptLabel) ?? find(rule.accept, translatedAccept);
-    reject = find(rule.reject, rejectLabel) ?? find(rule.reject, translatedReject);
+    // These short labels identify controls only within vendor selectors.
+    // Dispatch below still requires an explicit all-or-nothing action.
+    accept = find(rule.accept, acceptLabel) ?? find(rule.accept, translatedAccept) ??
+      find(rule.accept, /^(?:accept|agree|i accept|allow|accept cookies)$/i);
+    reject = find(rule.reject, rejectLabel) ?? find(rule.reject, translatedReject) ??
+      find(rule.reject, /^(?:reject|decline|deny|refuse|reject cookies)$/i);
     // A secondary CMP selector can also point to Partners, Save or Settings.
     const secondary = [...rule.settings, ...rule.reject];
     settings = find(secondary, settingsLabel) ?? find(secondary, translatedSettings);
@@ -682,17 +686,17 @@ export function emptyConsentSummaryV3(mode: ConsentModeV3): ConsentSummaryV3 {
 /** Detect CMP name from observed requests/cookies as an additional fallback signal. */
 export function detectCmpFromDomainsAndCookies(
   domains: readonly string[],
-  cookies: readonly CookieRecordV3[]
+  cookies: ConsentVerificationV3["cmpCookies"]
 ): string | null {
-  const hostSet = domains.map((d) => d.toLowerCase());
+  const hostSet = domains.map((d) => d.toLowerCase().replace(/\.$/, ""));
   const matchHost = (suffix: string) => hostSet.some((h) => h === suffix || h.endsWith(`.${suffix}`));
-  if (matchHost("cookielaw.org") || matchHost("onetrust.com") || cookies.some((c) => c.name === "OptanonConsent")) {
+  if (matchHost("cookielaw.org") || matchHost("onetrust.com") || cookies.some((c) => c.cookieName === "OptanonConsent")) {
     return "OneTrust";
   }
-  if (matchHost("cookiebot.com") || matchHost("cookiebot.eu") || cookies.some((c) => c.name === "CookieConsent")) {
+  if (matchHost("cookiebot.com") || matchHost("cookiebot.eu") || cookies.some((c) => c.cookieName === "CookieConsent" && c.state !== "unknown")) {
     return "Cookiebot";
   }
-  if (matchHost("didomi.io") || matchHost("privacy-center.org") || cookies.some((c) => c.name === "didomi_token")) {
+  if (matchHost("didomi.io") || matchHost("privacy-center.org") || cookies.some((c) => c.cookieName === "didomi_token")) {
     return "Didomi";
   }
   if (matchHost("usercentrics.eu") || matchHost("usercentrics.com")) return "Usercentrics";
@@ -703,9 +707,13 @@ export function detectCmpFromDomainsAndCookies(
   if (matchHost("quantcast.mgr.consensu.org") || matchHost("cmp.inmobi.com")) return "Quantcast Choice";
   if (matchHost("iubenda.com")) return "Iubenda";
   if (matchHost("termly.io")) return "Termly";
-  if (matchHost("ketchcdn.com") || matchHost("ketch.com")) return "Ketch";
+  if (matchHost("ketchjs.com") || matchHost("ketchcdn.com") || matchHost("ketch.com")) return "Ketch";
   if (matchHost("transcend-cdn.com")) return "Transcend";
   if (matchHost("consentmanager.net")) return "ConsentManager";
+  for (const host of hostSet) {
+    const match = lookupEntityV3(host);
+    if (match?.category === "consent-platform") return match.entity;
+  }
   return null;
 }
 

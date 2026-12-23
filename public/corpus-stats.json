@@ -174,11 +174,11 @@
       "metricContractDigest": "19bd5b62d1530480481080a1f208d2664e3769ac16300560a1f3df5894eb9680",
       "detectorRegistryVersion": null,
       "detectorRegistryDigest": null,
-      "sampleSize": 37,
+      "sampleSize": 36,
       "latestRunAt": "2026-07-25T18:17:35.292Z",
       "metrics": {
         "thirdPartyRequests": {
-          "count": 37,
+          "count": 36,
           "min": 0,
           "max": 243,
           "p50": 22,
@@ -187,7 +187,7 @@
           "p95": 212
         },
         "thirdPartyDomains": {
-          "count": 37,
+          "count": 36,
           "min": 0,
           "max": 47,
           "p50": 3,
@@ -196,7 +196,7 @@
           "p95": 43
         },
         "cataloguedServiceRequests": {
-          "count": 37,
+          "count": 36,
           "min": 0,
           "max": 63,
           "p50": 1,
@@ -205,7 +205,7 @@
           "p95": 41
         },
         "trackingServiceRequests": {
-          "count": 37,
+          "count": 36,
           "min": 0,
           "max": 63,
           "p50": 1,
@@ -214,7 +214,7 @@
           "p95": 41
         },
         "thirdPartyCookies": {
-          "count": 37,
+          "count": 36,
           "min": 0,
           "max": 36,
           "p50": 0,
@@ -223,7 +223,7 @@
           "p95": 20
         },
         "fingerprintEvents": {
-          "count": 37,
+          "count": 36,
           "min": 0,
           "max": 122,
           "p50": 0,
@@ -556,18 +556,18 @@
           "count": 82,
           "min": 0,
           "max": 603,
-          "p50": 18,
-          "p75": 95,
-          "p90": 181,
+          "p50": 20,
+          "p75": 108,
+          "p90": 209,
           "p95": 234
         },
         "thirdPartyDomains": {
           "count": 82,
           "min": 0,
           "max": 114,
-          "p50": 5,
+          "p50": 7,
           "p75": 16,
-          "p90": 33,
+          "p90": 36,
           "p95": 53
         },
         "cataloguedServiceRequests": {
@@ -575,7 +575,7 @@
           "min": 0,
           "max": 231,
           "p50": 4,
-          "p75": 20,
+          "p75": 22,
           "p90": 62,
           "p95": 74
         },
@@ -594,8 +594,8 @@
           "max": 144,
           "p50": 0,
           "p75": 5,
-          "p90": 16,
-          "p95": 32
+          "p90": 18,
+          "p95": 35
         },
         "fingerprintEvents": {
           "count": 74,
@@ -839,18 +839,18 @@
       "count": 82,
       "min": 0,
       "max": 603,
-      "p50": 18,
-      "p75": 95,
-      "p90": 181,
+      "p50": 20,
+      "p75": 108,
+      "p90": 209,
       "p95": 234
     },
     "thirdPartyDomains": {
       "count": 82,
       "min": 0,
       "max": 114,
-      "p50": 5,
+      "p50": 7,
       "p75": 16,
-      "p90": 33,
+      "p90": 36,
       "p95": 53
     },
     "cataloguedServiceRequests": {
@@ -858,7 +858,7 @@
       "min": 0,
       "max": 231,
       "p50": 4,
-      "p75": 20,
+      "p75": 22,
       "p90": 62,
       "p95": 74
     },
@@ -877,8 +877,8 @@
       "max": 144,
       "p50": 0,
       "p75": 5,
-      "p90": 16,
-      "p95": 32
+      "p90": 18,
+      "p95": 35
     },
     "fingerprintEvents": {
       "count": 74,

@@ -2059,3 +2059,30 @@ test("cross-site totals belong to the whole visit and a service without a respon
   assert.match(headline, /sent requests to/);
   assert.match(subhead, /0 of 1 service\. Other deliveries are unconfirmed\. Across all .*15 cross-site requests to 4 hosts/);
 });
+
+test("sparse legacy visits identify the observation limit without diagnosing a block", () => {
+  const run = makeResult({ totalRequests: 3 });
+  run.requests = ["document", "stylesheet", "image"].map((resourceType, id) => ({
+    id, url: run.conditions.requestedUrl, domain: "example.com", method: "GET", resourceType,
+    status: 200, thirdParty: false, tracker: null, blockedByShields: false, startedAtMs: id
+  }));
+  const pair = shieldsPair(run, structuredClone(run));
+  const before = JSON.stringify(pair);
+  const view = viewFromV1Report(pair);
+  assert.equal(view.claims.pairComparison?.allowed, false);
+  const sparse = buildReportHeadline(view);
+  assert.equal(sparse.semantic.story, "subject-unverified");
+  assert.match(sparse.subhead, /at most three requests/);
+  assert.doesNotMatch(sparse.subhead, /challenge|blocked|unreadable/);
+  assert.match(buildFindings(view, null)[0].lead ?? "", /at most three requests/);
+  assert.equal(JSON.stringify(pair), before);
+  run.requests[2].resourceType = "script";
+  assert.equal(viewFromV1Report(run).runs[0].quality.outcome, "complete");
+  run.requests[0].status = 307;
+  run.requests[1].resourceType = "document";
+  run.conditions.finalUrl = "https://example.com/redirect";
+  const redirected = viewFromV1Report(run);
+  assert.match(buildReportHeadline(redirected).subhead, /redirected to a different address/);
+  run.summary.pageTitle = "Example";
+  assert.equal(viewFromV1Report(run).runs[0].quality.outcome, "complete");
+});

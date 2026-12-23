@@ -495,6 +495,15 @@ report formats**. Its worker instrumentation, visit order, two interactions,
 PDF policy reader, percentile rules, storage limits and sanitizer apply to
 those reports. Use the [v3 limits](#important-limitations) for live scans.
 
+A historical HTTP 200 visit with no title, screenshot, storage or fingerprint
+events can leave too little evidence to identify the document. For v1 the
+reader withholds the page judgment in two cases. A single document with only
+image or stylesheet resources, at most three requests and no cookies leaves
+the content unclear. So does a redirect to another address with at most
+twelve requests and multiple document records. Either pattern could describe
+an ordinary site. Neither establishes a challenge. The site directory still
+shows the recorded activity with the limit attached.
+
 [Historical verification](verify-a-report.md#historical-v1v2-reports)
 checks the report, sidecar, index and local transparency log.
 OpenTimestamps anchors cover only the entries beneath the head they name.
@@ -636,6 +645,16 @@ Separately, the scanner uncloaks CNAME-disguised trackers (third parties hidden 
 Advertising-pixel event decoding reads the events Meta/TikTok/X pixels fire from the request itself; standard-vocabulary event names are stored verbatim and site-defined names are generalized to "custom event", while populated advanced-matching identifier fields are detected by checking that a known identifier parameter carries a non-empty value; the value is inspected only transiently in memory and never persisted, exposed, semantically interpreted, or hash-validated (the platforms document the values as hashed; that is not verified). Because the visit is passive and not logged in, advanced-matching identifiers usually appear only on interaction-gated flows (checkout, sign-in, form submit), so a passive visit reports the events fired far more often than the identifiers attached. A multipart form body, the shape a page's `FormData` beacon sends, is read field by field; one the decoder cannot read completely (a file part, an unexpected part header, or broken framing) keeps the fields it did read and is recorded as a decoding gap rather than as a body with no events.
 
 ### The privacy-policy cross-check
+
+An archived `honors-gpc` match records nearby signal and verb text.
+It can describe the signal or a conditional promise, and a shortened quote
+can omit the signal. It does not establish that the site honored a request.
+Only direct, unqualified combined sale and sharing denials in the retained
+sentence support a cross-check. For older tables the reader treats missing
+Comscore and VWO mentions as unknown because trade names could be missed.
+The same applies to Meta and X in unversioned reads before the standalone
+name matchers in `36c4f0f8`, including undated reads.
+
 
 Historical reads made between `dca67976` (24 July 2026 UTC) and
 `f7370fb5` (23 September) could include script, style, template and

@@ -50,14 +50,8 @@ export async function runConsentChoicePhaseV3(
 export function verifyConsentChoiceV3(
   { consent, network, beacons }: Pick<ScanArmV3, "consent" | "network" | "beacons">,
   apis: RawConsentApisSnapshotV3,
-  collected: Pick<CollectedStorageAndCookiesV3, "cookies" | "rawCmpCookies" | "cmpCookiePageHostname">
+  collected: Pick<CollectedStorageAndCookiesV3, "rawCmpCookies" | "cmpCookiePageHostname">
 ): void {
-  if (!consent.banner.cmp) {
-    consent.banner.cmp = detectCmpFromDomainsAndCookies(
-      network.filter(r => !r.shields.blocked && !r.fromServiceWorker).map(r => r.domain),
-      collected.cookies
-    );
-  }
   consent.verification = evaluateConsentVerificationV3({
     mode: consent.mode,
     clicked: consent.interaction.clicked,
@@ -67,6 +61,12 @@ export function verifyConsentChoiceV3(
     rawCmpCookies: collected.rawCmpCookies,
     pageHostname: collected.cmpCookiePageHostname
   });
+  if (!consent.banner.cmp) {
+    consent.banner.cmp = detectCmpFromDomainsAndCookies(
+      network.filter(r => !r.shields.blocked && !r.fromServiceWorker).map(r => r.domain),
+      consent.verification.cmpCookies
+    );
+  }
 }
 
 // A hit inside a frame is insufficient when the frame is hidden or covered

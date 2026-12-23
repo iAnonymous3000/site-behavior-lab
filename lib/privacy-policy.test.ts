@@ -1066,3 +1066,14 @@ test("the script scope is judged on the text the hub rule measures", () => {
   // The other two conditions hold, so the scope is what keeps it read.
   assert.equal(privacyPolicyPageIsHub({ ...policy, textWithoutClosedPanels: "Privacy Cookies Your choices Contact" }), true);
 });
+
+test("a shortened or conditional sale promise is not a blanket statement", () => {
+  const check = (quote: string) => isCurrentlyCheckablePolicyClaim({ kind: "no-selling-or-sharing", quote });
+  assert.equal(check("We do not sell or share your personal information."), true);
+  for (const quote of [
+    "If you opt out, we won't sell or share your personal information.",
+    "We do not sell or share your personal information in California.",
+    "We do not sell or share your personal information for advertising.",
+    "We will not sell or share your personal data…", "Do we sell or share personal data?"
+  ]) assert.equal(check(quote), false);
+});
