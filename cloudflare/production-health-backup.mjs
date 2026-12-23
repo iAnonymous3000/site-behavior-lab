@@ -1,7 +1,7 @@
 // Separate cron-only Worker. It can request a check, never run a scan itself.
 // The original observer still measures GitHub's native schedule independently.
 import { readResponseJsonWithinLimit, withHttpOperationDeadline } from "../scripts/http-response.mjs";
-import { measureCoverage } from "../scripts/production-health-coverage.mjs";
+import { instant, measureCoverage } from "../scripts/production-health-coverage.mjs";
 import { checkTime, ping, uuid } from "../scripts/production-health-signal.mjs";
 
 const repository = "iAnonymous3000/site-behavior-lab";
@@ -39,7 +39,7 @@ function github(token, fetcher) {
   );
 }
 
-async function deployed(read, name) {
+async function probeRevision(read, name, now) {
   const path = `/actions/workflows/${name}.yml`;
   const data = await read(path + "/runs?branch=production&event=push&per_page=1");
   const run = data?.workflow_runs?.[0];
@@ -48,7 +48,15 @@ async function deployed(read, name) {
       run.event !== "push" || run.head_branch !== "production" || !/^[0-9a-f]{40}$/.test(run.head_sha)) {
     throw new Error();
   }
-  return run.status === "completed" && run.conclusion === "success" ? run.head_sha : null;
+  if (run.status !== "completed") return null;
+  if (run.conclusion === "success") return run.head_sha;
+  if (!["failure", "timed_out", "cancelled", "startup_failure", "action_required", "stale"].includes(run.conclusion)) return null;
+  // A terminal deployment failure is no proof of what is live. Give a
+  // recent attempt time for recovery, then let the health workflow check
+  // both surfaces itself. This grants no deployment or release authority.
+  const created = instant(run.created_at, 0, now + 30_000);
+  const started = run.run_started_at == null ? created : instant(run.run_started_at, created, now + 30_000);
+  return now - started >= 45 * minute ? run.head_sha : null;
 }
 
 // A request cooldown limits cost even when a probe fails. Only successful
@@ -69,7 +77,7 @@ export async function planBackup({ read, now }) {
     return { ...result, action: "recent" };
   }
   const [pages, scanner] = await Promise.all([
-    deployed(read, "deploy-pages"), deployed(read, "deploy-container")
+    probeRevision(read, "deploy-pages", now), probeRevision(read, "deploy-container", now)
   ]);
   if (!pages || pages !== scanner) return { ...result, action: "rollout" };
   return { ...result, action: coverage.deepRecent ? "posture" : "deep" };

@@ -344,7 +344,7 @@ test("the activated production synthetic proves v3 scan execution plus remote re
   assert.match(synthetic, /withHttpOperationDeadline\(/);
   assert.match(synthetic, /PRODUCTION_SYNTHETIC_REQUEST_TIMEOUT_MS/);
   assert.match(synthetic, /PRODUCTION_V3_SYNTHETIC_SCAN_TIMEOUT_MS/);
-  assert.match(workflow, /timeout-minutes: 12/);
+  assert.match(workflow, /timeout-minutes: 20/);
 
   assert.match(containerWorker, /SITE_BEHAVIOR_LAB_SYNTHETIC_MONITOR_TOKEN/);
   assert.match(containerWorker, /constantTimeEqual\(suppliedMonitorToken, expectedMonitorToken\)/);

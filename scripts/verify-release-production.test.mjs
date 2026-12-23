@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { evidenceZip } from "../lib/report-export-bundle.ts";
 import { REPOSITORY } from "./production-ci-lib.mjs";
-import { deploymentRecord, DEPLOYMENT_RECORD_FILE } from "./production-deployment-record.mjs";
+import { deploymentRecord, deploymentRecordProblems, DEPLOYMENT_RECORD_FILE } from "./production-deployment-record.mjs";
 import { IMAGE_REPOSITORY, PUBLISHED_EVIDENCE, sha256 } from "./published-container-lib.mjs";
 import { STATIC_EVIDENCE } from "./published-pages-lib.mjs";
 import { requiredCiJobs } from "./verify-required-ci-jobs.mjs";
@@ -148,6 +148,13 @@ function fixture() {
   }
   return { verify, input, ci, pages, container, health, pagesRecord, record, scanner, proof, schema, ingress };
 }
+
+test("a syntactically shaped but impossible observation time is a reported problem", () => {
+  const { record } = fixture();
+  const issues = deploymentRecordProblems({ ...record, observedAt: "2026-13-14T12:00:00.000Z" },
+    { commit, deployRunId: 30, deployRunAttempt: 1 });
+  assert.ok(issues.some(issue => issue.includes("observation time")));
+});
 
 test("the last automated deployment dispatch and its successful retry qualify the exact revision", () => {
   assert.deepEqual(fixture().verify(), { commit, ciRun: 10, image, workerBundleSha256, pages: 20, container: 30, health: 50, attempt: 2 });

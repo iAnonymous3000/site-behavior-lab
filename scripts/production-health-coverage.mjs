@@ -1,6 +1,10 @@
 // The run list proves delivery. Only the current attempt's Jobs API response
 // can distinguish a completed probe from a rollout deferral or disabled step.
 const minute = 60_000;
+// Match the production-health job budget. GitHub can record starts and
+// completions while the observer is fetching the run list and its jobs.
+const settlement = 20 * minute;
+const observationLead = 30_000;
 const repository = "iAnonymous3000/site-behavior-lab";
 const workflow = ".github/workflows/production-health.yml";
 const pending = new Set(["queued", "in_progress", "requested", "waiting", "pending"]);
@@ -24,7 +28,7 @@ function requireEvidence(condition) {
 }
 
 const positive = value => Number.isSafeInteger(value) && value > 0;
-function instant(value, earliest, latest) {
+export function instant(value, earliest, latest) {
   requireEvidence(typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value));
   const time = Date.parse(value);
   requireEvidence(time >= earliest && time <= latest &&
@@ -37,13 +41,13 @@ function identify(run, now) {
     run.repository?.full_name === repository && run.head_repository?.full_name === repository &&
     run.path === workflow && typeof run.head_sha === "string" && /^[0-9a-f]{40}$/.test(run.head_sha) &&
     typeof run.head_branch === "string");
-  const created = instant(run.created_at, 0, now);
-  const started = run.run_started_at == null ? created : instant(run.run_started_at, created, now);
+  const created = instant(run.created_at, 0, now + observationLead);
+  const started = run.run_started_at == null ? created : instant(run.run_started_at, created, now + observationLead);
   const active = pending.has(run.status);
   requireEvidence(active ? run.conclusion === null : run.status === "completed" && outcomes.has(run.conclusion));
   // A rejected dispatch on the wrong ref must age out even when native
   // delivery has stopped and the 24-run page no longer turns over.
-  if (!active && now - created > 90 * minute && now - started >= 12 * minute) {
+  if (!active && now - created > 90 * minute && now - started >= settlement) {
     return { run, created, started, active, deep: false };
   }
   requireEvidence(run.head_branch === "main" || run.head_branch === "production");
@@ -72,8 +76,8 @@ function verifyAttempt(data, { run, created, source, deep }, now) {
   requireEvidence(positive(job?.id) && job.run_id === run.id && job.run_attempt === run.run_attempt &&
     job.head_sha === run.head_sha && job.name === "Verify scanner health and posture" &&
     job.status === "completed" && job.conclusion === run.conclusion && Array.isArray(job.steps));
-  const start = instant(job.started_at, created, now);
-  const end = instant(job.completed_at, start, now);
+  const start = instant(job.started_at, created, now + observationLead);
+  const end = instant(job.completed_at, start, now + observationLead);
   const steps = {};
   for (const [key, name] of Object.entries(coverageSteps)) {
     const matches = job.steps.filter(step => step?.name === name);
@@ -110,8 +114,8 @@ export async function measureCoverage({ read, now }) {
   const runs = items.map(run => identify(run, now)).sort((a, b) => b.created - a.created || b.run.id - a.run.id);
   const result = {
     active: runs.some(r => r.active),
-    recent: runs.some(r => now - r.started < 12 * minute),
-    recentDeepRequest: runs.some(r => r.deep && now - r.started < 12 * minute),
+    recent: runs.some(r => now - r.started < settlement),
+    recentDeepRequest: runs.some(r => r.deep && now - r.started < settlement),
     deepRecent: false, posture: null, deep: null
   };
   let reads = 0;
@@ -121,7 +125,7 @@ export async function measureCoverage({ read, now }) {
     if (now - created > 90 * minute || (result.posture && result.deep)) break;
     if (active || (result.posture && !deep)) continue;
     const cooldown = deep && now - created < 55 * minute;
-    if (run.conclusion !== "success" && !(cooldown && ["failure", "timed_out"].includes(run.conclusion))) continue;
+    if (run.conclusion !== "success" && !(cooldown && ["failure", "timed_out", "cancelled"].includes(run.conclusion))) continue;
     requireEvidence(++reads <= 8);
     const jobs = await read(`/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=5`);
     const proof = verifyAttempt(jobs, entry, now);

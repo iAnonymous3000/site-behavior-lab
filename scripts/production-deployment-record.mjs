@@ -70,7 +70,8 @@ export function deploymentRecordProblems(value, { commit, deployRunId, deployRun
     problems.push("the record's image digest is one repeated digit");
   }
   if (typeof value.applicationId !== "string" || value.applicationId.length === 0 || value.applicationId.length > 200) problems.push("the record names no application");
-  if (typeof value.observedAt !== "string" || !INSTANT.test(value.observedAt) || new Date(value.observedAt).toISOString() !== value.observedAt) {
+  if (typeof value.observedAt !== "string" || !INSTANT.test(value.observedAt) ||
+      !Number.isFinite(Date.parse(value.observedAt)) || new Date(value.observedAt).toISOString() !== value.observedAt) {
     problems.push("the record's observation time is not a canonical instant");
   }
   if (!exactKeys(value.ciRun, ["id"]) || !runId(value.ciRun.id)) problems.push("the record names no CI run");

@@ -51,20 +51,17 @@ permissions:
 
 concurrency:
   group: production-health
-  # Never cancel a delivered probe. The :07 lane owns the bounded synthetic and
-  # the R2 canary and is the slowest run of the hour, so cancel-in-progress
-  # would preferentially kill exactly the run that proves the most, and a
-  # cancelled run reaches the alert path as a production failure.
+  # Keep a running probe. A newer delivery can replace a waiting run.
+  # Cancelled attempts cannot certify recovery or change the public issue.
   cancel-in-progress: false
 
 jobs:
   scanner:
     name: Verify scanner health and posture
     runs-on: ubuntu-24.04
-    # Rollout polling + contract fetches can use ~3 minutes and the synthetic
-    # owns a separate five-minute total deadline. Leave explicit alerting
-    # headroom instead of letting the job-level timeout race the canary.
-    timeout-minutes: 12
+    # Rollout checks, live readbacks, synthetic visits and the isolated canary
+    # each have request deadlines. Allow both targets and room for reporting.
+    timeout-minutes: 20
     steps:
       # The Actions workflow-runs API does not expose which cron expression
       # delivered a scheduled run. Keep this marker first so the governed soak
@@ -967,10 +964,10 @@ jobs:
           echo "coverage=${coverage}" >> "$GITHUB_OUTPUT"
 
           if [[ "$HEALTH_JOB_STATUS" == "cancelled" ]]; then
-            # A cancelled run measured nothing. Reporting it as a production
-            # failure would file an incident for an infrastructure event.
+            # An interrupted attempt can have made a visit. Its partial
+            # results alone do not establish a production failure.
             echo "failed=cancelled" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Production health run cancelled::No production claim was measured; the canonical issue is left unchanged."
+            echo "::warning title=Production health run cancelled::Verification was interrupted. The canonical issue is unchanged."
             exit 0
           fi
           if [[ "$HEALTH_JOB_STATUS" == "success" ]]; then
@@ -993,7 +990,7 @@ jobs:
             "- Checks executed: **${coverage}**" \
             "- Workflow run: [run ${GITHUB_RUN_ID}, attempt ${GITHUB_RUN_ATTEMPT}](${run_url})" \
             '' \
-            'The issue intentionally contains only aggregate status; inspect the linked private workflow logs for bounded diagnostics.' \
+            'This issue contains aggregate status. The linked workflow logs contain bounded diagnostics.' \
             > "$HEALTH_REPORT_FILE"
           echo "failed=${failed}" >> "$GITHUB_OUTPUT"
 

@@ -253,12 +253,14 @@ the original observer's cadence and the release soak. A backup title
 identifies a dispatch mode, not proof of who started the Worker. Match the
 request receipt to the run ID to attribute a particular tick.
 
-- While a check is active or the latest production push deployments have
-  not both succeeded at the same revision, the scheduler waits. Unknown
-  or contradictory GitHub evidence prevents dispatch.
-- A recent request gives the same lane 12 minutes to settle. A real deep
-  attempt, including a failed probe, suppresses another deep request for
-  55 minutes. A skipped scan cannot renew that cooldown. A shallow run
+- Wait for active checks, deployments in progress, and deployments at
+  different revisions. After 45 minutes at the same revision, a failed
+  deployment attempt can trigger a check. The workflow must still verify
+  both live surfaces. Unknown or contradictory evidence prevents dispatch.
+- A request gives its lane 20 minutes to settle. The observer tolerates
+  up to 30 seconds of clock lead during collection and checks event order.
+  A deep probe that ran, including a failed or cancelled attempt, suppresses
+  another for 55 minutes. A skipped scan cannot renew that cooldown. A shallow run
   alone cannot postpone an overdue deep check.
 - The backup requests `backup=posture` or `backup=deep`. It never supplies
   deployment inputs, dispatches to the production branch or retries a POST

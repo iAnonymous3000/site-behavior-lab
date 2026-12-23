@@ -61,7 +61,7 @@ test("only verified probes count, with scheduled, backup, manual and deployment 
     const a = attempt(8, 15, source);
     const f = fixture([attempt(1, 35), a]);
     const sample = { runId: 8, attempt: 2, source, completedAt: new Date(ago(14)).toISOString() };
-    assert.deepEqual(await f.measure(), { active: false, recent: false, recentDeepRequest: false, deepRecent: true, posture: sample, deep: sample });
+    assert.deepEqual(await f.measure(), { active: false, recent: true, recentDeepRequest: true, deepRecent: true, posture: sample, deep: sample });
     assert.deepEqual(f.reads, [listing, "/actions/runs/8/attempts/2/jobs?per_page=5"]);
   }
 });
@@ -84,7 +84,7 @@ test("a failed probe cools down without hiding earlier evidence, skipped probes 
   const failed = attempt(3, 20, "backup");
   failed.run.conclusion = failed.job.conclusion = failed.step("synthetic").conclusion = "failure";
   failed.step("canary").conclusion = "skipped";
-  const skipped = attempt(4, 12, "manual");
+  const skipped = attempt(4, 20, "manual");
   skipped.step("synthetic").conclusion = skipped.step("canary").conclusion = "skipped";
   const result = await fixture([failed, skipped, attempt(1, 75)]).measure();
   assert.equal(result.recent, false);
@@ -189,8 +189,8 @@ test("bounded listings and job reads never turn unknown coverage into a new requ
 
 const { planBackup, runBackup, default: backupWorker } = require(path.resolve("cloudflare/production-health-backup.mjs"));
 
-test("backups prioritize missing deep work and wait through a split or failed rollout", async () => {
-  const plan = (items: Attempt[], scanner = "a", state = "success") => planBackup({
+test("backups prioritize missing deep work and wait through a split or recent failed rollout", async () => {
+  const plan = (items: Attempt[], scanner = "a", state = "success", age = 10, started = age) => planBackup({
     now, read: async (url: string) => {
       if (url === "/actions/workflows/production-health.yml") {
         return { id: 311973258, path: ".github/workflows/production-health.yml", state: "active" };
@@ -203,7 +203,8 @@ test("backups prioritize missing deep work and wait through a split or failed ro
       const name = url.match(/^\/actions\/workflows\/(deploy-(pages|container))\.yml\/runs\?branch=production&event=push&per_page=1$/)![1];
       return { workflow_runs: [{
         path: `.github/workflows/${name}.yml`, repository: repo, head_branch: "production", event: "push",
-        id: 501, head_sha: (name === "deploy-pages" ? "a" : scanner).repeat(40), status: "completed", conclusion: state
+        id: 501, head_sha: (name === "deploy-pages" ? "a" : scanner).repeat(40), status: "completed", conclusion: state,
+        created_at: ago(age), run_started_at: ago(started)
       }] };
     }
   });
@@ -215,6 +216,13 @@ test("backups prioritize missing deep work and wait through a split or failed ro
   assert.deepEqual((await plan([attempt(1, 80)])).missing, ["posture"]);
   assert.equal((await plan([], "b")).action, "rollout");
   assert.equal((await plan([], "a", "failure")).action, "rollout");
+  assert.equal((await plan([], "a", "failure", 80, 8)).action, "rollout");
+  assert.equal((await plan([], "b", "failure", 80)).action, "rollout");
+  assert.equal((await plan([], "a", "unknown", 80)).action, "rollout");
+  for (const conclusion of ["failure", "timed_out", "cancelled"]) {
+    const retry = await plan([], "a", conclusion, 45);
+    assert.deepEqual([retry.action, retry.missing], ["deep", ["posture", "deep"]]);
+  }
   assert.equal((await plan([attempt(1, 55)])).action, "deep");
 });
 
@@ -235,4 +243,30 @@ test("the backup scheduler has no ingress, retries, stale dispatch or unscoped c
   assert.deepEqual(called, []);
   await runBackup(now, { ...env, GITHUB_HEALTH_TOKEN: "ghp_" + "x".repeat(82) }, options);
   assert.deepEqual(called, [`https://hc-ping.com/${id}/fail`]);
+});
+
+test("a cancelled deep probe cools down only when attempted and never counts as a pass", async () => {
+  const interrupted = attempt(2, 30);
+  interrupted.run.conclusion = interrupted.job.conclusion = interrupted.step("synthetic").conclusion = "cancelled";
+  interrupted.step("canary").conclusion = "skipped";
+  const result = await fixture([interrupted, attempt(1, 70)]).measure();
+  assert.equal(result.deepRecent, true);
+  assert.equal(result.deep.runId, 1);
+  assert.equal(result.posture.runId, 1);
+  interrupted.step("synthetic").conclusion = "skipped";
+  assert.equal((await fixture([interrupted]).measure()).deepRecent, false);
+});
+
+test("coverage allows bounded clock lead during collection but rejects impossible ordering", async () => {
+  const active = attempt(1, -0.5);
+  Object.assign(active.run, { status: "in_progress", conclusion: null });
+  assert.equal((await fixture([active]).measure()).active, true);
+  active.run.run_started_at = ago(-0.51);
+  await assert.rejects(fixture([active]).measure(), /evidence/);
+  const justFinished = attempt(2, 0.5);
+  assert.equal((await fixture([justFinished]).measure()).deep.runId, 2);
+  justFinished.job.completed_at = ago(-0.51);
+  await assert.rejects(fixture([justFinished]).measure(), /evidence/);
+  justFinished.job.completed_at = ago(1);
+  await assert.rejects(fixture([justFinished]).measure(), /evidence/);
 });
