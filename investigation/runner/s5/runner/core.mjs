@@ -148,9 +148,8 @@ export async function recordCapture({ slot, outputs, liveAttemptRows, store, wri
     objects.push({ instrument: row.instrument, bytes: output.bytes.length });
   }
   for (const event of evaluated.events) await write(event);
-  const incomplete = evaluated.instruments.find((item) => item.completeness !== "complete");
-  const outcome = incomplete ? "incomplete" : "usable";
-  await write({ type: "attempt-finished", data: { slot, outcome, reason: incomplete?.reason ?? null } });
+  const { outcome, reason } = evaluated.completion;
+  await write({ type: "attempt-finished", data: { slot, outcome, reason } });
   return { outcome, objects };
 }
 

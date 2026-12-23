@@ -735,6 +735,8 @@ test("offline handoff and persistence replay bring both exploratory arms to the 
     if (slot === "I1") {
       assert.match(page.body, /recorder-armed-after-measurement/);
       assert.match(page.body, /script-label-by-containment/);
+      assert.match(page.body, /recorder-coverage-not-reported/);
+      assert.match(page.body, /recorder-inspection-exclusions/);
       assert.equal(state.machine.closedBy, "completed");
       assert.equal(state.record.rows.length, 6);
     }
@@ -775,6 +777,20 @@ test("a refused, partial or interrupted capture never claims successful completi
   assert.equal(partial.outcome, "incomplete");
   assert.deepEqual(events.at(-2), { type: "instrument-recorded", data: { slot: "I1", instrument: "runner", completeness: "partial", reason: "script-labels-inconsistent" } });
   assert.deepEqual(events.at(-1), { type: "attempt-finished", data: { slot: "I1", outcome: "incomplete", reason: "script-labels-inconsistent" } });
+
+  const scan = outputs.find((item) => item.instrument === "scanner")!;
+  const body = JSON.parse(new TextDecoder().decode(scan.bytes));
+  for (const status of [401, 403, 429, 503, 404, null, 200]) {
+    body.summary.status = status;
+    const bytes = new TextEncoder().encode(JSON.stringify(body));
+    events.length = stored.length = 0;
+    const result = await recordCapture({ ...input, outputs: outputs.map((o) => o === scan ? { ...o, bytes } : o) });
+    const outcome = status === 200 ? "usable" : status === 401 || status === 403 || status === 429 ? "walled" : "incomplete";
+    const reason = status === 200 ? null : `main-document-${status ?? "unconfirmed"}`;
+    assert.equal(result.outcome, outcome);
+    assert.equal(stored.length, outputs.length);
+    assert.deepEqual(events.at(-1), { type: "attempt-finished", data: { slot: "I1", outcome, reason } });
+  }
 });
 
 test("the private start binds the supplied plan to its supervisor, slot, image and origin before token hand-out", () => {

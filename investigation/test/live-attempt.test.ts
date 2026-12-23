@@ -77,15 +77,31 @@ const EXPECTED_LIMITS: Readonly<Record<Plan, Readonly<Record<string, readonly st
   "s3-page-baseline": { scanner: [], runner: [] }
 };
 
-test("E-1: for each recorded clean attempt the rows, the instrument records and their order equal what the runner wrote, apart from the limits", async () => {
+function recorderLimits(plan: Plan, instrument: string): string[] {
+  if (instrument === "rea-inspect") return ["recorder-scripts-excluded", "recorder-inspection-exclusions"];
+  if (instrument === "rea-observe") return plan === "ref-consent"
+    ? ["recorder-scripts-excluded", "recorder-coverage-not-reported"]
+    : ["recorder-coverage-not-reported"];
+  return [];
+}
+
+function expectedCoverage(plan: Plan): InstrumentRecord[] {
+  return writtenInstruments(plan).map((item) => {
+    const [reason] = recorderLimits(plan, item.instrument);
+    return reason ? { ...item, completeness: "partial", reason } : item;
+  });
+}
+
+test("E-1: retain recorded rows and event order while qualifying recorder exclusions", async () => {
   assert.equal(PLANS.length, 4);
   for (const plan of PLANS) {
     const result = ok(await run(plan));
     const theirs = writtenRows(plan);
     assert.ok(theirs.length > 0, plan);
     assert.deepEqual(result.rows.map((row) => ({ ...row, limits: [] })), theirs, plan);
-    for (const row of result.rows) assert.deepEqual(row.limits, EXPECTED_LIMITS[plan][row.instrument], `${plan} ${row.instrument}`);
-    assert.deepEqual(result.instruments, writtenInstruments(plan), plan);
+    for (const row of result.rows) assert.deepEqual(row.limits, [...EXPECTED_LIMITS[plan][row.instrument], ...recorderLimits(plan, row.instrument)], `${plan} ${row.instrument}`);
+    assert.deepEqual(result.instruments, expectedCoverage(plan), plan);
+    assert.deepEqual(result.completion, { outcome: "usable", reason: null });
     const order = written(plan).filter((e) => e.type === "evidence-recorded" || e.type === "instrument-recorded");
     assert.deepEqual(result.events.map((e) => e.type), order.map((e) => e.type), plan);
     assert.equal(result.scriptLabels, INSTRUMENTED.includes(plan) ? "settled" : "none", plan);
@@ -281,7 +297,8 @@ async function assertInconsistent(name: string, runner: Uint8Array<ArrayBuffer>)
   assert.deepEqual(result.rows.map((r) => r.instrument), [...LIVE_INSTRUMENTS], name);
   const record = result.instruments.find((i) => i.instrument === "runner");
   assert.deepEqual(record, { slot: "I1", instrument: "runner", completeness: "partial", reason: INCONSISTENT }, name);
-  for (const other of result.instruments.filter((i) => i.instrument !== "runner")) assert.equal(other.completeness, "complete", name);
+  const others = (items: readonly InstrumentRecord[]) => items.filter((i) => i.instrument !== "runner");
+  assert.deepEqual(others(result.instruments), others(expectedCoverage("ref-default")), name);
 }
 
 test("5: an empty-URL script labelled the page's on input yields the limit and a partial record, never a clean result", async () => {
@@ -322,7 +339,7 @@ test("8: a script marked inside whose host is outside the site, and a page-loade
   const result = ok(await run("ref-default", { runner: bytesOf(fixed) }));
   assert.equal(result.scriptLabels, "settled");
   for (const row of result.rows) assert.ok(!row.limits.includes(INCONSISTENT), row.instrument);
-  assert.ok(result.instruments.every((i) => i.completeness === "complete"));
+  assert.deepEqual(result.instruments, expectedCoverage("ref-default"));
 });
 
 test("6: an output over the object bound gets no row and an instrument record that is missing with a reason; the others keep theirs", async () => {
@@ -334,7 +351,8 @@ test("6: an output over the object bound gets no row and an instrument record th
     assert.deepEqual(result.rows.map((r) => r.instrument), LIVE_INSTRUMENTS.filter((name) => name !== instrument), instrument);
     assert.deepEqual(result.instruments.find((i) => i.instrument === instrument), { slot: "I1", instrument, completeness: "missing", reason: "evidence-too-large" });
     assert.equal(result.instruments.length, LIVE_INSTRUMENTS.length);
-    assert.ok(result.instruments.filter((i) => i.instrument !== instrument).every((i) => i.completeness === "complete"));
+    const others = (items: readonly InstrumentRecord[]) => items.filter((i) => i.instrument !== instrument);
+    assert.deepEqual(others(result.instruments), others(expectedCoverage("ref-default")));
   }
   // At the bound itself the row is made.
   const atBound = read("ref-default", "scanner.json");
@@ -394,7 +412,7 @@ test("10: an attempt whose observation did not end cleanly gives no rows", async
 const armed = (edit: (armed: any, recorder: any) => void) => edited("ref-default", "runner", (v) => edit(v.times.recorder["recorder reported armed"], v.times.recorder));
 const recordLimits = async (runner: Uint8Array<ArrayBuffer>) => {
   const result = ok(await run("ref-default", { runner }));
-  return [rowOf(result, "runner").limits, rowOf(result, "rea-observe").limits.filter((l) => l.startsWith("recorder-")), rowOf(result, "rea-inspect").limits.filter((l) => l.startsWith("recorder-"))];
+  return [rowOf(result, "runner").limits, rowOf(result, "rea-observe").limits.filter((l) => l.startsWith("recorder-arm")), rowOf(result, "rea-inspect").limits.filter((l) => l.startsWith("recorder-arm"))];
 };
 
 test("11: the two recorder times reach the record's row as given, and its arming case reaches every recorder row and the record's as a limit", async () => {
@@ -443,4 +461,24 @@ test("13: the output holds rows and instrument records only, each decodes, each 
   const fromLog = [...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/case-log"/g)].map((m) => m[1].trim());
   assert.deepEqual(fromLog, ["MAX_EVIDENCE_BYTES"]);
   for (const store of ["putEvidence", "appendCommand", "createLog", "openLog", "runCommand", "createCase", "runner-object", "source-recorded"]) assert.ok(!source.includes(store), store);
+});
+
+test("Recorder limits are scoped to the output and distinguish known zero from an unspecified exclusion", async () => {
+  const observe = (count: number) => edited("ref-consent", "rea-observe", ({ normalized_result: view }) => {
+    view.coverage.excluded_scripts = 0;
+    view.script_inventory.not_reported_script_ids = [];
+    view.excluded_requests = count;
+  });
+  const inspect = (count: number | null) => edited("ref-consent", "rea-inspect", ({ normalized_result: view }) => {
+    view.completeness.excluded = [{ section: "private-value", reason: "private-reason", count }];
+  });
+  const clean = ok(await run("ref-consent", { "rea-observe": observe(0), "rea-inspect": inspect(0) }));
+  assert.deepEqual(clean.instruments, writtenInstruments("ref-consent"));
+  for (const row of clean.rows) assert.deepEqual(row.limits, EXPECTED_LIMITS["ref-consent"][row.instrument]);
+
+  const limited = ok(await run("ref-consent", { "rea-observe": observe(2), "rea-inspect": inspect(null) }));
+  assert.deepEqual(rowOf(limited, "rea-observe").limits, ["script-label-by-containment", "recorder-requests-excluded"]);
+  assert.deepEqual(rowOf(limited, "rea-inspect").limits, ["script-label-by-containment", "recorder-inspection-exclusions"]);
+  assert.equal(JSON.stringify(limited).includes("private-"), false);
+  assert.deepEqual(limited.completion, { outcome: "usable", reason: null });
 });

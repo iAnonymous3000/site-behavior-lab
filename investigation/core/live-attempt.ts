@@ -11,9 +11,8 @@
 //   own (E-7): an unknown version, a missing field or an unknown field refuses the attempt with no
 //   rows, since nothing about it can then be trusted to be what it claims. Its field lists are
 //   CAPTURE_RECORD_FIELDS, held equal by test to the fields of S5c's recorded capture records.
-// - The scanner's bytes by their top level only (G-2, 03:44:04Z): one JSON object holding
-//   schemaVersion 1, reportType single, ok true and neither key of the measurement envelope. That is a check
-//   of the input's top level, not a schema of the scan result.
+// - The scanner's result envelope fields and main document status. Missing status, an error
+//   response or a wall cannot establish a successful visit. The output is still evidence.
 // - The recorder's two outputs through recorder-shapes-6-8-0.ts. A 6.8.0 failure object in place of
 //   an output, or an observation whose cleanup is not confirmed, is an observation that did not end
 //   cleanly and leaves no rows (B-3, D-4, G-4); each failure outcome keeps its own refusal. So does an
@@ -28,7 +27,8 @@
 // record's row carry script-labels-inconsistent, the runner instrument's record is partial for it,
 // and the result's scriptLabels says the labels are not settled.
 //
-// Two stated limits become row limits. When the recorder reported armed at or after the scanner's
+// Recorder exclusions narrow the relevant instrument's coverage, even on a usable visit.
+// When the recorder reported armed at or after the scanner's
 // envelope, its rows and the record's carry recorder-armed-after-measurement; when it printed no armed
 // line, recorder-arming-not-reported (E-2). When the record holds any script labelled the scanner's by
 // containment with characters beyond the reference, the recorder rows carry
@@ -38,6 +38,7 @@
 // A refusal names a fixed field path or kind from this file, never a key or value it was handed.
 
 import { sha256Hex } from "./canonical-json";
+import { WALL_STATUSES } from "./capture-adapter";
 import { MAX_EVIDENCE_BYTES } from "./case-log";
 import { SLOT_NAMES, type SlotName } from "./case-machine";
 import { MAX_RUNNER_ROWS_PER_ATTEMPT } from "./case-runner";
@@ -59,7 +60,11 @@ const ARM_INSTRUMENTS: Readonly<Record<string, readonly LiveInstrument[]>> = {
 };
 
 /** The limits this function puts on a row, each a slug. */
-export const LIVE_ROW_LIMITS = ["recorder-armed-after-measurement", "recorder-arming-not-reported", "script-label-by-containment", "script-labels-inconsistent"] as const;
+export const LIVE_ROW_LIMITS = [
+  "recorder-armed-after-measurement", "recorder-arming-not-reported", "script-label-by-containment", "script-labels-inconsistent",
+  "recorder-scripts-excluded", "recorder-requests-excluded", "recorder-coverage-not-reported", "recorder-inspection-exclusions",
+  "main-document-unconfirmed", "main-document-error"
+] as const;
 export type LiveRowLimit = (typeof LIVE_ROW_LIMITS)[number];
 
 /** The capture record's own row has no clock: it describes the whole attempt. */
@@ -128,6 +133,7 @@ export type LiveAttemptRefusal =
 export type LiveAttemptResult =
   | Readonly<{
       ok: true;
+      completion: { outcome: "usable"; reason: null } | { outcome: "walled" | "incomplete"; reason: string };
       rows: readonly EvidenceRow[];
       instruments: readonly InstrumentRecord[];
       /** What the runner writes, in the order it writes it: every row, then every instrument record. */
@@ -305,7 +311,7 @@ const isWallWindow = (value: unknown): value is RowWindow =>
 const sameWindow = (left: RowWindow, right: RowWindow): boolean => JSON.stringify(left) === JSON.stringify(right) || (left.clock !== null && right.clock !== null && left.clock === right.clock && left.startMs === right.startMs && left.endMs === right.endMs);
 
 /** The recorder's two outputs, each as 6.8.0 shapes read it, or the refusal that leaves the attempt with no rows. */
-function readRecorder(bytes: Uint8Array, file: "observe" | "inspect"): Readonly<{ window: RowWindow | null }> | Refused {
+function readRecorder(bytes: Uint8Array, file: "observe" | "inspect"): Readonly<{ window: RowWindow | null; limits: LiveRowLimit[] }> | Refused {
   const value = decodeJson(file, bytes);
   if (isShapeRefusal(value)) return refuse("recorder-output-refused", file);
   // A failure object in place of an output: the observation did not end cleanly (G-4). Each outcome stays its own.
@@ -319,19 +325,28 @@ function readRecorder(bytes: Uint8Array, file: "observe" | "inspect"): Readonly<
     // A window REA says ended early, with its cleanup confirmed, is still not a clean observation (H-2, 2026-11-16T04:33:22Z).
     if (view.endReason !== "window_elapsed") return refuse("observation-not-clean", file);
     if (!isCountValue(view.armedAtMs) || !isCountValue(view.endedAtMs) || view.endedAtMs < view.armedAtMs) return refuse("window-refused", file);
-    return { window: { clock: "wall", startMs: view.armedAtMs, endMs: view.endedAtMs } };
+    const limits: LiveRowLimit[] = [];
+    if (view.excludedScripts > 0) limits.push("recorder-scripts-excluded");
+    if (view.excludedRequests > 0) limits.push("recorder-requests-excluded");
+    if (view.notReported > 0) limits.push("recorder-coverage-not-reported");
+    return { window: { clock: "wall", startMs: view.armedAtMs, endMs: view.endedAtMs }, limits };
   }
   const view = readInspectOutput680(file, value);
   if (isShapeRefusal(view)) return refuse("recorder-output-refused", view.at);
-  return { window: null };
+  const exclusions = view.excluded.filter(({ count }) => count !== 0);
+  const limits: LiveRowLimit[] = [];
+  if (exclusions.some(({ section }) => section === "scripts")) limits.push("recorder-scripts-excluded");
+  if (exclusions.length > 0) limits.push("recorder-inspection-exclusions");
+  return { window: null, limits };
 }
 
-/** G-2: the scan result the scan returns, by its top level, never the measurement envelope. */
-function isScanResultTop(bytes: Uint8Array): boolean {
+/** Undefined means the bytes do not describe a scan. Null means the response is unconfirmed. */
+function documentStatus(bytes: Uint8Array): number | null | undefined {
   const value = decodeJson("scanner", bytes);
-  if (!isPlain(value)) return false;
-  if ("result" in value || "measurement" in value) return false;
-  return value.schemaVersion === 1 && value.reportType === "single" && value.ok === true;
+  if (!isPlain(value) || "result" in value || "measurement" in value ||
+      value.schemaVersion !== 1 || value.reportType !== "single" || value.ok !== true) return undefined;
+  const status = isPlain(value.summary) ? value.summary.status : null;
+  return isInt(status) && status >= 100 && status <= 999 ? status : null;
 }
 
 /**
@@ -364,7 +379,11 @@ export async function liveAttemptRows(input: LiveAttemptInput): Promise<LiveAtte
   // Windows (P-a): the scanner's and the inspection's are the runner's; the observation's comes from its own bytes, and the record's is set here.
   const windows = new Map<LiveInstrument, RowWindow>();
   const scanner = byInstrument.get("scanner") as LiveOutput;
-  if (!isScanResultTop(scanner.bytes)) return refuse("scanner-not-a-result", "scanner");
+  const status = documentStatus(scanner.bytes);
+  if (status === undefined) return refuse("scanner-not-a-result", "scanner");
+  const coverage = new Map<LiveInstrument, LiveRowLimit[]>();
+  if (status === null) coverage.set("scanner", ["main-document-unconfirmed"]);
+  else if (status < 200 || status >= 400) coverage.set("scanner", ["main-document-error"]);
   if (!isWallWindow(scanner.window)) return refuse("window-refused", "scanner");
   windows.set("scanner", scanner.window);
   if (recordOutput.window !== null && !sameWindow(recordOutput.window, RECORD_WINDOW)) return refuse("window-refused", "runner");
@@ -376,6 +395,8 @@ export async function liveAttemptRows(input: LiveAttemptInput): Promise<LiveAtte
     if ("ok" in observed) return observed;
     const inspected = readRecorder(inspect.bytes, "inspect");
     if ("ok" in inspected) return inspected;
+    coverage.set("rea-observe", observed.limits);
+    coverage.set("rea-inspect", inspected.limits);
     const derived = observed.window as RowWindow;
     if (observe.window !== null && !sameWindow(observe.window, derived)) return refuse("window-refused", "rea-observe");
     windows.set("rea-observe", derived);
@@ -392,11 +413,12 @@ export async function liveAttemptRows(input: LiveAttemptInput): Promise<LiveAtte
   }
   const containment = record.scripts !== null && record.scripts.some((script) => script.label === "scanner" && script.method === "containment" && script.excess !== null && script.excess > 0);
   const limitsOf = (instrument: LiveInstrument): string[] => {
-    if (instrument === "scanner") return [];
+    const scope = coverage.get(instrument) ?? [];
+    if (instrument === "scanner") return scope;
     const limits: string[] = [...arming];
     if (instrument !== "runner" && containment) limits.push("script-label-by-containment");
     if (inconsistent) limits.push("script-labels-inconsistent");
-    return limits;
+    return [...limits, ...scope];
   };
 
   const rows: EvidenceRow[] = [];
@@ -418,12 +440,18 @@ export async function liveAttemptRows(input: LiveAttemptInput): Promise<LiveAtte
       digest: await sha256Hex(output.bytes),
       observation: null
     });
-    instruments.push(
-      instrument === "runner" && inconsistent
-        ? { slot: input.slot, instrument, completeness: "partial", reason: "script-labels-inconsistent" }
-        : { slot: input.slot, instrument, completeness: "complete", reason: null }
-    );
+    const reason = instrument === "runner" && inconsistent ? "script-labels-inconsistent" : coverage.get(instrument)?.[0];
+    instruments.push({ slot: input.slot, instrument, completeness: reason ? "partial" : "complete", reason: reason ?? null });
   }
   const events: LiveEvent[] = [...rows.map((row) => ({ type: "evidence-recorded" as const, data: { row } })), ...instruments.map((data) => ({ type: "instrument-recorded" as const, data }))];
-  return { ok: true, rows, instruments, events, scriptLabels: record.scripts === null ? "none" : inconsistent ? "inconsistent" : "settled" };
+  // A recorder can deliver its full output while excluding individual observations.
+  // Keep the visit usable for questions inside its scope. Missing artifacts and
+  // unsettled labels still prevent the attempt from completing successfully.
+  const missing = instruments.find((item) => item.completeness === "missing");
+  const failure = missing?.reason ?? (inconsistent ? "script-labels-inconsistent" : null);
+  const completion: Extract<LiveAttemptResult, { ok: true }>["completion"] =
+    status !== null && WALL_STATUSES.some((wall) => wall === status) ? { outcome: "walled", reason: `main-document-${status}` } :
+    coverage.has("scanner") ? { outcome: "incomplete", reason: `main-document-${status ?? "unconfirmed"}` } :
+    failure ? { outcome: "incomplete", reason: failure } : { outcome: "usable", reason: null };
+  return { ok: true, completion, rows, instruments, events, scriptLabels: record.scripts === null ? "none" : inconsistent ? "inconsistent" : "settled" };
 }
