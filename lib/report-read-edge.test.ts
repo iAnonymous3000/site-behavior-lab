@@ -21,6 +21,7 @@ import {
   REPORT_READ_RATE_LIMIT_PER_MINUTE,
   enforcePublicReportRouteEdge,
   parsePublicReportReadPath,
+  readableMissingReport,
   refusePublicReportRouteMethod,
   type PublicReportReadQuota
 } from "./report-read-edge";
@@ -905,5 +906,42 @@ test("every archived JSON and provenance file remains a metered download", () =>
       assert.equal(match?.quota, "report-json-read", file);
       assert.equal(match.resource, "json");
     }
+  }
+});
+
+test("missing HTML reports remain readable without scripts and discard stale body headers", async () => {
+  const root = "https://scan.example";
+  for (const path of [`/reports/${REPORT_ID}`, `/reports/${REPORT_ID}/print`, `/v3/reports/${REPORT_ID}/`]) {
+    for (const method of ["GET", "HEAD"]) {
+      let cancelled = false;
+      const upstream = new Response(new ReadableStream({ cancel() { cancelled = true; } }), {
+        status: 404,
+        headers: { "content-type": "text/html; charset=utf-8", "content-length": "41", "content-encoding": "gzip", etag: "old" }
+      });
+      const result = readableMissingReport(new Request(root + path, { method }), upstream);
+      assert.equal(cancelled, true);
+      assert.equal(result.status, 404);
+      assert.equal(result.headers.get("cache-control"), "no-store");
+      assert.equal(result.headers.get("referrer-policy"), "no-referrer");
+      for (const name of ["content-length", "content-encoding", "etag"]) assert.equal(result.headers.get(name), null);
+      if (method === "HEAD") assert.equal(result.body, null);
+      else {
+        const html = await result.text();
+        assert.match(html, /<h1>This report is not available\.<\/h1>/);
+        assert.doesNotMatch(html, /<script/i);
+        assert.ok(!html.includes(REPORT_ID));
+      }
+    }
+  }
+  const path = `/v3/reports/${REPORT_ID}`;
+  for (const [route, type, status] of [
+    [path, "text/html", 200], [path, "text/html", 500], [path, "text/x-component", 404],
+    [path, "application/json", 404], ["/api" + path, "text/html", 404],
+    ["/v3/sites/news.example", "text/html", 404], [path + ".json", "text/html", 404],
+    [`/reports/${REPORT_ID}/opengraph-image`, "text/html", 404]
+  ] as const) {
+    const original = new Response("unchanged", { status, headers: { "content-type": type } });
+    assert.equal(readableMissingReport(new Request(root + route), original), original);
+    assert.equal(await original.text(), "unchanged");
   }
 });

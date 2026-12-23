@@ -185,6 +185,37 @@ export function parsePublicReportReadPath(method: string, pathname: string): Pub
   };
 }
 
+/** A streamed not-found page can have no visible content without client JS.
+ * Keep the origin status and replace only report HTML. Treat the new body
+ * as a fresh representation without upstream encoding, cookies or validators. */
+export function readableMissingReport(request: Request, response: Response): Response {
+  if (response.status !== 404 || !/^text\/html(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+    return response;
+  }
+  const route = parsePublicReportReadPath(request.method, new URL(request.url).pathname);
+  if (!route || (route.resource !== "page" && route.resource !== "print") || !V3_REPORT_ID_RE.test(route.reportId)) {
+    return response;
+  }
+  void response.body?.cancel().catch(() => {});
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Report not available · Site Behavior Lab</title></head>
+<body><main><h1>This report is not available.</h1>
+<p>The link may be incomplete, or the report may have expired or never been published.</p>
+<p><a href="/">Return to Site Behavior Lab</a></p></main></body></html>`;
+  return new Response(request.method === "HEAD" ? null : html, {
+    status: 404,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-robots-tag": "noindex, nofollow"
+    }
+  });
+}
+
 /**
  * True when the request is on a public report route with a method that is not
  * a read. Next renders a page for every method: a POST, PUT or PATCH that

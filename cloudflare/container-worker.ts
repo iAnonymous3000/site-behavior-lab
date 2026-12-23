@@ -61,6 +61,7 @@ import { pdfFailureHeaders } from "../lib/report-pdf-limits";
 import {
   enforcePublicReportRouteEdge,
   parsePublicReportReadPath,
+  readableMissingReport,
   type PublicReportReadDecision,
   type PublicReportReadQuota
 } from "../lib/report-read-edge";
@@ -3752,7 +3753,7 @@ async function forwardToContainer(
             void response.body?.cancel().catch(() => {});
             throw new Error("Container transport failure");
           }
-          if (!investigationAdmitted) return response;
+          if (!investigationAdmitted) return readableMissingReport(request, response);
           if (response.headers.has(SLOT_REFUSAL_HEADER)) {
             // Never infer a reversal from a status, body, lost reply or
             // broken stream. Older scanners cannot provide this proof.
