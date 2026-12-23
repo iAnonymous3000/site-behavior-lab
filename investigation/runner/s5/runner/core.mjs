@@ -14,8 +14,10 @@
 //     the recorder's observe (R-a); afterEnvelope waits for it, then runs inspect.
 //  5. After a clean visit, evaluate the entire bundle before storing anything. Record the limits and
 //     completeness the evidence reader found. Close the browser and report cleanup separately (D-5).
-//  6. On a break (a page crash, a browser lost, an observation the page ended): no object, no row. The
-//     outcome failed, cleanup-unconfirmed, the browser killed, exit non-zero (B-1 to B-3, D-4).
+//  6. In instrumented visits a crash, disconnect or premature end to observation breaks the attempt.
+//     No objects or rows are stored. Cleanup is unconfirmed and the browser is killed (B-1 to B-3).
+//     A baseline has no listeners. A crash there reaches us as a scanner error, with cleanup checked
+//     separately by waiting for browser exit (D-4).
 // Every write names the head the last answer gave (O-1). A conflict hands back the current head; the
 // write is sent once more on it, and a second conflict ends the attempt.
 import { createHash } from "node:crypto";
@@ -129,13 +131,18 @@ export async function runAttempt(world) {
   }
 }
 
-/** A row may be written only after every accepted output has a matching storage receipt.
- * A transport failure leaves the attempt for reconciliation, never a success or a guessed cleanup.
- */
+// Only established field names from the parser may enter the log.
+function captureRefusal({ refusal, at }) {
+  if (refusal !== "capture-record-refused" || typeof at !== "string") return refusal;
+  const section = /^capture-record: (version|attempt|recorder|times|scope|scripts|domains|logger|p2|environment)(?:\.|$)/.exec(at);
+  return section ? `${refusal}-${section[1]}` : refusal;
+}
+
+/** Only write rows after matching every accepted output to its storage receipt. */
 export async function recordCapture({ slot, outputs, liveAttemptRows, store, write }) {
   const evaluated = await liveAttemptRows({ slot, outputs });
   if (!evaluated.ok) {
-    await write({ type: "attempt-finished", data: { slot, outcome: "failed", reason: evaluated.refusal } });
+    await write({ type: "attempt-finished", data: { slot, outcome: "failed", reason: captureRefusal(evaluated) } });
     return { outcome: "failed", objects: [] };
   }
   await write({ type: "capture-finished", data: { slot } });
@@ -219,7 +226,7 @@ async function runVisit(world, progress) {
         at("afterEnvelope");
         if (commitWork) await commitWork;
         if (runs.observe) runs.observe = await runs.observe;
-        if (runs.observe && runs.observe.exit === 0 && !seen.crash && !seen.disconnected) runs.inspect = await startRecorder(null, "inspect");
+        if (runs.observe && !runs.observe.overCap && runs.observe.exit === 0 && !seen.crash && !seen.disconnected) runs.inspect = await startRecorder(null, "inspect");
       },
       afterEnvelopeTimeoutMs: AFTER_ENVELOPE_MS
     };
@@ -227,6 +234,7 @@ async function runVisit(world, progress) {
 
   let envelope = null;
   let visitError = null;
+  let visitFailure = "visit-failed";
   const visitStartMs = Date.now();
   try {
     const options = { ...world.visitOptions, signal: AbortSignal.timeout(plan.visitDeadlineMs) };
@@ -234,6 +242,8 @@ async function runVisit(world, progress) {
     envelope = await scanner.scanSiteWithMeasurement(plan.payload, options);
     at("visit-resolved");
   } catch (error) {
+    const cause = error?.failureCause;
+    if (world.isScanFailureCause(cause)) visitFailure += `-${cause}`;
     visitError = String(error?.message ?? error).slice(0, 300);
     at("visit-threw", { message: visitError });
   }
@@ -249,7 +259,8 @@ async function runVisit(world, progress) {
   else if (recorder?.observationEnded) broken = "observation-ended";
   let failed = null;
   if (broken === null) {
-    if (visitError !== null || envelope === null) failed = "visit-failed";
+    if (visitError !== null || envelope === null) failed = visitFailure;
+    else if (instrumented && seen.p2?.port === null) failed = "recorder-port-unavailable";
     else if (instrumented && !recorder.clean) failed = recorder.failure ?? "recorder-failed";
     else if (seen.guardRefusals > 0) failed = "recorder-request-refused";
   }
@@ -265,6 +276,7 @@ function readRecorderRuns(world, runs) {
   const { shapes } = world;
   const read = (run, reader, file) => {
     if (!run || run.refused) return { ran: false };
+    if (run.overCap) return { ran: true, exit: run.exit, overCap: true };
     let value = null;
     try { value = JSON.parse(run.stdout.toString("utf8")); } catch { return { ran: true, exit: run.exit, parsed: false }; }
     const view = reader(file, value);
@@ -277,7 +289,11 @@ function readRecorderRuns(world, runs) {
   const failures = [observe.failure, inspect.failure].filter(Boolean);
   const observationEnded = failures.some((f) => f.outcome === "cleanup-unconfirmed" || f.outcome === "budget-refused") || (observe.view !== undefined && observe.view.cleanup !== "confirmed");
   const clean = observe.exit === 0 && observe.view !== undefined && observe.view.endReason === "window_elapsed" && observe.view.cleanup === "confirmed" && inspect.exit === 0 && inspect.view !== undefined;
-  const failure = !observe.ran ? "recorder-not-started" : failures.length > 0 ? `recorder-${failures[0].outcome}` : clean ? null : "recorder-failed";
+  let failure = null;
+  if (!observe.ran) failure = "recorder-not-started";
+  else if (observe.overCap || inspect.overCap) failure = "recorder-output-over-limit";
+  else if (failures.length > 0) failure = `recorder-${failures[0].outcome}`;
+  else if (!clean) failure = "recorder-failed";
   const summary = {
     observe: runs.observe ? { exit: observe.exit ?? null, read: observe.view !== undefined, failure: observe.failure?.code ?? null, spawnedAtMs: runs.observe.spawnedAtMs ?? null, endedAtMs: runs.observe.endedAtMs ?? null } : null,
     inspect: runs.inspect ? { exit: inspect.exit ?? null, read: inspect.view !== undefined, failure: inspect.failure?.code ?? null, spawnedAtMs: runs.inspect.spawnedAtMs ?? null, endedAtMs: runs.inspect.endedAtMs ?? null } : null
@@ -290,7 +306,10 @@ function bundle(world, visit, environment) {
   const { plan } = world;
   const objects = [];
   const json = (value) => Buffer.from(JSON.stringify(value), "utf8");
-  objects.push({ instrument: INSTRUMENTS.scanner, bytes: json(JSON.parse(JSON.stringify(visit.envelope.result))), window: { clock: "wall", startMs: visit.visitStartMs, endMs: visit.visitEndMs } });
+  objects.push({
+    instrument: INSTRUMENTS.scanner, bytes: json(visit.envelope.result),
+    window: { clock: "wall", startMs: visit.visitStartMs, endMs: visit.seen.envelopeAtMs ?? visit.visitEndMs }
+  });
   let labels = null;
   if (plan.arm === "instrumented") {
     // Each recorder output is stored as the recorder wrote it, byte for byte (B-4, the Q-4 ruling).
@@ -335,7 +354,7 @@ function captureRecord(world, visit, labels, environment) {
           referenceSetSha256: world.references.sha256,
           references: world.references.references.length,
           labels: LABELS,
-          worlds: "the main frame's default world only: the recorder's sources exclude isolated worlds, Playwright's utility world among them",
+          worlds: "Only the main frame's default world. Observe excludes scripts with self-assigned addresses from page-loaded. Inspect lacks that flag, so HTTP(S) addresses there do not establish origin.",
           observe: labels.observe,
           inspect: labels.inspect
         }

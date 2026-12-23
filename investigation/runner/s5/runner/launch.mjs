@@ -1,6 +1,7 @@
 // A start is bound to the supervisor's registered handler. A plan is supplied separately,
 // never taken from a URL, command-line option or the page. No visit is possible without both.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { MAX_OBSERVE_MS } from "./recorder.mjs";
 
 export const MAX_LAUNCH_BYTES = 16 * 1024;
 const exact = (object, fields) => object !== null && typeof object === "object" &&
@@ -19,7 +20,7 @@ export function boundLaunch(env, plan, build) {
   if (typeof plan.identity !== "string" || !/^[a-f0-9]{64}$/.test(plan.identity) ||
       plan.identity !== build.identityDigest || !/^[a-f0-9]{40}$/.test(build.buildCommit) ||
       build.recorderRelease !== "6.8.0") return null;
-  if (!Number.isSafeInteger(plan.observeMs) || plan.observeMs <= 0 ||
+  if (!Number.isSafeInteger(plan.observeMs) || plan.observeMs <= 0 || plan.observeMs > MAX_OBSERVE_MS ||
       !Number.isSafeInteger(plan.visitDeadlineMs) || plan.observeMs >= plan.visitDeadlineMs ||
       plan.visitDeadlineMs >= 15 * 60_000) return null;
   const payload = plan.payload;

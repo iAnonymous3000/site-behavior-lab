@@ -32,6 +32,7 @@ if (!launch) {
 const { plan, handlerOrigin } = launch;
 const require = createRequire("/opt/scanner/package.json");
 const scanner = require("/opt/scanner/dist/lib/scanner.js");
+const { isScanFailureCause } = require("/opt/scanner/dist/lib/scan-failure-causes.js");
 const { liveAttemptRows } = require("/opt/scanner/dist/investigation/core/live-attempt.js");
 const { partyKey } = require("/opt/scanner/dist/lib/domain-utils.js");
 const shapes680 = require("/opt/scanner/dist/investigation/core/recorder-shapes-6-8-0.js");
@@ -44,6 +45,7 @@ const result = await runAttempt({
   liveAttemptRows,
   client: handlerClient(handlerOrigin),
   scanner,
+  isScanFailureCause,
   partyKey,
   siteKey: partyKey(new URL(plan.payload.url).hostname),
   references: JSON.parse(readFileSync("/opt/s5/reference-set.json", "utf8")),

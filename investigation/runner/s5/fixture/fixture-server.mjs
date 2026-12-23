@@ -29,13 +29,11 @@ const ROUTES = {
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8" };
 
 export function startFixtureServer({ port, standInPort }) {
-  const stats = { requests: 0, postBytes: 0 };
   const server = http.createServer((req, res) => {
-    stats.requests += 1;
     const host = String(req.headers.host ?? "").split(":")[0];
     const path = new URL(req.url, "http://fixture.invalid").pathname;
     if (host === "www.example.com" && path === "/post") {
-      req.on("data", (d) => { stats.postBytes += d.length; });
+      req.resume();
       req.on("end", () => res.writeHead(204).end());
       return;
     }
@@ -53,5 +51,5 @@ export function startFixtureServer({ port, standInPort }) {
     if (file === "slow.js") setTimeout(send, SLOW_SCRIPT_MS);
     else send();
   });
-  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, stats })));
+  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server })));
 }

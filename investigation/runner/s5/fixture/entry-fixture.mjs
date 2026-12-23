@@ -62,6 +62,7 @@ const build = JSON.parse(readFileSync("/opt/s5/build.json", "utf8"));
 
 const require = createRequire("/opt/scanner/package.json");
 const scanner = require("/opt/scanner/dist/lib/scanner.js");
+const { isScanFailureCause } = require("/opt/scanner/dist/lib/scan-failure-causes.js");
 const { partyKey } = require("/opt/scanner/dist/lib/domain-utils.js");
 const { decodeEvent } = require("/opt/scanner/dist/investigation/core/case-events.js");
 const { liveAttemptRows } = require("/opt/scanner/dist/investigation/core/live-attempt.js");
@@ -94,6 +95,7 @@ const result = await runAttempt({
   liveAttemptRows,
   client: handlerClient(`http://127.0.0.1:${STANDIN_PORT}`),
   scanner,
+  isScanFailureCause,
   partyKey,
   siteKey: partyKey(new URL(url).hostname),
   references: JSON.parse(readFileSync("/opt/s5/reference-set.json", "utf8")),

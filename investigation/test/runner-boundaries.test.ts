@@ -208,6 +208,7 @@ const S5_IMPORTS: Readonly<Record<string, readonly string[]>> = {
     "/opt/scanner/dist/investigation/core/recorder-shapes-6-8-0.js",
     "/opt/scanner/dist/investigation/core/recorder-shapes.js",
     "/opt/scanner/dist/lib/domain-utils.js",
+    "/opt/scanner/dist/lib/scan-failure-causes.js",
     "/opt/scanner/dist/lib/scanner.js"
   ],
   [`${S5}/fixture/entry-fixture.mjs`]: [
@@ -218,6 +219,7 @@ const S5_IMPORTS: Readonly<Record<string, readonly string[]>> = {
     "/opt/scanner/dist/investigation/core/recorder-shapes-6-8-0.js",
     "/opt/scanner/dist/investigation/core/recorder-shapes.js",
     "/opt/scanner/dist/lib/domain-utils.js",
+    "/opt/scanner/dist/lib/scan-failure-causes.js",
     "/opt/scanner/dist/lib/scanner.js"
   ],
   // The hand-run container test script reads stored recorder outputs with the host's compiled core.
@@ -802,6 +804,8 @@ test("the private start binds the supplied plan to its supervisor, slot, image a
   const payload = { url: "https://example.com/", device: "desktop", gpcEnabled: false, consentMode: "observe" };
   const plan = { ...wireProps, arm: "instrumented", origin: "https://example.com", payload, identity: wireHead, observeMs: 5000, visitDeadlineMs: 240000 };
   assert.deepEqual(boundLaunch(env, plan, build), { handlerOrigin: HANDLER_ORIGIN, plan });
+  assert.ok(boundLaunch(env, { ...plan, observeMs: 45_000 }, build));
+  for (const observeMs of [45_001, 60_000, 1.5]) assert.equal(boundLaunch(env, { ...plan, observeMs }, build), null);
   assert.ok(boundLaunch({ ...env, SBL_SLOT: "B1" }, { ...plan, slot: "B1", arm: "baseline" }, build));
   for (const key of Object.keys(env)) {
     assert.equal(boundLaunch({ ...env, [key]: undefined }, plan, build), null);
@@ -949,12 +953,15 @@ test("only the owner's exact, current case and independently pinned target can p
     ...[{ version: 2 }, { caseId: "5".repeat(32) }, { configurationDigest: wireHead },
       { url: "https://other.invalid/" }, { device: "unknown" }, { gpcEnabled: "false" },
       { consentMode: "default" }, { observeMs: 0 }, { observeMs: scenario.visitDeadlineMs },
+      { observeMs: 45_001 }, { observeMs: 60_000 },
       { visitDeadlineMs: 900000 }, { slot: "B1" }, { token: wireToken }, { publicUrlAlreadyVerified: true }
     ].map(change => canonicalText({ ...scenario, ...change }))
   ]) {
     const { stores, last } = await prepare(invalid);
     assert.equal(await attemptPlanBytes(stores, start, last.head, pins), null);
   }
+  const maximum = await prepare(canonicalText({ ...scenario, observeMs: 45_000 }));
+  assert.ok(await attemptPlanBytes(maximum.stores, start, maximum.last.head, pins));
   const { stores, last } = await prepare(text);
   assert.ok(await attemptPlanBytes(stores, start, last.head, pins));
   for (const change of [{ attemptId: ATTEMPT_IDS.B2 }, { slot: "I1" as const }, { caseId: "5".repeat(32) }]) {
@@ -978,4 +985,64 @@ test("only the owner's exact, current case and independently pinned target can p
   const damaged = await prepare(text);
   damaged.stores.evidence.objects.set(damaged.digest, new TextEncoder().encode(text + " "));
   assert.equal(await attemptPlanBytes(damaged.stores, start, damaged.last.head, pins), null);
+});
+
+test("a script's own sourceURL is not evidence of a download, and inspect reads the recorded artifact", () => {
+  const labels = require(path.join(ROOT, S5, "runner/labels.mjs"));
+  const context = { references: PLANTED, siteKey: "example.test", partyKey: (host: string) => host };
+  const sources = [true, false, undefined].map((has_source_url, index) => ({
+    script_id: String(index), url: "https://other.test/file.js", has_source_url, source: { state: "captured", text: "void 0" }
+  }));
+  const table = labels.labelScripts({ normalized_result: { sources } }, context);
+  assert.deepEqual(table.rows.map(({ label, scope }: { label: string; scope: string | null }) => [label, scope]),
+    [["origin-not-identified", null], ["page-loaded", "outside"], ["origin-not-identified", null]]);
+  assert.equal(table.rows[0].url, null);
+  let checked = 0;
+  for (const folder of ["ref-default", "ref-gpc", "ref-consent"]) {
+    const input = JSON.parse(read(`investigation/test/recorded/s5c-pass5/${folder}/rea-inspect.json`));
+    const rows = labels.labelInspectScripts(input, context).rows;
+    for (const [index, item] of input.normalized_result.scripts.items.entries()) {
+      const artifact = item.source.artifact;
+      assert.equal(rows[index].length, artifact.text.length);
+      assert.equal(rows[index].sha256, createHash("sha256").update(artifact.text).digest("hex"));
+      assert.equal(rows[index].sha256, artifact.sha256);
+      assert.equal(rows[index].label, "origin-not-identified");
+      checked++;
+    }
+  }
+  assert.equal(checked, 4);
+});
+
+test("process titles keep browser children visible and an absent port file does not invalidate the capture", async () => {
+  const { shellProcesses, findPortP2 } = require(path.join(ROOT, S5, "runner/port-finder.mjs"));
+  const exe = "/opt/test/chrome-headless-shell";
+  const args: Record<string, string> = {
+    "1": `${exe}\0--remote-debugging-port=9310\0--user-data-dir=/tmp/private test\0`,
+    "2": `${exe} --type=renderer --lang=en-US\0\0`,
+    "3": `${exe}\0--type=zygote\0`,
+    "4": "/other/browser\0",
+    "5": `${exe} --type=utility\0--utility-sub-type=network\0`
+  };
+  const proc = (file?: string) => ({
+    readdirSync: () => Object.keys(args),
+    readFileSync: (name: string) => {
+      if (name.startsWith("/proc/")) return args[name.split("/")[2]];
+      if (name === "/tmp/private test/DevToolsActivePort" && file !== undefined) return file;
+      throw new Error("absent");
+    }
+  });
+  assert.deepEqual(shellProcesses(proc()).map(({ pid, browser }: { pid: number; browser: boolean }) => [pid, browser]),
+    [[1, true], [2, false], [3, false], [5, false]]);
+  for (const file of [undefined, "?", "", "9310\n/other"]) {
+    const p2 = findPortP2(proc(file));
+    assert.equal(p2.port, 9310);
+    assert.equal(p2.activePortFile, file?.startsWith("9310") ? 9310 : null);
+    assert.equal(p2.fileCheck, p2.activePortFile === null ? "absent-or-unreadable" : "agrees");
+    const outputs = recordedOutputs("I1", wireProps.caseId, wireProps.attemptId);
+    const runner = outputs.find(({ instrument }) => instrument === "runner")!;
+    const bytes = Buffer.from(JSON.stringify({ ...JSON.parse(new TextDecoder().decode(runner.bytes)), p2 }));
+    const result = await liveAttemptRows({ slot: "I1", outputs: outputs.map((item) => item === runner ? { ...item, bytes } : item) });
+    assert.ok(result.ok);
+  }
+  assert.equal(findPortP2(proc("9311")).port, null);
 });

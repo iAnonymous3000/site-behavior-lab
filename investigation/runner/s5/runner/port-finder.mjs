@@ -7,30 +7,34 @@
 // The browser process is the headless shell whose argv carries no --type= switch; renderers and
 // helpers carry one. Exactly one must exist. The profile's DevToolsActivePort file is a cross-check:
 // a file that exists and names another port withholds the port.
-import { readdirSync, readFileSync } from "node:fs";
+import fs from "node:fs";
 
 const SHELL = "/chrome-headless-shell";
 const portIn = (args) => {
   const flag = args.find((a) => /^--remote-debugging-port=\d+$/.test(a));
-  return flag ? Number(flag.split("=")[1]) : null;
+  const port = flag ? Number(flag.split("=")[1]) : null;
+  return port > 0 && port <= 65535 ? port : null;
 };
 
 /** Every process of the headless shell in this container: pid and whether it is the browser process. */
-export function shellProcesses() {
+export function shellProcesses(io = fs) {
   const found = [];
-  for (const pid of readdirSync("/proc").filter((n) => /^\d+$/.test(n))) {
+  for (const pid of io.readdirSync("/proc").filter((n) => /^\d+$/.test(n))) {
     let argv;
-    try { argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean); } catch { continue; }
+    try { argv = io.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean); } catch { continue; }
+    // Chromium helpers can rewrite argv into one space-delimited process title.
+    // Preserve ordinary NUL-separated arguments, including spaces in profile paths.
+    if (argv[0]?.includes(SHELL + " ")) argv = [...argv[0].trim().split(/\s+/), ...argv.slice(1)];
     if (argv.length === 0 || !argv[0].endsWith(SHELL)) continue;
     found.push({ pid: Number(pid), browser: !argv.some((a) => a.startsWith("--type=")), argv });
   }
   return found;
 }
 
-export function findPortP2() {
+export function findPortP2(io = fs) {
   const record = { method: "P2", browserProcesses: 0, argvPort: null, activePortFile: null, fileCheck: null, port: null, error: null };
   try {
-    const browsers = shellProcesses().filter((p) => p.browser);
+    const browsers = shellProcesses(io).filter((p) => p.browser);
     record.browserProcesses = browsers.length;
     if (browsers.length !== 1) { record.error = `expected one browser process, saw ${browsers.length}`; return record; }
     const { argv } = browsers[0];
@@ -38,9 +42,11 @@ export function findPortP2() {
     const profile = argv.find((a) => a.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length) ?? null;
     if (profile) {
       try {
-        const first = readFileSync(`${profile}/DevToolsActivePort`, "utf8").split("\n")[0];
-        record.activePortFile = /^\d+$/.test(first) ? Number(first) : "unreadable";
-      } catch (e) { record.activePortFile = `absent: ${String(e?.code ?? "error").slice(0, 20)}`; }
+        const first = io.readFileSync(`${profile}/DevToolsActivePort`, "utf8").split("\n")[0];
+        if (/^\d+$/.test(first) && Number.isSafeInteger(Number(first))) record.activePortFile = Number(first);
+      } catch {
+        // The command-line port is sufficient when the optional cross-check is unavailable.
+      }
     }
     record.fileCheck = typeof record.activePortFile !== "number" ? "absent-or-unreadable" : record.activePortFile === record.argvPort ? "agrees" : "disagrees";
     if (record.argvPort === null) record.error = "no --remote-debugging-port in the browser's argv";
@@ -54,7 +60,15 @@ export function findPortP2() {
 
 /** The page's target id, through one short page session that is detached before this returns. */
 export async function pageTargetId(page, waitMs = 10_000) {
-  const within = (promise, label) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`${label}: no answer within ${waitMs} ms`)), waitMs))]);
+  const within = async (promise, label) => {
+    let timer;
+    try {
+      const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label}: timed out`)), waitMs); });
+      return await Promise.race([promise, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const session = await within(page.context().newCDPSession(page), "newCDPSession");
   try {
     const info = await within(session.send("Target.getTargetInfo"), "Target.getTargetInfo");

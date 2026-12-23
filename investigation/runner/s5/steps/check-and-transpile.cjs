@@ -40,6 +40,7 @@ const ts = require(path.join(root, "node_modules/typescript"));
 // The runner and its stand-in load these modules directly. Only their dependency graph is compiled.
 const ROOTS = [
   "lib/scanner.ts",
+  "lib/scan-failure-causes.ts",
   "lib/investigation-seam.ts",
   "lib/domain-utils.ts",
   "investigation/core/case-events.ts",
@@ -72,7 +73,7 @@ const expectedPackages = ["playwright", "tldts", "undici"];
 if ([...packages].sort().join(",") !== expectedPackages.join(",")) fail(`packages imported: ${[...packages].sort().join(",")}`);
 if (![...seen].some((file) => file.startsWith("investigation/core/"))) fail("no core module was reached");
 
-const options = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2017, esModuleInterop: true, isolatedModules: true };
+const options = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018, esModuleInterop: true, isolatedModules: true };
 for (const file of seen) {
   const out = path.join(root, "dist", file.replace(/\.ts$/, ".js"));
   fs.mkdirSync(path.dirname(out), { recursive: true });

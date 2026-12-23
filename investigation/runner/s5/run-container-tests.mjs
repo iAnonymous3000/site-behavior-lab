@@ -267,6 +267,7 @@ function runTests() {
       must(env, `${p}: no environment reading`);
       const readable = env.processes.filter((x) => x.readable);
       must(readable.some((x) => x.kind === "runner") && readable.some((x) => x.kind === "browser"), `${p}: the runner's or the browser's environment was not read`);
+      must(readable.some((x) => x.kind === "browser-child"), `${p}: no browser child environment was checked`);
       for (const x of readable) { must(x.tokenPresent === false, `${p}: the token is in a ${x.kind} environment`); must(x.credentialNames.length === 0, `${p}: ${x.kind} has ${x.credentialNames}`); checked += 1; }
       must(env.recorderCredentialNames.length === 0, `${p}: the recorder's environment names ${env.recorderCredentialNames}`);
     }

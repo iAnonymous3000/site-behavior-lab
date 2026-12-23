@@ -8,6 +8,10 @@ import { isDigest, MAX_HEAD_CHARS, readEvidence, type LogStores } from "./case-l
 import { openCase } from "./case-store";
 import { isHandlerProps } from "./runner-handler";
 
+// The image and supervisor ship separately. Both boundaries are exercised at
+// the last allowed millisecond and the next one by runner-boundaries.test.ts.
+const MAX_OBSERVE_MS = 45_000; // 60 s command deadline less 15 s for setup and output
+
 // Independently pinned by the supervisor. The build identity is embedded *in*
 // the image and cannot be the image digest or depend on the final image ID.
 export type LaunchPins = Readonly<{
@@ -58,7 +62,8 @@ export async function attemptPlanBytes(
       (device !== "desktop" && device !== "mobile") || typeof gpcEnabled !== "boolean" ||
       (consentMode !== "observe" && consentMode !== "accept-all" && consentMode !== "reject-all") ||
       typeof observeMs !== "number" || typeof visitDeadlineMs !== "number" ||
-      observeMs <= 0 || observeMs >= visitDeadlineMs || visitDeadlineMs >= 900_000) return null;
+      !Number.isSafeInteger(observeMs) || !Number.isSafeInteger(visitDeadlineMs) ||
+      observeMs <= 0 || observeMs > MAX_OBSERVE_MS || observeMs >= visitDeadlineMs || visitDeadlineMs >= 900_000) return null;
 
   // Recheck after reading the bucket. The registered handler still enforces
   // cancellation, deadlines and single token hand-out at execution time.

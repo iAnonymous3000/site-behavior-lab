@@ -12,8 +12,8 @@ import { spawn } from "node:child_process";
 export const RECORDER_NODE = "/opt/rea-node/bin/node";
 export const RECORDER_CLI = "/opt/rea/node_modules/rea-agents/scripts/rea.mjs";
 const STDOUT_CAP = 64 * 1024 * 1024;
-const STDERR_CAP = 256 * 1024;
 const COMMAND_DEADLINE_MS = 60_000;
+export const MAX_OBSERVE_MS = COMMAND_DEADLINE_MS - 15_000; // leave time for attaching and saving the output
 
 /** The runner's whole command list, by its own names. A test holds it to exactly these two. */
 export const COMMANDS = Object.freeze({
@@ -44,7 +44,7 @@ export function recorderEnv({ guardPort, cdpPort, browserExecutable }) {
  */
 export function runRecorder(name, { cdpPort, guardPort, target, origin, observeMs, browserExecutable, onSpawn }) {
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : null;
-  if (command === null) return Promise.resolve({ name, refused: "not-a-runner-command", exit: null });
+  if (command === null) return Promise.resolve({ refused: "not-a-runner-command", exit: null });
   const args = [RECORDER_CLI, command.cli, ...command.args(`http://127.0.0.1:${cdpPort}`, target, origin, observeMs)];
   return new Promise((resolve) => {
     const spawnedAtMs = Date.now();
@@ -53,27 +53,26 @@ export function runRecorder(name, { cdpPort, guardPort, target, origin, observeM
     const out = [];
     let outBytes = 0;
     let overCap = false;
-    const err = [];
-    let errBytes = 0;
     const progressLines = [];
     let pending = "";
     child.stdout.on("data", (d) => {
       outBytes += d.length;
-      if (outBytes > STDOUT_CAP) { overCap = true; child.kill("SIGKILL"); return; }
+      if (outBytes > STDOUT_CAP) { overCap = true; out.length = 0; child.kill("SIGKILL"); return; }
       out.push(d);
     });
     child.stderr.on("data", (d) => {
+      if (progressLines.length >= 64) return;
       const at = Date.now();
-      if (errBytes < STDERR_CAP) { err.push(d); errBytes += d.length; }
       pending += d.toString("utf8");
       const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
+      // A child may never emit a newline. Retain only the prefix we use.
+      pending = (lines.pop() ?? "").slice(0, 300);
       for (const line of lines) if (progressLines.length < 64) progressLines.push({ atMs: at, line: line.slice(0, 300) });
     });
     const deadline = setTimeout(() => child.kill("SIGKILL"), COMMAND_DEADLINE_MS);
     child.on("close", (exit, signal) => {
       clearTimeout(deadline);
-      resolve({ name, cli: command.cli, exit, signal, overCap, spawnedAtMs, endedAtMs: Date.now(), stdout: Buffer.concat(out), stdoutBytes: outBytes, stderr: Buffer.concat(err).toString("utf8"), progressLines });
+      resolve({ exit, signal, overCap, spawnedAtMs, endedAtMs: Date.now(), stdout: Buffer.concat(out), progressLines });
     });
     child.on("error", () => undefined);
   });

@@ -2,9 +2,9 @@
 // recorder's word: inside the scanner's browser the recorder counts every main-world script as the
 // main document's, the scanner's own injected scripts among them (S5a rerun).
 //
-// - A script with an HTTP(S) URL is a script the page loaded. It keeps its URL and is marked inside or
-//   outside the visit's origin scope: the site of the plan's URL as the scanner computes first party
-//   (partyKey of lib/domain-utils.ts), never the recorder's selected scope.
+// - Only an observed HTTP(S) script whose address was not self-assigned is marked page-loaded.
+//   Scope follows the scanner's partyKey. The address alone cannot establish a network request.
+//   Inspect lacks has_source_url, so those addresses cannot establish ownership.
 // - A script with an empty URL is "scanner" when it is identified against the reference set (by
 //   sha256 where the text is the same, by containment where Playwright wraps a function with
 //   per-visit arguments), and otherwise "origin not identified". It is never the page's own.
@@ -37,7 +37,7 @@ export function identify(text, references) {
 }
 
 /** One script's row: its id, URL or scheme, length, sha256, label, method, reference, excess and scope. No text. */
-function rowFor({ id, url, text, state }, { references, siteKey, partyKey }) {
+function rowFor({ id, url, text, state, hasSourceUrl }, { references, siteKey, partyKey }) {
   const row = {
     scriptId: String(id ?? "").slice(0, 80),
     url: null,
@@ -53,11 +53,12 @@ function rowFor({ id, url, text, state }, { references, siteKey, partyKey }) {
   };
   const scheme = schemeOf(url);
   if (url !== "" && (scheme === "http" || scheme === "https")) {
+    if (hasSourceUrl !== false) return row;
+    let host;
+    try { host = new URL(url).hostname; } catch { return row; }
     row.url = url.slice(0, 2048);
     row.label = "page-loaded";
-    let host = null;
-    try { host = new URL(url).hostname; } catch {}
-    row.scope = host !== null && partyKey(host) === siteKey ? "inside" : "outside";
+    row.scope = partyKey(host) === siteKey ? "inside" : "outside";
     return row;
   }
   if (url !== "") { row.scheme = scheme; return row; }
@@ -78,11 +79,18 @@ const textOf = (value) => (typeof value === "string" ? value : null);
 /** One row per source of a raw observe output's normalized_result.sources. */
 export function labelScripts(observe, context) {
   const sources = Array.isArray(observe?.normalized_result?.sources) ? observe.normalized_result.sources : [];
-  return tableOf(sources.map((source) => rowFor({ id: source?.script_id, url: typeof source?.url === "string" ? source.url : "", text: textOf(source?.source?.text), state: source?.source?.state }, context)));
+  return tableOf(sources.map((source) => rowFor({
+    id: source?.script_id, url: typeof source?.url === "string" ? source.url : "",
+    hasSourceUrl: source?.has_source_url, text: textOf(source?.source?.text), state: source?.source?.state
+  }, context)));
 }
 
 /** One row per script of a raw inspect output's normalized_result.scripts.items, its text wherever the item holds it. */
 export function labelInspectScripts(inspect, context) {
   const items = Array.isArray(inspect?.normalized_result?.scripts?.items) ? inspect.normalized_result.scripts.items : [];
-  return tableOf(items.map((item) => rowFor({ id: item?.script_key, url: typeof item?.url === "string" ? item.url : "", text: textOf(item?.source?.text) ?? textOf(item?.text), state: item?.source?.state ?? null }, context)));
+  return tableOf(items.map((item) => rowFor({
+    id: item?.script_key, url: typeof item?.url === "string" ? item.url : "",
+    text: textOf(item?.source?.artifact?.text) ?? textOf(item?.source?.text) ?? textOf(item?.text),
+    state: item?.source?.state ?? null
+  }, context)));
 }
