@@ -50,7 +50,6 @@ export function ReportPageSummary({
   domainTable,
   siteHistoryHref = null,
   newVisitTarget = null,
-  newVisitFrom = null
 }: {
   /** The site's base path, for the links this block builds (the methodology, the glossary, a card's views). */
   basePath: string;
@@ -86,8 +85,6 @@ export function ReportPageSummary({
   siteHistoryHref?: string | null;
   /** The page a card's new visit would visit again, a runtime share's only. */
   newVisitTarget?: string | null;
-  /** The share report id a new visit's link names, a runtime share's own. */
-  newVisitFrom?: string | null;
 }) {
   return (
     <div className="report-page-summary">
@@ -163,7 +160,7 @@ export function ReportPageSummary({
         shortLimits
         omitIcons
         index
-        lookCloser={printed ? undefined : { siteHistoryHref, newVisitTarget, newVisitFrom, basePath }}
+        lookCloser={printed ? undefined : { siteHistoryHref, newVisitTarget, basePath }}
       />
       {domainTable}
     </div>

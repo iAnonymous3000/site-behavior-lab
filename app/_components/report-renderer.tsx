@@ -24,14 +24,13 @@ import { VisitPhasesAndStateChanges } from "./visit-phases-and-state-changes";
 import { shareForLoadedReport } from "@/lib/client-report-reader";
 import { consentChoiceLabel } from "@/lib/consent-interaction";
 import { requestLogRecordingState, requestLogToCsv } from "@/lib/csv-export";
-import { EARLIER_RESULT_LINK } from "@/lib/finding-look-closer";
 import { consentVerificationSummary } from "@/lib/report-consent-copy";
 import { HEADLINE_KICKER, buildReportHeadline } from "@/lib/report-headline";
 import { buildReportFacts, type RunFacts } from "@/lib/report-facts";
 import { claimRowsLink } from "@/lib/claim-rows-link";
 import { buildEvidenceHash, parseEvidenceHash, type EvidenceTarget } from "@/lib/report-evidence-navigation";
-import { committedReportLocation, locateReport } from "@/lib/report-locator";
-import { reportNewVisitFrom, reportNewVisitTarget } from "@/lib/report-rescan-targets";
+import { committedReportLocation } from "@/lib/report-locator";
+import { reportNewVisitTarget } from "@/lib/report-rescan-targets";
 import {
   displayableScreenshot,
   gpcRunMeasurement
@@ -95,7 +94,6 @@ export function ReportRenderer({
   freshResult = false,
   evidenceOnly = false,
   pressedClaim = null,
-  earlierResultId = null,
   summaryBenchmarkScope
 }: {
   loaded: LoadedReport;
@@ -141,14 +139,6 @@ export function ReportRenderer({
    */
   pressedClaim?: HTMLAnchorElement | null;
   /**
-   * The share report id of the earlier result whose new visit opened this
-   * scan, handed over by the homepage for its own result of a scan that
-   * started with that link's arrival intact (app/_hooks/use-scan-runtime.ts),
-   * and only while that result is shown. A permalink, its explorer and the
-   * printable route pass none.
-   */
-  earlierResultId?: string | null;
-  /**
    * The cohort sentence of the bottom line the server built for this
    * report's summary (lib/report-findings.ts bottomLineBenchmarkScope), null
    * when that bottom line does not rank. A permalink's explorer and the
@@ -171,14 +161,6 @@ export function ReportRenderer({
   );
   const { evidenceArm, findings } = useReportFindings(reportView, reportFacts, headline);
   const newVisitTarget = reportNewVisitTarget(reportView, freshResult);
-  const newVisitFrom = reportNewVisitFrom(reportView, freshResult);
-  // The earlier result was a fresh one, so its share lives wherever this
-  // runtime reaches a freshly produced report: this origin on the Node app,
-  // the scan API's own origin behind a static build. Where that API serves
-  // no report pages there is nothing to link to, and nothing shows.
-  const earlierResultHref = earlierResultId
-    ? locateReport(earlierResultId, { ...clientReportRuntime(), liveApiServesReportPages }).pagePath
-    : null;
   const benchmarkScope = methodologyBenchmarkScope(summaryBenchmarkScope, findings);
   const primaryRun = reportFacts.display.run;
   const arms = comparisonArmViews(reportView);
@@ -385,25 +367,8 @@ export function ReportRenderer({
   // report, the request figure, then the findings with their index. The
   // same components the report page renders on the server, given the same
   // values; a report page passes evidenceOnly and renders its own.
-  // Where this comparison came from: a link back to the earlier result and
-  // why this pair cannot speak for the card that offered it. Outside the
-  // verdict: it leads the result, in the rows a report page gives its
-  // breadcrumb, and on paper it follows the header.
-  const earlierResult = (
-    <>
-          {earlierResultHref && (
-            <div className="earlier-result-note">
-              <a className="earlier-result-link" href={earlierResultHref} aria-describedby="earlier-result-sentence">
-                {EARLIER_RESULT_LINK.label}
-              </a>
-              <p id="earlier-result-sentence">{EARLIER_RESULT_LINK.sentence}</p>
-            </div>
-          )}
-    </>
-  );
   const resultSummary = printComplete || evidenceOnly ? null : (
     <div className="result-page">
-      {earlierResult}
       {loaded.comparisonSources && !loaded.localOnly && (
         <p className="a-lim">
           Source visits in time order{" "}
@@ -432,7 +397,6 @@ export function ReportRenderer({
           : null}
         siteHistoryHref={siteHistoryHref}
         newVisitTarget={newVisitTarget}
-        newVisitFrom={newVisitFrom}
         visitSummary={visitSummary}
         // The "Not measured" row: the visit summary's limit leads, from the
         // module the report page's summary builds them from.
@@ -485,10 +449,6 @@ export function ReportRenderer({
               : null}
           />
           {exportError && <p role="alert" className="export-error">{exportError}</p>}
-          {/* Where this comparison came from, beside the report's identity and
-              outside its verdict: a link back to the earlier result and why
-              this pair cannot speak for the card that offered it. */}
-          {(printComplete || evidenceOnly) && earlierResult}
           {/* Paper keeps the banner and the board. On screen a report page has
               its own summary above the explorer, and any other result gets
               that same summary before the evidence head (resultSummary). */}
@@ -499,7 +459,7 @@ export function ReportRenderer({
             liveApiServesReportPages={liveApiServesReportPages}
           />
           <FindingsBoard evidenceArm={evidenceArm} facts={reportFacts} findings={findings} siteHistoryHref={siteHistoryHref}
-            newVisitTarget={newVisitTarget} newVisitFrom={newVisitFrom} afterBottomLine={visitSummary} />
+            newVisitTarget={newVisitTarget} afterBottomLine={visitSummary} />
           </>)}
           {/* The bar: which visit's evidence is shown, and the section list.
               It stays under the top of the window while the evidence is read.

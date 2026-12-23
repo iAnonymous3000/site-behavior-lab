@@ -13,7 +13,7 @@ import { parseCorrectionsLedger, reportCorrections } from "@/lib/corrections-led
 import { serializeJsonLd } from "@/lib/jsonld-script";
 import { buildReportDataset } from "@/lib/report-jsonld";
 import { reportPdfExportQuery } from "@/lib/report-pdf-export-query";
-import { reportNewVisitFrom, reportNewVisitTarget } from "@/lib/report-rescan-targets";
+import { reportNewVisitTarget } from "@/lib/report-rescan-targets";
 import { siteHistoryLookCloserHref } from "@/lib/report-site-history";
 import { readStoredReportForId } from "@/lib/report-source";
 import { buildReportVisitSummary } from "@/lib/report-visit-summary";
@@ -155,10 +155,9 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
   // A runtime share is a live scan's fresh result, the only report whose
   // cards may offer a new visit; a committed report's site already holds the
   // corpus evidence. The summary board and the explorer read the same value,
-  // so both boards offer the same follow-ups, each naming this share.
+  // so both boards offer the same follow-ups.
   const freshResult = result.origin === "share-store";
   const newVisitTarget = reportNewVisitTarget(view, freshResult);
-  const newVisitFrom = reportNewVisitFrom(view, freshResult);
   // What was checked and what the visit could not see, for the board to render
   // directly after its bottom line. Built once, from the cards the board shows,
   // and handed to both the summary and the explorer, so it stays in place when
@@ -274,7 +273,6 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
             }
             siteHistoryHref={siteHistoryHref}
             newVisitTarget={newVisitTarget}
-            newVisitFrom={newVisitFrom}
             visitSummary={visitSummary}
             figure={<RequestFigure figure={figure} notMeasured={notMeasured} />}
             domainTable={<EvidenceTable table={domainTable} />}

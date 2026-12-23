@@ -233,12 +233,6 @@ export type NewVisitContext = {
    * it on the server and its explorer from the same view and freshness.
    */
   newVisitTarget: string | null;
-  /**
-   * The fresh result's share report id (reportNewVisitFrom), which the link
-   * names so the comparison it opens can link back to this result; null
-   * without one, and the link is then exactly the one it was.
-   */
-  newVisitFrom: string | null;
   /** The deployment's base path, which the scan form's address starts with. */
   basePath: string;
 };
@@ -254,8 +248,7 @@ export type FindingNewVisit = {
 /**
  * The card's new visit, or null when its branch offers none or the report
  * has no page to visit again. The link fills the scan form through the
- * fragment prefill, address and mode both, and names this result's share
- * when it has one; the form submits nothing.
+ * fragment with only the address and mode. The visitor decides whether to run it.
  */
 export function findingNewVisit(
   finding: Pick<Finding, "id" | "newVisit">,
@@ -263,7 +256,7 @@ export function findingNewVisit(
 ): FindingNewVisit | null {
   const key = finding.newVisit;
   if (!key || NEW_VISIT_CARD[key.variant] !== finding.id || !context.newVisitTarget) return null;
-  const prefill = scanPrefillHref(context.newVisitTarget, NEW_VISIT_MODE[key.variant], context.newVisitFrom);
+  const prefill = scanPrefillHref(context.newVisitTarget, NEW_VISIT_MODE[key.variant]);
   if (!prefill) return null;
   switch (key.variant) {
     case "blocker-comparison":
@@ -276,20 +269,3 @@ export function findingNewVisit(
       };
   }
 }
-
-/**
- * What the homepage result of a scan a new visit opened shows, when that
- * scan started with the link's arrival intact (owner's approval,
- * 2026-10-22): a link to the earlier result's share permalink and one
- * sentence saying this pair cannot speak for the card that offered it. The
- * id is only what the scan link named, and that share may have expired
- * since, so the copy asserts nothing about the earlier report: never a
- * verdict or a difference, never its numbers, title or level. It lives on
- * that page alone: never in a saved report or on a share permalink, and
- * never on paper.
- */
-export const EARLIER_RESULT_LINK = {
-  label: "Open the earlier result",
-  sentence:
-    "This comparison and the earlier result are different visits, so this pair can neither confirm nor refute what the earlier card showed."
-} as const;

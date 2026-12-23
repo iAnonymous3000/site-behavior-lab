@@ -77,11 +77,7 @@ function scanPrefillMode(value: string): ComparisonRunMode | null {
   return Object.prototype.hasOwnProperty.call(SCAN_PREFILL_MODES, value) ? (value as ComparisonRunMode) : null;
 }
 
-/**
- * The one form a scan link's `from` may take: a share report id, exactly as
- * the share's own address already shows it. The parser accepts nothing else
- * and the builder mints nothing else, so a minted link is never refused.
- */
+// Older links may include one validated share ID. Discard it when parsing.
 function scanPrefillFrom(value: string): string | null {
   return REPORT_ID_PATTERN.test(value) ? value : null;
 }
@@ -91,19 +87,13 @@ function scanPrefillFrom(value: string): string | null {
  * Normalize first so even copied browser history does not retain target query
  * secrets. Fragments are not included in the HTTP request for the page. A
  * mode asks the form to select that comparison once the scanner's health
- * says it is offered; the link never submits anything. Beside a mode, `from`
- * names the share report of the result whose follow-up minted the link, so
- * the comparison it opens can link back to that result. A link without a
- * mode, or without a valid id, carries no `from` and is exactly the link it
- * was before.
+ * says it is offered. Never carry a share ID into the scan or submit it.
  */
-export function scanPrefillHref(value: string, mode?: ComparisonRunMode, from?: string | null): string | null {
+export function scanPrefillHref(value: string, mode?: ComparisonRunMode): string | null {
   const normalized = normalizeScanUrl(value);
   if (!normalized) return null;
   const href = `/#scan?url=${encodeURIComponent(normalized)}`;
-  if (!mode) return href;
-  const earlierResult = from ? scanPrefillFrom(from) : null;
-  return earlierResult ? `${href}&mode=${mode}&from=${earlierResult}` : `${href}&mode=${mode}`;
+  return mode ? `${href}&mode=${mode}` : href;
 }
 
 /**
@@ -130,11 +120,6 @@ export type ScanPrefillNavigation = {
    * target the form accepted and never beside a mode or an inspection.
    */
   check: typeof SCROLL_CHECK_REQUEST_VALUE | null;
-  /**
-   * The share report id of the result whose follow-up minted the link, only
-   * beside a target and a mode, an inspection or a check the form accepted.
-   */
-  from: string | null;
   cleanHref: string;
   scrollToScan: boolean;
 };
@@ -147,7 +132,7 @@ export type ScanPrefillNavigation = {
  * A fragment prefill holds exactly one `url`, at most one of a `mode`, an
  * `inspect` or a `check` (an inspection and a check are each one single
  * visit, never a comparison or the other), and, only beside one of them, at
- * most one `from`, in any order: the mode one of SCAN_PREFILL_MODES, the
+ * most one legacy `from`, in any order: the mode one of SCAN_PREFILL_MODES, the
  * inspection one published address, the check "scroll" and the `from` one
  * share report id. Any other key, a repeated key, any other value, two of
  * them together, or a `from` beside none refuses the whole link, target
@@ -170,7 +155,6 @@ export function resolveScanPrefillNavigation(href: string): ScanPrefillNavigatio
   let mode: ComparisonRunMode | null = null;
   let inspect: string | null = null;
   let check: typeof SCROLL_CHECK_REQUEST_VALUE | null = null;
-  let from: string | null = null;
 
   if (hadFragmentPrefill) {
     const fragmentParams = new URLSearchParams(parsed.hash.slice("#scan?".length));
@@ -201,7 +185,6 @@ export function resolveScanPrefillNavigation(href: string): ScanPrefillNavigatio
       mode = targetUrl ? requestedMode : null;
       inspect = targetUrl ? requestedInspect : null;
       check = targetUrl ? requestedCheck : null;
-      from = targetUrl ? requestedFrom : null;
     }
     // Scrub valid and malformed prefill fragments alike. The stable #scan
     // anchor keeps the intentional landing position without retaining input.
@@ -214,7 +197,6 @@ export function resolveScanPrefillNavigation(href: string): ScanPrefillNavigatio
     mode,
     inspect,
     check,
-    from,
     cleanHref: parsed.toString(),
     scrollToScan
   };

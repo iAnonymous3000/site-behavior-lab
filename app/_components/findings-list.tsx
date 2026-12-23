@@ -92,7 +92,6 @@ export function FindingsList({
   lookCloser?: {
     siteHistoryHref: string | null;
     newVisitTarget: string | null;
-    newVisitFrom: string | null;
     basePath: string;
   };
   /**
@@ -179,7 +178,6 @@ export function FindingsList({
             (lookCloser
               ? findingNewVisit(finding, {
                   newVisitTarget: lookCloser.newVisitTarget,
-                  newVisitFrom: lookCloser.newVisitFrom,
                   basePath: lookCloser.basePath
                 })
               : null);

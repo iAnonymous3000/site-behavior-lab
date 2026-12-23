@@ -34,7 +34,6 @@ test("fragment prefills normalize the target and scrub browser history before us
     mode: null,
     inspect: null,
     check: null,
-    from: null,
     cleanHref: "https://sitebehavior.org/#scan",
     scrollToScan: true
   });
@@ -50,7 +49,6 @@ test("legacy query prefills are removed without trusting their target", () => {
     mode: null,
     inspect: null,
     check: null,
-    from: null,
     cleanHref: "https://sitebehavior.org/?campaign=research#scan",
     scrollToScan: true
   });
@@ -66,7 +64,6 @@ test("malformed fragment prefills are scrubbed and never reach form state", () =
     mode: null,
     inspect: null,
     check: null,
-    from: null,
     cleanHref: "https://sitebehavior.org/#scan",
     scrollToScan: true
   });
@@ -83,7 +80,6 @@ test("a scan link may ask for one of the form's comparison modes beside its targ
       mode,
       inspect: null,
       check: null,
-      from: null,
       cleanHref: "https://sitebehavior.org/#scan",
       scrollToScan: true
     });
@@ -123,32 +119,31 @@ test("any other mode, key or repetition refuses the whole link, target included,
   ]) {
     assert.deepEqual(
       resolveScanPrefillNavigation(`https://sitebehavior.org/#scan?${fragment}`),
-      { targetUrl: null, mode: null, inspect: null, check: null, from: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true },
+      { targetUrl: null, mode: null, inspect: null, check: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true },
       fragment
     );
   }
   // A mode beside a target the form refuses is dropped with it.
   assert.deepEqual(
     resolveScanPrefillNavigation("https://sitebehavior.org/#scan?url=javascript%3Aalert(1)&mode=shields"),
-    { targetUrl: null, mode: null, inspect: null, check: null, from: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true }
+    { targetUrl: null, mode: null, inspect: null, check: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true }
   );
 });
 
 // A share report id in the form the share's own address shows it.
 const EARLIER_RESULT = "20261022-0123456789abcdef0123456789abcdef";
 
-test("a follow-up's scan link may name the result it came from beside its mode", () => {
+test("follow-up links carry only the page and mode and discard the ID in old links", () => {
   const target = "https://example.com/account?token=bearer-secret#receipt";
   for (const mode of ["gpc", "shields", "consent"] as const) {
-    const href = scanPrefillHref(target, mode, EARLIER_RESULT);
-    assert.equal(href, `/#scan?url=https%3A%2F%2Fexample.com%2Faccount&mode=${mode}&from=${EARLIER_RESULT}`);
-    // Minted links round-trip, and the address keeps none of the three.
+    const href = scanPrefillHref(target, mode);
+    assert.equal(href, `/#scan?url=https%3A%2F%2Fexample.com%2Faccount&mode=${mode}`);
+    // Minted links round-trip without the query, fragment or previous share.
     assert.deepEqual(resolveScanPrefillNavigation(new URL(href ?? "", "https://sitebehavior.org").toString()), {
       targetUrl: "https://example.com/account",
       mode,
       inspect: null,
       check: null,
-      from: EARLIER_RESULT,
       cleanHref: "https://sitebehavior.org/#scan",
       scrollToScan: true
     });
@@ -159,21 +154,9 @@ test("a follow-up's scan link may name the result it came from beside its mode",
     `mode=shields&from=${EARLIER_RESULT}&url=https%3A%2F%2Fexample.com%2F`
   ]) {
     const navigation = resolveScanPrefillNavigation(`https://sitebehavior.org/#scan?${fragment}`);
-    assert.deepEqual([navigation?.targetUrl, navigation?.mode, navigation?.from], ["https://example.com/", "shields", EARLIER_RESULT], fragment);
+    assert.deepEqual([navigation?.targetUrl, navigation?.mode], ["https://example.com/", "shields"], fragment);
+    assert.ok(navigation && !JSON.stringify(navigation).includes(EARLIER_RESULT));
   }
-  // Without an id, or without a mode, the minted link is exactly the one it
-  // was, and the builder never mints an id the parser would refuse.
-  assert.equal(scanPrefillHref(target, "shields", null), "/#scan?url=https%3A%2F%2Fexample.com%2Faccount&mode=shields");
-  assert.equal(scanPrefillHref(target, "shields"), "/#scan?url=https%3A%2F%2Fexample.com%2Faccount&mode=shields");
-  assert.equal(scanPrefillHref(target, undefined, EARLIER_RESULT), "/#scan?url=https%3A%2F%2Fexample.com%2Faccount");
-  for (const malformed of ["", EARLIER_RESULT.toUpperCase(), `${EARLIER_RESULT}\n`, `/reports/${EARLIER_RESULT}`, "20261022-0123", "__proto__"]) {
-    assert.equal(
-      scanPrefillHref(target, "shields", malformed),
-      "/#scan?url=https%3A%2F%2Fexample.com%2Faccount&mode=shields",
-      JSON.stringify(malformed)
-    );
-  }
-  assert.equal(scanPrefillHref("not a url", "shields", EARLIER_RESULT), null);
 });
 
 test("a from the form cannot use refuses the whole link, target and mode included, and is scrubbed", () => {
@@ -205,14 +188,14 @@ test("a from the form cannot use refuses the whole link, target and mode include
   ]) {
     assert.deepEqual(
       resolveScanPrefillNavigation(`https://sitebehavior.org/#scan?${fragment}`),
-      { targetUrl: null, mode: null, inspect: null, check: null, from: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true },
+      { targetUrl: null, mode: null, inspect: null, check: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true },
       fragment
     );
   }
   // A from beside a target the form refuses is dropped with it.
   assert.deepEqual(
     resolveScanPrefillNavigation(`https://sitebehavior.org/#scan?url=javascript%3Aalert(1)&mode=shields&${from}`),
-    { targetUrl: null, mode: null, inspect: null, check: null, from: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true }
+    { targetUrl: null, mode: null, inspect: null, check: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true }
   );
 });
 
@@ -220,18 +203,17 @@ test("a from the form cannot use refuses the whole link, target and mode include
 const INSPECTED = "https://pixel.example.net/{seg}";
 const INSPECTED_PARAM = "inspect=https%3A%2F%2Fpixel.example.net%2F%7Bseg%7D";
 
-test("an inspection link names the page and one published address, and the result it came from", () => {
+test("legacy inspection links preserve the page and address and discard the prior report ID", () => {
   const href = `/#scan?url=https%3A%2F%2Fwww.example.com%2F&${INSPECTED_PARAM}&from=${EARLIER_RESULT}`;
   assert.deepEqual(resolveScanPrefillNavigation(new URL(href ?? "", "https://sitebehavior.org").toString()), {
     targetUrl: "https://www.example.com/",
     mode: null,
     inspect: INSPECTED,
     check: null,
-    from: EARLIER_RESULT,
     cleanHref: "https://sitebehavior.org/#scan",
     scrollToScan: true
   });
-  // Without a share, the link names no result; key order does not matter.
+  // Old links work with or without a share ID in either order.
   for (const fragment of [
     `${INSPECTED_PARAM}&url=https%3A%2F%2Fwww.example.com%2F`,
     `from=${EARLIER_RESULT}&${INSPECTED_PARAM}&url=https%3A%2F%2Fwww.example.com%2F`
@@ -242,7 +224,7 @@ test("an inspection link names the page and one published address, and the resul
 
 test("an inspection the form cannot use refuses the whole link, target included, and is scrubbed", () => {
   const url = "url=https%3A%2F%2Fwww.example.com%2F";
-  const refused = { targetUrl: null, mode: null, inspect: null, check: null, from: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true };
+  const refused = { targetUrl: null, mode: null, inspect: null, check: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true };
   for (const fragment of [
     // Never alone, and never beside a mode: an inspection is never a comparison.
     INSPECTED_PARAM,
@@ -376,18 +358,17 @@ test("all scan-prefill producers use the fragment-only helper", () => {
   assert.doesNotMatch(`${trust}\n${profile}`, /`\/\?url=/);
 });
 
-test("a check link names the page and the after-scrolling check, and the result it came from", () => {
+test("legacy check links preserve the page and check and discard the prior report ID", () => {
   const href = `/#scan?url=https%3A%2F%2Fwww.example.com%2F&check=scroll&from=${EARLIER_RESULT}`;
   assert.deepEqual(resolveScanPrefillNavigation(new URL(href ?? "", "https://sitebehavior.org").toString()), {
     targetUrl: "https://www.example.com/",
     mode: null,
     inspect: null,
     check: "scroll",
-    from: EARLIER_RESULT,
     cleanHref: "https://sitebehavior.org/#scan",
     scrollToScan: true
   });
-  // Without a share, the link names no result; key order does not matter.
+  // Old links work with or without a share ID in either order.
   for (const fragment of [
     "check=scroll&url=https%3A%2F%2Fwww.example.com%2F",
     `from=${EARLIER_RESULT}&check=scroll&url=https%3A%2F%2Fwww.example.com%2F`
@@ -398,7 +379,7 @@ test("a check link names the page and the after-scrolling check, and the result 
 
 test("a check the form cannot use refuses the whole link, target included, and is scrubbed", () => {
   const url = "url=https%3A%2F%2Fwww.example.com%2F";
-  const refused = { targetUrl: null, mode: null, inspect: null, check: null, from: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true };
+  const refused = { targetUrl: null, mode: null, inspect: null, check: null, cleanHref: "https://sitebehavior.org/#scan", scrollToScan: true };
   for (const fragment of [
     // Never alone, and never beside a mode or an inspection: a check is one single visit.
     "check=scroll",

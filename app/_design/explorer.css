@@ -15,11 +15,11 @@
  */
 .da.da.da .report-grid :where(
   .report-header, .evidence-bar, .comparison-card, .numbers-section, .viz-card, .data-section,
-  .side-card, .warnings, .export-error, .earlier-result-note
+  .side-card, .warnings, .export-error
 ),
 .da.da.da .report-grid :where(
   .report-header, .evidence-bar, .comparison-card, .numbers-section, .viz-card, .data-section,
-  .side-card, .warnings, .export-error, .earlier-result-note
+  .side-card, .warnings, .export-error
 ) :where(*:not(svg, svg *, .a-ev, .a-ev *, .a-lim, .a-marks, .a-marks *, .visually-hidden)) {
   all: revert;
   box-sizing: border-box;
@@ -73,30 +73,12 @@
    A result has neither, so an empty item holds those rows: without it the
    figure and the numbers would flow into them, above the site. */
 @media screen and (min-width: 901px) {
-  .da.da.da .result-page:not(:has(> .earlier-result-note))::before {
+  .da.da.da .result-page::before {
     content: "";
     grid-column: 1 / -1;
     grid-row: 1 / span 2;
     order: 0;
   }
-
-  /* The link back to an earlier result takes those rows when there is one. */
-  .da.da.da .result-page > .earlier-result-note {
-    grid-column: 1 / -1;
-    grid-row: 1 / span 2;
-  }
-}
-
-.da.da.da .result-page > .earlier-result-note {
-  order: 0;
-  margin: 0 0 var(--a-s5);
-}
-
-.da.da.da .result-page > .earlier-result-note p {
-  margin: 4px 0 0;
-  max-width: 86ch;
-  color: var(--a-slate);
-  font: 400 var(--a-t-small) / 1.5 var(--a-sans);
 }
 
 /* A result opens under the form as every result state does: after the
@@ -364,7 +346,7 @@
   margin: 0;
 }
 
-.da.da.da .report-grid :is(.export-error, .earlier-result-note) {
+.da.da.da .report-grid .export-error {
   margin: 12px 0 0;
   max-width: 86ch;
   font: 400 var(--a-t-limit) / 1.5 var(--a-sans);

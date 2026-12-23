@@ -15,7 +15,6 @@ import {
 import { corpusCohortIdentityForView } from "./corpus-cohort";
 import { loadCommittedCorpusStats } from "./current-scan-cohort";
 import {
-  EARLIER_RESULT_LINK,
   findingLookCloser,
   findingNewVisit,
   LOOK_CLOSER_CARD,
@@ -35,7 +34,7 @@ import {
   wholeLimitHoldsString
 } from "./finding-limits";
 import { buildReportShare } from "./report-locator";
-import { reportNewVisitFrom, reportNewVisitTarget } from "./report-rescan-targets";
+import { reportNewVisitTarget } from "./report-rescan-targets";
 import { normalizeScanUrl, resolveScanPrefillNavigation } from "./scan-prefill";
 import { GPC_WORKER_CAPTURE_LOSS_WARNING } from "./gpc-injection";
 import {
@@ -886,20 +885,15 @@ function assertLookCloserView(
 }
 
 /**
- * Holds a card's new visit to the draft's rules: an imperative label of at
- * most five words; one sentence of at most 30 words saying what the link
- * does and that nothing runs until the visitor presses Compare; no sanitizer
- * token, dash or verdict word; never on the bottom line; and a link that
- * opens the scan form through the fragment prefill with this report's page
- * and the Blocker comparison, the only mode any card mints, naming this
- * report's share when it has one (`from`) and nothing otherwise.
+ * Check the card's label, sentence and destination. A link should prefill
+ * the page and Blocker comparison without attaching any report identifier.
  */
 function assertNewVisit(
   where: string,
   finding: Finding,
   visit: FindingNewVisit,
   target: string,
-  { basePath = "", from = null }: { basePath?: string; from?: string | null } = {}
+  { basePath = "" }: { basePath?: string } = {}
 ) {
   const at = `${where}: ${finding.id} ${visit.variant}`;
   assert.equal(NEW_VISIT_CARD[visit.variant], finding.id, `${at}: a new visit on another card's variant`);
@@ -920,8 +914,7 @@ function assertNewVisit(
   assert.equal(navigation?.targetUrl, normalizeScanUrl(target), `${at}: the form would be filled with another page`);
   assert.equal(navigation?.mode, NEW_VISIT_MODE[visit.variant], `${at}: the form would select another comparison`);
   assert.equal(navigation?.mode, "shields", `${at}: only Blocker links are minted`);
-  assert.equal(navigation?.from, from, `${at}: the link names ${navigation?.from}, not this result's share ${from}`);
-  if (from === null) assert.doesNotMatch(visit.href, /[?&]from=/, `${at}: a result without a share names one`);
+  assert.doesNotMatch(visit.href, /[?&]from=/, `${at}: the new visit includes an earlier report ID`);
 }
 
 test("no sentence on a committed report's findings cards runs past 30 words", async (t) => {
@@ -970,9 +963,6 @@ test("no sentence on a committed report's findings cards runs past 30 words", as
     const committedTarget = reportNewVisitTarget(view, false);
     const freshTarget = reportNewVisitTarget(view, true);
     // A committed report names no share; as if fresh, its own.
-    const committedFrom = reportNewVisitFrom(view, false);
-    const freshFrom = reportNewVisitFrom(view, true);
-    assert.equal(committedFrom, null, `${name}: a committed report names a share for a new visit`);
     for (const finding of board) {
       assertSentencesAtMost(finding, MAX_CARD_SENTENCE_WORDS);
       cards += 1;
@@ -982,15 +972,13 @@ test("no sentence on a committed report's findings cards runs past 30 words", as
         reportsWithViews.add(name);
       }
       assert.equal(
-        findingNewVisit(finding, { newVisitTarget: committedTarget, newVisitFrom: committedFrom, basePath: "" }),
+        findingNewVisit(finding, { newVisitTarget: committedTarget, basePath: "" }),
         null,
         `${name}: a committed report offers a new visit on ${finding.id}`
       );
-      const asIfFresh = findingNewVisit(finding, { newVisitTarget: freshTarget, newVisitFrom: freshFrom, basePath: "" });
+      const asIfFresh = findingNewVisit(finding, { newVisitTarget: freshTarget, basePath: "" });
       if (asIfFresh && freshTarget) {
-        // Every committed report has a share, so the link names this one.
-        assert.equal(freshFrom, name.replace(/\.json$/, ""), `${name}: as if fresh, the share named is not this report's`);
-        assertNewVisit(name, finding, asIfFresh, freshTarget, { from: freshFrom });
+        assertNewVisit(name, finding, asIfFresh, freshTarget);
         freshReach.add(name);
         freshKinds.add(view.comparison?.axis ?? view.reportType);
       }
@@ -1781,14 +1769,13 @@ function newVisitFixture(view: ReportView, fresh = true, basePath = "") {
   const arm = renderedEvidenceArm(view, buildReportHeadline(view, facts));
   const board = buildFindings(view, null, facts, arm);
   const newVisitTarget = reportNewVisitTarget(view, fresh);
-  const newVisitFrom = reportNewVisitFrom(view, fresh);
   const offered = board.flatMap((finding) => {
-    const visit = findingNewVisit(finding, { newVisitTarget, newVisitFrom, basePath });
+    const visit = findingNewVisit(finding, { newVisitTarget, basePath });
     return visit ? [{ finding, visit }] : [];
   });
   assert.ok(offered.length <= 1, "a board offers each new visit at most once");
   for (const { finding, visit } of offered) {
-    assertNewVisit("fixture", finding, visit, newVisitTarget ?? "", { basePath, from: newVisitFrom });
+    assertNewVisit("fixture", finding, visit, newVisitTarget ?? "", { basePath });
   }
   return { card: board.find((finding) => finding.id === "shields-blocked") ?? null, visit: offered[0]?.visit ?? null };
 }
@@ -1823,22 +1810,22 @@ test("a fresh Single or GPC result whose requests matched Brave's lists offers C
   );
 });
 
-test("Compare with blocking on names the fresh result's own share, and without one is the link it was", () => {
+test("follow-up links omit share IDs across both report versions and deployment paths", () => {
   const shareId = "20261022-0123456789abcdef0123456789abcdef";
   const unshared = "/#scan?url=https%3A%2F%2Fexample.com%2F&mode=shields";
   const withShare = () => viewFromV1Report({ ...matchedShieldsResult(), share: buildReportShare(shareId) });
   // A fresh result with a share, legacy or r2, names it after the mode.
   const shared = newVisitFixture(withShare());
-  assert.equal(shared.visit?.href, `${unshared}&from=${shareId}`);
+  assert.equal(shared.visit?.href, unshared);
   const r2 = makePublicSingleReportV2R2();
   matchShieldsOnRun(r2.run);
   assert.equal(
     newVisitFixture(viewFromV2({ ...atSiteRoot(r2), share: buildReportShare(shareId) }, 2)).visit?.href,
-    `/#scan?url=https%3A%2F%2Fwww.example.com%2F&mode=shields&from=${shareId}`
+    `/#scan?url=https%3A%2F%2Fwww.example.com%2F&mode=shields`
   );
   assert.equal(
     newVisitFixture(withShare(), true, "/site-behavior-lab").visit?.href,
-    `/site-behavior-lab${unshared}&from=${shareId}`
+    `/site-behavior-lab${unshared}`
   );
   // The same report, not fresh, offers nothing, so it names nothing.
   assert.equal(newVisitFixture(withShare(), false).visit, null);
@@ -1846,16 +1833,6 @@ test("Compare with blocking on names the fresh result's own share, and without o
   const plain = newVisitFixture(viewFromV1Report(matchedShieldsResult())).visit;
   assert.equal(plain?.href, unshared);
   assert.deepEqual({ ...shared.visit, href: "" }, { ...plain, href: "" });
-  // An id the form would refuse is never minted: the link is the one it was.
-  assert.ok(shared.card, "fixture invariant");
-  if (!shared.card) return;
-  for (const malformed of ["", "20261022-0123", shareId.toUpperCase(), `${shareId}\n`, `/reports/${shareId}`]) {
-    assert.equal(
-      findingNewVisit(shared.card, { newVisitTarget: "https://example.com/", newVisitFrom: malformed, basePath: "" })?.href,
-      unshared,
-      JSON.stringify(malformed)
-    );
-  }
 });
 
 test("every gate withholds the Blocker comparison, and only a fresh result has one", () => {
@@ -1971,7 +1948,7 @@ test("the Blocker comparison is keyed by its card and branch, never by level, an
   const fixture = newVisitFixture(viewFromV1Report(matchedShieldsResult()));
   assert.ok(fixture.card && fixture.visit, "fixture invariant");
   if (!fixture.card || !fixture.visit) return;
-  const context = { newVisitTarget: "https://example.com/", newVisitFrom: null, basePath: "" };
+  const context = { newVisitTarget: "https://example.com/", basePath: "" };
   for (const level of ["ok", "quiet", "info", "warn", "loud"] as const) {
     const moved: Finding = { ...fixture.card, level };
     assert.deepEqual(findingNewVisit(moved, context), fixture.visit, level);
@@ -2000,32 +1977,6 @@ test("the Blocker comparison is keyed by its card and branch, never by level, an
   const module = readFileSync(path.join(process.cwd(), "lib", "finding-look-closer.ts"), "utf8");
   assert.ok(!/scanPrefillHref\([^)]*"(?:gpc|consent)"/.test(module), "a new visit must not mint a GPC or consent link");
   assert.ok(!/\bhonou?rs?\b|\bignores?\b|\bcompl(?:y|ies)\b|\bproves?\b/i.test(module.slice(module.indexOf("export type NewVisitKey"))), "a new visit's copy must not read as a verdict");
-});
-
-test("a connected comparison's link back to the earlier result says only that the visits differ", () => {
-  const { label, sentence } = EARLIER_RESULT_LINK;
-  const at = "the earlier-result line";
-  // A short link, then one sentence within the card limit, held to the
-  // card guard's own splitter.
-  assert.match(label, /^[A-Z][a-z]+ \S/, `${at}: the label is not an imperative: ${label}`);
-  assert.ok((label.match(/\S+/g) ?? []).length <= LOOK_CLOSER_LABEL_WORDS, `${at}: label over five words: ${label}`);
-  assert.doesNotMatch(label, /[.!?;:]$/, `${at}: the label is a phrase, not a sentence`);
-  assert.equal(sentence.split(/(?<=[.!?])\s+(?=[A-Z"(])/).length, 1, `${at}: more than one sentence: ${sentence}`);
-  assertTextSentencesAtMost(at, sentence, MAX_CARD_SENTENCE_WORDS);
-  // It says the pair cannot speak for the earlier card, and nothing else
-  // about it: no verdict, no difference, no count, title or level, and it
-  // never promises the link still works.
-  assert.match(sentence, /different visits, so this pair can neither confirm nor refute what the earlier card showed\.$/, `${at}: ${sentence}`);
-  for (const text of [label, sentence]) {
-    assert.doesNotMatch(text, LOOK_CLOSER_VERDICT_WORDS, `${at}: a verdict word: ${text}`);
-    assert.doesNotMatch(text, LOOK_CLOSER_DASHES, `${at}: a dash: ${text}`);
-    assert.doesNotMatch(text, /\d/, `${at}: a number: ${text}`);
-    assert.doesNotMatch(text, /\b(?:differ(?:ence|ent)? (?:of|from|by)|more|fewer|less|matched|blocked|still|available|kept)\b/i, `${at}: says more than that the visits differ: ${text}`);
-    for (const level of Object.values(REPORT_SEVERITY_LABELS)) {
-      assert.ok(!text.toLowerCase().includes(level.toLowerCase()), `${at}: names a level (${level}): ${text}`);
-    }
-  }
-  assertNoPrivacyTokens(at, [label, sentence]);
 });
 
 test("a v2 view is never benchmarked against the v1-only corpus", () => {
