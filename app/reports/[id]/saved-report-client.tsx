@@ -1,8 +1,8 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { readLoadedReport } from "@/lib/client-report-reader";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { cacheSuccessfulLoad, readLoadedReport } from "@/lib/client-report-reader";
 import {
   LatestClientOperation,
   fetchBytesResponseWithPolicy
@@ -15,9 +15,11 @@ import { BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES } from "@/lib/report-resource-limi
 import type { LoadedReport } from "@/lib/scan-report-view";
 import { SiteChrome } from "@/app/_components/site-chrome";
 
-const LazyReportRenderer = lazy(() =>
-  import("../../_components/report-renderer").then((module) => ({ default: module.ReportRenderer }))
-);
+// Commit evidence and its viewer together. A rejected import must stay inside
+// the recoverable load operation, never replace the server-rendered report.
+const loadRenderer = cacheSuccessfulLoad(() => import("../../_components/report-renderer"));
+
+type OpenEvidence = { report: LoadedReport; Renderer: Awaited<ReturnType<typeof loadRenderer>>["ReportRenderer"] };
 
 /** How many frames a section link waits for its section to render after the explorer mounts (about two seconds). */
 const SECTION_ARRIVAL_FRAMES = 120;
@@ -81,14 +83,16 @@ export function SavedReportClient({
    */
   freshResult: boolean;
 }) {
-  const [loaded, setLoaded] = useState<LoadedReport | null>(null);
+  const [opened, setOpened] = useState<OpenEvidence | null>(null);
+  const loaded = opened?.report;
+  const LazyReportRenderer = opened?.Renderer;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const evidenceExplorerRef = useRef<HTMLElement | null>(null);
   const evidenceLoaderRef = useRef<HTMLElement | null>(null);
   const evidenceOperationRef = useRef<LatestClientOperation | null>(null);
   const evidenceIdentityRef = useRef({ id, evidenceHref, expectedEvidenceSha256 });
-  const autoOpenedRef = useRef(false);
+  const evidencePendingRef = useRef(false);
   const pendingSectionRef = useRef<string | null>(null);
   // The finding evidence link whose press loaded the evidence, if one did.
   const pressedClaimRef = useRef<HTMLAnchorElement | null>(null);
@@ -103,13 +107,18 @@ export function SavedReportClient({
     const digestChanged = evidenceIdentityRef.current.expectedEvidenceSha256 !== expectedEvidenceSha256;
     evidenceIdentityRef.current = { id, evidenceHref, expectedEvidenceSha256 };
     if (identityChanged || digestChanged) {
-      setLoaded(null);
+      setOpened(null);
+      pendingSectionRef.current = null;
       setLoading(false);
       setError(null);
-      autoOpenedRef.current = false;
+      evidencePendingRef.current = false;
       pressedClaimRef.current = null;
     }
-    return () => evidenceOperation.cancel();
+    return () => {
+      pressedClaimRef.current?.removeAttribute("aria-busy");
+      evidencePendingRef.current = false;
+      evidenceOperation.cancel();
+    };
   }, [evidenceHref, evidenceOperation, expectedEvidenceSha256, id]);
 
   // The trigger disappears when the lazy explorer opens. Move focus to the
@@ -144,7 +153,8 @@ export function SavedReportClient({
   }, [loaded]);
 
   async function loadEvidence() {
-    if (loaded) return;
+    if (loaded || evidencePendingRef.current) return;
+    evidencePendingRef.current = true;
     await evidenceOperation.run(
       async (signal) => {
         const { bytes } = await fetchBytesResponseWithPolicy(evidenceHref, { cache: "no-store" }, {
@@ -163,24 +173,37 @@ export function SavedReportClient({
         if (read.loaded.wire.share?.id !== id) {
           throw new Error("The evidence response did not match this report page.");
         }
-        return { ...read.loaded, canonicalEvidence: {
-          wire: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
-          sha256: expectedEvidenceSha256
-        } };
+        const { ReportRenderer } = await loadRenderer().catch(() => {
+          throw new Error("The evidence viewer could not be downloaded.");
+        });
+        return {
+          Renderer: ReportRenderer,
+          report: { ...read.loaded, canonicalEvidence: {
+            wire: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+            sha256: expectedEvidenceSha256
+          } }
+        };
       },
       {
         onStart: () => {
           setLoading(true);
           setError(null);
         },
-        onSuccess: setLoaded,
+        onSuccess: setOpened,
         onError: (readError) => {
-          setError(readError instanceof Error ? readError.message : "The full report evidence could not be opened.");
+          pressedClaimRef.current?.removeAttribute("aria-busy");
+          pressedClaimRef.current = null;
+          setError(readError instanceof TypeError ? "The report evidence could not be downloaded."
+            : readError instanceof Error ? readError.message : "The full report evidence could not be opened.");
           // The button that held focus is still disabled at this point, so recover to
           // the section that now carries the error and the retry.
           window.requestAnimationFrame(() => evidenceLoaderRef.current?.focus());
         },
-        onSettled: () => setLoading(false)
+        onSettled: () => {
+          pressedClaimRef.current?.removeAttribute("aria-busy");
+          evidencePendingRef.current = false;
+          setLoading(false);
+        }
       }
     );
   }
@@ -195,10 +218,25 @@ export function SavedReportClient({
   useEffect(() => {
     if (loaded) return;
     function loadForClaim(event: MouseEvent) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const pressed = claimRowsLink(event.target);
-      if (!pressed || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      pressedClaimRef.current = pressed.anchor;
+      if (!pressed) {
+        // An unchanged fragment fires no hashchange. A second click after a
+        // failed download must still reload its section.
+        const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
+        if (!link || link.hash !== window.location.hash) return;
+        const section = explorerSectionForHash(link.hash);
+        if (!section && !parseEvidenceHash(link.hash)) return;
+        event.preventDefault();
+        if (evidencePendingRef.current) return;
+        pendingSectionRef.current = section;
+      } else {
+        event.preventDefault();
+        if (evidencePendingRef.current) return;
+        pendingSectionRef.current = null;
+        pressedClaimRef.current = pressed.anchor;
+        pressed.anchor.setAttribute("aria-busy", "true");
+      }
       void loadEvidenceRef.current();
     }
     document.addEventListener("click", loadForClaim, true);
@@ -216,10 +254,9 @@ export function SavedReportClient({
     // A section anchor the explorer alone renders is the same case: copied out
     // of the address bar or reloaded, it named a section that did not exist yet.
     const openWhenEvidenceLinked = () => {
-      if (autoOpenedRef.current) return;
+      if (evidencePendingRef.current) return;
       const section = explorerSectionForHash(window.location.hash);
       if (!parseEvidenceHash(window.location.hash) && !section) return;
-      autoOpenedRef.current = true;
       pendingSectionRef.current = section;
       void loadEvidenceRef.current();
     };
@@ -228,7 +265,7 @@ export function SavedReportClient({
     // following a link to this same page.
     window.addEventListener("hashchange", openWhenEvidenceLinked);
     return () => window.removeEventListener("hashchange", openWhenEvidenceLinked);
-  }, [loaded]);
+  }, [loaded, id, evidenceHref, expectedEvidenceSha256]);
 
   return (
     <SiteChrome
@@ -278,18 +315,16 @@ export function SavedReportClient({
               {error && <p className="report-evidence-load-error" role="alert">{error} Try again or open the report JSON below.</p>}
             </section>
           )}
-          {loaded && (
+      {loaded && LazyReportRenderer && (
             <section
               aria-label="Interactive evidence explorer"
               className="report-focus-target"
               ref={evidenceExplorerRef}
               tabIndex={-1}
             >
-              <Suspense fallback={<p className="muted">Preparing the evidence explorer…</p>}>
-                <LazyReportRenderer loaded={loaded} liveApiServesReportPages pdfExportQuery={pdfExportQuery}
-                  visitSummary={visitSummary} siteHistoryHref={siteHistoryHref} freshResult={freshResult} summaryBenchmarkScope={summaryBenchmarkScope} evidenceOnly
-                  pressedClaim={pressedClaimRef.current} />
-              </Suspense>
+              <LazyReportRenderer loaded={loaded} liveApiServesReportPages pdfExportQuery={pdfExportQuery}
+                visitSummary={visitSummary} siteHistoryHref={siteHistoryHref} freshResult={freshResult} summaryBenchmarkScope={summaryBenchmarkScope} evidenceOnly
+                pressedClaim={pressedClaimRef.current} />
             </section>
           )}
           {/* Provenance follows the evidence it certifies. It used to be the

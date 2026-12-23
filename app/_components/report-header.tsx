@@ -117,7 +117,7 @@ export function ReportHeader({
     }
     // When this permalink is already open, an ordinary navigation does
     // nothing. Copy it instead so the Share control always performs an action.
-    if (typeof window !== "undefined" && url === window.location.href) {
+    if (typeof window !== "undefined" && new URL(url, window.location.href).href === window.location.href.split("#")[0]) {
       event.preventDefault();
       try {
         await navigator.clipboard.writeText(url);

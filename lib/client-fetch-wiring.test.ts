@@ -49,7 +49,7 @@ test("mutable report and comparison reads are fenced by latest-operation ownersh
   const gallery = source("app/_components/static-gallery.tsx");
 
   assert.match(permalink, /evidenceOperation\.run\(/);
-  assert.match(permalink, /return \(\) => evidenceOperation\.cancel\(\)/);
+  assert.match(permalink, /return \(\) => \{[^}]*evidenceOperation\.cancel\(\)/);
   assert.match(app, /archiveOperation\.run\(/);
   assert.match(app, /reportOpenOperation\.run\(/);
   assert.match(gallery, /archiveComparisonOperation\.run\(/);
@@ -105,15 +105,14 @@ test("a shared evidence fragment opens the explorer that reads it", () => {
   }
   assert.match(permalink, /import \{ parseEvidenceHash \} from "@\/lib\/report-evidence-navigation"/);
   // A section anchor only the explorer renders opens it too (lib/report-section-ids.ts).
-  assert.match(permalink, /if \(autoOpenedRef\.current\) return;/);
+  assert.match(permalink, /if \(evidencePendingRef\.current\) return;/);
   assert.match(permalink, /const section = explorerSectionForHash\(window\.location\.hash\);/);
   assert.match(permalink, /if \(!parseEvidenceHash\(window\.location\.hash\) && !section\) return;/);
   assert.match(permalink, /void loadEvidenceRef\.current\(\)/);
   assert.match(permalink, /addEventListener\("hashchange", openWhenEvidenceLinked\)/);
   assert.match(permalink, /removeEventListener\("hashchange", openWhenEvidenceLinked\)/);
-  // Opening must stay one-shot per report identity, or a failed read would retry
-  // itself on every hashchange.
-  assert.match(permalink, /autoOpenedRef\.current = false/);
+  // One operation at a time, including repeat clicks with no hashchange.
+  assert.match(permalink, /evidencePendingRef\.current = false/);
 });
 
 test("a Turnstile failure cannot tear down a scan that is still running", () => {

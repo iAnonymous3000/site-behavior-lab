@@ -20,7 +20,8 @@ test("report permalinks do not import the scanner, gallery, watches, or import w
   ]) {
     assert.doesNotMatch(client, new RegExp(forbidden), `saved report client imports ${forbidden}`);
   }
-  assert.match(client, /lazy\(\(\) =>[\s\S]*report-renderer/);
+  assert.match(client, /cacheSuccessfulLoad\(\(\) => import\("[^"]+report-renderer"\)\)/);
+  assert.match(client, /await loadRenderer\(\)\.catch/);
   assert.match(client, /fetchBytesResponseWithPolicy\(evidenceHref[\s\S]*maxBytes: BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES/);
   assert.match(client, /parseDigestBoundReportJson\([\s\S]*expectedEvidenceSha256/);
   assert.match(client, /fetchBytesResponseWithPolicy\(evidenceHref[\s\S]*Explore full evidence/);

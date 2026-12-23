@@ -29,7 +29,7 @@ import { consentVerificationSummary } from "@/lib/report-consent-copy";
 import { HEADLINE_KICKER, buildReportHeadline } from "@/lib/report-headline";
 import { buildReportFacts, type RunFacts } from "@/lib/report-facts";
 import { claimRowsLink } from "@/lib/claim-rows-link";
-import { parseEvidenceHash, type EvidenceTarget } from "@/lib/report-evidence-navigation";
+import { buildEvidenceHash, parseEvidenceHash, type EvidenceTarget } from "@/lib/report-evidence-navigation";
 import { locateReport } from "@/lib/report-locator";
 import { reportNewVisitFrom, reportNewVisitTarget } from "@/lib/report-rescan-targets";
 import {
@@ -183,6 +183,28 @@ export function ReportRenderer({
   const primaryRun = reportFacts.display.run;
   const arms = comparisonArmViews(reportView);
   const [selectedArm, setSelectedArm] = useState<"baseline" | "variant" | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = barRef.current;
+    const grid = bar?.closest<HTMLElement>(".report-grid");
+    if (!bar || !grid) return;
+    const measure = () => grid.style.setProperty("--evidence-offset", `${bar.offsetHeight + 12}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      grid.style.removeProperty("--evidence-offset");
+    };
+  }, [printComplete, loaded]);
+
+  function selectArm(arm: "baseline" | "variant") {
+    const target = parseEvidenceHash(window.location.hash);
+    if (target?.arm) {
+      window.history.replaceState(window.history.state, "", buildEvidenceHash({ ...target, arm }));
+    }
+    setSelectedArm(arm);
+  }
 
   useEffect(() => {
     setSelectedArm(null);
@@ -472,7 +494,7 @@ export function ReportRenderer({
               It stays under the top of the window while the evidence is read.
               Paper has no bar: its section list leads the document. */}
           {!printComplete && (
-          <div className="evidence-bar">
+          <div ref={barRef} className="evidence-bar">
                 {arms && !printComplete && (
                   <div className="arm-switcher" role="group" aria-label="Which visit's evidence the tables below show">
                     <span>Evidence shown:</span>
@@ -482,7 +504,7 @@ export function ReportRenderer({
                         type="button"
                         className={`arm-option${displayedArmLabel === arm ? " is-active" : ""}`}
                         aria-pressed={displayedArmLabel === arm}
-                        onClick={() => setSelectedArm(arm)}
+                        onClick={() => selectArm(arm)}
                       >
                         {armDisplayLabel(reportView, arm)}
                       </button>

@@ -1113,6 +1113,18 @@ async function main() {
     const findingHash = await findingLink.getAttribute("href");
     if (!findingHash) fail("saved report findings expose no evidence navigation");
     if ((await page.locator(".report-focus-target").count()) !== 0) fail("the explorer was loaded before any press");
+    // A failed evidence request must leave the existing report and its
+    // original link available. The same link retries without a page reload.
+    await page.route(`**/reports/${phaseReport.id}.json`, route => route.abort(), { times: 1 });
+    await findingLink.click();
+    await page.locator(".report-evidence-load-error").waitFor();
+    if (!(await findingLink.isVisible()) || await findingLink.getAttribute("aria-busy") === "true") {
+      fail("the finding did not recover after an interrupted report download");
+    }
+    await page.waitForFunction(() => document.activeElement?.classList.contains("report-evidence-loader"));
+    if (await page.locator(".findings-board .report-visit-summary").textContent() !== summaryVisitSummary) {
+      fail("a failed evidence load replaced the report summary");
+    }
     await findingLink.click();
     await page.locator(".report-focus-target .report-header").waitFor();
     await page.locator(".claim-rows [data-request-row]").first().waitFor();

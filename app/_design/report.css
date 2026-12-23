@@ -1554,3 +1554,7 @@ body:has(.da) {
     font-size: 16pt;
   }
 }
+
+.da .finding-meta > a[aria-busy="true"]::after {
+  content: " · Loading rows…";
+}

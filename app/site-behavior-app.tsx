@@ -256,6 +256,19 @@ export function SiteBehaviorApp({
     );
   }
 
+  function clearEvidenceFragment() {
+    // A fragment from another file must never silently select an arm or
+    // filter the evidence of this report.
+    if (window.location.hash.startsWith("#evidence=")) {
+      window.history.replaceState(window.history.state, "", window.location.href.split("#")[0]);
+    }
+  }
+
+  function showOpenedReport(report: LoadedReport) {
+    clearEvidenceFragment();
+    setLoaded(report);
+  }
+
   async function loadReportFile(file: File | null) {
     if (!file) return;
     await reportOpenOperation.run(
@@ -274,6 +287,7 @@ export function SiteBehaviorApp({
           if (issues.length > 0) {
             throw new Error(`This report could not be opened. ${issues[0]}`);
           }
+          clearEvidenceFragment();
           setLoaded(null);
           setLiveV3Result(null);
           // ReportViewV3 projects through toPublicScanReportV3 while retaining
@@ -304,7 +318,7 @@ export function SiteBehaviorApp({
           setUploadedV3(null);
         },
         onSuccess: (next) => {
-          if (next) setLoaded(next);
+          if (next) showOpenedReport(next);
         },
         onError: (readError: unknown) => {
           setError(readError instanceof Error ? readError.message : "Report JSON could not be opened.");
@@ -337,7 +351,7 @@ export function SiteBehaviorApp({
         setLiveV3Result(null);
         setUploadedV3(null);
       },
-      onSuccess: setLoaded,
+      onSuccess: showOpenedReport,
       onError: (readError: unknown) => {
         setError(readError instanceof Error ? readError.message : fallbackMessage);
       },
@@ -357,7 +371,7 @@ export function SiteBehaviorApp({
     setError(null);
     setLiveV3Result(null);
     setUploadedV3(null);
-    setLoaded(comparison);
+    showOpenedReport(comparison);
   }
 
   function rejectCreatedComparison(message: string) {

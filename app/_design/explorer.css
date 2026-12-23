@@ -25,6 +25,10 @@
   box-sizing: border-box;
 }
 
+.da.da.da .report-grid {
+  --evidence-offset: 96px;
+}
+
 .da.da.da .report-grid,
 .da.da.da .report-grid > :is(.report-main, .report-evidence-tables, .report-sidebar) {
   display: block;
@@ -367,6 +371,10 @@
 }
 
 /* ---- 3. The bar: the visit shown, and the section list ---- */
+/* Let the bar stick through the table and sidebar siblings, too. */
+.da.da.da .report-grid > .report-main:has(> .evidence-bar) {
+  display: contents;
+}
 .da.da.da .report-grid .evidence-bar {
   position: sticky;
   top: 0;
@@ -455,7 +463,7 @@
 
 /* A section lands under the bar, not behind it. */
 .da.da.da .report-grid :is(.comparison-card, .numbers-section, .viz-card, .data-section, .side-card, .warnings) {
-  scroll-margin-top: 96px;
+  scroll-margin-top: var(--evidence-offset);
 }
 
 /* ---- 4. Comparison ---- */
