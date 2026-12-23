@@ -14,7 +14,7 @@
 // lib/encrypted-watch-worker-wiring.test.ts, once the check's argument order
 // was swapped.
 //
-// Every marker lookup in a source-shape test goes through these, so the next
+// Use these helpers for new source-shape checks so the next
 // rename fails loudly and names the marker it could not find. Test support
 // only: no production module may import this.
 

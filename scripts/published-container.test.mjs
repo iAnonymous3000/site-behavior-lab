@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { gitFixtureEnv, removeFixtureTree, runFixtureGit } from "../lib/git-fixture.ts";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -321,9 +322,7 @@ console.log('[{}]');\n`, { mode: 0o755 });
     writeFileSync(path.join(root, "scripts/ensure-gh-attestation-verifier.mjs"), `console.log(${JSON.stringify(fakeGh)});\n`);
     writeFileSync(path.join(root, "node_modules/wrangler/bin/wrangler.js"),
       `const fs=require('node:fs');if(!process.argv.includes('--no-bundle'))process.exit(1);const config=JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('-c')+1]));fs.writeFileSync('deployed.marker',JSON.stringify(config));\n`);
-    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", env: {
-      ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null"
-    } }).trim();
+    const git = (...args) => runFixtureGit(root, args).trim();
     git("init", "-q"); git("add", ".");
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture");
     const { published } = receipts();
@@ -332,7 +331,7 @@ console.log('[{}]');\n`, { mode: 0o755 });
     published.inputs.productionContainerConfig = { path: "wrangler.container.jsonc", bytes: actualConfig.length, sha256: sha256(actualConfig) };
     writeFileSync(evidenceFile, JSON.stringify(published));
     const execute = (failure, change = "") => spawnSync(process.execPath, ["scripts/deploy-container.mjs", "--published-evidence", evidenceFile], {
-      cwd: root, encoding: "utf8", env: { ...process.env, WORKERS_CI_COMMIT_SHA: published.source.commit, FAIL_ATTESTATION: failure, CHANGE_BUNDLE: change, EXPECTED_WORKER_SHA256: workerBundleSha256 }
+      cwd: root, encoding: "utf8", env: { ...gitFixtureEnv(), WORKERS_CI_COMMIT_SHA: published.source.commit, FAIL_ATTESTATION: failure, CHANGE_BUNDLE: change, EXPECTED_WORKER_SHA256: workerBundleSha256 }
     });
     const failed = execute(".json");
     assert.notEqual(failed.status, 0);
@@ -352,5 +351,5 @@ console.log('[{}]');\n`, { mode: 0o755 });
     assert.equal(config.containers[0].instance_type, "standard-2");
     assert.equal(config.vars.SITE_BEHAVIOR_LAB_DURABLE_JOBS, "0");
     assert.ok(!readdirSync(root).some((name) => name.startsWith("wrangler.container.generated.")));
-  } finally { rmSync(root, { recursive: true, force: true }); rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeFixtureTree(root); rmSync(directory, { recursive: true, force: true }); }
 });

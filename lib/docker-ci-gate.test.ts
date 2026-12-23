@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { requireIndex } from "./source-markers";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -7,8 +8,8 @@ const root = process.cwd();
 
 test("CI requires the deployable Docker image and public-v2/R2 smoke before promotion", () => {
   const workflow = readFileSync(path.join(root, ".github", "workflows", "ci.yml"), "utf8");
-  const dockerJob = workflow.slice(workflow.indexOf("\n  docker:"), workflow.indexOf("\n  attest:"));
-  const promoteJob = workflow.slice(workflow.indexOf("\n  promote:"));
+  const dockerJob = workflow.slice(requireIndex(workflow, "\n  docker:"), requireIndex(workflow, "\n  attest:"));
+  const promoteJob = workflow.slice(requireIndex(workflow, "\n  promote:"));
 
   assert.match(dockerJob, /npm run test:smoke:docker/);
   assert.match(dockerJob, /DOCKER_SMOKE_PUBLIC_R2: "1"/);
@@ -26,17 +27,17 @@ test("promotion fallback can repair a failed direct promotion but rechecks every
 
 test("both promotion paths reserve production writes for one dedicated App through mutually exclusive client-ID or App-ID inputs", () => {
   const ci = readFileSync(path.join(root, ".github", "workflows", "ci.yml"), "utf8");
-  const direct = ci.slice(ci.indexOf("\n  promote:"));
+  const direct = ci.slice(requireIndex(ci, "\n  promote:"));
   const fallback = readFileSync(path.join(root, ".github", "workflows", "promote-production.yml"), "utf8");
   const directCheckout = direct.slice(
-    direct.indexOf("- name: Checkout main history"),
-    direct.indexOf("- name: Mint promotion App token")
+    requireIndex(direct, "- name: Checkout main history"),
+    requireIndex(direct, "- name: Mint promotion App token")
   );
   const fallbackCheckout = fallback.slice(
-    fallback.indexOf("- name: Checkout main history"),
-    fallback.indexOf("- name: Confirm every CI test gate passed")
+    requireIndex(fallback, "- name: Checkout main history"),
+    requireIndex(fallback, "- name: Confirm every CI test gate passed")
   );
-  const fallbackPush = fallback.slice(fallback.indexOf("- name: Fast-forward production to the tested SHA"));
+  const fallbackPush = fallback.slice(requireIndex(fallback, "- name: Fast-forward production to the tested SHA"));
 
   for (const workflow of [direct, fallback]) {
     const tokenMints = workflow.match(

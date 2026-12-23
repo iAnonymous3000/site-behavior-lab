@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { removeFixtureTree, runFixtureGit } from "./git-fixture";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -51,10 +52,11 @@ function requiredSuiteRecords(): Any[] {
 
 function fixture(t: { after: (callback: () => void) => void }, atCandidate: Record<string, unknown> = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "sbl-v1-contract-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFixtureTree(root));
   let gitMoment = "2026-09-06T10:07:00Z";
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_DATE: gitMoment, GIT_COMMITTER_DATE: gitMoment } }).trim();
+  const git = (...args: string[]) => runFixtureGit(root, args, {
+    GIT_AUTHOR_DATE: gitMoment, GIT_COMMITTER_DATE: gitMoment
+  }).trim();
   const write = (relative: string, value: unknown) => {
     mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
     writeFileSync(path.join(root, relative), typeof value === "string" ? value : serialize(value));

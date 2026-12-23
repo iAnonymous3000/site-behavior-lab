@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertOrdered, requireIndex } from "./source-markers";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
@@ -219,8 +220,8 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   // as closed; the deliberate cross-attempt acceptance is recorded beside it,
   // inside that section, rather than by rewriting the dated text.
   const securityReview = releaseGuide.slice(
-    releaseGuide.indexOf("## Security review of the release path (2026-07-26)"),
-    releaseGuide.indexOf("## External control snapshot (2026-07-21)")
+    requireIndex(releaseGuide, "## Security review of the release path (2026-07-26)"),
+    requireIndex(releaseGuide, "## External control snapshot (2026-07-21)")
   );
   assert.match(securityReview, /artifact substitution across runs or attempts/);
   assert.match(securityReview, /### Addendum[\s\S]*attest-only rerun[\s\S]*run id and head SHA/);
@@ -289,13 +290,13 @@ test("container and CI source contracts preserve exact-SHA evidence after the re
     /&& test "\$\(node --version\)" = "v26\.15\.1" \\\n\s+&& test "\$\(npm --version\)" = "11\.21\.3"/
   );
 
-  const app = workflow.slice(workflow.indexOf("\n  pages:"), workflow.indexOf("\n  smoke:"));
-  const docker = workflow.slice(workflow.indexOf("\n  docker:"), workflow.indexOf("\n  attest:"));
-  const attest = workflow.slice(workflow.indexOf("\n  attest:"), workflow.indexOf("\n  promote:"));
-  assert.ok(app.indexOf("npm run test:smoke:static") < app.indexOf("Record exact-SHA static build evidence"));
+  const app = workflow.slice(requireIndex(workflow, "\n  pages:"), requireIndex(workflow, "\n  smoke:"));
+  const docker = workflow.slice(requireIndex(workflow, "\n  docker:"), requireIndex(workflow, "\n  attest:"));
+  const attest = workflow.slice(requireIndex(workflow, "\n  attest:"), requireIndex(workflow, "\n  promote:"));
+  assert.ok(requireIndex(app, "npm run test:smoke:static") < requireIndex(app, "Record exact-SHA static build evidence"));
   assert.match(app, /--static-dir out/);
   assert.match(app, /exact-sha-static-evidence-\$\{\{ github\.sha \}\}/);
-  assert.ok(docker.indexOf("npm run test:smoke:docker") < docker.indexOf("Record exact-SHA container build evidence"));
+  assert.ok(requireIndex(docker, "npm run test:smoke:docker") < requireIndex(docker, "Record exact-SHA container build evidence"));
   assert.match(docker, /DOCKER_SMOKE_PUBLIC_R2: "1"/);
   assert.match(docker, /uses: actions\/checkout@[0-9a-f]+[^\n]*\n\s+with:\n\s+fetch-depth: 0/);
   assert.match(docker, /--container-image site-behavior-lab:smoke/);
@@ -728,8 +729,7 @@ async function source(relative: string): Promise<string> {
 
 function workflowJob(workflow: string, id: string): string {
   const marker = `\n  ${id}:\n`;
-  const start = workflow.indexOf(marker);
-  assert.notEqual(start, -1, `workflow must declare the ${id} job`);
+  const start = requireIndex(workflow, marker);
   const bodyStart = start + marker.length;
   const next = workflow.slice(bodyStart).search(/\n  [a-zA-Z0-9_-]+:\n/);
   return workflow.slice(start, next === -1 ? workflow.length : bodyStart + next);
@@ -959,10 +959,10 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   ]) {
     assert.match(prepare, new RegExp(RegExp.escape(bound)));
   }
-  const freezeArtifactMetadataGuard = prepare.indexOf(
+  const freezeArtifactMetadataGuard = requireIndex(prepare,
     "value.size_in_bytes <= 1024 * 1024"
   );
-  const freezeArtifactDownload = prepare.indexOf(
+  const freezeArtifactDownload = requireIndex(prepare,
     '"repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip"'
   );
   assert.ok(
@@ -1003,12 +1003,12 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
     /measurement_binding_sha256: \$\{\{ steps\.measurement_binding_policy\.outputs\.binding_sha256 \}\}/
   );
   const governanceSnapshot = prepare.slice(
-    prepare.indexOf("- name: Snapshot external release trust roots"),
-    prepare.indexOf("- name: Checkout full history without persisted credentials")
+    requireIndex(prepare, "- name: Snapshot external release trust roots"),
+    requireIndex(prepare, "- name: Checkout full history without persisted credentials")
   );
   assert.ok(
-    prepare.indexOf("- name: Snapshot external release trust roots") <
-      prepare.indexOf("- name: Checkout full history without persisted credentials"),
+    requireIndex(prepare, "- name: Snapshot external release trust roots") <
+      requireIndex(prepare, "- name: Checkout full history without persisted credentials"),
     "external trust roots must be snapshotted before checkout or package execution"
   );
   assert.match(
@@ -1036,13 +1036,13 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
     "the external whole-binding pin must be evaluated exactly once"
   );
   assert.doesNotMatch(
-    prepare.slice(0, prepare.indexOf("steps:")),
+    prepare.slice(0, requireIndex(prepare, "steps:")),
     /\benvironment:/,
     "prepare must not enter an environment before snapshotting external trust roots"
   );
   const bindingPolicy = prepare.slice(
-    prepare.indexOf("- name: Classify the release measurement-binding requirement"),
-    prepare.indexOf("- name: Verify the release policy names exactly this version")
+    requireIndex(prepare, "- name: Classify the release measurement-binding requirement"),
+    requireIndex(prepare, "- name: Verify the release policy names exactly this version")
   );
   assert.match(bindingPolicy, /binding_required=true/);
   assert.match(bindingPolicy, /binding_required=false/);
@@ -1062,10 +1062,10 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
     /--live-artifact-context-sha256 "\$SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE_ARTIFACT_CONTEXT_SHA256"/
   );
   assert.ok(
-    prepare.indexOf(
+    requireIndex(prepare,
       "Prefetch immutable measurement-freeze evidence for release 1.0"
     ) <
-      prepare.indexOf(
+      requireIndex(prepare,
         "Verify every required CI job without an API token"
       ),
     "workflow-owned API prefetch must finish before the candidate no-token boundary"
@@ -1087,23 +1087,23 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   assert.match(tag, /branch === "production" && comparison\.status !== "identical"/);
   assert.match(prepare, /npm run test:smoke:static/);
   assert.ok(
-    prepare.indexOf("npm ci") <
-      prepare.indexOf("npm run release:readiness:check"),
+    requireIndex(prepare, "npm ci") <
+      requireIndex(prepare, "npm run release:readiness:check"),
     "release 1.0 readiness must run after the locked dependency install"
   );
   assert.ok(
-    prepare.indexOf("npm run release:readiness:check") <
-      prepare.indexOf("npx playwright install --with-deps chromium"),
+    requireIndex(prepare, "npm run release:readiness:check") <
+      requireIndex(prepare, "npx playwright install --with-deps chromium"),
     "release 1.0 readiness must refuse before browser installation and artifact handoff"
   );
   assert.ok(
-    prepare.indexOf("npm ci") <
-      prepare.indexOf("npx playwright install --with-deps chromium"),
+    requireIndex(prepare, "npm ci") <
+      requireIndex(prepare, "npx playwright install --with-deps chromium"),
     "the release job must install locked dependencies before invoking the pinned Playwright CLI"
   );
   assert.ok(
-    prepare.indexOf("npx playwright install --with-deps chromium") <
-      prepare.indexOf("npm run test:smoke:static"),
+    requireIndex(prepare, "npx playwright install --with-deps chromium") <
+      requireIndex(prepare, "npm run test:smoke:static"),
     "the release job must install Chromium before launching the static smoke browser"
   );
   assert.match(prepare, /npm run release:evidence --/);
@@ -1139,7 +1139,7 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   assert.doesNotMatch(attest, /(?:subject-path|path):[^\n]*needs\.prepare/);
   assert.doesNotMatch(attest, /\$\{\{ github\.run_attempt \}\}/);
   assert.doesNotMatch(attest, /-\$\{process\.env\.GITHUB_RUN_ATTEMPT\}/);
-  const candidateExecution = prepare.slice(prepare.indexOf("Verify every required CI job without an API token"));
+  const candidateExecution = prepare.slice(requireIndex(prepare, "Verify every required CI job without an API token"));
   assert.doesNotMatch(
     candidateExecution,
     /GH_TOKEN|github\.token/,
@@ -1193,7 +1193,7 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   assert.match(attest, /The recomputed static manifest digest does not match the receipt/);
   assert.match(attest, /The built static bytes were not handed to the attestation job/);
   assert.ok(
-    attest.indexOf("release-static") < attest.indexOf("Attest the validated release receipt"),
+    requireIndex(attest, "release-static") < requireIndex(attest, "Attest the validated release receipt"),
     "the built bytes must be verified before anything is signed"
   );
 
@@ -1210,8 +1210,8 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   // refuse every release the moment a second approver is added.
   assert.doesNotMatch(tag, /tr ',' '\\n' \| tr -d/);
   assert.match(tag, /tr ',' '\\n'\)"/);
-  assert.ok(
-    tag.indexOf("Require an approved release author") < tag.indexOf("git/refs"),
+  assertOrdered(
+    tag, ["Require an approved release author", "git/refs"], "release tag workflow",
     "authorization must be checked before any ref is created"
   );
   assert.match(attest, /receipt\.release\?\.evidencesReleaseCommit !== false/);
@@ -1232,8 +1232,8 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   assert.doesNotMatch(tag, /actions\/variables\/RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256/);
   assert.doesNotMatch(tag, /\$\{\{ vars\.RELEASE_MEASUREMENT_BINDING_SHA256 \}\}/);
   const measurementTrustRoot = tag.slice(
-    tag.indexOf("- name: Verify external measurement-binding trust root before release authority"),
-    tag.indexOf("- name: Require dedicated release App configuration")
+    requireIndex(tag, "- name: Verify external measurement-binding trust root before release authority"),
+    requireIndex(tag, "- name: Require dedicated release App configuration")
   );
   assert.match(
     measurementTrustRoot,
@@ -1259,14 +1259,14 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   assert.match(measurementTrustRoot, /candidate-to-release\.json/);
   assert.doesNotMatch(measurementTrustRoot, /secrets\.|release_app_token|npm (?:ci|run)|actions\/checkout/);
   assert.ok(
-    tag.indexOf("Verify external measurement-binding trust root before release authority") <
-      tag.indexOf("Mint dedicated release App token"),
+    requireIndex(tag, "Verify external measurement-binding trust root before release authority") <
+      requireIndex(tag, "Mint dedicated release App token"),
     "raw binding authentication must finish before release authority is minted"
   );
   assert.match(tag, /name: Require dedicated release App configuration/);
   const releaseAppConfiguration = tag.slice(
-    tag.indexOf("- name: Require dedicated release App configuration"),
-    tag.indexOf("- name: Mint dedicated release App token")
+    requireIndex(tag, "- name: Require dedicated release App configuration"),
+    requireIndex(tag, "- name: Mint dedicated release App token")
   );
   assert.match(
     releaseAppConfiguration,
@@ -1317,8 +1317,8 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   assert.match(tag, /permission-contents: write/);
   assert.doesNotMatch(tag, /permission-administration|Administration:\s*write/);
   const tokenMint = tag.slice(
-    tag.indexOf("- name: Mint dedicated release App token"),
-    tag.indexOf("- name: Verify pinned tag and production governance")
+    requireIndex(tag, "- name: Mint dedicated release App token"),
+    requireIndex(tag, "- name: Verify pinned tag and production governance")
   );
   assert.doesNotMatch(tokenMint, /PROMOTION_APP/);
   assert.doesNotMatch(
@@ -1327,12 +1327,12 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
     "the pinned action's default must keep the release token scoped to this repository"
   );
   const governanceReadback = tag.slice(
-    tag.indexOf("- name: Verify pinned tag and production governance"),
-    tag.indexOf("- name: Confirm the production tip after governance readback")
+    requireIndex(tag, "- name: Verify pinned tag and production governance"),
+    requireIndex(tag, "- name: Confirm the production tip after governance readback")
   );
   const finalTipCheck = tag.slice(
-    tag.indexOf("- name: Confirm the production tip after governance readback"),
-    tag.indexOf("- name: Create the annotated release tag atomically through the Git database API")
+    requireIndex(tag, "- name: Confirm the production tip after governance readback"),
+    requireIndex(tag, "- name: Create the annotated release tag atomically through the Git database API")
   );
   assert.match(finalTipCheck, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(finalTipCheck, /git\/ref\/heads\/production/);
@@ -1382,8 +1382,8 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   assert.match(governanceReadback, /bypassMode !== "always"/);
   assert.match(governanceReadback, /The release App must not bypass the \$\{name\} ruleset/);
   const tagCreation = tag.slice(
-    tag.indexOf("- name: Create the annotated release tag atomically through the Git database API"),
-    tag.indexOf("- name: Record the release in the run summary")
+    requireIndex(tag, "- name: Create the annotated release tag atomically through the Git database API"),
+    requireIndex(tag, "- name: Record the release in the run summary")
   );
   assert.match(tagCreation, /GH_TOKEN: \$\{\{ steps\.release_app_token\.outputs\.token \}\}/);
   assert.doesNotMatch(tagCreation, /github\.token/);
@@ -1423,16 +1423,16 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
     "tag publication must not fall back when the release App cannot mint a token"
   );
   assert.ok(
-    tag.indexOf("Require an approved release author") <
-      tag.indexOf("Require dedicated release App configuration") &&
-      tag.indexOf("Recheck branch reachability immediately before publication") <
-        tag.indexOf("Require dedicated release App configuration") &&
-      tag.indexOf("Require dedicated release App configuration") <
-        tag.indexOf("Mint dedicated release App token") &&
-      tag.indexOf("Mint dedicated release App token") <
-        tag.indexOf("Verify pinned tag and production governance") &&
-      tag.indexOf("Verify pinned tag and production governance") <
-        tag.indexOf("- name: Create the annotated release tag atomically through the Git database API"),
+    requireIndex(tag, "Require an approved release author") <
+      requireIndex(tag, "Require dedicated release App configuration") &&
+      requireIndex(tag, "Recheck branch reachability immediately before publication") <
+        requireIndex(tag, "Require dedicated release App configuration") &&
+      requireIndex(tag, "Require dedicated release App configuration") <
+        requireIndex(tag, "Mint dedicated release App token") &&
+      requireIndex(tag, "Mint dedicated release App token") <
+        requireIndex(tag, "Verify pinned tag and production governance") &&
+      requireIndex(tag, "Verify pinned tag and production governance") <
+        requireIndex(tag, "- name: Create the annotated release tag atomically through the Git database API"),
     "release authority must be minted only after every non-secret authorization check"
   );
   assert.match(tag, /repos\/\$\{GITHUB_REPOSITORY\}\/git\/tags/);
@@ -1442,8 +1442,8 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   // The receipt must be validated before attestation, and attestation must
   // finish before the tag job can run.
   assert.ok(
-    attest.indexOf("Validate downloaded release receipt as hostile data") <
-      attest.indexOf("uses: actions/attest@"),
+    requireIndex(attest, "Validate downloaded release receipt as hostile data") <
+      requireIndex(attest, "uses: actions/attest@"),
     "the receipt must be validated before it is attested"
   );
   // Same extractor the execution tests use, so the text checked here and the
@@ -1797,8 +1797,8 @@ test("the release runbook regenerates the supply-chain input its own version bum
   assert.match(releaseGuide, /node scripts\/third-party-inventory\.mjs/);
   assert.match(releaseGuide, /npm run supply-chain:third-party:check/);
   assert.match(releaseGuide, /pinned\s+supply-chain input/);
-  const bumpStep = releaseGuide.indexOf("bumps `package.json` and `package-lock.json`");
-  const regenerate = releaseGuide.indexOf("node scripts/third-party-inventory.mjs");
+  const bumpStep = requireIndex(releaseGuide, "bumps `package.json` and `package-lock.json`");
+  const regenerate = requireIndex(releaseGuide, "node scripts/third-party-inventory.mjs");
   assert.notEqual(bumpStep, -1);
   assert.ok(regenerate > bumpStep, "the regeneration must be documented with the bump that requires it");
 });
@@ -1824,8 +1824,8 @@ function releaseValidatorController(workflow: string): string {
   const step = "- name: Validate downloaded release receipt as hostile data";
   const occurrences = workflow.split(step).length - 1;
   assert.equal(occurrences, 1, "exactly one validator step must exist");
-  const after = workflow.slice(workflow.indexOf(step));
-  const end = after.indexOf("- name: Attest the validated release receipt");
+  const after = workflow.slice(requireIndex(workflow, step));
+  const end = requireIndex(after, "- name: Attest the validated release receipt");
   assert.notEqual(end, -1, "the validator must precede attestation");
   const controllers = extractControllers(after.slice(0, end));
   assert.equal(controllers.length, 1, "the validator step must hold exactly one controller");
@@ -1837,8 +1837,8 @@ function releaseTagReconciliationController(workflow: string): string {
   const step = "- name: Create the annotated release tag atomically through the Git database API";
   const occurrences = workflow.split(step).length - 1;
   assert.equal(occurrences, 1, "exactly one tag-publication step must exist");
-  const after = workflow.slice(workflow.indexOf(step));
-  const end = after.indexOf("- name: Record the release in the run summary");
+  const after = workflow.slice(requireIndex(workflow, step));
+  const end = requireIndex(after, "- name: Record the release in the run summary");
   assert.notEqual(end, -1, "tag publication must precede the release summary");
   const matching = extractControllers(after.slice(0, end)).filter((controller) =>
     controller.includes("Reconciled exact existing annotated tag")
@@ -2499,12 +2499,12 @@ test("the tag publisher reconciles only its exact existing annotated ref", async
 test("the atomic tag publisher remains valid bash around its HTTP reconciliation branch", async () => {
   const workflow = await source(".github/workflows/release.yml");
   const step = workflow.slice(
-    workflow.indexOf(
+    requireIndex(workflow,
       "- name: Create the annotated release tag atomically through the Git database API"
     ),
-    workflow.indexOf("- name: Record the release in the run summary")
+    requireIndex(workflow, "- name: Record the release in the run summary")
   );
-  const body = step.slice(step.indexOf("run: |") + "run: |".length);
+  const body = step.slice(requireIndex(step, "run: |") + "run: |".length);
   const shell = body
     .split("\n")
     .map((line) => (line.startsWith(" ".repeat(10)) ? line.slice(10) : line))
@@ -2526,7 +2526,7 @@ test("the tag preflight requires an absent ref whenever the attestation was mint
     "Create the annotated release tag atomically through the Git database API",
     "Record the release in the run summary"
   );
-  const end = step.indexOf("node <<'NODE'");
+  const end = requireIndex(step, "node <<'NODE'");
   assert.notEqual(end, -1, "the preflight must precede the tag-object controller");
   const script = `${step.slice(0, end)}\necho preflight-accepted\n`;
   const root = await mkdtemp(path.join(os.tmpdir(), "site-behavior-release-tag-preflight-"));
@@ -2674,11 +2674,10 @@ function releaseWorkflowShellStep(
     1,
     `${name} must exist exactly once`
   );
-  const step = workflow.slice(workflow.indexOf(startMarker));
-  const end = step.indexOf(endMarker);
-  assert.notEqual(end, -1, `${name} must precede ${nextName}`);
+  const step = workflow.slice(requireIndex(workflow, startMarker));
+  const end = requireIndex(step, endMarker);
   const bounded = step.slice(0, end);
-  const run = bounded.indexOf("run: |");
+  const run = requireIndex(bounded, "run: |");
   assert.notEqual(run, -1, `${name} must use a literal shell block`);
   return bounded
     .slice(run + "run: |".length)
@@ -3030,8 +3029,8 @@ esac
 
 test("the dedicated-release-App configuration executes as a real separation gate", async () => {
   const workflow = await source(".github/workflows/release.yml");
-  const step = workflow.slice(workflow.indexOf("- name: Require dedicated release App configuration"));
-  const body = step.slice(step.indexOf("run: |") + "run: |".length, step.indexOf("- name: Mint dedicated release App token"));
+  const step = workflow.slice(requireIndex(workflow, "- name: Require dedicated release App configuration"));
+  const body = step.slice(requireIndex(step, "run: |") + "run: |".length, requireIndex(step, "- name: Mint dedicated release App token"));
   const script = body
     .split("\n")
     .map((line) => (line.startsWith(" ".repeat(10)) ? line.slice(10) : line))
@@ -3125,8 +3124,8 @@ test("the dedicated-release-App configuration executes as a real separation gate
 test("the approved-release-actor step executes as a real shell gate", { skip: hostToolchainSkip }, async () => {
   // The allowlist is shell, not JavaScript, so exercise the shell.
   const workflow = await source(".github/workflows/release.yml");
-  const step = workflow.slice(workflow.indexOf("- name: Require an approved release author"));
-  const body = step.slice(step.indexOf("run: |") + "run: |".length, step.indexOf("- name: Recheck branch"));
+  const step = workflow.slice(requireIndex(workflow, "- name: Require an approved release author"));
+  const body = step.slice(requireIndex(step, "run: |") + "run: |".length, requireIndex(step, "- name: Recheck branch"));
   const script = body
     .split("\n")
     .map((line) => (line.startsWith(" ".repeat(10)) ? line.slice(10) : line))

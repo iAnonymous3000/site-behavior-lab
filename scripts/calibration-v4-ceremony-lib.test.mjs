@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { gitFixtureEnv, removeFixtureTree, runFixtureGit } from "../lib/git-fixture.ts";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -2403,8 +2404,9 @@ test("both CLIs work by EXECUTION: build, check, seal, and refuse tampered tasks
   assert.match(failedSeal.stderr, /task bytes do not match/);
 });
 
-test("the v4 commitment producer mints an authenticated record, by EXECUTION, and refuses every forgery", async () => {
+test("the v4 commitment producer mints an authenticated record, by EXECUTION, and refuses every forgery", async (t) => {
   const world = await governedWorld("approved");
+  t.after(() => removeFixtureTree(world.root));
   const studyId = `${STUDY}-prevalence-pilot`;
   const studyDir = path.join(world.root, "calibration", studyId);
   mkdirSync(studyDir, { recursive: true });
@@ -2423,7 +2425,7 @@ test("the v4 commitment producer mints an authenticated record, by EXECUTION, an
     spawnSync(process.execPath, [path.join(world.scriptsDir, args[0]), ...args.slice(1)], {
       cwd: world.root,
       encoding: "utf8",
-      env: { ...process.env, ...env }
+      env: { ...gitFixtureEnv(), ...env }
     });
   const build = spawnIn([
     "calibration-v4-frame-tasks.mjs", "build",
@@ -2474,7 +2476,7 @@ test("the v4 commitment producer mints an authenticated record, by EXECUTION, an
   // it: the producer records which commit and tree the sealed bytes came from.
   const sourceRoot = path.join(world.root, "reviewer-source");
   mkdirSync(sourceRoot, { recursive: true });
-  const inSource = (args) => spawnSync("git", ["-C", sourceRoot, ...args], { encoding: "utf8" });
+  const inSource = (args) => runFixtureGit(sourceRoot, args);
   inSource(["init", "--initial-branch", "main"]);
   inSource(["config", "user.email", "reviewer@example.com"]);
   inSource(["config", "user.name", "reviewer"]);
@@ -2491,7 +2493,7 @@ test("the v4 commitment producer mints an authenticated record, by EXECUTION, an
   assert.equal(seal.status, 0, seal.stderr);
   inSource(["add", "-A"]);
   inSource(["commit", "-m", "sealed envelope"]);
-  const sourceCommit = inSource(["rev-parse", "HEAD"]).stdout.trim();
+  const sourceCommit = inSource(["rev-parse", "HEAD"]).trim();
 
   const hostedEnv = (over = {}) => ({
     GITHUB_ACTOR: "alice",

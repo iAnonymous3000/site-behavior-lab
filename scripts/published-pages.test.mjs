@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { gitFixtureEnv, removeFixtureTree, runFixtureGit } from "../lib/git-fixture.ts";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,10 +16,8 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 // Docker deliberately omits the checkout's .git directory. The provenance
 // contract needs real Git history, so own that history instead of borrowing it.
 const sourceFixture = await mkdtemp(path.join(tmpdir(), "sbl-pages-source-"));
-after(() => rm(sourceFixture, { recursive: true, force: true }));
-const sourceGit = (...args) => execFileSync("git", args, { cwd: sourceFixture, encoding: "utf8", env: {
-  ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null"
-} }).trim();
+after(() => removeFixtureTree(sourceFixture));
+const sourceGit = (...args) => runFixtureGit(sourceFixture, args).trim();
 sourceGit("init", "-q");
 sourceGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
   "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "fixture");
@@ -242,7 +240,7 @@ test("the deployment CLI refuses failed signatures and substituted artifacts bef
   const { copyFile, chmod } = await import("node:fs/promises");
   const { spawnSync } = await import("node:child_process");
   const root = await mkdtemp(path.join(tmpdir(), "sbl-pages-cli-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeFixtureTree(root));
   await mkdir(path.join(root, "scripts"));
   await mkdir(path.join(root, ".github"));
   await mkdir(path.join(root, "lib"));
@@ -276,9 +274,7 @@ else if(args[0]==='api') {
 `);
   await chmod(fakeGh, 0o755);
   await writeFile(path.join(root, "ignored/no-provider.cjs"), "global.fetch=async()=>{throw new Error('PROVIDER_BOUNDARY_REACHED')};\n");
-  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", env: {
-    ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null"
-  } }).trim();
+  const git = (...args) => runFixtureGit(root, args).trim();
   git("init", "-q"); git("add", ".");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture");
   const localCommit = git("rev-parse", "HEAD"), localTree = git("rev-parse", "HEAD^{tree}");
@@ -295,7 +291,7 @@ else if(args[0]==='api') {
   for (const mode of ["signature", "missing", "bytes", "valid"]) {
     await writeFile(path.join(root, "ignored/calls"), "");
     const result = spawnSync(process.execPath, ["scripts/deploy-pages.mjs"], { cwd: root, encoding: "utf8", env: {
-      ...process.env, PATH: `${path.join(root,"ignored")}${path.delimiter}${process.env.PATH}`,
+      ...gitFixtureEnv(), PATH: `${path.join(root,"ignored")}${path.delimiter}${process.env.PATH}`,
       NODE_OPTIONS: `--require=${path.join(root,"ignored/no-provider.cjs")}`,
       FIXTURE_ROOT:root, GITHUB_REPOSITORY:"iAnonymous3000/site-behavior-lab", GITHUB_REF:"refs/heads/production",
       GITHUB_EVENT_NAME:"push", GITHUB_SHA:localCommit, RUNNER_TEMP:path.join(root,"ignored"),

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { gitFixtureEnv, removeFixtureTree, runFixtureGit } from "../lib/git-fixture.ts";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -110,11 +111,12 @@ const run = (world, args, env = {}) =>
   spawnSync(process.execPath, [path.join(world.scriptsDir, args[0]), ...args.slice(1)], {
     cwd: world.root,
     encoding: "utf8",
-    env: { ...process.env, ...env }
+    env: { ...gitFixtureEnv(), ...env }
   });
 
-test("the whole pilot ceremony runs by EXECUTION, from sealed batches to a sized frame", async () => {
+test("the whole pilot ceremony runs by EXECUTION, from sealed batches to a sized frame", async (t) => {
   const world = ceremonyWorld();
+  t.after(() => removeFixtureTree(world.root));
   const studyDir = path.join(world.root, "calibration", STUDY);
   mkdirSync(studyDir, { recursive: true });
 
@@ -125,7 +127,7 @@ test("the whole pilot ceremony runs by EXECUTION, from sealed batches to a sized
   const keyId = calibrationLabelPublicKeyIdentity(publicKeyPem).keyId;
   writeFileSync(path.join(studyDir, "label-sealing-public-key.pem"), publicKeyPem);
 
-  const inWorld = (args) => spawnSync("git", ["-C", world.root, ...args], { encoding: "utf8" });
+  const inWorld = (args) => runFixtureGit(world.root, args);
   const caseIds = Array.from({ length: CASES }, (_, index) => `case-${String(index).padStart(3, "0")}.example`);
   const casesPath = path.join(world.root, "pilot-set.json");
   writeFileSync(
@@ -158,10 +160,10 @@ test("the whole pilot ceremony runs by EXECUTION, from sealed batches to a sized
   writeFileSync(path.join(world.root, "README-ceremony.md"), "before the freeze\n");
   inWorld(["add", "README-ceremony.md"]);
   inWorld(["commit", "-m", "before the freeze"]);
-  const beforeFreeze = inWorld(["rev-parse", "HEAD"]).stdout.trim();
+  const beforeFreeze = inWorld(["rev-parse", "HEAD"]).trim();
   inWorld(["add", "-A"]);
   inWorld(["commit", "-m", "frame freeze"]);
-  const producerSha = inWorld(["rev-parse", "HEAD"]).stdout.trim();
+  const producerSha = inWorld(["rev-parse", "HEAD"]).trim();
   inWorld(["branch", "upstream"]);
 
   // THREE REAL REVIEWERS. alice and bob disagree on cases 25..29, which carol
@@ -198,7 +200,7 @@ test("the whole pilot ceremony runs by EXECUTION, from sealed batches to a sized
     const tag = reviewer.extra ? `${reviewer.actor}-again` : reviewer.actor;
     const sourceRoot = path.join(world.root, `source-${tag}`);
     mkdirSync(sourceRoot, { recursive: true });
-    const inSource = (args) => spawnSync("git", ["-C", sourceRoot, ...args], { encoding: "utf8" });
+    const inSource = (args) => runFixtureGit(sourceRoot, args);
     inSource(["init", "--initial-branch", "main"]);
     inSource(["config", "user.email", `${reviewer.actor}@example.com`]);
     inSource(["config", "user.name", reviewer.actor]);
@@ -215,7 +217,7 @@ test("the whole pilot ceremony runs by EXECUTION, from sealed batches to a sized
     assert.equal(seal.status, 0, seal.stderr);
     inSource(["add", "-A"]);
     inSource(["commit", "-m", "sealed"]);
-    const sourceCommit = inSource(["rev-parse", "HEAD"]).stdout.trim();
+    const sourceCommit = inSource(["rev-parse", "HEAD"]).trim();
 
     // THE REAL HOSTED PRODUCER, under the environment the workflow provides.
     const outputDir = path.join(world.root, `commitment-${tag}`);
@@ -584,5 +586,4 @@ if ((match = /actions\\/runs\\/(\\d+)$/.exec(endpoint))) {
   assert.notEqual(unmergedFetch.status, 0);
   assert.match(unmergedFetch.stderr, /frame freeze .* is not an ancestor of upstream/);
 
-  rmSync(world.root, { recursive: true, force: true });
 });

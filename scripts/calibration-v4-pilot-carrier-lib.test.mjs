@@ -4,7 +4,8 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
+import { gitFixtureEnv, removeFixtureTree, runFixtureGit } from "../lib/git-fixture.ts";
 import { fileURLToPath } from "node:url";
 import {
   buildV4FrameTasksArtifact,
@@ -35,14 +36,15 @@ const STUDY_ID = "fixture-prevalence-pilot";
 const DETECTOR = "cname-uncloaking";
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 
-function git(root, args, { allowFailure = false } = {}) {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
-  if (result.status !== 0 && !allowFailure) {
-    throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  }
-  return result.stdout.trim();
-}
+const fixtureRoots = new Set();
+afterEach(() => {
+  for (const root of fixtureRoots) removeFixtureTree(root);
+  fixtureRoots.clear();
+});
 
+function git(root, args) {
+  return runFixtureGit(root, args).trim();
+}
 function write(root, repoPath, bytes) {
   const full = path.join(root, repoPath);
   mkdirSync(path.dirname(full), { recursive: true });
@@ -56,6 +58,7 @@ function write(root, repoPath, bytes) {
  */
 function carrierWorld({ cases = 3, provenanceDigest = null } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "pilot-carrier-"));
+  fixtureRoots.add(root);
   git(root, ["init", "--initial-branch", "main"]);
   git(root, ["config", "user.email", "fixture@example.com"]);
   git(root, ["config", "user.name", "fixture"]);
@@ -261,10 +264,9 @@ test("the carrier check runs by EXECUTION and prints what it proved", () => {
       `const result = verifyPilotCarrier({ rootDir: ${JSON.stringify(world.root)}, studyDir: ${JSON.stringify(STUDY_DIR)}, upstreamRef: "upstream" });\n` +
       "console.log(`carrier ${result.carrier} ${result.cases} cases`);\n"
   );
-  const run = spawnSync(process.execPath, [script], { encoding: "utf8" });
+  const run = spawnSync(process.execPath, [script], { env: gitFixtureEnv(), encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, new RegExp(`carrier ${world.carrier} 2 cases`));
-  rmSync(world.root, { recursive: true, force: true });
 });
 
 test("pilot records in the checkout have their required frame and carrier files", () => {
@@ -275,9 +277,8 @@ test("pilot records in the checkout have their required frame and carrier files"
   }
 });
 
-test("the repository gate refuses incomplete freezes even if the frame and carrier are both deleted", (t) => {
+test("the repository gate refuses incomplete freezes even if the frame and carrier are both deleted", () => {
   const world = carrierWorld({ cases: 2 });
-  t.after(() => rmSync(world.root, { recursive: true, force: true }));
   // The gate resolves its repository from its own location, so run the copy
   // that lives in the fixture tree: it then sees the fixture as the repo.
   const runGate = () =>
@@ -334,11 +335,10 @@ test("the gate passes trivially when no pilot frame is committed", () => {
   const run = spawnSync(
     process.execPath,
     [path.join(world.root, "scripts", "calibration-pilot-carrier-gate.mjs")],
-    { encoding: "utf8", env: { ...process.env, CALIBRATION_PILOT_UPSTREAM_REF: "upstream" } }
+    { encoding: "utf8", env: { ...gitFixtureEnv(), CALIBRATION_PILOT_UPSTREAM_REF: "upstream" } }
   );
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /no committed pilot frames/);
-  rmSync(world.root, { recursive: true, force: true });
 });
 
 test("the sealing PUBLIC key can be committed and the private half cannot", () => {
@@ -361,7 +361,7 @@ test("the sealing PUBLIC key can be committed and the private half cannot", () =
       readFileSync(path.join(repoRoot, ".gitignore"), "utf8")
     );
     const ignored = (repoPath) =>
-      spawnSync("git", ["-C", root, "check-ignore", "-q", repoPath], { encoding: "utf8" }).status === 0;
+      spawnSync("git", ["-C", root, "check-ignore", "-q", repoPath], { env: gitFixtureEnv(), encoding: "utf8" }).status === 0;
     const study = "calibration/cname-uncloaking-2026-10-prevalence-pilot";
     assert.equal(
       ignored(`${study}/label-sealing-public-key.pem`),
@@ -382,7 +382,7 @@ test("the sealing PUBLIC key can be committed and the private half cannot", () =
     // admitted by it.
     assert.equal(ignored("label-sealing-public-key.pem"), true);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeFixtureTree(root);
   }
 });
 
@@ -633,7 +633,6 @@ test("the committed evidence chain is verified, and each link must name the one 
   // A link cannot appear without the one it must have come from.
   rmSync(path.join(world.root, STUDY_DIR, "resolved-labels.json"));
   assert.throws(() => verify(world), /without the resolved-labels.json it must have counted/);
-  rmSync(world.root, { recursive: true, force: true });
 });
 
 for (const storage of ["fresh", "packed"]) {
@@ -642,7 +641,6 @@ for (const storage of ["fresh", "packed"]) {
     // the reviewers' sealed envelopes. A failure to READ the repository must
     // not arrive wearing that accusation with no evidence attached.
     const world = carrierWorld({ cases: 2 });
-    t.after(() => rmSync(world.root, { recursive: true, force: true }));
     if (storage === "packed") git(world.root, ["repack", "-a", "-d"]);
     assert.equal(verify(world).carrier, world.carrier);
 
@@ -658,7 +656,7 @@ for (const storage of ["fresh", "packed"]) {
     const emptyObjects = path.join(world.root, "empty-objects");
     mkdirSync(faultBin);
     mkdirSync(emptyObjects);
-    const archiveEnv = { ...process.env, GIT_OBJECT_DIRECTORY: emptyObjects };
+    const archiveEnv = { ...gitFixtureEnv(), GIT_OBJECT_DIRECTORY: emptyObjects };
     delete archiveEnv.GIT_ALTERNATE_OBJECT_DIRECTORIES;
     const unreadableArchive = spawnSync(realGit, ["-C", world.root, "archive", world.carrier], {
       env: archiveEnv, encoding: "utf8"
