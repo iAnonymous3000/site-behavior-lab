@@ -27,6 +27,7 @@ const CRATES_IO_SOURCES = new Set([
 ]);
 
 const CRATES_IO_ADBLOCK_URL = "https://crates.io/api/v1/crates/adblock";
+const NODE_RELEASES_URL = "https://nodejs.org/dist/index.json";
 const NPM_PLAYWRIGHT_URL = "https://registry.npmjs.org/playwright/latest";
 const NPM_TLDTS_URL = "https://registry.npmjs.org/tldts/latest";
 const NPM_PDFJS_URL = "https://registry.npmjs.org/pdfjs-dist/latest";
@@ -138,14 +139,15 @@ function chromiumDescriptor(payload, label) {
 }
 
 async function localPins() {
-  const [cargoLock, packageSource, packageLockSource, corePackageSource, installedBrowsersSource, seccompProfileSource] =
+  const [cargoLock, packageSource, packageLockSource, corePackageSource, installedBrowsersSource, seccompProfileSource, nodePin] =
     await Promise.all([
       readFile(path.join(ROOT, "tools", "adblock-wasm", "Cargo.lock"), "utf8"),
       readFile(path.join(ROOT, "package.json"), "utf8"),
       readFile(path.join(ROOT, "package-lock.json"), "utf8"),
       readFile(path.join(ROOT, "node_modules", "playwright-core", "package.json"), "utf8"),
       readFile(path.join(ROOT, "node_modules", "playwright-core", "browsers.json"), "utf8"),
-      readFile(path.join(ROOT, "scripts", "playwright-seccomp-profile.json"), "utf8")
+      readFile(path.join(ROOT, "scripts", "playwright-seccomp-profile.json"), "utf8"),
+    readFile(path.join(ROOT, ".node-version"), "utf8")
     ]);
 
   const packageJson = parseJson(packageSource, "package.json");
@@ -186,6 +188,7 @@ async function localPins() {
   }
 
   return {
+    node: requiredString(nodePin.trim(), ".node-version"),
     adblock: resolvedAdblockVersion(cargoLock),
     playwright,
     chromium: chromiumDescriptor(installedBrowsers, "installed playwright-core/browsers.json"),
@@ -223,8 +226,28 @@ async function fetchJson(label, url) {
   throw new Error(`${label} lookup failed after ${FETCH_ATTEMPTS} attempts: ${lastError instanceof Error ? lastError.message : lastError}`);
 }
 
-async function upstreamVersions(pinnedPlaywright) {
+// The release index includes other major lines and prereleases. Its order
+// is not a version comparison. Reject a stale index missing the local pin.
+export function latestNodeInLine(releases, pinned) {
+  const prefix = `v${major(pinned)}.`;
+  if (!Array.isArray(releases) || !releases.some(entry => entry?.version === `v${pinned}`)) {
+    throw new Error("Node release index does not contain the pinned version.");
+  }
+  let latest = pinned;
+  for (const entry of releases) {
+    if (typeof entry?.version !== "string" || !entry.version.startsWith(prefix)) continue;
+    const candidate = entry.version.slice(1);
+    if (!STABLE_SEMVER_PATTERN.test(candidate)) continue;
+    const [, minor, patch] = candidate.split(".").map(Number);
+    const [, bestMinor, bestPatch] = latest.split(".").map(Number);
+    if (minor > bestMinor || (minor === bestMinor && patch > bestPatch)) latest = candidate;
+  }
+  return latest;
+}
+
+async function upstreamVersions(pinnedPlaywright, pinnedNode) {
   const [
+    nodeReleases,
     adblockPayload,
     playwrightPayload,
     tldtsPayload,
@@ -234,6 +257,7 @@ async function upstreamVersions(pinnedPlaywright) {
     taggedSeccompProfile,
     chromePayload
   ] = await Promise.all([
+    fetchJson("Node release index", NODE_RELEASES_URL),
     fetchJson("crates.io adblock", CRATES_IO_ADBLOCK_URL),
     fetchJson("npm playwright", NPM_PLAYWRIGHT_URL),
     fetchJson("npm tldts", NPM_TLDTS_URL),
@@ -248,6 +272,7 @@ async function upstreamVersions(pinnedPlaywright) {
     throw new Error("Chrome VersionHistory must return exactly one Linux stable version.");
   }
   return {
+    node: latestNodeInLine(nodeReleases, pinnedNode),
     adblock: requiredString(adblockPayload?.crate?.max_stable_version, "crates.io adblock stable version"),
     playwright: requiredString(playwrightPayload?.version, "npm playwright latest version"),
     taggedChromium: chromiumDescriptor(taggedBrowsersPayload, `Playwright v${pinnedPlaywright} browsers.json`),
@@ -275,6 +300,14 @@ const POLICY_PDF_LIBRARY_ACTION =
 
 export function driftRows(pinned, upstream) {
   return [
+    {
+      component: "Node.js",
+      pinned: pinned.node,
+      upstream: upstream.node,
+      drift: pinned.node !== upstream.node,
+      actionable: pinned.node !== upstream.node,
+      action: "Review the new release on the pinned major line. Update .node-version, CI and the container runtime and byte pins together."
+    },
     {
       component: "adblock-rust",
       pinned: pinned.adblock,
@@ -368,6 +401,8 @@ ${table}
 
 ${preload ? `**Chromium HSTS preload window.** ${preload.message}\n\n` : ""}${actions}
 
+The Node.js check compares \`.node-version\` with the latest stable release on the same major line in the [Node release index](https://nodejs.org/dist/index.json).
+
 The adblock version comes from the exact resolved package in \`tools/adblock-wasm/Cargo.lock\`. The Playwright and tldts npm pins must match exactly across \`package.json\`, \`package-lock.json\`, and the resolved lockfile packages. pdfjs-dist and undici, which read and fetch the policy PDFs the privacy-policy detector cross-checks, are compared at the version \`package-lock.json\` resolves, since \`package.json\` declares pdfjs-dist as a range. The bundled browser comes from the integrity-checked Playwright package and must match \`playwright-core/browsers.json\` at the exact pinned Playwright Git tag. The Docker seccomp profile must likewise match \`utils/docker/seccomp_profile.json\` at that tag. Chrome Stable is the Linux consumer stable channel from Google's VersionHistory API and is compared by major version only.
 
 Only rows marked \`upgrade available\` open or reopen the maintenance issue. The browser comparison is informational. The scanner takes Chromium upgrades through stable Playwright releases.
@@ -396,7 +431,7 @@ async function publishOutputs(report, reportPath, hasDrift, driftCount) {
 async function main() {
   const { reportPath } = parseArguments(process.argv.slice(2));
   const pinned = await localPins();
-  const upstream = await upstreamVersions(pinned.playwright);
+  const upstream = await upstreamVersions(pinned.playwright, pinned.node);
   if (
     pinned.chromium.version !== upstream.taggedChromium.version ||
     pinned.chromium.revision !== upstream.taggedChromium.revision

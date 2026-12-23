@@ -693,9 +693,9 @@ Given the same source and artifact bytes, it serializes identically. Static
 evidence lists every output file with its byte length and SHA-256 and validates
 `deployment.json`. Container evidence records the exact local image ID, rootfs
 layer IDs, OCI source/revision labels, architecture, size, embedded runtime
-build commit, the independently executed Node 26.15.1 version, and the asserted
-absence of any package manager in the runtime image (the runner stage strips
-the base's global npm/yarn/corepack). The probes use the exact image ID with
+build commit and the independently executed Node 26.15.1 version. The runner
+strips the global Node package managers. The evidence probe verifies the
+absence of an npm executable on PATH. The probes use the exact image ID with
 pulling and networking disabled, a read-only root filesystem, every capability
 dropped, and no-new-privileges.
 

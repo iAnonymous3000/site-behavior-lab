@@ -6,16 +6,7 @@
   },
   "include": [
     "cloudflare/**/*.ts",
-    "investigation/core/**/*.ts",
-    "lib/compare-reports.ts",
-    "lib/domain-utils.ts",
-    "lib/durable-restart-control-auth.ts",
-    "lib/durable-restart-control-store.ts",
-    "lib/fingerprint-observer.ts",
-    "lib/report-url.ts",
-    "lib/scan-runtime.ts",
-    "lib/types.ts",
-    "lib/url-normalization.ts"
+    "investigation/core/**/*.ts"
   ],
   "exclude": [
     "node_modules",

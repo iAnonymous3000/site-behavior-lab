@@ -402,8 +402,14 @@ test("container images exclude transient configs, local secrets, and Rust build 
   const dockerignore = readFileSync(path.join(ROOT, ".dockerignore"), "utf8");
   const gitignore = readFileSync(path.join(ROOT, ".gitignore"), "utf8");
   assert.match(dockerignore, /^wrangler\.container\.generated\.\*\.jsonc$/m);
-  assert.match(dockerignore, /^\.dev\.vars$/m);
-  assert.match(dockerignore, /^\.dev\.vars\.\*$/m);
+  const patterns = dockerignore.split(/\r?\n/);
+  for (const file of [".env", ".env.*", ".dev.vars", ".dev.vars.*", "*.pem", "*.key", "*.crt", "*.p12", "*.har", "*.trace.zip", "*.log"]) {
+    assert.ok(patterns.includes("**/" + file), `exclude nested ${file}`);
+  }
+  for (const file of [".env", ".dev.vars"]) {
+    assert.ok(patterns.indexOf("!" + file + ".example") > patterns.indexOf("**/" + file + ".*"));
+  }
+  assert.ok(patterns.indexOf("!calibration/*/label-sealing-public-key.pem") > patterns.indexOf("**/*.pem"));
   assert.match(dockerignore, /^tools\/adblock-wasm\/target$/m);
   assert.match(dockerignore, /^tools\/trust-kernel\/target$/m);
   assert.match(gitignore, /^\.dev\.vars$/m);

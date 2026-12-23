@@ -496,10 +496,9 @@ function containerRuntimeVersion(root, dockerBin, imageId, executable, expectedV
 }
 
 /**
- * The runtime image must ship no package manager: the base's global npm
- * bundles its own tar, undici, and sigstore copies, so the runner stage
- * removes the whole global toolchain and this probe fails closed if any npm
- * binary ever answers from the exact tested image again.
+ * The runner strips the global Node package managers. This probe checks
+ * specifically for npm on PATH. The base's npm bundles its own copies
+ * of tar, undici and sigstore.
  */
 function containerPackageManagerAbsence(root, dockerBin, imageId) {
   const args = [

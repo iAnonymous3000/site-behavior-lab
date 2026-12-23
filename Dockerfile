@@ -1,7 +1,7 @@
 ARG SITE_BEHAVIOR_LAB_BUILD_COMMIT=""
 ARG SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF=""
 
-# Keep one literal, immutable external base so Docker Dependabot can update it.
+# Keep the sole external base immutable. Update it with the Playwright pin.
 # lib/toolchain-provenance.test.ts ties this tag to package.json and requires
 # the digest, preventing the runtime image from drifting behind the scanner.
 FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS playwright-base
@@ -127,9 +127,9 @@ FROM playwright-base AS runner-base
 # image's global package managers (their bundled tar, undici, and sigstore
 # copies are exactly the kind of fixed-upstream vulnerable code this image
 # would otherwise ship without ever executing) and the WebKit-only GStreamer
-# "bad" plugin set that the Chromium-only scanner never loads. The build stage
-# above still uses the base's npm; this stage must end with no package manager
-# at all, and container release evidence independently asserts that absence.
+# "bad" plugin set that the Chromium-only scanner never loads. The build uses
+# npm. The runner removes the global Node package managers, and release
+# evidence checks that the tested image has no runnable npm on its PATH.
 #
 # Pin security updates from the fixed Ubuntu snapshot. The glibc and D-Bus
 # versions address CVE-2026-136270 and CVE-2026-143951. Both packages from
@@ -276,7 +276,7 @@ ENV UV_THREADPOOL_SIZE=16
 
 COPY --from=build /app/package.json /app/package-lock.json ./
 COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/.next ./.next
+COPY --from=build --chown=pwuser:pwuser /app/.next ./.next
 COPY --from=build /app/lib/adblock-wasm ./lib/adblock-wasm
 COPY --from=build /app/lib/trust-kernel-wasm ./lib/trust-kernel-wasm
 COPY --from=build /app/lib/og-fonts ./lib/og-fonts
@@ -306,7 +306,7 @@ COPY --from=build /app/next.config.mjs ./next.config.mjs
 # Next process. pwuser ships with the Playwright base image; .next needs
 # ownership because `next start` writes .next/cache.
 RUN mkdir -p /var/lib/site-behavior-lab/reports \
-  && chown -R pwuser:pwuser /var/lib/site-behavior-lab/reports /app/.next
+  && chown pwuser:pwuser /var/lib/site-behavior-lab/reports
 VOLUME ["/var/lib/site-behavior-lab/reports"]
 USER pwuser
 

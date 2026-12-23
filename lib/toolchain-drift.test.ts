@@ -7,9 +7,11 @@ import { pathToFileURL } from "node:url";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "./legacy-methodology";
 
 type ToolchainDriftHelpers = {
+  latestNodeInLine(releases: unknown, pinned: string): string;
   assertPinnedSeccompProfile(playwrightVersion: string, localProfile: unknown, taggedProfile: unknown): void;
   driftRows(
     pinned: {
+      node: string;
       adblock: string;
       playwright: string;
       chromium: { version: string };
@@ -18,6 +20,7 @@ type ToolchainDriftHelpers = {
       undici: string;
     },
     upstream: {
+      node: string;
       adblock: string;
       playwright: string;
       chromeStable: string;
@@ -140,6 +143,7 @@ test("Playwright's seccomp profile stays locked to the exact package tag", async
 test("a browser major ahead of or behind Chrome Stable is informational", async () => {
   const { driftRows, markdownReport } = await helpers;
   const versions = {
+    node: "26.15.1",
     adblock: "0.13.7",
     playwright: "1.66.0",
     tldts: "7.6.8",
@@ -166,10 +170,21 @@ test("a browser major ahead of or behind Chrome Stable is informational", async 
   }
 });
 
+test("Node drift follows only stable releases on the pinned line and rejects a stale index", async () => {
+  const { latestNodeInLine } = await helpers;
+  const versions = ["v27.0.0", "v26.10.10", "v26.9.12", "v26.11.0-rc.1", "v26.10.9", "v25.99.0"];
+  const releases = versions.map(version => ({ version }));
+  assert.equal(latestNodeInLine(releases, "26.9.12"), "26.10.10");
+  assert.equal(latestNodeInLine(releases.reverse(), "26.10.10"), "26.10.10");
+  assert.throws(() => latestNodeInLine(releases, "26.11.0"), /pinned version/);
+  assert.throws(() => latestNodeInLine(null, "26.9.12"), /release index/);
+});
+
 test("supported package upgrades remain actionable", async () => {
   const { driftRows } = await helpers;
   const rows = driftRows(
     {
+      node: "26.15.1",
       adblock: "0.13.1",
       playwright: "1.60.0",
       chromium: { version: "148.0.0.0" },
@@ -178,6 +193,7 @@ test("supported package upgrades remain actionable", async () => {
       undici: "8.11.2"
     },
     {
+      node: "26.16.0",
       adblock: "0.13.2",
       playwright: "1.61.1",
       chromeStable: "150.0.0.0",
@@ -190,6 +206,7 @@ test("supported package upgrades remain actionable", async () => {
   assert.deepEqual(
     rows.map((row) => [row.component, row.actionable]),
     [
+      ["Node.js", true],
       ["adblock-rust", true],
       ["Playwright", true],
       ["Bundled Chromium / Chrome Stable (Linux)", false],
@@ -235,6 +252,7 @@ test("pdf.js and undici drift at the version the lock resolves and move only thr
 
   const rows = driftRows(
     {
+      node: "26.15.1",
       adblock: "0.13.3",
       playwright: "1.63.0",
       chromium: { version: "153.0.8010.12" },
@@ -243,6 +261,7 @@ test("pdf.js and undici drift at the version the lock resolves and move only thr
       undici: "8.11.2"
     },
     {
+      node: "26.15.1",
       adblock: "0.13.3",
       playwright: "1.63.0",
       chromeStable: "153.0.8010.70",

@@ -174,7 +174,7 @@ stale package ledger.
    sync. For a local OS-only inventory you can build a smaller image. Keep
    the complete `playwright-base`, `runner-base` and `runner` stages, including
    the Node executable checks, labels, environment and purge step. Omit the
-   `COPY --from=build` lines and create `/app/.next` before `chown`.
+   copies from the build stage, including the owned `.next` copy.
 2. Scan the image with Trivy v0.77.0 using the CI license scanner, OS
    package types and every package. The inventory producer rejects non-OS
    package results. The smaller image cannot provide deployment evidence.

@@ -55,10 +55,17 @@ docker build \
   -t site-behavior-lab .
 docker run --rm -p 127.0.0.1:3000:3000 \
   --env-file .env.production \
+  --security-opt seccomp=scripts/playwright-seccomp-profile.json \
+  -e SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX=1 \
   -v site-behavior-lab-reports:/var/lib/site-behavior-lab/reports \
   site-behavior-lab
 ```
-A reverse proxy on another host needs a private interface binding and a
+The explicit sandbox setting overrides the local development default in
+the environment file. After starting, check that `/api/health` shows
+`checks.chromiumSandbox` as `enabled` and complete an authorized test visit
+on this host. If Chromium cannot start, check user namespaces and the
+reviewed seccomp profile before opening access.
+
 firewall that permits only that proxy. During a graceful server shutdown,
 allow for an active online investigation to drain within its 12-minute
 budget. A shorter platform grace period can interrupt it.

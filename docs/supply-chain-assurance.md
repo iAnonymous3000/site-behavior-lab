@@ -46,9 +46,9 @@ Both fixed and unfixed HIGH/CRITICAL Trivy findings fail their jobs. Scanner
 steps continue only far enough to upload machine-readable JSON; explicit final
 steps turn every scanner, JSON-validation, or artifact-upload failure back into
 a blocking result. Action caches are disabled and database updates are
-mandatory. The first real GitHub run still has to prove outbound advisory/DB
-access and the current absence of findings; static workflow tests cannot supply
-that receipt.
+mandatory. Static workflow tests cannot demonstrate access to advisory
+services or current databases. Each run records the findings and the
+outcome of those checks for the revision and databases it used.
 
 When an Ubuntu scan fails, CI compares the image's installed package versions
 with Canonical's releases for Ubuntu 24.04. An outdated package requires an
@@ -99,8 +99,12 @@ Keep the prior recording and its inputs together.
 ## Third-party inventory
 
 `THIRD_PARTY_INVENTORY.json` is generated deterministically from
-`package-lock.json`, both checked Cargo files, the pinned 31-list metadata, and
-the canonical `scripts/github-cli-build-tool-manifest.json` declaration.
+`package-lock.json`, the Cargo locks and manifests of both Rust workspaces
+(adblock-wasm and trust-kernel, including the kernel and Wasm crates),
+the pinned 31-list metadata and `scripts/github-cli-build-tool-manifest.json`.
+Shared crates are counted once when their source, version and checksum agree.
+For npm aliases the inventory uses the package's name and retains the
+installation path from the lockfile.
 `npm run supply-chain:third-party:check` recomputes it and rejects byte drift.
 It records the evidence present in those files, including package versions,
 registry integrity/checksums, filter URLs, byte counts, and SHA-256 identities.
@@ -141,15 +145,12 @@ The inventory is deliberately not named a notices file. Cargo.lock proves no
 licenses for its 79 third-party packages, and the filter metadata proves no
 licenses for its 31 sources; those entries remain `UNKNOWN`.
 
-No human license review has been performed. The third-party items are
-inventoried with the licenses their own metadata declares, and CI checks the
-committed inventory by machine against the files it is generated from, so a
-new or bumped dependency cannot merge without its inventory row. A declared
-license is evidence of what a package says about itself. It is not a legal
-conclusion. Nobody has located authoritative terms for the `UNKNOWN` entries,
-decided redistribution, notice or source-offer obligations, or collected
-license texts. Release 1.0 does not require that review and does not claim
-it.
+No human license review has been performed. CI checks each entry against
+the inventory inputs. The generator reads filter metadata only. It does
+not parse license statements inside the bundled filter lists. An
+`UNKNOWN` row leaves the terms unresolved even when a list contains a
+license header. Release 1.0 makes no claim that redistribution terms,
+attribution or source requirements have been reviewed.
 
 Until 2026-11-11 the repository carried `THIRD_PARTY_REVIEWS.json`, a ledger
 with one row per inventory item for a human determination, and a 1.0 release
@@ -157,7 +158,7 @@ gate that required every runtime row to be reviewed. No row was ever
 reviewed. The gate and the ledger were removed together, because a gate whose
 only evidence is one maintainer's sign-off adds no independent assurance.
 The inventory records the runtime and development split:
-89 of the 246 npm entries are not marked
+89 of the 240 npm entries are not marked
 development-only in `package-lock.json`.
 
 ## Exact container OS-package inventory
@@ -225,21 +226,26 @@ The `container-image-licensing` gate, which asked an operator to attest that
 the review was complete and every distribution obligation met, was removed
 the same day. Release 1.0 therefore requires no license review of the image,
 by row or by attestation, and none has been performed. The ledger and its CI
-check remain because two other things depend on them. The check is the only step that fails CI when the final
-image's OS package set differs from the committed rows. And the research
-programme's measurement-candidate binding digest-binds the ledger, as
-described below.
+check remain in use. CI checks the OS package identities and upstream
+versions against the committed rows. The research programme's
+measurement-candidate binding includes the ledger digest.
 
 The initial 512 unreviewed rows were mechanically seeded from a
 checksum-verified Trivy v0.70.0 scan of the digest-pinned Playwright base, with
 the two packages explicitly purged by the runtime Dockerfile removed. That
-bootstrap is not trusted as final-image proof: every CI run rescans the actual
-smoke-tested final image and fails if its exact package evidence differs.
+bootstrap did not establish the contents of a final image. CI rescans the
+smoke-tested image. The ledger uses Trivy's upstream version. An Ubuntu
+revision or epoch change alone need not change the ledger. Inspect the
+Dockerfile pins and the separate, unsigned `container-package-notices.json`
+for installed distribution versions. The signed inventory binds the
+specific image identity.
 
-This ledger covers OS package-manager records. It does not claim that arbitrary
-unmanaged Chromium/Playwright files are OS packages, replace the source
-inventory for npm/Cargo/filter inputs, or by itself prove that distribution
-obligations are satisfied. A reviewed row must record a substantive
+The ledger covers OS package-manager records. Both the OS ledger and the
+source inventory omit the separately installed Node executable. The
+Dockerfile checks its architecture-specific SHA-256 before running it.
+The scheduled drift report compares `.node-version` with stable releases
+on the same major line in the [Node release index](https://nodejs.org/dist/index.json).
+These checks do not decide distribution obligations. A reviewed row must record a substantive
 determination with at least one authoritative license-evidence reference,
 including when no distribution obligations apply. Any obligations use
 separate structured dispositions and evidence references. No release reads

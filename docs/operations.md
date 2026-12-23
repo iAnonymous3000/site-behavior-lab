@@ -224,6 +224,8 @@ docker build \
   -t site-behavior-lab .
 docker run --rm -p 127.0.0.1:3000:3000 \
   --env-file .env.production \
+  --security-opt seccomp=scripts/playwright-seccomp-profile.json \
+  -e SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX=1 \
   -v site-behavior-lab-reports:/var/lib/site-behavior-lab/reports \
   site-behavior-lab
 ```

@@ -347,7 +347,7 @@ test("every step that runs apt-get update reads Ubuntu's archive at one fixed pa
   // unless the indexes apt then fetched came from there. apt's own
   // --snapshot option is refused: in this base it leaves the live mirrors'
   // indexes in place on linux/amd64 and is silently ignored on linux/arm64
-  // (measured 2026-11-10; the Dockerfile's comment has the detail).
+  // (measured 2026-11-10, detailed in docs/toolchain-epoch.md).
   const commands = source("Dockerfile")
     .split("\n")
     .filter((line) => !line.startsWith("#"))

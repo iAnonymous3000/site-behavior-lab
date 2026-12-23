@@ -52,6 +52,7 @@ const pagesBasePath = isStaticExport
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   outputFileTracingRoot: process.cwd(),
   env: {
     NEXT_PUBLIC_SITE_BEHAVIOR_LAB_STATIC_EXPORT: isStaticExport ? "1" : "0",

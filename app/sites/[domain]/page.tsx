@@ -35,6 +35,7 @@ import "@/app/_design/record.css";
 import "@/app/_design/site.css";
 
 export const dynamic = "force-static";
+export const dynamicParams = false;
 
 export async function generateStaticParams() {
   const { entries } = await loadCorpusOverview();

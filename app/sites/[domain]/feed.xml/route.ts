@@ -6,6 +6,7 @@ import { plural } from "@/lib/text-format";
 import { siteBaseUrl } from "@/lib/site-url";
 
 export const dynamic = "force-static";
+export const dynamicParams = false;
 
 /**
  * Per-domain Atom feed: the same reviewed corpus entries the site history page
