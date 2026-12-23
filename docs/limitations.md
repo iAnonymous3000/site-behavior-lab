@@ -716,6 +716,11 @@ Separately, the scanner uncloaks CNAME-disguised trackers (third parties hidden 
 
 Advertising-pixel event decoding reads the events Meta/TikTok/X pixels fire from the request itself; standard-vocabulary event names are stored verbatim and site-defined names are generalized to "custom event", while populated advanced-matching identifier fields are detected by checking that a known identifier parameter carries a non-empty value; the value is inspected only transiently in memory and never persisted, exposed, semantically interpreted, or hash-validated (the platforms document the values as hashed; that is not verified). Because the visit is passive and not logged in, advanced-matching identifiers usually appear only on interaction-gated flows (checkout, sign-in, form submit), so a passive visit reports the events fired far more often than the identifiers attached. A multipart form body, the shape a page's `FormData` beacon sends, is read field by field; one the decoder cannot read completely (a file part, an unexpected part header, or broken framing) keeps the fields it did read and is recorded as a decoding gap rather than as a body with no events.
 
+From `sbl-v3.33.0` the GA4 and Adobe decoders exclude digits embedded
+in unrelated words when reading scroll-depth labels. Older percentages
+may reflect a product name such as `ga4_scroll_depth`. The stored summary
+cannot reconstruct the original label. Compare like scanner versions.
+
 From `sbl-v3.33.0` the Google Ads decoder reads the fields inside an
 [enhanced conversions envelope](https://support.google.com/google-ads/answer/15097349).
 Earlier email labels could come from a version marker, another field or a

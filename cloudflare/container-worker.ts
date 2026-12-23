@@ -6,15 +6,13 @@
 // carried this line and every other worker inherited it by accident; deleting
 // that file broke the app typecheck.
 
-// Front Worker for the Cloudflare Containers deployment of the full Node/Playwright
-// scanner, the path that runs *live* Brave Shields (tried-vs-blocked). It runs the
-// repo Dockerfile as a Cloudflare Container and forwards requests to it.
+// Edge entry point for the Node/Playwright scanner in Cloudflare Containers.
 //
 // This Worker is the edge enforcement point: before a scan reaches the container's
 // real Chromium it applies access-token and Turnstile gating plus an atomic
 // SQLite quota in the scanner Durable Object. Report reads are charged a read
-// quota in the same Durable Object before they are forwarded. Everything else
-// (health, CORS preflight outside the report API) forwards straight through.
+// quota in the same Durable Object. Health is burst-limited and overlaid
+// here. Several routes, including scan preflights, terminate at the edge.
 //
 // Deployed from wrangler.container.jsonc. This is now the only scanner worker:
 // the Browser Run worker it once sat beside was deleted on 2026-07-24.
@@ -138,10 +136,8 @@ import {
   REQUEST_BODY_OPERATION_TIMEOUT_MS,
   assertJsonContentType,
   assertTurnstileToken,
-  comparisonModeCount,
   constantTimeEqual,
   formatPublicScanRetryAfter,
-  MULTIPLE_COMPARISON_MODES_MESSAGE,
   openScanBlockedForMissingTurnstile,
   probeTurnstileConfiguration,
   publicClientHash,
@@ -153,11 +149,6 @@ import {
   scanTokenCost,
   withPublicScanAccessCheck
 } from "../lib/edge-scan-gate";
-import {
-  distinctV3ComparisonAxes,
-  tooManyV3ComparisonsMessage,
-  v3MaxComparisons
-} from "../lib/v3/comparison-limits";
 import { investigateQuota, undoBusyInvestigation, type InvestigationCharge } from "../lib/v3/online/budget";
 import { EXIT_PATH, exitResponse } from "../lib/v3/online/location";
 import { publicMcp } from "../lib/v3/cases/mcp";
@@ -2965,7 +2956,7 @@ export default {
     // container's own scan form (which has no Turnstile site key for this host
     // and so cannot scan). /api/*, /reports/:id, /_next/* and the rest still
     // serve from the container, so shared report links keep working.
-    if (request.method === "GET" && decodedPathname === "/") {
+    if ((request.method === "GET" || request.method === "HEAD") && decodedPathname === "/") {
       const frontDoor = frontDoorOrigin(env);
       if (frontDoor) {
         return Response.redirect(frontDoor, 302);
@@ -3055,7 +3046,7 @@ export default {
       });
     }
 
-    if (investigation && !isV3ScanSubmission) return new Response(null, { status: 405, headers: { allow: "POST, OPTIONS" } });
+    if (submissionRoute && !isV3ScanSubmission) return new Response(null, { status: 405, headers: { allow: "POST, OPTIONS" } });
     if (isV3ScanSubmission) {
       let body: string | null;
       let charge: InvestigationCharge | undefined;
@@ -3083,7 +3074,7 @@ export default {
       } catch (error) {
         return gateErrorResponse(error, request, env);
       }
-      const forwardedHeaders = scanForwardHeaders(request.headers);
+      const forwardedHeaders = new Headers(request.headers);
       const forwardedUrl = new URL(request.url);
       forwardedUrl.pathname = investigation ? INVESTIGATION_PATH : "/api/v3/scan";
       let admitted: { scope: Intent | null; charge?: InvestigationCharge } | undefined;
@@ -3106,6 +3097,9 @@ export default {
       return forwardToContainer(forwarded, env, undefined, admitted);
     }
 
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
+      return new Response(null, { status: 405, headers: { allow: "GET, HEAD, OPTIONS" } });
+    }
     return forwardToContainer(request, env);
   }
 } satisfies ExportedHandler<Env>;
@@ -3910,21 +3904,6 @@ function durableUnavailableResponse(request: Request, env: Env): Response {
   });
 }
 
-function scanForwardHeaders(input: Headers): Headers {
-  const headers = stripDurableScanJobInternalHeaders(input);
-  // These credentials and controls are edge-only even on staging. Never let
-  // them reach Node request logs, preparation code, or report material.
-  headers.delete(DURABLE_REPLAY_FAULT_MODE_HEADER);
-  headers.delete(DURABLE_REPLAY_FAULT_TOKEN_HEADER);
-  headers.delete(SYNTHETIC_MONITOR_TOKEN_HEADER);
-  headers.delete(DURABLE_RESTART_REPORT_ID_HEADER);
-  headers.delete(DURABLE_RESTART_RUN_ID_HEADER);
-  headers.delete(DURABLE_RESTART_AUTHORIZATION_HEADER);
-  headers.delete(SCAN_ADMISSION_CAPABILITY_HEADER);
-  headers.delete(SCAN_ADMISSION_COMMITMENT_HEADER);
-  return headers;
-}
-
 // The name @cloudflare/containers reads in Container.fetch and writes in
 // switchPort.
 const CONTAINER_TARGET_PORT_HEADER = "cf-container-target-port";
@@ -3955,7 +3934,7 @@ async function forwardToContainer(
   }
   // Staging fault controls are edge-only credentials. Strip them centrally on
   // every route so they can never reach Node health, report, asset, or fallback
-  // handlers even if a caller supplies them outside POST /api/scan.
+  // handlers even if a caller supplies them.
   headers.delete(DURABLE_REPLAY_FAULT_MODE_HEADER);
   headers.delete(DURABLE_REPLAY_FAULT_TOKEN_HEADER);
   // The synthetic credential is an edge-only capability on every route, not
@@ -3997,13 +3976,26 @@ async function forwardToContainer(
         getContainer(env.SCANNER).fetch(
           new Request(request, { headers, signal })
         ).then(async response => {
+          // The container SDK can return a plain-text exception as a normal
+          // response. Do not expose its body or mistake it for an app refusal.
+          if ([429, 500, 503].includes(response.status) &&
+              /^text\/plain(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") &&
+              !response.headers.has("x-content-type-options") && !response.headers.has(SLOT_REFUSAL_HEADER)) {
+            void response.body?.cancel().catch(() => {});
+            throw new Error("Container transport failure");
+          }
           if (!investigationAdmitted) return response;
           if (response.headers.has(SLOT_REFUSAL_HEADER)) {
             // Never infer a reversal from a status, body, lost reply or
             // broken stream. Older scanners cannot provide this proof.
             if (response.status === 503 && response.headers.get(SLOT_REFUSAL_HEADER) === "scanner-busy" &&
                 investigationAdmitted.charge) {
-              await getContainer(env.SCANNER).releaseBusyInvestigation(investigationAdmitted.charge);
+              try {
+                await getContainer(env.SCANNER).releaseBusyInvestigation(investigationAdmitted.charge);
+              } catch (error) {
+                // A quota failure cannot undo the scanner's proof of no visit.
+                console.error("Could not restore a refused investigation allowance.", operatorFailureKind(error));
+              }
             }
             const clean = new Response(response.body, response);
             clean.headers.delete(SLOT_REFUSAL_HEADER);
@@ -4016,7 +4008,7 @@ async function forwardToContainer(
       { signal: request.signal, ...(investigationAdmitted ? { timeoutMs: FORWARD_MS } : {}) }
     );
   } catch (error) {
-    console.error("Scanner container forwarding failed before a response could be streamed.", operatorFailureKind(error));
+    if (!request.signal.aborted) console.error("Scanner container forwarding failed before a response could be streamed.", operatorFailureKind(error));
     return containerUnavailableResponse(request, env, true);
   }
 }
@@ -4036,6 +4028,7 @@ function containerUnavailableResponse(request: Request, env: Env, forwarded = fa
       ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
       ...(pdf ? pdfFailureHeaders("container-forward") : {}),
       "content-type": "application/json; charset=utf-8",
+      "x-content-type-options": "nosniff",
       "cache-control": "no-store"
     }
   });
@@ -4177,9 +4170,9 @@ async function patchHealthResponse(response: Response, env: Env, signal?: AbortS
   try {
     health = parseEdgeHealthResponseText(await readEdgeHealthResponseText(response, signal));
   } catch (error) {
-    // The operation deadline and a caller abort classify themselves. Anything
-    // else here is the container's body failing the shared health contract.
-    if (error instanceof EdgeHealthOperationTimeoutError || signal?.aborted) throw error;
+    // Failed transport and non-success responses are availability failures.
+    // Only an unreadable successful response contradicts the health contract.
+    if (!response.ok || error instanceof EdgeHealthOperationTimeoutError || signal?.aborted) throw error;
     throw new EdgeHealthContractError(error);
   }
       const gate = publicScanGateStatus({
@@ -4595,24 +4588,8 @@ async function gateScanRequest(
     throw new EdgeScanGateError(plan.message, plan.status, plan.cause);
   }
   const payload: ScanGatePayload = plan ? plan.raw : parseScanGatePayload(body);
-  // Node refuses a body naming more than one comparison axis, but only after
-  // this gate has already redeemed the Turnstile token and committed the
-  // charge, so a request that could never run still spent the caller's quota.
-  // Refuse it here, before anything is charged, in every mode.
-  if (comparisonModeCount(payload) > 1) {
-    throw new EdgeScanGateError(MULTIPLE_COMPARISON_MODES_MESSAGE, 400);
-  }
-  // The same for a v3 body asking for more comparison arms than the caller may
-  // run: Node refused it only after this gate redeemed the Turnstile token and
-  // charged the quota for every arm. It is refused below with Node's limit and
-  // sentence, in Node's order: after the access check, before any charge.
-  const v3ComparisonCount = distinctV3ComparisonAxes(payload.comparisons, payload).length;
-  const assertV3ComparisonsWithinLimit = (operatorAuthenticated: boolean) => {
-    const limit = v3MaxComparisons(operatorAuthenticated);
-    if (v3ComparisonCount > limit) {
-      throw new EdgeScanGateError(tooManyV3ComparisonsMessage(limit), 400, "request-rejected");
-    }
-  };
+  // Hosted plans validate comparison limits before reaching this point.
+  // Investigations and scheduled rescans accept only their own closed shapes.
   const clientHash = await publicClientHash(request.headers);
   const cost = investigating ? INVESTIGATION_COST : scanTokenCost(plan && "request" in plan ? plan.request : payload);
   const expectedMonitorToken = env.SITE_BEHAVIOR_LAB_SYNTHETIC_MONITOR_TOKEN?.trim();
@@ -4643,7 +4620,6 @@ async function gateScanRequest(
     if (!(await scanAccessTokenMatches(request.headers, expectedToken))) {
       throw new EdgeScanGateError("Unauthorized scan request.", 401, "access-key-required");
     }
-    assertV3ComparisonsWithinLimit(true);
     if (chargeMode === "charge") return null;
     // The non-durable token path continues to use Node's process-local limiter.
     // Durable admission needs the equivalent policy inside the authoritative DO
@@ -4666,7 +4642,6 @@ async function gateScanRequest(
       503
     );
   }
-  assertV3ComparisonsWithinLimit(false);
 
   const rateLimit: PublicScanRateLimitCharge = {
     scope: "public",

@@ -1244,3 +1244,18 @@ test("redaction handles long adversarial URL paths in linear time, preserves all
   assert.ok(lang.length <= 32);
   assert.equal(lang.includes("eyJhbGci"), false);
 });
+
+test("a product label cannot supply a GA4 or Adobe scroll percentage", () => {
+  for (const base of [
+    "https://www.google-analytics.com/g/collect?v=2&tid=G-1&en=",
+    "https://shop.example/b/ss/test/1?pe=lnk_o&pev2="
+  ]) {
+    const decode = (name: string) =>
+      decodeBeaconRequestV3({ url: base + name, thirdParty: true, phase: "passive-load" });
+    const custom = decode("ga4_scroll_depth");
+    assert.ok(custom);
+    assert.deepEqual(custom.scrollDepths, []);
+    assert.ok(!custom.events.includes("scroll_depth"));
+    assert.deepEqual(decode("scrollDepth25")?.scrollDepths, [25]);
+  }
+});

@@ -140,12 +140,9 @@ export function decodeCanonicalPath(pathname: string): string | null {
 }
 
 export function isAdmissionAttempt(method: string, pathname: string): boolean {
+  if (method !== "POST") return false;
   const canonical = decodeCanonicalPath(pathname);
-  if (canonical === null) return method === "POST" || method === "GET";
-  return (
-    (method === "POST" && (canonical === "/api/scan" || canonical === "/api/v3/scan" || canonical === INVESTIGATION_PATH)) ||
-    (method === "GET" && canonical === "/api/scan/admission")
-  );
+  return canonical === "/api/v3/scan" || canonical === INVESTIGATION_PATH;
 }
 
 /** Returns a refusal before the caller reads any body or starts expensive work. */

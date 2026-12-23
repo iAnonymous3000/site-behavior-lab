@@ -350,8 +350,6 @@ test("the activated production synthetic proves v3 scan execution plus remote re
   assert.match(containerWorker, /constantTimeEqual\(suppliedMonitorToken, expectedMonitorToken\)/);
   assert.match(containerWorker, /isProductionSyntheticMonitorToken\(expectedMonitorToken\)/);
   assert.match(containerWorker, /isProductionSyntheticScanPayload\(payload\)/);
-  const scanHeaders = sliceBetween(containerWorker, "function scanForwardHeaders(", "function forwardToContainer(", WORKER);
-  assert.match(scanHeaders, /headers\.delete\(SYNTHETIC_MONITOR_TOKEN_HEADER\)/);
   const centralForwarder = sliceBetween(containerWorker, "function forwardToContainer(", "function frontDoorOrigin(", WORKER);
   assert.match(centralForwarder, /headers\.delete\(SYNTHETIC_MONITOR_TOKEN_HEADER\)/);
 

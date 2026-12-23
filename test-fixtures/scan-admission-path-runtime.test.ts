@@ -39,6 +39,11 @@ export class ScanAdmissionPathHarness extends DurableObject {
   private preflights = 0;
   private peeks = 0;
   private failIngress = false;
+  private pending: "idle" | "pending" | "aborted" | "expired" = "idle";
+
+  cancellationState() {
+    return this.pending;
+  }
 
   ingressState(failNext: boolean) {
     this.failIngress = failNext;
@@ -86,6 +91,20 @@ export class ScanAdmissionPathHarness extends DurableObject {
       realIp: request.headers.get("x-real-ip")
     });
     const route = new URL(request.url).pathname;
+    if (route === "/api/v3/scan" && request.headers.has("x-harness-wait-for-abort")) {
+      this.pending = "pending";
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(() => { this.pending = "expired"; resolve(); }, 25_000);
+        const stop = () => {
+          clearTimeout(timer);
+          this.pending = "aborted";
+          resolve();
+        };
+        if (request.signal.aborted) stop();
+        else request.signal.addEventListener("abort", stop, { once: true });
+      });
+      return Response.json({ ok: false });
+    }
     if (route === "/api/health") {
       return Response.json({
         ok: true, status: "ok", scansAvailable: true, checks: { v3Readiness: "ready" }, capabilities: {}, warnings: [],
@@ -163,6 +182,9 @@ export default {
     if (new URL(incoming.url).pathname === "/__harness/ingress") {
       const stub = scanner.get(scanner.idFromName("cf-singleton-container"));
       return Response.json(await stub.ingressState(incoming.method === "POST"));
+    }
+    if (new URL(incoming.url).pathname === "/__harness/cancellation") {
+      return Response.json(await scanner.get(scanner.idFromName("cf-singleton-container")).cancellationState());
     }
     if (new URL(incoming.url).pathname === "/__harness/state") {
       // getContainer's default instance name.

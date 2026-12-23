@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import ts from "@typescript/typescript6";
 import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
 import {
   ADMISSION_ATTEMPT_MAX_STORED_ROWS,
@@ -223,11 +224,13 @@ test("every address of one IPv6 /64 spends the same attempt bucket", async () =>
   assert.equal(first, await publicClientHash(new Headers({ "cf-connecting-ip": "2001:db8:aaaa:bbbb::2" })));
 });
 
-test("both routes count, including query variants, but polling and preflight do not", () => {
-  for (const url of ["https://s.invalid/api/scan", "https://s.invalid/api/scan?q=1"]) {
+test("both active submission routes count, including query variants, but polling and preflight do not", () => {
+  for (const url of ["https://s.invalid/api/v3/scan", "https://s.invalid/api/v3/investigate?q=1"]) {
     assert.equal(isAdmissionAttempt("POST", new URL(url).pathname), true);
   }
-  assert.equal(isAdmissionAttempt("GET", "/api/scan/admission"), true);
+  assert.equal(isAdmissionAttempt("GET", "/api/scan/admission"), false);
+  assert.equal(isAdmissionAttempt("POST", "/api/scan"), false);
+  assert.equal(isAdmissionAttempt("POST", "/api/%ZZ"), false);
   assert.equal(isAdmissionAttempt("OPTIONS", "/api/scan"), false);
   assert.equal(isAdmissionAttempt("GET", "/api/scan-jobs/id"), false);
 });
@@ -340,9 +343,15 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
       "--dry-run", "--outdir", dir, "--name", "scan-admission-path", "--compatibility-date", "2026-06-19",
       "--compatibility-flags", "nodejs_compat"
     ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
+    const settings = await Promise.all(["wrangler.container.jsonc", "wrangler.container.staging.jsonc",
+      "wrangler.container.watch-staging.jsonc"].map(async file => {
+      const config = ts.parseConfigFileTextToJson(file, await readFile(file, "utf8")).config;
+      return { compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags };
+    }));
+    for (const config of settings.slice(1)) assert.deepEqual(config, settings[0]);
     mf = new Miniflare({
       modules: true, scriptPath: path.join(dir, "scan-admission-path-runtime.test.js"), modulesRoot: dir,
-      compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
+      ...settings[0],
       durableObjects: { SCANNER: { className: "ScanAdmissionPathHarness", useSQLite: true } },
       durableObjectsPersist: false, log: new Log(LogLevel.ERROR),
       // Siteverify lands here, never on the network, and accepts every token.
@@ -447,6 +456,36 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
     assert.deepEqual(final.clientMinuteCharges, [1, 6, 6]);
     assert.equal(final.forwarded.length, 13);
     assert.ok(final.forwarded.slice(7).every((entry) => entry.forwardedFor === null && entry.realIp === null));
+
+    // A real HTTP disconnect must reach the waiting container object, even
+    // after the Worker has consumed and reconstructed the submission body.
+    const controller = new AbortController();
+    const client = fetch(new URL("/api/v3/scan", await mf.ready), {
+      method: "POST", signal: controller.signal,
+      headers: {
+        "content-type": "application/json", "x-harness-wait-for-abort": "1", "x-harness-operator-key": "1",
+        authorization: "Bearer harness-operator-key-0123456789abcdef"
+      },
+      body: JSON.stringify({ url: "https://example.org/" })
+    }).then(response => response.status, () => "disconnected");
+    const waitForState = async (wanted: string) => {
+      let value: unknown;
+      // Local workerd can take around ten seconds to deliver the disconnect.
+      const until = Date.now() + (wanted === "pending" ? 5_000 : 20_000);
+      while (Date.now() < until) {
+        value = await (await mf!.dispatchFetch("https://scanner.invalid/__harness/cancellation")).json();
+        if (value === wanted) return;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      assert.fail(`Expected container to be ${wanted}, got ${value}`);
+    };
+    try {
+      await waitForState("pending");
+    } finally {
+      controller.abort();
+    }
+    assert.equal(await client, "disconnected");
+    await waitForState("aborted");
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });

@@ -6,7 +6,7 @@
   "name": "site-behavior-lab-watch-staging",
   "main": "cloudflare/container-worker.ts",
   "compatibility_date": "2026-06-19",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal", "request_signal_passthrough"],
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,

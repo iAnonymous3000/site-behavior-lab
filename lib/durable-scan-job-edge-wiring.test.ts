@@ -358,7 +358,7 @@ test("Worker keeps the durable coordinator and pump separate from public scan su
   assert.match(source, /stripDurableScanJobInternalHeaders\(request\.headers\)/);
   assert.match(
     source,
-    /function scanForwardHeaders[\s\S]*headers\.delete\(DURABLE_REPLAY_FAULT_MODE_HEADER\)[\s\S]*headers\.delete\(DURABLE_REPLAY_FAULT_TOKEN_HEADER\)/
+    /function forwardToContainer[\s\S]*headers\.delete\(DURABLE_REPLAY_FAULT_MODE_HEADER\)[\s\S]*headers\.delete\(DURABLE_REPLAY_FAULT_TOKEN_HEADER\)/
   );
   assert.match(source, /timeoutMs = 60_000/);
   assert.match(source, /durablePumpRequestSignal\(signal, timeoutMs\)/);

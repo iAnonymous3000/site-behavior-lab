@@ -185,9 +185,9 @@ test("C1/H2: Edge gates decode percent-encoded /api/v3/scan, price v3 comparison
   assert.equal(isAdmissionAttempt("POST", "/api/v3/scan/"), true);
   assert.equal(isAdmissionAttempt("POST", "/%61pi/v%33/sc%61n"), true);
   assert.equal(isAdmissionAttempt("POST", "/%61pi/v%33/sc%61n/"), true);
-  assert.equal(isAdmissionAttempt("POST", "/api/scan"), true);
-  assert.equal(isAdmissionAttempt("POST", "/api/scan/"), true);
-  assert.equal(isAdmissionAttempt("GET", "/api/scan/admission/"), true);
+  assert.equal(isAdmissionAttempt("POST", "/api/scan"), false);
+  assert.equal(isAdmissionAttempt("POST", "/api/scan/"), false);
+  assert.equal(isAdmissionAttempt("GET", "/api/scan/admission/"), false);
   assert.equal(isAdmissionAttempt("OPTIONS", "/api/v3/scan"), false);
   assert.equal(isAdmissionAttempt("OPTIONS", "/api/v3/scan/"), false);
 

@@ -139,6 +139,6 @@ test("the only caller of these helpers records the fault and stops asserting tra
   assert.match(overlay, /throw new EdgeHealthContractError\(error\)/);
   assert.match(
     overlay,
-    /if \(error instanceof EdgeHealthOperationTimeoutError \|\| signal\?\.aborted\) throw error/
+    /if \(!response\.ok \|\| error instanceof EdgeHealthOperationTimeoutError \|\| signal\?\.aborted\) throw error/
   );
 });

@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { test } from "node:test";
 import { loadTsxModule } from "./v3-test-render";
 import { ONLINE_VERSION, SLOT_REFUSAL_HEADER } from "./v3/online/protocol";
@@ -124,13 +122,89 @@ test("caller cancellation rejects dispatch even when the callback ignores it", a
   await assert.rejects(pending, (error: unknown) => error === reason);
 });
 
-test("the public container ingress applies the whole-operation forwarding boundary", async () => {
-  const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
+test("the Worker propagates a client disconnect through a pending dispatch without logging a failure", async t => {
+  const logs = t.mock.method(console, "error", () => {});
+  let received!: (signal: AbortSignal) => void;
+  const dispatched = new Promise<AbortSignal>(resolve => { received = resolve; });
+  const { default: worker } = loadTsxModule<{ default: { fetch(request: Request, env: object): Promise<Response> } }>(
+    "cloudflare/container-worker.ts", { "@cloudflare/containers": { Container: class {}, getContainer: () => ({
+      fetch(request: Request) {
+        received(request.signal);
+        return new Promise<Response>(() => {});
+      }
+    }) } }
+  );
+  const controller = new AbortController();
+  const pending = worker.fetch(new Request("https://scanner.invalid/status", { signal: controller.signal }), { SCANNER: {} });
+  const signal = await dispatched;
+  assert.equal(signal.aborted, false);
+  controller.abort();
+  const response = await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal(response.status, 503);
+  assert.equal(logs.mock.callCount(), 0);
+});
 
-  assert.match(source, /import \{ forwardContainerResponseWithinDeadline \}/);
-  assert.match(source, /return await forwardContainerResponseWithinDeadline\(/);
-  assert.match(source, /\{ signal: request\.signal \}/);
-  assert.match(source, /return containerUnavailableResponse\(request, env\)/);
+test("transport errors are private, health preserves the failure type, and app responses survive", async t => {
+  const logs = t.mock.method(console, "error", () => {});
+  let reply = () => new Response("private infrastructure detail", { status: 500 });
+  let forwarded = 0;
+  const leakedHeaders: string[] = [];
+  const container = {
+    chargeAdmissionAttempt: async () => ({ allowed: true }),
+    chargeReportReadRateLimit: async () => ({ allowed: true }),
+    fetch: async (request: Request) => {
+      forwarded++;
+      for (const name of ["x-staging-fault-mode", "x-staging-fault-token", "x-site-behavior-lab-synthetic-monitor-token",
+        "x-sbl-investigation-admitted", "x-sbl-investigation-refused-before-start", "cf-container-target-port"]) {
+        if (request.headers.has(name)) leakedHeaders.push(name);
+      }
+      return reply();
+    }
+  };
+  const { default: worker } = loadTsxModule<{ default: { fetch(request: Request, env: object): Promise<Response> } }>(
+    "cloudflare/container-worker.ts", { "@cloudflare/containers": { Container: class {}, getContainer: () => container } }
+  );
+  const env = { SCANNER: {}, SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN: "https://sitebehavior.org",
+    SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: "fixture" };
+  const send = (path: string, method = "GET") => worker.fetch(new Request("https://scanner.invalid" + path, {
+    method, headers: { "cf-connecting-ip": "192.0.2.3", "content-type": "application/json", "authorization": "Bearer fixture",
+      "x-staging-fault-mode": "fixture", "x-staging-fault-token": "fixture", "x-sbl-investigation-admitted": "0",
+      "x-sbl-investigation-refused-before-start": "fixture", "cf-container-target-port": "123" },
+    ...(method === "POST" ? { body: JSON.stringify({ url: "https://shop.example/" }) } : {})
+  }), env);
+  for (const method of ["GET", "HEAD"]) {
+    const redirect = await send("/", method);
+    assert.equal(redirect.status, 302);
+    assert.equal(redirect.headers.get("location"), "https://sitebehavior.org/");
+  }
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    const denied = await send("/status", method);
+    assert.equal(denied.status, 405);
+    assert.equal(denied.headers.get("allow"), "GET, HEAD, OPTIONS");
+  }
+  assert.equal(forwarded, 0);
+  for (const status of [429, 500, 503]) {
+    reply = () => new Response("private infrastructure detail", { status });
+    for (const route of ["/status", "/api/v3/scan", "/api/v3/reports/20260101-" + "a".repeat(32) + "/pdf"]) {
+      const result = await send(route, route === "/api/v3/scan" ? "POST" : "GET");
+      assert.equal(result.status, 503, route);
+      assert.equal(result.headers.get("cache-control"), "no-store");
+      assert.equal(result.headers.get("x-content-type-options"), "nosniff");
+      const body = await result.text();
+      assert.doesNotMatch(body, /private infrastructure detail/);
+      if (route.endsWith("/pdf")) assert.equal(result.headers.get("x-sbl-pdf-failure-stage"), "container-forward");
+      if (route.endsWith("/scan")) assert.match(body, /visit.*already|already.*visit/i);
+    }
+    const health = await send("/api/health");
+    assert.equal((await health.json()).reason, "unavailable");
+  }
+  reply = () => new Response("unrecognized", { status: 200 });
+  assert.equal((await (await send("/api/health")).json()).reason, "health-contract");
+  reply = () => new Response("controlled refusal", { status: 503, headers: { "x-content-type-options": "nosniff" } });
+  assert.equal(await (await send("/status")).text(), "controlled refusal");
+  assert.deepEqual(leakedHeaders, []);
+  assert.doesNotMatch(JSON.stringify(logs.mock.calls.map(call => call.arguments)), /private infrastructure detail/);
 });
 
 test("a lost container reply warns only after dispatch and cannot reverse an investigation charge", async t => {
@@ -139,14 +213,18 @@ test("a lost container reply warns only after dispatch and cannot reverse an inv
   const released: unknown[] = [];
   let calls = 0;
   let busy = false;
+  let releaseFailed = false;
   const container = {
     chargeAdmissionAttempt: async () => ({ allowed: true }),
     peekPublicScanRateLimit: async () => ({ allowed: true }),
     investigationQuota: async () => ({ allowed: true, charge }),
-    releaseBusyInvestigation: async (receipt: unknown) => { released.push(receipt); },
+    releaseBusyInvestigation: async (receipt: unknown) => {
+      released.push(receipt);
+      if (releaseFailed) throw new Error("private quota detail");
+    },
     fetch: async () => {
       calls++;
-      if (busy) return new Response(null, { status: 503, headers: { [SLOT_REFUSAL_HEADER]: "scanner-busy" } });
+      if (busy) return new Response("Scanner is busy. No visits ran.", { status: 503, headers: { [SLOT_REFUSAL_HEADER]: "scanner-busy" } });
       throw new Error("private forwarding detail");
     }
   };
@@ -178,8 +256,16 @@ test("a lost container reply warns only after dispatch and cannot reverse an inv
   const unavailable = await send("investigate", intent);
   assert.equal(unavailable.status, 503);
   assert.equal(unavailable.headers.has(SLOT_REFUSAL_HEADER), false);
+  assert.equal(await unavailable.text(), "Scanner is busy. No visits ran.");
   assert.deepEqual(released, [charge]);
-  assert.equal(calls, 3);
+  releaseFailed = true;
+  const refusedAgain = await send("investigate", intent);
+  assert.equal(refusedAgain.status, 503);
+  assert.equal(refusedAgain.headers.has(SLOT_REFUSAL_HEADER), false);
+  assert.equal(await refusedAgain.text(), "Scanner is busy. No visits ran.");
+  assert.deepEqual(released, [charge, charge]);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls.map(call => call.arguments)), /private quota detail/);
+  assert.equal(calls, 4);
 });
 
 test("default container forwarding deadline covers 290s v3 comparison scans without aborting at 180s", async (t) => {

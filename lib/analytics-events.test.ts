@@ -6,6 +6,12 @@ import { GA4_STANDARD_EVENT_NAMES } from "./analytics-event-vocabulary";
 test("scroll depth requires a scroll marker, a depth indicator and one bounded integer", () => {
   const cases: Array<[string, number | null]> = [
     ["scroll_depth_20%", 20],
+    ["ga4_scroll_depth", null],
+    ["scroll_depth_v2", null],
+    ["scroll_3rd_section_percent", null],
+    ["scrollDepth25", 25],
+    ["scroll50percent", 50],
+    ["scroll_tracking_of80", 80],
     ["On scroll_tracking of 25", 25],
     ["infinite_scroll_page_2", null],
     ["scroll_section_3", null],
