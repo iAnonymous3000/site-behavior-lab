@@ -14,6 +14,9 @@ committed constant and a committed post-mortem exactly as they are.
 
 **Status: refuted, by the project's own corpus. No code changed.**
 
+The original pilot's interpretation is superseded. See the
+[pilot review](#pilot-review) for coverage, privacy and labeling corrections.
+
 The committed pilot concluded:
 
 > A sensitivity measurement for `pixel-events` is therefore not obtainable under
@@ -21,12 +24,14 @@ The committed pilot concluded:
 >
 > — `calibration/pixel-events-pilot-2026-07-28/REPORT.md`
 
-That generalises from four sites. Of the pilot's twelve likely-positives, eight
-never served a page (403/429/no status) and the remaining four fired no pixel.
+That generalises from four nominally successful loads. Of the pilot's twelve
+likely positives, eight failed the status check. The other four yielded no
+decoded pixel in the available evidence, including one access-denied page.
 The conclusion drawn was structural: that privacy-respecting conditions suppress
 the behaviour the detector exists to catch.
 
-The committed corpus contradicts it. Filtering every retained run for
+The corpus at commit `657f975d037817435ce7a18138bef78c00dfc968` contradicts it.
+Filtering every run retained at that revision for
 `consentMode: observe` **and** `gpcEnabled: true` **and** a non-empty
 `pixelEvents` array returns **17 runs across 5 distinct hosts and 3 separate
 scan dates**:
@@ -63,13 +68,38 @@ The next pixel preregistration should declare its own arm and cite this
 finding. Caveat carried forward: the five hosts above are `schema=1` rows. The
 decoder module is shared, but they were not re-run under the current build.
 
-**Reproduce:**
+**Reproduce the historical count** in a checkout of `657f975d`. Retention
+changes the input. The same query at `2a9aecf5` returns seven runs across
+three hosts (Home Depot, WebMD and Healthline).
 
 ```bash
 node -e "const fs=require('fs');const files=fs.readdirSync('public/reports').filter(f=>f.endsWith('.json')&&f!=='index.json');let n=0;for(const f of files){const r=JSON.parse(fs.readFileSync('public/reports/'+f,'utf8'));for(const run of [r.run,r.baseline,r.variant].filter(Boolean)){const c=run.conditions||{};if((run.pixelEvents||[]).length&&c.consentMode==='observe'&&c.gpcEnabled===true)n++;}}console.log(n)"
 ```
 
 ---
+
+### Pilot review
+
+On 2026-12-23 we reviewed the July pixel pilot. The original files describe
+what the analyzer consumed. This review changes how we interpret the result.
+
+- The study records `pixel-request-decoder@2`. Six of the eleven loaded
+  hard-negative cases had no third-party row. The labelers received
+  deduplicated method, host, path and count summaries. The prompt already
+  explained how to classify the loader and several unrelated hosts.
+  Agreement on those examples cannot independently validate blinding.
+- One nominally complete positive-stratum visit served a denial at HTTP 200.
+  Counting that case as censored leaves at most 14 usable cases and at least
+  10 censored out of 24, including 9 of 12 in the retail stratum. Two further
+  retail visits warned that worker traffic could be missing. A third did
+  not reach network idle. No negative result in this group establishes
+  absence. The study remains ineligible for accuracy estimates.
+- The raw screenshot archive is withdrawn from the current distribution
+  for privacy. Its historical digest still identifies the original bytes.
+  Study, packet, label and analysis records remain unchanged. The historical
+  runner targets a retired interface and must not be used to collect or
+  republish raw captures. Earlier revisions and release archives still
+  contain original material.
 
 ## F2. The `consent-banner` seam and its drafted label measure different things
 

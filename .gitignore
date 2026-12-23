@@ -27,6 +27,9 @@ junit.xml
 /sbl-report.v3.json
 *.har
 *.trace.zip
+# Calibration captures may contain browser pixels and local metadata.
+/calibration/*/artifacts/
+/calibration/*/artifacts.tar*
 
 # Environment and local secrets
 .env

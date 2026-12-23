@@ -95,9 +95,14 @@ function run(directory, operation, source, args) {
   };
   verify("-queryfile", "query"); // issuer, imprint and original nonce
   verify("-data", "subject"); // independently reconstructed salted subject
-  const text = ts("-reply", "-in", "reply", "-text").toString("ascii");
-  const issued = /^Time stamp: ([A-Z][a-z]{2} +[0-9]{1,2} [0-9:]{8}(?:\.[0-9]+)? [0-9]{4} GMT)$/m.exec(text)?.[1];
-  assert.ok(issued);
+  // The response status can contain free text outside the signed token.
+  // Display only the verified token's TSTInfo and reject ambiguous output.
+  write(at("token"), ts("-reply", "-in", "reply", "-token_out"));
+  const token = ts("-reply", "-in", "token", "-token_in", "-text").toString("utf8");
+  const times = token.split(/\r?\n/).filter(line => line.startsWith("Time stamp: "));
+  assert.equal(times.length, 1);
+  const issued = times[0].slice("Time stamp: ".length);
+  assert.match(issued, /^[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d(?:\.\d+)? \d{4} GMT$/);
   if (seal) save(args[3], { ...packet, response: reply.toString("base64") });
   return { issued, sourceSha256, querySha256: sha(request), responseSha256: sha(reply), trustFileSha256: sha(trust),
     scope: "Timestamp checked against the supplied trust file. No revocation check. Does not certify observations, authorship, capture time or custody." };

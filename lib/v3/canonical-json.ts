@@ -9,6 +9,7 @@ export function canonicalJsonV3(value: unknown): string {
 }
 
 function sortKeys(value: unknown): unknown {
+  if (typeof value === "number" && !Number.isFinite(value)) throw new TypeError("Expected a finite JSON number");
   if (Array.isArray(value)) return value.map(sortKeys);
   if (value && typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>)

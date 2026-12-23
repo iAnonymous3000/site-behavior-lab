@@ -1,5 +1,6 @@
 // Fixed, anonymous edge requests. No site, DNS target, visit, bypass,
 // investigation proof, Turnstile token or durable scan quota is needed.
+import productionKey from "../lib/v3/production-investigation-key.json" with { type: "json" };
 import { createHash, createPublicKey } from "node:crypto";
 import { readResponseJsonWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
 
@@ -39,7 +40,9 @@ export async function monitorInvestigation(fetcher = fetch) {
   await check("investigation public key", "/.well-known/sitebehavior-investigation-key.json", {
     method: "GET"
   }, 200, key => {
-    if (key?.algorithm !== "ECDSA-P256-SHA256" || !/^04[0-9a-f]{128}$/.test(key.publicKey)) return false;
+    if (key?.algorithm !== "ECDSA-P256-SHA256" || key.algorithm !== productionKey.algorithm ||
+        !/^04[0-9a-f]{128}$/.test(key.publicKey) || key.publicKey !== productionKey.publicKey ||
+        key.sha256 !== productionKey.sha256) return false;
     const raw = Buffer.from(key.publicKey, "hex");
     createPublicKey({ format: "jwk", key: { kty: "EC", crv: "P-256",
       x: raw.subarray(1, 33).toString("base64url"), y: raw.subarray(33).toString("base64url") } });

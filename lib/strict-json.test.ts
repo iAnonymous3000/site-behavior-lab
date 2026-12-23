@@ -6,6 +6,13 @@ import {
   StrictJsonError
 } from "./strict-json";
 
+test("strict JSON refuses numeric overflow before evidence is reserialized", () => {
+  for (const wire of ["1e999", "[-1E+999]", '{"status":' + "9".repeat(400) + "}"]) {
+    assert.throws(() => parseStrictJson(wire), StrictJsonError);
+  }
+  assert.deepEqual(parseStrictJson('[1.7976931348623157e308,5e-324,"1e999"]'), [Number.MAX_VALUE, Number.MIN_VALUE, "1e999"]);
+});
+
 test("strict JSON accepts ordinary nested values", () => {
   assert.deepEqual(parseStrictJson('{"a":[1,true,null,{"b":"x"}]}'), { a: [1, true, null, { b: "x" }] });
 });

@@ -52,7 +52,7 @@ export const ASSISTANT_PATTERN = new RegExp(
 );
 
 const TRAILER = /^\s*co-authored-by\s*:\s*(.+?)\s*$/i;
-const GENERATED_LINE = /\bgenerated\s+(?:with|by)\b/i;
+const GENERATED_LINE = /\bgenerated[\s-]+(?:with|by)\b|^\s*(?:assisted|authored|written|co-written|reviewed|implemented)-by\s*:/i;
 
 /**
  * The credits one commit gives an assistant, as readable reasons. Empty when

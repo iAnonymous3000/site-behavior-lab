@@ -552,6 +552,8 @@ test("verification refuses non-canonical, unknown, tampered, or extra archive co
   const receipt = JSON.parse(
     readFileSync(receiptPath, "utf8")
   ) as ControlledReceipt & { unexpected?: boolean };
+  writeFileSync(receiptPath, "\ufeff" + readFileSync(receiptPath, "utf8"));
+  assert.throws(() => module.verifyControlledPublicationDirectory(verifyInput(fixture)));
   receipt.unexpected = true;
   writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 4)}\n`);
   assert.throws(

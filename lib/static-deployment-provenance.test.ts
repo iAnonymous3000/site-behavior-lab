@@ -29,6 +29,18 @@ test("static deployment provenance rejects dirty tracked source even when an exa
   assert.match(result.stderr, /requires a clean Git worktree/);
 });
 
+test("static deployment provenance refuses inputs hidden from git status", async t => {
+  for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+    const repo = await cleanRepository(t);
+    git(repo, ["update-index", flag, "tracked.txt"]);
+    await writeFile(path.join(repo, "tracked.txt"), "changed\n");
+    assert.equal(git(repo, ["status", "--porcelain"]).trim(), "");
+    const result = verify(repo);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /assume-unchanged or skip-worktree/);
+  }
+});
+
 test("static deployment provenance rejects staged and untracked build inputs", async (t) => {
   const stagedRepo = await cleanRepository(t);
   await writeFile(path.join(stagedRepo, "tracked.txt"), "staged source\n");

@@ -58,6 +58,22 @@ test("malformed or interactive hosted plans stop before slots, setup, storage an
   assert.deepEqual(scanLimitStateForTests(), before);
 });
 
+test("verification accepts only finite evidence and actual HTTP status codes or null", () => {
+  assert.throws(() => canonicalJsonV3({ sample: [Number.POSITIVE_INFINITY] }), /finite/);
+  const report = makeSyntheticReportV3();
+  const row = report.leadArm.network[0];
+  assert.ok(row);
+  const original = JSON.stringify(report);
+  for (const status of [0, 99, 1000, 200.5, "200", false, undefined]) {
+    Object.assign(row, { status });
+    const verified = verifyReportV3Json(JSON.stringify(report));
+    assert.equal(verified.ok, false);
+    assert.match(verified.issues.join(" "), /status/);
+  }
+  const invalid = '{"unused":1e999,' + original.slice(1);
+  assert.equal(verifyReportV3Json(invalid).ok, false);
+});
+
 test("verification rejects ambiguous keys before digest checks at every depth", () => {
   const doc = JSON.stringify(makeSyntheticReportV3());
   const result = verifyReportV3Json(doc);

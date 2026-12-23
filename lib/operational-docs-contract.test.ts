@@ -10,6 +10,15 @@ function source(file: string): string {
   return readFileSync(path.join(root, file), "utf8");
 }
 
+test("emergency closure uses the actual Worker gate and covers both submission routes", () => {
+  const guide = source("docs/go-live-public-scanner.md");
+  const rollback = guide.split("## Roll back")[1].split("## Deploy")[0];
+  assert.doesNotMatch(guide, /`SCAN_ACCESS_TOKEN`|npm run cf:container:deploy\s*$/m);
+  for (const term of ["SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN", "authenticated: true", "openAccess: false",
+    "POST /api/v3/scan", "POST /api/v3/investigate", "RELEASE.md#rollback"]) assert.ok(rollback.includes(term));
+  assert.match(source("cloudflare/container-worker.ts"), /env\.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN/);
+});
+
 test("the historical redaction proposal cannot be mistaken for active publication instructions", () => {
   const section = source("docs/scan-report-v2-rfc.md").split("### 9.6 ")[1].split("### 9.7 ")[0];
   assert.match(section, /Superseded[\s\S]*RELEASE.md#what-may-change-in-a-committed-report[\s\S]*corrections-ledger.md#review-workflow/);

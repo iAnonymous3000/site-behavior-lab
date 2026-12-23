@@ -157,10 +157,10 @@ entire frozen frame:
 | `cname-uncloaking` | `observe` | Rates are conditional on desktop visits with GPC disabled under passive consent observation with no consent action. |
 | `privacy-policy` | `observe` | Rates are conditional on desktop visits with GPC disabled under passive consent observation with no consent action. |
 
-The pixel arm is deliberately different: the pilot established that
-sensitivity is not measurable under passive observe plus GPC. A pixel study
-therefore measures only the consent-accepted arm and must never be described as
-an all-visitors sensitivity estimate. “Consent-accepted” is not inferred from
+The pixel study design selects the consent-accepted arm. Its estimates apply
+only to that arm. The [pilot review](calibration-findings.md#pilot-review)
+explains why the pilot cannot establish what is measurable under passive
+observation with GPC. “Consent-accepted” is not inferred from
 the request or a click: a complete pixel case requires the r2 report to record
 an activated accept-all control, `choiceState: "verified"`, and agreement again
 after the bounded reload. Both summary fields are recomputed from the retained

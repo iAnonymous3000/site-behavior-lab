@@ -162,6 +162,7 @@ import { investigateQuota, undoBusyInvestigation, type InvestigationCharge } fro
 import { EXIT_PATH, exitResponse } from "../lib/v3/online/location";
 import { publicMcp } from "../lib/v3/cases/mcp";
 import { KEY_PATH, type Claim } from "../lib/v3/online/signature";
+import productionInvestigationKey from "../lib/v3/production-investigation-key.json";
 import { issueAtEnd, publicSigningKey, signStudy } from "./investigation-issuer";
 import {
   ADMISSION_HEADER, ADMISSION_VERSION, SLOT_REFUSAL_HEADER, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, LEGACY_VERSION, parseInvestigation, type Intent
@@ -625,12 +626,18 @@ export class ScannerContainer extends Container<Env> {
     return this.ctx.storage.transactionSync(() => undoBusyInvestigation(this.ctx.storage.sql, charge, Date.now()));
   }
 
+  private receiptKeyFingerprint() {
+    const origin = this.env.SITE_BEHAVIOR_LAB_INVESTIGATION_EXIT_ORIGIN;
+    return origin && new URL(origin).origin === "https://scan.sitebehavior.org"
+      ? productionInvestigationKey.sha256 : undefined;
+  }
+
   investigationPublicKey() {
-    return publicSigningKey(this.ctx.storage);
+    return publicSigningKey(this.ctx.storage, this.receiptKeyFingerprint());
   }
 
   signInvestigation(input: Claim) {
-    return signStudy(this.ctx.storage, input, this.env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT);
+    return signStudy(this.ctx.storage, input, this.env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT, this.receiptKeyFingerprint());
   }
 
   chargeAdmissionAttempt(input: { clientHash: string }): PublicScanRateLimitResult {

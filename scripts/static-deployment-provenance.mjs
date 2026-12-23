@@ -28,6 +28,11 @@ export function resolveExactStaticDeploymentCommit({ cwd = process.cwd(), env = 
     }
   }
 
+  // git status intentionally skips these entries. A build reads them anyway.
+  const entries = git(cwd, ["ls-files", "-v", "-z"]).split("\0");
+  if (entries.some(entry => /^[a-zS] /.test(entry))) {
+    throw new Error("Static deployment provenance cannot check assume-unchanged or skip-worktree inputs");
+  }
   const status = git(cwd, ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]);
   if (status.trim() !== "") {
     // Name the first offending entries so a refusal in a CI annotation is

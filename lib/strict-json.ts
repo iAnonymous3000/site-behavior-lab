@@ -177,6 +177,11 @@ class JsonScanner {
       if (!isDigit(this.text.charCodeAt(cursor))) throw new StrictJsonError("invalid-json");
       while (isDigit(this.text.charCodeAt(cursor))) cursor += 1;
     }
+    // Native JSON.parse accepts magnitudes outside the finite Number range.
+    // Serializing those results as null would change what the evidence says.
+    if (!Number.isFinite(Number(this.text.slice(this.index, cursor)))) {
+      throw new StrictJsonError("invalid-json");
+    }
     this.index = cursor;
   }
 

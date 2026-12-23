@@ -284,6 +284,16 @@ function classificationProblems(files) {
 
 const scopedFiles = () => DEVELOPMENT_EXCLUSION_SCOPE.flatMap((root) => walk(repoRoot, root));
 
+test("raw calibration captures stay out of the distribution and build context", () => {
+  for (const file of [".gitignore", ".dockerignore"]) {
+    const patterns = readFileSync(path.join(repoRoot, file), "utf8").split("\n").map(x => x.replace(/^\/|\/$/g, ""));
+    for (const pattern of ["calibration/*/artifacts", "calibration/*/artifacts.tar*"]) assert.ok(patterns.includes(pattern));
+  }
+  // An allowlist expansion elsewhere must not silently admit this material.
+  const files = scopedFiles().filter(file => /^calibration\/[^/]+\/artifacts(?:\/|\.tar)/.test(file));
+  assert.equal(files.length, 0, "raw study evidence must be kept outside the public tree");
+});
+
 test("every entry under the scoped roots is read or classified, and no classification is stale", () => {
   const files = scopedFiles();
   assert.ok(files.length > 1000, "the scope walk found the corpus");

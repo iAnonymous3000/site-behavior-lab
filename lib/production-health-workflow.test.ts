@@ -1139,7 +1139,7 @@ test("public health probes use matching imports while the production checkout la
   initFixtureRepo(dir);
   runFixtureGit(dir, ["commit", "--allow-empty", "-qm", "production"]);
   const sources = [
-    "lib/report-pdf-limits.ts", "lib/strict-json.ts", "lib/v3/canonical-json.ts",
+    "lib/report-pdf-limits.ts", "lib/strict-json.ts", "lib/v3/canonical-json.ts", "lib/v3/production-investigation-key.json",
     "scripts/http-response.mjs", "scripts/pdf-text-lib.mjs", "scripts/production-v3-posture.mjs",
     "scripts/monitor-investigation.mjs", "scripts/verify-report-pdf-v3.mjs"
   ];

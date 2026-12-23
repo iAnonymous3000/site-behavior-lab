@@ -71,7 +71,12 @@ ess_cert_id_alg=sha256
   const receipt = JSON.parse(run(0, ...seal));
   assert.equal(receipt.sourceSha256, digest);
   assert.equal(receipt.querySha256, first.querySha256);
-  assert.ok(receipt.issued.includes("GMT"));
+  const token = openssl("ts", "-reply", "-in", "first.tsr", "-token_out");
+  write("signed-token", token);
+  const signedTime = openssl("ts", "-reply", "-token_in", "-in", "signed-token", "-text")
+    .toString("utf8").match(/^Time stamp: (.+)$/m)?.[1];
+  assert.ok(signedTime?.endsWith(" GMT"));
+  assert.equal(receipt.issued, signedTime);
   run(1, ...seal);
   assert.deepEqual(JSON.parse(run(0, "verify", "private-copy", "receipt.json", "root.pem")), receipt);
   run(1, "verify", "different", "receipt.json", "root.pem");

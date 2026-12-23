@@ -1,8 +1,9 @@
-# Linguist attributes only. They tell GitHub which files are generated, for
-# its language statistics and for collapsing them in diffs. Nothing here may
-# change a checked-out byte: many files in this repository are pinned by
-# digest and read as raw bytes, so this file carries no text, eol, filter,
-# diff or merge attribute.
+# Preserve exact evidence bytes on platforms with automatic line ending conversion.
+# Do not normalize historical files or rewrite their stored Git blobs.
+/public/reports/** -text
+/public/v3/** -text
+/public/transparency-log.json -text
+/public/corrections.json -text
 
 # wasm-bindgen output, rebuilt from tools/adblock-wasm/ and vendored here.
 lib/adblock-wasm/sbl_adblock_wasm.js linguist-generated

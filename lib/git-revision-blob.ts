@@ -27,7 +27,11 @@ export function gitObjectExists(root: string, object: string): boolean {
  * blob exists is an error and never an absence.
  */
 export function gitBlobIfPresent(root: string, revision: string, repoPath: string): Buffer | null {
-  if (!gitObjectExists(root, `${revision}:${repoPath}`)) return null;
+  // Only a successful tree read can establish absence. A missing or
+  // unreadable blob referenced by the tree must fail the history check.
+  const listing = runGit(root, ["ls-tree", "--full-tree", "-z", revision, "--", ":(literal)" + repoPath]);
+  if (listing.status !== 0) throw new Error(`Cannot inspect the tree at ${revision}: ${gitError(listing.stderr)}`);
+  if (!listing.stdout.length) return null;
   const result = runGit(root, ["show", `${revision}:${repoPath}`]);
   if (result.status !== 0) {
     throw new Error(`Cannot read ${revision}:${repoPath}: ${gitError(result.stderr)}`);

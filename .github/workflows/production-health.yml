@@ -474,7 +474,7 @@ jobs:
           git cat-file -e "$PROBE_REVISION^{commit}" 2>/dev/null || git fetch --no-tags origin "$PROBE_REVISION"
           mkdir "$RUNNER_TEMP/public-checks"
           git archive "$PROBE_REVISION" \
-            lib/report-pdf-limits.ts lib/strict-json.ts lib/v3/canonical-json.ts \
+            lib/report-pdf-limits.ts lib/strict-json.ts lib/v3/canonical-json.ts lib/v3/production-investigation-key.json \
             scripts/http-response.mjs scripts/pdf-text-lib.mjs scripts/production-v3-posture.mjs \
             scripts/monitor-investigation.mjs scripts/verify-report-pdf-v3.mjs | tar -x -C "$RUNNER_TEMP/public-checks"
 

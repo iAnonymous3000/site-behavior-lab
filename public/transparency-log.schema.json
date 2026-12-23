@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sitebehavior.org/transparency-log.schema.json",
   "title": "Site Behavior Lab publication transparency log",
-  "description": "Append-only hash chain over every published report. Each entry commits to its predecessor, so the head commits to the entire publication history. The chain proves order and integrity; it does not prove existence at a point in time unless a corresponding external anchor is present.",
+  "description": "Append-only hash chain over the historical v1/v2 reports. Published v3 samples have a separate manifest. Each entry commits to its predecessor, so the head commits to the entire publication history. The chain proves order and integrity; it does not prove existence at a point in time unless a corresponding external anchor is present.",
   "type": "object",
   "additionalProperties": false,
   "required": ["$schema", "schemaVersion", "chainAlgorithm", "entryCount", "head", "entries", "anchors"],
@@ -89,7 +89,7 @@
           "type": "string",
           "contentEncoding": "base64",
           "maxLength": 65536,
-          "description": "Proof bytes, inline so the log stays self-contained and verifiable offline."
+          "description": "Inline proof bytes for offline structure checks. A pending proof requires a calendar upgrade and independent verification before making a time claim."
         }
       }
     }

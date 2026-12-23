@@ -146,10 +146,50 @@ test("a report absent from the published index is reported, not silently accepte
   }
 });
 
+test("invalid options never select another source or fall back to the live site", () => {
+  const id = "20260912-" + "a".repeat(32);
+  for (const args of [[id, "--from"], [id, "--from", ""], [id, "--from", "local", "--origin", "https://example.org"],
+    [id, "--origin", "https://example.org/subpath/"], [id, "--origin", "ftp://localhost"],
+    ["https://example.org/reports/" + id + "/#findings"]]) {
+    const result = runCli(args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /source|origin|must be https/);
+    assert.doesNotMatch(result.stderr, /fetch failed|HTTP \d/);
+  }
+});
+
+test("offline evidence distinguishes missing, ambiguous and unreadable supporting files", async t => {
+  const { id, dir } = await fixtureBundle();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const index = path.join(dir, "index.json");
+  rmSync(index);
+  const pair = runCli([id, "--from", dir], dir);
+  assert.equal(pair.status, 2);
+  assert.match(pair.stdout, /Corrections not checked/);
+  assert.doesNotMatch(pair.stdout, /sidecar and manifest/);
+  const valid = { id, reportWireSha256: sha256Hex(readFileSync(path.join(dir, id + ".json"), "utf8")) };
+  for (const reports of [[valid, valid], [null], [{ id, reportWireSha256: "untrusted\n\x1b[2J" }]]) {
+    writeFileSync(index, JSON.stringify({ reports }));
+    const r = runCli([id, "--from", dir]);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /invalid or ambiguous/);
+    assert.doesNotMatch(r.stdout + r.stderr, /untrusted/);
+  }
+  rmSync(index);
+  mkdirSync(index);
+  assert.match(runCli([id, "--from", dir]).stdout, /index.json could not be read/);
+  mkdirSync(path.join(dir, "public"));
+  writeFileSync(path.join(dir, "public/corrections.json"), "{private");
+  const invalid = runCli([id, "--from", dir], dir);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /corrections ledger/);
+  assert.doesNotMatch(invalid.stderr, /private/);
+});
+
 test("a full report URL is accepted, since that is what a reader has in hand", async () => {
   const { dir, id } = await fixtureBundle();
   try {
-    const result = runCli([`https://sitebehavior.org/reports/${id}/`, "--from", dir]);
+    const result = runCli([`https://sitebehavior.org/reports/${id}/#findings`, "--from", dir]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, new RegExp(`Verifying ${id}`));
   } finally {
@@ -350,9 +390,9 @@ test("the verifier prints a report's published correction from the ledger in thi
         assert.doesNotMatch(result.stdout, /This report was |This report has a reviewed clarification/, `${name}: no correction line`);
       } else {
         assert.equal(result.stdout.split(`\n${expected}\n`).length, 2, `${name}: the line, once and whole`);
-        assert.equal(result.stdout.split(/This report was |This report has a reviewed clarification/).length, 2, `${name}: one correction line only`);
+        assert.equal(result.stdout.split(/This report was |This report has a reviewed clarification/).length, 1 + entries!.length, `${name}: each review appears once`);
       }
-      assert.equal(result.stdout.split(`\n${LEDGER_BOUNDARY_LINE}\n`).length, 2, `${name}: the boundary names the ledger copy`);
+      assert.equal(result.stdout.split(`\n${LEDGER_BOUNDARY_LINE}\n`).length, entries ? 2 : 1, `${name}: the boundary names the ledger copy`);
     }
   } finally {
     rmSync(clone, { recursive: true, force: true });
@@ -760,6 +800,7 @@ test("a copy served with a byte order mark is not verified as the published byte
   const ids = await listStaticReportCandidateIds(reportsDir);
   const id = ids[0];
   assert.ok(id, "the committed corpus must contain at least one report");
+  let missingIndex = false;
   let mark = false;
   const server = createServer((request, response) => {
     const name = request.url?.replace(/^\/reports\//, "") ?? "";
@@ -767,6 +808,7 @@ test("a copy served with a byte order mark is not verified as the published byte
       response.writeHead(404).end();
       return;
     }
+    if (missingIndex && name === "index.json") { response.writeHead(502).end(); return; }
     const bytes = readFileSync(path.join(reportsDir, name));
     response.writeHead(200, { "content-type": "application/json" });
     response.end(mark && name === `${id}.json` ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes]) : bytes);
@@ -778,6 +820,12 @@ test("a copy served with a byte order mark is not verified as the published byte
     const origin = `http://127.0.0.1:${address.port}`;
     const exact = await runCliAsync([id, "--origin", origin]);
     assert.equal(exact.status, 0, exact.stdout + exact.stderr);
+    missingIndex = true;
+    const missing = await runCliAsync([origin + "/reports/" + id, "--origin", origin]);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stdout, /index.json could not be read/);
+    assert.doesNotMatch(missing.stdout, /not listed/);
+    missingIndex = false;
     mark = true;
     const marked = await runCliAsync([id, "--origin", origin]);
     assert.notEqual(marked.status, 0, "a copy served with a byte order mark is not verified as the published bytes");

@@ -2,7 +2,7 @@ import { check } from "../lib/v3/journey/shape";
 import { readForIssuance } from "../lib/v3/online/frames";
 import type { Intent } from "../lib/v3/online/protocol";
 import {
-  KEY_ALGORITHM, SIGN_ALGORITHM, claimBytes, hex, keyFingerprint, readClaim, readProof,
+  KEY_ALGORITHM, SIGN_ALGORITHM, claimBytes, hex, keyFingerprint, readClaim, readProof, verifySignature,
   type Claim, type Proof
 } from "../lib/v3/online/signature";
 
@@ -18,8 +18,14 @@ type SigningStorage = {
   transactionSync<T>(fn: () => T): T;
 };
 
-async function keys(storage: SigningStorage) {
+async function keys(storage: SigningStorage, expected?: string) {
   const found = storage.kv.get<Material>(SLOT);
+  // Production has already been initialized. Never create a new identity
+  // silently after a storage reset or namespace migration.
+  if (expected !== undefined) {
+    check(found !== undefined && keyFingerprint(found.publicKey) === expected);
+    return found;
+  }
   if (found !== undefined) return found;
   const pair = await crypto.subtle.generateKey(KEY_ALGORITHM, true, ["sign", "verify"]) as CryptoKeyPair;
   const fresh = {
@@ -36,20 +42,22 @@ async function keys(storage: SigningStorage) {
   });
 }
 
-export async function publicSigningKey(storage: SigningStorage) {
-  const { publicKey } = await keys(storage);
+export async function publicSigningKey(storage: SigningStorage, expected?: string) {
+  const { publicKey } = await keys(storage, expected);
   return { algorithm: "ECDSA-P256-SHA256", publicKey, sha256: keyFingerprint(publicKey) };
 }
 
-export async function signStudy(storage: SigningStorage, value: Claim, deployment: string | undefined): Promise<Proof> {
+export async function signStudy(storage: SigningStorage, value: Claim, deployment: string | undefined, expected?: string): Promise<Proof> {
   const claim = readClaim(value);
   check(claim.deployment === deployment);
   const age = Date.now() - Date.parse(claim.startedAt);
   check(age >= -60_000 && age <= 900_000);
-  const { pkcs8, publicKey } = await keys(storage);
+  const { pkcs8, publicKey } = await keys(storage, expected);
   const key = await crypto.subtle.importKey("pkcs8", pkcs8, KEY_ALGORITHM, false, ["sign"]);
   const signature = hex(await crypto.subtle.sign(SIGN_ALGORITHM, key, claimBytes(claim)));
-  return readProof({ publicKey, signature });
+  const proof = readProof({ publicKey, signature });
+  if (expected !== undefined) check(await verifySignature({ claim, proof }) === expected);
+  return proof;
 }
 
 /** Forward verified frames with backpressure. Keep one bounded reduced case

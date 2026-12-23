@@ -170,7 +170,7 @@ function readRegularNoFollow(file, maximum, label) {
 function strictUtf8Json(buffer, label) {
   let text;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer);
   } catch {
     throw new Error(`${label} must be valid UTF-8`);
   }
@@ -677,7 +677,7 @@ export function verifyControlledPublicationDirectory(input) {
     MAX_MANIFEST_BYTES,
     "controlled publication receipt"
   );
-  const receiptText = new TextDecoder("utf-8", { fatal: true }).decode(
+  const receiptText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
     receiptBytes
   );
   const result = parseAndVerifyControlledPublicationReceipt(receiptText, {

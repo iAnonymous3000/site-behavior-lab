@@ -291,6 +291,26 @@ function localIssuer() {
   };
 }
 
+test("pinned receipt signing checks storage continuity and never initializes a missing key", async () => {
+  const store = localIssuer();
+  const key = await publicSigningKey(store);
+  const file = policyFile();
+  file.startedAt = new Date().toISOString();
+  const claim = makeClaim(seal(file), deployed);
+  assert.deepEqual(await publicSigningKey(store, key.sha256), key);
+  const proof = await signStudy(store, claim, deployed, key.sha256);
+  assert.equal(await verifySignature({ claim, proof }), key.sha256);
+  const lost = localIssuer();
+  let writes = 0;
+  lost.kv.put = () => { writes++; };
+  for (const state of [lost, store]) {
+    const pin = state === lost ? key.sha256 : "0".repeat(64);
+    await assert.rejects(publicSigningKey(state, pin));
+    await assert.rejects(signStudy(state, claim, deployed, pin));
+  }
+  assert.equal(writes, 0);
+});
+
 async function signedPair(project: typeof portable) {
   const store = localIssuer();
   const key = await publicSigningKey(store);

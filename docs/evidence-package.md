@@ -17,7 +17,8 @@ offline, given only the package and public trust roots.
 ## Contents, per report
 
 1. **The report and its provenance sidecar, byte-exact.** Both files as
-   published. Already exists for committed reports.
+   published. This pair exists for historical v1/v2 reports. Published
+   v3 examples use the manifest in `public/v3/` instead.
 2. **The covering evidence-manifest excerpt and its Sigstore bundle.** The
    manifest entry naming the report's digest, the full attested manifest, and
    the attestation bundle so `gh attestation verify` (or `cosign`) works with
@@ -34,10 +35,11 @@ offline, given only the package and public trust roots.
    same way the existing `research/ops-receipts/` gates work. Closes the
    largest current gap: nothing binds a live scan to an attested image.
 5. **An external time anchor.** PARTIALLY SHIPPED 2026-08-07: the append-only
-   transparency log (`public/transparency-log.json`) chains every published
-   report digest, and its heads carry OpenTimestamps anchors
-   (`npm run transparency:log:anchor`), so entries beneath an attested head
-   have a Bitcoin-bounded existence time. Still open from this item:
+   transparency log (`public/transparency-log.json`) chains historical v1/v2
+   report digests. It excludes v3 examples. A head can carry an
+   OpenTimestamps proof (`npm run transparency:log:anchor`). Only an
+   independently verified, completed proof establishes a time bound.
+   Pending calendar receipts alone provide no such bound. Still open from this item:
    ephemeral share reports join no log, and inclusion timing is per-head
    rather than per-report (an entry's bound is the newest anchored head above
    it). The ledger-vs-Rekor design decision is settled in favor of the

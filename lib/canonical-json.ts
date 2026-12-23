@@ -53,18 +53,22 @@ function serialize(value: unknown, path: string[], encodedKeys: Map<string, stri
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
-    const items = value.map((item, index) => {
+    const items: string[] = [];
+    for (let index = 0; index < value.length; index++) {
+      const item = value[index];
       // JSON.stringify serializes undefined/functions in arrays as null; a
       // canonical form must not invent nulls silently.
       path.push(String(index));
-      if (item === undefined) rejectValue("undefined array element", path);
+      if (!Object.hasOwn(value, index) || item === undefined) rejectValue("undefined array element", path);
       const serialized = serialize(item, path, encodedKeys);
       path.pop();
-      return serialized;
-    });
+      items.push(serialized);
+    }
     return `[${items.join(",")}]`;
   }
   if (type === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype) rejectValue("expected a plain JSON object", path);
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record)
       .filter((key) => record[key] !== undefined)

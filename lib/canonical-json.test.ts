@@ -4,6 +4,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { CANONICALIZATION_VERSION, canonicalJson, publicReportDigest } from "./canonical-json";
 
+test("canonical JSON refuses sparse arrays and non-record objects", () => {
+  for (const input of [new Date(0), new Map(), new Set(), Array(2)]) {
+    assert.throws(() => canonicalJson({ input }), /plain JSON object|undefined array element/);
+  }
+  assert.equal(canonicalJson(Object.assign(Object.create(null), { n: 1 })), '{"n":1}');
+});
+
 test("canonical JSON sorts keys, strips whitespace, and is stable across formatting", () => {
   const a = { b: 1, a: { d: [1, 2], c: "x" } };
   const b = { a: { c: "x", d: [1, 2] }, b: 1 };

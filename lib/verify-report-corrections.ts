@@ -26,6 +26,18 @@ export function publishedCorrection(ledger: ParsedCorrectionsLedger, reportId: s
 export function publishedCorrectionLine(ledger: ParsedCorrectionsLedger, reportId: string): string | null {
   const event = publishedCorrection(ledger, reportId);
   if (event === null) return null;
+  return describe(event);
+}
+
+/** Print the standing disposition first, then the remaining reviews. */
+export function publishedCorrectionLines(ledger: ParsedCorrectionsLedger, reportId: string): string[] {
+  const first = publishedCorrection(ledger, reportId);
+  if (!first) return [];
+  const other = reportCorrections(ledger, reportId).subjectEvents.filter(event => event !== first);
+  return [first, ...other].map(describe);
+}
+
+function describe(event: CorrectionsLedgerEvent) {
   return event.state === "active"
     ? `This report has a reviewed clarification: ${event.eventId}. ${event.summary} Read the public review record: ${event.detailsUrl}.`
     : `This report was ${event.state}: ${event.eventId}. ${event.summary} Read the public review record: ${event.detailsUrl}. Matching bytes do not lift a published correction.`;

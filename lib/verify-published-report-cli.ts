@@ -1,3 +1,4 @@
+import { parseStrictJson } from "./strict-json";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseCorrectionsLedger, type ParsedCorrectionsLedger } from "./corrections-ledger-model";
@@ -11,7 +12,7 @@ import {
   readVerifyArtifactBytesWithinLimit,
   readVerifyArtifactTextWithinLimit
 } from "./verify-published-report-fetch";
-import { LEDGER_CURRENCY_BOUNDARY, publishedCorrectionLine } from "./verify-report-corrections";
+import { LEDGER_CURRENCY_BOUNDARY, publishedCorrectionLines } from "./verify-report-corrections";
 
 /**
  * One command that checks a published report end to end, for a reader who
@@ -106,7 +107,11 @@ async function main(): Promise<void> {
   const checks: Check[] = [];
   const ledger = await localCorrectionsLedger();
   const privacyRemoval = privacyRemovalOf(ledger, options.reportId);
-  const correctionLine = ledger === null ? null : publishedCorrectionLine(ledger, options.reportId);
+  const correctionLines = ledger === null ? null : publishedCorrectionLines(ledger, options.reportId);
+  if (privacyRemoval) {
+    console.log(terminalLine(`Removed for privacy: ${privacyRemoval.eventId} replaced this report with a redacted copy, ` +
+      `${privacyRemoval.replacementReportId}, and removed it from the site. See ${privacyRemoval.detailsUrl}`));
+  }
 
   // The digest is taken over the bytes as read, never over a decoded and
   // re-encoded string: a decoder that drops a byte order mark or replaces a
@@ -139,7 +144,7 @@ async function main(): Promise<void> {
       label: "wire digest vs published index",
       detail: "not checked: no reports/index.json in this directory"
     });
-  } else if (manifestDigest.kind === "present" && manifestDigest.digest === null && privacyRemoval) {
+  } else if (manifestDigest.kind === "unlisted" && privacyRemoval) {
     // A report removed for privacy leaves the index with its bytes; the
     // transparency log below still records what was published.
     checks.push({
@@ -147,14 +152,13 @@ async function main(): Promise<void> {
       label: "wire digest vs published index",
       detail: `not listed: ${privacyRemoval.eventId} removed this report for privacy`
     });
-  } else if (manifestDigest.kind === "absent" || manifestDigest.digest === null) {
-    // Either the origin served no manifest, or a manifest that exists does not
-    // list this report. Both are reportable: an id missing from a manifest that
-    // IS present stays a failure even in directory mode.
+  } else if (manifestDigest.kind !== "present") {
     checks.push({
       ok: false,
       label: "wire digest vs published index",
-      detail: "this report id is not listed in reports/index.json"
+      detail: manifestDigest.kind === "unlisted" ? "this report id is not listed in reports/index.json"
+        : manifestDigest.kind === "invalid" ? "invalid or ambiguous reports/index.json"
+        : "reports/index.json could not be read"
     });
   } else {
     const listed = manifestDigest.digest;
@@ -215,10 +219,10 @@ async function main(): Promise<void> {
   // The transparency log committed in this clone is the independent
   // statement. It is a plain local file read: no network, and the reader is
   // already running this from a checkout of the repository.
-  const chained = await transparencyChainCheck(options.reportId, wireDigest);
+  const chained = await transparencyChainCheck(options.reportId, wireDigest, sidecar?.publicDigest);
   checks.push(chained.check);
 
-  report(options, checks, chained, privacyRemoval, correctionLine);
+  report(options, checks, chained, correctionLines, manifestDigest.kind === "present");
   process.exitCode = checks.some((check) => !check.ok)
     ? EXIT_NOT_VERIFIED
     : chained.state === "matched"
@@ -232,13 +236,13 @@ async function main(): Promise<void> {
  * current as that checkout, and the boundary says so.
  */
 async function localCorrectionsLedger(): Promise<ParsedCorrectionsLedger | null> {
-  let raw: string;
   try {
-    raw = await readFile(path.join(process.cwd(), "public", "corrections.json"), "utf8");
-  } catch {
-    return null;
+    const wire = decodeArtifact(await readFile(path.join(process.cwd(), "public", "corrections.json")));
+    return parseCorrectionsLedger(parseStrictJson(wire, MAX_FETCH_BYTES));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error("Cannot read or validate the local corrections ledger (public/corrections.json).");
   }
-  return parseCorrectionsLedger(JSON.parse(raw));
 }
 
 /**
@@ -278,12 +282,15 @@ function privacyRemovalOf(ledger: ParsedCorrectionsLedger | null, reportId: stri
  * the proof against a calendar or Bitcoin tells the two apart, and this
  * command does not do that, so no anchor it reads is a witness it checked.
  */
-async function transparencyChainCheck(reportId: string, wireDigest: string): Promise<ChainOutcome> {
+async function transparencyChainCheck(reportId: string, wireDigest: string, publicDigest?: string): Promise<ChainOutcome> {
   const label = "wire digest vs transparency log";
   let raw: string;
   try {
-    raw = await readFile(path.join(process.cwd(), LOG_PATH), "utf8");
-  } catch {
+    raw = decodeArtifact(await readFile(path.join(process.cwd(), LOG_PATH)));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return { state: "unusable", check: { ok: false, label, detail: "the committed log is unreadable" } };
+    }
     return {
       state: "no-log",
       check: { ok: true, label, detail: `not checked: no ${LOG_PATH} in this working directory` }
@@ -293,7 +300,7 @@ async function transparencyChainCheck(reportId: string, wireDigest: string): Pro
   let log: ReturnType<typeof parseTransparencyLog>;
   let bitcoinAttested: boolean[];
   try {
-    log = parseTransparencyLog(JSON.parse(raw));
+    log = parseTransparencyLog(parseStrictJson(raw, MAX_FETCH_BYTES));
     verifyTransparencyLogChain(log);
     bitcoinAttested = log.anchors.map((anchor, index) => {
       try {
@@ -325,6 +332,10 @@ async function transparencyChainCheck(reportId: string, wireDigest: string): Pro
         detail: `the chain recorded ${entry.reportWireSha256}, these bytes are ${wireDigest}`
       }
     };
+  }
+
+  if (publicDigest !== entry.publicDigest) {
+    return { state: "mismatched", check: { ok: false, label, detail: "canonical digest disagrees with the committed log" } };
   }
 
   // Among the anchor rows whose head covers this entry, one whose proof holds
@@ -401,26 +412,25 @@ function witnessLines(witness: EntryWitness): string {
   );
 }
 
+// Never interpret terminal controls from a report, a checkout or a path.
+function terminalLine(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ");
+}
+
 function report(
   options: Options,
   checks: readonly Check[],
   chained: ChainOutcome,
-  privacyRemoval: PrivacyRemoval | null,
-  correctionLine: string | null
+  correctionLines: readonly string[] | null,
+  checkedManifest: boolean
 ): void {
   const where = options.source.kind === "origin" ? options.source.origin : options.source.dir;
-  console.log(`\nVerifying ${options.reportId} from ${where}\n`);
+  console.log(`\nVerifying ${options.reportId} from ${terminalLine(where)}\n`);
   for (const check of checks) {
-    console.log(`  ${check.ok ? "ok  " : "FAIL"}  ${check.label.padEnd(32)} ${check.detail}`);
+    console.log(`  ${check.ok ? "ok  " : "FAIL"}  ${check.label.padEnd(32)} ${terminalLine(check.detail)}`);
   }
-  if (privacyRemoval) {
-    console.log(
-      `\nRemoved for privacy: ${privacyRemoval.eventId} replaced this report with a redacted copy,\n` +
-        `${privacyRemoval.replacementReportId}, and removed it from the site. See ${privacyRemoval.detailsUrl}`
-    );
-  }
-  // The event the report page names. Matching bytes say nothing about it.
-  if (correctionLine) console.log(`\n${correctionLine}`);
+  if (!correctionLines) console.log("\nCorrections not checked. No public/corrections.json in this working directory.");
+  for (const line of correctionLines ?? []) console.log("\n" + terminalLine(line));
 
   const failed = checks.filter((check) => !check.ok);
   if (failed.length === 0 && chained.state === "matched") {
@@ -439,8 +449,8 @@ function report(
     // self-consistency, which is precisely what a reader who does not trust the
     // operator cannot rely on.
     console.log(
-      `\nConsistent: these bytes agree with the provenance sidecar and manifest served by\n` +
-        `${options.source.kind === "origin" ? options.source.origin : options.source.dir}. ` +
+      `\nConsistent: these bytes agree with the provenance sidecar${checkedManifest ? " and manifest" : ""} served by\n` +
+        `${terminalLine(where)}. ` +
         `Provenance is NOT established: see the boundary below.\n`
     );
   } else {
@@ -484,55 +494,54 @@ function report(
   }
   // The ledger read above is this working directory's copy, which can be
   // older than the published one.
-  console.log(`  - ${LEDGER_CURRENCY_BOUNDARY}`);
+  if (correctionLines) console.log(`  - ${LEDGER_CURRENCY_BOUNDARY}`);
   console.log("  - anything about behavior this scanner does not measure.");
   console.log("    The published boundary: https://sitebehavior.org/catalog/#coverage-boundary\n");
 }
 
 function parseArgs(argv: readonly string[]): Options {
   let reportId: string | undefined;
-  let origin = DEFAULT_ORIGIN;
-  let dir: string | undefined;
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--from") {
-      dir = argv[index + 1];
-      index += 1;
-    } else if (arg === "--origin") {
-      origin = argv[index + 1] ?? "";
-      index += 1;
+  let source: Source | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--from" || arg === "--origin") {
+      const value = argv[++i];
+      if (source || !value?.trim() || value.startsWith("-")) throw new Error("Specify exactly one source with a value.");
+      if (arg === "--from") {
+        source = { kind: "directory", dir: value };
+      } else {
+        const url = checkedUrl(value);
+        if (url.pathname !== "/" || url.hash || url.search) throw new Error("--origin must contain only the origin.");
+        source = { kind: "origin", origin: url.origin };
+      }
     } else if (arg.startsWith("-")) {
-      throw new Error(`Unknown option ${arg}. Usage: verify:report -- <report-id> [--origin <url> | --from <dir>]`);
-    } else if (reportId === undefined) {
-      reportId = arg;
-    } else {
-      throw new Error("Provide exactly one report id.");
+      throw new Error("Unknown option. Usage: verify:report -- <report-id> [--origin <url> | --from <dir>]");
+    } else if (reportId === undefined) reportId = arg;
+    else throw new Error("Provide exactly one report id.");
+  }
+  if (!reportId) throw new Error("Usage: npm run verify:report -- <report-id> [--origin <url> | --from <dir>]");
+  source ??= { kind: "origin", origin: DEFAULT_ORIGIN };
+  if (/^https?:\/\//i.test(reportId)) {
+    const url = checkedUrl(reportId);
+    if (source.kind === "origin" && url.origin !== source.origin) {
+      throw new Error("The link and verification origin differ. Use --origin with a trusted matching origin or --from with saved files.");
     }
+    reportId = url.pathname;
   }
+  const match = /^\/reports\/([0-9]{8}-[0-9a-f]{32})(?:\.json)?\/?(?:#.*)?$/.exec(reportId);
+  if (match) reportId = match[1];
+  if (!REPORT_ID_PATTERN.test(reportId)) throw new Error("The supplied value is not a report id (expected YYYYMMDD-<32 hex>).");
+  return { reportId, source };
+}
 
-  if (reportId === undefined) {
-    throw new Error("Usage: npm run verify:report -- <report-id> [--origin <url> | --from <dir>]");
+function checkedUrl(value: string): URL {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error("Expected an absolute URL."); }
+  if (url.username || url.password || !(url.protocol === "https:" ||
+      (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) {
+    throw new Error("Origin must be https, or a localhost address for testing, without credentials.");
   }
-  // Accept a full report URL for convenience: it is what a reader has in hand.
-  const fromUrl = /\/reports\/([0-9]{8}-[0-9a-f]{32})(?:\.json)?\/?$/.exec(reportId);
-  if (fromUrl) reportId = fromUrl[1];
-  if (!REPORT_ID_PATTERN.test(reportId)) {
-    throw new Error(`"${reportId}" is not a report id (expected YYYYMMDD-<32 hex>).`);
-  }
-
-  if (dir !== undefined) return { reportId, source: { kind: "directory", dir } };
-
-  let parsed: URL;
-  try {
-    parsed = new URL(origin);
-  } catch {
-    throw new Error(`--origin must be an absolute URL, got "${origin}".`);
-  }
-  if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
-    throw new Error("--origin must be https, or a localhost address for testing.");
-  }
-  return { reportId, source: { kind: "origin", origin: parsed.origin } };
+  return url;
 }
 
 async function readArtifact(source: Source, filename: string): Promise<string> {
@@ -544,7 +553,7 @@ async function readArtifactBytes(source: Source, filename: string): Promise<Uint
     try {
       return new Uint8Array(await readFile(path.join(source.dir, filename)));
     } catch {
-      throw new Error(`Cannot read ${filename} in ${source.dir}.`);
+      throw new Error(`Cannot read ${filename} in the selected directory.`);
     }
   }
   return fetchBytes(`${source.origin}/reports/${filename}`);
@@ -555,41 +564,39 @@ function decodeArtifact(bytes: Uint8Array): string {
   return decodeVerifyArtifact(bytes);
 }
 
-/**
- * `absent` means no manifest was readable at all; `null` inside `present` means
- * a manifest exists and does not list this id. Collapsing those two into one
- * value made a saved-evidence directory with NO index indistinguishable from a
- * manifest that omits the report, so treating the first as "not checked" would
- * have silently accepted the second.
- */
-type ManifestLookup = { readonly kind: "absent" } | { readonly kind: "present"; readonly digest: string | null };
+// An offline pair may omit the index. Only a well-formed index can say a
+// privacy-removed ID is absent. A failed fetch or parse never earns that exception.
+type ManifestLookup =
+  | { kind: "absent" | "unreadable" | "invalid" | "unlisted" }
+  | { kind: "present"; digest: string };
 
 async function publishedWireDigest(source: Source, reportId: string): Promise<ManifestLookup> {
   let wire: string;
   try {
-    wire =
-      source.kind === "directory"
-        ? await readFile(path.join(source.dir, "index.json"), "utf8")
-        : await fetchText(`${source.origin}/reports/index.json`);
-  } catch {
-    return { kind: "absent" };
+    wire = source.kind === "directory"
+      ? decodeArtifact(await readFile(path.join(source.dir, "index.json")))
+      : await fetchText(`${source.origin}/reports/index.json`);
+  } catch (error) {
+    if (source.kind === "directory" && (error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent" };
+    return { kind: "unreadable" };
   }
-  let manifest: unknown;
   try {
-    manifest = JSON.parse(wire) as unknown;
-  } catch {
-    return { kind: "present", digest: null };
-  }
-  const reports = (manifest as { reports?: unknown }).reports;
-  if (!Array.isArray(reports)) return { kind: "present", digest: null };
-  for (const entry of reports) {
-    const row = entry as { id?: unknown; reportWireSha256?: unknown };
-    if (row.id === reportId && typeof row.reportWireSha256 === "string") {
-      return { kind: "present", digest: row.reportWireSha256 };
+    const manifest = parseStrictJson(wire, MAX_FETCH_BYTES) as { reports?: unknown };
+    if (!Array.isArray(manifest?.reports)) return { kind: "invalid" };
+    const ids = new Set<string>();
+    let digest: string | undefined;
+    for (const row of manifest.reports) {
+      if (typeof row?.id !== "string" || !REPORT_ID_PATTERN.test(row.id) || ids.has(row.id) ||
+          typeof row.reportWireSha256 !== "string" || !/^[0-9a-f]{64}$/.test(row.reportWireSha256)) {
+        return { kind: "invalid" };
+      }
+      ids.add(row.id);
+      if (row.id === reportId) digest = row.reportWireSha256;
     }
+    return digest ? { kind: "present", digest } : { kind: "unlisted" };
+  } catch {
+    return { kind: "invalid" };
   }
-  // A manifest that IS readable but does not list this id.
-  return { kind: "present", digest: null };
 }
 
 async function fetchText(url: string): Promise<string> {
@@ -640,6 +647,6 @@ function parseSidecar(
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
+  console.error(terminalLine(error instanceof Error ? error.message : "Verification failed."));
   process.exit(1);
 });

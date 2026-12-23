@@ -90,7 +90,7 @@ The verifier checks the raw digest against `reports/index.json` and the
 canonical digest against the provenance sidecar. It runs the site's managed
 reader. All three files come from the same origin.
 
-It also compares the report's raw digest with the transparency log in your
+It also compares the raw and canonical report digests with the transparency log in your
 clone (`public/transparency-log.json`). It recomputes the chain and checks
 that each stored anchor proof commits to the head it names.
 
@@ -101,6 +101,11 @@ Use the exit status to distinguish the three outcomes.
 | `Verified` | 0 | The checks passed and the local log records these bytes for this ID. |
 | `NOT VERIFIED` | 1 | A check failed. For example, the bytes differ from the index, the sidecar or the log, a present index does not list the id, the report is not readable as published, or the log cannot be used. A usage or read error also exits 1. |
 | `Consistent` | 2 | The bytes agree with the sidecar and any supplied index. No log entry was available to cross-check because the working directory has no log, or the log does not list this id. Provenance is not established. An altered report with a recomputed sidecar is consistent, so do not treat this status as a pass. |
+
+Exit `0` can include a historical report that was corrected, withdrawn
+or removed for privacy. Check the reviewed dispositions and clarifications
+before relying on a claim. A missing local ledger means corrections were
+not checked. A malformed local ledger stops verification.
 
 Exit `0` does not verify a timestamp against an external witness. Read
 the anchor message separately.
@@ -126,8 +131,10 @@ history, and on replaying an anchor's proof with `ots`. It refuses a log in
 which an anchor's proof does not commit to the head the anchor names, which
 catches a careless rewrite and not a careful one.
 
-You can pass a full historical report URL. The verifier extracts only the ID. Add `--from <dir>` to verify local files, or `--origin <url>`
-to verify another deployment. In local mode, save the JSON and provenance
+A full historical report URL may include a section link. The network origin
+must match the URL. The default is `https://sitebehavior.org`. To use another
+trusted deployment, specify `--origin` with its scheme and host, without a
+path. Use `--from <dir>` for offline verification. These options are exclusive. In local mode, save the JSON and provenance
 sidecar in the same directory. A missing local `index.json` skips the index
 check. See [keeping the evidence](evidence-custody.md).
 

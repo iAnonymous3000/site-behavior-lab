@@ -1,6 +1,13 @@
 # Authenticated hosted evidence
 
-> **Removed workflows.** `scan-featured.yml` and `durable-soak-exercises.yml`, named below as trusted producers, were deleted in commits `90e4556b` and `2bffb6d1`. No new run of either can produce evidence until it is restored.
+> **Historical profiles.** The following producers have been removed.
+> `scan-featured.yml`, `durable-soak-exercises.yml`, `durable-soak-monitor.yml`,
+> `durable-soak-restart.yml`, `waf-ceiling-evidence.yml`,
+> `r2-lifecycle-evidence.yml` and `runner-destruction-evidence.yml` cannot
+> supply new runs. Their setup and credential sections document earlier
+> deployments. Do not provision credentials or dispatch replacements from
+> those instructions. The current archive workflow covers staging teardown
+> epochs. Its verified artifact must be reviewed separately.
 
 Release readiness does not trust a coherent JSON receipt merely because its
 fields agree. For controlled publication, runner destruction, durable
@@ -20,8 +27,8 @@ member sets come from the repository profile contract.
 
 The collector attests canonical `context.json` with GitHub OIDC. A separate
 job downloads that exact handoff, verifies the Sigstore bundle, reconstructs
-all digests from retained bytes, and proposes the archive through a unique
-`automation/hosted-evidence-*` branch. Release verification requires:
+all digests from retained bytes, and uploads the verified epoch as a
+review artifact. There is no automatic branch creation. Release verification requires:
 
 - the canonical repository and archive workflow on `refs/heads/main`;
 - the exact archiver source commit as signer and source digest;

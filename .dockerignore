@@ -11,6 +11,8 @@ sbl-results.sarif
 sbl-report.v3.json
 *.har
 *.trace.zip
+calibration/*/artifacts
+calibration/*/artifacts.tar*
 .sbl-cli/
 .unit-test-dist
 .investigation-test-dist

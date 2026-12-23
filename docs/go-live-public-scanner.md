@@ -43,7 +43,7 @@ The front Worker chooses one of three postures from its config:
 
 | Posture | Config | Behavior |
 |---|---|---|
-| **Gated** (default) | `SCAN_ACCESS_TOKEN` secret set | Only callers with the token can scan. |
+| **Gated** | `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` secret set | Only callers with the token can scan. |
 | **Public** | no token + `SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS=1` + `TURNSTILE_SECRET_KEY` | Anyone can scan; Turnstile **and** the atomic per-client quota are enforced. |
 | **Refused** | no token + not opened | Live submissions return `503`, an unconfigured scanner is never silently world-open. |
 | **Refused (fail-closed)** | open, but no `TURNSTILE_SECRET_KEY` and no waiver | Live submissions return `503`. The operator must set `SITE_BEHAVIOR_LAB_ACCEPT_NO_TURNSTILE_RISK=1` to consciously waive human verification and rely on atomic quota + WAF controls alone. |
@@ -935,9 +935,9 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
    object that owns the container also owns the exact per-client quota ledger;
    no rate-limit KV namespace is required.
 
-3. **Set the open-access vars** in `wrangler.container.jsonc` (uncomment
+3. **Set the open-access vars** in `wrangler.container.jsonc` (check
    `SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS=1` and the optional per-minute /
-   per-day limits). Make sure **no** `SCAN_ACCESS_TOKEN` secret is set on this
+   per-day limits). Make sure **no** `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` secret is set on this
    Worker, a token forces the gated posture.
 
 4. **Set the Turnstile secret** so the gate verifies tokens:
@@ -946,11 +946,9 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
    npx wrangler secret put TURNSTILE_SECRET_KEY -c wrangler.container.jsonc
    ```
 
-5. **Deploy the front Worker:**
-
-   ```bash
-   npm run cf:container:deploy
-   ```
+5. **Deploy through the [CI-gated process](#deploy-ci-gated).** The
+   production deployment requires the published evidence and tested Worker
+   module for the exact commit.
 
 6. **Verify the WAF rule for both live submission routes.** Set an outer
    per-client ceiling for `POST /api/v3/scan` and `POST /api/v3/investigate`
@@ -1158,11 +1156,23 @@ image.
 
 ## Roll back
 
-Either set the `SCAN_ACCESS_TOKEN` secret again, or remove
-`SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS` from `vars`, then
-`npm run cf:container:deploy`. To take the live form off the public site, redeploy
-Pages without `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE`; the static gallery and
-the committed Shields corpus keep working unchanged.
+To close public admission immediately, set a new strong
+`SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` secret on the production scanner Worker
+through the protected secret manager. Keep it out of shell arguments,
+tickets and logs. The Worker gives the access token precedence over open
+access. Confirm that `/api/health` reports `authenticated: true` and
+`openAccess: false`. If there is any doubt, block both `POST /api/v3/scan`
+and `POST /api/v3/investigate` at the edge and verify the block. Existing
+requests can still finish. The public posture monitor should alert during
+this intervention.
+
+Pause automatic promotion during incident response as described in
+[Operations](operations.md). For a code rollback follow the
+[reviewed revert procedure](../RELEASE.md#rollback). Any lasting change
+to Worker variables or the Pages form must use the usual tested artifacts
+and deployment gates. Hiding the form alone leaves the API available.
+Reopen only after checking the active version, Turnstile, outer limits
+and public ingress posture.
 
 ## Deploy (CI-gated)
 

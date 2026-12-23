@@ -377,7 +377,6 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "calibration/cname-uncloaking-*": "this study's own frame artifacts: reading them would make a rebuild exclude its own pilot",
   "calibration/pixel-events-pilot-2026-07-28/REPORT.md": "prose over frame.json, which is read",
   "calibration/pixel-events-pilot-2026-07-28/analysis.json": "rates; no site",
-  "calibration/pixel-events-pilot-2026-07-28/artifacts.tar.gz": "per-case evidence keyed by frame.json case ids",
   "calibration/pixel-events-pilot-2026-07-28/assemble-study.mjs": "assembly code",
   "calibration/pixel-events-pilot-2026-07-28/labeling-workflow.js": "labeling code",
   "calibration/pixel-events-pilot-2026-07-28/labels.json": "labels keyed by frame.json case ids",

@@ -1492,6 +1492,10 @@ function validateArm(
       ) {
         issues.push(`${prefix}.network[${i}] must include url, domain, registrableDomain, method, resourceType, phase, and thirdParty`);
       }
+      if (req.status !== null &&
+          (!Number.isInteger(req.status) || Number(req.status) < 100 || Number(req.status) > 999)) {
+        issues.push(`${prefix}.network[${i}].status must be a three-digit HTTP status or null`);
+      }
       if (!isPlainObjectV3(req.shields) || typeof req.shields.blocked !== "boolean") {
         issues.push(`${prefix}.network[${i}].shields must be an object with boolean blocked`);
       }

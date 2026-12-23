@@ -35,6 +35,14 @@ the published scanner key online is optional and requires HTTPS.
 
 Use the [project toolchain](../README.md) and install the locked dependencies
 once. Run from a trusted checkout. First use may compile local TypeScript.
+The [production key](../lib/v3/production-investigation-key.json) was checked
+against the public endpoint and earlier saved keys on 2026-12-23.
+Keep the key from a trusted revision with the study. Production refuses
+a missing or mismatched signing identity and the monitor checks the published
+key against the same pin. Review any change independently and record the date
+of rotation. Keep prior keys for earlier receipts. A key supplied by the
+file being checked cannot establish its origin.
+
 No browser, model, remote key lookup or API account is needed for these commands.
 Use a new private directory for output. Never replace an original.
 

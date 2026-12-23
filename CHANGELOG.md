@@ -75,6 +75,14 @@ API, and a release tag never declares one.
 
 ### Security
 
+- Offline timestamp verification displays the time from the verified token.
+  Evidence readers reject overflowing numbers. The production issuer and
+  monitor check continuity against the published receipt key. Static export
+  refuses index flags that hide source changes.
+- Removed a historical pilot's raw capture archive from current distributions
+  because screenshots can include network identifiers. Original study records
+  and digests are unchanged. Older revisions and release archives retain
+  their original bytes. See the [pilot review](docs/calibration-findings.md#pilot-review).
 - The scan action separates Node options from scan arguments and validates
   inputs and outputs. The Worker rejects malformed path segments before
   dispatch and enforces a single bounded public-ingress decision.
