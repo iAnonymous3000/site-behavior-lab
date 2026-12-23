@@ -89,6 +89,8 @@ export type RunnerCredentials = Readonly<{
   revoked(slot: SlotName): boolean;
   /** Record that this slot's runner was stopped. A second stop finds it recorded and is done. */
   recordStop(slot: SlotName): void;
+  /** Discard only a pre-start stop, and only with this slot's first committed start. */
+  clearProvisionalStop(slot: SlotName): void;
   /** Record that this slot's environment was destroyed. A second record finds the first and is done. */
   recordDestroyed(slot: SlotName): void;
   /** Whether this slot's environment has a destroy record. The owner's environment-destroyed rests on it (D-5). */
@@ -159,6 +161,9 @@ export function runnerCredentialsOver(storage: HostStorage, now: () => number): 
       return { slot: found.slot, attemptId: found.attempt_id, ...recordsOf(found.slot) };
     },
 
+    clearProvisionalStop(slot) {
+      sql.exec("DELETE FROM runner_records WHERE slot = ? AND destroyed_at_ms IS NULL AND requested_twice_at_ms IS NULL AND NOT EXISTS (SELECT 1 FROM runner_tokens WHERE slot = ?)", slot, slot).toArray();
+    },
     recordStop(slot) {
       record(slot, "stopped_at_ms", now());
     },

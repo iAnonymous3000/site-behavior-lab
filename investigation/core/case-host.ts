@@ -355,7 +355,8 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
   /** Bring the deadline marks to the state an answer carries, when it carries one. */
   async function synced<A>(answer: A): Promise<A> {
     const view = (answer as { case?: CaseView }).case;
-    if (view !== undefined) await supervision.sync(view.state?.machine ?? null);
+    // Check and update marks in this turn. A slow read may have opened an older head.
+    if (view !== undefined && currentHead(view.head)) await supervision.sync(view.state?.machine ?? null);
     return answer;
   }
 
@@ -377,10 +378,17 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
     const type = (event as { type?: unknown } | null)?.type;
     const slot = (event as { data?: { slot?: unknown } } | null)?.data?.slot;
     const named = caseId === name && (SLOT_NAMES as readonly unknown[]).includes(slot);
+    let writer = commands;
     if (type === "attempt-started" && named) {
       const owner = await ownerFromAssertion(access, assertion);
       if ("ok" in owner) return owner;
-      await supervision.prepareStart(slot as SlotName);
+      const starting = slot as SlotName;
+      await supervision.prepareStart(starting);
+      const head = sqlHeadStore(own, { committed() {
+        credentials.clearProvisionalStop(starting);
+        supervision.committedStart(starting);
+      } });
+      writer = caseCommandsOver({ ...access, storesFor: (id) => id === name ? { ...stores, head } : null });
     }
     if (type === "environment-destroyed" && named) {
       const owner = await ownerFromAssertion(access, assertion);
@@ -390,7 +398,7 @@ export function caseObject(world: HostObjectWorld): CaseHostObject {
         return opened.ok ? { ok: false, refusal: "environment-not-destroyed", at: slot as SlotName, case: opened.case } : opened;
       }
     }
-    const answer = await synced(await commands.command(assertion, caseId, viewedHead, event));
+    const answer = await synced(await writer.command(assertion, caseId, viewedHead, event));
     if (!answer.ok) return answer;
     const machine = answer.case.state?.machine ?? null;
     if (type === "attempt-started" && named && machine !== null) {

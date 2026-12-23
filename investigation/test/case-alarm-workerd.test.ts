@@ -21,6 +21,7 @@ const DEADLINES = { "attempt-deadline": 400, reconcile: 900, "case-deadline": 3_
 const BINDINGS = { TEST_DEADLINES: JSON.stringify(DEADLINES) };
 const STOP_FAILS_KEY = "test-fault/stop-fails";
 const FAULT_KEY = "test-fault/entry-put";
+const onDue = (on: HostWorld, caseId: string) => on.direct(CASES_BINDING, caseId, { call: "test-due-now" });
 
 let world: HostWorld;
 
@@ -34,7 +35,7 @@ after(async () => {
 
 type Mark = { kind: string; slot: string; due_at_ms: number; flagged_at_ms: number | null };
 type Marks = { marks: Mark[]; stops: { slot: string; stopped: number }[]; alarm: number | null };
-type View = { head: string; seq: number; state: { machine: { attempts: { slot: string; phase: string; cleanup: string | null }[]; closedBy: string | null } } | null };
+type View = { head: string; seq: number; state: { machine: { attempts: { slot: string; attemptId: string; phase: string; cleanup: string | null }[]; closedBy: string | null } } | null };
 
 const marksOf = async (on: HostWorld, caseId: string): Promise<Marks> => (await on.direct(CASES_BINDING, caseId, { call: "test-marks" })).answer as unknown as Marks;
 const runAlarm = async (on: HostWorld, caseId: string) => (await on.direct(CASES_BINDING, caseId, { call: "test-run-alarm" })).answer;
@@ -156,22 +157,21 @@ test("an alarm delivered after the owner already wrote the deadline finds no mar
   assert.equal((await opened(world, caseId)).case.head, head);
 });
 
-test("a stop that fails flags nothing, so the alarm is delivered again, and the stop is asked for again", { timeout: 120_000 }, async () => {
+test("a failed stop leaves its attempt deadline pending without hiding other due marks", { timeout: 120_000 }, async () => {
   const bucket = await world.miniflare.getR2Bucket(OBJECTS_BINDING);
   await bucket.put(STOP_FAILS_KEY, "armed");
   const caseId = await startedCase(world);
-  // Every delivery fails at the stop: nothing is flagged, however many are made.
-  await new Promise((resolve) => setTimeout(resolve, DEADLINES["attempt-deadline"] + 300));
+  await onDue(world, caseId);
   const failed = await runAlarm(world, caseId);
   assert.equal(failed.ok, false);
   const during = await marksOf(world, caseId);
-  assert.deepEqual(shape(during), WAITING);
+  assert.deepEqual(shape(during), ["attempt-deadline:B1:waiting", "case-deadline::flagged", "reconcile::flagged"]);
   assert.ok(during.stops.length >= 1 && during.stops.every(({ slot, stopped }) => slot === "B1" && stopped === 0));
-  assert.deepEqual((await opened(world, caseId)).due, []);
+  assert.deepEqual((await opened(world, caseId)).due.map((m) => m.kind).sort(), ["case-deadline", "reconcile"]);
   await bucket.delete(STOP_FAILS_KEY);
   // Once the stop works, the platform's own redelivery, or the next one, flags the marks.
   assert.deepEqual(await runAlarm(world, caseId), { ok: true });
-  const after = await until(world, caseId, BOTH_FLAGGED);
+  const after = await until(world, caseId, ["attempt-deadline:B1:flagged", "case-deadline::flagged", "reconcile::flagged"]);
   assert.equal(after.stops.filter(({ stopped }) => stopped === 1).length, 1);
 });
 
@@ -268,4 +268,47 @@ test("an alarm due while the object is down is delivered after it comes back, on
     await second?.dispose();
     rmSync(persist, { recursive: true, force: true });
   }
+});
+
+async function readyStart() {
+  const caseId = await world.create();
+  assert.equal((await command(world, caseId, "/plan/freeze", [["plan", "alarm ordering"]])).status, 303);
+  assert.equal((await command(world, caseId, "/exception", [["slot", "B1"], ["reason", "No control run exists yet."]])).status, 303);
+  const { head } = (await opened(world, caseId)).case;
+  return { caseId, call: "command", assertion: world.ownerToken, viewedHead: head, event: { type: "attempt-started", data: { slot: "B1" } } };
+}
+
+test("a provisional deadline cannot revoke a later committed start and a duplicate cannot revive a stopped run", async () => {
+  const start = await readyStart();
+  const { caseId } = start;
+  const bucket = await world.miniflare.getR2Bucket(OBJECTS_BINDING);
+  await bucket.put(FAULT_KEY, "armed");
+  try {
+    const failed = await world.send(`/cases/${caseId}/attempts/B1/start`, { fields: [["head", start.viewedHead]] });
+    assert.equal(failed.status, 503);
+  } finally { await bucket.delete(FAULT_KEY); }
+  await onDue(world, caseId);
+  assert.equal((await runAlarm(world, caseId)).ok, true);
+  const started = (await world.direct(CASES_BINDING, caseId, start)).answer;
+  assert.equal(started.ok, true);
+  const { head, state } = started.case as View;
+  const attemptId = state!.machine.attempts[0].attemptId;
+  const token = () => world.direct(CASES_BINDING, caseId, { call: "runner-token", caseId, attemptId });
+  assert.equal((await token()).answer.ok, true);
+  assert.ok(shape(await marksOf(world, caseId)).includes("attempt-deadline:B1:waiting"));
+  await onDue(world, caseId);
+  assert.equal((await runAlarm(world, caseId)).ok, true);
+  assert.equal((await world.direct(CASES_BINDING, caseId, { ...start, viewedHead: head })).answer.ok, false);
+  assert.equal((await token()).answer.refusal, "token-revoked");
+  assert.ok(shape(await marksOf(world, caseId)).includes("attempt-deadline:B1:flagged"));
+});
+
+test("a stale open cannot remove the deadlines of a concurrent successful start", async () => {
+  const start = await readyStart();
+  const { answer } = await world.direct(CASES_BINDING, start.caseId, { call: "test-stale-open", command: start });
+  const older = answer.older as { ok: boolean; case: View };
+  assert.equal((answer.started as { ok: boolean }).ok, true);
+  assert.equal(older.ok, true);
+  assert.equal(older.case.head, start.viewedHead);
+  assert.deepEqual(shape(await marksOf(world, start.caseId)), WAITING);
 });

@@ -19,10 +19,9 @@
 // log's commit and this table cannot leave a running attempt with no alarm. A start that is then
 // refused leaves marks the next fold deletes.
 //
-// Alarms are delivered at least once. A second delivery finds no mark that is due and not yet
-// flagged, asks for no stop and flags nothing. If stopping the runner fails, nothing is flagged
-// and the alarm is left to be delivered again, so a stop may be asked for twice: whatever fills
-// that seam must take a second stop of the same attempt as done.
+// Flag case and reconcile deadlines independently. Attempt deadlines wait for the
+// stop to succeed. A repeated delivery can ask for that stop again, and must not
+// flag a replacement deadline installed while the first call was waiting.
 //
 // NOT CLAIMED: that a mark comes due on time, or at all while the platform delivers no alarm.
 // The durations below are this file's own defaults. No owner ruling sets them.
@@ -85,6 +84,8 @@ export type Supervision = Readonly<{
   sync(machine: MachineState | null): Promise<void>;
   /** Write an attempt's marks ahead of the command that starts it. */
   prepareStart(slot: SlotName): Promise<void>;
+  /** Written in the same transaction as a successful start. */
+  committedStart(slot: SlotName): void;
   /** The marks an alarm has flagged that this state still wants. */
   flagged(machine: MachineState | null): readonly DueMark[];
   /** What the object's alarm runs. How many marks it flagged. */
@@ -95,7 +96,7 @@ export type SupervisionWorld = Readonly<{
   storage: AlarmStorage;
   now: () => number;
   deadlines: Deadlines;
-  /** Stops the runner of this slot's attempt. The runner does not exist yet, so nothing fills this. */
+  /** Revokes the token and asks the host to destroy the attempt's container. */
   stopRunner: (slot: SlotName) => Promise<void>;
 }>;
 
@@ -150,6 +151,15 @@ export function supervisionOver({ storage, now, deadlines, stopRunner }: Supervi
       await arm();
     },
 
+    committedStart(slot) {
+      // A start requires no active run or pending cleanup. Both of these
+      // marks can only be provisional at the moment a new start commits.
+      sql.exec("DELETE FROM due_marks WHERE (kind = 'attempt-deadline' AND slot = ?) OR kind = 'reconcile'", slot).toArray();
+      const atMs = now();
+      ensure({ kind: "attempt-deadline", slot }, atMs);
+      ensure({ kind: "reconcile", slot: null }, atMs);
+    },
+
     flagged(machine) {
       return marks().filter((mark) => mark.flaggedAtMs !== null && isWanted(machine, mark));
     },
@@ -157,11 +167,16 @@ export function supervisionOver({ storage, now, deadlines, stopRunner }: Supervi
     async alarm() {
       const atMs = now();
       const due = marks().filter(({ flaggedAtMs, dueAtMs }) => flaggedAtMs === null && dueAtMs <= atMs);
-      // The stop comes first. If it fails nothing is flagged, and the alarm is delivered again.
-      for (const { kind, slot } of due) if (kind === "attempt-deadline" && slot !== null) await stopRunner(slot);
-      storage.transactionSync(() => {
-        for (const { kind, slot } of due) sql.exec("UPDATE due_marks SET flagged_at_ms = ? WHERE kind = ? AND slot = ? AND flagged_at_ms IS NULL", atMs, kind, slotKey(slot)).toArray();
-      });
+      const flag = (mark: DueMark) => {
+        sql.exec("UPDATE due_marks SET flagged_at_ms = ? WHERE kind = ? AND slot = ? AND due_at_ms = ? AND flagged_at_ms IS NULL",
+          atMs, mark.kind, slotKey(mark.slot), mark.dueAtMs).toArray();
+      };
+      for (const mark of due) if (mark.kind !== "attempt-deadline") flag(mark);
+      for (const mark of due) {
+        if (mark.kind !== "attempt-deadline" || mark.slot === null) continue;
+        await stopRunner(mark.slot);
+        flag(mark);
+      }
       await arm();
       return due.length;
     }

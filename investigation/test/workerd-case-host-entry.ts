@@ -122,11 +122,12 @@ function keySetFor(issuer: string): AccessKeySet {
 }
 
 /** The bucket, counting its reads, and failing an entry's write while the marker is there. */
-function plantable(bucket: HostBucket, counts: { gets: number }, beforeWrite?: (key: string) => void): HostBucket {
+function plantable(bucket: HostBucket, counts: { gets: number }, beforeWrite?: (key: string) => void, beforeRead?: () => Promise<void>): HostBucket {
   return {
     head: (key) => bucket.head(key),
-    get: (key, options) => {
+    get: async (key, options) => {
       counts.gets += 1;
+      if (beforeRead) await beforeRead();
       return bucket.get(key, options);
     },
     put: async (key, value, options) => {
@@ -231,6 +232,7 @@ export class InvestigationCase {
   private readonly container: StandInContainer | null;
   private readonly handler: HandlerExport | null;
   private readonly pins: LaunchPins | null;
+  private onRead: (() => Promise<void>) | null = null;
   private stopOnEntry: SlotName | null = null;
   private pendingUploads: number | null = null;
   private registered: HandlerProps | null = null;
@@ -265,6 +267,10 @@ export class InvestigationCase {
         if (key.includes("/evidence/")) {
           this.pendingUploads = Number(sql.exec("SELECT count(*) AS n FROM runner_objects WHERE digest = ?", key.split("/").at(-1)!).toArray()[0].n);
         }
+      }, async () => {
+        const once = this.onRead;
+        this.onRead = null;
+        if (once) await once();
       }) },
       keySetFor,
       now: Date.now,
@@ -285,6 +291,15 @@ export class InvestigationCase {
     const { sql } = this.storage;
     if (call.call === "test-probe-stores") return Response.json(await probeStores(this.storage, this.bucket));
     if (call.call === "test-seed-head") return Response.json({ ok: await sqlHeadStore(this.storage).compareAndSwap(null, call.head as string) });
+    if (call.call === "test-stale-open") {
+      // Open reads the old head. Write the command and its marks before that open reads the entry.
+      const { command } = call as unknown as { command: Record<string, unknown> };
+      const invoke = (data: unknown) => this.answer(new Request(request.url, { method: "POST", body: JSON.stringify(data) }));
+      let started: unknown;
+      this.onRead = async () => { started = await (await invoke(command)).json(); };
+      const older = await (await invoke({ call: "open", assertion: command.assertion, caseId: command.caseId })).json();
+      return Response.json({ started, older });
+    }
     if (call.call === "test-stop-on-entry") {
       this.stopOnEntry = "B1";
       return Response.json({ ok: true });
