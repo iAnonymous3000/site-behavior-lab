@@ -21,6 +21,7 @@ export type ReportVisitLimitId =
   | "other-visitors"
   | "after-interaction"
   | "catalog"
+  | "workers"
   | "page-activity"
   | "incomplete-checks";
 
@@ -141,6 +142,13 @@ export function visitLimits(
   if (activity.length) {
     out.push({ id: "page-activity", lead: "Limits of the request log.", body: [{ text: activity.map(a => a.text).join(" ") }] });
   }
+  if (everyRunCarries(arms, warning => warning.includes("Service Workers are blocked, and Web Worker or WebSocket traffic may be incomplete"))) {
+    out.push({
+      id: "workers",
+      lead: "Worker and WebSocket traffic.",
+      body: [{ text: "The scanner blocked Service Workers. Web Worker or WebSocket traffic may be incomplete." }]
+    });
+  }
   if (
     everyRunCarries(arms, (warning) => warning.includes(OTHER_VISITORS_CLAUSE)) &&
     everyRunCarries(arms, (warning) => warning.includes(FIXED_PROFILE_CLAUSE))
@@ -198,12 +206,8 @@ export function visitLimits(
       }
       body.push({ text: "." });
     });
-    if (groups.some((group) => group.every && group.onBoard)) {
-      body.push({ text: " Every card below states only what was retained." });
-    } else if (groups.some((group) => group.except.length > 0 && group.onBoard)) {
-      body.push({ text: " The cards for the incomplete checks state only what was retained." });
-    } else if (groups.some((group) => group.checks.some((check) => check.cardId))) {
-      body.push({ text: " Each linked card states what was retained." });
+    if (groups.some(group => group.onBoard && (group.every || group.except.length || group.checks.some(check => check.cardId)))) {
+      body.push({ text: " The cards show only recorded evidence. Some activity may be missing." });
     }
     out.push({ id: "incomplete-checks", lead: "Checks with incomplete evidence.", body });
   }
@@ -342,7 +346,11 @@ function cutShortGroups(
 }
 
 function claimCutShort(facts: RunFacts, claim: ReportClaimId): boolean {
-  return facts.claims[claim].blockers.some(
+  const blockers = facts.claims[claim].blockers;
+  if (claim === "privacy-policy" && facts.run.detectors?.["privacy-policy"]?.status === "unsupported") {
+    return blockers.includes("family-censored");
+  }
+  return blockers.some(
     (blocker) => blocker === "family-censored" || blocker === "detector-incomplete"
   );
 }

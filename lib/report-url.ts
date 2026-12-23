@@ -28,11 +28,3 @@ export function safeNavigableHttpUrl(value: string): string | null {
   const parsed = safeParseUrl(value);
   return parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.toString() : null;
 }
-
-// A query-parameter *name* is normally low-cardinality configuration (utm_source,
-// tid, ud[em]), so preserving it while blanking the value is safe and useful. But
-// the scanned page controls its own request URLs and could place sensitive data
-// (an email, a token) in the name itself, which `preserveQueryKeys` would then
-// store verbatim in the public report. Keep only short, conventional names;
-// replace anything else with a fixed marker so the report still shows a parameter
-// existed without retaining its content.

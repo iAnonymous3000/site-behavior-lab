@@ -471,7 +471,8 @@ export type ReportView = {
    * run label on comparisons so a warning stays attributed to its visit.
    */
   warnings: string[];
-  /** The lead run's start: the DISPLAY timestamp ("scanned on ..."). */
+  /** Display time. A v1 comparison uses its wire time (variant start).
+   * Recorded v2 uses the variant for temporal pairs and the lead run otherwise. */
   scannedAt: string | null;
   /**
    * The newest run's start: the SORT/RETENTION timestamp. Distinct from
@@ -1141,7 +1142,6 @@ function legacyClaims(report: Extract<ScanReport, { reportType: "comparison" }>)
   };
 }
 
-/** The newest parseable timestamp among the runs, for sorting and retention. */
 /**
  * Detector scope for what this report may say about measured accuracy.
  *
@@ -1188,6 +1188,7 @@ export function reportDetectorScope(view: ReportView): {
   };
 }
 
+/** The newest parseable timestamp among the runs, for sorting and retention. */
 function latestRunAt(runs: readonly { startedAt: string | null }[]): string | null {
   let latest: string | null = null;
   let latestMs = Number.NEGATIVE_INFINITY;
@@ -1224,6 +1225,16 @@ export function viewFromV1Report(report: ScanReport): ReportView {
             variant: report.variant.consentInteraction?.clicked === true
           }
         : null;
+    const runLabels = displayRunLabels(report.runLabels, axis, report.comparisonType === "temporal", consentDispatch);
+    const warnings = report.warnings.map(warning => {
+      // Keep the arm prefix aligned with the label the reader actually sees.
+      const labels = report.runLabels;
+      if (!labels || labels.baseline === labels.variant) return warning;
+      for (const arm of ["baseline", "variant"] as const) {
+        if (warning.startsWith(`${labels[arm]}: `)) return runLabels[arm] + warning.slice(labels[arm].length);
+      }
+      return warning;
+    });
     return {
       origin: "legacy-derived",
       reportId: report.share?.id,
@@ -1232,7 +1243,7 @@ export function viewFromV1Report(report: ScanReport): ReportView {
       reportType: "comparison",
       domain: report.baseline.summary.firstPartyDomain,
       title: displayReportTitle(report.title || null, axis, consentDispatch),
-      warnings: [...report.warnings],
+      warnings,
       scannedAt: report.scannedAt,
       latestRunAt: latestRunAt(runs),
       runs,
@@ -1240,7 +1251,7 @@ export function viewFromV1Report(report: ScanReport): ReportView {
         kind: "descriptive",
         axis,
         temporalPair: report.comparisonType === "temporal",
-        runLabels: displayRunLabels(report.runLabels, axis, report.comparisonType === "temporal", consentDispatch),
+        runLabels,
         // v1 never recorded arm verification or evidence strength, and it
         // recorded the executed order only as a warning sentence, which
         // visitOrder reads; these structured fields stay null. null means
@@ -1495,8 +1506,8 @@ export function runUnsupportedEvidenceNotes(run: RunView): string[] {
 
 /**
  * Whether a run's evidence family was censored before completion: recorded
- * per-family on v2 (RFC 5.3); on v1 the only budgeted evidence is the request
- * log, whose cap is derived from the run's warnings. An ABSENCE claim over a
+ * per family on v2 (RFC 5.3). On v1 any exhausted budget censors every
+ * family. Specific instrument failures are narrower. An absence claim over a
  * censored family ("no known services matched") must hedge: nothing proves
  * the absence held after collection stopped.
  */
@@ -1529,12 +1540,7 @@ export function familyCensoredOnRun(run: RunView, family: string): boolean {
   // reach the consent-banner claim, the policy-search reason the
   // privacy-policy claim and the omitted-CNAME and failed-CNAME reasons the
   // cname-cloaking claim.
-  if (
-    (family === "fingerprinting" || family === "detector-output") &&
-    run.quality.reasons.includes("capture-loss:fingerprint-observer")
-  ) {
-    return true;
-  }
+  if (family === "fingerprinting" && run.quality.reasons.includes("capture-loss:fingerprint-observer")) return true;
   if (
     ((family === "detector-output" &&
       run.quality.reasons.includes("capture-loss:pixel-decode")) ||
@@ -1695,10 +1701,6 @@ export function completedVisitsPhrase(
 }
 
 /**
- * The heading for a single arm of a report: what THIS visit is, never how many
- * the report holds.
- */
-/**
  * Whether a visit loaded its page: it completed and the page answered with a
  * status below 400. The one rule for "a successful load", read by the corpus
  * overview's coverage counts and by the homepage's record.
@@ -1707,6 +1709,10 @@ export function runLoadedSuccessfully(run: RunView): boolean {
   return run.quality.outcome === "complete" && typeof run.status === "number" && run.status < 400;
 }
 
+/**
+ * The heading for a single arm of a report: what THIS visit is, never how many
+ * the report holds.
+ */
 export function runVisitLabel(run: RunView): string {
   if (run.label === "baseline") return "Baseline visit";
   if (run.label === "variant") return "Variant visit";

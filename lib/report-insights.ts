@@ -485,29 +485,20 @@ export type ShieldsRunMeasurement = {
    */
   kind: "filter-matches" | "engine-blocked";
   count: number;
-  /**
-   * Whether the scanner recorded engine verification facts for this run, or
-   * the measurement was derived from a v1 wire that carries none. Readers must
-   * not describe a derived count as verified: on a legacy report the
-   * verification facts are precisely what is missing.
-   */
-  /**
-   * How many requests the engine actually EVALUATED, when the run recorded it.
-   *
-   * This is the only honest denominator for `count`. The retained request total
-   * is a different population: evaluation happens at the passive-load boundary,
-   * while later "straggler" rows are retained but deliberately not folded into
-   * the frozen counter. Pairing the matched count with the retained total
-   * therefore reads as a ratio over requests that were never evaluated.
-   *
-   * Paired with `origin` as a discriminated union: a recorded measurement
-   * always has the number, a legacy-derived one never does. That removes the
-   * unreachable "recorded but unknown denominator" branch a reader would
-   * otherwise have to be given wording for.
-   */
 } & (
-  | { origin: "recorded"; evaluated: number }
-  | { origin: "legacy-derived"; evaluated: null }
+  | {
+      /** The visit recorded the engine's verification facts. */
+      origin: "recorded";
+      /** Requests the engine evaluated by the passive-load boundary.
+       * Later retained rows may fall outside this count's denominator. */
+      evaluated: number;
+    }
+  | {
+      /** Derived from v1 rows without an engine verification record. */
+      origin: "legacy-derived";
+      /** No measured denominator exists for the derived count. */
+      evaluated: null;
+    }
 );
 
 /**

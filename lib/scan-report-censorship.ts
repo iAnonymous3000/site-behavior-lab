@@ -1,6 +1,11 @@
 import { RESPONSE_BYTE_CAPTURE_LOSS_DETAIL } from "./capture-loss-detail-contract";
 import { captureLossDetailNote } from "./capture-loss-presentation";
-import { fingerprintObserverLossLines } from "./comparison-eligibility";
+import {
+  fingerprintObserverLossLines,
+  runHitGpcWorkerCaptureLoss,
+  runHitInvalidUpstreamResponseCaptureLoss,
+  runHitUnsettledRoutedRequests
+} from "./comparison-eligibility";
 import type { CaptureLossEntry } from "./scan-report-v2";
 import { SHARED_WORKER_ENDED_AT_ONCE_WARNING_FRAGMENT } from "./shared-worker-ended-at-once";
 import {
@@ -257,12 +262,19 @@ function censoredFamilyDetailNote(run: RunView, family: string): string {
     !fingerprintLines.workerRealm &&
     !fingerprintLines.listener &&
     !fingerprintLines.canvasEvidence;
+  // The historical producer only distinguished these dropped requests in
+  // warnings. Never partition a merged count, or infer the cause of a phase loss.
+  const undetailed = (run.quality.facts?.captureLoss ?? []).filter(loss => loss.family === "requests" && !loss.detail);
+  const gpcOnly = family === "requests" && undetailed.length === 1 && undetailed[0].phaseId === null &&
+    undetailed[0].kind === "dropped" && runHitGpcWorkerCaptureLoss(run) &&
+    !runHitInvalidUpstreamResponseCaptureLoss(run) && !runHitUnsettledRoutedRequests(run);
   const details = Array.from(
     new Set(
       (run.quality.facts?.captureLoss ?? [])
         .filter((loss) => loss.family === family)
-        .map((loss) =>
-          captureLossDetailNote(presentationLoss(run, loss), {
+        .map((loss) => {
+          if (gpcOnly && loss === undetailed[0]) return QUALITY_REASON_NOTES["capture-loss:gpc-worker"];
+          return captureLossDetailNote(presentationLoss(run, loss), {
             ...(responseByteLimit === null ? {} : { responseByteLimit }),
             ...(uploadByteLimit === null ? {} : { uploadByteLimit }),
             ...(historicalMergedRequestAndByteLoss ? { historicalMergedRequestAndByteLoss: true } : {}),
@@ -270,8 +282,8 @@ function censoredFamilyDetailNote(run: RunView, family: string): string {
             ...(fingerprintListenerAttributionOnly ? { fingerprintListenerAttributionOnly: true } : {}),
             ...(fingerprintCanvasEvidenceOnly ? { fingerprintCanvasEvidenceOnly: true } : {}),
             ...(fingerprintCanvasFontEvidenceOnly ? { fingerprintCanvasFontEvidenceOnly: true } : {})
-          })
-        )
+          });
+        })
     )
   );
   return details.length === 0 ? "" : `: ${details.join("; ")}`;
@@ -327,9 +339,9 @@ export function degradedRunNotice(view: ReportView): string | null {
 
   const parts: string[] = [];
   if (failed.length > 0) {
-    parts.push(
-      `${failed.length === view.runs.length ? "The visit" : `${failed.length} of ${view.runs.length} visits`} did not complete`
-    );
+    parts.push(failed.length === 2 && view.runs.length === 2
+      ? "Neither visit completed"
+      : `${view.runs.length === 1 ? "The visit" : `${failed.length} of ${view.runs.length} visits`} did not complete`);
   }
   if (cutShort.length > 0) {
     const reasons = [...new Set(cutShort.flatMap((run) => runCensorshipNotes(run)))];
@@ -339,7 +351,7 @@ export function degradedRunNotice(view: ReportView): string | null {
   }
   const lowerBoundClause =
     failed.length > 0
-      ? "Counts below are lower bounds for a visit that did not finish, so an absence here is especially weak evidence."
+      ? `Counts below are lower bounds for ${failed.length === 1 ? "a visit" : "visits"} that did not finish, so an absence here is especially weak evidence.`
       : "Counts for the affected evidence are lower bounds; families that completed carry only their ordinary limits.";
   return `Incomplete evidence: ${parts.join(", and ")}. ${lowerBoundClause} The evidence receipt states the exact per-visit quality.`;
 }

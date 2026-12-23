@@ -68,14 +68,7 @@ export type LoadedReport = {
  * The canonical mapping from a stored report to the client render envelope. A
  * stored report has already passed the deep reader and contains no ephemeral
  * screenshot shell, so the envelope is a pure projection.
- *
- * This module is NOT on the permalink's server render path, and must not be:
- * `app/reports/[id]/saved-report-client.tsx` deliberately keeps its own inline
- * copy of this projection so a client page never statically imports this file,
- * which would pull the whole reader graph into the browser bundle. This
- * function therefore has no production caller today; it stays as the reference
- * the client copy mirrors and as the shared helper for tests and any future
- * server-side consumer. Change the two together.
+ * Used by the print page and the stored branch of the browser reader.
  */
 export function loadedReportFromStored(stored: StoredScanReport): LoadedReport {
   const view = toReportView(stored);
@@ -88,13 +81,6 @@ export function loadedReportFromStored(stored: StoredScanReport): LoadedReport {
   return { source: "v2-r2-public", wire: stored.report, view };
 }
 
-/**
- * One reader for everything a scan endpoint can return: API errors, async job
- * envelopes in every status, v1 reports, public v2 reports, and ephemeral v2
- * immediate results. Replaces the v1-era `payload.ok` sniffing (v2 roots have
- * no `ok`). Total by construction: no payload shape may throw or fall through
- * to `unreadable` when it has a meaningful job state.
- */
 /** Validated polling progress: flat primitives only, never raw payload data. */
 export type JobProgress = Record<string, string | number | boolean>;
 
@@ -156,6 +142,13 @@ export type ScanTransportResult =
   | { kind: "report"; loaded: LoadedReport }
   | { kind: "unreadable"; error: ReadStoredScanReportError; violations?: string[] };
 
+/**
+ * One reader for everything a scan endpoint can return: API errors, async job
+ * envelopes in every status, v1 reports, public v2 reports, and ephemeral v2
+ * immediate results. Replaces the v1-era `payload.ok` sniffing (v2 roots have
+ * no `ok`). Total by construction: no payload shape may throw or fall through
+ * to `unreadable` when it has a meaningful job state.
+ */
 export function readScanTransportPayload(payload: unknown): ScanTransportResult {
   if (!isRecord(payload)) return { kind: "unreadable", error: "invalid" };
   // A payload that carries the mark of a visit a private capture was
@@ -255,14 +248,7 @@ export function readScanTransportPayload(payload: unknown): ScanTransportResult 
 
   const read = readStoredScanReport(payload);
   if (!read.ok) return { kind: "unreadable", error: read.error, ...(read.violations ? { violations: read.violations } : {}) };
-  const view = toReportView(read.stored);
-  const loaded: LoadedReport =
-    read.stored.schemaVersion === 1
-      ? { source: "v1", wire: read.stored.report, view }
-      : read.stored.schemaRevision === 1
-        ? { source: "v2-public", wire: read.stored.report, view }
-        : { source: "v2-r2-public", wire: read.stored.report, view };
-  return { kind: "report", loaded };
+  return { kind: "report", loaded: loadedReportFromStored(read.stored) };
 }
 
 /**

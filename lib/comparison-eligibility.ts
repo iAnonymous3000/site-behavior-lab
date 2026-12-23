@@ -114,6 +114,7 @@ const CONSENT_BANNER_INCOMPLETE_WARNING_FRAGMENTS = [
   "the scan's time budget ran out before the banner search could run",
   "the banner search itself failed before it could complete",
   "no frame could be read to search for one",
+  "reached the control search limit without finding a match",
   "clicked a control that never visibly responded",
   "so the search did not cover the whole page",
   "the page moved out from under the search before it finished",
@@ -559,11 +560,11 @@ export function runHitUploadByteCap(run: ScanResult): boolean {
   return run.warnings.some((warning) => warning.includes(UPLOAD_BYTE_CAP_WARNING_FRAGMENT));
 }
 
-export function runHitGpcWorkerCaptureLoss(run: ScanResult): boolean {
+export function runHitGpcWorkerCaptureLoss(run: Pick<ScanResult, "warnings">): boolean {
   return run.warnings.some((warning) => warning.includes(GPC_WORKER_CAPTURE_LOSS_WARNING_FRAGMENT));
 }
 
-export function runHitInvalidUpstreamResponseCaptureLoss(run: ScanResult): boolean {
+export function runHitInvalidUpstreamResponseCaptureLoss(run: Pick<ScanResult, "warnings">): boolean {
   return run.warnings.some((warning) => warning.includes(INVALID_UPSTREAM_RESPONSE_WARNING_FRAGMENT));
 }
 

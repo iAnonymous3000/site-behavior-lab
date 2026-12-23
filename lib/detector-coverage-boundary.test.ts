@@ -681,8 +681,8 @@ test("the causality entry discloses wrappers, self-naming and unobserved workers
   );
   assert.match(
     entry.explanation,
-    /\bRequests made by a dedicated worker are not observed\b/,
-    "the entry must say a dedicated worker's requests are not observed (fixture cases 9 and 11)"
+    /\bcounts requests from dedicated workers\b/,
+    "the entry must say a dedicated worker's requests are counted even when attribution is missing (fixture cases 9 and 11)"
   );
 
   const kinds = /\bThree kinds of row carry no attribution\b[^.]*\./.exec(entry.explanation)?.[0];

@@ -4545,7 +4545,7 @@ test("a fingerprint observer that never read a frame cannot publish a clean abse
   const view = viewFromV1Report(blindfolded);
   const run = displayRunView(view);
   assert.equal(familyCensoredOnRun(run, "fingerprinting"), true);
-  assert.equal(familyCensoredOnRun(run, "detector-output"), true);
+  assert.equal(familyCensoredOnRun(run, "detector-output"), false);
   // Scoped: a dead fingerprint observer says nothing about the request log.
   assert.equal(familyCensoredOnRun(run, "requests"), false);
   assert.equal(familyCensoredOnRun(run, "cookies"), false);
@@ -4894,16 +4894,13 @@ test("an incomplete pixel-body read never publishes a no-identifier-fields claim
   assert.doesNotMatch(refused.detail, /Pixel decoding was incomplete|No advanced-matching identifier fields are recorded/);
   assert.match(refused.detail, /^The request evidence this check reads is incomplete, so whether other pixel requests/);
 
-  // Another detector's loss also closes this check, and it is not a decoding
-  // failure either: the card names a detector measurement, not decoding.
-  const NOT_DECODING =
-    "This report records an incomplete detector measurement that may affect this check, so whether other pixel requests carried advanced-matching identifier fields is unknown.";
+  // Fingerprint capture and pixel decoding are independent on v1.
   result.warnings = [FINGERPRINT_OBSERVER_CAPTURE_LOSS_WARNING];
   const otherLossView = viewFromV1Report(result);
-  assert.equal(familyCensoredOnRun(displayRunView(otherLossView), "detector-output"), true);
+  assert.equal(familyCensoredOnRun(displayRunView(otherLossView), "detector-output"), false);
   assert.equal(familyCensoredOnRun(displayRunView(otherLossView), "requests"), false);
   const otherLoss = byId(buildFindings(otherLossView, null), "pixel-events");
-  assert.ok(otherLoss.detail.startsWith(`${NOT_DECODING} `), "another detector's loss names a detector measurement, not decoding");
+  assert.equal(otherLoss.detail, complete.detail);
 
   // The same loss beside an incomplete request log names the request log.
   result.warnings = [FINGERPRINT_OBSERVER_CAPTURE_LOSS_WARNING, "Blocked a request that could not be verified as public: http://example.com/{seg}"];

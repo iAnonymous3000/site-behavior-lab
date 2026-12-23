@@ -107,6 +107,18 @@ function CausalityGraph({
   }
 
   const { coverage, destinations, edges, instrumented, sources, totalEdges } = model;
+  if (!instrumented && !run.evidence.requests.some(request => request.provenance != null)) {
+    return (
+      <section className="data-section causal-graph-card" id={evidenceId("causal-map")} aria-labelledby={headingId}>
+        <div className="section-heading">
+          <h2 id={headingId}>{printComplete ? "Request attribution map" : "Request attribution"}</h2>
+        </div>
+        <p className="attribution-map-empty">
+          This report contains no recorded initiators. It cannot show which scripts or documents started these requests.
+        </p>
+      </section>
+    );
+  }
   const selectedEdge = edges.find((edge) => edgeKey(edge) === selectedKey) ?? null;
   const selecting = selectedEdge !== null;
   const relatedToSelection = (source: string, dest: string) =>

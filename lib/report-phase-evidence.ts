@@ -28,6 +28,8 @@ export type VisitPhaseRow = {
   durationMs: number;
   requestCounts: RunSummary["countsByPhase"][number] | null;
   requestCountState: "recorded" | "no-retained-rows";
+  /** The Node scanner takes no state snapshots in the isolated probe or policy phase. */
+  noStateSnapshot: boolean;
   cookieChanges: MutationTally;
   storageChanges: MutationTally;
   incompleteFamilies: Array<"cookies" | "storage">;
@@ -133,6 +135,8 @@ export function buildVisitPhaseEvidence(run: RunView): VisitPhaseEvidence | null
       durationMs: Math.max(0, phase.endedAtMs - phase.startedAtMs),
       requestCounts,
       requestCountState: requestCounts ? "recorded" : "no-retained-rows",
+      noStateSnapshot: (phase.kind === "active-probe" || phase.kind === "policy-analysis") &&
+        !cookieTallies.has(phase.phaseId) && !storageTallies.has(phase.phaseId),
       cookieChanges: cookieTallies.get(phase.phaseId) ?? { ...EMPTY_TALLY },
       storageChanges: storageTallies.get(phase.phaseId) ?? { ...EMPTY_TALLY },
       incompleteFamilies: [...new Set([...(phaseLosses.get(phase.phaseId) ?? []), ...globalLedgerLosses])]

@@ -15,7 +15,7 @@ type CaptureLossPresentation = readonly [
   plural?: string
 ];
 
-const PUBLIC_PROJECTION_PRESENTATION = ["the bounded public evidence projection"] as const;
+const PUBLIC_PROJECTION_PRESENTATION = ["the public report omitted evidence"] as const;
 
 function assertNever(value: never): never {
   throw new Error(`unpresented first-party capture-loss detail: ${String(value)}`);
@@ -158,6 +158,18 @@ export function captureLossDetailNote(
   }
 
   const presentation = captureLossPresentation(detail);
+  if (detail === "storage-snapshot" && loss.kind === "truncated" && loss.count > 0) {
+    // A failed collection also used count 1. Only larger counts are unambiguous.
+    return loss.count === 1
+      ? "the storage snapshot was incomplete (recorded loss count: 1)"
+      : `${loss.count.toLocaleString("en-US")} storage entries were left out at the scanner's storage read limits`;
+  }
+  if (detail === "public-request-unregistrable-hosts") {
+    return `${loss.count.toLocaleString("en-US")} ${loss.count === 1 ? "request was" : "requests were"} omitted because the host had no registrable domain`;
+  }
+  if (presentation === PUBLIC_PROJECTION_PRESENTATION) {
+    return `${presentation[0]} (${recordedLossCount(loss.count)})`;
+  }
   if (detail === FINGERPRINT_SHARED_WORKER_ENDED_DETAIL && Number.isSafeInteger(loss.count) && loss.count > 0) {
     // Its own detail and its own words (fingerprint-observer@10): the v1
     // line's clause, which says what is known and that whether they ran is

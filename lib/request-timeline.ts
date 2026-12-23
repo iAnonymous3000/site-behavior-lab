@@ -1,6 +1,6 @@
 import type { NetworkRequestRecord } from "./types";
 
-/** Decorative timeline nodes are bounded independently of retained evidence. */
+/** At most this many time buckets per lane, independent of retained evidence. */
 export const REQUEST_TIMELINE_MARK_LIMIT = 500;
 
 export type RequestTimelineMark = Readonly<{
@@ -40,29 +40,23 @@ export function buildRequestTimelineModel(
     });
   }
 
-  // One strongest signal per time bucket preserves the overall distribution
-  // without creating attacker-controlled SVG node counts.
-  const buckets = new Map<number, RequestTimelineMark>();
+  // Keep one real position per occupied lane and time slot. A busy tracker
+  // lane must never erase the other lanes. At most three marks per slot.
+  const buckets = new Map<string, RequestTimelineMark>();
   for (const request of requests) {
-    const bucket = Math.min(markLimit - 1, Math.floor((request.startedAtMs / maxTime) * markLimit));
-    const candidate = Object.freeze({
-      xRatio: markLimit === 1 ? 0 : bucket / (markLimit - 1),
-      role: requestRole(request)
-    });
-    const current = buckets.get(bucket);
-    if (!current || rolePriority(candidate.role) > rolePriority(current.role)) buckets.set(bucket, candidate);
+    const bucket = Math.max(0, Math.min(markLimit - 1, Math.floor((request.startedAtMs / maxTime) * markLimit)));
+    const role = requestRole(request);
+    const key = `${role}:${bucket}`;
+    const xRatio = request.startedAtMs / maxTime;
+    if (xRatio < (buckets.get(key)?.xRatio ?? Infinity)) buckets.set(key, Object.freeze({ xRatio, role }));
   }
   return Object.freeze({
     maxTime,
-    marks: Object.freeze([...buckets.entries()].sort(([left], [right]) => left - right).map(([, mark]) => mark))
+    marks: Object.freeze([...buckets.values()].sort((left, right) => left.xRatio - right.xRatio))
   });
 }
 
 function requestRole(request: NetworkRequestRecord): RequestTimelineMark["role"] {
   if (request.tracker) return "tracker";
   return request.thirdParty ? "third-party" : "first-party";
-}
-
-function rolePriority(role: RequestTimelineMark["role"]): number {
-  return role === "tracker" ? 2 : role === "third-party" ? 1 : 0;
 }

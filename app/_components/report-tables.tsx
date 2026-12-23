@@ -3,7 +3,7 @@ import { useEvidenceIds, usePrintVisit } from "./print-mode";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, Database, Fingerprint, Radar } from "lucide-react";
-import { requestMatchesSignalFilter, requestMatchesTextFilter, requestProvenanceSummary } from "@/lib/request-log-filters";
+import { requestMatchesSignalFilter, requestMatchesTextFilter, requestProvenanceSummary, shieldsRowScope } from "@/lib/request-log-filters";
 import { visitPhaseLabel } from "@/lib/report-phase-evidence";
 import { displayHost, displayPublicUrl, hostMatchesQuery, plural } from "@/lib/text-format";
 import { detectionEvidenceForRun, detectionLabel, isSingleSignalWebglDetection, pixelEventLabel, pixelFieldLabel } from "@/lib/report-insights";
@@ -326,6 +326,9 @@ function RequestTable({
   const [opened, setOpened] = useState(false);
   const [query, setQuery] = useState("");
   const [signalFilter, setSignalFilter] = useState<RequestSignalFilter>("all");
+  const hasFingerprintRows = useMemo(
+    () => requests.some(row => requestMatchesSignalFilter(row, "fingerprinting")), [requests]
+  );
   const [statusFilter, setStatusFilter] = useState<RequestStatusFilter>("all");
   const [resourceFilter, setResourceFilter] = useState("all");
   // The recorded host a change list's link matched exactly. Only the link,
@@ -439,6 +442,7 @@ function RequestTable({
       </summary>
       {printComplete || opened ? (
         <>
+        {signalFilter === "shields-blocked" && <ShieldsRowScope facts={facts} />}
       {printComplete ? (
       <>
       <p className="muted privacy-filter-note">
@@ -468,7 +472,9 @@ function RequestTable({
       )}
       <div className="section-tools disclosure-tools request-log-tools">
         <div className="request-filter-chips" role="group" aria-label="Request signal filters">
-          {REQUEST_SIGNAL_FILTERS.map((filter) => (
+          {REQUEST_SIGNAL_FILTERS.filter(filter =>
+            filter.value !== "fingerprinting" || signalFilter === filter.value || hasFingerprintRows
+          ).map((filter) => (
             <button
               key={filter.value}
               type="button"
@@ -728,6 +734,7 @@ function ClaimRows({ requests, phases, facts, target }: {
   return (
     <div className="claim-rows">
       <p className="claim-rows-count">{countLine}</p>
+      {target.signal === "shields-blocked" && <ShieldsRowScope facts={facts} />}
       {shown.length > 0 && (
         <div className="table-wrap claim-rows-table" role="region" aria-label="Request log table" tabIndex={0}>
           <table className="a-ev a-log">
@@ -842,12 +849,17 @@ function requestMatchesStatusFilter(request: NetworkRequestRecord, filter: Reque
   return true;
 }
 
+function ShieldsRowScope({ facts }: { facts: RunFacts }) {
+  const note = shieldsRowScope(facts.run);
+  return note ? <p className="muted">{note}</p> : null;
+}
+
 function RequestProvenanceCell({ request }: { request: NetworkRequestRecord }) {
   const summary = requestProvenanceSummary(request);
-  // Same rule as requestPhaseLabel above: a dash glyph is not an accessible
-  // cell value. This is not a rare path -- a v1 report, or any capture without
-  // PageGraph attribution, renders nothing here on every row, so the whole
-  // column read as blank. Name the state instead.
+  // A redacted initiator address is still evidence that a pointer existed.
+  if (!summary && request.provenance?.initiatorUrl) {
+    return <span className="muted">Initiator recorded, address unavailable</span>;
+  }
   if (!summary) return <span className="muted">Not attributed</span>;
 
   return (

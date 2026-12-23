@@ -373,8 +373,6 @@ test("one hatched edge marks a limit everywhere, the could-not-see list included
     ".da.da .featured-heading > p:last-child::before",
     ".da.da .featured-card .capped-chip::before",
     ".da.da .method-note::before",
-    '.da.da .scheduled-rescan-status > .scheduled-rescan-private-note:not([role="alert"] + *)::before',
-    ".da.da .scheduled-rescan-runs > p::before",
     ".da.da .loading-state > .scan-checks-note::before",
     ".da.da .site-history-table tbody th > div::before",
     ".da.da .report-grid .comparison-ineligible::before",

@@ -59,6 +59,8 @@ const OBSERVE_LIMITS = fixedWarning(
 );
 const OBSERVE_COUNTS = fixedWarning("Counts are a lower bound: trackers that load only after interaction or consent are not observed;");
 const FINGERPRINT_FRAME_LOSS = fixedWarning("The in-page fingerprint observer could not read one or more frames");
+const CNAME_LOSS = fixedWarning("The scanner looked up CNAME records for only some");
+const INPUT_LOSS = fixedWarning("The synthetic form-input probe did not complete its test");
 
 /** The scanner's current typing disclosure (lib/scanner.ts addKeystrokeProbeDisclosure). */
 function typingDisclosure(fields: number): string {
@@ -131,7 +133,7 @@ test("a single report states its setup, visits, interactions and outcome from wh
   );
   assert.equal(fact(summary, "Outcome"), "The visit completed.");
   assert.equal(summary.limitsTitle, "What this visit could not see");
-  assert.deepEqual(limitIds(summary), ["other-pages", "other-visitors", "after-interaction", "catalog"]);
+  assert.deepEqual(limitIds(summary), ["other-pages", "workers", "other-visitors", "after-interaction", "catalog"]);
 });
 
 test("the older typing disclosure reads the same, and a configured GPC visit with no readback is not said to have sent the signal", () => {
@@ -214,7 +216,7 @@ test("each standing limit renders only when every visit carries the warning that
   );
 
   const countsOnly = summaryFor(publishedV1View(v1Result([OBSERVE_COUNTS])));
-  assert.deepEqual(limitIds(countsOnly), ["other-pages", "after-interaction", "catalog"]);
+  assert.deepEqual(limitIds(countsOnly), ["other-pages", "workers", "after-interaction", "catalog"]);
 });
 
 test("the privacy-policy read is disclosed beside the one-page limit only when the scanner recorded one", () => {
@@ -303,17 +305,16 @@ test("a consent visit says it clicked only where a control was activated", () =>
 });
 
 test("a visit that lost all but one or two checks names the exceptions instead of listing the rest", () => {
-  // A request the scanner's own guard refused cuts every check that reads the
-  // request log, and an unreadable frame cuts the fingerprinting ones. Naming
-  // each of the ten ran the sentence past what a reader can hold.
+  // A guard refusal affects request-based claims. Add separate losses for
+  // fingerprinting, DNS and the typing probe to leave just two checks.
   const guardRefusal = "Blocked a request that could not be verified as public: http://example.com/{seg}";
-  const summary = summaryFor(publishedV1View(v1Result([OBSERVE_LIMITS, guardRefusal, FINGERPRINT_FRAME_LOSS])));
+  const summary = summaryFor(publishedV1View(v1Result([OBSERVE_LIMITS, guardRefusal, CNAME_LOSS, INPUT_LOSS, FINGERPRINT_FRAME_LOSS])));
   const item = summary.limits.find((limit) => limit.id === "incomplete-checks");
   assert.ok(item);
   assert.equal(
     visitLimitText(item),
     "Checks with incomplete evidence. In this visit: every check except third-party cookies and storage. " +
-      "The cards for the incomplete checks state only what was retained."
+      "The cards show only recorded evidence. Some activity may be missing."
   );
 
   // With more than two checks intact the incomplete ones are still named and linked.
@@ -331,7 +332,7 @@ test("a visit that lost all but one or two checks is stated whole, never split a
   const guardRefusal = "Blocked a request that could not be verified as public: http://example.com/{seg}";
   const summary = summaryFor(
     publishedV1View(
-      shieldsPair(v1Result([OBSERVE_LIMITS, FINGERPRINT_FRAME_LOSS]), v1Result([OBSERVE_LIMITS, FINGERPRINT_FRAME_LOSS, guardRefusal]))
+      shieldsPair(v1Result([OBSERVE_LIMITS, FINGERPRINT_FRAME_LOSS]), v1Result([OBSERVE_LIMITS, FINGERPRINT_FRAME_LOSS, guardRefusal, CNAME_LOSS, INPUT_LOSS]))
     )
   );
   const text = visitLimitText(summary.limits.find((limit) => limit.id === "incomplete-checks")!);
@@ -343,8 +344,8 @@ test("a visit that lost all but one or two checks is stated whole, never split a
   const same = summaryFor(
     publishedV1View(
       shieldsPair(
-        v1Result([OBSERVE_LIMITS, FINGERPRINT_FRAME_LOSS, guardRefusal]),
-        v1Result([OBSERVE_LIMITS, FINGERPRINT_FRAME_LOSS, guardRefusal])
+        v1Result([OBSERVE_LIMITS, FINGERPRINT_FRAME_LOSS, guardRefusal, CNAME_LOSS, INPUT_LOSS]),
+        v1Result([OBSERVE_LIMITS, FINGERPRINT_FRAME_LOSS, guardRefusal, CNAME_LOSS, INPUT_LOSS])
       )
     )
   );
@@ -363,7 +364,7 @@ test("two visits that lost every check say so once", () => {
   assert.ok(item);
   assert.equal(
     visitLimitText(item),
-    "Checks with incomplete evidence. In both visits: every check. Every card below states only what was retained."
+    "Checks with incomplete evidence. In both visits: every check. The cards show only recorded evidence. Some activity may be missing."
   );
   assert.equal(fact(summary, "Outcome"), "Both visits completed, but some evidence was cut short.");
 });
@@ -450,7 +451,7 @@ test("incomplete checks link only to cards the board renders, for the visit the 
     assert.ok(findings.some((finding) => finding.id === findingId), `${segment.cardId} is not a card on this board`);
     assert.equal(segment.cardId, findingCardDomId(findingId));
   }
-  assert.match(visitLimitText(item), /Each linked card states what was retained\.$/);
+  assert.match(visitLimitText(item), /The cards show only recorded evidence. Some activity may be missing\.$/);
 
   // The same loss in the other visit names the checks but links no card:
   // the cards describe the No blocking visit, which lost nothing.
@@ -617,6 +618,7 @@ test("the incomplete-checks sentences stay within 30 words whatever checks a vis
     label,
     run: { label: runLabel, warnings: [], evidence: { requests: [] } } as unknown as ArmRun["run"],
     facts: {
+      run: { detectors: null },
       claims: Object.fromEntries(claims.map((claim) => [claim, { blockers: lost.has(claim) ? ["family-censored"] : [] }]))
     } as unknown as ArmRun["facts"]
   });
@@ -695,4 +697,23 @@ test("the visit limit identifies unfinished network activity and missing respons
   assert.match(text, /network went quiet in the .+ visit/);
   assert.match(text, /1 of 1 unblocked request rows had no recorded response/);
   assert.match(text, /hosts in the .+ visit were withheld/);
+});
+
+test("a historical comparison's report warnings follow the displayed visit names without changing the wire", () => {
+  const pair = shieldsPair(v1Result([]), v1Result([]));
+  pair.runLabels = { baseline: "Shields off", variant: "Shields on" };
+  pair.warnings = ["Shields off: first", "Shields on: second", "Third: Shields on: unchanged"];
+  const view = viewFromV1Report(pair);
+  assert.deepEqual(view.warnings, ["No blocking: first", "Brave-list blocking: second", "Third: Shields on: unchanged"]);
+  assert.equal(pair.warnings[0], "Shields off: first");
+});
+
+test("an unsupported policy check is distinct from an interrupted one", () => {
+  const view = viewFromV2(makePublicSingleReportV2R2(), 2);
+  const policy = view.runs[0].detectors!["privacy-policy"];
+  const incomplete = () => summaryFor(view).limits.filter(limit => limit.id === "incomplete-checks").map(visitLimitText).join(" ");
+  policy.status = "unsupported";
+  assert.doesNotMatch(incomplete(), /privacy policy check/);
+  policy.status = "partial";
+  assert.match(incomplete(), /privacy policy check/);
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { shieldsRowScope, requestMatchesSignalFilter } from "./request-log-filters";
 import { committedReportCreatedAt } from "./committed-report-created-at";
 import { compareScanResults, createGpcComparisonReport } from "./compare-reports";
 import { summarizeDomains } from "./domain-summaries";
@@ -473,7 +474,7 @@ test("a v1 listener-attribution line censors fingerprinting exactly as the unrea
   assert.deepEqual(listener.reasons, ["capture-loss:fingerprint-observer"]);
   assert.deepEqual(listener.reasons, frame.reasons);
   assert.deepEqual(listener.censored, frame.censored);
-  assert.deepEqual(listener.censored, [false, false, false, true, true]);
+  assert.deepEqual(listener.censored, [false, false, false, true, false]);
   assert.deepEqual(listener.claims, frame.claims);
   assert.equal(listener.claims.fingerprint.benchmarkAllowed, false);
   assert.deepEqual(listener.claims.fingerprint.blockers, ["family-censored"]);
@@ -546,7 +547,7 @@ test("a v1 worker realm line censors fingerprinting exactly as the frame line, a
   assert.deepEqual(worker.reasons, ["capture-loss:fingerprint-observer"]);
   assert.deepEqual(worker.reasons, frame.reasons);
   assert.deepEqual(worker.censored, frame.censored);
-  assert.deepEqual(worker.censored, [false, false, false, true, true]);
+  assert.deepEqual(worker.censored, [false, false, false, true, false]);
   assert.deepEqual(worker.claims, frame.claims);
   assert.equal(worker.claims.fingerprint.benchmarkAllowed, false);
   assert.deepEqual(worker.claims.fingerprint.blockers, ["family-censored"]);
@@ -633,7 +634,7 @@ test("a v1 canvas evidence line censors fingerprinting exactly as the frame line
     assert.deepEqual(bounded.reasons, ["capture-loss:fingerprint-observer"], line);
     assert.deepEqual(bounded.reasons, frame.reasons, line);
     assert.deepEqual(bounded.censored, frame.censored, line);
-    assert.deepEqual(bounded.censored, [false, false, false, true, true], line);
+    assert.deepEqual(bounded.censored, [false, false, false, true, false], line);
     assert.deepEqual(bounded.claims, frame.claims, line);
     assert.equal(bounded.claims.fingerprint.benchmarkAllowed, false, line);
     assert.deepEqual(bounded.claims.fingerprint.blockers, ["family-censored"], line);
@@ -764,24 +765,24 @@ test("a v1 line for shared workers that ended at once censors fingerprinting exa
   const ended = outcome([endedAtOnce]);
   assert.deepEqual(ended.reasons, ["capture-loss:fingerprint-observer"]);
   assert.deepEqual(ended.censored, frame.censored);
-  assert.deepEqual(ended.censored, [false, false, false, true, true]);
+  assert.deepEqual(ended.censored, [false, false, false, true, false]);
   assert.deepEqual(ended.claims, frame.claims);
   assert.deepEqual(ended.claims.fingerprint.blockers, ["family-censored"]);
   assert.deepEqual(ended.cohorts, frame.cohorts);
   assert.equal(ended.cohorts[0]?.metrics.fingerprintEvents, undefined);
 
-  // Lowest precedence: alone it names itself, and beside any realm line the
-  // realm's note stands.
+  // Each warning names a distinct observed failure, even when another
+  // warning censors the same family.
   const endedNote = /started one or more shared workers that ended within 10 ms, before the fingerprint observer could reach them/;
   assert.match(ended.notes, endedNote);
   assert.doesNotMatch(ended.notes, /could not read|attribute every event listener/);
   const withWorker = outcome([FINGERPRINT_WORKER_REALM_CAPTURE_LOSS_WARNING, endedAtOnce]);
   assert.match(withWorker.notes, /could not read one or more Web Workers the page started/);
-  assert.doesNotMatch(withWorker.notes, endedNote);
+  assert.match(withWorker.notes, endedNote);
   // Beside the frame line, the widest loss, the frame's note stands too.
   const withFrame = outcome([FINGERPRINT_OBSERVER_CAPTURE_LOSS_WARNING, endedAtOnce]);
   assert.match(withFrame.notes, /the in-page fingerprint observer could not read every frame, so the fingerprinting evidence is incomplete/);
-  assert.doesNotMatch(withFrame.notes, endedNote);
+  assert.match(withFrame.notes, endedNote);
 });
 
 test("an r2 loss of shared workers that ended at once is its own detail and its own sentence beside the observer's", () => {
@@ -1859,4 +1860,43 @@ test("a visit with no recorded main-document status, or an error status, is outs
   assert.equal(population(200), true, "the fixture is otherwise in the population");
   assert.equal(population(null), false);
   assert.equal(population(403), false);
+});
+
+test("the reason for a global request loss is named only when the worker warning is unambiguous", () => {
+  const notes = (warnings: string[], phaseId: number | null = null) => {
+    const report = makePublicSingleReportV2R2();
+    report.run.warnings = warnings;
+    report.run.qualityFacts.captureLoss = [{ family: "requests", phaseId, kind: "dropped", count: 2 }];
+    report.run.quality = evaluateQuality(report.run.qualityFacts, { observedRequests: report.run.summary.counts.totalRequests });
+    return runCensorshipNotes(viewFromV2(report, 2).runs[0]).join(" ");
+  };
+  assert.match(notes([GPC_WORKER_CAPTURE_LOSS_WARNING]), /Worker instrumentation/);
+  for (const other of [INVALID_UPSTREAM_RESPONSE_WARNING, UNSETTLED_ROUTED_REQUEST_WARNING]) {
+    assert.match(notes([GPC_WORKER_CAPTURE_LOSS_WARNING, other]), /additional collection loss/);
+  }
+  assert.match(notes([GPC_WORKER_CAPTURE_LOSS_WARNING], 0), /additional collection loss/);
+  assert.match(notes([]), /additional collection loss/);
+});
+
+test("a failed pair never describes a single failed visit", () => {
+  const view = viewFromV2(makeGpcInterventionReportV2R2(), 2);
+  for (const run of view.runs) run.quality.outcome = "failed";
+  assert.match(degradedRunNotice(view) ?? "", /Neither visit completed.*visits that did not finish/);
+});
+
+test("Shields flags outside the engine's initial count keep both scopes visible", () => {
+  const run = viewFromV2(makeShieldsInterventionReportV2R2(), 2).runs[0];
+  run.evidence.requests[0].blockedByShields = true;
+  assert.match(shieldsRowScope(run) ?? "", /0 matches during initial load.*1 flagged row/);
+  run.verificationFacts!.shields!.requestsMatched = 1;
+  assert.equal(shieldsRowScope(run), null);
+  assert.equal(shieldsRowScope(viewFromV1Report(makeScanReportV1()).runs[0]), null);
+});
+
+test("an unavailable URL without an actor cannot pass the provenance filter", () => {
+  const row = viewFromV2(makePublicSingleReportV2R2(), 2).runs[0].evidence.requests[0];
+  row.provenance = { initiatorUrl: "{invalid-url}" };
+  assert.equal(requestMatchesSignalFilter(row, "provenance"), false);
+  row.provenance.scriptDomain = "script.example";
+  assert.equal(requestMatchesSignalFilter(row, "provenance"), true);
 });

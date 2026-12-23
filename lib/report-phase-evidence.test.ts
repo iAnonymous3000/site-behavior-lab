@@ -44,6 +44,7 @@ test("phase presentation joins sparse counts without turning excluded traffic in
   );
   assert.equal(model?.phases[2].requestCounts, null);
   assert.equal(model?.phases[3].requestCounts, null);
+  assert.deepEqual(model?.phases.map(phase => phase.noStateSnapshot), [false, false, false, true]);
   assert.equal(visitPhaseSpanLabel(model!.phases[1]), "2,000 to 3,000 ms (1,000 ms)");
 });
 

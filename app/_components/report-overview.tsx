@@ -516,7 +516,7 @@ export function MetricGrid({ facts }: { facts: RunFacts }) {
           {
             label: "Interaction listeners",
             value: facts.signals.fingerprint.inputMonitoring ? "Input" : "Broad",
-            detail: "third-party listener coverage; transmission tested separately",
+            detail: "Listeners linked to a script from another domain. Transmission tested separately.",
             icon: Eye
           }
         ]

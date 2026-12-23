@@ -82,6 +82,10 @@ export function initiatorObservationFromCdpParams(params: unknown): InitiatorObs
 
   const initiator = isRecord(params.initiator) ? params.initiator : null;
   if (!initiator) return { requestUrl, initiatorUrl: null };
+  // Chromium reports the permission check against the destination URL.
+  // Playwright emits only the actual request. Joining both can hide a page
+  // script or credit an unseen worker request to the destination itself.
+  if (initiator.type === "preflight") return null;
 
   const direct = typeof initiator.url === "string" && initiator.url ? initiator.url : null;
   return { requestUrl, initiatorUrl: direct ?? topStackUrl(initiator.stack) };

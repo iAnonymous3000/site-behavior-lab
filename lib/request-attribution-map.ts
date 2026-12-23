@@ -11,9 +11,9 @@ import type { NetworkRequestRecord } from "./types";
 /**
  * What the live-scan attribution panel says about dedicated workers' requests.
  * The panel and docs/capabilities.md state it, so both read this one value
- * (the docs by a test). Its wording is the owner's to change.
+ * Keep the historical preflight caveat with the attribution limit.
  */
-export const DEDICATED_WORKER_ATTRIBUTION_SENTENCE = "Requests made by dedicated workers are recorded and counted, but the browser reports no initiator for them, so they are not attributed.";
+export const DEDICATED_WORKER_ATTRIBUTION_SENTENCE = "The Node scanner counts requests from dedicated workers but cannot reliably identify their initiators. Older reports can mistake a cross-origin permission check for the initiator or miss the script that made the request.";
 
 /** Which recorded provenance field named the actor, so no surface has to guess. */
 export type AttributionActorRole = "script" | "initiator" | "injector" | "mixed";
@@ -128,7 +128,7 @@ export const MAX_DRAWN_ATTRIBUTION_EDGES = 12;
 
 /**
  * The domain a capture attributes a request to, plus the field that named it.
- * The order matches requestProvenanceSummary in report-findings.ts, so the map
+ * The order matches requestProvenanceSummary in request-log-filters.ts, so the map
  * and request log resolve the same actor from the same record.
  */
 export function requestAttributionActor(
@@ -446,26 +446,6 @@ export function buildRequestAttributionMap(
 }
 
 /**
- * Is this retained row one of the rows an edge was drawn from?
- *
- * THE ONE MEMBERSHIP RULE. A drill-down from a drawn edge to the request log
- * has to select exactly the rows that edge was summed from, or the map states a
- * quantity the log then contradicts. The log's existing text search cannot do
- * it: that filter ORs one needle across eight fields including the provenance
- * text, so a needle naming a destination also matches every row INITIATED by
- * that host. On a committed AP News report the edge `apnews.com` to
- * `*.primis.tech` sums 22 rows, while a destination text search returns 41 and
- * an actor text search returns 257.
- *
- * Nor can an edge be named by one endpoint. The same report draws
- * `www.dianomi.com` as both a source node and a destination node, including a
- * self-loop, so "rows involving www.dianomi.com" is undecidable between three
- * drawn edges. Membership is the ordered pair or it is nothing.
- *
- * Mirrors the accumulation loop above skip for skip: not third-party, or no
- * single recorded actor, and the row was never summed into any edge.
- */
-/**
  * Raw retained host to the destination node it is drawn under.
  *
  * Exported so the request log can decide edge membership by calling the same
@@ -501,6 +481,26 @@ export function attributionDestinationByHost(
   return destinationByHost;
 }
 
+/**
+ * Is this retained row one of the rows an edge was drawn from?
+ *
+ * THE ONE MEMBERSHIP RULE. A drill-down from a drawn edge to the request log
+ * has to select exactly the rows that edge was summed from, or the map states a
+ * quantity the log then contradicts. The log's existing text search cannot do
+ * it: that filter ORs one needle across eight fields including the provenance
+ * text, so a needle naming a destination also matches every row INITIATED by
+ * that host. On a committed AP News report the edge `apnews.com` to
+ * `*.primis.tech` sums 22 rows, while a destination text search returns 41 and
+ * an actor text search returns 257.
+ *
+ * Nor can an edge be named by one endpoint. The same report draws
+ * `www.dianomi.com` as both a source node and a destination node, including a
+ * self-loop, so "rows involving www.dianomi.com" is undecidable between three
+ * drawn edges. Membership is the ordered pair or it is nothing.
+ *
+ * Mirrors the accumulation loop above skip for skip: not third-party, or no
+ * single recorded actor, and the row was never summed into any edge.
+ */
 export function requestMatchesAttributionPair(
   request: NetworkRequestRecord,
   pair: { actor: string; destination: string },

@@ -56,6 +56,7 @@ export function VisitPhasesAndStateChanges({ run }: { run: RunView }) {
       <p className="visit-phase-intro">
         Request counts are retained request rows whose start fell in each phase. A phase with no retained rows does not
         prove that no traffic occurred; some phase traffic can be intentionally excluded from the public request log.
+        The separate typing and policy checks take no cookie or storage snapshots.
       </p>
 
       <div className="table-wrap visit-phase-table" role="region" aria-label="Visit phase evidence table" tabIndex={0}>
@@ -229,6 +230,9 @@ function MutationTallyCell({
         <small className="phase-incomplete">PageGraph unsupported</small>
       </td>
     );
+  }
+  if (phase.noStateSnapshot) {
+    return <td data-label={family === "cookies" ? "Cookie records" : "Storage records"}>Not read in this phase</td>;
   }
   const incomplete = phase.incompleteFamilies.includes(family);
   const additions = phase.kind === "passive-load" ? "present" : "appeared";

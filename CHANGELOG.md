@@ -81,7 +81,7 @@ Historical reader review on 2026-12-23
 
 - Corrected how the reader attributes service responses, labels hosts and
   interprets policy and comparison evidence. Of 1,029 committed historical
-  reports, 1,022 have a changed finding or headline presentation. The
+  reports, 1,023 have a changed finding or headline presentation. The
   gallery updates 47 headlines and four severity labels. No recorded visit,
   report ID, evidence digest or provenance sidecar changed.
 - The reader now flags three reports with sparse visits that cannot
@@ -91,6 +91,15 @@ Historical reader review on 2026-12-23
   More conservative alias and policy quote checks revise 56 policy cards.
   Two summary cards now include the recorded loss of short-lived workers.
   PageGraph imports make no claim about when a choice occurred.
+- Older reports distinguish missing initiators from measured attribution
+  and separate initial Shields counts from later flagged rows. A v1
+  fingerprint-observer loss no longer suppresses independent checks.
+  The Node v39 observation update ignores Chromium permission checks in
+  the initiator join. Earlier recordings can credit the destination
+  itself or omit a script. The original rows cannot be rejoined reliably.
+- Retired the unused Node follow-up visits. Historical immediate-result
+  validation remains available. The private capture hooks now use
+  `investigation-seam@2` without the obsolete scroll callback.
 - Clarified the coverage of older policy reads and of visits that ended
   before the network settled. See the [historical limits](docs/limitations.md#historical-v1v2-measurements).
 - Restore opening of four saved v1 comparisons published before the pixel

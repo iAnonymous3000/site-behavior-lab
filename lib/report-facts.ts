@@ -354,6 +354,7 @@ export const REPORT_CLAIM_REQUIREMENTS: Readonly<Record<ReportClaimId, ClaimRequ
     // page left before its state was read with no click to blame.
     legacyReasons: {
       "detector-output": [
+        "capture-loss:fingerprint-observer",
         LEGACY_LISTENER_DETECTION_WITHHELD_REASON,
         LEGACY_CONSENT_INTERACTION_LEFT_SUBJECT_REASON,
         LEGACY_PAGE_LEFT_SUBJECT_BEFORE_STATE_REASON

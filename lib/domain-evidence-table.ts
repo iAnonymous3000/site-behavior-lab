@@ -13,7 +13,7 @@ import { displayHost, plural } from "./text-format";
  * The sentences in DOMAIN_TABLE_SHARED_COPY are the evidence explorer's own
  * (app/_components/report-tables.tsx), restated here because that module is a
  * client component this server table cannot import from.
- * lib/domain-evidence-table.test.ts fails if the two stop agreeing.
+ * lib/request-figure.test.ts fails if the two stop agreeing.
  */
 export const DOMAIN_TABLE_SHARED_COPY = Object.freeze({
   heading: "Domain evidence",

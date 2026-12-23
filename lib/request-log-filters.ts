@@ -13,9 +13,10 @@
 
 import type { EvidenceRequestSignal } from "./report-evidence-navigation";
 import { displayHost, displayPublicUrl, hostMatchesQuery } from "./text-format";
+import type { RunView } from "./scan-report-views";
 import type { NetworkRequestRecord } from "./types";
 
-/** The causal chain a request row can show: its script, initiator or injecting actor. */
+/** Actors named by the recorded provenance. Placeholder URLs name no actor. */
 export function requestProvenanceSummary(request: NetworkRequestRecord): { primary: string; secondary?: string } | null {
   const provenance = request.provenance;
   if (!provenance) return null;
@@ -41,8 +42,9 @@ export function requestProvenanceSearchText(request: NetworkRequestRecord): stri
 }
 
 function provenanceActorDisplay(domain: string | undefined, url: string | undefined, type?: string): string | null {
-  const actor = domain ? displayHost(domain) : url ? displayPublicUrl(url) : undefined;
-  if (!actor) return null;
+  const named = domain && domain.toLowerCase() !== "{invalid-host}";
+  const actor = named ? displayHost(domain) : url ? displayPublicUrl(url) : null;
+  if (!actor || actor === "URL unavailable") return null;
   const normalizedType = type?.trim().toLowerCase();
   if (!normalizedType || normalizedType === "script" || normalizedType === "unknown") return actor;
   return `${normalizedType} ${actor}`;
@@ -57,18 +59,23 @@ export function requestMatchesTextFilter(request: NetworkRequestRecord, query: s
   return exactHost ? request.domain === exactHost : requestMatchesQuery(request, query);
 }
 
+/** A stored engine count ends at passive load. Row flags span the retained log. */
+export function shieldsRowScope(run: RunView): string | null {
+  const check = run.verificationFacts?.shields;
+  if (!check?.engineLoaded || !check.requestsEvaluated) return null;
+  const rows = run.evidence.requests.reduce((count, row) => count + Number(row.blockedByShields === true), 0);
+  if (rows === check.requestsMatched) return null;
+  return `The engine recorded ${check.requestsMatched} ${check.requestsMatched === 1 ? "match" : "matches"} during initial load. The full log has ${rows} flagged ${rows === 1 ? "row" : "rows"} and can include later requests.`;
+}
+
 /** Whether a row passes one of the request log's signal chips. */
 export function requestMatchesSignalFilter(request: NetworkRequestRecord, filter: EvidenceRequestSignal): boolean {
   if (filter === "third-party") return request.thirdParty;
   if (filter === "known-service") return Boolean(request.tracker);
   if (filter === "shields-blocked") return request.blockedByShields === true;
   if (filter === "fingerprinting") return (request.tracker?.fingerprinting ?? 0) > 0;
-  // Match what the row can actually show, not merely that a provenance object
-  // exists. The adapter deliberately retains id-only provenance (graph join
-  // keys with no url or domain), so Boolean(request.provenance) matched rows
-  // the table then rendered with no causal chain at all, while the report was
-  // simultaneously warning that no provenance was supplied. The summary is the
-  // same predicate the row itself uses.
+  // Keep only rows that name an actor. Numeric joins and a withheld
+  // address alone cannot identify one.
   if (filter === "provenance") return requestProvenanceSummary(request) !== null;
   return true;
 }

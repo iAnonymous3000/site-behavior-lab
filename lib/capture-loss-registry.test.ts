@@ -140,3 +140,14 @@ test("keystroke probe losses say the test was incomplete, never that a readback 
     "the synthetic keystroke probe did not complete its test (recorded loss count: 1)"
   );
 });
+
+test("storage truncation and omitted unregistrable hosts use the producer's units", () => {
+  const storage = (count: number) => captureLossDetailNote({
+    family: "storage", phaseId: 0, kind: "truncated", count, detail: "storage-snapshot"
+  });
+  assert.match(storage(9), /9 storage entries/);
+  assert.doesNotMatch(storage(1), /entry|operation/);
+  assert.match(captureLossDetailNote({
+    family: "requests", phaseId: null, kind: "dropped", count: 1, detail: "public-request-unregistrable-hosts"
+  }), /1 request was omitted.*no registrable domain/);
+});

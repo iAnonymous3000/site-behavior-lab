@@ -98,6 +98,14 @@ const PNG = Buffer.from(
  */
 function fixtureFiles({ main, cross }: Origins): Record<string, string> {
   return {
+    "/cors/page.html": `<!doctype html><title>cross-origin</title><script src="/cors/start.js"></script>`,
+    "/cors/start.js":
+      `const worker = new Worker("/cors/worker.js");` +
+      `fetch("${cross}/cors/page-post", {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});`,
+    "/cors/worker.js":
+      `fetch("${cross}/cors/worker-post", {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});`,
+    "/cors/page-post": "",
+    "/cors/worker-post": "",
     "/case1/page.html": `<!doctype html><title>1</title><img src="/case1/pixel.png">`,
 
     "/case2/page.html": `<!doctype html><title>2</title><script>fetch("/case2/target");</script>`,
@@ -206,10 +214,20 @@ async function startFixture(t: TestContext): Promise<Fixture> {
   const handler = (request: IncomingMessage, response: ServerResponse) => {
     const path = (request.url ?? "/").split("?")[0];
     const url = `http://${request.headers.host ?? ""}${path}`;
-    hits.set(url, (hits.get(url) ?? 0) + 1);
+    if (request.method !== "OPTIONS") hits.set(url, (hits.get(url) ?? 0) + 1);
     // no-store: a cached response makes no request, and the scanner's own
     // page route already disables Chromium's cache.
     const headers = { "cache-control": "no-store" };
+    if (path.startsWith("/cors/")) {
+      response.setHeader("access-control-allow-origin", "*");
+      response.setHeader("access-control-allow-methods", "POST");
+      response.setHeader("access-control-allow-headers", "content-type");
+      if (request.method === "OPTIONS") {
+        response.writeHead(204, headers);
+        response.end();
+        return;
+      }
+    }
     if (path.endsWith(".png")) {
       response.writeHead(200, { ...headers, "content-type": "image/png" });
       response.end(PNG);
@@ -391,6 +409,27 @@ function documentRow(page: string): Record<string, UrlOutcome> {
 }
 
 const SCANNER_CASES: FixtureCase[] = [
+  {
+    name: "CORS preflights neither hide a page script nor give a dedicated worker a false initiator",
+    page: "/cors/page.html",
+    expected: ({ main, cross }) => {
+      const page = `${main}/cors/page.html`;
+      const start = `${main}/cors/start.js`;
+      const worker = `${main}/cors/worker.js`;
+      const pagePost = `${cross}/cors/page-post`;
+      const workerPost = `${cross}/cors/worker-post`;
+      return {
+        outcomes: {
+          ...documentRow(page),
+          [start]: { observed: [parser(page)], published: [page] },
+          [worker]: { observed: [workerScript(page)], published: [page] },
+          [pagePost]: { observed: [script(start), { type: "preflight", url: pagePost }], published: [start] },
+          [workerPost]: { observed: [{ type: "preflight", url: workerPost }], published: [null] }
+        },
+        targets: [`page ${page}`, `worker ${worker}`]
+      };
+    }
+  },
   {
     name: "1. an <img> in markup is typed parser and credited to the document",
     page: "/case1/page.html",
