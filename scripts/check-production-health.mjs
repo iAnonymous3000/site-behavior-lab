@@ -132,7 +132,7 @@ function scannerCheck(data, now) {
     data.warnings[0] === "Report retention reached its per-pass limit and continues on the next pass; scans and saved reports are unaffected." &&
     store?.retentionContinuationPending === true && store.retentionHealthy === true &&
     store.capacityExhausted === false && data.capabilities?.savedReports === true;
-  if (data.ok !== true || data.scansAvailable !== true || data.authenticated !== false ||
+  if (data.checks?.chromiumSandbox !== "enabled" || data.ok !== true || data.scansAvailable !== true || data.authenticated !== false ||
       data.openAccess !== true || data.turnstile !== true || data.storage !== "r2" || !productionV3StoreReady(data) ||
       !Array.isArray(data.warnings) || (!continuation && (data.status !== "ok" || data.warnings.length))) {
     return { ...failure("not-ready"), ...state };
@@ -331,7 +331,7 @@ export async function checkProductionHealth({
     checks.brave = braveCheck(snapshot.data, now);
     checks.historical = historicalCheck(snapshot.data, now);
     checks.v3Corpus = v3Check(snapshot.data.v3Corpus, manifest, now);
-    if (checks.corpus.status === "ok" && ["ok", "stale"].includes(checks.v3Corpus.status) &&
+    if (checks.corpus.status === "ok" && (checks.v3Corpus.status === "ok" || checks.v3Corpus.reason === "stale") &&
         checks.corpus.sites < snapshot.data.v3Corpus.siteCount) {
       checks.corpus = { ...checks.corpus, ...failure("incomplete-seed") };
     }

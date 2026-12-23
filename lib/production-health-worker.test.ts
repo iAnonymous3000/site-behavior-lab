@@ -160,6 +160,7 @@ function fixture() {
     capabilities: { savedReports: true },
     checks: {
       addressKernel: "ready",
+      chromiumSandbox: "enabled",
       chromiumPreload: { version: "159.0.8154.6", estimatedCutoff: ago(-30 * 1440), estimatedDaysRemaining: 30 },
       v3ReportStore: {
         healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "d1-http", maxAgeDays: 7, maxCount: null

@@ -1107,6 +1107,20 @@ test("only the exact pre-rollout production revision can lack Worker, kernel and
   assert.match(evaluate(current, { ...present, workerBundleSha256: "" }), /Scanner Worker/);
 });
 
+test("the accepted posture summary preserves degradation and separate browser guidance", () => {
+  const summary = sliceBetween(workflow, 'const summary = [\n            "## Production scanner health"',
+    "fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY", WORKFLOW);
+  const render = new Function("health", "pagesDeployment", "preloadWarning", "expectedDurableJobs",
+    "expectedContainerSharding", "expectedEncryptedWatches", summary + "\nreturn summary;");
+  const result = render({ status: "degraded", warnings: ["private marker"] }, {}, "Qualify the next browser.");
+  assert.match(result, /Status: \*\*degraded\*\*/);
+  assert.match(result, /Scanner warnings: \*\*1\*\*/);
+  assert.match(result, /Browser upgrade: Qualify the next browser/);
+  assert.doesNotMatch(result, /private marker/);
+  assert.doesNotMatch(render({ status: "ok", warnings: [] }, {}), /Browser upgrade/);
+});
+
+
 test("the production posture check verifies active v3 shares independently of the legacy store", () => {
   const checks = sliceBetween(workflow, 'assertPosture(health?.storage ===', '// This endpoint intentionally proves', WORKFLOW);
   const run = new Function("health", "assertPosture", "require", checks);

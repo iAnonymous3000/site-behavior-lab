@@ -543,6 +543,7 @@ jobs:
           // Schedules start on main before the first Worker-aware revision
           // reaches production. Only the preceding production commit lacks
           // these fields. A missing script or response field grants no waiver.
+          let preloadWarning;
           if (expectedDeployment !== "fb8164fade7375722615aab55b410220032347b6") {
             assertPosture(health.workerDeployment === expectedDeployment && /^[0-9a-f]{64}$/.test(health.workerBundleSha256 ?? ""),
               "Scanner Worker must identify the promoted revision and its attested bundle digest");
@@ -553,7 +554,10 @@ jobs:
             if (preload && preload.level !== "ok") {
               const message = `Chromium ${preload.version} has an estimated ${preload.days} days before HSTS preload expiry. Qualify the next browser.`;
               if (preload.level === "critical") assertPosture(false, message);
-              else console.log("::warning title=Browser upgrade due::" + message);
+              else {
+                preloadWarning = message;
+                console.log("::warning title=Browser upgrade due::" + message);
+              }
             }
           }
           assertPosture(
@@ -710,7 +714,7 @@ jobs:
           const summary = [
             "## Production scanner health",
             "",
-            "- Status: **ok**",
+            `- Status: **${health.status}**`,
             "- Public scanning: **available** (Turnstile protected)",
             "- Visitor ingress preflight: **ready** (Siteverify secret recognized; public quota store reachable without consuming quota)",
             "- Visitor challenge/scan: **not exercised** (no CAPTCHA solved and no public scan submitted)",
@@ -724,10 +728,11 @@ jobs:
             "- Active v3 report storage: **R2**, seven-day retention with no count cap",
             `- Scanner deployment: \`${health.deployment}\``,
             `- Pages deployment: \`${pagesDeployment.deployment}\``,
-            "- Warnings: **none**"
+            `- Scanner warnings: **${health.warnings.length}**`,
+            ...(preloadWarning ? [`- Browser upgrade: ${preloadWarning}`] : [])
           ].join("\n");
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
-          console.log(`Production scanner is healthy at ${health.timestamp}.`);
+          console.log(`Production scanner status at ${health.timestamp}: ${health.status}.`);
           NODE
 
       - name: Preserve exact production-health evidence

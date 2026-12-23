@@ -142,7 +142,7 @@ before updating the browser and its base image. The timestamp is an
 estimate. The test checks Chromium's actual behavior.
 
 The low-cost investigation checks read the public key, MCP tool list,
-egress response and corpus manifest and try an invalid media type at
+egress response and try an invalid media type at
 the investigation route. They send no target and do not establish that
 an investigation of a website would finish. See
 [the probe](../scripts/monitor-investigation.mjs) for their exact inputs.

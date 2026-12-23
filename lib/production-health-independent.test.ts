@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
+import { REPORT_RETENTION_CONTINUATION_WARNING } from "./runtime-status";
 import {
   PUBLIC_STATUS_MAX_CLOCK_SKEW_MS,
   PUBLIC_STATUS_MAX_CORPUS_AGE_MS,
@@ -74,6 +75,7 @@ function fixture() {
     capabilities: { savedReports: true },
     checks: {
       addressKernel: "ready",
+      chromiumSandbox: "enabled",
       chromiumPreload: {
         version: "159.0.8154.6", estimatedCutoff: ago(-30 * 1440), estimatedDaysRemaining: 30
       },
@@ -268,6 +270,11 @@ test("a fresh rebuild, recent visit or healthy live scanner cannot refresh anoth
   assert.equal(result.checks.v3Corpus.stale, 1);
   assert.equal(result.checks.v3Corpus.current, 1);
   assert.equal(result.checks.corpus.status, "ok");
+  f.corpus.stats.distinctSites = 1;
+  const shortage = await f.check();
+  assert.equal(shortage.checks.v3Corpus.reason, "stale");
+  assert.equal(shortage.checks.corpus.reason, "incomplete-seed");
+  f.corpus.stats.distinctSites = 18;
   f.snapshot.filterFetchedAt = new Date(now - PUBLIC_STATUS_MAX_FILTER_LIST_AGE_MS - 1).toISOString();
   const both = await f.check();
   assert.deepEqual(both.issues, ["brave", "v3Corpus"]);
@@ -428,7 +435,7 @@ test("only the monitor's documented healthy retention continuation can qualify d
   const reportStore = { retentionContinuationPending: true, retentionHealthy: true, capacityExhausted: false };
   Object.assign(f.health, {
     status: "degraded", checks: { ...f.health.checks, reportStore },
-    warnings: ["Report retention reached its per-pass limit and continues on the next pass; scans and saved reports are unaffected."]
+    warnings: [REPORT_RETENTION_CONTINUATION_WARNING]
   });
   assert.equal((await f.check()).exitCode, 0);
   f.health.checks.v3ReportStore.maxAgeDays = 1;
@@ -546,4 +553,13 @@ test("headers and a stalled body both time out even if the transport ignores can
     assert.equal(result.checks[issues[0]].phase, phase);
     assert.equal(result.checks[issues[0]].reason, "timeout");
   }
+});
+
+test("the observer requires the production Chromium sandbox", async () => {
+  const f = fixture();
+  assert.equal((await f.check()).checks.scanner.status, "ok");
+  f.health.checks.chromiumSandbox = "disabled";
+  assert.equal((await f.check()).checks.scanner.reason, "not-ready");
+  Reflect.deleteProperty(f.health.checks, "chromiumSandbox");
+  assert.equal((await f.check()).checks.scanner.reason, "not-ready");
 });
