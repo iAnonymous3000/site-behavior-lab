@@ -161,7 +161,11 @@ confirmed response can still show that an event occurred. An incomplete
 capture cannot establish that it was quiet. A browser failure closes the
 pending request without counting it as a response. A request still in
 flight at the observation cutoff leaves a gap. Per-visit proxy incidents
-belong to that visit. The overall resource budget still covers the run.
+belong to that visit. A blocked private address, port or protocol upgrade
+marks network capture incomplete. Confirmed observations remain usable.
+A resolver failure can also prevent the page from loading. An authoritative
+answer that the name has no address is different from a resolver failure.
+The overall resource budget still covers the run.
 
 Version 4 introduced discovery of disclosure links in the footer, selected document
 metadata and public service paths within the same link and origin rules.
@@ -380,7 +384,7 @@ identifiers and marker values. Review downloads before sharing.
 | Hosted limit | Bound |
 |---|---|
 | Work per start | Up to 52 planned top-level visits and 12 minutes of browser work. Redirects, frames and subresources can create more requests. |
-| Traffic | At most two proxy windows, each up to 128 MiB downstream and 8 MiB upstream, with DNS, target and transaction limits. |
+| Traffic | At most two proxy windows, each up to 128 MiB downstream and 8 MiB upstream, with up to 512 distinct targets and 2,000 transactions. A new context can use the second window after 384 targets, 1,500 transactions or low remaining byte capacity. |
 | Evidence | 8 MiB final file. Each issuer frame is bounded at 1 MiB, including space reserved for metadata. Up to 1,500 requests examined and 192 selected timeline rows per document. |
 | Admission | Three shared scan tokens on the public path plus a separate allowance of four starts per client per rolling day, at least ten minutes apart, and 32 starts per rolling day overall. Other limits can also apply. |
 | Concurrency | One long investigation per scanner process, sharing its two browser slots with ordinary scans. |

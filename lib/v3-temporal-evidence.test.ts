@@ -14,7 +14,7 @@ import { matchesDomain } from "./v3/cases/library";
 import { reportSiteDomainV3 } from "./v3/entity-evidence";
 import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { diffToSarifV3 } from "./v3/cli/sarif";
-import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import { diffScanReportsV3, evaluateDiffComparabilityV3 } from "./v3/runtime/watch-diff";
 import { evaluateRepeatV3 } from "./v3/runtime/repeat-check";
 import { buildArmSummaryV3, canCompareArmsV3 } from "./v3/scanner/summary";
 import type { ScanArmV3, ScanReportV3 } from "./v3/schema";
@@ -34,6 +34,13 @@ function visits() {
   after.leadArm.summary.fingerprintKindsCount = 1;
   return { before, after };
 }
+
+test("two local runs do not attest to matching exit regions", () => {
+  const { before, after } = visits();
+  before.provenance.egressRegion = after.provenance.egressRegion = "local";
+  const result = evaluateDiffComparabilityV3(before, after);
+  assert.ok(result.notes.some(note => note.includes("locations may differ")));
+});
 
 function assertWithheld(a: ScanReportV3, b: ScanReportV3, reason: RegExp) {
   for (const [previous, current] of [[a, b], [b, a]]) {

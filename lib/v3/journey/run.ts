@@ -4,6 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { chromium, type BrowserContext, type Browser, type Page } from "playwright";
 import { browserProcessEnvironment } from "../../browser-process-env";
 import { startPublicScanProxy, type PublicScanProxy } from "../../public-scan-proxy";
+import { proxyCoverage } from "../proxy-coverage";
 import { runScannerCleanupWithinDeadline } from "../../scanner-resource-lifecycle";
 import { assertPublicHttpUrl } from "../../url-safety";
 import { partitionedStorageProfileV3 } from "../scanner/chromium-profile";
@@ -139,10 +140,7 @@ export async function observeProfile(context: BrowserContext, plan: JourneyPlan,
 }
 
 function limited(proxy: PublicScanProxy) {
-  const d = proxy.getDiagnostics();
-  return d.trafficBudget.captureLoss || d.responseByteBudget.captureLoss || d.uploadByteBudget.captureLoss ||
-    d.invalidUpstreamResponseCount > 0 || proxy.blockedTargets.some(t =>
-      t.reason === "non-public-address" || t.reason === "local-upstream-failure");
+  return proxyCoverage(proxy.getDiagnostics(), proxy.blockedTargets).reason !== null;
 }
 
 async function runOne(browser: Browser, plan: JourneyPlan, v: Variant, round: number,

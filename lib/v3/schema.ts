@@ -425,6 +425,11 @@ export function isPreV332ScannerVersionV3(scannerVersion: string | undefined | n
   return isScannerVersionBeforeV3(scannerVersion, 32);
 }
 
+/** 3.33 distinguishes network gaps and locally generated responses. */
+export function isPreV333ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 33);
+}
+
 export function completedPhaseV3(arm: Pick<ScanArmV3, "phases">, name: ScanPhaseName): boolean {
   const phases = arm.phases.filter(phase => phase.name === name);
   return phases.length === 1 && phases[0].status === "completed" && phases[0].reason === undefined;
@@ -569,6 +574,10 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "proxy-invalid-upstream-response": "the network proxy could not forward a malformed response",
   "proxy-upstream-failure": "the network proxy hit an upstream connection failure",
   "proxy-non-public-target-blocked": "a non-public address target was blocked",
+  "proxy-header-limit": "the scanner could not accept the request headers",
+  "proxy-dns-lookup-failed": "the scanner could not complete a DNS lookup",
+  "proxy-port-blocked": "the scanner refused a connection on a restricted port",
+  "proxy-upgrade-blocked": "the scanner refused a protocol upgrade",
   "consent-probe-error": "the consent check stopped with an error",
   "consent-probe-timeout": "the consent check timed out",
   "consent-frame-limit": "the scanner reached its frame limit before checking all frames for consent controls",

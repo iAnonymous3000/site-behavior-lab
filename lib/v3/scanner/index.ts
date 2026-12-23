@@ -18,6 +18,7 @@ import { adblockListMeta, checkAdblockDetailed, getDetailedAdblockEngine } from 
 import { browserProcessEnvironment } from "../../browser-process-env";
 import { chromiumSandboxEnabled } from "../../chromium-sandbox";
 import { canonicalVisitDomainV3 } from "../visit-match";
+import { proxyCoverage } from "../proxy-coverage";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "../../legacy-methodology";
 import {
   startPublicScanProxy,
@@ -279,19 +280,8 @@ export function applyProxyCoverageV3(
   proxy: Pick<PublicScanProxy, "getDiagnostics" | "blockedTargets">,
   arms: readonly ScanArmV3[]
 ): void {
-  const { trafficBudget, responseByteBudget, uploadByteBudget, invalidUpstreamResponseCount } = proxy.getDiagnostics();
-  let reason: string;
-  if (trafficBudget.captureLoss || responseByteBudget.captureLoss || uploadByteBudget.captureLoss) {
-    reason = "proxy-capture-limit-reached";
-  } else if (invalidUpstreamResponseCount > 0) {
-    reason = "proxy-invalid-upstream-response";
-  } else if (proxy.blockedTargets.some((item) => item.reason === "local-upstream-failure")) {
-    reason = "proxy-upstream-failure";
-  } else if (proxy.blockedTargets.some((item) => item.reason === "non-public-address")) {
-    reason = "proxy-non-public-target-blocked";
-  } else {
-    return;
-  }
+  const { reason } = proxyCoverage(proxy.getDiagnostics(), proxy.blockedTargets);
+  if (!reason) return;
 
   for (const arm of arms) {
     const { probes } = arm;
@@ -303,7 +293,7 @@ export function applyProxyCoverageV3(
         probes.policy = { status: "unavailable", reason: "policy-coverage-unverified" };
       }
     }
-    for (const name of ["network", "beacons", "cname", "keystrokes"] as const) {
+    for (const name of ["network", "beacons", "cname", "keystrokes", "websockets"] as const) {
       // Leave an existing partial/unavailable reason and its attributable count intact.
       if (probes[name].status === "complete") probes[name] = { status: "partial", reason };
     }

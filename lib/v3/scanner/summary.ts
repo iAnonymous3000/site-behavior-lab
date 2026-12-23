@@ -531,7 +531,7 @@ export function buildReportHighlightsV3(
       ? "The page responded, but its text could not be read before verification timed out, so no claim of absence can be made from this visit."
       : leadArm.loadOutcome === "timeout" && (netStatus === "complete" || netStatus === "partial") && s.thirdPartyDomains > 0
         ? `Partial capture before timeout recorded at least ${s.thirdPartyDomains} third-party ${plural(s.thirdPartyDomains, "domain")} across at least ${s.totalRequests} requests.`
-        : `Visit did not complete: ${formatLoadOutcomeV3(leadArm.loadOutcome)}${leadArm.httpStatus !== null ? ` (HTTP ${leadArm.httpStatus})` : ""}. No claim of absence can be made from this visit.`;
+        : `Visit did not complete: ${formatLoadOutcomeV3(leadArm.loadOutcome)}${leadArm.httpStatus !== null ? ` (HTTP ${leadArm.httpStatus})` : ""}.${leadArm.loadOutcome === "navigation-error" ? " The record cannot distinguish a site failure from a problem on the scanner network path." : ""} No claim of absence can be made from this visit.`;
     highlights.push({
       id: "visit-incomplete",
       severity: "info",

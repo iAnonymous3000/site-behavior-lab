@@ -5,6 +5,7 @@ import { Duplex } from "node:stream";
 import { test } from "node:test";
 import { makeSyntheticArmV3 } from "./v3-test-fixtures";
 import { applyProxyCoverageV3 } from "./v3/scanner";
+import { visitLimits } from "./v3/online/run";
 import {
   MAX_PUBLIC_SCAN_PROXY_TRANSACTION_LIMIT,
   MAX_RECORDED_PROXY_BLOCKS,
@@ -115,7 +116,6 @@ test("a plain HTTP request cannot dial without space for its header block", asyn
 });
 
 test("a proxy failure belongs only to its interval, even past the examples cap", async t => {
-  const { visitLimits } = await import("./v3/online/run");
   const proxy = await startPublicScanProxy({
     resolveHost: async () => [{ address: "127.0.0.1", family: 4 }],
     transactionLimit: MAX_RECORDED_PROXY_BLOCKS + 1
@@ -125,7 +125,7 @@ test("a proxy failure belongs only to its interval, even past the examples cap",
   for (let i = 0; i <= MAX_RECORDED_PROXY_BLOCKS; i++) {
     const check = visitLimits(proxy);
     await rawProxyGet(proxy.server, "http://fixture.test/resource").catch(() => {});
-    assert.equal(check(), "loss");
+    assert.equal(check(), "restricted");
     assert.equal(visitLimits(proxy)(), null);
   }
   assert.deepEqual(before.blockedTargetCounts, {});
@@ -1812,3 +1812,111 @@ test("allowedLoopbackTarget permits only the configured loopback host and port w
   assert.equal(otherHits, 0);
 });
 
+
+test("network gaps distinguish resolver faults, policy refusals and authoritative misses", async t => {
+  for (const [reason, gap, kind] of [
+    ["resolution-failed", "proxy-dns-lookup-failed", "loss"],
+    ["name-not-found", null, null],
+    ["blocked-port", "proxy-port-blocked", "restricted"],
+    ["upgrade-blocked", "proxy-upgrade-blocked", "restricted"],
+    ["non-public-address", "proxy-non-public-target-blocked", "restricted"]
+  ] as const) {
+    const proxy = await startPublicScanProxy({
+      resolveHost: async () => {
+        if (reason === "resolution-failed") throw Object.assign(new Error("retry"), { code: "EAI_AGAIN" });
+        return reason === "name-not-found" ? [] : [{ address: "127.0.0.1", family: 4 }];
+      }
+    });
+    t.after(() => proxy.close());
+    const during = visitLimits(proxy);
+    if (reason === "upgrade-blocked") await rawProxyUpgrade(proxy.server, "http://sample.test/socket");
+    else await rawProxyConnect(proxy.server, reason === "blocked-port" ? "sample.test:444" : "sample.test:443");
+    assert.equal(proxy.blockedTargets[0]?.reason, reason);
+    assert.equal(during(), kind);
+    assert.equal(visitLimits(proxy)(), null, "an incident must not taint the next online visit");
+    const arm = makeSyntheticArmV3();
+    applyProxyCoverageV3(proxy, [arm]);
+    for (const name of ["network", "websockets", "beacons", "cname", "keystrokes"] as const) {
+      assert.equal(arm.probes[name].status, gap ? "partial" : "complete", name);
+      if (gap) assert.equal(arm.probes[name].reason, gap);
+    }
+  }
+});
+
+test("plain HTTP carries bounded large headers and never invents a server 431", async t => {
+  const value = "x".repeat(20 * 1024);
+  let received = 0;
+  const local = http.createServer({ maxHeaderSize: 256 * 1024 }, (request, reply) => {
+    received = String(request.headers["x-test"]).length;
+    reply.setHeader("x-test", value);
+    reply.end("ok");
+  });
+  await listen(local);
+  const proxy = await budgetTestProxy(128 * 1024);
+  t.after(async () => { await proxy.close(); await closeServer(local); });
+  const url = new URL(proxy.server);
+  const get = (text: string) => collectSocket(net.connect(Number(url.port), url.hostname),
+    `GET http://fixture.test:${portOf(local)}/ HTTP/1.1\r\nHost: fixture.test\r\nX-Test: ${text}\r\nConnection: close\r\n\r\n`);
+  const response = await get(value);
+  assert.equal(received, value.length);
+  assert.ok(response.includes(value));
+  assert.equal(rawResponseBody(response).toString(), "ok");
+  assert.equal((await get("y".repeat(270 * 1024))).length, 0);
+  assert.equal(proxy.getDiagnostics().blockedTargetCounts?.["request-header-limit"], 1);
+  assert.equal(received, value.length);
+});
+
+test("CONNECT has a dial deadline and idle disposal does not report a peer failure", { timeout: 5000 }, async t => {
+  const hung = new net.Socket();
+  const stalled = await startPublicScanProxy({
+    connectTimeoutMs: 60, resolveHost: async () => [{ address: "1.1.1.1", family: 4 }],
+    connectUpstreamForTests: () => hung
+  });
+  t.after(() => stalled.close());
+  const failed = await settleWithin(rawProxyConnect(stalled.server, "dial.test:443"), 1500);
+  assert.match(failed.toString(), /^HTTP\/1\.1 502/);
+  assert.ok(hung.destroyed);
+  assert.equal(stalled.blockedTargets[0]?.reason, "upstream-failed");
+
+  const local = net.createServer(socket => socket.pipe(socket));
+  await listen(local);
+  const idle = await startPublicScanProxy({
+    idleTimeoutMs: 100, resolveHost: async () => [{ address: "1.1.1.1", family: 4 }],
+    connectUpstreamForTests: () => net.connect(portOf(local), "127.0.0.1")
+  });
+  t.after(async () => { await idle.close(); await closeServer(local); });
+  const tunnel = await openTunnel(idle.server, "idle.test:443");
+  const drained = drainSocket(tunnel);
+  tunnel.write("ping");
+  assert.equal((await settleWithin(drained, 1500)).received, 4);
+  assert.equal(idle.blockedTargets.length, 0);
+});
+
+test("a failed first dial uses only verified addresses and pins the first success", async t => {
+  const peer = responseServer(() => "verified");
+  await listen(peer);
+  let lookups = 0;
+  const dials: string[] = [];
+  const proxy = await startPublicScanProxy({
+    resolveHost: async () => {
+      lookups++;
+      return [{ address: "1.1.1.1", family: 4 }, { address: "8.8.8.8.", family: 6 }];
+    },
+    dialUpstreamForTests: options => {
+      dials.push(String(options.host));
+      assert.equal(options.family, 4);
+      if (options.host === "1.1.1.1") {
+        const socket = new net.Socket();
+        setImmediate(() => socket.destroy(Object.assign(new Error("refused"), { code: "ECONNREFUSED" })));
+        return socket;
+      }
+      return net.connect(portOf(peer), "127.0.0.1");
+    }
+  });
+  t.after(async () => { await proxy.close(); await closeServer(peer); });
+  for (let i = 0; i < 2; i++) assert.equal(await proxyGet(proxy.server, "http://dual.test/"), "verified");
+  for (let i = 0; i < 2; i++) (await openTunnel(proxy.server, "dual.test:443")).destroy();
+  assert.equal(lookups, 2);
+  assert.deepEqual(dials, ["1.1.1.1", "8.8.8.8", "8.8.8.8", "1.1.1.1", "8.8.8.8", "8.8.8.8"]);
+  assert.deepEqual(proxy.blockedTargets, []);
+});

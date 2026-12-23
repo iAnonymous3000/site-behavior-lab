@@ -4,6 +4,7 @@ import { chromiumSandboxEnabled } from "../../chromium-sandbox";
 import { browserProcessEnvironment } from "../../browser-process-env";
 import { partyKey } from "../../domain-utils";
 import { fingerprintObserverInitScript } from "../../fingerprint-observer";
+import { proxyCoverage } from "../proxy-coverage";
 import { MAX_PUBLIC_SCAN_PROXY_RESPONSE_BYTE_LIMIT, startPublicScanProxy, type PublicScanProxy } from "../../public-scan-proxy";
 import { assertPublicHttpUrl } from "../../url-safety";
 import { sendsDnt, sendsGpc, type Variant } from "../journey/plan";
@@ -31,7 +32,7 @@ type Driver = {
   chromium: string;
   endLocationCheck?: () => Promise<LocationProof>;
   fresh: (mode: Variant) => Promise<BrowserContext>;
-  limits: () => () => "loss" | "exhausted" | null;
+  limits: () => () => "restricted" | "loss" | "exhausted" | null;
 };
 
 /** Separate browser orchestration from launch so tests can attach the same
@@ -51,8 +52,11 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
   let count = 0;
   let bytes = 0;
 
-  function admit(visit: Visit, limit: "loss" | "exhausted" | null) {
-    if (limit) mark(visit, "proxy");
+  function admit(visit: Visit, limit: "restricted" | "loss" | "exhausted" | null) {
+    // Keep refusing restricted targets. A blocked subrequest limits
+    // network negatives without discarding unrelated visits.
+    if (limit === "restricted") visit.incompleteNetwork = true;
+    else if (limit) mark(visit, "proxy");
     const next = new TextEncoder().encode(JSON.stringify(visit)).length;
     // Reserve room for the bounded capture envelope (origin and paths).
     if (next > ISSUER_FRAME_BYTES - 65536 || bytes + next > FILE_BYTES - 65536) {
@@ -193,13 +197,12 @@ export async function conduct(input: Intent, driver: Driver, signal: AbortSignal
 /** Snapshot after context setup, before each visit. The traffic budgets
  * span the proxy's lifetime. Incidents only taint their own interval. */
 export function visitLimits(proxy: Pick<PublicScanProxy, "getDiagnostics">) {
-  const incidents = (d: ReturnType<PublicScanProxy["getDiagnostics"]>) => d.invalidUpstreamResponseCount +
-    (d.blockedTargetCounts?.["non-public-address"] ?? 0) + (d.blockedTargetCounts?.["local-upstream-failure"] ?? 0);
-  const before = incidents(proxy.getDiagnostics());
-  return (): "loss" | "exhausted" | null => {
-    const d = proxy.getDiagnostics();
-    if (d.trafficBudget.captureLoss || d.uploadByteBudget.captureLoss || d.responseByteBudget.captureLoss) return "exhausted";
-    return incidents(d) > before ? "loss" : null;
+  const before = proxyCoverage(proxy.getDiagnostics());
+  return (): "restricted" | "loss" | "exhausted" | null => {
+    const now = proxyCoverage(proxy.getDiagnostics());
+    if (now.exhausted) return "exhausted";
+    if (now.failures > before.failures) return "loss";
+    return now.restricted > before.restricted ? "restricted" : null;
   };
 }
 
@@ -225,14 +228,14 @@ export async function investigate(input: Intent, parent: AbortSignal, progress: 
     if (proxy && !rotated) {
       const d = proxy.getDiagnostics();
       if (d.responseByteBudget.remainingBytes < 32 * 1024 * 1024 || d.uploadByteBudget.remainingBytes < 2 * 1024 * 1024 ||
-        d.trafficBudget.transactionsSeen > 1500) {
+          d.trafficBudget.transactionsSeen > 1500 || d.trafficBudget.uniqueTargetsSeen >= 384) {
         rotated = true;
         await close(proxy);
         proxy = undefined;
       }
     }
     if (!proxy) proxy = await waitForScanOperationV3(startPublicScanProxy({
-      responseByteLimitBytes: MAX_PUBLIC_SCAN_PROXY_RESPONSE_BYTE_LIMIT, uploadByteLimitBytes: 8 * 1024 * 1024
+      responseByteLimitBytes: MAX_PUBLIC_SCAN_PROXY_RESPONSE_BYTE_LIMIT, uniqueTargetLimit: 512, uploadByteLimitBytes: 8 * 1024 * 1024
     }), signal, close);
     signal.throwIfAborted();
     return browser.newContext({

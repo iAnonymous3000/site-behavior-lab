@@ -7,6 +7,11 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- `sbl-v3.33.0` records additional network coverage limits. Compare results
+  within the same scanner version. The guarded proxy distinguishes DNS
+  failures from absent names, bounds plain HTTP headers and can try another
+  verified address before sending data. Older measurements stay unchanged.
+
 Historical reader review on 2026-12-23
 
 - Corrected how the reader attributes service responses, labels hosts and

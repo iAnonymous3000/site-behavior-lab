@@ -230,8 +230,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           skips the rest of it. A refusal it does not recognize can appear as an HTTP error or as an ordinary page.
           All of the visit&apos;s traffic goes through a proxy that resolves each
           host when it connects and refuses private and loopback addresses. Non-proxied WebRTC UDP is turned off in
-          the scanner&apos;s browser for the same reason, so a page&apos;s use of WebRTC is recorded as an API call
-          but WebRTC cannot send UDP around the proxy.
+          the scanner&apos;s browser. The scanner can record a WebRTC API call. A TCP relay can still
+          use the proxy, and the report does not list the relay hosts or inspect the tunnel contents.
         </p>
         <p>
           A visit runs up to five phases in a fixed order and has a deadline of 45 seconds. The report records when

@@ -107,6 +107,16 @@ distinguishes a failed load from a measurement that did not run.
 
 - **Network.** A visit records up to 1,500 requests. The visits share
   [proxy and time budgets](../README.md#limits-you-should-know-before-depending-on-it).
+  From `sbl-v3.33.0`, a resolver failure, blocked port, refused upgrade or
+  request header overflow makes affected network coverage incomplete.
+  The proxy is shared across a scan's visits, so a gap can qualify several
+  arms. Earlier reports can lack this warning. A recorded navigation error
+  alone cannot identify where the connection failed. Plain HTTP header
+  blocks are bounded at 256 KiB. Before any request bytes are sent, the
+  proxy can try up to four validated addresses from one DNS answer under
+  the same connection deadline. Non-proxied WebRTC UDP is disabled. A
+  WebRTC relay can use TCP through the proxy and its traffic and host
+  are outside the report's HTTP observations.
   Before `sbl-v3.6.0`, a single proxy refusal could contribute twice to
   `probes.network.omittedCount` and appear in every visit. Ignore that
   field and any corresponding loss count in older JSON highlights.

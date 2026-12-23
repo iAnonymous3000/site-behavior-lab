@@ -287,6 +287,9 @@ export function evaluateDiffComparabilityV3(
   const globalReasons = visitPairIssuesV3(previous, current, mapping);
   const basis = mapping ? "mapped-pages" : "same-page";
   const notes: string[] = [];
+  if (previous.provenance.egressRegion === "local" && current.provenance.egressRegion === "local") {
+    notes.push("The visits did not record their outgoing network locations. The locations may differ.");
+  }
   if (mapping) notes.push("Declared environment comparison. The mapping comes from the caller.");
   if (!globalReasons.length) notes.push(SINGLE_PAIR_NOTE);
 

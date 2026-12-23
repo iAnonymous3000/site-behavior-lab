@@ -41,6 +41,7 @@ export type BlockedProxyTarget = {
     | "non-public-address"
     | "name-not-found"
     | "resolution-failed"
+    | "request-header-limit"
     | "blocked-port"
     | "upgrade-blocked"
     | "upstream-failed"
@@ -128,6 +129,8 @@ export const MAX_RECORDED_PROXY_BLOCKS = 100;
 export const PUBLIC_SCAN_PROXY_DNS_LOOKUP_TIMEOUT_MS = 35_000;
 const TCP_CONNECT_MS = 12_000;
 const UPSTREAM_IDLE_MS = 30_000;
+const PROXY_HEADER_BYTES = 256 * 1024;
+class IdleExpiry extends Error { readonly code = "ETIMEDOUT"; }
 
 type PublicScanProxyByteBudgetName =
   | typeof PUBLIC_SCAN_PROXY_RESPONSE_BYTE_BUDGET_NAME
@@ -191,6 +194,7 @@ export type PublicScanProxyDiagnostics = {
 
 type PinnedTarget = {
   protocol: "http:" | "https:";
+  alternatives?: readonly ResolvedHostAddress[];
   hostname: string;
   port: number;
   address: string;
@@ -304,16 +308,16 @@ export async function startPublicScanProxy(options: StartPublicScanProxyOptions 
   const connectMs = normalizePositiveBoundedLimit(options.connectTimeoutMs ?? TCP_CONNECT_MS, TCP_CONNECT_MS, "connect time");
   const idleMs = normalizePositiveBoundedLimit(options.idleTimeoutMs ?? UPSTREAM_IDLE_MS, UPSTREAM_IDLE_MS, "idle time");
   let closing = false;
-  const connectUpstream = (target: Readonly<PinnedTarget>): net.Socket => {
+  const connectUpstream = (target: Readonly<PinnedTarget>, budgetMs = connectMs): net.Socket => {
     const socket = rawConnectUpstream(target);
     trackSocket(socket, sockets);
     const expire = () => socket.destroy(Object.assign(new Error("Proxy upstream timeout"), { code: "ETIMEDOUT" }));
-    const timer = setTimeout(expire, connectMs);
+    const timer = setTimeout(expire, budgetMs);
     timer.unref();
     socket.once("close", () => clearTimeout(timer));
     socket.once("connect", () => {
       clearTimeout(timer);
-      socket.setTimeout?.(idleMs, expire);
+      socket.setTimeout?.(idleMs, () => socket.destroy(new IdleExpiry("Proxy idle timeout")));
     });
     if (closing) socket.destroy();
     return socket;
@@ -322,12 +326,20 @@ export async function startPublicScanProxy(options: StartPublicScanProxyOptions 
   const state: ProxyState = {
     allowNonStandardPorts: options.allowNonStandardPortsForTests === true,
     allowedLoopbackTarget, resolveHost, blockedTargets, blockedTargetCounts, pinnedTargets,
-    trafficBudget, responseByteBudget, uploadByteBudget, connectUpstream
+    trafficBudget, responseByteBudget, uploadByteBudget, connectUpstream, connectMs
   };
-  const server = http.createServer((request, response) => {
+  const server = http.createServer({ maxHeaderSize: PROXY_HEADER_BYTES }, (request, response) => {
     handleHttpProxyRequest(request, response, state).catch(() => {
       if (!response.destroyed) response.destroy();
     });
+  });
+
+  // Node's default 431 would look like a response from the website.
+  server.on("clientError", (error, socket) => {
+    if ((error as NodeJS.ErrnoException).code === "HPE_HEADER_OVERFLOW") {
+      recordBlockedTarget(state, "unknown", "request-header-limit");
+    }
+    socket.destroy();
   });
 
   server.on("connect", (request, socket, head) => {
@@ -456,15 +468,28 @@ async function handleHttpProxyRequest(
     recordBlockedTarget(state, safeTargetLabel(targetUrl), "invalid-upstream-response");
   };
 
+  let connection: net.Socket;
+  try {
+    connection = await dialPinned(target, state, request.socket);
+  } catch (error) {
+    if (!response.destroyed && !request.socket.destroyed) recordUpstreamFailure(error);
+    response.destroy();
+    return;
+  }
+  if (response.destroyed || request.socket.destroyed) {
+    connection.destroy();
+    return;
+  }
   const upstream = http.request(
     {
+      maxHeaderSize: PROXY_HEADER_BYTES,
       host: target.address,
       port: target.port,
       family: target.family,
       method: request.method,
       path,
       headers,
-      createConnection: () => state.connectUpstream(target)
+      createConnection: () => connection
     },
     (upstreamResponse) => {
       if (!state.responseByteBudget.hasCapacity()) {
@@ -504,6 +529,7 @@ async function handleHttpProxyRequest(
     if (!response.writableFinished) upstream.destroy();
   });
   upstream.on("error", (error) => {
+    if (response.destroyed) return;
     if (isHttpParserError(error)) {
       recordInvalidUpstreamResponse();
     } else {
@@ -567,9 +593,9 @@ async function handleHttpsConnect(
   clientSocket.on("error", () => clientSocket.destroy());
   // Node hands off CONNECT before DNS or the dial has settled. Stop an
   // abandoned dial here, then let the pipes own normal half-closes.
-  let dialing: net.Socket | undefined;
+
   const abandon = () => {
-    dialing?.destroy();
+
     if (!clientSocket.destroyed) clientSocket.destroy();
   };
   clientSocket.once("end", abandon);
@@ -607,53 +633,42 @@ async function handleHttpsConnect(
     closeTunnel(clientSocket, 509);
     return;
   }
-  const upstream = state.connectUpstream(target);
-  dialing = upstream;
+  let upstream: net.Socket;
+  try {
+    upstream = await dialPinned(target, state, clientSocket);
+  } catch (error) {
+    if (!clientSocket.destroyed) {
+      recordBlockedTarget(state, safeTargetLabel(targetUrl), upstreamFailureReason(error));
+      closeTunnel(clientSocket, 502);
+    }
+    return;
+  }
+  clientSocket.off("close", abandon);
+  clientSocket.off("end", abandon);
+  if (clientSocket.destroyed || clientSocket.readableEnded) {
+    upstream.destroy();
+    return;
+  }
+  if (!hasTransferCapacity(state)) {
+    upstream.destroy();
+    closeTunnel(clientSocket, 509);
+    return;
+  }
   let uploadCapped = false;
-  // Once the 200 has gone out, the client socket carries the browser's TLS
-  // record stream. Any further status line would be injected INTO that stream.
-  let tunnelEstablished = false;
-
-  upstream.once("connect", () => {
-    clientSocket.off("close", abandon);
-    clientSocket.off("end", abandon);
-    if (clientSocket.destroyed || clientSocket.readableEnded) {
-      upstream.destroy();
-      return;
-    }
-    if (!hasTransferCapacity(state)) {
-      upstream.destroy();
-      closeTunnel(clientSocket, 509);
-      return;
-    }
-    clientSocket.write("HTTP/1.1 200 Connection Established\r\nConnection: keep-alive\r\n\r\n");
-    tunnelEstablished = true;
-    pipeWithinResponseByteBudget(upstream, clientSocket, state.responseByteBudget);
-    // `head` contains tunnel bytes Node read in the same packet as CONNECT.
-    // It must be claimed before forwarding just like later socket data.
-    pipeWithinByteBudget(clientSocket, upstream, state.uploadByteBudget, head, () => {
-      uploadCapped = true;
-    });
-  });
-
   upstream.once("error", (error) => {
-    if (!uploadCapped) recordBlockedTarget(state, safeTargetLabel(targetUrl), upstreamFailureReason(error));
-    if (tunnelEstablished) {
-      // An upstream reset AFTER the tunnel opened (the ordinary case: the site
-      // RSTs mid-response) must terminate the tunnel, never write to it.
-      // closeTunnel only checks `socket.destroyed`, which is false for a live
-      // tunnel, so it used to push a plaintext "HTTP/1.1 502 Bad Gateway" into
-      // the middle of the browser's TLS records. Chromium then reported a TLS
-      // protocol error instead of a connection reset, and the scan blamed the
-      // wrong thing. Byte-budget termination already destroys both sides for
-      // exactly this reason.
-      clientSocket.destroy();
-      return;
+    if (!uploadCapped && !clientSocket.destroyed && !(error instanceof IdleExpiry)) {
+      recordBlockedTarget(state, safeTargetLabel(targetUrl), upstreamFailureReason(error));
     }
-    closeTunnel(clientSocket, 502);
+    // Never inject a second HTTP status into an established TLS tunnel.
+    clientSocket.destroy();
   });
-
   clientSocket.once("error", () => upstream.destroy());
+  clientSocket.write("HTTP/1.1 200 Connection Established\r\nConnection: keep-alive\r\n\r\n");
+  pipeWithinResponseByteBudget(upstream, clientSocket, state.responseByteBudget);
+  // The CONNECT parser may already have read the first tunnel bytes.
+  pipeWithinByteBudget(clientSocket, upstream, state.uploadByteBudget, head, () => {
+    uploadCapped = true;
+  });
 }
 
 function handleUpgradeRequest(request: IncomingMessage, socket: Duplex, state: ProxyState): void {
@@ -683,7 +698,8 @@ type ProxyState = {
   blockedTargetCounts: NonNullable<PublicScanProxyDiagnostics["blockedTargetCounts"]>;
   responseByteBudget: AggregateByteBudget<typeof PUBLIC_SCAN_PROXY_RESPONSE_BYTE_BUDGET_NAME>;
   uploadByteBudget: AggregateByteBudget<typeof PUBLIC_SCAN_PROXY_UPLOAD_BYTE_BUDGET_NAME>;
-  connectUpstream: (target: Readonly<PinnedTarget>) => net.Socket;
+  connectMs: number;
+  connectUpstream: (target: Readonly<PinnedTarget>, budgetMs: number) => net.Socket;
 };
 
 async function getPinnedTarget(targetUrl: URL, state: ProxyState): Promise<PinnedTarget> {
@@ -780,7 +796,7 @@ async function resolvePinnedTarget(
         family
       });
     }
-    return candidates.length === 1 ? candidates[0] : firstConnectingLoopbackTarget(candidates, state);
+    return { ...candidates[0], alternatives: candidates.slice(1, 4) };
   }
 
   // The hostname-shape policy (localhost, .local/.internal, private-address
@@ -824,63 +840,62 @@ async function resolvePinnedTarget(
   // with nobody checking that answer. A string Node does not read as an
   // address at all is refused for the same reason, as a resolver failure,
   // which claims nothing about the target.
-  const literal = normalizeHostname(addresses[0].address);
-  const family = net.isIP(literal);
-  if (family === 0) throw new ProxyTargetBlockedError("resolution-failed");
+  const verified: ResolvedHostAddress[] = [];
+  for (const { address } of addresses) {
+    const literal = normalizeHostname(address);
+    const family = net.isIP(literal);
+    if (family === 0) throw new ProxyTargetBlockedError("resolution-failed");
+    if (verified.length < 4 && !verified.some(item => item.address === literal)) {
+      verified.push({ address: literal, family });
+    }
+  }
   return {
     protocol: targetUrl.protocol as "http:" | "https:",
-    hostname,
-    port,
-    address: literal,
-    family
+    hostname, port, ...verified[0], alternatives: verified.slice(1)
   };
 }
 
-/**
- * Bounds one connect attempt while choosing among an allowed loopback
- * target's addresses. Loopback answers a closed port at once, so this only
- * matters for an address that neither accepts nor refuses.
- */
-const LOOPBACK_CONNECT_ATTEMPT_BOUND_MS = 2_000;
-
-/**
- * The allowed loopback target only (CLI --allow-loopback): a name such as
- * localhost resolves to several loopback addresses, commonly ::1 before
- * 127.0.0.1, and a local server listens on only one of them. Pinning the
- * first answer refused every scan of a server bound only to 127.0.0.1. Try
- * each address in resolver order and pin the first that accepts a
- * connection. Every candidate already passed the loopback check, and public
- * targets never come here, so this reaches nothing the allowance did not
- * already permit. When none connects, the first is pinned, so the failure
- * is recorded exactly as before.
- */
-async function firstConnectingLoopbackTarget(
-  candidates: readonly PinnedTarget[],
-  state: ProxyState
-): Promise<PinnedTarget> {
-  for (const candidate of candidates) {
-    if (await loopbackTargetAcceptsConnection(candidate, state)) return candidate;
+/** Select from the single verified DNS answer before handing over any
+ * request bytes. No retry after connect, so a POST cannot be replayed.
+ * All attempts share one deadline. Keep the first success for later dials. */
+async function dialPinned(target: PinnedTarget, state: ProxyState, client: Duplex): Promise<net.Socket> {
+  const deadline = performance.now() + state.connectMs;
+  const candidates = [{ address: target.address, family: target.family }, ...(target.alternatives ?? [])];
+  for (const [index, candidate] of candidates.entries()) {
+    const remaining = deadline - performance.now();
+    if (client.destroyed || remaining <= 0) break;
+    const socket = state.connectUpstream(
+      { protocol: target.protocol, hostname: target.hostname, port: target.port, ...candidate },
+      Math.max(1, Math.floor(remaining / (candidates.length - index)))
+    );
+    const cancel = () => socket.destroy();
+    client.once("close", cancel);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const closed = () => reject(new Error("Connection closed before establishment"));
+        const failed = (error: Error) => reject(error);
+        socket.once("close", closed);
+        socket.once("error", failed);
+        socket.once("connect", () => {
+          socket.off("close", closed);
+          socket.off("error", failed);
+          resolve();
+        });
+      });
+      if (target.alternatives) {
+        target.address = candidate.address;
+        target.family = candidate.family;
+        delete target.alternatives;
+      }
+      return socket;
+    } catch (error) {
+      socket.destroy();
+      if (client.destroyed || index === candidates.length - 1 || upstreamFailureReason(error) === "local-upstream-failure") throw error;
+    } finally {
+      client.off("close", cancel);
+    }
   }
-  return candidates[0];
-}
-
-async function loopbackTargetAcceptsConnection(target: PinnedTarget, state: ProxyState): Promise<boolean> {
-  const socket = state.connectUpstream(target);
-  try {
-    return await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), LOOPBACK_CONNECT_ATTEMPT_BOUND_MS);
-      timer.unref();
-      const settle = (accepted: boolean) => {
-        clearTimeout(timer);
-        resolve(accepted);
-      };
-      socket.once("connect", () => settle(true));
-      socket.on("error", () => settle(false));
-      socket.once("close", () => settle(false));
-    });
-  } finally {
-    socket.destroy();
-  }
+  throw new Error("Connection cancelled or timed out");
 }
 
 function urlWithoutPort(protocol: string, hostname: string): URL {
