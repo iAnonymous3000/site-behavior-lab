@@ -216,3 +216,18 @@ function makeSupportingGpcPair(order: "AB" | "BA" = "BA"): PublicComparisonRepor
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
+
+test("aggregation refuses replacement-decoded bytes and duplicate properties", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-shadow-bytes-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const primaryFile = path.join(dir, "primary.json");
+  const supportingFile = path.join(dir, "support.json");
+  await writeFile(supportingFile, JSON.stringify(makeSupportingGpcPair()));
+  const aggregate = () => aggregateV2ShadowFiles({
+    primaryFile, supportingFile, outputDirectory: path.join(dir, "out"), expectedBuild: BUILD, requireCounterbalanced: true
+  });
+  await writeFile(primaryFile, new Uint8Array([34, 255, 34]));
+  await assert.rejects(aggregate, /UTF-8/);
+  await writeFile(primaryFile, '{"duplicate":1,"duplicate":2}');
+  await assert.rejects(aggregate, /valid JSON/);
+});

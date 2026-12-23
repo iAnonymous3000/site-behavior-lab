@@ -131,7 +131,7 @@
     "test:tla-case-machine": "rm -rf .investigation-test-dist && node node_modules/typescript/bin/tsc -p tsconfig.investigation-test.json && node scripts/guarded-test-stage.mjs tla-case-machine scripts/tla-case-machine-conformance.test.mjs",
     "test:smoke": "node scripts/smoke-test.mjs",
     "typecheck": "next typegen && node node_modules/typescript/bin/tsc --noEmit",
-    "reports:remediation-inventory": "node scripts/remediation-inventory.mjs",
+    "reports:remediation-inventory": "node scripts/run-schema-cli.mjs remediation-inventory",
     "reports:remediate": "node scripts/run-schema-cli.mjs remediate-reports",
     "reports:aggregate-v2-shadow": "node scripts/run-schema-cli.mjs aggregate-v2-shadow",
     "reports:verify-v2-shadow": "node scripts/run-schema-cli.mjs verify-v2-shadow",

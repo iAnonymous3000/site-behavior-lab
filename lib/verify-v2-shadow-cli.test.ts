@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -227,3 +227,23 @@ function rederiveComparison(report: PublicComparisonReportV2R2): void {
   report.comparability = evaluateComparabilityR2(experiment, report.baseline, report.variant);
   report.diff = buildComparisonDiffV2(report.baseline, report.variant, report.comparability.perMetric);
 }
+
+test("a valid file does not hide a nested directory, link, duplicate key or malformed UTF-8", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "sbl-shadow-extra-"));
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  const scan = makePublicSingleReportV2R2();
+  const name = scan.run.runId + ".json";
+  await writeReport(directory, name, scan);
+  const verify = () => verifyV2ShadowDirectory({ directory, expectedBuild: BUILD });
+  const extra = path.join(directory, "extra.json");
+  await symlink(name, extra);
+  await assert.rejects(verify, /extra\.json.*regular/);
+  await rm(extra);
+  await mkdir(extra);
+  await assert.rejects(verify, /extra\.json.*regular/);
+  await rm(extra, { recursive: true });
+  await writeFile(extra, '{"name":1,"name":2}');
+  await assert.rejects(verify, /invalid JSON/);
+  await writeFile(extra, new Uint8Array([34, 255, 34]));
+  await assert.rejects(verify, /invalid JSON/);
+});

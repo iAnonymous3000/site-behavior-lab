@@ -571,8 +571,10 @@ committed corpus has been rewritten through sanitizer revision 3:
   match/mismatch/unknown with every defect resolving toward re-remediation,
   createdAt/expiresAt carried verbatim and never an input to retention).
 - lib/remediation-inventory.ts + remediation-inventory-cli.ts +
-  scripts/remediation-inventory.mjs (npm run reports:remediation-inventory):
-  the RFC 9.6 step-1 DRY-RUN audit over public/reports. Never writes.
+  scripts/run-schema-cli.mjs (npm run reports:remediation-inventory):
+  the RFC 9.6 step-1 dry run over public/reports. Leaves the corpus alone.
+  `--out <new private file>` includes skipped files and before/after URLs.
+  Keep that file outside the repository.
 
 The revision-3 dry-run over the already revision-2-remediated 235-report corpus
 found URL/name changes in 219 reports: 32,744 of 68,769 URL fields, entirely

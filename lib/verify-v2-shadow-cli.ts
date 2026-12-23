@@ -1,9 +1,13 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
+import { readBoundedUtf8File } from "./bounded-utf8-file";
+import { parseStrictJson } from "./strict-json";
+import { NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES } from "./scan-report-v2-r2-limits";
+import { r2ReportRuns } from "./scan-report-v2-r2-remediation";
 import { FULL_GIT_SHA } from "./build-provenance";
 import path from "node:path";
 import { readStoredScanReport } from "./scan-report-reader";
 import type { ArmVerification, InterventionAxis } from "./scan-report-v2";
-import type { PublicScanReportV2R2, ScanRunV2R2 } from "./scan-report-v2-r2";
+import type { PublicScanReportV2R2 } from "./scan-report-v2-r2";
 
 const V2_SHADOW_DIR_ENV = "SITE_BEHAVIOR_LAB_V2_SHADOW_DIR";
 const DEFAULT_V2_SHADOW_DIR = ".site-behavior-lab/v2-shadow";
@@ -72,10 +76,12 @@ export async function verifyV2ShadowDirectory(input: VerifyV2ShadowArgs): Promis
   if (!FULL_GIT_SHA.test(input.expectedBuild)) {
     throw new Error("Expected build must be a full lowercase 40-character Git SHA.");
   }
-  const entries = (await readdir(input.directory, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-    .map((entry) => entry.name)
-    .sort();
+  const entries = (await readdir(input.directory, { withFileTypes: true })).map((entry) => {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) {
+      throw new Error(`${JSON.stringify(entry.name)}: expected only regular .json files at the top level.`);
+    }
+    return entry.name;
+  }).sort();
   if (entries.length === 0) throw new Error("No v2 shadow JSON artifacts were found.");
 
   const summary = emptySummary(input.expectedBuild);
@@ -170,10 +176,10 @@ export function formatV2ShadowVerificationSummary(summary: V2ShadowVerificationS
 async function readShadowFile(filePath: string, fileName: string): Promise<PublicScanReportV2R2> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(filePath, "utf8")) as unknown;
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new Error(`${fileName}: invalid JSON.`);
-    throw error;
+    const { contents } = await readBoundedUtf8File(filePath, NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES);
+    parsed = parseStrictJson(contents, NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES);
+  } catch {
+    throw new Error(`${fileName}: invalid JSON, unreadable or over the artifact byte limit.`);
   }
   const read = readStoredScanReport(parsed);
   if (!read.ok) throw new Error(`${fileName}: unreadable or inconsistent scan report (${read.error}).`);
@@ -184,16 +190,7 @@ async function readShadowFile(filePath: string, fileName: string): Promise<Publi
 }
 
 function verifyBuild(report: PublicScanReportV2R2, expectedBuild: string, fileName: string): void {
-  const runs: ScanRunV2R2[] =
-    report.reportType === "single"
-      ? [report.run]
-      : [
-          report.baseline,
-          report.variant,
-          ...(report.experiment.kind === "intervention"
-            ? (report.experiment.supportingPairs ?? []).flatMap((pair) => [pair.baseline, pair.variant])
-            : [])
-        ];
+  const runs = r2ReportRuns(report);
   if (runs.some((run) => run.provenance.buildCommit !== expectedBuild)) {
     throw new Error(`${fileName}: embedded build provenance does not match --expected-build.`);
   }

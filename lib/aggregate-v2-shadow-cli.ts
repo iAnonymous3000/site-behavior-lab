@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { FULL_GIT_SHA } from "./build-provenance";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { readBoundedUtf8Snapshot } from "./bounded-utf8-file";
+import { parseStrictJson } from "./strict-json";
 import path from "node:path";
 import { analyzeRepeatedEffects, type RepeatedEffectAnalysis } from "./repeated-effect-analysis";
 import { aggregateSupportingPairR2 } from "./scan-report-v2-r2-aggregate";
@@ -116,14 +118,12 @@ export async function aggregateV2ShadowFiles(
     throw new Error("Primary and supporting inputs must be different files.");
   }
 
-  const [primaryBytes, supportingBytes] = await Promise.all([
-    readFile(input.primaryFile, "utf8"),
-    readFile(input.supportingFile, "utf8")
+  const [primaryInput, supportingInput] = await Promise.all([
+    readBoundedUtf8Snapshot(input.primaryFile, NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES),
+    readBoundedUtf8Snapshot(input.supportingFile, NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES)
   ]);
-  assertBoundedInput(primaryBytes, "Primary input");
-  assertBoundedInput(supportingBytes, "Supporting input");
-  const primary = parseJson(primaryBytes, "Primary input");
-  const supporting = parseJson(supportingBytes, "Supporting input");
+  const primary = parseJson(primaryInput.contents, "Primary input");
+  const supporting = parseJson(supportingInput.contents, "Supporting input");
   const aggregated = aggregateSupportingPairR2(primary, supporting);
   if (aggregated.buildCommit !== input.expectedBuild) {
     throw new Error(
@@ -168,13 +168,13 @@ export async function aggregateV2ShadowFiles(
         role: "primary",
         key: primaryKey,
         pairId: aggregated.primaryPairId,
-        sha256: sha256(primaryBytes)
+        sha256: sha256(primaryInput.bytes)
       },
       {
         role: "supporting",
         key: supportingKey,
         pairId: aggregated.supportingPairId,
-        sha256: sha256(supportingBytes)
+        sha256: sha256(supportingInput.bytes)
       }
     ]
   };
@@ -217,17 +217,9 @@ function requiredValue(values: Map<string, string>, name: string): string {
 
 function parseJson(contents: string, label: string): unknown {
   try {
-    return JSON.parse(contents) as unknown;
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new Error(`${label} is not valid JSON.`);
-    throw error;
-  }
-}
-
-function assertBoundedInput(contents: string, label: string): void {
-  const bytes = Buffer.byteLength(contents, "utf8");
-  if (bytes > NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES) {
-    throw new Error(`${label} is ${bytes} bytes; the per-artifact limit is ${NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES}.`);
+    return parseStrictJson(contents, NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES);
+  } catch {
+    throw new Error(`${label} is not valid JSON.`);
   }
 }
 
@@ -242,8 +234,8 @@ function validIsoTimestamp(value: Date): string {
   return value.toISOString();
 }
 
-function sha256(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
+function sha256(value: string | Uint8Array): string {
+  return createHash("sha256").update(value).digest("hex");
 }
 
 async function main(): Promise<void> {

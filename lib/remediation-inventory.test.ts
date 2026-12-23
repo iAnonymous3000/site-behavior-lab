@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   inventoryStoredReport,
   inventoryV1Report,
@@ -321,4 +325,29 @@ test("an r2 intervention's supporting pair is swept like its primary pair", () =
     policyTextLength: 60
   };
   assert.equal(policyQuoteIdentifiersInR2Report(report), 1);
+});
+
+test("the inventory CLI records rejected inputs, continues and protects private output", async (t) => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "sbl-inventory-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const dir = path.join(cwd, "public/reports");
+  await mkdir(dir, { recursive: true });
+  const file = (n: number) => "20260712-" + String(n).repeat(32) + ".json";
+  const run = (...args: string[]) => spawnSync(process.execPath, [
+    path.join(__dirname, "remediation-inventory-cli.js"), ...args
+  ], { encoding: "utf8", cwd });
+  await writeFile(path.join(dir, file(1)), '{"a":1,"a":2}');
+  await writeFile(path.join(dir, file(2)), new Uint8Array([255]));
+  await writeFile(path.join(dir, file(3)), JSON.stringify(makeScanReportV1()));
+  for (const args of [["--otu"], ["--out", "--other"], ["--out", "public/export"], ["--out", "a", "b"]]) {
+    assert.equal(run(...args).status, 1);
+  }
+  const result = run("--out", "private.json");
+  assert.equal(result.status, 0, result.stderr);
+  const output = path.join(cwd, "private.json");
+  const receipt = JSON.parse(await readFile(output, "utf8"));
+  assert.deepEqual(receipt.skipped, [file(1) + ": invalid JSON", file(2) + ": invalid-utf8"]);
+  assert.equal(receipt.reports.length, 1);
+  assert.equal((await stat(output)).mode & 0o077, 0);
+  assert.equal(run("--out", "private.json").status, 1);
 });

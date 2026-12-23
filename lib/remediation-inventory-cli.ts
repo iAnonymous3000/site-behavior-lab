@@ -1,4 +1,7 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, realpath, writeFile } from "node:fs/promises";
+import { BoundedUtf8FileReadError, readBoundedUtf8File } from "./bounded-utf8-file";
+import { SERVER_STORED_REPORT_JSON_MAX_BYTES } from "./report-resource-limits";
+import { parseStrictJson } from "./strict-json";
 import path from "node:path";
 import { publicReportDigest } from "./canonical-json";
 import {
@@ -31,12 +34,16 @@ const REPORT_FILE_PATTERN = /^([0-9]{8}-[0-9a-f]{32})\.json$/;
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const outIndex = args.indexOf("--out");
-  const outFile = outIndex >= 0 ? args[outIndex + 1] : null;
-  if (outIndex >= 0 && !outFile) {
-    console.error("--out requires a file path");
-    process.exitCode = 1;
-    return;
+  if (args.length && (args.length !== 2 || args[0] !== "--out" || !args[1].trim() || args[1].startsWith("-"))) {
+    throw new Error("Usage: reports:remediation-inventory [--out <new private file>]");
+  }
+  const outFile = args[1];
+  if (outFile) {
+    const destination = await realpath(path.dirname(outFile));
+    const publicDir = await realpath(path.resolve("public"));
+    if (destination === publicDir || destination.startsWith(publicDir + path.sep)) {
+      throw new Error("The operator inventory cannot be written under public/.");
+    }
   }
 
   const reportsDir = path.join(process.cwd(), "public", "reports");
@@ -46,7 +53,20 @@ async function main(): Promise<void> {
   const skipped: string[] = [];
   const r2 = { reports: 0, v3: 0, v4: 0, rewrites: 0, rejected: 0, policyQuoteIdentifiers: 0 };
   for (const file of files) {
-    const parsed: unknown = JSON.parse(await readFile(path.join(reportsDir, file), "utf8"));
+    let contents: string;
+    try {
+      ({ contents } = await readBoundedUtf8File(path.join(reportsDir, file), SERVER_STORED_REPORT_JSON_MAX_BYTES));
+    } catch (error) {
+      skipped.push(`${file}: ${error instanceof BoundedUtf8FileReadError ? error.reason : "read failed"}`);
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = parseStrictJson(contents, SERVER_STORED_REPORT_JSON_MAX_BYTES);
+    } catch {
+      skipped.push(`${file}: invalid JSON`);
+      continue;
+    }
     const read = readStoredScanReport(parsed);
     if (!read.ok) {
       skipped.push(`${file}: unreadable (${read.error})`);
@@ -90,7 +110,7 @@ async function main(): Promise<void> {
 
   const totals = summarizeInventories(entries);
   console.log(`Redaction dry-run inventory (sanitizer v${REDACTION_VERSION}, allowlists ${REDACTION_ALLOWLISTS_VERSION})`);
-  console.log(`Reports analyzed: ${totals.reports}${skipped.length ? `, skipped ${skipped.length}` : ""}`);
+  console.log(`V1 reports analyzed: ${totals.reports}${skipped.length ? `, skipped ${skipped.length}` : ""}`);
   console.log(`Reports with URL or name/key changes: ${totals.reportsWithUrlOrNameChanges} (not a full-transform rewrite count)`);
   console.log(`URL fields: ${totals.changedUrlFields.toLocaleString("en-US")} of ${totals.totalUrlFields.toLocaleString("en-US")} would change`);
   console.log(
@@ -121,9 +141,10 @@ async function main(): Promise<void> {
   if (outFile) {
     await writeFile(
       outFile,
-      `${JSON.stringify({ redactionVersion: REDACTION_VERSION, allowlists: REDACTION_ALLOWLISTS_VERSION, generatedAt: new Date().toISOString(), totals, r2, reports: entries }, null, 2)}\n`
+      `${JSON.stringify({ redactionVersion: REDACTION_VERSION, allowlists: REDACTION_ALLOWLISTS_VERSION, generatedAt: new Date().toISOString(), totals, r2, reports: entries, skipped }, null, 2)}\n`,
+      { flag: "wx", mode: 0o600 }
     );
-    console.log(`Full inventory (with before/after examples) written to ${outFile}. Operator artifact: contains stored URLs; do not commit.`);
+    console.log("Private inventory written. It contains stored URLs. Do not publish or commit it.");
   }
 }
 

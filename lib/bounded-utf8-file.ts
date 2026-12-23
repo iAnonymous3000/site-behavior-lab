@@ -44,6 +44,16 @@ export async function readBoundedUtf8File(
   maxBytes: number,
   signal?: AbortSignal
 ): Promise<BoundedUtf8FileRead> {
+  const { contents, lastModifiedMs } = await readBoundedUtf8Snapshot(file, maxBytes, signal);
+  return { contents, lastModifiedMs };
+}
+
+/** Receipt builders bind the exact bytes observed in this single read. */
+export async function readBoundedUtf8Snapshot(
+  file: string,
+  maxBytes: number,
+  signal?: AbortSignal
+): Promise<BoundedUtf8FileRead & { bytes: Uint8Array }> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
     throw new TypeError("The stored JSON file limit must be a non-negative safe integer.");
   }
@@ -53,7 +63,7 @@ export async function readBoundedUtf8File(
   try {
     // Managed artifacts are selected by trusted filenames. Never let an
     // attacker replace one with a link to bytes outside the report store.
-    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   } catch (error) {
     if (isErrno(error, "ELOOP")) throw new BoundedUtf8FileReadError("symlink", maxBytes);
     throw error;
@@ -107,7 +117,7 @@ export async function readBoundedUtf8File(
     } catch {
       throw new BoundedUtf8FileReadError("invalid-utf8", maxBytes);
     }
-    return { contents, lastModifiedMs: after.mtimeMs };
+    return { contents, bytes, lastModifiedMs: after.mtimeMs };
   } finally {
     await handle.close();
   }
