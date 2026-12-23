@@ -304,7 +304,7 @@ const INVESTIGATION_SEAM_TRIGGER_FILES = [
   "Dockerfile",
   "package-lock.json",
   "lib/scanner.ts",
-  "lib/scroll-check.ts",
+  "lib/frame-reads.ts",
   "lib/seam-visit-mark.ts",
   "cloudflare/investigation-worker.ts",
   "wrangler.investigation.jsonc"
@@ -313,7 +313,7 @@ const INVESTIGATION_SEAM_TRIGGER_FILES = [
 /**
  * The investigation seam and workspace suites live outside test:unit and run
  * only in the Investigation Workspace workflow, so edits to the scanner,
- * scroll-check, seam-mark, workspace Worker entry, or workspace config files
+ * frame-read, seam-mark, workspace Worker entry, or workspace config files
  * they guard must start both push and pull_request runs without triggering on
  * the public container Worker.
  */
@@ -322,7 +322,7 @@ test("investigation workflow push and pull_request path filters independently co
   const guardSource = readFileSync(path.join(root, "lib", "investigation-seam-guard.test.ts"), "utf8");
   const seamGuardFiles = [...new Set([...guardSource.matchAll(/\bread\("(lib\/[^"]+)"\)/g)].map((match) => match[1]))].sort();
   assert.ok(
-    seamGuardFiles.includes("lib/scanner.ts") && seamGuardFiles.includes("lib/scroll-check.ts"),
+    seamGuardFiles.includes("lib/scanner.ts"),
     "the seam guard's target files could not be read"
   );
 
@@ -411,7 +411,7 @@ test("investigation workflow trigger check catches a missing or negated path on 
     "      - Dockerfile",
     "      - package-lock.json",
     "      - 'lib/scanner.ts' # single-quoted",
-    "      - lib/scroll-check.ts",
+    "      - lib/frame-reads.ts",
     '      - "lib/seam-visit-mark.ts"',
     '      - "cloudflare/investigation-*"',
     '      - "wrangler.*.jsonc"',
@@ -426,6 +426,6 @@ test("investigation workflow trigger check catches a missing or negated path on 
   ].join("\n");
   assert.deepEqual(
     missingInvestigationEventTriggers(reorderedMixedQuotes, INVESTIGATION_SEAM_TRIGGER_FILES),
-    ["push: lib/scroll-check.ts"]
+    ["push: lib/frame-reads.ts"]
   );
 });

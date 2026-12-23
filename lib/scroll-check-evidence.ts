@@ -11,12 +11,8 @@ import { isPublishedHost, MAX_INSPECTION_GROUP_HOSTS } from "./connection-inspec
 import { isRecord } from "./guards";
 
 /**
- * What a "Check after scrolling" visit shows: the third-party hosts its page
- * first contacted in 10 seconds without input, and those it first contacted
- * in the next 10 seconds while the visit scrolled, both after a long settle.
- * Built on the server from raw hostnames that never leave it
- * (lib/scroll-check.ts), carried only in the immediate result's ephemeral
- * block, and never saved, exported or printed (owner's calls, 2026-10-23).
+ * Historical schema guard for the retired "Check after scrolling" view.
+ * It recorded which third-party hosts first appeared before or during scroll.
  *
  * The shape is closed and holds counts, published hosts and fixed facts
  * only: no URL, path, query, body, cookie, storage, script or frame name, and

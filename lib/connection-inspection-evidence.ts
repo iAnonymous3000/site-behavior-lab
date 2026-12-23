@@ -2,12 +2,8 @@ import { isPublishedAddressShape } from "./connection-inspection-address";
 import { isRecord } from "./guards";
 
 /**
- * What an "Inspect this connection" visit shows about one address: which
- * scripts were on the call stack when the new visit's requests to it were
- * made. Built on the server from raw stacks that never leave it
- * (lib/connection-inspection.ts), carried only in the immediate result's
- * ephemeral block, and never saved, exported or printed (owner's rulings,
- * 2026-10-22).
+ * Historical schema guard for the retired "Inspect this connection" view.
+ * It accepted only a summary of script call stacks for a selected address.
  *
  * The shape is closed and holds counts, published hosts and published
  * addresses only: never a function name, a line or column number, a script,
