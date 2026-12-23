@@ -634,6 +634,8 @@ test("dispatchScanV3 supports pure-Cloudflare default + HMAC-signed regional wor
         capturedSig = headers["x-sbl-dispatch-sig"];
         capturedTs = headers["x-sbl-dispatch-ts"];
         capturedBody = String(init?.body ?? "");
+        assert.equal(headers["x-sbl-dispatch-nonce"], undefined);
+        assert.equal(JSON.parse(capturedBody).egressRegion, "eu-central");
         return new Response(JSON.stringify(sampleReport), {
           status: 200,
           headers: { "content-type": "application/json" }
@@ -6230,4 +6232,18 @@ test("S3 R2 blob store retries transient 5xx and network blips across multiple a
 
   await r2.putJson("v3/reports/20261211-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json", JSON.stringify({ ok: true }));
   assert.equal(putAttempts, 4, "R2 store must retry transient network + 503 blips up to 3 times (4 total attempts)");
+});
+
+test("invalid regional overrides fall back before dispatch and preserve other regions", () => {
+  const region = { region: "us-east", endpointUrl: "https://first.example", hmacSecret: "fixture-only-secret" };
+  const valid = { ...region, region: "eu-central", timeoutMs: 3000 };
+  for (const bad of [
+    ...[0, -1, null, 1.5, "1", 1e18].map(timeoutMs => ({ ...region, timeoutMs })),
+    ...["https://", "https://user:pw@worker.example", "https://worker.example?param=value", "https://worker.example/#fragment"]
+      .map(endpointUrl => ({ ...region, endpointUrl }))
+  ]) {
+    assert.deepEqual(resolveRegionalUpstreamsFromEnv({
+      SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON: JSON.stringify([bad, valid])
+    }), [valid]);
+  }
 });

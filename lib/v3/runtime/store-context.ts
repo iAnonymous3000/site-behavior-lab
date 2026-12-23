@@ -382,37 +382,56 @@ export function resolveBrowserRenderingFromEnv(
   };
 }
 
+function validRegionalEndpoint(value: unknown): value is string {
+  if (typeof value !== "string" || !/^https:\/\/[^/\\]/i.test(value) || /[?#\s\\]/.test(value)) return false;
+  try {
+    const endpoint = new URL(value);
+    return !endpoint.username && !endpoint.password;
+  } catch { return false; }
+}
+
+function regionalConfiguration(env: NodeJS.ProcessEnv) {
+  const raw = env.SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON?.trim();
+  const upstreams: RegionalWorkerUpstreamConfigV3[] = [];
+  if (!raw) return { upstreams, rejected: false };
+  let parsed: unknown;
+  try {
+    parsed = parseStrictJson(raw);
+  } catch {
+    return { upstreams, rejected: true };
+  }
+  if (!Array.isArray(parsed)) return { upstreams, rejected: true };
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    const { region, endpointUrl, hmacSecret, timeoutMs } = item as Record<string, unknown>;
+    if (
+      (region !== "us-east" && region !== "eu-central" && region !== "ap-northeast") ||
+      !validRegionalEndpoint(endpointUrl) || typeof hmacSecret !== "string" || hmacSecret.trim().length < 16 ||
+      (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)) ||
+      upstreams.some(upstream => upstream.region === region)
+    ) continue;
+    upstreams.push({ region, endpointUrl, hmacSecret, timeoutMs });
+  }
+  return { upstreams, rejected: upstreams.length !== parsed.length };
+}
+
 export function resolveRegionalUpstreamsFromEnv(
   env: NodeJS.ProcessEnv = process.env
 ): RegionalWorkerUpstreamConfigV3[] {
-  const raw = env.SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON?.trim();
-  if (!raw) return [];
-  try {
-    const parsed = parseStrictJson(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const valid: RegionalWorkerUpstreamConfigV3[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
-      const obj = item as Record<string, unknown>;
-      if (
-        (obj.region === "us-east" || obj.region === "eu-central" || obj.region === "ap-northeast") &&
-        typeof obj.endpointUrl === "string" &&
-        /^https:\/\//i.test(obj.endpointUrl) &&
-        typeof obj.hmacSecret === "string" &&
-        obj.hmacSecret.length >= 16
-      ) {
-        valid.push({
-          region: obj.region,
-          endpointUrl: obj.endpointUrl,
-          hmacSecret: obj.hmacSecret,
-          timeoutMs: typeof obj.timeoutMs === "number" ? obj.timeoutMs : undefined
-        });
-      }
-    }
-    return valid;
-  } catch {
-    return [];
+  return regionalConfiguration(env).upstreams;
+}
+
+/** Configuration diagnostics must never include credentials or local paths. */
+export function v3ConfigurationWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
+  const warnings: string[] = [];
+  const seed = env.SITE_BEHAVIOR_LAB_V3_SEED_DIR?.trim();
+  if (seed && !/^(?:0|false|none|off)$/i.test(seed) && !resolveV3SeedDir(env)) {
+    warnings.push("SITE_BEHAVIOR_LAB_V3_SEED_DIR is missing its manifest. Published examples may be unavailable.");
   }
+  if (regionalConfiguration(env).rejected) {
+    warnings.push("SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON has invalid or duplicate entries. Some regions may use the default scanner.");
+  }
+  return warnings;
 }
 
 const SEED_RETRY_DELAY_MS = 30_000;

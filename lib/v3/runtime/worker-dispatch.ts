@@ -3,7 +3,7 @@ import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../../report-resource-limits
 import { regionalDispatchDeadlineMsV3 } from "../scan-deadlines";
 import { readUpstreamV3 } from "./upstream-response";
 import { parseStrictJson } from "../../strict-json";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { applyRegionalProfileV3, type ScanRequestV3 } from "../visit-plan";
 import { visitMatchIssuesV3 } from "../visit-match";
 import { toPublicScanReportV3 } from "../public-report";
@@ -91,7 +91,6 @@ export async function dispatchScanV3(
   const body = JSON.stringify(enriched);
   const timestampSec = String(Math.floor(requestStartedAtMs / 1000));
   const signature = signWorkerDispatchPayloadV3(upstream.hmacSecret, timestampSec, body);
-  const nonce = randomBytes(12).toString("hex");
   const fetchFn = options.fetchImpl ?? fetch;
 
   const timeoutMs = regionalDispatchDeadlineMsV3(enriched.comparisons?.length ?? 0, upstream.timeoutMs);
@@ -105,7 +104,7 @@ export async function dispatchScanV3(
         "content-type": "application/json",
         "x-sbl-dispatch-ts": timestampSec,
         "x-sbl-dispatch-sig": signature,
-        "x-sbl-dispatch-nonce": nonce,
+        // A routing hint only. The signed body carries the authoritative egressRegion.
         "x-sbl-region": upstream.region
       },
       body,

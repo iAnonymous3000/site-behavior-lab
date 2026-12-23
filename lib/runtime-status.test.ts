@@ -92,6 +92,8 @@ afterEach(async () => {
   delete process.env[DURABLE_JOBS_INTERNAL_TOKEN_ENV];
   delete process.env[DURABLE_JOBS_COORDINATOR_URL_ENV];
   delete process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR;
+  delete process.env.SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON;
+  delete process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR;
   for (const name of R2_ENVS) delete process.env[name];
   globalThis.fetch = originalFetch;
   await rm(hermeticStoreDir, { recursive: true, force: true });
@@ -1298,4 +1300,21 @@ test("v3 readiness requires a signed, bounded R2 listing and never exposes lease
     assert.doesNotMatch(JSON.stringify(status), /denied|ListBucketResult|fixture-bad/);
   }
   assert.equal(requests.length, 5);
+});
+
+test("missing sample manifests and rejected regional entries warn without leaking paths or credentials", async () => {
+  const upstream = { region: "us-east", endpointUrl: "https://regional.invalid", hmacSecret: "private-fixture-secret" };
+  const setting = "SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON";
+  const seed = "SITE_BEHAVIOR_LAB_V3_SEED_DIR";
+  process.env[seed] = path.join(hermeticStoreDir, "private-fixture-path");
+  for (const value of ["{", "{}", JSON.stringify([upstream, { ...upstream, region: "eu-central", timeoutMs: -1 }])]) {
+    process.env[setting] = value;
+    const status = await runtimeStatus(loadedAdblock);
+    assert.equal(status.checks.v3Readiness, "degraded");
+    for (const key of [setting, seed]) assert.equal(status.warnings.filter(x => x.includes(key)).length, 1);
+    assert.doesNotMatch(JSON.stringify(status), /private-fixture-|regional\.invalid/);
+  }
+  process.env[seed] = "off";
+  process.env[setting] = JSON.stringify([{ ...upstream, timeoutMs: 100 }]);
+  assert.equal((await runtimeStatus(loadedAdblock)).warnings.some(x => x.includes(setting) || x.includes(seed)), false);
 });

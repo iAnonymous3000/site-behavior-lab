@@ -48,6 +48,7 @@ import {
 import {
   resolveBlobStoreFromEnv,
   v3MaintenanceStatus,
+  v3ConfigurationWarnings,
   resolveD1HttpConfigFromEnv,
   resolveV3DataDir
 } from "./v3/runtime/store-context";
@@ -190,6 +191,8 @@ export async function runtimeStatus(
   const egressLabel = resolveScannerEgressLabel();
   const warnings = productionWarnings(store.status, egressLabel.status);
   const v3Maintenance = v3MaintenanceStatus();
+  const configurationWarnings = v3ConfigurationWarnings();
+  warnings.push(...configurationWarnings);
   if (v3Maintenance.seedHydration === "incomplete") warnings.push("The committed corpus could not be fully loaded. A retry is scheduled.");
   if (v3Maintenance.cleanup.consecutiveFailures >= 2) warnings.push("Expired share cleanup has failed repeatedly. Reads still enforce expiry.");
   const kernelAvailable = addressComparison.available();
@@ -280,7 +283,7 @@ export async function runtimeStatus(
   }
 
   const scansAvailable = kernelAvailable && durableJobs.check.readiness !== "misconfigured" && v3Store.healthy;
-  const v3Degraded = !adblock.active || v3Maintenance.seedHydration === "incomplete" ||
+  const v3Degraded = configurationWarnings.length > 0 || !adblock.active || v3Maintenance.seedHydration === "incomplete" ||
     v3Maintenance.cleanup.consecutiveFailures >= 2 || v3Maintenance.cleanup.lastDelete === "failed";
   if (v3Maintenance.cleanup.lastDelete === "failed") {
     warnings.push("The last observed v3 cleanup deletion failed. Verify the scanner's storage permissions.");
