@@ -104,7 +104,7 @@ function countLabel(count: number, presentation: CaptureLossPresentation): strin
   return `${count.toLocaleString("en-US")} ${count === 1 ? singular : (presentation[2] ?? `${singular}s`)}`;
 }
 
-function recordedLossCount(count: number): string {
+export function recordedLossCount(count: number): string {
   return `recorded loss count: ${count.toLocaleString("en-US")}`;
 }
 

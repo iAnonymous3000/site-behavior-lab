@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import adblockMetadata from "./adblock-wasm/brave-default-filters.meta.json";
 import { entryEligibleForCorpusRollups, loadCorpusOverview } from "./corpus-overview";
-import { currentScanRankingSentence, loadCommittedCorpusStats } from "./current-scan-cohort";
 import { buildCategoryEvidencePages } from "./directory-view";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "./legacy-methodology";
 import { parseStrictJson } from "./strict-json";
@@ -72,13 +71,6 @@ export async function loadStatusSnapshot() {
   const categoryCohortCount = new Set(
     buildCategoryEvidencePages(overview.entries).map((category) => category.cohort.id)
   ).size;
-  // The historical ranking rule depends on the v2 producer tuple and
-  // the committed cohorts. It does not describe public v3 scans.
-  const scanRankingSentence = currentScanRankingSentence(
-    await loadCommittedCorpusStats(),
-    aggregateCohortId
-  );
-
   const datesBySite = new Map<string, string>();
   for (const entry of eligibleEntries) {
     if (entry.corpusCohort.id !== aggregateCohortId || entry.siteKey === null) continue;
@@ -92,7 +84,7 @@ export async function loadStatusSnapshot() {
     aggregateCohortId, latestAggregateEvidence, latestEligibleEvidence,
     newerEligibleOutsideAggregate, mostPagesRankElsewhere, categoryCohortCount,
     categoriesUseAggregateCohort: categoryCohortCount === 1 && buildCategoryEvidencePages(overview.entries).every((category) => category.cohort.id === aggregateCohortId),
-    scanRankingSentence, siteCount: overview.siteCount, coverageSiteCount: overview.coverageSiteCount,
+    siteCount: overview.siteCount, coverageSiteCount: overview.coverageSiteCount,
     v1ReportCount: overview.entries.filter((entry) => entry.corpusCohort.schemaVersion === 1).length,
     v2ReportCount: overview.entries.filter((entry) => entry.corpusCohort.schemaVersion === 2).length,
     aggregateSiteDates: [...datesBySite.values()],

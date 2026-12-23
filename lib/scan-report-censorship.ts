@@ -1,5 +1,5 @@
 import { RESPONSE_BYTE_CAPTURE_LOSS_DETAIL } from "./capture-loss-detail-contract";
-import { captureLossDetailNote } from "./capture-loss-presentation";
+import { captureLossDetailNote, recordedLossCount } from "./capture-loss-presentation";
 import {
   fingerprintObserverLossLines,
   runHitGpcWorkerCaptureLoss,
@@ -31,7 +31,7 @@ const QUALITY_REASON_NOTES: Record<string, string> = {
   "capture-loss:keystroke-probe":
     "the synthetic form-input probe did not finish, so late request evidence, counts, and input-capture detection may be incomplete",
   "capture-loss:gpc-worker":
-    "the Worker instrumentation could not record every request, so the request evidence is incomplete",
+    "the Worker instrumentation blocked or could not verify some Web Workers, so request evidence may be incomplete",
   "capture-loss:invalid-upstream-response":
     "the scan proxy rejected one or more invalid upstream responses, so the request evidence is incomplete",
   "capture-loss:unsettled-routed-requests":
@@ -273,7 +273,9 @@ function censoredFamilyDetailNote(run: RunView, family: string): string {
       (run.quality.facts?.captureLoss ?? [])
         .filter((loss) => loss.family === family)
         .map((loss) => {
-          if (gpcOnly && loss === undetailed[0]) return QUALITY_REASON_NOTES["capture-loss:gpc-worker"];
+          if (gpcOnly && loss === undetailed[0]) {
+            return `${QUALITY_REASON_NOTES["capture-loss:gpc-worker"]} (${recordedLossCount(loss.count)} for Worker instrumentation)`;
+          }
           return captureLossDetailNote(presentationLoss(run, loss), {
             ...(responseByteLimit === null ? {} : { responseByteLimit }),
             ...(uploadByteLimit === null ? {} : { uploadByteLimit }),

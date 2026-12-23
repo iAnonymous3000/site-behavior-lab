@@ -1870,7 +1870,7 @@ test("the reason for a global request loss is named only when the worker warning
     report.run.quality = evaluateQuality(report.run.qualityFacts, { observedRequests: report.run.summary.counts.totalRequests });
     return runCensorshipNotes(viewFromV2(report, 2).runs[0]).join(" ");
   };
-  assert.match(notes([GPC_WORKER_CAPTURE_LOSS_WARNING]), /Worker instrumentation/);
+  assert.match(notes([GPC_WORKER_CAPTURE_LOSS_WARNING]), /Worker instrumentation.*recorded loss count: 2 for Worker instrumentation/);
   for (const other of [INVALID_UPSTREAM_RESPONSE_WARNING, UNSETTLED_ROUTED_REQUEST_WARNING]) {
     assert.match(notes([GPC_WORKER_CAPTURE_LOSS_WARNING, other]), /additional collection loss/);
   }

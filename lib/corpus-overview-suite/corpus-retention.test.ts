@@ -95,7 +95,6 @@ const CAP_DEPENDENT_FIELDS = Object.freeze({
   "snapshot latestEligibleEvidence, newerEligibleOutsideAggregate": "read from every cohort, not the aggregate",
   "snapshot categoryCohortCount, categoriesUseAggregateCohort, mostPagesRankElsewhere":
     "per-category selections run over category subsets the tier does not protect",
-  "snapshot scanRankingSentence": "reads cohorts beyond the aggregate's to place a fresh scan",
   "snapshot filter, catalog and toolchain fields": "fixed by the code, not by the corpus",
   "snapshot schemaVersion, sourceRevision": "the snapshot's own format and build revision"
 });

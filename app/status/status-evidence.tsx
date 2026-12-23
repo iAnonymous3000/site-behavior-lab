@@ -81,7 +81,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
   }, [snapshot, verifiedNow]);
 
   const { v3Corpus, latestAggregateEvidence, latestEligibleEvidence, newerEligibleOutsideAggregate,
-    mostPagesRankElsewhere, categoryCohortCount, scanRankingSentence } = snapshot;
+    mostPagesRankElsewhere, categoryCohortCount } = snapshot;
   const v3Coverage = corpusFreshnessCounts(v3Corpus?.siteDates ?? [], verifiedNow);
   const archiveDates = archiveStatus(snapshot, now);
   const archive = verified ? archiveDates : "unknown";
@@ -160,7 +160,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
           Each archived report ranks against its own exact cohort{mostPagesRankElsewhere ? ", and most committed pages carry a different one than this" : ""}.
           A page compares only against scans that share its schema revision, methodology, tracker catalog, role taxonomy,
           metric contract, producer and requested-GPC state. Where no cohort reaches fifty sites, that page falls back to fixed thresholds instead.
-          {" "}{scanRankingSentence} Each percentile card names its own denominator, and the <Link href="/methodology/#corpus">methodology</Link> states the rule.
+          Each percentile card names its own denominator, and the <Link href="/methodology/#corpus">methodology</Link> states the rule.
         </p>
         <p className="status-note">
           {categoryCohortCount > 1

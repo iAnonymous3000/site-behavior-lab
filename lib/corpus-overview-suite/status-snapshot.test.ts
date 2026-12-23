@@ -15,6 +15,7 @@ const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 
 test("published status derives its counts and installed inputs from committed evidence", async () => {
   const snapshot = await loadStatusSnapshot();
+  assert.equal("scanRankingSentence" in snapshot, false);
   const lists = JSON.parse(readFileSync("lib/adblock-wasm/brave-default-filters.meta.json", "utf8"));
   const stats = JSON.parse(readFileSync("public/corpus-stats.json", "utf8"));
   assert.equal(snapshot.filterFetchedAt, lists.fetchedAt);
@@ -52,7 +53,7 @@ test("published status derives its counts and installed inputs from committed ev
     { schemaVersion: 2 }, { siteCount: -1 }, { siteCount: snapshot.siteCount + 1 },
     { sourceRevision: "latest" }, { filterManifestDigest: "unverified" },
     { categoryCohortCount: null }, { newerEligibleOutsideAggregate: "yes" },
-    { scanRankingSentence: "" }, { aggregateSiteDates: [null] }, { v3Corpus: undefined },
+    { aggregateSiteDates: [null] }, { v3Corpus: undefined },
     ...[{ siteCount: 0 }, { reportCount: 0 }, { siteDates: [] }, { latestScannedAt: "invalid" },
       { oldestScannedAt: null }, { manifestSha256: "unknown" }].map((change) => ({ v3Corpus: { ...snapshot.v3Corpus, ...change } }))
   ]) assert.throws(() => readStatusSnapshot({ ...snapshot, ...change }));

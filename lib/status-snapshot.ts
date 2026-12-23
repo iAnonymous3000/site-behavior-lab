@@ -22,7 +22,6 @@ export type StatusSnapshot = {
   mostPagesRankElsewhere: boolean;
   categoryCohortCount: number;
   categoriesUseAggregateCohort: boolean;
-  scanRankingSentence: string;
   siteCount: number;
   coverageSiteCount: number;
   v1ReportCount: number;
@@ -41,7 +40,7 @@ export function readStatusSnapshot(value: unknown): StatusSnapshot {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid status snapshot");
   const v = value as Record<string, unknown>;
   const countKeys = ["categoryCohortCount", "siteCount", "coverageSiteCount", "v1ReportCount", "v2ReportCount", "filterSourceCount", "catalogEntries"];
-  const textKeys = ["scanRankingSentence", "filterFetchedAt", "playwrightVersion", "adblockEngineVersion", "catalogVersion"];
+  const textKeys = ["filterFetchedAt", "playwrightVersion", "adblockEngineVersion", "catalogVersion"];
   const nullableTextKeys = ["aggregateCohortId", "latestAggregateEvidence", "latestEligibleEvidence"];
   if (v.schemaVersion !== 1 ||
       !(v.v3Corpus === null || validV3Corpus(v.v3Corpus)) ||

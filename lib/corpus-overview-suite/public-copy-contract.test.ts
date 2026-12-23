@@ -392,16 +392,9 @@ test("the status card never claims one cohort backs every corpus aggregate while
     /cohort\{mostPagesRankElsewhere \? ", and most committed pages carry a different one than this" : ""\}/
   );
 
-  // What a v2 report ranks against is a corpus-plus-epoch state, not a
-  // timeless fact. The page once pinned "no cohort exists yet, so it is ranked
-  // against fixed thresholds", which was true only in the gap after #158 moved
-  // the methodology past the newest refresh; one matched-epoch refresh made
-  // the fixed sentence false with every guard green. So the page must RENDER
-  // the derived sentence (currentScanRankingSentence, whose two branches are
-  // exercised against corpus fixtures in current-scan-cohort.test.ts) and may
-  // not restate either branch as prose of its own.
-  assert.match(status, /currentScanRankingSentence\(/);
-  assert.match(status, /\{scanRankingSentence\}/);
+  // Each report qualifies against its own cohort. The retired Node
+  // reference settings describe neither new v3 visits nor this archive.
+  assert.doesNotMatch(status, /scanRankingSentence|v2 revision 2 reference settings/);
   assert.doesNotMatch(status, /no cohort exists yet/);
   assert.doesNotMatch(status, /These reports are ranked against fixed thresholds/);
   assert.doesNotMatch(status, /is ranked against its own committed/);
