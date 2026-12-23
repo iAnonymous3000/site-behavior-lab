@@ -222,6 +222,7 @@ export function CatalogExplorerV3({
                     ? describeImpact(simulation)
                     : "Live corpus lookup is currently unavailable."}
                 {simulation && lookup?.fromSnapshot && " Using the saved corpus snapshot."}
+                {simulation?.includesExampleControl && " The site count includes the example.com control page."}
               </p>
             </div>
             <div className={styles.actionsRow}>

@@ -86,7 +86,7 @@ export function buildCorpusSummaryCardsV3(
   const sitesCard: CorpusSummaryCardDisplayV3 = {
     value: String(stats.distinctSites),
     label: labels.sitesLabel,
-    sub: `${stats.totalReports} ${labels.snapshotsSuffix}`
+    sub: `${stats.totalReports} ${labels.snapshotsSuffix}${stats.includesExampleControl === true ? " · Includes the example.com control page" : ""}`
   };
 
   if (stats.distinctSites === 0) {

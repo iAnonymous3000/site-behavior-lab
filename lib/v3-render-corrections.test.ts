@@ -1459,7 +1459,6 @@ test("removed consent score slots are removed rather than replaced with Fingerpr
     sitesWithKeystrokeProbeExercised: 1,
     sitesWithCnameCloaks: 0,
     sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 1,
     topEntities: [],
     topParentOrgs: []
   };
@@ -1801,7 +1800,6 @@ test("typing test KPI cards and table badges name what their counts measure and 
     sitesWithKeystrokeProbeExercised: 1,
     sitesWithCnameCloaks: 0,
     sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 0,
     topEntities: [],
     topParentOrgs: []
   };
@@ -2582,7 +2580,6 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     const oldStats = await store.getCorpusOverviewStats();
     assert.equal(oldStats.sitesWithCnameCloaks, 0, "old-rule row must not contribute to sitesWithCnameCloaks");
     assert.equal(oldStats.sitesWithServerSideTagging, 0, "old-rule row must not contribute to sitesWithServerSideTagging");
-    assert.equal(oldStats.sitesWithFingerprinting, 0, "old-rule row must not contribute to sitesWithFingerprinting");
 
     const oldCorpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
       initialItems: [oldRow],
@@ -2659,7 +2656,6 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     const combinedStats = await store.getCorpusOverviewStats();
     assert.equal(combinedStats.sitesWithCnameCloaks, 1, "only new-rule row contributes to sitesWithCnameCloaks");
     assert.equal(combinedStats.sitesWithServerSideTagging, 1, "only new-rule row contributes to sitesWithServerSideTagging");
-    assert.equal(combinedStats.sitesWithFingerprinting, 1, "only new-rule row contributes to sitesWithFingerprinting");
 
     // D1 filters and tracking-requests sort must exclude/demote old-rule rows without current derivedCountsVersion
     const cnameFiltered = await store.queryCorpus({ hasCnameCloaks: true });
@@ -4453,7 +4449,6 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     sitesWithKeystrokeProbeExercised: 9,
     sitesWithCnameCloaks: 2,
     sitesWithServerSideTagging: 1,
-    sitesWithFingerprinting: 16,
     topEntities: [],
     topParentOrgs: []
   };
@@ -4600,7 +4595,6 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     sitesWithKeystrokeProbeExercised: 0,
     sitesWithCnameCloaks: 0,
     sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 0,
     topEntities: [],
     topParentOrgs: []
   };
@@ -5802,7 +5796,6 @@ test("L14: the all-known corpus typing card counts every known-status site witho
     sitesWithKeystrokeProbeExercised: 1,
     sitesWithCnameCloaks: 0,
     sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 0,
     topEntities: [],
     topParentOrgs: []
   };
@@ -6024,7 +6017,6 @@ test("L17h: the median counts complete network logs independently of scroll and 
     sitesWithKeystrokeProbeExercised: 1,
     sitesWithCnameCloaks: 0,
     sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 0,
     topEntities: [],
     topParentOrgs: []
   };
@@ -6948,7 +6940,6 @@ test("corpus KPI cards explain unknown-status counts in plain phrases", () => {
     sitesWithKeystrokeLeaks: 0,
     sitesWithCnameCloaks: 0,
     sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 0,
     topEntities: [],
     topParentOrgs: []
   };
@@ -6991,7 +6982,6 @@ test("corpus sGTM/CNAME KPI card explains current-rule denominator in plain pros
     sitesWithKeystrokeLeaks: 0,
     sitesWithCnameCloaks: 1,
     sitesWithServerSideTagging: 1,
-    sitesWithFingerprinting: 0,
     topEntities: [],
     topParentOrgs: []
   };

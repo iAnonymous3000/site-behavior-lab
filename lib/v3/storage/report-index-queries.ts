@@ -358,11 +358,12 @@ export class ReportIndexQueries {
     nowIso: string
   ): Promise<EntityFootprintResultV3> {
     const trimmed = name.trim().slice(0, 128);
-    const totalSitesRow = await this.db.first<{ cnt: number; gaps: number }>(
+    const totalSitesRow = await this.db.first<{ cnt: number; gaps: number; controls: number }>(
       `WITH ${LIVE_REPORTS_CTE}
-       SELECT COUNT(*) AS cnt, COUNT(CASE WHEN network_probe_status IS NOT 'complete' THEN 1 END) AS gaps
+       SELECT COUNT(*) AS cnt, COUNT(CASE WHEN network_probe_status IS NOT 'complete' THEN 1 END) AS gaps,
+              COUNT(CASE WHEN canonical_domain = 'example.com' THEN 1 END) AS controls
        FROM (
-         SELECT network_probe_status, ROW_NUMBER() OVER (
+         SELECT canonical_domain, network_probe_status, ROW_NUMBER() OVER (
            PARTITION BY canonical_domain ORDER BY CASE WHEN visibility = 'corpus' THEN 0 ELSE 1 END, scanned_at DESC, report_id DESC
          ) AS position
          FROM live WHERE visibility IN ('public', 'corpus')
@@ -441,6 +442,7 @@ export class ReportIndexQueries {
       name: trimmed,
       totalSites,
       corpusSites,
+      ...(Number(totalSitesRow?.controls) > 0 && { includesExampleControl: true }),
       incompleteNetworkSites: Number(totalSitesRow?.gaps ?? 0),
       prevalencePct: corpusSites > 0 ? Math.min(100, Math.round((totalSites / corpusSites) * 1000) / 10) : 0,
       sites
@@ -491,7 +493,7 @@ export class ReportIndexQueries {
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'partial' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS partial_current_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'partial' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS partial_analytics,
-         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
+         COUNT(CASE WHEN canonical_domain = 'example.com' THEN 1 END) AS controls
        FROM latest`,
       [
         nowIso,
@@ -505,7 +507,6 @@ export class ReportIndexQueries {
         TYPING_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         TYPING_COUNTS_VERSION_V3,
-        DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
@@ -583,7 +584,7 @@ export class ReportIndexQueries {
       sitesWithServerSideTagging: Number(totals?.sgtm ?? 0),
       partialNetworkSitesWithCurrentCounts: Number(totals?.partial_current_sites ?? 0),
       sitesWithFirstPartyAnalyticsOnPartialVisits: Number(totals?.partial_analytics ?? 0),
-      sitesWithFingerprinting: Number(totals?.fp ?? 0),
+      ...(Number(totals?.controls) > 0 && { includesExampleControl: true }),
       topEntities: topEntitiesRows.map((r) => ({
         entity: String(r.entity),
         parentOrg: String(r.parent_org),

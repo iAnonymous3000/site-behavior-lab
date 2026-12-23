@@ -26,7 +26,7 @@ function summaryStats(stats: CorpusOverviewStatsV3 | null | undefined) {
   if (!stats || !Number.isFinite(stats.medianThirdPartyDomains) || stats.medianThirdPartyDomains < 0) return null;
   const counts = [
     stats.distinctSites, stats.totalReports, stats.sitesWithKeystrokeLeaks,
-    stats.sitesWithCnameCloaks, stats.sitesWithServerSideTagging, stats.sitesWithFingerprinting
+    stats.sitesWithCnameCloaks, stats.sitesWithServerSideTagging
   ];
   return counts.every((n) => Number.isSafeInteger(n) && n >= 0) && stats.totalReports >= stats.distinctSites
     ? stats : null;

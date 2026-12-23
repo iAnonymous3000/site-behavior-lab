@@ -2086,6 +2086,7 @@ export type EntityFootprintResultV3 = {
   name: string;
   totalSites: number;
   corpusSites: number;
+  includesExampleControl?: boolean;
   incompleteNetworkSites?: number;
   prevalencePct: number;
   sites: {
@@ -2105,6 +2106,7 @@ export type EntityFootprintResultV3 = {
 export type CorpusOverviewStatsV3 = {
   totalReports: number;
   distinctSites: number;
+  includesExampleControl?: boolean;
   knownNetworkStatusSites?: number;
   measuredNetworkSites?: number;
   knownKeystrokeStatusSites?: number;
@@ -2124,7 +2126,6 @@ export type CorpusOverviewStatsV3 = {
   /** Successful loads with partial network capture, counted under the same rules. */
   partialNetworkSitesWithCurrentCounts?: number;
   sitesWithFirstPartyAnalyticsOnPartialVisits?: number;
-  sitesWithFingerprinting: number;
   topEntities: { entity: string; parentOrg: string; category: string; siteCount: number }[];
   topParentOrgs: { parentOrg: string; siteCount: number }[];
 };

@@ -26,11 +26,13 @@ export function catalogImpactV3(
   parentByEntity: ReadonlyMap<string, string>
 ) {
   const corpusSites = footprints.values().next().value?.corpusSites ?? 0;
+  const includesExampleControl = footprints.values().next().value?.includesExampleControl === true;
   const selected = new Set([...footprints.keys()].map((name) => name.toLowerCase()));
   const byDomain = new Map<string, { reportId: string; rows: Map<string, Site> }>();
   const effective: EntityFootprintResultV3[] = [];
   for (const [vendor, fp] of footprints) {
     if (fp?.name !== vendor || !Number.isSafeInteger(corpusSites) || fp.corpusSites !== corpusSites ||
+        (fp.includesExampleControl === true) !== includesExampleControl ||
         !Number.isSafeInteger(fp.totalSites) || fp.totalSites > corpusSites || !Array.isArray(fp.sites) ||
         fp.totalSites < fp.sites.length) return null;
     if (!coveredByParent(vendor, selected, parentByEntity)) effective.push(fp);
@@ -67,6 +69,7 @@ export function catalogImpactV3(
   );
   return {
     corpusSites,
+    ...(includesExampleControl && { includesExampleControl }),
     incompleteNetworkSites: effective[0]?.incompleteNetworkSites,
     impactedSites,
     impactedSiteCount,

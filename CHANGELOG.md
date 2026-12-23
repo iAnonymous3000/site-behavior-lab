@@ -7,6 +7,11 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- The v3 corpus API and snapshot omit `sitesWithFingerprinting`. A complete
+  network log cannot establish whether the fingerprint check finished.
+  Individual recorded matches remain searchable. Site and vendor summaries
+  identify when their sample includes the example.com control page.
+
 - All 63 published revision-2 comparisons omit the network region. The
   compatibility match in corpus exports is now unknown (JSON null, empty
   CSV field), even where the stored digests agree. Lead request figures

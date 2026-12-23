@@ -550,7 +550,7 @@ function overview(count: number): CorpusOverviewStatsV3 {
   return {
     distinctSites: count, totalReports: count, medianThirdPartyDomains: 2,
     sitesWithKeystrokeLeaks: 0, sitesWithCnameCloaks: 0, sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 0, topEntities: [], topParentOrgs: []
+    topEntities: [], topParentOrgs: []
   };
 }
 

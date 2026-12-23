@@ -258,11 +258,12 @@ test("corpus summary cards use the singular for one site in every count they pri
     sitesWithKeystrokeLeaks: 0,
     sitesWithCnameCloaks: 0,
     sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 0,
     topEntities: [],
     topParentOrgs: []
   };
   const subs = (stats: CorpusOverviewStatsV3) => buildCorpusSummaryCardsV3(stats).map((c) => c.sub);
+  assert.match(subs({ ...base, includesExampleControl: true })[0], /example\.com control page/);
+  assert.doesNotMatch(subs(base)[0], /control page/);
 
   // One site of two has an unknown status: measured branches.
   const measured = subs(base);
@@ -1237,7 +1238,7 @@ test("the corpus index counts no typing test result from a report before sbl-v3.
     assert.equal(stats.sitesWithKeystrokeLeaks, 1);
     assert.equal(stats.sitesWithKeystrokeProbeExercised, 1);
     assert.equal(stats.sitesWithKeystrokePartialCapture, 0);
-    assert.equal(stats.sitesWithFingerprinting, 3, "fingerprinting from every sbl-v3.1.0 row still counts");
+    assert.equal((await store.queryCorpus({ hasFingerprinting: true })).total, 3, "typing rules do not hide recorded fingerprint matches");
 
     const filtered = await store.queryCorpus({ hasKeystrokeLeaks: true });
     assert.deepEqual(filtered.items.map((r) => r.canonicalDomain), ["current.example"]);
@@ -1355,7 +1356,7 @@ test("an index created before the typing counts column gains it on init and keep
     const stats = await store.getCorpusOverviewStats();
     assert.equal(stats.knownKeystrokeStatusSites, 1);
     assert.equal(stats.sitesWithKeystrokeLeaks, 1);
-    assert.equal(stats.sitesWithFingerprinting, 2);
+    assert.equal((await store.queryCorpus({ hasFingerprinting: true })).total, 2);
     const filtered = await store.queryCorpus({ hasKeystrokeLeaks: true });
     assert.deepEqual(filtered.items.map((r) => r.canonicalDomain), ["current.example"]);
     const legacy = await store.getReportMeta("20261202-db000000000000000000000000000001");

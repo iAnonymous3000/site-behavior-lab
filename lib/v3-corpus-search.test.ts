@@ -242,7 +242,7 @@ test("typing coverage distinguishes incomplete tests from untested sites and una
     knownKeystrokeStatusSites: 27, sitesWithKeystrokeProbeExercised: 8, sitesWithKeystrokePartialCapture: 4,
     derivedCountsCurrentSites: 20, medianThirdPartyDomains: 1, sitesWithKeystrokeLeaks: 0,
     sitesWithCnameCloaks: 2, measuredCnameSites: 20, sitesWithServerSideTagging: 0,
-    sitesWithFingerprinting: 3, topEntities: [], topParentOrgs: []
+    topEntities: [], topParentOrgs: []
   };
   const typing = buildCorpusSummaryCardsV3(stats)[2];
   assert.equal(typing.value, "None seen");

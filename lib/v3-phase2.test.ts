@@ -387,7 +387,7 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
     assert.equal(stats.sitesWithKeystrokeLeaks, 1);
     assert.equal(stats.sitesWithCnameCloaks, 1);
     assert.equal(stats.sitesWithServerSideTagging, 1);
-    assert.equal(stats.sitesWithFingerprinting, 1);
+    assert.equal("sitesWithFingerprinting" in stats, false, "network coverage alone cannot qualify a fingerprinting total");
     assert.equal(stats.topParentOrgs[0].parentOrg, "Alphabet");
 
     // Once expired.example has expired, every index read leaves it out, row or no row.
@@ -2218,7 +2218,6 @@ test("shared static corpus snapshot filter and vendor footprint builder stay det
       sitesWithKeystrokeProbeExercised: 1,
       sitesWithCnameCloaks: 1,
       sitesWithServerSideTagging: 1,
-      sitesWithFingerprinting: 0,
       topEntities: [],
       topParentOrgs: []
     },
@@ -5057,6 +5056,8 @@ test("F03/F10: upgraded and fresh indexes agree with every published seed, with 
     const upgRows = await countingStore.queryCorpus({ limit: reports.length, visibility: "all-public" });
 
     assert.equal(snapshot.stats.distinctSites, reports.length);
+    assert.equal(snapshot.stats.includesExampleControl === true, snapshot.items.some(row => row.canonicalDomain === "example.com"));
+    assert.equal("sitesWithFingerprinting" in snapshot.stats, false);
     assert.equal(snapshot.stats.measuredCnameSites, measuredCname);
     const expectedStats = staticCorpusStatsV3(snapshot);
     assert.deepEqual(freshStats, expectedStats);

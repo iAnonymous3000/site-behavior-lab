@@ -273,6 +273,7 @@ export function buildVendorFootprintFromSnapshotV3(
     incompleteNetworkSites: snapshot.items.filter(row => row.networkProbeStatus !== "complete").length,
     totalSites: sites.length,
     corpusSites,
+    ...(snapshot.items.some(row => row.canonicalDomain === "example.com") && { includesExampleControl: true }),
     prevalencePct: corpusSites > 0 ? Math.min(100, Math.round((sites.length / corpusSites) * 1000) / 10) : 0,
     sites
   };
