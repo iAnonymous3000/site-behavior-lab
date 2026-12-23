@@ -90,7 +90,7 @@ export function crossSiteLandingLines(view: ReportView): string[] {
   ) {
     return [landingSentence(landed[0].landing, "both")];
   }
-  return landed.map((entry) => `${runVisitLabel(entry.run)}: ${landingSentence(entry.landing, "visit")}`);
+  return landed.map((entry) => `${runVisitLabel(entry.run, view)}: ${landingSentence(entry.landing, "visit")}`);
 }
 
 /** `report` for a single report, `visit` for one comparison arm, `both` for a pair that landed alike. */

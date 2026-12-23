@@ -857,7 +857,14 @@ async function main() {
     // The same file in both slots has identical timestamps, which cannot
     // order a before/after pair: the tool must refuse with the ordering
     // error, never build a doomed comparison.
-    await page.locator(".static-compare-upload input").nth(0).setInputFiles(singleReportFixture);
+    const historyLabels = await page.locator(".static-compare-panel select").first().locator("option").allTextContents();
+    if (new Set(historyLabels).size !== historyLabels.length) throw new Error("Site history choices need distinct labels.");
+    const beforeInput = page.locator(".static-compare-upload input").nth(0);
+    await beforeInput.setInputFiles({
+      name: "v3.json", mimeType: "application/json", buffer: Buffer.from('{"schemaVersion":3}')
+    });
+    await expectText(page.locator('.static-compare-error[role="alert"]'), "Open this v3 report in the report viewer");
+    await beforeInput.setInputFiles(singleReportFixture);
     await page.locator(".static-compare-upload input").nth(1).setInputFiles(singleReportFixture);
     await page.waitForFunction(
       (name) => {
@@ -867,7 +874,7 @@ async function main() {
       path.basename(singleReportFixture)
     );
     await page.getByRole("button", { name: "Compare files" }).click();
-    await expectText(page.locator('.static-compare-error[role="alert"]'), "cannot order a before/after pair");
+    await expectText(page.locator('.static-compare-error[role="alert"]'), "Check that you selected two distinct visits");
     await assertNoSeriousAxeViolations(page, "saved-report comparison error");
     pass("static archive refuses an unorderable upload pair");
 

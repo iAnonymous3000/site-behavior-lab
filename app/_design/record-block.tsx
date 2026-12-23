@@ -127,8 +127,9 @@ export function ReportRecord({
 
 function recordVisitLabel(view: ReportView) {
   const run = displayRunView(view);
+  if (view.comparison?.temporalPair) return runVisitLabel(run, view);
   const condition = run.label && view.comparison?.runLabels[run.label];
-  return condition ? `${runVisitLabel(run)} (${condition})` : runVisitLabel(run);
+  return condition ? `${runVisitLabel(run, view)} (${condition})` : runVisitLabel(run, view);
 }
 
 /** Keep the site's newer observation in the same focus order as the visible actions. */

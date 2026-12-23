@@ -1713,7 +1713,11 @@ export function runLoadedSuccessfully(run: RunView): boolean {
  * The heading for a single arm of a report: what THIS visit is, never how many
  * the report holds.
  */
-export function runVisitLabel(run: RunView): string {
+export function runVisitLabel(run: RunView, view: ReportView): string {
+  if (view.comparison?.temporalPair) {
+    if (run.label === "baseline") return "Before visit";
+    if (run.label === "variant") return "After visit";
+  }
   if (run.label === "baseline") return "Baseline visit";
   if (run.label === "variant") return "Variant visit";
   return "Recorded visit";

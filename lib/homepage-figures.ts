@@ -109,7 +109,7 @@ export function buildFrontPageRecordFromView(
     reportId,
     view,
     site: displayHost(run.domain),
-    visitLabel: runVisitLabel(run),
+    visitLabel: runVisitLabel(run, view),
     startedAt: started ?? null,
     startedText: formatReportTimestamp(started),
     headline: headline.headline,

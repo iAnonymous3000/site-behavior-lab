@@ -259,7 +259,7 @@ export function comparisonEligibility(report: ComparisonScanResult): ComparisonE
   reasons.push(...environmentMismatch("timezone", report.baseline.conditions.timezone, report.variant.conditions.timezone));
   reasons.push(...environmentMismatch("locale", report.baseline.conditions.locale, report.variant.conditions.locale));
   reasons.push(...environmentMismatch("language", report.baseline.conditions.language, report.variant.conditions.language));
-  reasons.push(...environmentMismatch("network egress", report.baseline.conditions.scannerEgress, report.variant.conditions.scannerEgress));
+  reasons.push(...environmentMismatch("network egress label", report.baseline.conditions.scannerEgress, report.variant.conditions.scannerEgress));
   if (report.baseline.conditions.headless !== report.variant.conditions.headless) {
     reasons.push("One visit ran headless and the other did not, which sites can detect and react to differently.");
   }
@@ -585,11 +585,6 @@ export function runHitUnsettledRoutedRequests(run: Pick<ScanResult, "warnings">)
   return run.warnings.some((warning) => warning.includes(UNSETTLED_ROUTED_REQUEST_WARNING_FRAGMENT));
 }
 
-/**
- * Whether a legacy run's request evidence is incomplete. The historical
- * "Capped" export name is retained for reader compatibility; capture loss can
- * also come from Worker instrumentation or an invalid upstream response.
- */
 /**
  * Whether a legacy run's in-page fingerprint observer failed to read every
  * frame it attempted. v2 records this as a `fingerprinting` capture loss; on
@@ -934,6 +929,9 @@ export function runConsentReloadLeftSubject(run: Pick<ScanResult, "warnings">): 
   return run.warnings.includes(CONSENT_RELOAD_FAILED_WARNING) || run.warnings.includes(CONSENT_RELOAD_SUBJECT_WARNING);
 }
 
+/** Whether a legacy run has incomplete request evidence. Worker
+ * instrumentation or an invalid upstream response can also cause loss.
+ * The historical export name is retained for reader compatibility. */
 export function runRequestEvidenceCapped(run: ScanResult): boolean {
   return (
     runHitRequestCap(run) ||

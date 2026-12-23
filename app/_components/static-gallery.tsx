@@ -7,6 +7,7 @@ import { useAnnouncedValue } from "../_hooks/use-announced-value";
 import { FileUploadButton } from "./file-upload-button";
 import { asLocalReport, readLoadedReport } from "@/lib/client-report-reader";
 import { comparableSubjectHosts } from "@/lib/comparison-eligibility";
+import { isRecord } from "@/lib/guards";
 import {
   LatestClientOperation,
   fetchBytesResponseWithPolicy,
@@ -604,6 +605,9 @@ async function readCompareUpload(
     signal
   });
   const payload = parseJsonTextWithPolicy(contents, `The ${slot} report JSON`);
+  if (isRecord(payload) && payload.schemaVersion === 3) {
+    throw new Error("Compare files supports v1 and v2 revision 2 visits. Open this v3 report in the report viewer.");
+  }
   const read = await readLoadedReport(payload, `The ${slot} file`);
   signal.throwIfAborted();
   if (!read.ok) throw new Error(read.message);
@@ -656,7 +660,7 @@ function buildHistoryGroups(reports: StaticReportManifestEntry[]): HistoryGroup[
       const kind = first.reportType === "comparison" ? first.comparisonType ?? "comparison" : "single scans";
       return {
         key,
-        label: `${displayHost(first.domain)} · ${kind} · ${first.device} (${sorted.length})`,
+        label: `${displayHost(first.domain)} · ${kind} · ${first.device} (${sorted.length} visits, ${sorted[sorted.length - 1].scannedAt.slice(0, 10)} to ${first.scannedAt.slice(0, 10)})`,
         reports: sorted
       };
     })

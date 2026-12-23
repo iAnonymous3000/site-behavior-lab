@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { buildStaticReportShare } from "./report-locator";
 import { buildFingerprints } from "./scan-report-v2-fingerprints";
 import {
+  makeConsentSingleReportV2R2,
+  makeConsentUnavailableRunR2,
   makePublicSingleReportV2R2,
   makeShieldsInterventionReportV2R2,
   makeTemporalReportV2R2
@@ -12,7 +14,7 @@ import {
 import { scanReportV2R2SemanticViolations } from "./scan-report-v2-r2-evaluators";
 import { makePublicSingleReportV2, makeScanReportV1 } from "./scan-report-v2-fixtures";
 import { readStoredScanReport } from "./scan-report-reader";
-import { viewFromV1Report, viewFromV2 } from "./scan-report-views";
+import { runVisitLabel, viewFromV1Report, viewFromV2 } from "./scan-report-views";
 import { publicWireForExportOrPersistence, loadedReportFromStored, type LoadedReport } from "./scan-report-view";
 import { asLocalReport } from "./client-report-reader";
 import { ledgerPinnedReportWire, storedReport } from "./pinned-reports";
@@ -237,4 +239,28 @@ test("redacted placeholders cannot establish a new shared temporal subject", () 
       }
     }
   }
+});
+
+test("an identical file is diagnosed as the same run before the timestamp tie", () => {
+  const file = loadedR2(makePublicSingleReportV2R2());
+  const duplicate = createLoadedTemporalComparison(file, file);
+  assert.ok(!duplicate.ok && duplicate.code === "duplicate-run");
+});
+
+test("temporal comparisons refuse a different recorded consent activation", () => {
+  const before = loadedR2(makeConsentSingleReportV2R2());
+  const pending = makeConsentSingleReportV2R2();
+  pending.run = makeConsentUnavailableRunR2();
+  pending.run.runId = "run-after";
+  pending.run.startedAt = "2026-07-02T10:00:00.000Z";
+  assert.ok(readStoredScanReport(pending).ok);
+  const after = loadedR2(pending);
+  const result = createLoadedTemporalComparison(before, after);
+  assert.ok(!result.ok && result.code === "incompatible");
+  assert.match(result.message, /consent interactions/);
+});
+
+test("receipt labels preserve before and after chronology", () => {
+  const view = viewFromV2(makeTemporalReportV2R2(), 2);
+  assert.deepEqual(view.runs.map(run => runVisitLabel(run, view)), ["Before visit", "After visit"]);
 });

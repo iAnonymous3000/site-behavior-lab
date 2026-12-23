@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { usePrintComplete } from "./print-mode";
 import { staticAssetPath } from "../client-runtime";
 import { comparisonVisitOrderLine } from "@/lib/comparison-visit-order";
+import { containsRedactionMarker } from "@/lib/report-url";
 import { comparisonArmViews, comparisonDiffView, type ReportView } from "@/lib/scan-report-views";
 import {
   comparisonExactClaimDeltaBlockers,
@@ -235,6 +236,13 @@ function ComparisonPanel({ view, facts }: { view: ReportView; facts: ReportFacts
           )}
         </div>
       </div>
+      {view.comparison?.temporalPair && [arms.baseline, arms.variant].some(({ conditions }) =>
+        containsRedactionMarker(conditions.requestedUrl) || containsRedactionMarker(conditions.finalUrl)
+      ) && (
+        <p className="static-compare-note">
+          Parts of the recorded addresses were hidden for privacy. These two visits may have been to different pages.
+        </p>
+      )}
       {!pairAllowed && pairGate && (
         <div className="comparison-ineligible" role="note">
           <strong>These two visits do not support a side-by-side comparison, so no deltas are shown.</strong>

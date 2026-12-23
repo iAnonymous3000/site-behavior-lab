@@ -310,7 +310,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
             {sparklineOmittedCohortCount === 1 ? "other report was" : "other reports were"} measured under{" "}
             {`${
               sparklineOmittedCohortNote.length > 0
-                ? humanList(sparklineOmittedCohortNote, 3)
+                ? humanList(sparklineOmittedCohortNote, sparklineOmittedCohortNote.length)
                 : "a different measurement cohort"
             }, so ${
               sparklineOmittedCohortCount === 1 ? "it is" : "they are"

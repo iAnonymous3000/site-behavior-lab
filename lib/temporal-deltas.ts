@@ -2,12 +2,9 @@ import { safeParseUrl } from "./report-url";
 import type { ComparisonType } from "./types";
 
 /**
- * "Changed since last scan" pairing for the corpus directory.
- *
- * Given the committed reports (one entry per report), pairs each site's NEWEST
- * report with its most recent predecessor OF THE SAME KIND, SUBJECT, AND
- * VERSIONED MEASUREMENT/CONDITION COHORT and returns the metric deltas. Kind
- * matters because baselines mean different things across
+ * Site profiles compute differences between the most recent two ordered
+ * visits sharing the archive's comparison-history key. The stricter
+ * temporalPairingKey protects reports during retention. Kind matters across
  * report types: a Shields/GPC comparison leads with a pre-consent observe run,
  * while a consent comparison leads with the accept-all run (a visit whose
  * recording spans the dispatched accept click), so mixing kinds would report a
@@ -136,11 +133,6 @@ export function comparisonHistoryKeyEra(key: string | null): "v1" | "v2" | null 
   return null;
 }
 
-/** Map of report id (the newest per site and kind) to its since-last-scan delta. */
-export function computeSinceLastScan(entries: TemporalDeltaInput[]): Map<string, SinceLastScan> {
-  return computeDeltas(entries, temporalPairingKey);
-}
-
 /**
  * "Since last comparable visit" deltas for site profiles. Inputs carry the
  * exact same versioned key published in the manifest, so archive grouping and
@@ -149,22 +141,10 @@ export function computeSinceLastScan(entries: TemporalDeltaInput[]): Map<string,
 export function computeComparableSinceLastScan(
   entries: ComparisonHistoryDeltaInput[]
 ): Map<string, SinceLastScan> {
-  return computeDeltas(entries, (entry) => entry.comparisonHistoryKey);
-}
-
-function computeDeltas<
-  T extends Pick<
-    TemporalDeltaInput,
-    "id" | "scannedAt" | "thirdPartyRequests" | "cataloguedServiceRequests" | "trackerRequests"
-  >
->(
-  entries: T[],
-  keyFor: (entry: T) => string | null
-): Map<string, SinceLastScan> {
-  const groups = new Map<string, T[]>();
+  const groups = new Map<string, ComparisonHistoryDeltaInput[]>();
   for (const entry of entries) {
     if (!Number.isFinite(Date.parse(entry.scannedAt))) continue;
-    const key = keyFor(entry);
+    const key = entry.comparisonHistoryKey;
     if (!key) continue;
     const group = groups.get(key);
     if (group) group.push(entry);

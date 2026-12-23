@@ -3,10 +3,14 @@ import { test } from "node:test";
 import {
   comparisonHistoryPairingKey,
   computeComparableSinceLastScan,
-  computeSinceLastScan,
+  temporalPairingKey,
   formatDelta,
   type TemporalDeltaInput
 } from "./temporal-deltas";
+
+function computeSinceLastScan(entries: TemporalDeltaInput[]) {
+  return computeComparableSinceLastScan(entries.map(entry => ({ ...entry, comparisonHistoryKey: temporalPairingKey(entry) })));
+}
 
 function entry(overrides: Partial<TemporalDeltaInput> & { id: string }): TemporalDeltaInput {
   return {

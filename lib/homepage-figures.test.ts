@@ -111,7 +111,7 @@ test("the front-page record is one visit of one report: its site, date, sentence
     kinds[kind] += 1;
     const display = displayRunView(view);
     assert.equal(record.reportId, id);
-    assert.equal(record.visitLabel, runVisitLabel(display), id);
+    assert.equal(record.visitLabel, runVisitLabel(display, view), id);
     assert.equal(record.startedAt, display.startedAt ?? view.scannedAt ?? null, id);
     // The sentence and its limit are the report page's own.
     assert.equal(record.headline, headline.headline, id);

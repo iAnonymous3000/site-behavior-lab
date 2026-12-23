@@ -2,6 +2,7 @@ import { legacyComparisonDecision, v2ComparisonDecision } from "./comparison-dec
 import { createTemporalComparisonReport, orderTemporalPair } from "./compare-reports";
 import { requestedHostIsGeneralized } from "./corpus-site-domain";
 import { comparableSubjectHosts } from "./comparison-eligibility";
+import { consentClicksForView } from "./temporal-report-identity";
 import { withoutReportShare } from "./report-locator";
 import type { LoadedReport } from "./scan-report-view";
 import { viewFromV1Report, viewFromV2 } from "./scan-report-views";
@@ -110,6 +111,13 @@ export function createLoadedTemporalComparison(
       message: "Temporal comparison needs two scans on the same device type (desktop vs mobile)."
     };
   }
+  if (consentClicksForView(left.view) !== consentClicksForView(right.view)) {
+    return {
+      ok: false,
+      code: "incompatible",
+      message: "These visits recorded different consent interactions. Choose two visits with the same recorded consent actions."
+    };
+  }
 
   if (leftGeneration === "v1") {
     return createV1TemporalComparison(left, right);
@@ -184,7 +192,7 @@ function createV1TemporalComparison(left: LoadedReport, right: LoadedReport): Lo
     return {
       ok: false,
       code: "unordered",
-      message: "The two reports' recorded timestamps cannot order a before/after pair."
+      message: "These timestamps do not establish a before and after. Check that you selected two distinct visits."
     };
   }
   const wire = createTemporalComparisonReport(ordered[0], ordered[1]);
@@ -225,6 +233,13 @@ function createR2TemporalComparison(left: LoadedReport, right: LoadedReport): Lo
 
   const leftRun = representativeR2Run(leftWire);
   const rightRun = representativeR2Run(rightWire);
+  if (leftRun.runId === rightRun.runId) {
+    return {
+      ok: false,
+      code: "duplicate-run",
+      message: "These files contain the same run identifier. Choose two distinct recorded visits."
+    };
+  }
   const leftTime = Date.parse(leftRun.startedAt);
   const rightTime = Date.parse(rightRun.startedAt);
   if (!Number.isFinite(leftTime) || !Number.isFinite(rightTime) || leftTime === rightTime) {
@@ -235,13 +250,6 @@ function createR2TemporalComparison(left: LoadedReport, right: LoadedReport): Lo
     };
   }
   const [baseline, variant] = leftTime < rightTime ? [leftRun, rightRun] : [rightRun, leftRun];
-  if (baseline.runId === variant.runId) {
-    return {
-      ok: false,
-      code: "duplicate-run",
-      message: "Choose two distinct recorded visits; these files contain the same run identifier."
-    };
-  }
 
   const experiment = {
     kind: "temporal" as const,

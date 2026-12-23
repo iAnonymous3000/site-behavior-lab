@@ -157,12 +157,10 @@ function knownR2HistoryDimension(value: string | undefined): value is string {
 }
 
 /**
- * A final URL generalized by the managed public sanitizer is still a stable
- * observed route SHAPE for grouping (and is never made clickable). This is
- * narrower than accepting an arbitrary URL-like string: the requested URL
- * above must remain exact/navigable, and the only non-navigable form admitted
- * here is an HTTP(S) URL containing a fixed `{seg}` path or `{label}` host
- * marker.
+ * R2 can group a requested or final address by its public route shape.
+ * The address remains non-navigable and does not prove page identity.
+ * V1 history requires both URLs to be exact. Strict r2 retention uses
+ * its own cohort and keeps generalized evidence eligible for retention.
  */
 function knownPublicHistorySubject(value: string): boolean {
   if (safeNavigableHttpUrl(value)) return true;

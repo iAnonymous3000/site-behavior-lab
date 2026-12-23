@@ -160,7 +160,7 @@ export function ReportEvidenceReceipt({
           <summary>Verify recorded provenance</summary>
           <div className="evidence-receipt-runs">
             {view.runs.map((run, index) => (
-              <RunReceipt key={`${run.label ?? "visit"}-${run.startedAt ?? index}`} run={run} />
+              <RunReceipt key={`${run.label ?? "visit"}-${run.startedAt ?? index}`} run={run} view={view} />
             ))}
           </div>
           <p className="evidence-receipt-note">
@@ -259,10 +259,10 @@ function ReportCorrectionNotice({ corrections }: { corrections: ReportCorrection
   );
 }
 
-function RunReceipt({ run }: { run: RunView }) {
+function RunReceipt({ run, view }: { run: RunView; view: ReportView }) {
   const provenance = run.provenance;
   const toolchain = run.toolchainIdentity;
-  const label = runVisitLabel(run);
+  const label = runVisitLabel(run, view);
   const landingNote = crossSiteLandingNote(run);
 
   return (
