@@ -1,5 +1,5 @@
 import type { Bundle } from "../online/evidence";
-import { at, collection, identifiedNotice, ratio, repeated, samples, type Metric } from "../online/observations";
+import { at, collection, identifiedNotice, ratio, repeated, samples, samplesForBriefV1, STOP, type Metric } from "../online/observations";
 import { chooseControls } from "../online/schedule";
 import { routesIncomplete } from "../online/collection";
 import { pageConflict, pointName, stableExit, type ExitPoint } from "../online/location";
@@ -7,10 +7,10 @@ import { repeats } from "../online/protocol";
 import { flowMetric, adScripts } from "../online/flow-findings";
 import { isThirdParty } from "../../domain-utils";
 
-function outcomes(bundle: Bundle) {
+function outcomes(bundle: Bundle, all = samples(bundle.evidence)) {
   const file = bundle.evidence;
   const host = new URL(file.origin).hostname;
-  const rows = samples(file).filter(s => s.profile >= 0 && s.round <= 2);
+  const rows = all.filter(s => s.profile >= 0 && s.round <= 2);
   const home = (mode: "gpc" | "dnt" | "default") => at(rows, mode, "entry");
   const ad = (mode: "dnt" | "default") => flowMetric(home(mode), f => !f.via && adScripts.includes(f.route) && isThirdParty(host, f.site));
   const afterChoice = rows.filter(s => s.mode === "analytics-off");
@@ -30,13 +30,29 @@ function outcomes(bundle: Bundle) {
 export const measureScope = "Primary rounds only. Counts show visits with recognized analytics or ad responses unless a specific script check is named. Inconclusive visits are listed separately.";
 
 export function reviewerBrief(bundle: Bundle) {
+  return renderBrief(bundle, 2);
+}
+
+// For verification only. A history entry binds the exact UTF-8 text of
+// the derivative as it was saved, including the old coverage rules.
+export function reviewerBriefV1(bundle: Bundle) {
+  return renderBrief(bundle, 1);
+}
+
+function renderBrief(bundle: Bundle, version: 1 | 2) {
+  const file = bundle.evidence;
+  const all = version === 1 ? samplesForBriefV1(file) : samples(file);
+  const recorded = all.filter(s => s.visit).length;
+  const visits = recorded + (all.some(s => s.profile >= 0) ? "/" + all.length : "") +
+    (all.length === 1 ? " visit recorded" : " visits recorded");
   return [
-    "Privacy study · counts only · version 1",
+    "Privacy study · counts only · version " + version,
+    ...(version === 2 ? [STOP[file.stop] + " · " + visits] : []),
     measureScope,
     "Scope, names, identifiers, paths, quotes, dates, notes and underlying evidence have been removed.",
     "This derivative is unsigned. Rare combinations can still be recognizable. Validate against the source file before using it.",
     "",
-    ...outcomes(bundle).map(([name, m]) => name + " · " + ratio(m)),
+    ...outcomes(bundle, all).map(([name, m]) => name + " · " + ratio(m)),
     "",
     "A response does not establish processing, consent, compliance or harm. Zero concerns only the recorded windows and supported formats.", ""
   ].join("\n");

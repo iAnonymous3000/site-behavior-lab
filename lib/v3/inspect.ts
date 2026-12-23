@@ -1,11 +1,15 @@
 /** Browser-only analysis of an existing report. Never use an observed URL
  * as a fetch target, a link, an HTML fragment, or an identifier for a row. */
-import { readClientFileArrayBuffer } from "../client-file-policy";
+import { ClientFileTooLargeError, readClientFileArrayBuffer } from "../client-file-policy";
 import { parseJsonTextWithPolicy } from "../client-fetch-policy";
 import { sha256BytesHex } from "../sha256";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
 import { countProbeStatusV3 } from "./count-format";
 import { JOURNEY, LEGACY_JOURNEY, readJourney, type Journey } from "./journey/evidence";
+import { isCaseFormat } from "./cases/casebook";
+import { EvidenceFileError } from "./cases/file-feedback";
+import { SignatureUnavailable } from "./online/signature";
+import { FILE_BYTES } from "./online/protocol";
 import { openDownload, type Bundle } from "./online/evidence";
 import { REPORT_LIMIT } from "./journey/plan";
 import { LOCAL_RECORDING, recordedVisit, type ScriptActivity } from "./local-recording";
@@ -98,7 +102,7 @@ export function prepareInspection(input: unknown): ScanReportV3 {
 
 export async function openInspectionFile(file: Pick<File, "size" | "arrayBuffer">, signal: AbortSignal): Promise<InspectionFile> {
   const opened = await openInvestigation(file, signal);
-  if ("journey" in opened || "online" in opened) throw new Error("A journey is a separate experiment.");
+  if ("journey" in opened || "online" in opened) throw new EvidenceFileError("study");
   return opened;
 }
 
@@ -111,14 +115,19 @@ export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">
   const sha256 = sha256BytesHex(new Uint8Array(bytes));
   signal.throwIfAborted();
   const input = parseJsonTextWithPolicy(text, "Report JSON") as { schema?: string; report?: unknown };
+  if (isCaseFormat(input?.schema)) throw new EvidenceFileError("case");
   if (input && typeof input === "object" && "evidence" in input && "sha256" in input) {
+    if (bytes.byteLength > FILE_BYTES) throw new ClientFileTooLargeError(bytes.byteLength, FILE_BYTES, "Online evidence");
     const original = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    const online = await openDownload(original);
+    const online = await openDownload(original).catch(issue => {
+      if (issue instanceof SignatureUnavailable) throw issue;
+      throw new EvidenceFileError("verify");
+    });
     signal.throwIfAborted();
     return { online, original };
   }
   if (input?.schema === JOURNEY || input?.schema === LEGACY_JOURNEY) {
-    if (bytes.byteLength > REPORT_LIMIT) throw new Error("Journey file is too large.");
+    if (bytes.byteLength > REPORT_LIMIT) throw new ClientFileTooLargeError(bytes.byteLength, REPORT_LIMIT, "Journey");
     return {journey:readJourney(input), sha256};
   }
   if (input?.schema !== undefined && input.schema !== LOCAL_RECORDING) throw new Error("Unrecognized evidence type.");

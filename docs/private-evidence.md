@@ -215,6 +215,15 @@ model service. The client still receives the requested results.
 case**. Store a separate checkpoint with a trusted custodian. Keep the older
 edition when adding entries.
 
+- Notes, excerpts, replies, corrections and custody or timestamp notes
+  accept up to 1,200 UTF-16 code units. A character such as an emoji may
+  use two units. Overlong text stays in the editor until you shorten or
+  discard it. An unappended draft is outside the saved case.
+- The counts-only copy includes the fixed stop description and recorded
+  visit count. The total appears when the experiment has a schedule.
+  Version 1 copies lacked this line. The reader still checks the original
+  text digest for those entries, including the earlier coverage rules.
+  A new copy can differ. Keep earlier copies with their saved case.
 - **Policy text snapshot** takes investigator-supplied plain text for an
   identified document, up to 120,000 UTF-16 code units per copy, eight per
   case. Include surrounding sections, qualifications and disclosure text.

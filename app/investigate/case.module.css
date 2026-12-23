@@ -26,8 +26,8 @@
 .navigator button[aria-pressed=true] { border-color: var(--a-prussian); background: var(--a-bench); color: var(--a-carbon); font-weight: 650; }
 .answer { max-width: 75ch; scroll-margin-top: 36px; }
 .answer + .answer { margin-top: 30px; border-top: 2px solid var(--a-carbon); padding-top: 25px; }
-.answer h3 { font: 600 clamp(1.4rem, 2.3vw, 1.9rem)/1.15 var(--a-serif); margin: 6px 0 12px; }
-.answer h4 { font: 650 1rem/1.4 var(--a-sans); margin: 18px 0 4px; }
+.answer .question { font: 600 clamp(1.4rem, 2.3vw, 1.9rem)/1.15 var(--a-serif); margin: 6px 0 12px; }
+.answer .subhead { font: 650 1rem/1.4 var(--a-sans); margin: 18px 0 4px; }
 .answer p, .review > p, .lookup p { margin: 6px 0 10px; max-width: 76ch; }
 .answer .verdict { font: 500 1.2rem/1.45 var(--a-sans); }
 .answer blockquote { border-left: 3px solid var(--a-prussian); padding: 14px 18px; margin: 18px 0; background: var(--a-bench); font: 500 1.18rem/1.4 var(--a-serif); }
@@ -81,7 +81,7 @@
 }
 
 .casebook { min-width: 0; margin: 18px 0; padding: clamp(12px, 2.5vw, 28px); background: var(--a-bench); overflow-wrap: anywhere; }
-.casebook h2, .casebook h4 { margin: 0 0 8px; font: 600 1.5rem/1.16 var(--a-serif); }
+.casebook h2, .casebook h3 { margin: 0 0 8px; font: 600 1.5rem/1.16 var(--a-serif); }
 .casebook p { margin: 8px 0 12px; max-width: 76ch; }
 .casebook textarea { display: block; width: 100%; resize: vertical; min-height: 6rem; }
 .casebook .note { white-space: pre-wrap; }

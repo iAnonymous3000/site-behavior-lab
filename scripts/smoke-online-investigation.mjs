@@ -261,9 +261,11 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByText("Digest matches.", { exact: true }).waitFor();
     assert.equal(keyRequests, 0);
     const pin = page.getByLabel("Trusted public key SHA-256 for an offline check");
+    await pin.fill(other.key.sha256.slice(0, 20));
+    await page.getByText("Enter a complete SHA-256 digest.").waitFor();
     await pin.fill(other.key.sha256);
     await page.getByText("Key fingerprint mismatch.").waitFor();
-    await pin.fill(issuer.key.sha256);
+    await pin.fill(issuer.key.sha256.match(/../g).join(":"));
     await page.getByText("Signature matches the supplied key fingerprint.").waitFor();
     if (api.startsWith("https://")) {
       await button("Check scanner key").click();
@@ -353,7 +355,13 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByRole("heading", { name: /Private case/ }).waitFor();
     await page.getByText(/Automatic comparisons require the same signed scanner revision/).waitFor();
     await page.getByText("Add a note, source or custody record").click();
-    await page.getByLabel("Private entry").fill("Never export this note · hidden-marker");
+    const draft = page.getByLabel("Private entry");
+    const longDraft = "x".repeat(1200) + " end";
+    await draft.fill(longDraft);
+    await page.getByText(/whole draft is still here/).waitFor();
+    assert.equal(await draft.inputValue(), longDraft);
+    assert.ok(await button("Append entry").isDisabled());
+    await draft.fill("Never export this note · hidden-marker");
     assert.ok(await button("Save private case").isDisabled());
     assert.ok(await button("Add a later study").isDisabled());
     assert.ok(await page.getByLabel("Study to review").isDisabled());
@@ -379,6 +387,9 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByText("Saved file matches the current case.").waitFor();
     await width();
     await accessibility(page, "private investigation case");
+    await open(data, "Add a later study");
+    await page.getByText(/existing case was kept/).waitFor();
+    await page.getByText("Saved file matches the current case.").waitFor();
     await button("Clear all").click();
     await open(privateCase, "Open private case");
     await page.getByText(/Check history · 3 entries/).click();
@@ -433,7 +444,11 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     const invalid = JSON.parse(data.toString());
     invalid.receipt.claim.deployment = "f".repeat(40);
     await open(Buffer.from(JSON.stringify(invalid)));
-    await page.getByText(/Could not open this file/).waitFor();
+    await page.getByText(/Could not verify this online evidence file/).waitFor();
+    await open(data, "Open private case");
+    await page.getByText(/Choose Open report to verify/).waitFor();
+    await open(privateCase);
+    await page.getByText(/Choose Open private case to verify/).waitFor();
     assert.equal(await report.count(), 0);
     // A missing browser capability cannot turn a signed file into an
     // unsigned one or send a private study to the scanner for verification.

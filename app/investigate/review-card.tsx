@@ -9,9 +9,11 @@ import { downloadText } from "./findings";
 import c from "./case.module.css";
 import s from "./investigate.module.css";
 
-function Answer({ item, card, rows, agency }: {
-  item: PublicCase; card: EvidenceQuestion; rows: Record<string, string>; agency?: string;
+function Answer({ item, card, rows, agency, expanded }: {
+  item: PublicCase; card: EvidenceQuestion; rows: Record<string, string>; agency?: string; expanded: boolean;
 }) {
+  const Question = expanded ? "h2" : "h3";
+  const Subtitle = expanded ? "h3" : "h4";
   const q = card;
   const date = item.measured.slice(0, 10);
   const evidence = ["Measured " + item.measured, item.source, "Source SHA-256 · " + item.sha256, ...q.rows].join("\n");
@@ -21,16 +23,16 @@ function Answer({ item, card, rows, agency }: {
     "Documents can change. " + item.reply, ledger].filter(Boolean).join("\n\n");
   return <article className={c.answer} id={q.id}>
     <div className={s.kicker}>{q.id} · Measured <time>{date}</time></div>
-    <h3>{q.question}</h3>
+    <Question className={c.question}>{q.question}</Question>
     <p className={c.verdict}>{q.answer}</p>
     {q.passage && <blockquote>
       “{q.passage.text}”
       <footer><a href={q.passage.source} rel="noreferrer">{q.passage.title}</a> · {q.passage.location} · Reviewed <time>{item.reviewed}</time>.
         The wording may have changed since capture.</footer>
     </blockquote>}
-    <h4>What the browser saw</h4>
+    <Subtitle className={c.subhead}>What the browser saw</Subtitle>
     <p>{q.observation}</p>
-    <h4>What could change the interpretation</h4>
+    <Subtitle className={c.subhead}>What could change the interpretation</Subtitle>
     <p>{q.limit}</p>
     <details className={c.rows}>
       <summary>Inspect {q.rows.length} source rows</summary>
@@ -41,7 +43,7 @@ function Answer({ item, card, rows, agency }: {
       </details>)}
       <p><a rel="noreferrer" href={item.source}>Full source</a> · SHA-256 <code>{item.sha256}</code></p>
     </details>
-    <h4>What to check next</h4>
+    <Subtitle className={c.subhead}>What to check next</Subtitle>
     <p>{q.next}</p>
     <NextStep lead={{
       domain: item.domain, date, observation: q.observation, limit: q.limit, agency,
@@ -76,7 +78,7 @@ export function ReviewCards({ item, rows, base, agency, expanded = false }: {
       </div>
       <div aria-live={expanded ? undefined : "polite"}>
         {(expanded ? choices : [choices[selected]]).map(card =>
-          <Answer key={card.id} item={item} card={card} rows={rows} agency={agency} />)}
+          <Answer expanded={expanded} key={card.id} item={item} card={card} rows={rows} agency={agency} />)}
       </div>
     </div>
     <div className={c.sources}>

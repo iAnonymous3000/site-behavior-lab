@@ -18,7 +18,7 @@ async function current({ params }: Args) {
 export async function generateMetadata(args: Args) {
   const item = await current(args);
   return publicPageMetadata({ title: item.domain + " privacy investigation",
-    description: item.questions[0].answer, path: reviewPath(item) });
+    description: item.questions[0].question + " " + item.questions[0].answer, path: reviewPath(item) });
 }
 export default async function Page(args: Args) {
   const item = await current(args);

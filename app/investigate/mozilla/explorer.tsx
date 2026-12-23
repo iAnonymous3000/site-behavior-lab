@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Journey } from "@/lib/v3/journey/evidence";
 import { JourneyReview } from "../journey";
 import s from "../investigate.module.css";
@@ -11,7 +11,6 @@ type Study = {id:string; title:string; file:Journey; pages:string[]; digest:stri
  * No input here selects a URL, issues a fetch or reads a user's case. */
 export function Explorer({studies}:{studies:Study[]}) {
   const [view,setView] = useState({study:studies[0],initial:"",rev:0});
-  const title = useRef<HTMLHeadingElement>(null);
   useEffect(()=>{
     const jump = () => {
       const target = /^#trial-(controls|notices|withdrawal)-(\d{1,2})-(\d)$/.exec(window.location.hash);
@@ -36,7 +35,7 @@ export function Explorer({studies}:{studies:Study[]}) {
   const {study,initial,rev} = view;
   return <section className={s.explorer} id="evidence" aria-labelledby="case-title">
     <div className={s.kicker}>Inspect the evidence</div>
-    <h2 id="case-title" tabIndex={-1} ref={title}>Follow a visit from start to finish</h2>
+    <h2 id="case-title" tabIndex={-1}>Follow a visit from start to finish</h2>
     <p>Each test starts profile numbering at 1. Evidence paths start at 0. Pick a test, then open a question or select a count.</p>
     <div className={s.choices} role="group" aria-label="Choose a test">
       {studies.map(row=><button key={row.id} type="button" aria-pressed={row.id===study.id} onClick={()=>{

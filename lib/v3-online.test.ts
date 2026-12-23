@@ -38,7 +38,9 @@ import { markdown } from "./v3/online/markdown";
 import { inspectNotice, statedDate } from "./v3/online/notice";
 import { documents, snapshotReview } from "./v3/cases/snapshot";
 import { acceptTransfer, preserveNotice, addStudy, annotate, bytesHash, encodeCase, makeBrief, openCase, pinnedEntries, readPrivateFile } from "./v3/cases/casebook";
-import { compareStudies } from "./v3/cases/retest";
+import { digestInput } from "./v3/cases/digest-input";
+import { evidenceFileMessage } from "./v3/cases/file-feedback";
+import { compareStudies, reviewerBrief, reviewerBriefV1 } from "./v3/cases/retest";
 import { studyAssets } from "./v3/mozilla-study";
 import { checkExit, LocationUnavailable } from "./v3/online/check-exit";
 import { exitResponse, EXIT_COUNTRY, EXIT_HEADER, EXIT_PATH, EXIT_STATE, stableExit } from "./v3/online/location";
@@ -2488,4 +2490,64 @@ test("notice discovery allows a terminal year or short version and still exclude
     "/privacy-2026/login", "/privacy-2026?x=2", "/privacy-v1234", "/archive-2026"]) assert.equal(at(path), null, path);
   assert.ok(inspectNotice("Publicité. Voici la politique.", false).topics.includes("advertising"));
   assert.ok(!inspectNotice("Publicités.", false).topics.includes("advertising"));
+});
+
+test("a counts-only copy records early stops, and a saved version 1 entry still requires its exact original digest", async () => {
+  const refusal = base();
+  refusal.stop = "challenge";
+  refusal.discovery[0].visit.observed.status = 403;
+  refusal.discovery[0].visit.observed.gaps = ["challenge"];
+  const stopped = reviewerBrief(seal(refusal));
+  assert.match(stopped, /denied access.*1 visit recorded/);
+  assert.doesNotMatch(stopped, /1\/1 visits|example\.org/);
+  const done = declineCase();
+  const gap = declineCase();
+  gap.profiles[0].visits[0].observed.gaps = ["decoding"];
+  // A changed rendering needs another version and a reader for both earlier formats.
+  for (const [file, earlier, latest] of [
+    [done, "ed80212a336b598c4308d364d7f3bd12082d8ab2a3dba3da79565ba7c7f76500", "f84264a973920ab71fec990ef00b8b6f33a69a4933d45201b535d83bedc11471"],
+    [gap, "459e6333e9daa4c8615650ada55b49f9a5dbce16714f305819b8f2ee4a1c9abf", "f8fc8c917afea545c78a9487e2348d5659215cb2bddef649d6687db5bad58b32"]
+  ] as const) {
+    const bundle = seal(file);
+    assert.equal(bytesHash(reviewerBriefV1(bundle)), earlier);
+    assert.equal(bytesHash(reviewerBrief(bundle)), latest);
+    const book = await addStudy(null, JSON.stringify(bundle));
+    const current = JSON.parse(encodeCase(makeBrief(book, 0).updated));
+    // Reconstruct the entry and checkpoint independently so that a false
+    // derivative hash cannot pass just by having an internally valid log.
+    const withReference = (reference: string) => {
+      const { sha256: _, ...entry } = current.log[1];
+      entry.reference = reference;
+      const sha256 = studyDigest(entry);
+      current.log[1] = { ...entry, sha256 };
+      current.checkpoint = studyDigest({ schema: current.schema, interpretation: current.interpretation, entries: 2, latest: sha256 });
+      return JSON.stringify(current);
+    };
+    const restored = await openCase(withReference(earlier));
+    assert.equal(restored.log[1].reference, earlier);
+    assert.equal(makeBrief(restored, 0).updated.log[2].reference, latest);
+    await assert.rejects(openCase(withReference("f".repeat(64))));
+  }
+});
+
+test("incomplete values are not mismatches and an invalid evidence file never supplies its own error text", async () => {
+  const good = "ab".repeat(32);
+  assert.equal(digestInput("  "), "");
+  assert.equal(digestInput("ab"), null);
+  assert.equal(digestInput("💡" + good), null);
+  assert.equal(digestInput(good + ":00"), null);
+  assert.equal(digestInput(Array(32).fill("AB").join(":")), good);
+  const raw = JSON.stringify(seal(declineCase()));
+  const saved = encodeCase(await addStudy(null, raw));
+  const feedback = async (action: Promise<unknown>) => {
+    await action.then(() => assert.fail("unexpected opening"), issue => {
+      const message = evidenceFileMessage(issue, "unknown");
+      assert.doesNotMatch(message, /sensitive|example\.org/i);
+      assert.notEqual(message, "unknown");
+    });
+  };
+  await feedback(openCase(raw));
+  await feedback(openInvestigation(new Blob([saved]), signal));
+  await feedback(openInvestigation(new Blob([raw.replace("example.org", "sensitive.example.org")]), signal));
+  await feedback(openInvestigation({ size: 1024 ** 3, arrayBuffer: () => assert.fail("must check size first") }, signal));
 });

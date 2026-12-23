@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { LIVE_SCAN_API_BASE, scannerApiUrl } from "@/app/client-runtime";
 import { fetchJsonWithPolicy, LatestClientOperation } from "@/lib/client-fetch-policy";
 import { KEY_PATH, keyFingerprint, type SignedReceipt } from "@/lib/v3/online/signature";
@@ -19,7 +20,7 @@ export function ReceiptCheck({ receipt }: { receipt: SignedReceipt }) {
   const [result, setResult] = useState<"idle" | "pending" | "error" | "match" | "mismatch">("idle");
   const [pin, setPin] = useState("");
   useEffect(() => () => operation.cancel(), [operation]);
-  const expected = pin.toLowerCase().trim();
+  const expected = digestInput(pin);
   const fingerprint = keyFingerprint(receipt.proof.publicKey);
   // Resolve the current origin after hydration. A same-origin deployment
   // intentionally leaves LIVE_SCAN_API_BASE empty. Resolution never fetches.
@@ -51,9 +52,9 @@ export function ReceiptCheck({ receipt }: { receipt: SignedReceipt }) {
         result === "error" ? "Key unavailable. The issuer could not be checked." : "Published key unchecked."}</div>
     </>}
     <label className={c.field}>Trusted public key SHA-256 for an offline check
-      <input autoComplete="off" maxLength={96} value={pin} spellCheck={false} onChange={e => setPin(e.currentTarget.value)} />
+      <input autoComplete="off" value={pin} spellCheck={false} onChange={e => setPin(e.currentTarget.value)} />
     </label>
-    <div role="status">{expected && (expected === fingerprint ? "Signature matches the supplied key fingerprint." : "Key fingerprint mismatch.")}</div>
+    <div role="status">{expected === null ? incompleteDigest : expected && (expected === fingerprint ? "Signature matches the supplied key fingerprint." : "Key fingerprint mismatch.")}</div>
     <p className={s.muted}>The signature binds this evidence, scope, start time and revision. It cannot prove detector accuracy or complete coverage.</p>
   </div>;
 }

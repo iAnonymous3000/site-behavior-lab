@@ -52,7 +52,9 @@ export function Practice({ base, rows }: { base: string; rows: CaseRows }) {
         </blockquote>}
         <div className={c.rows}>
           <h3>Check the source rows</h3>
-          <p className={s.muted}>Positions in a JSON list start at zero. Request 49 is at position 48.</p>
+          <p className={s.muted}>{item.reportId
+            ? "Positions in a JSON list start at zero. Request 49 is at position 48."
+            : "This study keeps selected requests. Each row’s position field gives its request number."}</p>
           {q.rows.map(path => <details key={path}>
             <summary><code>{path}</code></summary>
             <pre tabIndex={0} role="region" aria-label={"Evidence row " + path}>{rows[item.slug][path]}</pre>

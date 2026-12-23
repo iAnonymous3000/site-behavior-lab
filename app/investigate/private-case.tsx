@@ -1,10 +1,11 @@
 "use client";
 
-import { memo, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useId, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import {
   acceptTransfer, addStudy, annotate, encodeCase, makeBrief, pinnedEntries, preserveNotice, readPrivateFile,
-  CASE_LIMIT, INTERPRETATION, MAX_STUDIES,
+  CASE_LIMIT, NOTE_LIMIT, INTERPRETATION, MAX_STUDIES,
   type Activity, type Actor, type Casebook, type Original
 } from "@/lib/v3/cases/casebook";
 import { documents, snapshotReview, SNAPSHOT_LIMIT, SNAPSHOTS } from "@/lib/v3/cases/snapshot";
@@ -27,7 +28,7 @@ const labels = {
 const Difference = memo(function Difference({ first, second }: { first: Original; second: Original }) {
   const { axis, locations, blocked, paired, notices } = compareStudies(first.bundle, second.bundle);
   return <section>
-    <h4>{axis === "region" ? "Visits from different regions" : "Earlier and later visits"}</h4>
+    <h3>{axis === "region" ? "Visits from different regions" : "Earlier and later visits"}</h3>
     {locations && <p>Scanner network · {locations[0]} then {locations[1]}.</p>}
     {axis === "region" && <p className={s.notice}>Regional contrast within 24 hours. The visits also happened at different times.
       A difference cannot be attributed to location alone.</p>}
@@ -101,9 +102,14 @@ function Annotation({ book, index, change, draft, onDraft }: {
   const [message, setMessage] = useState("");
   const key = action === "key";
   const drafting = !!note || !!hash;
+  const limit = snapshot ? SNAPSHOT_LIMIT : NOTE_LIMIT;
+  const tooLong = note.length > limit;
+  const noticeId = useId();
+  const digest = digestInput(hash);
   function record() {
+    if (tooLong || digest === null) return;
     try {
-      const pin = hash.trim().toLowerCase();
+      const pin = digest;
       const value = snapshot ? preserveNotice(book, index, actor, doc, note) :
         transfer ? acceptTransfer(book, index, sender, actor, pin, note) :
           annotate(book, index, actor, action, key ? "" : note, key || action === "timestamp" ? pin : null);
@@ -146,18 +152,23 @@ function Annotation({ book, index, change, draft, onDraft }: {
     {(snapshot || transfer) && <p>This entry saves the case in version 2. Earlier checkpoints still cover their own entries.
       Keep the previous file. Snapshots and custody records stay out of findings copies.</p>}
     {action === "reminder" ? <label>Review date <input type="date" value={note} autoComplete="off" onChange={e => { onDraft({ ...draft, note: e.currentTarget.value }); setMessage(""); }} /></label> :
-      !key && <label>{snapshot ? "Private copy of policy text" : "Private entry"}
-        <textarea rows={snapshot ? 8 : 4} autoComplete="off" spellCheck={false} maxLength={snapshot ? SNAPSHOT_LIMIT : 1200}
-        value={note} onChange={e => { onDraft({ ...draft, note: e.currentTarget.value }); setMessage(""); }} /></label>}
-    {snapshot && note && <NoticeMatch study={study} document={doc} copy={note} />}
+      !key && <><label>{snapshot ? "Private copy of policy text" : "Private entry"}
+        <textarea rows={snapshot ? 8 : 4} autoComplete="off" spellCheck={false}
+          aria-invalid={tooLong} aria-describedby={noticeId}
+          value={note} onChange={e => { onDraft({ ...draft, note: e.currentTarget.value }); setMessage(""); }} />
+      </label>
+        <span id={noticeId}>{note.length.toLocaleString("en-US")} of {limit.toLocaleString("en-US")} characters</span>
+      </>}
+    {snapshot && note && !tooLong && <NoticeMatch study={study} document={doc} copy={note} />}
     {(key || transfer || action === "timestamp") && <label>{transfer ? "Separately received checkpoint" : key ? "Independent public key SHA-256" : "External receipt SHA-256"}
-      <input value={hash} autoComplete="off" spellCheck={false} maxLength={96} onChange={e => { onDraft({ ...draft, hash: e.currentTarget.value }); setMessage(""); }} /></label>}
-    <button type="button" disabled={(!key && !note.trim()) || ((key || transfer || action === "timestamp") && !hash.trim())}
+      <input value={hash} autoComplete="off" spellCheck={false} onChange={e => { onDraft({ ...draft, hash: e.currentTarget.value }); setMessage(""); }} /></label>}
+    <button type="button" disabled={tooLong || digest === null || (!key && !note.trim()) || ((key || transfer || action === "timestamp") && !hash.trim())}
       onClick={record}>Append entry</button>
     {drafting && <button type="button" onClick={() => {
       onDraft(emptyDraft); setMessage("Draft discarded.");
     }}>Discard draft</button>}
-    <div role="status">{message || (drafting && "Append this entry or discard your draft before changing studies or saving the case.")}</div>
+    <div role="status">{tooLong ? "The whole draft is still here. Shorten it to " + limit.toLocaleString("en-US") + " characters or fewer before appending." :
+      digest === null ? incompleteDigest : message || (drafting && "Append this entry or discard your draft before changing studies or saving the case.")}</div>
   </details>;
 }
 
@@ -182,8 +193,8 @@ const Brief = memo(function Brief({ book, index, change }: { book: Casebook; ind
 
 const History = memo(function History({ book }: { book: Casebook }) {
   const [pin, setPin] = useState("");
-  const expected = pin.toLowerCase().trim();
-  const covered = useMemo(() => pinnedEntries(book, expected), [book, expected]);
+  const expected = digestInput(pin);
+  const covered = useMemo(() => expected ? pinnedEntries(book, expected) : 0, [book, expected]);
   return <details className={c.action}>
     <summary>Check history · {book.log.length} entries</summary>
     <p>The history links file bytes and local entries. Save the checkpoint separately to detect a rewritten history.
@@ -191,9 +202,9 @@ const History = memo(function History({ book }: { book: Casebook }) {
     <p>Case checkpoint · SHA-256 <code>{book.checkpoint}</code></p>
     <button type="button" onClick={() => downloadText(book.checkpoint + "\n", "case-checkpoint.txt", "text/plain")}>Save checkpoint</button>
     <label>Independent case checkpoint
-      <input value={pin} onChange={e => setPin(e.currentTarget.value)} autoComplete="off" spellCheck={false} maxLength={96} />
+      <input value={pin} onChange={e => setPin(e.currentTarget.value)} autoComplete="off" spellCheck={false} />
     </label>
-    <div role="status">{expected && (covered === book.log.length ? "Checkpoint matches this edition." :
+    <div role="status">{expected === null ? incompleteDigest : expected && (covered === book.log.length ? "Checkpoint matches this edition." :
       covered ? "Earlier checkpoint matches through entry " + covered + ". Later entries are outside that checkpoint." :
       "Checkpoint mismatch. Check the edition.")}</div>
     <ol>{book.log.map(e => <li key={e.sha256}>
@@ -232,6 +243,9 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
   const { evidence: run, receipt } = study.bundle;
   const due = book.log.findLast(e => e.action === "reminder")?.note;
   useEffect(() => () => operation.cancel(), [operation]);
+  function change(next: Casebook) {
+    setBook(next); setError("");
+  }
   function checkSaved(file: File) {
     void operation.run(async signal => {
       const raw = await readPrivateFile(file, signal, CASE_LIMIT);
@@ -239,7 +253,7 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
       if (raw !== encodeCase(book)) throw new Error("Wrong edition");
       return book.checkpoint;
     }, {
-      onStart: () => { setBusy(true); setError(""); },
+      onStart: () => { setBusy(true); setChecked(""); setError(""); },
       onSuccess: value => { setSaved(value); setChecked(value); },
       onError: () => setError("The copy does not match the current case. Check the file or save this edition again."),
       onSettled: () => setBusy(false)
@@ -289,7 +303,7 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
     </div>
     <p className={s.muted} role="status">{busy ? "Verifying the new file in this tab…" :
       draft ? "A draft entry has not been appended." :
-      requested === book.checkpoint ? (checked === requested && !error
+      requested === book.checkpoint ? (checked === requested
         ? "Saved file matches the current case."
         : "Download requested. Verify the file here before clearing this tab. Nothing is uploaded.") :
       saved === book.checkpoint ? "No changes since opening this case." : "Unsaved changes. Save a new copy to preserve them."}
@@ -313,8 +327,8 @@ export function CasePanel({ initial, fresh, show, onDirty }: Inputs) {
         <button type="button" onClick={() => show(study)}>Read selected report</button>
       </div>
       {selected > 0 && <Difference first={book.studies[selected - 1]} second={study} />}
-      <Annotation key={"note-" + selected} book={book} change={setBook} index={selected} draft={entry} onDraft={setEntry} />
-      <Brief key={"brief-" + selected} book={book} change={setBook} index={selected} />
+      <Annotation key={"note-" + selected} book={book} change={change} index={selected} draft={entry} onDraft={setEntry} />
+      <Brief key={"brief-" + selected} book={book} change={change} index={selected} />
       {book.studies.length > 1 && <EvidenceCopy key={book.checkpoint} studies={book.studies} />}
       <History book={book} />
     </fieldset>

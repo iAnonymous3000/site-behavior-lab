@@ -81,10 +81,21 @@ function interpretedVisit(file: Case, visit: Visit): Visit {
 }
 
 export function samples(file: Case) {
+  return buildSamples(file, interpretedVisit);
+}
+
+// Reproduce only the counts-only copy recorded before protocol 7. Earlier
+// readers did not qualify missing worker evidence. No current interpretation
+// or comparison should call this compatibility path.
+export function samplesForBriefV1(file: Case) {
+  return buildSamples(file, (_, visit) => visit);
+}
+
+function buildSamples(file: Case, interpret: typeof interpretedVisit) {
   const found: Sample[] = file.discovery.map(({ path, visit }, i) => ({
     id: "D" + (i + 1), path: "/evidence/discovery/" + i + "/visit", profile: -i - 1, firstInProfile: true, mode: "default", round: 1,
     step: { path, document: visit.document, page: 1, role: "page" },
-    visit: interpretedVisit(file, visit),
+    visit: interpret(file, visit),
     usable: !visit.observed.gaps.length, reasons: visit.observed.gaps
   }));
   // An interrupted discovery prefix cannot reveal which additional
@@ -100,7 +111,7 @@ export function samples(file: Case) {
       found.push({
         id: "P" + (i + 1) + "." + (j + 1), path: "/evidence/profiles/" + i + "/visits/" + j, profile: i, firstInProfile: j === 0,
         mode: trial.variant, round: trial.round, diagnostic: trial.diagnostic, step,
-        visit: visit && interpretedVisit(file, visit), usable: !reasons.length, reasons
+        visit: visit && interpret(file, visit), usable: !reasons.length, reasons
       });
     }
   }

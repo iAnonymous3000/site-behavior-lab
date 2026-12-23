@@ -95,6 +95,10 @@ export default function MozillaStudy() {
         <p>The <a href={bedrock+"l10n/en/privacy/cookie-settings.ftl#L40"}>Analytics description</a> says
           that collection and Analytics cookies depend on consent. We found the sentence in the document text.
           It was outside the visible text sample at load. The regional default matters when interpreting that wording.</p>
+        <p>After turning off Preference alone, we recorded GA4 responses on both homepage visits
+          and both VPN page visits. None of those four visits recorded the Tag Manager script
+          <code> /gtm.js</code>. The <a href="#trial-controls-5-3">first</a> and
+          {" "}<a href="#trial-controls-22-3">second</a> trials do not explain why it was missing.</p>
         <ol className={c.timeline}>
           <li><h3>Choose Analytics off</h3>
             <p>All four Analytics-first trials sent a <code>form_start</code> identifying <code>cookie-radio-analytics-no</code> with

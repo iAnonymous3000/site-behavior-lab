@@ -1,5 +1,6 @@
 "use client";
 
+import { digestInput, incompleteDigest } from "@/lib/v3/cases/digest-input";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { channelCounts, requestSummary } from "@/lib/v3/online/activity";
 import { analyze, type Analysis } from "@/lib/v3/online/analysis";
@@ -299,7 +300,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
     setSelected(r);
     requestAnimationFrame(() => focus.current?.focus());
   };
-  const check = expected.toLowerCase().trim();
+  const check = digestInput(expected);
   const list = report.all.filter(s => s.visit);
   const limited = list.filter(incomplete);
   const name = "investigation-" + file.startedAt.slice(0, 10);
@@ -375,9 +376,9 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
           Verify against a digest saved separately. A matching digest cannot establish authorship or prove a visit happened.</p>
         <code>{bundle.sha256}</code>
         <label className={c.field}>Expected evidence SHA-256
-          <input autoComplete="off" spellCheck={false} maxLength={96} value={expected} onChange={e => setExpected(e.currentTarget.value)} />
+          <input autoComplete="off" spellCheck={false} value={expected} onChange={e => setExpected(e.currentTarget.value)} />
         </label>
-        <div role="status">{check && (check === bundle.sha256 ? "Digest matches." : "Digest mismatch. Check the original file.")}</div>
+        <div role="status">{check === null ? incompleteDigest : check && (check === bundle.sha256 ? "Digest matches." : "Digest mismatch. Check the original file.")}</div>
         {bundle.receipt && <ReceiptCheck key={bundle.sha256} receipt={bundle.receipt} />}
       </details>
     </div>

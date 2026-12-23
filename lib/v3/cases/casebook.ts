@@ -1,13 +1,14 @@
 /** A private, portable record. The log links the original bytes and every
  * subsequent annotation. A locally computed chain needs an independently
  * preserved checkpoint to detect a complete rewrite. It never signs notes. */
+import { EvidenceFileError } from "./file-feedback";
 import { readClientFileArrayBuffer } from "../../client-file-policy";
 import { bytesHash, safePlain, snapshotReview, snapshotText, SNAPSHOTS } from "./snapshot";
 import { check, list, number, object, oneOf, optional, text } from "../journey/shape";
 import { digest, openDownload, parseEvidenceFile, type Bundle } from "../online/evidence";
 import { FILE_BYTES } from "../online/protocol";
 import { keyFingerprint } from "../online/signature";
-import { reviewerBrief } from "./retest";
+import { reviewerBrief, reviewerBriefV1 } from "./retest";
 
 export { bytesHash } from "./snapshot";
 
@@ -19,13 +20,14 @@ export const MAX_STUDIES = 3;
 const ORIGINAL_LIMIT = MAX_STUDIES * 2 * FILE_BYTES + 512 * 1024;
 export const CASE_LIMIT = ORIGINAL_LIMIT + 3 * 1024 ** 2;
 const MAX_LOG = 100;
+export const NOTE_LIMIT = 1200;
 const hash = text(/^[0-9a-f]{64}$/);
 const dateTime = (x: unknown) => {
   check(typeof x === "string" && x.length === 24 && new Date(x).toISOString() === x);
   return x;
 };
 const plain = (x: unknown) => {
-  check(typeof x === "string" && x.length <= 1200 && x.trim() === x && safePlain(x));
+  check(typeof x === "string" && x.length <= NOTE_LIMIT && x.trim() === x && safePlain(x));
   return x;
 };
 const source = (x: unknown) => {
@@ -102,7 +104,7 @@ function related(studies: Original[], next: Original) {
   check(a.origin === b.origin && a.startedAt < b.startedAt);
   check(!studies.some(s => s.bundle.evidence.intent.requestId === b.intent.requestId || s.bundle.sha256 === next.bundle.sha256));
 }
-function validateEntry(e: Entry, study: Original, log: Entry[], copies = new Map<string, string>()) {
+function validateEntry(e: Entry, study: Original, log: Entry[], copies = new Map<string, string[]>()) {
   check(e.study === study.sha256);
   switch (e.action) {
     case "snapshot":
@@ -116,8 +118,14 @@ function validateEntry(e: Entry, study: Original, log: Entry[], copies = new Map
       check(!e.note && e.reference === study.bundle.sha256);
       break;
     case "brief":
-      if (!copies.has(study.sha256)) copies.set(study.sha256, bytesHash(reviewerBrief(study.bundle)));
-      check(!e.note && e.reference === copies.get(study.sha256));
+      if (!copies.has(study.sha256)) {
+        const hashes = [bytesHash(reviewerBrief(study.bundle))];
+        if (/^sbl-online\/[1-6]$/.test(study.bundle.evidence.intent.version)) {
+          hashes.push(bytesHash(reviewerBriefV1(study.bundle)));
+        }
+        copies.set(study.sha256, hashes);
+      }
+      check(!e.note && e.reference && copies.get(study.sha256)?.includes(e.reference));
       break;
     case "key":
       check(study.bundle.receipt && e.reference === keyFingerprint(study.bundle.receipt.proof.publicKey) && !e.note);
@@ -185,11 +193,15 @@ export function encodeCase(book: Casebook) {
 
 export async function openCase(raw: string, signal?: AbortSignal): Promise<Casebook> {
   signal?.throwIfAborted();
-  const file = fields(parseEvidenceFile(raw, CASE_LIMIT));
+  const data = parseEvidenceFile(raw, CASE_LIMIT);
+  if (data && typeof data === "object" && !("schema" in data) && "evidence" in data && "sha256" in data) {
+    throw new EvidenceFileError("online");
+  }
+  const file = fields(data);
   check(file.schema === edition(file.log) && (file.schema === PRESERVED_CASE || utf8.encode(raw).length <= ORIGINAL_LIMIT));
   const studies: Original[] = [];
   const log: Entry[] = [];
-  const copies = new Map<string, string>();
+  const copies = new Map<string, string[]>();
   for (const entry of file.log) {
     signal?.throwIfAborted();
     const { sha256, ...item } = entry;
