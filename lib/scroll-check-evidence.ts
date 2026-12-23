@@ -115,16 +115,6 @@ export type ScrollCheckListState = (typeof SCROLL_CHECK_LIST_STATES)[number];
 export const SCROLL_CHECK_FILTER_LISTS = ["compared", "unavailable"] as const;
 export type ScrollCheckFilterLists = (typeof SCROLL_CHECK_FILTER_LISTS)[number];
 
-/** One request's state from the same visit's fact: true matched, false compared with no match, null not compared. */
-export function scrollCheckListState(match: boolean | null): ScrollCheckListState {
-  return match === true ? "matched" : match === false ? "no-match" : "not-compared";
-}
-
-/** The stronger of two states. One rule, for listed hosts and destinations. */
-export function strongerScrollCheckListState(left: ScrollCheckListState, right: ScrollCheckListState): ScrollCheckListState {
-  return SCROLL_CHECK_LIST_STATES.indexOf(left) <= SCROLL_CHECK_LIST_STATES.indexOf(right) ? left : right;
-}
-
 /** One site's hosts, as the report publishes them, listed in name order. */
 export type ScrollCheckSiteHosts = {
   /** The site: the published form of the hosts' registrable domain. */

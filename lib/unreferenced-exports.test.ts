@@ -37,12 +37,6 @@ const ROOTS = [
 // protocols can still verify, so a maintainer decides. Delete an entry when its
 // export is deleted; the test below fails on an entry that is no longer dead.
 const DEFERRED_FOR_MAINTAINER = new Set([
-  "lib/calibration-censoring-analysis.ts: censoringCasesFromStudyV3Rows",
-  "lib/detector-calibration-v4.ts: DETECTOR_CALIBRATION_STUDY_V4_SCHEMA_ID",
-  "lib/detector-calibration-v4.ts: analyzeDetectorCalibrationStudyV4",
-  "lib/detector-calibration.ts: DETECTOR_CALIBRATION_STUDY_SCHEMA_ID",
-  "lib/detector-calibration.ts: DETECTOR_CALIBRATION_STUDY_V2_SCHEMA_ID",
-  "lib/detector-calibration.ts: DETECTOR_CALIBRATION_STUDY_V3_SCHEMA_ID",
   "lib/fv-worker-model-replay.ts: A_DETACH_LEAVES_THE_HOLD_BOUND_RUNNING",
   "lib/fv-worker-model-replay.ts: underReplayClock",
   "lib/fv-worker-model-replay.ts: aRealTimerSetAndCleared",
@@ -56,11 +50,8 @@ const DEFERRED_FOR_MAINTAINER = new Set([
   "lib/fv-worker-model.ts: STREAM_WORLD_PREFIX",
   "lib/fv-worker-model.ts: DedicatedWorkerModel",
   "lib/measurement-candidate-binding.ts: MEASUREMENT_AA_PRODUCER_WORKFLOW",
-  "lib/measurement-candidate-binding.ts: verifyCalibrationCensoringPolicy",
-  "lib/measurement-candidate-binding.ts: measurementCalibrationPolicyDispositionSha256",
   "scripts/archive-deployment-records.mjs: keptRecordProblems",
   "scripts/archive-hosted-evidence.mjs: HOSTED_EVIDENCE_WORKFLOW_TIMEOUT_MINUTES",
-  "scripts/calibration-study-lib.mjs: supersededZeroCensoringPolicyObject",
   "scripts/durable-soak-ledger.mjs: DURABLE_SOAK_MAXIMUM_PROJECTED_REST_REQUESTS",
   "scripts/durable-soak-ledger.mjs: DURABLE_SOAK_NON_COLLECTION_RESERVE_MINUTES",
   "scripts/hosted-evidence-provenance-lib.mjs: inspectHostedEvidenceArtifactZip",
