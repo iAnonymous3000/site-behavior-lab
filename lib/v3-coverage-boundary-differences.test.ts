@@ -345,7 +345,7 @@ const METHODOLOGY_FACTS: {
       label: "short policy threshold"
     },
     { statement: /\bUp to 1,500 requests\b/, file: CDP_NETWORK_FILE, text: "export const MAX_V3_REQUESTS = 1_500;", label: "request cap" },
-    { statement: /\bUp to 64 WebSocket connections\b/, file: CDP_NETWORK_FILE, text: "export const MAX_V3_WEBSOCKETS = 64;", label: "WebSocket cap" },
+    { statement: /\bUp to 64 WebSocket attempts\b/, file: CDP_NETWORK_FILE, text: "export const MAX_V3_WEBSOCKETS = 64;", label: "WebSocket cap" },
     { statement: /\bUp to 500 cookies\b/, file: CDP_COOKIES_FILE, text: "export const MAX_V3_COOKIES = 500;", label: "cookie cap" },
     {
       statement: /\bknown only for HttpOnly cookies\b/,

@@ -22,7 +22,7 @@ export const CORPUS_EXPLORER_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
   snapshotsSuffix: "total v3 snapshots",
   medianLabel: "Median third-party domains",
   typingLabel: "Sites with Typing Test Transmissions",
-  sgtmLabel: "Sites with first-party analytics patterns"
+  sgtmLabel: "Sites with same-site GA4, Meta, TikTok or Zaraz"
 };
 
 export const DEEP_CORPUS_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
@@ -30,7 +30,7 @@ export const DEEP_CORPUS_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
   snapshotsSuffix: "multi-arm snapshots",
   medianLabel: "Median third-party domains",
   typingLabel: "Sites with typing test transmissions",
-  sgtmLabel: "Sites with first-party analytics patterns"
+  sgtmLabel: "Sites with same-site GA4, Meta, TikTok or Zaraz"
 };
 
 /** "1 site" or "N sites". */

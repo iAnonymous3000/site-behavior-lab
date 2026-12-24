@@ -809,7 +809,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
       regressions.push({
         kind: "new-server-side-tagging",
         severity: "medium",
-        title: "Newly observed first-party analytics request pattern",
+        title: "Newly observed same-site GA4, Meta, TikTok or Zaraz request pattern",
         detail: `Only the later visit recorded matching requests to ${addedHosts.join(", ")}. The scan cannot show whether any data was forwarded.`
       });
     }

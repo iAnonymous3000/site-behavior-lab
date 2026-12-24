@@ -1366,7 +1366,7 @@ test("stored reports derive first-party proxy vs server-side tagging from firstP
   });
   assertPageMatchV3(viewHtml, />First-party</);
   assertPageNoMatchV3(viewHtml, />Server-side tagging</);
-  assertPageMatchV3(viewHtml, /First-party analytics patterns: 0/);
+  assertPageMatchV3(viewHtml, /Same-site endpoint groups \(GA4, Meta, TikTok or Zaraz\): 0/);
 
   // 4. PDF HTML reports only the observed first-party relationship.
   const pdfHtml = renderReportV3PrintHtml(storedProxyReport);
@@ -1376,7 +1376,7 @@ test("stored reports derive first-party proxy vs server-side tagging from firstP
   // 5. CLI `--fail-on sgtm`, Markdown, and SARIF do not flag stored proxy rows.
   assert.equal(evaluateFailOnRulesV3(storedProxyReport, null, ["sgtm"]).length, 0);
   const md = formatReportMarkdownV3(storedProxyReport);
-  assertPageMatchV3(md, /\| Beacon platforms \(first-party analytics patterns\) \| 2 \(0\) \|/);
+  assertPageMatchV3(md, /\| Beacon platforms \(same-site GA4, Meta, TikTok or Zaraz groups\) \| 2 \(0\) \|/);
   const sarif = reportToSarifV3(storedProxyReport);
   assert.equal(sarif.runs[0].results.some((r) => r.ruleId === "SBL-SGTM-ENDPOINT"), false);
 
@@ -2508,7 +2508,7 @@ test("site page list, corpus KPI cards, evidence tab labels, and phase waterfall
     });
     assertPageMatchV3(explorerHtml, /Not measured<\/div><div class="kpiLabel">Median third-party domains/);
     assertPageMatchV3(explorerHtml, /Not tested<\/div><div class="kpiLabel">Sites with Typing Test Transmissions/);
-    assertPageMatchV3(explorerHtml, /Not measured<\/div><div class="kpiLabel">Sites with first-party analytics patterns/);
+    assertPageMatchV3(explorerHtml, /Not measured<\/div><div class="kpiLabel">Sites with same-site GA4, Meta, TikTok or Zaraz/);
     const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
       initialStats: stats
     });
@@ -2586,16 +2586,16 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
       initialStats: oldStats
     });
     assertPageNoMatchV3(oldCorpusHtml, /3 CNAME/, "old-rule row must not render CNAME chip");
-    assertPageNoMatchV3(oldCorpusHtml, />First-party analytics pattern</, "old-rule row must withhold the first-party analytics chip");
+    assertPageNoMatchV3(oldCorpusHtml, />Same-site GA4, Meta, TikTok or Zaraz pattern</, "old-rule row must withhold the first-party analytics chip");
     assertPageNoMatchV3(oldCorpusHtml, /2 elevated FP/, "old-rule row must not render FP chip");
-    assertPageMatchV3(oldCorpusHtml, /Unknown<\/div><div class="kpiLabel">Sites with first-party analytics patterns/);
+    assertPageMatchV3(oldCorpusHtml, /Unknown<\/div><div class="kpiLabel">Sites with same-site GA4, Meta, TikTok or Zaraz/);
 
     const oldDeepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
       initialItems: [oldRow],
       initialStats: oldStats
     });
     assertPageNoMatchV3(oldDeepHtml, /3 CNAME/);
-    assertPageNoMatchV3(oldDeepHtml, />First-party analytics pattern</);
+    assertPageNoMatchV3(oldDeepHtml, />Same-site GA4, Meta, TikTok or Zaraz pattern</);
     assertPageNoMatchV3(oldDeepHtml, /2 elevated FP/);
 
     // Now index a current-rule report with real CNAME, sGTM, and elevated FP
@@ -2726,7 +2726,7 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
       initialStats: combinedStats
     });
     assertPageMatchV3(newCorpusHtml, /1 CNAME/);
-    assertPageMatchV3(newCorpusHtml, />First-party analytics pattern</);
+    assertPageMatchV3(newCorpusHtml, />Same-site GA4, Meta, TikTok or Zaraz pattern</);
     assertPageMatchV3(newCorpusHtml, /1 elevated FP/);
 
     // Site page must also hide old-rule CNAME/sGTM/FP lines while rendering current-rule rows
@@ -2771,11 +2771,11 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     };
     const oldSiteHtml = await renderSiteForRow(oldRow);
     assertPageNoMatchV3(oldSiteHtml, /CNAME cloak/);
-    assertPageNoMatchV3(oldSiteHtml, /First-party analytics pattern observed/);
+    assertPageNoMatchV3(oldSiteHtml, /Same-site GA4, Meta, TikTok or Zaraz observed/);
     assertPageNoMatchV3(oldSiteHtml, /fingerprinting signal/);
     const newSiteHtml = await renderSiteForRow(newRow);
     assertPageMatchV3(newSiteHtml, /1 CNAME cloak\b/);
-    assertPageMatchV3(newSiteHtml, /First-party analytics pattern observed/);
+    assertPageMatchV3(newSiteHtml, /Same-site GA4, Meta, TikTok or Zaraz observed/);
     assertPageMatchV3(newSiteHtml, /1 elevated fingerprinting signal observed/);
   } finally {
     sqlite.close();
@@ -3350,6 +3350,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // v25 prints every visit's findings, coverage, scope and availability.
   // v26 names a reject control in settings. These nine fixtures don't contain one.
   // v27 includes the approved report-use paragraph in every printout.
+  // v28 qualifies unconfirmed socket attempts, covered separately in v3-count-confidence.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3376,7 +3377,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v24: "e12291860896f8095982df28fb96cf8d31396c9a0e518949e021be4b8aecb9fe",
     v25: "d812d46693b278d3e7096267817d4e82f3bd94075dc0ae9ecebad09b16504b64",
     v26: "d812d46693b278d3e7096267817d4e82f3bd94075dc0ae9ecebad09b16504b64",
-    v27: "b0a14ffde8c6e0a2d988f4d2c97e167f4e71363b544e18c34254ab4be1ce807c"
+    v27: "b0a14ffde8c6e0a2d988f4d2c97e167f4e71363b544e18c34254ab4be1ce807c",
+    v28: "b0a14ffde8c6e0a2d988f4d2c97e167f4e71363b544e18c34254ab4be1ce807c"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3402,7 +3404,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v24: "855efdfd1c923879672f0e95bdd68b12d18f468086723a566eb8685f37bccdfa",
     v25: "90caae5e56053d8cf310ff065b415314a42534b13c5f879623eb701a183f8c34",
     v26: "90caae5e56053d8cf310ff065b415314a42534b13c5f879623eb701a183f8c34",
-    v27: "bae72c093e2668dd8e09b3dcdfe6a00418ec6ea32075df1581e01cc003aa360b"
+    v27: "bae72c093e2668dd8e09b3dcdfe6a00418ec6ea32075df1581e01cc003aa360b",
+    v28: "bae72c093e2668dd8e09b3dcdfe6a00418ec6ea32075df1581e01cc003aa360b"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
@@ -3426,7 +3429,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v24: "21a82109e7b960ed56baf9e33f0ea40d8e86f5c725dd6db6db36c6f0ce2bbd28",
     v25: "299c83d1a67ae3298de8fb79ba2b1d286eb05866e79f0bca2b778fba1a7dd4ef",
     v26: "299c83d1a67ae3298de8fb79ba2b1d286eb05866e79f0bca2b778fba1a7dd4ef",
-    v27: "bb451631b940ca2648364b2e953d27b980808e8120f33163322047fe144d629f"
+    v27: "bb451631b940ca2648364b2e953d27b980808e8120f33163322047fe144d629f",
+    v28: "bb451631b940ca2648364b2e953d27b980808e8120f33163322047fe144d629f"
   };
   const PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION: Record<string, string> = {
     v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
@@ -3445,7 +3449,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v24: "4d710588edca795caa51db6cfebc692da41809a8e0492d899a5b0068931afd5a",
     v25: "2e10d77593c9b591067d6546995c9ea4221555ef26aaa8cca07f3816888cf54a",
     v26: "2e10d77593c9b591067d6546995c9ea4221555ef26aaa8cca07f3816888cf54a",
-    v27: "e10e4072b43d5011921f32e66449e40692110b0951c93ac2c02ebcbe66030355"
+    v27: "e10e4072b43d5011921f32e66449e40692110b0951c93ac2c02ebcbe66030355",
+    v28: "e10e4072b43d5011921f32e66449e40692110b0951c93ac2c02ebcbe66030355"
   };
   const PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
@@ -3463,7 +3468,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v24: "fb086dda54bcff73882ada986b2a6e05d99fd5c984361839c17e57b7331e8f11",
     v25: "def39aa95a122e15989d8663d6009a150a335aa2f9fe8c2412adaff441854402",
     v26: "def39aa95a122e15989d8663d6009a150a335aa2f9fe8c2412adaff441854402",
-    v27: "74ca32d6b5fff5063ec349001f874b168ad51cce6a62b87e10d6979bd7941a29"
+    v27: "74ca32d6b5fff5063ec349001f874b168ad51cce6a62b87e10d6979bd7941a29",
+    v28: "74ca32d6b5fff5063ec349001f874b168ad51cce6a62b87e10d6979bd7941a29"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
@@ -3485,7 +3491,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v24: "709eefaeeb0afc60307ef5d5becba002776b53bea5594f262a77b4f81dfa344c",
     v25: "67bb131db30b6361946f459fe6b011bee3e27f9b172c52d544ea28bb93e7ca88",
     v26: "67bb131db30b6361946f459fe6b011bee3e27f9b172c52d544ea28bb93e7ca88",
-    v27: "fceda741d86304a29470c1a728cc1c170aa83758a15371aac884b674d9ba0f4b"
+    v27: "fceda741d86304a29470c1a728cc1c170aa83758a15371aac884b674d9ba0f4b",
+    v28: "fceda741d86304a29470c1a728cc1c170aa83758a15371aac884b674d9ba0f4b"
   };
   const PINNED_DISABLED_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v17: "aa7402012822d05b49e88a717d05e5eaadf0a9905a6ab0c2b06350c30a1950aa",
@@ -3498,7 +3505,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v24: "7bb19f428fdd059fbb49f1f76fbff248484d18a68b5c56db536a5347696ed32d",
     v25: "329be754b2212e7fc0488b6f308b95c2d9452dee4a11ec22e0ad8bf645b5067e",
     v26: "329be754b2212e7fc0488b6f308b95c2d9452dee4a11ec22e0ad8bf645b5067e",
-    v27: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3"
+    v27: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3",
+    v28: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3"
   };
   const PINNED_EVENT_LIMIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v18: "180551c163978ef98c829cbb9578fff9c3c7e8165a446e52decbbcfe4847803b",
@@ -3510,12 +3518,14 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v24: "c0117d5e5e15d93f14de8b450c58d22eec628db31889e71ff927433b0fe53915",
     v25: "edbe644d2762d5d24de090dcb2671dbd6c10b2d446c73aa14a6db3fcc55010c3",
     v26: "edbe644d2762d5d24de090dcb2671dbd6c10b2d446c73aa14a6db3fcc55010c3",
-    v27: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a"
+    v27: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a",
+    v28: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a"
   };
   const PINNED_POLICY_PDF_HTML_BY_VERSION: Record<string, string> = {
     v25: "c6e76d0bc58dce3ba44f0e3bcc847acfad648ac381216dc06c981ba08292d4df",
     v26: "c6e76d0bc58dce3ba44f0e3bcc847acfad648ac381216dc06c981ba08292d4df",
-    v27: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4"
+    v27: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4",
+    v28: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -3710,7 +3720,7 @@ test("corpus KPI cards show Unknown when every row has unknown status and show c
       assertPageNoMatchV3(html, /Not tested/, `${label} must not print Not tested when every row has unknown status`);
       assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Median third-party domains/);
       assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions/);
-      assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with first-party analytics patterns/);
+      assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with same-site GA4, Meta, TikTok or Zaraz/);
     }
 
     // 2. Add one current-rule site so 1 of 3 sites has current-rule derived counts; sGTM/CNAME card must state denominator
@@ -4491,7 +4501,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     assertPageNoMatchV3(html, /Not tested|Not measured|Needs current-rule index/, `${name} must treat old snapshot as Unknown`);
     assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Median third-party domains<\/div><div class="kpiSub">Coverage status unknown/);
     assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Coverage status unknown/);
-    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with first-party analytics patterns<\/div><div class="kpiSub">Coverage status unknown/);
+    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with same-site GA4, Meta, TikTok or Zaraz<\/div><div class="kpiSub">Coverage status unknown/);
   }
 
   // 2. Live SQLite mix: 2 pre-migration NULL-status rows + 1 known bot-wall row + 1 partial-network typed row + 1 complete leak row
@@ -4635,7 +4645,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
   for (const [name, html] of Object.entries(allKnownUnmeasuredRendered)) {
     assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Median third-party domains<\/div><div class="kpiSub">0 of 2 sites loaded with complete network logs/, `${name} must show Not measured for all-known unmeasured`);
     assertPageMatchV3(html, /Not tested<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">0 complete · 0 partial · 2 untested</, `${name} must show Not tested for all-known untested`);
-    assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Sites with first-party analytics patterns<\/div><div class="kpiSub">0 of 2 sites loaded with complete network logs/, `${name} must show Not measured on sGTM card for all-known unmeasured`);
+    assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Sites with same-site GA4, Meta, TikTok or Zaraz<\/div><div class="kpiSub">0 of 2 sites loaded with complete network logs/, `${name} must show Not measured on sGTM card for all-known unmeasured`);
   }
 
   const allKnownOldRules: import("./v3/schema").CorpusOverviewStatsV3 = {
@@ -4648,7 +4658,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
   const allKnownOldRulesRendered = renderBoth(allKnownOldRules);
   for (const [name, html] of Object.entries(allKnownOldRulesRendered)) {
     assertPageNoMatchV3(html, /Needs current-rule index/, `${name} must replace Needs current-rule index with plain words`);
-    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with first-party analytics patterns<\/div><div class="kpiSub">Not counted under current rules/);
+    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with same-site GA4, Meta, TikTok or Zaraz<\/div><div class="kpiSub">Not counted under current rules/);
     assertPageMatchV3(html, />1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">2 complete · 0 partial · 0 untested</);
   }
 });
@@ -5848,10 +5858,10 @@ test("L15: the deep corpus intro names only the filters the section offers", () 
   const intro = textAfterV3(html, "matching sites)</h2></div><p>", "</p>");
   assert.equal(
     intro,
-    "Filter visits by corporate parent, vendor, first-party analytics patterns, CNAME cloaking, typing test results or fingerprinting."
+    "Filter visits by corporate parent, vendor, same-site GA4, Meta, TikTok or Zaraz, CNAME cloaking, typing test results or fingerprinting."
   );
   // Every named signal has a filter on the page, and no consent filter or sort exists.
-  for (const control of ["Parent organization", "Vendor / entity", "First-party analytics patterns", "CNAME cloaking", "Typing test transmissions", "Fingerprinting / DOM replay"]) {
+  for (const control of ["Parent organization", "Vendor / entity", "Same-site GA4, Meta, TikTok or Zaraz", "CNAME cloaking", "Typing test transmissions", "Fingerprinting / DOM replay"]) {
     assert.equal(html.includes(control), true, control);
   }
   const controls = textAfterV3(html, "Filter domain", "</section>") ?? "";

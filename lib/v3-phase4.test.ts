@@ -291,11 +291,11 @@ test("Markdown, PDF and SARIF limit an older backend label to the observed first
   beacon.product = "Unverified forwarding service";
   const [violation] = evaluateFailOnRulesV3(report, null, ["sgtm"]);
   assert.equal(violation.kind, "policy-violation");
-  assert.match(violation.message, /first-party analytics pattern/i);
+  assert.match(violation.message, /same-site GA4, Meta, TikTok or Zaraz endpoint groups/i);
   const markdown = formatReportMarkdownV3(report);
   const pdf = renderReportV3PrintHtml(report);
   const [run] = reportToSarifV3(report).runs;
-  assert.match(markdown, /first-party analytics patterns\) \| 1 \(1\)/i);
+  assert.match(markdown, /same-site GA4, Meta, TikTok or Zaraz groups\) \| 1 \(1\)/i);
   assert.match(pdf, /<td>Google Analytics \(first-party pattern\)<\/td><td>metrics\.app\.example<\/td><td>First-party analytics pattern<\/td>/);
   const finding = run.results.find(({ ruleId }) => ruleId === "SBL-SGTM-ENDPOINT");
   assert.ok(finding);

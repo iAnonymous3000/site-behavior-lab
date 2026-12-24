@@ -785,7 +785,7 @@ test("diffScanReportsV3 compares first-party request patterns without inferring 
   const pattern = changed.regressions.find((alert) => alert.kind === "new-server-side-tagging");
   assert.ok(pattern);
   assert.equal(pattern.severity, "medium");
-  assert.match(pattern.title, /first-party analytics request pattern/i);
+  assert.match(pattern.title, /same-site GA4, Meta, TikTok or Zaraz request pattern/i);
   assert.match(pattern.detail, /new\.news\.example/);
   assert.doesNotMatch(pattern.title + pattern.detail, /sGTM|server.side tagging|gateway/i);
 

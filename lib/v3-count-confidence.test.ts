@@ -9,8 +9,8 @@ import type { IndexedReportRowV3, ProbeCoverageV3, ScanReportV3 } from "./v3/sch
 import { reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
-function render(report: ScanReportV3) {
-  const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+function render(report: ScanReportV3, initialTab: "requests" | "cookies" = "requests") {
+  const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialTab });
   const pdf = renderReportV3PrintHtml(report);
   const markdown = formatReportMarkdownV3(report);
   return {
@@ -248,4 +248,21 @@ test("a footprint separates blocked destinations, owners and third-party sockets
   assert.match(pdf, /Shields blocked 1 third-party request/);
   assert.match(pdf, /separate third-party WebSocket was recorded/);
   assert.doesNotMatch(pdf, /third-party domains? across/);
+});
+
+test("a socket attempt with neither frames nor a verified handshake stays unconfirmed", () => {
+  const report = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ network: [] }) });
+  const arm = report.leadArm;
+  arm.websockets = [{
+    id: 1, phase: "passive-load", url: "wss://socket.example/chat", domain: "socket.example",
+    registrableDomain: "socket.example", thirdParty: true, framesSent: 0, framesReceived: 0, bytesSent: 0,
+    bytesReceived: 0, entity: null, startedAtMs: 100, closedAtMs: 500
+  }];
+  const { page, pdf, markdown } = render(report, "cookies");
+  assert.match(page, /Connection unconfirmed/);
+  for (const text of [page, pdf, markdown]) assert.match(text, /WebSocket attempt was recorded/);
+  arm.websockets[0].handshakeConfirmed = true;
+  const confirmed = render(report, "cookies");
+  assert.doesNotMatch(confirmed.page, /Connection unconfirmed/);
+  assert.match(confirmed.markdown, /separate third-party WebSocket was recorded/);
 });

@@ -7,7 +7,7 @@
 
 import { reportSiteDomainV3 } from "../entity-evidence";
 import { sha256Hex } from "../../sha256";
-import { countProbeStatusV3 } from "../count-format";
+import { countProbeStatusV3, probeCoverageNotesV3 } from "../count-format";
 import { toPublicScanReportV3 } from "../public-report";
 import { redactScanReportV3 } from "../redaction";
 import { describeFingerprintEvidenceV3, FINGERPRINT_COUNT_SCOPE_V3, SCRIPT_NAME_LIMIT_V3 } from "../report-evidence";
@@ -79,7 +79,8 @@ export type SarifLogV210 = {
     };
     results: SarifResult[];
     properties?: {
-      policy: { scope: PolicyGateEvaluationV3["scope"]; decisions: Omit<PolicyGateDecisionV3, "message">[] };
+      policy?: { scope: PolicyGateEvaluationV3["scope"]; decisions: Omit<PolicyGateDecisionV3, "message">[] };
+      incompleteChecks?: ReturnType<typeof incompleteChecks>;
     };
   }[];
 };
@@ -113,8 +114,8 @@ const RULES: Record<string, SarifRule> = {
   "SBL-SGTM-ENDPOINT": {
     id: "SBL-SGTM-ENDPOINT",
     name: "FirstPartyAnalyticsPattern",
-    shortDescription: { text: "First-party analytics request pattern observed" },
-    fullDescription: { text: "A request to a first-party host matched an analytics or conversion beacon format. The browser cannot establish what happens on the server." },
+    shortDescription: { text: "Same-site GA4, Meta, TikTok or Zaraz endpoint observed" },
+    fullDescription: { text: "A request to a first-party host matched a GA4, Meta, TikTok or Zaraz format. The browser cannot establish what happens on the server." },
     help: { text: "Check the request fields and the host configuration to determine how the site handles these events." },
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "analytics"] }
@@ -223,7 +224,8 @@ function makeFingerprint(ruleId: string, key: string): { primaryLocationLineHash
 function sarifLog(
   results: SarifResult[],
   version: string,
-  policy?: PolicyGateEvaluationV3
+  policy?: PolicyGateEvaluationV3,
+  visits: ScanArmV3[] = []
 ): SarifLogV210 {
   // Keep the first occurrence stable. Repeated sends, including those
   // in a lead-only export, must remain independently addressable.
@@ -247,6 +249,8 @@ function sarifLog(
       }
     };
   }
+  const gaps = incompleteChecks(visits);
+  if (gaps.length) run.properties = { ...run.properties, incompleteChecks: gaps };
   return { $schema: SARIF_SCHEMA, version: "2.1.0", runs: [run] };
 }
 
@@ -396,7 +400,17 @@ export function reportToSarifV3(
   const baseline = diff ? diffResults(diff, artifactUri) : [];
   applyPolicy(baseline, policy, null, report.canonicalDomain, artifactUri);
   results.push(...baseline);
-  return sarifLog(results, report.provenance.scannerVersion, policy);
+  return sarifLog(results, report.provenance.scannerVersion, policy, visits);
+}
+
+// Keep coverage in run metadata, separate from findings and policy decisions.
+// Use the public reason dictionary so unrecognized strings stay private.
+function incompleteChecks(visits: ScanArmV3[]) {
+  return visits.flatMap(({ armId, probes }, armIndex) =>
+    probeCoverageNotesV3(probes)
+      .filter(note => note.status !== "skipped")
+      .map(note => ({ armId, armIndex, ...note }))
+  );
 }
 
 // A passive payload or socket omission alone says nothing about typing.

@@ -154,7 +154,7 @@ Scan options:
   --save-report <path>              Also write raw ScanReportV3 JSON to a file
   --diff <baseline.json>            Compare scan result against a baseline ScanReportV3 JSON file
   --fail-on <rules>                 Comma-separated CI policy gates (keystrokes,keystrokes-if-present,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions; in V1 the typing-test regression rule compares leak counts)
-                                    The sgtm rule matches first-party analytics request patterns.
+                                    The sgtm rule matches same-site GA4, Meta, TikTok or Zaraz request patterns.
   --scope <lead|all>                Apply visit checks and SARIF findings to the lead visit (default) or all visits.
                                     Baseline rules always compare only the two lead visits.
   --fail-on-insufficient-evidence   With --diff, exit with code 3 when the baseline comparison lacks comparable evidence

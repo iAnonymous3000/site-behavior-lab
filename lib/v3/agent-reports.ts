@@ -91,11 +91,12 @@ function renderMarkdown(report: ScanReportV3, source: PublishedEntry, sourceUrl:
     lines.push(`| ${formatProbeNameV3(family)} | ${status} | ${reasons.length ? "No — " + reasons.join(", ") : "Yes"} |`);
   }
   lines.push("", "## Comparisons", "", comparison.summary, "");
-  for (const { heading, delta, note } of comparison.rows) {
+  for (const { heading, visit, delta, note } of comparison.rows) {
     const changes = delta
       ? `Change from baseline · requests ${formatDeltaV3(delta.requestsDelta)}, third-party domains ${formatDeltaV3(delta.thirdPartyDomainsDelta)}. `
       : "";
     lines.push(`- ${heading} · ${changes}${note}`.trimEnd());
+    if (visit.deliveryUnconfirmed) lines.push("  - Delivery unconfirmed for some requests.");
   }
   lines.push("", comparison.limits, "Recorded requests alone cannot establish intent or policy compliance.",
     "", "## Cite this measurement", "",

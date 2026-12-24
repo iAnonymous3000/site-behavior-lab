@@ -106,7 +106,7 @@ test("all-visit SARIF labels actual observations and keeps fingerprints stable a
   const all = run();
   assert.deepEqual(all.results.map(r => r.properties?.armId), ["baseline", "gpc-enabled", "gpc-enabled", "shields-standard"]);
   assert.deepEqual(all.tool.driver.rules.map(r => r.id), ["SBL-KEYSTROKE-EXFIL"]);
-  assert.equal(all.properties?.policy.decisions.length, 3);
+  assert.equal(all.properties?.policy?.decisions.length, 3);
   assert.equal(all.results[1].properties?.targetUrl, "https://shop.example/gpc");
   assert.doesNotMatch(JSON.stringify(all), /private-key|private-fragment/);
   assert.match(report.comparisonArms[0].finalUrl, /private-key/);
@@ -166,7 +166,7 @@ test("SARIF attaches baseline decisions once to the lead comparison and excludes
   const policy = evaluatePolicyGatesV3(report, diff, ["regressions"], "all");
   const [scan] = reportToSarifV3(report, diff, undefined, policy).runs;
   const [standalone] = diffToSarifV3(diff, undefined, { ...policy, scope: "lead" }).runs;
-  assert.deepEqual(scan.properties?.policy.decisions.map(d => [d.armId, d.kind]), [
+  assert.deepEqual(scan.properties?.policy?.decisions.map(d => [d.armId, d.kind]), [
     [null, "policy-violation"], [null, "insufficient-evidence"]
   ]);
   assert.equal(scan.results.filter(r => r.ruleId === "SBL-REGRESSION").length, 1);
@@ -178,4 +178,42 @@ test("SARIF attaches baseline decisions once to the lead comparison and excludes
     .filter(r => r.ruleId === "SBL-DIFF-INSUFFICIENT-EVIDENCE");
   assert.equal(gaps.length, 1);
   assert.match(gaps[0].message.text, /requires --diff/);
+});
+
+test("SARIF keeps probe gaps separate from alerts and from the policy exit status", () => {
+  const arm = visit("gpc-enabled", 0);
+  arm.probes.policy = { status: "partial", reason: "policy-private-value", omittedCount: 3 };
+  arm.probes.cname = { status: "skipped" };
+  arm.probes.fingerprinting = { status: "unavailable" };
+  Object.assign(arm.probes, { "private-field": { status: "unavailable" } });
+  arm.probes.beacons = { status: "partial", reason: "beacon-decoding-incomplete" };
+  const report = makeSyntheticReportV3({ leadArm: visit("baseline", 0), comparisonArms: [arm] });
+  const [lead] = reportToSarifV3(report).runs;
+  assert.equal(lead.properties, undefined);
+  const [all] = reportToSarifV3(report, null, "scan.json", evaluatePolicyGatesV3(report, null, [], "all")).runs;
+  assert.deepEqual(all.results.map(r => r.ruleId), ["SBL-INCOMPLETE-SCAN"]);
+  assert.doesNotMatch(JSON.stringify(all), /policy-private-value|private-field/);
+  const gaps = all.properties?.incompleteChecks;
+  assert.ok(Array.isArray(gaps));
+  assert.equal(gaps.length, 3);
+  assert.ok(gaps.every(g => g.armIndex === 1 && g.armId === "gpc-enabled"));
+  assert.deepEqual(gaps.map(g => g.probe).sort(), ["beacons", "fingerprinting", "policy"]);
+  assert.equal(gaps.find(g => g.probe === "policy")?.omittedCount, 3);
+  assert.equal(gaps.find(g => g.probe === "fingerprinting")?.status, "unavailable");
+  assert.match(gaps.find(g => g.probe === "beacons")?.reason ?? "", /decode|inspect|read|analytics/i);
+});
+
+test("Markdown treats off-line report labels as single-line text", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  const label = "<img src=x>|[go](https://bad.invalid/)\n# title";
+  report.provenance.egressRegion = "x`" + label + "`";
+  arm.consent.banner.cmp = "CMP " + label;
+  arm.probes.adblockLists = { status: "partial", omittedCount: 2 };
+  arm.network[1].shields.list = "List " + label;
+  const md = formatReportMarkdownV3(report);
+  assert.match(md, /CMP &lt;img/);
+  assert.match(md, /List &lt;img/);
+  assert.match(md, /2 omitted/);
+  assert.doesNotMatch(md, /<img|\[go\]\(|\n# title/);
 });

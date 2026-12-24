@@ -748,6 +748,7 @@ export const SERVER_SIDE_TAGGING_FORMATS_V3: ReadonlySet<string> = new Set([
   "tiktok-pixel",
   "cloudflare-zaraz"
 ]);
+export const SAME_SITE_FORMATS_LABEL_V3 = "Same-site GA4, Meta, TikTok or Zaraz";
 
 /**
  * Recognize selected analytics formats on a first-party host. The browser

@@ -35,6 +35,7 @@ import { CorpusVendorInputV3 } from "./CorpusVendorInputV3";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import {
+  SAME_SITE_FORMATS_LABEL_V3,
   type ComparisonAxisV3,
   type CorpusOverviewStatsV3,
   type IndexedReportRowV3,
@@ -562,7 +563,7 @@ export function CorpusExplorerV3({
           </label>
           <label className={styles.checkboxLabel}>
             <input type="checkbox" checked={filters.hasSgtm} onChange={(e) => update({ hasSgtm: e.target.checked })} />
-            First-party analytics patterns
+            {SAME_SITE_FORMATS_LABEL_V3}
           </label>
           <label className={styles.checkboxLabel}>
             <input type="checkbox" checked={filters.hasFp} onChange={(e) => update({ hasFp: e.target.checked })} />

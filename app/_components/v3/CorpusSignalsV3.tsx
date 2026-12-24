@@ -1,6 +1,6 @@
 import styles from "@/app/v3/v3.module.css";
 import { indexedSignalsV3 } from "@/lib/v3/count-format";
-import type { IndexedReportRowV3 } from "@/lib/v3/schema";
+import { SAME_SITE_FORMATS_LABEL_V3, type IndexedReportRowV3 } from "@/lib/v3/schema";
 
 export function CorpusSignalsV3({ row, marginTop }: { row: IndexedReportRowV3; marginTop: number }) {
   const signals = indexedSignalsV3(row);
@@ -17,7 +17,7 @@ export function CorpusSignalsV3({ row, marginTop }: { row: IndexedReportRowV3; m
       )}
       {signals.analytics && (
         <span className={`${styles.chip} ${styles.chipWarn}`}>
-          First-party analytics pattern{row.networkProbeStatus === "partial" ? " · partial capture" : ""}
+          {SAME_SITE_FORMATS_LABEL_V3} pattern{row.networkProbeStatus === "partial" ? " · partial capture" : ""}
         </span>
       )}
       {signals.fingerprinting && (

@@ -175,7 +175,7 @@ test("partial visits retain observed analytics matches outside the complete-visi
     buildCorpusSummaryCardsV3(stats: CorpusOverviewStatsV3): { label: string; value: string; sub: string }[];
   }>("app/_components/v3/CorpusSummaryCardsV3.tsx");
   const card = buildCorpusSummaryCardsV3(fromRows)[3];
-  assert.equal(card.label, "Sites with first-party analytics patterns");
+  assert.equal(card.label, "Sites with same-site GA4, Meta, TikTok or Zaraz");
   assert.equal(card.value, "At least 1");
   assert.match(card.sub, /analytics messages the scanner could read/);
   assert.equal(buildCorpusSummaryCardsV3(previous)[3].value, "None seen");

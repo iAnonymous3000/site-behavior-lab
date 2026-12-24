@@ -23,7 +23,7 @@ import { publishedReportCorrections } from "@/lib/published-report-corrections";
 import { publishedObservation } from "../published-observation";
 import { findSeededV3SiteSnapshot } from "@/lib/v3/public-seed-snapshot";
 import { formatIndexedCountV3, indexedSignalsV3 } from "@/lib/v3/count-format";
-import { formatLoadOutcomeV3 } from "@/lib/v3/schema";
+import { SAME_SITE_FORMATS_LABEL_V3, formatLoadOutcomeV3 } from "@/lib/v3/schema";
 import { RecordLimits } from "@/app/_design/front-page-record";
 import { RequestFigure } from "@/app/_design/request-figure";
 import { SiteNameText } from "@/app/_design/site-name";
@@ -160,7 +160,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
         Measured {formatDate(deepSnapshot.scannedAt)} · {deepSnapshot.egressRegion} · {deepSnapshot.device}
         {signals?.typing ? ` · ${signals.typing} typing test transmission${deepSnapshot.keystrokeLeaksCount === 1 ? "" : "s"}` : ""}
         {signals?.cname ? ` · ${signals.cname} CNAME cloak${deepSnapshot.cnameCloaksCount === 1 ? "" : "s"}` : ""}
-        {signals?.analytics ? " · First-party analytics pattern observed" : ""}
+        {signals?.analytics ? ` · ${SAME_SITE_FORMATS_LABEL_V3} observed` : ""}
         {signals?.fingerprinting ? ` · ${signals.fingerprinting} elevated fingerprinting signal${deepSnapshot.fingerprintKindsCount === 1 ? "" : "s"} observed` : ""}
       </p>
       <dl className="site-profile-metrics">

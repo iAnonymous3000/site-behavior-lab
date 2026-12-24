@@ -121,5 +121,5 @@ test("a comparison visit keeps both a confirmed send and the gap without making 
     ["gpc-enabled", "SBL-INCOMPLETE-SCAN", "warning", undefined],
     ["gpc-enabled", "SBL-KEYSTROKE-EXFIL", "error", ["keystrokes"]]
   ]);
-  assert.deepEqual(run.properties?.policy.decisions.map(d => d.kind), ["pass", "policy-violation"]);
+  assert.deepEqual(run.properties?.policy?.decisions.map(d => d.kind), ["pass", "policy-violation"]);
 });

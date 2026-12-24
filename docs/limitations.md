@@ -222,8 +222,10 @@ can reflect reuse across frames. Earlier positive transfers still count.
   record does not establish complete fingerprinting coverage.
   WebSocket observations include frame counts and bytes in each direction
   without message contents. They are separate from HTTP totals. A request
-  row alone does not show delivery. First-party analytics request patterns
-  cannot establish server-side processing or forwarding.
+  row alone does not show delivery. The same-site endpoint count covers GA4, Meta,
+  TikTok and Zaraz patterns outside their usual collection hosts. A same-site
+  request count includes all supported formats and can include several requests
+  per endpoint group. Neither count can establish server-side processing or forwarding.
   From `sbl-v3.21.0`, Google Ads, X, LinkedIn, Snap, Pinterest, Bing and
   Reddit checks read explicitly URL-encoded forms. An undecoded body
   leaves the result partial even when the URL supplies an event or a

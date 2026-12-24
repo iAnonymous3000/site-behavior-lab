@@ -501,6 +501,12 @@ Use `--fail-on` with comma-separated checks from `keystrokes`,
 counts. Pair it with `keystrokes` to fail on any detected transmission
 within the selected visits.
 
+- `sgtm` checks the site's own hosts for GA4, Meta, TikTok and Zaraz
+  endpoint patterns. This cannot establish server processing or forwarding.
+  SARIF records partial and unavailable checks in
+  `runs[].properties.incompleteChecks` for the exported visits. These
+  notes are independent of alerts and exit status.
+
 - `keystrokes` requires an exercised field and adequate coverage for a
   pass. The initial page must load with HTTP 200, the scanner must
   record requests and cache setup must succeed. A confirmed send

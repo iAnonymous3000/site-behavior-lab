@@ -6,7 +6,7 @@
 import { parseStrictJson } from "../../strict-json";
 import { typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { sha256Hex } from "../../sha256";
-import { trackingCountDisplayV3, armCountDisplayV3, countProbeStatusV3, formatDeltaV3, formatEntityCountsV3, resolveBeaconCoverageV3 } from "../count-format";
+import { trackingCountDisplayV3, armCountDisplayV3, probeCoverageNotesV3, formatDeltaV3, formatEntityCountsV3, resolveBeaconCoverageV3 } from "../count-format";
 import { findingsMarkdown } from "../findings";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
@@ -25,7 +25,7 @@ import {
   formatArmProbeCountV3,
   isCompleteProbeV3
 } from "../scanner/summary";
-import { hasEmptyCompleteTypingV3, networkSummaryMatchesV3, reportIssuesAfterSchemaV3 } from "../summary-evidence";
+import { UNCONFIRMED_DELIVERY_NOTE_V3, hasEmptyCompleteTypingV3, networkSummaryMatchesV3, reportIssuesAfterSchemaV3 } from "../summary-evidence";
 import { filterTrackingCnameCloaksV3 } from "../cname-hosts";
 import {
   beaconEvidenceIssueV3,
@@ -234,7 +234,7 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string,
       const supported = arm.beacons.filter(b => !beaconEvidenceIssueV3(b));
       if (rule === "sgtm") {
         const count = supported.filter(isServerSideTaggingBeaconV3).length;
-        if (count) return violation(`First-party analytics pattern matches (${count}).`);
+        if (count) return violation(`Same-site GA4, Meta, TikTok or Zaraz endpoint groups (${count}).`);
       } else {
         const categories = supported.flatMap(b => getContactIdentifierCategoriesV3(b.identifierCategories));
         if (categories.length) return violation(`Beacon requests included personal-identifier fields (${[...new Set(categories)].join(", ")}).`);
@@ -362,12 +362,12 @@ export function formatReportMarkdownV3(
   const cookies = armCountDisplayV3(arm, "cookies");
   const lines: string[] = [];
 
-  lines.push(`## Site Behavior Lab v3: \`${report.canonicalDomain}\``);
+  lines.push(`## Site Behavior Lab v3: ${markdownCode(report.canonicalDomain)}`);
   lines.push("");
   lines.push(
-    `- **URL:** \`${report.finalUrl}\` · **Outcome:** ${formatLoadOutcomeV3(arm.loadOutcome)} · **Region:** \`${report.provenance.egressRegion}\` · **Device:** \`${arm.conditions.device}\``
+    `- **URL:** ${markdownCode(report.finalUrl)} · **Outcome:** ${formatLoadOutcomeV3(arm.loadOutcome)} · **Region:** ${markdownCode(report.provenance.egressRegion)} · **Device:** ${markdownCode(arm.conditions.device)}`
   );
-  lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${sha256Hex(canonicalJsonV3(redacted)).slice(0, 16)}...\``);
+  lines.push(`- **Report ID:** ${markdownCode(report.reportId)} · **SHA-256:** \`${sha256Hex(canonicalJsonV3(redacted)).slice(0, 16)}...\``);
   lines.push(`- **${comparison.rows.length ? "Baseline visit" : comparison.summary}** · ${comparison.baseline.description}`);
   lines.push(`- ${comparison.baseline.gpcEvidence}`);
   for (const note of readerNoticesV3(report)) lines.push(`- ${note}`);
@@ -392,7 +392,7 @@ export function formatReportMarkdownV3(
   }
   lines.push(`| Shields matched (Std / Agg) | ${shieldsCell} |`);
   lines.push(`| Cookies (>30d / CHIPS) | ${cookiesCell} |`);
-  lines.push(`| Beacon platforms (first-party analytics patterns) | ${beaconsCell} |`);
+  lines.push(`| Beacon platforms (same-site GA4, Meta, TikTok or Zaraz groups) | ${beaconsCell} |`);
   const banner = report.leadArm.consent.banner;
   const consentComplete = arm.loadOutcome === "ok" && arm.probes.consent.status === "complete";
   const consentPartial = arm.probes.consent.status === "partial";
@@ -404,7 +404,7 @@ export function formatReportMarkdownV3(
   const consentCell = arm.loadOutcome !== "ok" && arm.probes.consent.status === "complete"
     ? "Result withheld because the requested page was not confirmed"
     : banner.detected
-    ? `${banner.cmp ?? "Consent control detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject: ${rejectControlLabelV3(banner, consentComplete ? "Not detected by this scanner" : "Not checked completely").toLowerCase()}, settings: ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"})`
+    ? `${escapeMarkdownExcerpt(banner.cmp ?? "Consent control detected")} (accept: ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject: ${rejectControlLabelV3(banner, consentComplete ? "Not detected by this scanner" : "Not checked completely").toLowerCase()}, settings: ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"})`
     : consentComplete
       ? "None detected"
       : consentDeadlineWords
@@ -436,6 +436,7 @@ export function formatReportMarkdownV3(
     ? "Withheld (older or unrecognized scanner version)"
     : formatArmProbeCountV3(arm, "fingerprinting", countElevatedFingerprintKindsV3(arm.fingerprinting));
   lines.push(`| Typing test transmissions / CNAME cloaks / Elevated fingerprinting kinds | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
+  if (comparison.baseline.deliveryUnconfirmed) lines.push("", UNCONFIRMED_DELIVERY_NOTE_V3);
   const typingScope = typingScopeV3(arm);
   if (typingScope) lines.push("", typingScope);
   if (arm.consent.mode !== "observe") lines.push("", describeConsentEvidenceV3(arm.consent));
@@ -443,12 +444,9 @@ export function formatReportMarkdownV3(
   if (storageNote) lines.push("", storageNote);
   lines.push("", ...findingsMarkdown(report));
 
-  const nonCompleteProbes = Object.entries(report.leadArm.probes)
-    .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && countProbeStatusV3(entry[1]) !== "complete")
-    .map(([name, p]) => {
-      const reasonText = formatProbeReasonV3(p.reason);
-      return `${formatProbeNameV3(name)}: ${countProbeStatusV3(p)}${reasonText ? ` (${reasonText})` : ""}`;
-    });
+  const nonCompleteProbes = probeCoverageNotesV3(arm.probes)
+    .map(({ probe, status, reason, omittedCount }) =>
+      `${formatProbeNameV3(probe)}: ${status}${reason ? ` (${reason})` : ""}${omittedCount ? `, ${omittedCount} omitted` : ""}`);
   if (nonCompleteProbes.length > 0) {
     lines.push("");
     lines.push(`- **Check coverage notes:** ${nonCompleteProbes.join("; ")}`);
@@ -476,6 +474,7 @@ export function formatReportMarkdownV3(
     for (const { arm: variant, heading, visit, note } of comparison.rows) {
       lines.push(`- **${heading}** · ${visit.description}${note ? `. ${note}` : ""}`);
       lines.push(`  - ${visit.gpcEvidence}`);
+      if (visit.deliveryUnconfirmed) lines.push("  - Delivery unconfirmed for some requests.");
       if (variant.consent.mode !== "observe") lines.push(`  - ${describeConsentEvidenceV3(variant.consent)}`);
     }
     if (comparison.available) {
@@ -499,7 +498,7 @@ export function formatReportMarkdownV3(
       const trackingLabel =
         lists.label ? `tracking ${lists.label.toLowerCase()}` : `${lists.format(r.trackingRequests)} tracking`;
       lines.push(
-        `- \`${r.label}\` (${network.format(r.totalRequests)} req, ${trackingLabel}) → ${r.entities.map((e) => e.entity).slice(0, 5).join(", ")}`
+        `- ${markdownCode(r.label)} (${network.format(r.totalRequests)} req, ${trackingLabel}) → ${r.entities.map((e) => escapeMarkdownExcerpt(e.entity)).slice(0, 5).join(", ")}`
       );
     }
   }
@@ -509,7 +508,7 @@ export function formatReportMarkdownV3(
     lines.push("");
     lines.push("### Top Matched Brave Shields Rules");
     for (const r of rules) {
-      lines.push(`- \`${r.rule}\` (*${r.list}*, ${lists.format(r.matchedRequests)} hits)`);
+      lines.push(`- ${markdownCode(r.rule)} (*${escapeMarkdownExcerpt(r.list)}*, ${lists.format(r.matchedRequests)} hits)`);
     }
   }
 
@@ -521,7 +520,12 @@ export function formatReportMarkdownV3(
   return `${lines.join("\n")}\n`;
 }
 
-// Policy text comes from an external page. Keep it inside one list item.
+// A backslash does not escape a backtick inside a code span.
+function markdownCode(value: string): string {
+  return value.includes("`") ? escapeMarkdownExcerpt(value) : "`" + value.replace(/\s+/g, " ") + "`";
+}
+
+// Keep external text inside its original list item or table cell.
 function escapeMarkdownExcerpt(quote: string): string {
   return quote.replace(/\s+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/[\\`*_\[\]|~]/g, "\\$&");

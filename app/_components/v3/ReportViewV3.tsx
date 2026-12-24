@@ -48,6 +48,7 @@ import {
   formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
+  confirmedWebSocketHostV3,
   INPUT_DISCOVERY_LIMITS,
   isElevatedFingerprintDetectionV3,
   isPreV36ScannerVersionV3,
@@ -708,7 +709,7 @@ export function ReportViewV3({
               ? "Beacon check unavailable"
               : !activeVisit.showCounts
                 ? "Not measured"
-                : `First-party analytics patterns: ${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)}`}
+                : `Same-site endpoint groups (GA4, Meta, TikTok or Zaraz): ${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)}`}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -1473,7 +1474,7 @@ export function ReportViewV3({
                 IndexedDB and cache names are checked only at the end. Separate storage partitions can contain the same name.
               </p>
               <p className={reportStyles.evidenceIntro}>
-                WebSocket connections ({formatArmProbeCountV3(activeArm, "websockets", s.websocketsTotal)}) ·
+                WebSocket attempts ({formatArmProbeCountV3(activeArm, "websockets", s.websocketsTotal)}) ·
                 Service workers ({formatArmProbeCountV3(activeArm, "serviceWorkers", s.serviceWorkersTotal)})
               </p>
               <table className={styles.table}>
@@ -1501,9 +1502,9 @@ export function ReportViewV3({
             </div>
 
             {activeArm.websockets.length > 0 && (
-              <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="WebSocket connections" tabIndex={0}>
+              <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="WebSocket attempts" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
-                  WebSocket connections
+                  WebSocket attempts
                 </h3>
                 <table className={styles.table}>
                   <thead>
@@ -1520,6 +1521,7 @@ export function ReportViewV3({
                       <tr key={`ws-${ws.id}-${ws.url}`}>
                         <td className={styles.mono}>
                           <div>{ws.domain}</div>
+                          {!confirmedWebSocketHostV3(ws) && <div>Connection unconfirmed</div>}
                           <div style={{ fontSize: 11, color: "var(--a-slate)", wordBreak: "break-all" }}>{ws.url}</div>
                         </td>
                         <td>

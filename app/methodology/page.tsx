@@ -384,7 +384,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             unknown. Earlier reports can overstate per-visit loss counts.
           </li>
           <li>
-            <strong>WebSockets.</strong> Up to 64 WebSocket connections per visit: the address, and how many frames
+            <strong>WebSockets.</strong> Up to 64 WebSocket attempts per visit. A handshake or frame traffic can confirm a connection.
+            The report lists the address and how many frames
             and bytes went each way. The typing test checks up to 200 outgoing frames during the typing phase and
             up to 200 more across all other phases combined. Earlier traffic cannot use up the typing phase’s
             allowance. From <code>sbl-v3.15.0</code>, the typing test also checks the address used

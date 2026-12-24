@@ -1,4 +1,6 @@
 import {
+  REQUIRED_PROBES,
+  formatProbeReasonV3,
   hasIncompleteScrollV3,
   hasUnverifiedDocumentV3,
   beaconEvidenceIssueV3,
@@ -17,6 +19,19 @@ export function countProbeStatusV3(probe?: ProbeCoverageV3): ProbeCoverageStatus
   return probe?.status === "complete" && (probe.reason || (probe.omittedCount ?? 0) !== 0)
     ? "partial"
     : probe?.status;
+}
+
+/** Only public probe names and reason labels may appear in export metadata. */
+export function probeCoverageNotesV3(probes: ScanArmV3["probes"]) {
+  return [...REQUIRED_PROBES, "adblockLists" as const].flatMap(probe => {
+    const reading = probes[probe];
+    const status = countProbeStatusV3(reading);
+    if (!reading || !status || status === "complete") return [];
+    return [{
+      probe, status, reason: formatProbeReasonV3(reading.reason),
+      ...(reading.omittedCount ? { omittedCount: reading.omittedCount } : {})
+    }];
+  });
 }
 
 /** A fully captured message can still be unreadable. Older reports recorded

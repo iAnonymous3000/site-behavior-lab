@@ -58,6 +58,7 @@ import {
   withholdConsentVerdictV3,
   isPreV323ScannerVersionV3,
   isPreV333ScannerVersionV3,
+  confirmedWebSocketHostV3,
   isServerSideTaggingBeaconV3,
   isElevatedFingerprintDetectionV3,
   isTypingTestWithheldV3,
@@ -706,6 +707,9 @@ export function buildReportHighlightsV3(
     });
   }
 
+  const thirdPartySockets = leadArm.websockets.filter(ws => ws.thirdParty);
+  const confirmedSocket = thirdPartySockets.find(ws => confirmedWebSocketHostV3(ws) !== null);
+  const socketAttempt = " A third-party WebSocket attempt was recorded. The visit does not confirm that it opened.";
   if (s.thirdPartyDomains > 0) {
     const domainCount = formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
     // The saved group count can include first-party services and excludes
@@ -735,9 +739,10 @@ export function buildReportHighlightsV3(
         ? ` across ${orgCount} corporate ${plural(identifiedParentOrgs, "group")}`
         : " (no identified corporate groups)";
     const blocked = leadArm.network.filter(r => r.thirdParty && r.shields.blocked && !r.fromServiceWorker).length;
-    const socket = !priorWording && leadArm.websockets.find(ws => ws.thirdParty);
+    const socket = !priorWording && confirmedSocket;
     const name = socket && socket.entity && socket.entity.confidence !== "shields-list" ? socket.entity.entity : null;
-    const socketNote = socket ? ` A separate third-party WebSocket was recorded${name ? " (" + name + ")" : ""}.` : "";
+    const socketNote = socket ? ` A separate third-party WebSocket was recorded${name ? " (" + name + ")" : ""}.` :
+      !priorWording && thirdPartySockets.length ? socketAttempt : "";
     // Preserve archived JSON. A missing response can support a recorded
     // request count without establishing that the final server received it.
     const unconfirmed = !historicalJson && leadArm.network.some(hasUnconfirmedDeliveryV3);
@@ -778,7 +783,8 @@ export function buildReportHighlightsV3(
       category: "third-parties",
       title,
       detail: `Recorded ${s.totalRequests} first-party ${plural(s.totalRequests, "request")}${cookieClause}` +
-        (leadArm.websockets.some((ws) => ws.thirdParty) ? " A separate third-party WebSocket was recorded." : "")
+        (thirdPartySockets.length === 0 ? "" : !priorWording && !confirmedSocket ? socketAttempt :
+          " A separate third-party WebSocket was recorded.")
     });
   }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FingerprintDetectionV3, ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
-import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { evaluateFailOnRulesV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { resolveFingerprintingProbeCoverageV3 } from "./v3/scanner/probe-coverage";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -153,6 +153,7 @@ test("a request without a recorded response counts without implying delivery or 
   assert.match(html, /Recorded requests to 1 third-party domain/);
   assert.match(html, /1 of 2 recorded requests/);
   assert.match(finding(html), /delivery to the final server is unconfirmed/);
+  assert.match(formatReportMarkdownV3(report), /delivery to the final server is unconfirmed/);
   assert.match(html, /POST .*?Delivery unconfirmed/);
   assert.doesNotMatch(html, /that reached a server|Contacted 1 third-party|contacted requests|Delivery failed/);
   assert.equal(JSON.stringify(report), original);
@@ -188,6 +189,9 @@ test("only the affected visit and its comparison card carry a delivery caveat", 
   const report = makeLegacyStoredReportV3();
   const variant = report.comparisonArms[0];
   variant.network[1].status = null;
+  const md = formatReportMarkdownV3(report);
+  assert.doesNotMatch(md, /delivery to the final server is unconfirmed/);
+  assert.equal(md.match(/Delivery unconfirmed for some requests/g)?.length, 1);
   for (const arm of [report.leadArm, variant]) {
     const html = renderTsxComponent(component, "ReportViewV3", { report, initialArmId: arm.armId });
     assert.equal(html.match(/Delivery unconfirmed for some requests/g)?.length, 1);
@@ -492,6 +496,9 @@ test("request search follows redacted redirects even when the final URL is first
     assert.doesNotMatch(html, /private-query|private-fragment/);
   }
   assert.match(search("private-query"), /0 of 2 recorded rows match/);
+  assert.match(search("welcome"), /1 of 2 recorded rows match[\s\S]*shop\.example\/welcome/);
+  const checkbox = view.findElement((type, props) => type === "input" && props.type === "checkbox" && props.checked === false);
+  (checkbox.onChange as (event: unknown) => void)({ target: { checked: true } });
   assert.match(search("welcome"), /0 of 2 recorded rows match/);
   const reset = view.findElement((type, props) => type === "button" && props.children === "Show all requests");
   (reset.onClick as (event: unknown) => void)({ currentTarget: { closest: () => null } });
