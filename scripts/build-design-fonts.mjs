@@ -160,6 +160,8 @@ function main() {
       execFileSync("hb-subset", [
         source,
         `--unicodes=${UNICODES}`,
+        // Keep equal-width digits for counts aligned in tabular columns.
+        "--layout-features+=tnum",
         "--name-IDs=0,1,2,3,4,5,6,7,13,14,16,17,25",
         `--output-file=${subset}`
       ]);

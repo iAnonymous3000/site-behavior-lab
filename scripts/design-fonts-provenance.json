@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "artifactKind": "design-fonts-provenance",
   "builtBy": "scripts/build-design-fonts.mjs",
-  "subsetter": "hb-subset (HarfBuzz) 15.0.0",
+  "subsetter": "hb-subset (HarfBuzz) 15.2.0",
   "families": [
     {
       "id": "stix-two-text",

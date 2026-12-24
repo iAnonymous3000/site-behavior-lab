@@ -51,7 +51,7 @@
     },
     "designFonts": {
       "path": "scripts/design-fonts-provenance.json",
-      "sha256": "5df5a747d9d8e2314f64569da8c414f83fc81452161cf435f786e0efb8f82806"
+      "sha256": "9494280684b2d10f8f48177943b59136c06ff510760cc14feacf03c41a69269e"
     }
   },
   "summary": {
@@ -6982,7 +6982,7 @@
   ],
   "designFonts": {
     "builtBy": "scripts/build-design-fonts.mjs",
-    "subsetter": "hb-subset (HarfBuzz) 15.0.0",
+    "subsetter": "hb-subset (HarfBuzz) 15.2.0",
     "files": [
       {
         "path": "public/fonts/stix-two-text/STIXTwoText-wght.latin.woff2",
@@ -7028,8 +7028,8 @@
       },
       {
         "path": "public/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-wght.latin.woff2",
-        "bytes": 33792,
-        "sha256": "5515159d65b4d25c0f1c45f86a3751f0ec4432ca091be427c4890e35c0e7de2a",
+        "bytes": 34104,
+        "sha256": "e21eeaddaf122498b9ee5cb23d7d9710c2c9e6840210903d1489cb57d502bb7d",
         "family": "atkinson-hyperlegible-next",
         "name": "Atkinson Hyperlegible Next",
         "usage": "served",
@@ -7049,8 +7049,8 @@
       },
       {
         "path": "public/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Italic-wght.latin.woff2",
-        "bytes": 37280,
-        "sha256": "022aedbc24ed3ff60d2c74ae00a19e120bc045999f2f29393278c26071e64397",
+        "bytes": 37700,
+        "sha256": "d4df365aa6b2de5ab5bfef0509b1d6d2c80e40da3b82c742aa9c79061a129988",
         "family": "atkinson-hyperlegible-next",
         "name": "Atkinson Hyperlegible Next",
         "usage": "served",

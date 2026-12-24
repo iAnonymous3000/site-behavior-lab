@@ -810,3 +810,39 @@ test("host squares and request marks follow forced system colours under either s
     await page.close();
   }
 });
+
+test("the shipped interface fonts align every digit in tabular counts", async () => {
+  const page = await browser.newPage();
+  try {
+    const fonts = readFileSync(path.join(root, "app/_design/fonts.css"), "utf8").replace(
+      /url\("\.\.\/\.\.\/(public\/fonts\/[^"]+\.woff2)"\)/g,
+      (_, file: string) => `url("data:font/woff2;base64,${readFileSync(path.join(root, file)).toString("base64")}")`
+    );
+    await page.setContent(`<!doctype html><style>${fonts}</style><span></span>`);
+    const widths = await page.evaluate(async () => {
+      const span = document.querySelector("span")!;
+      const measure = () => [..."0123456789"].map(digit => {
+        span.textContent = digit.repeat(3);
+        return span.getBoundingClientRect().width;
+      });
+      const widths = [];
+      for (const style of ["normal", "italic"]) {
+        const font = style + ' 40px "Atkinson Hyperlegible Next"';
+        const loaded = (await document.fonts.load(font)).length;
+        span.style.font = font;
+        span.style.fontVariantNumeric = "normal";
+        const proportional = measure();
+        span.style.fontVariantNumeric = "tabular-nums";
+        widths.push({ style, loaded, proportional, tabular: measure() });
+      }
+      return widths;
+    });
+    for (const sample of widths) {
+      assert.ok(sample.loaded > 0);
+      assert.ok(new Set(sample.proportional).size > 1);
+      assert.equal(new Set(sample.tabular).size, 1, sample.style);
+    }
+  } finally {
+    await page.close();
+  }
+});
