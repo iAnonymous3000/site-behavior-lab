@@ -82,7 +82,10 @@ test("a node cannot resolve a selection by picking whichever edge comes first", 
  * cannot see or switch off except by editing the URL.
  */
 test("an applied attribution pair is stated and clearable even when rows survive", () => {
-  const start = tables.indexOf('className="attribution-active-filter"');
+  // Other filters share this class. Scope both placement and clearing to the selected pair.
+  const guard = tables.indexOf("{attributionPair && (");
+  assert.ok(guard > 0, "the label must be guarded by the pair");
+  const start = tables.indexOf('className="attribution-active-filter"', guard);
   assert.ok(start > 0, "the active-pair label must exist");
 
   // The defect being refused: rendering it only in the empty state, which is
@@ -90,8 +93,6 @@ test("an applied attribution pair is stated and clearable even when rows survive
   // enclosing conditional must be the pair itself, with no row-count test
   // between the guard and the label.
   assert.ok(tables.includes("shown.length === 0"), "the empty-state branch must exist to compare against");
-  const guard = tables.lastIndexOf("{attributionPair && (", start);
-  assert.ok(guard > 0, "the label must be guarded by the pair");
   const betweenGuardAndLabel = tables.slice(guard, start);
   assert.ok(
     betweenGuardAndLabel.length < 200 && !betweenGuardAndLabel.includes("shown.length"),

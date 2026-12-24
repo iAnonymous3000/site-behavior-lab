@@ -45,7 +45,9 @@ test("global-error.tsx owns the document, error.tsx never does", () => {
   // NOT, because it renders inside the still-mounted root layout.
   assert.match(globalError, /<html lang="en">/);
   assert.match(globalError, /<body>/);
-  assert.match(globalError, /import "\.\/globals\.css";/);
+  assert.match(globalError, /import "\.\/_design\/tokens\.css";/);
+  assert.match(globalError, /import "\.\/_design\/base\.css";/);
+  assert.match(globalError, /className="app-shell route-state-shell da"/);
 
   const routeError = boundarySource("error.tsx");
   assert.doesNotMatch(routeError, /<html/);

@@ -2,7 +2,9 @@
 
 import { AlertTriangle, FlaskConical } from "lucide-react";
 import { staticAssetPath } from "./client-runtime";
-import "./globals.css";
+// A root-layout failure has no inherited styles or fonts.
+import "./_design/tokens.css";
+import "./_design/base.css";
 
 /**
  * Last-resort boundary for a failure inside the root layout itself, where
@@ -18,7 +20,7 @@ export default function GlobalError({ reset }: { error: Error & { digest?: strin
   return (
     <html lang="en">
       <body>
-        <main className="app-shell route-state-shell">
+        <main className="app-shell route-state-shell da">
           <section className="side-card route-state-card" role="alert" aria-labelledby="global-error-title">
             <div className="brand-mark" aria-hidden="true">
               <FlaskConical size={22} />
