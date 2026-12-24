@@ -42,7 +42,7 @@ export function runLiveDeploymentStatusCheck(
 ): Promise<LatestClientOperationOutcome> {
   return operation.run(async (signal) => {
     const sharedPolicy = options.fetchImpl ? { signal, fetchImpl: options.fetchImpl } : { signal };
-    const [pages, scanner] = await Promise.all([
+    const [receipt, health] = await Promise.allSettled([
       fetchJsonWithPolicy(options.pagesReceiptUrl, { cache: "no-store" }, {
         ...sharedPolicy,
         label: "Public deployment receipt",
@@ -54,6 +54,11 @@ export function runLiveDeploymentStatusCheck(
         maxBytes: SCANNER_HEALTH_RESPONSE_MAX_BYTES
       })
     ]);
+    // Keep the independent receipt when a single fetch or byte check fails.
+    // Two failed reads still use the browser's connection error.
+    if (receipt.status === "rejected" && health.status === "rejected") throw receipt.reason;
+    const pages = receipt.status === "fulfilled" ? receipt.value : null;
+    const scanner = health.status === "fulfilled" ? health.value : null;
     const evidence = Object.freeze({ pages, scanner });
     return Object.freeze({
       evidence,

@@ -7,8 +7,8 @@ import path from "node:path";
  *
  * `staticImports` reads `from "x"`, `import("x")` and a side-effect
  * `import "x"` out of a source text, in order, and says of each whether its
- * statement is type-only (`import type`, `export type`, or braces whose every
- * name is marked `type`), which TypeScript and Node's type stripping erase.
+ * statement is erased by Node's type stripping (`import type` or `export type`).
+ * Inline type names still leave a module load, even if every name is typed.
  * The specifiers it finds are exactly those of the pattern the client walk
  * has always used; the type-only flag is read from the statement around each.
  */
@@ -16,14 +16,10 @@ export type StaticImport = { specifier: string; typeOnly: boolean };
 
 const SPECIFIER = /(?:from\s*|import\s*\(|import\s+)\s*["']([^"']+)["']/g;
 
-/** True when the statement that ends at a `from` names types only. */
+/** True for a type-only statement. A default binding named "type" is a value. */
 function statementIsTypeOnly(statement: string): boolean {
   const text = statement.replace(/\s+/g, " ").trim();
-  if (/^(?:import|export) type (?!from\b)/.test(text)) return true;
-  const braces = /^(?:import|export) \{([^}]*)\}\s*from$/.exec(text);
-  if (braces === null) return false;
-  const names = braces[1].split(",").map((name) => name.trim()).filter((name) => name !== "");
-  return names.length > 0 && names.every((name) => /^type\s/.test(name));
+  return /^(?:import|export) type (?!from\b)/.test(text);
 }
 
 export function staticImports(source: string): StaticImport[] {

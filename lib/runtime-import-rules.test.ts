@@ -69,6 +69,7 @@ test("the reader finds named, side-effect, dynamic and re-exported imports, and 
     'import type { T } from "./types";',
     'export type { U } from "./more-types";',
     'import { type V, type W } from "./inline-types";',
+    'export { type Q } from "./reexport.ts";',
     'import { type X, y } from "./mixed.ts";',
     'import d, { type Z } from "./default.ts";',
     'import type from "./named-type.ts";',
@@ -82,11 +83,12 @@ test("the reader finds named, side-effect, dynamic and re-exported imports, and 
     { specifier: "./star.ts", typeOnly: false },
     { specifier: "./types", typeOnly: true },
     { specifier: "./more-types", typeOnly: true },
-    { specifier: "./inline-types", typeOnly: true },
+    { specifier: "./inline-types", typeOnly: false },
+    { specifier: "./reexport.ts", typeOnly: false },
     { specifier: "./mixed.ts", typeOnly: false },
     { specifier: "./default.ts", typeOnly: false },
     { specifier: "./named-type.ts", typeOnly: false },
-    { specifier: "./multiline-types", typeOnly: true }
+    { specifier: "./multiline-types", typeOnly: false }
   ]);
 });
 
@@ -108,10 +110,10 @@ test("the runtime walk follows a script into lib and on through lib, and leaves 
   }
 });
 
-test("closure: a file reached through a lib module and not listed is refused, by its trail", () => {
+test("closure: a file reached through an inline type import and not listed is refused, by its trail", () => {
   const base = fixture({
-    "scripts/smoke.mjs": 'import { a } from "../lib/first.ts";\n',
-    "lib/first.ts": 'import { b } from "./second.ts";\nexport const a = b;\n',
+    "scripts/smoke.mjs": 'import { type A } from "../lib/first.ts";\n',
+    "lib/first.ts": 'import { b } from "./second.ts";\nexport type A = typeof b;\n',
     "lib/second.ts": "export const b = 1;\n"
   });
   try {

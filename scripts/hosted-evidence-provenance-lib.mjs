@@ -397,6 +397,7 @@ function productionHealthRule() {
     trustedSourcePaths: Object.freeze([
       "lib/production-synthetic.ts",
       "lib/report-pdf-limits.ts",
+      "lib/scan-failure-causes.ts",
       "lib/strict-json.ts",
       "lib/v3/canonical-json.ts",
       "lib/v3/scanner/version.ts",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ClientResponseTooLargeError, LatestClientOperation } from "./client-fetch-policy";
+import { LatestClientOperation } from "./client-fetch-policy";
 import {
   PAGES_DEPLOYMENT_RECEIPT_MAX_BYTES,
   runLiveDeploymentStatusCheck,
@@ -12,7 +12,7 @@ const NOW = Date.parse("2026-07-21T12:00:00.000Z");
 
 test("public status rejects a decompressed receipt beyond its explicit byte cap", async () => {
   const operation = new LatestClientOperation();
-  let observedError: unknown = null;
+  const received: LiveDeploymentStatusCheck[] = [];
   const outcome = await runLiveDeploymentStatusCheck(
     operation,
     {
@@ -25,13 +25,36 @@ test("public status rejects a decompressed receipt beyond its explicit byte cap"
           : jsonResponse(scannerHealth())) as typeof fetch
     },
     {
-      onSuccess: () => assert.fail("oversized status evidence must not commit"),
-      onError: (error) => { observedError = error; }
+      onSuccess: result => { received.push(result); },
+      onError: error => assert.fail(String(error))
     }
   );
 
-  assert.equal(outcome, "failed");
-  assert.equal(observedError instanceof ClientResponseTooLargeError, true);
+  assert.equal(outcome, "committed");
+  assert.equal(received[0].evidence.pages, null);
+  assert.equal(received[0].evaluation.scannerDeployment, SHA);
+  assert.equal(received[0].evaluation.state, "unknown");
+});
+
+test("one failed endpoint keeps its peer's evidence and two failures keep the browser error", async () => {
+  for (const both of [false, true]) {
+    const results: LiveDeploymentStatusCheck[] = [];
+    const outcome = await runLiveDeploymentStatusCheck(new LatestClientOperation(), {
+      pagesReceiptUrl: "https://site.example/deployment.json",
+      scannerHealthUrl: "https://scanner.example/api/health", nowMs: NOW,
+      fetchImpl: async input => {
+        if (both || String(input).includes("health")) throw new TypeError("offline");
+        return jsonResponse(pagesReceipt("verified"));
+      }
+    }, { onSuccess: result => { results.push(result); }, onError: () => {} });
+    assert.equal(outcome, both ? "failed" : "committed");
+    assert.equal(results.length, both ? 0 : 1);
+    if (!both) {
+      assert.equal(results[0].evaluation.state, "unknown");
+      assert.equal(results[0].evaluation.pagesDeployment, SHA);
+      assert.equal(results[0].evidence.scanner, null);
+    }
+  }
 });
 
 test("a superseded public-status success cannot overwrite newer evidence", async () => {
