@@ -226,7 +226,7 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await open("Open report", journey);
     const study = page.getByRole("region", { name:"Journey findings" });
     await study.waitFor();
-    await study.locator("summary").filter({hasText:"Did an old identifier"}).click();
+    await study.locator("summary").filter({hasText:"Did the old analytics cookie accompany a different event ID"}).click();
     await study.getByRole("button", {name:/Profile 1 · Observed/}).click();
     await study.locator('[data-match="true"]').filter({hasText:"service-worker"}).waitFor();
     await checkWidth();
@@ -240,12 +240,16 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     const reportText = await readFile(await (await reportDownload).path(), "utf8");
     assert.ok(reportText.startsWith("# Local privacy investigation"));
     assert.match(reportText, /profiles\/0\/visits\/0\/requests\/4/);
-    assert.doesNotMatch(reportText, /127\.|secretCookie|neverPublish|https?:|[.]js/i);
+    const columns = "| Page | Condition | Analytics or ad pattern | GA4 page view | Mozilla account flow | Stripe POST | Tag Manager script (/gtm.js) |";
+    assert.ok(reportText.split("\n").includes(columns));
+    // Only the fixed metric header names the path. No visited script can appear in a row.
+    assert.doesNotMatch(reportText.replace(columns, ""), /127\.|secretCookie|neverPublish|https?:|[.]js/i);
     const jsonDownload = page.waitForEvent("download");
     await button("Export findings JSON").click();
     const exported = JSON.parse(await readFile(await (await jsonDownload).path(), "utf8"));
     assert.equal(exported.sourceSha256,createHash("sha256").update(journey).digest("hex"));
     assert.equal(exported.checks.find(r => r.key === "prior-id").yes,1);
+    assert.equal(exported.checks.find(r => r.key === "reused-id").yes,0);
     assert.equal(exported.checks.find(r => r.key === "reopen").yes,0);
     await button("Clear all").click();
     assert.equal(await study.count(),0);

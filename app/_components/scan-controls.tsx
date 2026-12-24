@@ -212,7 +212,7 @@ export function ScanControls({
             ? "Read the saved report without visiting the site again."
             : "Lookup stays on this page. New visits scroll and save an unlisted report. You review the plan before starting."}
         </p>
-        {/* Announce the matched evidence and visit count without echoing the
+        {/* Announce the kind of match without echoing the
             typed URL into the status region on each keystroke. */}
         <span className="visually-hidden" role="status">
           {knownSite && (pageMatches ? "A saved report matches this page." : "A saved report is available for this site.")}

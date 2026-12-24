@@ -2999,7 +2999,9 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     const site = staticProfileKey(report.domain);
     if (site && !archiveBySite.has(site)) archiveBySite.set(site, report);
   }
-  const newest = [...archiveBySite.values()].find((row) => !currentBySite.has(staticProfileKey(row.domain)));
+  // Exercise an exact page match before testing a same-site query and a different path.
+  const newest = [...archiveBySite.values()].find((row) =>
+    !currentBySite.has(staticProfileKey(row.domain)) && /^https:\/\/[^/?#{}]+\/$/.test(row.requestedUrl));
   const shared = [...archiveBySite.keys()].find((site) => currentBySite.get(site)?.scannedAt > archiveBySite.get(site).scannedAt);
   const currentOnly = [...currentBySite.keys()].find((site) => !archiveBySite.has(site));
   if (!newest || !shared || !currentOnly) fail("known-site smoke requires archive-only, current-only and updated sites");
@@ -3081,9 +3083,11 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     }
 
     // The archive-only site, typed bare.
-    await field.fill(key);
+    await field.fill(newest.requestedUrl);
     await note.waitFor();
-    if ((await note.getAttribute("role")) !== "status") fail("the known-site note is no longer a status region");
+    const announcement = page.getByRole("status").filter({ hasText: "A saved report" });
+    await expectText(announcement, "A saved report matches this page.");
+    if (await note.getAttribute("role") === "status") fail("the whole evidence block must not be announced while typing");
     const readHref = await readLink.getAttribute("href");
     if (readHref !== `${basePath}/reports/${newest.id}/`) fail(`the read link does not open ${key}'s newest report: ${readHref}`);
     await expectText(note, date(newest.scannedAt));
@@ -3111,6 +3115,8 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     await field.fill(newest.requestedUrl + "?view=private-smoke-value");
     await expectText(note, "Same site, different or unconfirmed page");
     if ((await note.innerText()).includes("private-smoke-value")) fail("a lookup repeated the private parameter");
+    await expectText(announcement, "A saved report is available for this site.");
+    if ((await announcement.textContent()).includes("private-smoke-value")) fail("the status repeated the private parameter");
 
     // A deep path names the report's page, never the typed one, and typing on
     // within that path changes nothing the status region reports.
@@ -3121,6 +3127,7 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     if (settled.includes("gap-eight")) fail("the note presents the evidence as the typed page's");
     await field.pressSequentially("/and-on");
     if ((await note.textContent()) !== settled) fail("the known-site note changed on keystrokes that changed nothing it reports");
+    await expectText(announcement, "A saved report is available for this site.");
     pass("a deep path names the page the evidence is for, not the typed page");
 
     // Selecting a comparison changes the proposed visit count, never the read action.
