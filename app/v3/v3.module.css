@@ -73,7 +73,8 @@
 
 .subtitle {
   margin: 10px 0 0;
-  max-width: 72ch;
+  /* Keep the measure stable when the width of the zero glyph changes. */
+  max-width: 46.65em;
   color: var(--a-slate);
   font: 400 var(--a-t-limit) / 1.5 var(--a-sans);
   overflow-wrap: anywhere;

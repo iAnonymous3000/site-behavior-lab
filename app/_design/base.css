@@ -344,7 +344,7 @@ body:has(.da) .skip-link:focus {
 .da.da .app-footer-caveat {
   all: unset;
   display: block;
-  max-width: 92ch;
+  max-width: 58em;
   margin: 0 0 6px;
 }
 

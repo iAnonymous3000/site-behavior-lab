@@ -54,3 +54,60 @@
   font-style: normal;
   font-display: swap;
 }
+
+/*
+ * Local substitutes for the first paint while the self-hosted files load.
+ * Size follows measured text widths. Divide the original ascent, descent
+ * and line gap by that adjustment to retain the same line metrics.
+ * Atkinson uses 984 / 316 / 0 units per 1000. STIX uses 762 / 238 / 250.
+ */
+
+@font-face {
+  font-family: "Atkinson Next Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  font-weight: 200 500;
+  size-adjust: 98%;
+  ascent-override: 100.41%;
+  descent-override: 32.24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Atkinson Next Fallback";
+  src: local("Arial Bold"), local("Liberation Sans Bold");
+  font-weight: 501 800;
+  size-adjust: 96%;
+  ascent-override: 102.5%;
+  descent-override: 32.92%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "STIX Fallback";
+  src: local("Times New Roman"), local("Liberation Serif");
+  font-weight: 400 500;
+  size-adjust: 104%;
+  ascent-override: 73.27%;
+  descent-override: 22.88%;
+  line-gap-override: 24.04%;
+}
+
+@font-face {
+  font-family: "STIX Fallback";
+  src: local("Times New Roman Bold"), local("Liberation Serif Bold");
+  font-weight: 501 700;
+  size-adjust: 105%;
+  ascent-override: 72.57%;
+  descent-override: 22.67%;
+  line-gap-override: 23.81%;
+}
+
+@font-face {
+  font-family: "Atkinson Mono Fallback";
+  src: local("Courier New"), local("Liberation Mono");
+  font-weight: 200 800;
+  size-adjust: 105.3%;
+  ascent-override: 93.45%;
+  descent-override: 30.01%;
+  line-gap-override: 0%;
+}

@@ -31,9 +31,9 @@
   --a-third: var(--a-tracer);
 
   /* Type families, all self-hosted (app/_design/fonts.css) */
-  --a-serif: "STIX Two Text", Georgia, "Times New Roman", serif;
-  --a-sans: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --a-mono: "Atkinson Hyperlegible Mono", ui-monospace, Menlo, Consolas, monospace;
+  --a-serif: "STIX Two Text", "STIX Fallback", Georgia, "Times New Roman", serif;
+  --a-sans: "Atkinson Hyperlegible Next", "Atkinson Next Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --a-mono: "Atkinson Hyperlegible Mono", "Atkinson Mono Fallback", ui-monospace, Menlo, Consolas, monospace;
 
   /* Serif weights. STIX Two Text is variable from 400 to 700. */
   --a-w-find: 500;
