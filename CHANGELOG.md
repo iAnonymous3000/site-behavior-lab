@@ -7,6 +7,10 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- Archived reports now rank the top third parties in print by recorded request
+  count. The order changes on 863 of 2,058 visits, including 243 where the
+  previous selection left out a busiest host. Stored reports are unchanged.
+
 - Correction to the 1.0.0-rc.1 address-check entry. The TypeScript policy in
   `lib/ip-safety.ts` still runs. Both that policy and the WebAssembly classifier
   must allow a public address. Verus checks the Rust value functions only.

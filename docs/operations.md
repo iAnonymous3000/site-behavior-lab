@@ -381,7 +381,12 @@ true/false. A blank value means the field is unavailable or inapplicable.
   `request_capped` distinguishes a cap from other capture losses.
 - Check `cookie_evidence_complete` separately. A PageGraph import can have
   request evidence and no cookie measurement. A missing measurement cannot
-  be counted as zero.
+  be counted as zero. On v2 visits the flag describes only the cookie
+  reading. It can be true even when the request cap interrupted the visit.
+  These counts are snapshots at interruption. Capped v1 visits mark it false.
+- The exclusion reason `generalized-lead-host` means a subdomain was withheld.
+  The `domain` column names the parent site. Keep that row separate from
+  visits to the parent host, even when the date and other fields match.
 - `shields_third_party_change` subtracts the baseline third-party request
   count from the count with blocking. A negative value means fewer requests.
   It cannot tell you how many requests the engine blocked. Consult the

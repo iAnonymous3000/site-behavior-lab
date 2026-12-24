@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { renderTsxComponent } from "./v3-test-render";
 import test from "node:test";
 import {
   groupReportWarnings,
@@ -236,4 +237,25 @@ test("a colon inside a sentence is not mistaken for a label prefix", () => {
   const warnings = ["Counts are a lower bound: trackers that load after consent are not observed."];
   const groups = groupReportWarnings(warnings, SHIELDS);
   assert.deepEqual(groups, [{ scope: "report", label: "This report", warnings }]);
+});
+
+test("warning URLs use display notation without changing stored evidence", () => {
+  const warning = "Blocked request: https://{label}.example.org/{seg}/{n}/privacy?topic=private";
+  const warnings = Object.freeze([warning]);
+  const html = renderTsxComponent("app/_components/report-tables.tsx", "Warnings", { warnings, runLabels: null });
+  assert.ok(html.includes("https://*.example.org/…/privacy?topic"));
+  assert.doesNotMatch(html, /private|\{(?:label|seg|n)\}/);
+  assert.equal(warnings[0], warning);
+});
+
+test("the third-party card ranks retained requests before applying its row limit", () => {
+  const domains = Object.freeze(Array.from({ length: 10 }, (_, index) => ({
+    domain: "h" + index + ".example", requests: index + 1, thirdParty: index !== 9
+  })));
+  const facts = {
+    run: { evidence: { domains } }, identity: { hosts: [] },
+    subject: { describesSubject: true }, evidence: { requests: { state: "complete" } }
+  };
+  const html = renderTsxComponent("app/_components/report-tables.tsx", "TopThirdParties", { facts });
+  assert.deepEqual(html.match(/h\d\.example/g), domains.slice(1, 9).reverse().map(d => d.domain));
 });

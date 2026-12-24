@@ -11,6 +11,7 @@ import { toReportView, publicWireForExportOrPersistence, readScanTransportPayloa
 import { asLocalReport, shareForLoadedReport } from "./client-report-reader";
 import { buildReportHeadline } from "./report-headline";
 import { buildFindings } from "./report-findings";
+import { buildRunFacts } from "./report-facts";
 import { requestLogToCsv, requestLogRecordingState } from "./csv-export";
 import ledger from "../public/corrections.json";
 
@@ -53,6 +54,7 @@ test("historical policy alias misses are unknown, not evidence that Amazon or Or
   const event = ledger.entries.find(e => e.eventId.endsWith("002"))!;
   assert.ok(event);
   let checked = 0;
+  let withheld = 0;
   for (const id of event.reportIds) {
     if (publishedReportCorrections(id).suppressIndexing) continue;
     const read = readStoredScanReport(JSON.parse(readFileSync(`public/reports/${id}.json`, "utf8")));
@@ -64,12 +66,21 @@ test("historical policy alias misses are unknown, not evidence that Amazon or Or
       const singleView = { ...view, runs: [run] };
       const finding = buildFindings(singleView, null).find(f => f.id === "privacy-policy");
       if (!finding) continue;
-      assert.match(finding.evidence ?? "", /historical alias matcher was incomplete/);
+      // Some older visits now withhold the entire cross-check because
+      // the recorded text may include executable page content.
+      if (buildRunFacts(run).signals.policy.read === "code-possible") {
+        assert.equal(finding.title, "Privacy-policy cross-check not established");
+        assert.match(finding.lead, /page code as policy text/);
+        assert.match(finding.detail ?? "", /Company mentions and policy statements recorded from that text are not used/);
+        withheld++;
+      } else {
+        assert.match(finding.evidence ?? "", /historical alias matcher was incomplete/);
+      }
       assert.doesNotMatch(finding.lead, /(?:Amazon Ads|Oracle Advertising).*sent requests.*matched none/);
       checked++;
     }
   }
-  assert.ok(checked > 0);
+  assert.ok(withheld > 0 && checked > withheld, "exercise full withholding and individual alias gaps");
 });
 
 test("a privacy replacement carries its removed original's correction context on every surface", () => {

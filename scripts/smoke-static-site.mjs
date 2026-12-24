@@ -1904,7 +1904,10 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   if (!expectedProfileDate || !profileEntry.includes(`<lastmod>${expectedProfileDate}`)) {
     fail("profile sitemap date is not derived from its latest scan");
   }
-  for (const route of ["status", "security", "corrections", "catalog", "agents"]) {
+  for (const route of [
+    "status", "security", "corrections", "catalog", "agents", "v3",
+    "corrections/v1-accuracy", "corrections/privacy-replacement", "corrections/policy-hub-reads"
+  ]) {
     sitemapUrlEntry(sitemapXml, `${publicBase}/${route}/`);
   }
   // The paginated directory routes still resolve, so nothing already linked or
@@ -2125,14 +2128,22 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
       visit.network.length === 1 && doc.resourceType === "document" && doc.status === 200 &&
       !doc.redirectChain.length && doc.encodedBytes > 0 && doc.encodedBytes <= 2048;
   };
-  const expectedAxes = unsupported(arm) ? [] : report.comparisons.filter(delta =>
-    !report.comparisonArms.some(visit => visit.armId === delta.variantArmId && unsupported(visit))
+  // Earlier Shields visits could answer browser permission checks
+  // locally. Those rows cannot support a comparison with a real request.
+  const simulatedPermission = visit => Number(/^sbl-v3\.(\d+)\./.exec(scannerVersion)?.[1]) < 33 &&
+    visit.conditions.shieldsMode !== "off" &&
+    (visit.probes.network.simulatedPreflights > 0 ||
+      visit.network.some(row => row.method === "OPTIONS" && row.initiator?.type === "preflight"));
+  const supportsComparison = visit => !unsupported(visit) && !simulatedPermission(visit);
+  const expectedAxes = !supportsComparison(arm) ? [] : report.comparisons.filter(delta =>
+    report.comparisonArms.some(visit => visit.armId === delta.variantArmId && supportsComparison(visit))
   ).map(delta => delta.axis);
   if (JSON.stringify(row.comparisonAxes) !== JSON.stringify(expectedAxes)) {
     fail(`agent summary names unsupported or missing comparisons for ${reportId}`);
   }
   const scroll = arm.phases.filter(phase => phase.name === "scroll-interaction");
-  const incomplete = unsupported(arm) || arm.loadOutcome !== "ok" || ["document-changed", "document-unverified"].includes(arm.gpcPageReadbackReason) ||
+  const lostDocument = ["document-changed", "document-unverified"].includes(arm.gpcPageReadbackReason);
+  const incomplete = unsupported(arm) || arm.loadOutcome !== "ok" || lostDocument ||
     (arm.conditions.scrollCheck && (scroll.length !== 1 || scroll[0].status !== "completed" || scroll[0].reason));
   // Recompute the reader correction from the pinned source. A raw
   // "complete" is insufficient for pre-settling short reads and topics.
@@ -2147,7 +2158,10 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
   for (const name of ["network", "keystrokes", "beacons", "consent", "fingerprinting", "cname", "policy"]) {
     const coverage = row.coverage?.[name];
     const probe = arm.probes[name];
-    const expectedStatus = name === "policy" && withheldPolicy ? "unavailable" : probe.status;
+    const lostFingerprintCoverage = name === "fingerprinting" && lostDocument &&
+      probe.status === "complete" && !probe.reason && !probe.omittedCount;
+    const expectedStatus = name === "policy" && withheldPolicy ? "unavailable" :
+      lostFingerprintCoverage ? "partial" : probe.status;
     const needsNetwork = ["keystrokes", "beacons", "cname", "policy"].includes(name);
     if (coverage?.status !== expectedStatus || !Array.isArray(coverage.gaps) || coverage.eligible !== (coverage.gaps.length === 0) ||
         (coverage.eligible && (incomplete || expectedStatus !== "complete" || probe.reason || probe.omittedCount ||

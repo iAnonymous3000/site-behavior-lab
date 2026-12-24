@@ -95,7 +95,7 @@ function Warnings({
           {group.label && <p className="warnings-group-label">{group.label}</p>}
           <ul>
             {group.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
+              <li key={warning}>{warning.replace(/https?:\/\/[^\s]+/gi, displayPublicUrl)}</li>
             ))}
           </ul>
         </div>
@@ -976,7 +976,8 @@ function revealEvidenceSection(details: HTMLDetailsElement | null) {
 function TopThirdParties({ facts }: { facts: RunFacts }) {
   const domains = facts.run.evidence.domains;
   const thirdParty = domains.filter((domain) => domain.thirdParty);
-  const top = thirdParty.slice(0, 8);
+  // The domain evidence is ordered by catalog match. Rank the filtered copy only.
+  const top = thirdParty.sort((a, b) => b.requests - a.requests).slice(0, 8);
   if (top.length === 0) {
     if (facts.evidence.requests.state === "unsupported") {
       return <p className="muted">Request evidence was not captured by this producer.</p>;

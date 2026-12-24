@@ -802,3 +802,9 @@ function splitCsvLine(line: string): string[] {
   cells.push(field);
   return cells;
 }
+
+test("the export explains generalized parent sites and capped cookie readings", () => {
+  assert.match(CORPUS_EXPORT_NOTE, /generalized-lead-host, domain names the parent site/);
+  assert.match(CORPUS_EXPORT_NOTE, /On v2 rows, cookie_evidence_complete describes the cookie reading alone/);
+  assert.match(CORPUS_EXPORT_NOTE, /Capped v1 visits always mark this flag false/);
+});

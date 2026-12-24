@@ -779,8 +779,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
           {tables}
         </div>
 
-        {/* No "Top Third Parties" here: its rows are the first rows of the
-            domain table above. Paper keeps the card. */}
+        {/* The full domain table is above. Paper also ranks third-party hosts by recorded request count. */}
         <aside className="report-sidebar" aria-label="Supporting report evidence">
           {cookies}
           {storage}

@@ -104,12 +104,11 @@ test("every navigation surface renders the shared list instead of its own copy",
   }
 });
 
-test("the sitemap publishes every trust link, and links every page it publishes", () => {
+test("the sitemap publishes primary navigation and trust links, and links every page it publishes", () => {
   const sitemap = source("app/sitemap.ts");
-  for (const link of SITE_TRUST_LINKS) {
-    assert.match(
-      sitemap,
-      new RegExp(`\\$\\{base\\}${link.href}`),
+  for (const link of [...SITE_PRIMARY_NAV, ...SITE_TRUST_LINKS]) {
+    assert.ok(
+      sitemap.includes("${base}" + link.href + "`"),
       `${link.href} is linked in the UI but missing from the sitemap`
     );
   }
