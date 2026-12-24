@@ -614,3 +614,36 @@ test("browser print expands provenance for every report and identifies only open
     else Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("an inspector download failure keeps the selected report open and can retry in place", async t => {
+  let loads = 0;
+  const report = makeLegacyStoredReportV3();
+  const view = mountWithHooksV3(component, "ReportViewV3", {
+    report, localOnly: true, initialArmId: report.comparisonArms[0].armId
+  }, {
+    "../../investigate/inspector": {
+      get EmbeddedInspector() {
+        if (++loads === 1) throw new TypeError("chunk at private-url");
+        return ({ visit }: { visit: number }) => "Recovered inspector on visit " + visit;
+      }
+    }
+  });
+  t.after(() => view.unmount());
+  function toggle(label: string) {
+    const button = view.findElement((tag, props) => tag === "button" && props.children === label);
+    return (button.onClick as () => Promise<void>)();
+  }
+  view.render();
+  const first = toggle("Investigate this visit");
+  assert.match(view.render(), /Opening investigation/);
+  await first;
+  const failed = view.render();
+  assert.match(failed, /role="alert">The investigation tools could not load/);
+  assert.doesNotMatch(failed, /private-url/);
+  assert.ok(failed.includes(report.canonicalDomain));
+  await toggle("Retry investigation");
+  assert.match(view.render(), /Recovered inspector on visit 1/);
+  await toggle("Close investigation");
+  assert.doesNotMatch(view.render(), /Recovered inspector/);
+  assert.equal(loads, 2);
+});

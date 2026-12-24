@@ -2,7 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LIVE_SCAN_TURNSTILE_SITE_KEY,
   STATIC_EXPORT,
@@ -158,6 +158,14 @@ export function ScanControls({
   // scan. Routing it up to the shell let a challenge error tear down the
   // progress UI of a scan that was still running.
   const [turnstileError, setTurnstileError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const address = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!retrying || awaitingScannerHealth) return;
+    if (!scannerStatusError && document.activeElement === retryButton.current) address.current?.focus();
+    setRetrying(false);
+  }, [retrying, awaitingScannerHealth, scannerStatusError]);
 
   return (
     <form className="scan-panel" onSubmit={event => {
@@ -167,6 +175,9 @@ export function ScanControls({
       if (leadsWithReport && knownHref) window.location.assign(knownHref);
       else onPlan();
     }}>
+      <noscript>
+        <p>Planning a visit requires JavaScript. <a href={staticAssetPath("/directory/#historical-profiles")}>Browse historical profiles</a> without it.</p>
+      </noscript>
       <div className="scan-address">
         <label className="url-label" htmlFor="url">
           Public URL
@@ -174,6 +185,7 @@ export function ScanControls({
         <div className="url-row">
           <input
             id="url"
+            ref={address}
             inputMode="url"
             autoComplete="url"
             spellCheck={false}
@@ -334,9 +346,14 @@ export function ScanControls({
           >
             {scannerStatusError ? scannerStatus : ""}
           </p>
-          {scannerStatusError && (
-            <button className="ghost-button scanner-health-retry" type="button" onClick={onRetryScannerHealth}>
-              Retry status
+          {(scannerStatusError || retrying) && (
+            <button className="ghost-button scanner-health-retry" ref={retryButton} type="button"
+              aria-disabled={retrying} onClick={() => {
+                if (retrying) return;
+                setRetrying(true);
+                onRetryScannerHealth();
+              }}>
+              {retrying ? "Checking…" : "Retry status"}
             </button>
           )}
         </div>

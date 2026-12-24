@@ -1,7 +1,7 @@
 "use client";
 
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3, typingSummaryV3, typingTransportLabelV3 } from "@/lib/v3/typing-evidence";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
@@ -65,7 +65,6 @@ import {
   type ScanReportV3
 } from "@/lib/v3/schema";
 
-const EmbeddedInspector = lazy(() => import("../../investigate/inspector").then(m => ({ default: m.EmbeddedInspector })));
 
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
 type ReportPage = HTMLElement & { takeEvidenceTab?: () => EvidenceTab | undefined };
@@ -156,7 +155,21 @@ export function ReportViewV3({
     };
   }, []);
   const [devMode, setDevMode] = useState(initialDevMode);
-  const [investigating, setInvestigating] = useState(false);
+  const [Inspector, setInspector] = useState<typeof import("../../investigate/inspector").EmbeddedInspector | "loading" | "failed" | null>(null);
+  async function toggleInspector() {
+    if (Inspector === "loading") return;
+    if (typeof Inspector === "function") {
+      setInspector(null);
+      return;
+    }
+    setInspector("loading");
+    try {
+      const { EmbeddedInspector } = await import("../../investigate/inspector");
+      setInspector(() => EmbeddedInspector);
+    } catch {
+      setInspector("failed");
+    }
+  }
   const [expandedRuleCells, setExpandedRuleCells] = useState<ReadonlySet<string>>(() => new Set());
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
   const connectEvidenceTabs = useCallback((list: HTMLDivElement | null) => {
@@ -555,9 +568,10 @@ export function ReportViewV3({
             </details>
           </div>
           <div className={reportStyles.tools}>
-            <button type="button" className={reportStyles.tool} aria-expanded={investigating}
-              onClick={() => setInvestigating(v => !v)}>
-              {investigating ? "Close investigation" : "Investigate this visit"}
+            <button type="button" className={reportStyles.tool} aria-expanded={typeof Inspector === "function"}
+              aria-disabled={Inspector === "loading"} onClick={toggleInspector}>
+              {Inspector === "loading" ? "Opening investigation…" : Inspector === "failed" ? "Retry investigation" :
+                Inspector ? "Close investigation" : "Investigate this visit"}
             </button>
             <button
               type="button"
@@ -582,9 +596,8 @@ export function ReportViewV3({
           </div>
         </div>
 
-        {investigating && <Suspense fallback={<div role="status">Opening investigation…</div>}>
-          <EmbeddedInspector key={activeArmIndex} source={rawReport} visit={activeArmIndex} />
-        </Suspense>}
+        {Inspector === "failed" && <p role="alert">The investigation tools could not load. Check your connection and try again.</p>}
+        {typeof Inspector === "function" && <Inspector key={activeArmIndex} source={rawReport} visit={activeArmIndex} />}
 
         {/* Layer 2: Compact Structured Measurement Chips + Visit Scope Drawer */}
         <div className={styles.chipsRow}>

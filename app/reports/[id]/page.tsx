@@ -68,11 +68,11 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   await requireFreshRuntimeReportRequest();
   const { id } = await params;
-  const result = await readStoredReportForRequest(id);
+  const result = await readStoredReportForRequest(id).catch(() => null);
 
-  if (result.outcome !== "found") {
+  if (result?.outcome !== "found") {
     return {
-      title: { absolute: "Report not found · Site Behavior Lab" },
+      title: { absolute: result?.outcome === "not-found" ? "Report not found · Site Behavior Lab" : "Report unavailable · Site Behavior Lab" },
       description: "This Site Behavior Lab report is unavailable.",
       alternates: { canonical: null },
       robots: { index: false, follow: false }

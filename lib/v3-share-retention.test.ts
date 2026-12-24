@@ -645,10 +645,12 @@ test("page and metadata errors omit private report identifiers and storage detai
         getV3RuntimeContext: atOpen ? fail : async () => ({}), loadServableReportV3: fail
       }
     });
-    for (const load of [page.default, page.generateMetadata]) {
-      await assert.rejects(load({ params: Promise.resolve({ id }) }), (error: Error) =>
-        error.message === "Could not read the saved report." && !error.cause && !error.stack?.includes(id));
-    }
+    const params = { params: Promise.resolve({ id }) };
+    await assert.rejects(page.default(params), (error: Error) =>
+      error.message === "Could not read the saved report." && !error.cause && !error.stack?.includes(id));
+    assert.deepEqual(await page.generateMetadata(params), {
+      title: "Report unavailable", alternates: { canonical: null }, robots: { index: false, follow: false }
+    });
   }
 });
 

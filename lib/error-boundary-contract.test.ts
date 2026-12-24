@@ -18,8 +18,8 @@ function boundarySource(name: string): string {
 for (const name of ["error.tsx", "global-error.tsx"]) {
   test(`${name} keeps the full recovery contract`, () => {
     const source = boundarySource(name);
-    // A reset-invoking retry button: the one-click recovery path.
-    assert.match(source, /<button className="primary-button" type="button" onClick=\{reset\}>Retry<\/button>/);
+    // A fresh request retries server reads and failed script downloads.
+    assert.match(source, /<button className="primary-button" type="button" onClick=\{\(\) => window\.location\.reload\(\)\}>Retry<\/button>/);
     // Both escape hatches, routed through staticAssetPath so they survive a
     // base-path deployment even when the app shell is the thing that broke.
     assert.match(source, /href=\{staticAssetPath\("\/"\)\}/);
@@ -34,7 +34,7 @@ for (const name of ["error.tsx", "global-error.tsx"]) {
     assert.match(source, /aria-labelledby="/);
     // Client component contract Next requires of boundaries.
     assert.match(source, /^"use client";/);
-    assert.match(source, /reset: \(\) => void/);
+    assert.match(source, /can clear unsaved work/);
   });
 }
 
@@ -44,6 +44,7 @@ test("global-error.tsx owns the document, error.tsx never does", () => {
   // body itself and carry its own stylesheet import; the route boundary must
   // NOT, because it renders inside the still-mounted root layout.
   assert.match(globalError, /<html lang="en">/);
+  assert.match(globalError, /<title>Page could not load · Site Behavior Lab<\/title>/);
   assert.match(globalError, /<body>/);
   assert.match(globalError, /import "\.\/_design\/tokens\.css";/);
   assert.match(globalError, /import "\.\/_design\/base\.css";/);
@@ -101,5 +102,26 @@ test("the catalog links the calibration study schema under the Pages base path",
   } finally {
     if (previous === undefined) delete process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PAGES_BASE_PATH;
     else process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PAGES_BASE_PATH = previous;
+  }
+});
+
+test("retry requests a fresh document without reusing a failed render", async () => {
+  const { mountWithHooksV3 } = await import("./v3-test-hooks");
+  let reloads = 0;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  try {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { location: { reload() { reloads++; } } } });
+    for (const name of ["error.tsx", "global-error.tsx"]) {
+      const view = mountWithHooksV3("app/" + name, "default", {});
+      const html = view.render();
+      assert.ok(html.includes("can clear unsaved work"));
+      const retry = view.findElement((tag, props) => tag === "button" && props.children === "Retry");
+      (retry.onClick as () => void)();
+      view.unmount();
+    }
+    assert.equal(reloads, 2);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
   }
 });

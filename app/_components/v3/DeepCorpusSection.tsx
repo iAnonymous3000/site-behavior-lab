@@ -145,7 +145,7 @@ export function DeepCorpusSection({
         loading,
         more: hasMore
       })}
-      <section id="deep-signals" ref={nextPage.fallback} aria-labelledby="deep-signals-title" tabIndex={-1}>
+      <section data-needs-script="" id="deep-signals" ref={nextPage.fallback} aria-labelledby="deep-signals-title" tabIndex={-1}>
         <div className="page-section-heading">
           <div>
             <p className="eyebrow">{directory ? "v3 visits" : "Multi-arm signal index"}</p>

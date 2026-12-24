@@ -1617,7 +1617,7 @@ test("the /v3 and /v3/explorer form posts only the prepared address", async () =
   // place the address enters the request body.
   for (const page of ["app/v3/page.tsx", "app/v3/explorer/page.tsx"]) {
     const markup = await readFile(page, "utf8");
-    assert.match(markup, /<CorpusExplorerV3(?: published=\{\{[^{}]*\}\})? \/>/, page);
+    assert.match(markup, /<CorpusExplorerV3 approvedUse=\{REPORT_USE_PARAGRAPH\}(?: published=\{\{[^{}]*\}\})? \/>/, page);
     if (page === "app/v3/page.tsx") {
       assert.match(markup, /version: sample.scannerVersion, baselines: sample.baselines, attempted: sample.selection\?.attempted, partial: network.reported.partial/);
     }

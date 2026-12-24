@@ -105,10 +105,16 @@ export async function generateMetadata(context: {
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await context.params;
-  const report = (await loadLiveReportV3(id))?.report;
-  if (!report) {
-    return { title: "Report not found", alternates: { canonical: null }, robots: { index: false, follow: false } };
+  // The page still throws on a failed store read. Metadata must not turn
+  // a temporary failure into a missing report or interfere with recovery.
+  const saved = await loadLiveReportV3(id).catch(() => undefined);
+  if (!saved) {
+    return {
+      title: saved === null ? "Report not found" : "Report unavailable",
+      alternates: { canonical: null }, robots: { index: false, follow: false }
+    };
   }
+  const { report } = saved;
   const arm = qualifyPageSubjectV3(report.leadArm, report.provenance.scannerVersion);
   const network = armCountDisplayV3(arm, "network");
   const cookies = armCountDisplayV3(arm, "cookies");

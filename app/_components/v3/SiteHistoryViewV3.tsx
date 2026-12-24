@@ -6,7 +6,7 @@ import styles from "@/app/v3/v3.module.css";
 import { ResultStatusV3 } from "./ResultStatusV3";
 import { useLoadMoreV3 } from "./useLoadMoreV3";
 import { isRecord } from "@/lib/guards";
-import { fetchJsonResponseWithPolicy, fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
+import { clientReadMessage, fetchJsonResponseWithPolicy, fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import { formatDeltaV3, formatIndexedCountV3 } from "@/lib/v3/count-format";
 import type { PublicDiffV3 } from "@/lib/v3/runtime/public-diff";
@@ -124,7 +124,7 @@ export function SiteHistoryViewV3({
       }
       setLoadedHistory([...loadedHistory, ...data.history]);
     } catch (err) {
-      setLoadMoreError(err instanceof Error ? err.message : "Could not load older snapshots.");
+      setLoadMoreError(clientReadMessage(err, "Could not reach the scanner. Check your connection and try again."));
     } finally {
       setLoadingMore(false);
     }
@@ -154,7 +154,7 @@ export function SiteHistoryViewV3({
           setResult({ previousId, currentId, diff: data.diff });
         }
       } catch (err) {
-        if (!signal.aborted) setResult({ previousId, currentId, error: err instanceof Error ? err.message : "Network error" });
+        if (!signal.aborted) setResult({ previousId, currentId, error: clientReadMessage(err, "Could not reach the scanner. Check your connection and try again.") });
       }
     }
     void loadDiff();

@@ -77,6 +77,8 @@ test("the operator status line sits under More options, and a failure stays in v
   const health = controls.slice(controls.indexOf('<div className="scanner-health-row">'), controls.indexOf('<details className="options-disclosure">'));
   // Always mounted, so a failure arriving later is announced.
   assert.match(health, /role="status"\s+aria-live="polite"\s*>\s*\{scannerStatusError \? scannerStatus : ""\}/);
-  assert.match(health, /\{scannerStatusError && \(\s*<button className="ghost-button scanner-health-retry"/);
+  assert.match(health, /\{\(scannerStatusError \|\| retrying\) && \(\s*<button className="ghost-button scanner-health-retry"/);
+  assert.match(health, /aria-disabled=\{retrying\}[\s\S]*?if \(retrying\) return;/);
+  assert.match(controls, /document\.activeElement === retryButton\.current\) address\.current\?\.focus\(\)/);
   assert.ok(controls.indexOf('<div className="scanner-health-row">') < controls.indexOf('<details className="options-disclosure">'));
 });

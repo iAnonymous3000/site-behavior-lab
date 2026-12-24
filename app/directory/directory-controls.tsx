@@ -51,7 +51,7 @@ export function DirectoryControls({
       : plural(count, normalizedQuery ? "matching current report" : "current report") + (more ? " loaded" : "");
     return (
       <>
-        <div className={styles.searchForm} role="search">
+        <div className={styles.searchForm} role="search" data-needs-script="">
           <label htmlFor="directory-search">Find a site</label>
           <div>
             <input
@@ -83,7 +83,7 @@ export function DirectoryControls({
             (more ? ". Load more to expand the search." : "")} />
         </div>
         <nav className={styles.jumps} aria-label="Directory sections">
-          <a href="#deep-signals">Current reports</a>
+          <a data-needs-script="" href="#deep-signals">Current reports</a>
           <a href="#historical-profiles">Historical profiles</a>
         </nav>
         {/* Keep category links above the list that expands as reports arrive. */}
@@ -99,6 +99,7 @@ export function DirectoryControls({
 
   return (
     <>
+      <noscript><p>The current report list and search need JavaScript. <a href="#historical-profiles">Historical profiles</a> are available below.</p></noscript>
       <DeepCorpusSection directory={{ query: normalizedQuery, categories: labels, renderLookup }} />
       <section id="historical-profiles" aria-labelledby="sites-title" tabIndex={-1}>
         <div className="page-section-heading">

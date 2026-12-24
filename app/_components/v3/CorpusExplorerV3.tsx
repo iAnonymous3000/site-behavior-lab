@@ -10,6 +10,7 @@ import {
 import styles from "@/app/v3/v3.module.css";
 import formStyles from "./ScannerFormV3.module.css";
 import { ResultStatusV3 } from "./ResultStatusV3";
+import { useLeaveWarning } from "../../investigate/use-leave-warning";
 import { useLoadMoreV3 } from "./useLoadMoreV3";
 import { BROWSER_PROFILE_LABELS, COMPARISON_DEFAULTS } from "@/lib/v3/browser-plans";
 import { VisitReview } from "../visit-review";
@@ -76,6 +77,9 @@ export function CorpusExplorerV3({
   const [activeInputProbe, setActiveInputProbe] = useState<boolean>(COMPARISON_DEFAULTS.activeInputProbe);
   const [review, setReview] = useState<{ plan: ReturnType<typeof buildV3ScanBody>; removed: boolean } | null>(null);
   const [scanning, setScanning] = useState(false);
+  useLeaveWarning(scanning);
+  const reportTarget = scanning ? { target: "_blank", rel: "noopener noreferrer" } : {};
+  const newTab = scanning ? " (opens in a new tab)" : "";
   const owner = useRef(new ClientOperationOwner<"submit">());
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -281,9 +285,12 @@ export function CorpusExplorerV3({
             ? "This copy of the site has no live scanner. Search the published reports below."
             : "See which companies a page contacts, which cookies it sets and what changes when you block trackers or signal a privacy preference."}
         </p>
+        <noscript>
+          <p>Live visits and search require JavaScript. <a href={resolveV3StaticPageUrl("/directory/#historical-profiles", STATIC_BASE_PATH)}>Browse historical profiles</a> without it.</p>
+        </noscript>
 
         {!snapshotOnly && (
-          <form onSubmit={prepareVisit} className={formStyles.form} noValidate>
+          <form onSubmit={prepareVisit} className={formStyles.form} noValidate data-needs-script="">
             <div className={formStyles.fields}>
               <label className={styles.fieldLabel}>
                 Website URL
@@ -458,7 +465,7 @@ export function CorpusExplorerV3({
             )}
             <div role="status" className={formStyles.hint}>
               {healthStatus === "loading" ? "Checking scanner availability…" :
-                scanning ? "The scanner is visiting the page. You can browse reports below while you wait." : notice}
+                scanning ? "Keep this tab open until the visit finishes. Reports and site histories below open in a new tab during the visit." : notice}
             </div>
             {scanError && (
               <div id="scan-error" role="alert" className={`${styles.highlightItem} ${styles.hlCritical}`}>
@@ -515,7 +522,7 @@ export function CorpusExplorerV3({
       )}
 
       {/* Faceted Searchable Corpus Explorer */}
-      <section className={styles.panel}>
+      <section data-needs-script="" className={styles.panel}>
         <h2 className={styles.sectionTitle}>Searchable Evidence Corpus ({total ?? "…"} matching sites)</h2>
         <p>The scanner receives domain searches and filters as you type. Use public names only.</p>
         <div className={styles.formGrid}>
@@ -613,7 +620,8 @@ export function CorpusExplorerV3({
                       <td>
                         <a
                           href={link.href}
-                          aria-label={link.jsonOnly ? `${row.canonicalDomain} report (JSON)` : undefined}
+                          {...reportTarget}
+                          aria-label={link.jsonOnly || scanning ? `${row.canonicalDomain}${link.jsonOnly ? " report (JSON)" : ""}${newTab}` : undefined}
                           style={{ fontWeight: 600, color: "var(--a-link)" }}
                         >
                           {row.canonicalDomain}
@@ -628,13 +636,14 @@ export function CorpusExplorerV3({
                       </td>
                       <td>
                         <div className={styles.actionsRow}>
-                          <a href={link.href} aria-label={`${link.jsonOnly ? "Report (JSON)" : "Report"} for ${row.canonicalDomain}`} className={styles.btn}>
+                          <a {...reportTarget} href={link.href} aria-label={`${link.jsonOnly ? "Report (JSON)" : "Report"} for ${row.canonicalDomain}${newTab}`} className={styles.btn}>
                             {link.jsonOnly ? "Report (JSON)" : "Report"}
                           </a>
                           {!link.jsonOnly && (
                             <a
                               href={resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(row.canonicalDomain)}`, V3_LOCATION)}
-                              aria-label={`History for ${row.canonicalDomain}`}
+                              {...reportTarget}
+                              aria-label={`History for ${row.canonicalDomain}${newTab}`}
                               className={styles.btn}
                             >
                               History

@@ -273,3 +273,15 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reje
   });
   return { promise, resolve, reject };
 }
+
+test("report tools keep policy messages and hide network and loader diagnostics", async () => {
+  const { clientReadMessage, ClientFetchTimeoutError } = await import("./client-fetch-policy");
+  const fallback = "Try opening the file again.";
+  for (const error of [
+    new TypeError("fetch failed"), Object.assign(new Error("Loading chunk 9248 failed"), { name: "ChunkLoadError" }),
+    new DOMException("private data", "NotAllowedError"), null, "internal"
+  ]) assert.equal(clientReadMessage(error, fallback), fallback);
+  for (const error of [new Error("Invalid report."), new ClientFetchTimeoutError("connect", 1000, "Test")]) {
+    assert.equal(clientReadMessage(error, fallback), error.message);
+  }
+});

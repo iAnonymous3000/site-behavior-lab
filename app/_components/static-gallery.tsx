@@ -9,6 +9,7 @@ import { asLocalReport, readLoadedReport } from "@/lib/client-report-reader";
 import { comparableSubjectHosts } from "@/lib/comparison-eligibility";
 import { isRecord } from "@/lib/guards";
 import {
+  clientReadMessage,
   LatestClientOperation,
   fetchBytesResponseWithPolicy,
   parseJsonTextWithPolicy
@@ -44,13 +45,9 @@ const ARCHIVE_PAGE_SIZE = 24;
 
 function StaticReportGallery({
   reports,
-  error,
-  onRetry,
   onCreateComparison
 }: {
-  reports: StaticReportManifestEntry[] | null;
-  error: string | null;
-  onRetry: () => void;
+  reports: StaticReportManifestEntry[];
   onCreateComparison: (comparison: LoadedReport) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -84,19 +81,19 @@ function StaticReportGallery({
     afterUploadOperation.cancel();
   }, [afterUploadOperation, archiveComparisonOperation, beforeUploadOperation]);
 
-  const historyGroups = useMemo(() => buildHistoryGroups(reports ?? []), [reports]);
+  const historyGroups = useMemo(() => buildHistoryGroups(reports), [reports]);
   const correctedReportsWithheld = useMemo(
-    () => (reports ?? []).some((report) => report.comparisonHistoryKey && temporalComparisonRefusesReport(report.id)),
+    () => reports.some((report) => report.comparisonHistoryKey && temporalComparisonRefusesReport(report.id)),
     [reports]
   );
   const selectedHistoryGroup = historyGroups.find((group) => group.key === historyGroupKey) ?? historyGroups[0] ?? null;
 
-  const showTypeFilter = reports?.some(report => report.reportType !== reports[0].reportType);
-  const showDeviceFilter = reports?.some(report => report.device !== reports[0].device);
+  const showTypeFilter = reports.some(report => report.reportType !== reports[0].reportType);
+  const showDeviceFilter = reports.some(report => report.device !== reports[0].device);
 
   const filteredReports = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    const matches = (reports ?? []).filter((report) => {
+    const matches = reports.filter((report) => {
       const searchable = `${report.title} ${report.domain} ${displayHost(report.domain)} ${report.requestedUrl} ${displayPublicUrl(report.requestedUrl)}`.toLowerCase();
       return (
         (!normalizedQuery || searchable.includes(normalizedQuery)) &&
@@ -196,7 +193,7 @@ function StaticReportGallery({
         },
         onError: (readError) => {
           if (!isCurrentComparisonIntent(intentEpoch)) return;
-          const message = readError instanceof Error ? readError.message : "Saved reports could not be compared.";
+          const message = clientReadMessage(readError, "Saved reports could not be compared.");
           setCompareError(message);
         },
         onSettled: () => setCompareLoading(false)
@@ -245,7 +242,7 @@ function StaticReportGallery({
         },
         onError: (readError) => {
           if (!isCurrentComparisonIntent(intentEpoch)) return;
-          setCompareError(readError instanceof Error ? readError.message : `The ${slot} report could not be opened.`);
+          setCompareError(clientReadMessage(readError, `The ${slot} report could not be opened.`));
         }
       }
     );
@@ -274,21 +271,6 @@ function StaticReportGallery({
 
   function isCurrentComparisonIntent(epoch: number): boolean {
     return comparisonIntentEpochRef.current === epoch;
-  }
-
-  if (error) {
-    return (
-      <div className="static-gallery-empty">
-        <span role="alert">{error}</span>
-        <button className="secondary-button" type="button" onClick={onRetry}>
-          Retry saved-report tools
-        </button>
-      </div>
-    );
-  }
-
-  if (reports === null) {
-    return <p className="muted" role="status">Loading generated reports…</p>;
   }
 
   if (reports.length === 0) {

@@ -25,6 +25,7 @@ import { SCAN_CHECKS } from "@/lib/scan-checks";
 import {
   LatestClientOperation,
   MAX_DIRECTORY_JSON_BYTES,
+  clientReadMessage,
   fetchJsonWithPolicy,
   parseJsonTextWithPolicy
 } from "@/lib/client-fetch-policy";
@@ -45,9 +46,10 @@ import type { StaticReportManifestEntry } from "@/lib/types";
 import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import type { ScanReportV3 } from "@/lib/v3/schema";
 
-const LazyStaticReportGallery = lazy(() =>
-  import("./_components/static-gallery").then((module) => ({ default: module.StaticReportGallery }))
-);
+type ArchiveState = null | "loading" | { error: string } | {
+  Gallery: typeof import("./_components/static-gallery").StaticReportGallery;
+  reports: StaticReportManifestEntry[];
+};
 const LazyReportRenderer = lazy(() =>
   import("./_components/report-renderer").then((module) => ({ default: module.ReportRenderer }))
 );
@@ -163,9 +165,7 @@ export function SiteBehaviorApp({
     scanBlocked,
     shareReportMaxAgeDays
   } = policy;
-  const [staticReports, setStaticReports] = useState<StaticReportManifestEntry[] | null>(null);
-  const [staticReportsError, setStaticReportsError] = useState<string | null>(null);
-  const [archiveRequested, setArchiveRequested] = useState(false);
+  const [archive, setArchive] = useState<ArchiveState>(null);
   const [uploadedV3, setUploadedV3] = useState<{ report: ScanReportV3; originalFile: File } | null>(null);
   const reportRegionRef = useRef<HTMLElement | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -229,32 +229,27 @@ export function SiteBehaviorApp({
   }, [bannerMessage]);
 
   async function loadStaticArchive() {
-    setArchiveRequested(true);
-    if (!STATIC_EXPORT || staticReports !== null) return;
-
+    if (!STATIC_EXPORT || (archive && (archive === "loading" || "reports" in archive))) return;
     await archiveOperation.run(
       async (signal) => {
-        const payload = await fetchJsonWithPolicy(staticAssetPath("/reports/index.json"), { cache: "no-store" }, {
-          label: "Generated report index",
-          maxBytes: MAX_DIRECTORY_JSON_BYTES,
-          signal,
-          httpError: () => new Error("Report manifest unavailable.")
-        });
+        const [{ StaticReportGallery }, payload] = await Promise.all([
+          import("./_components/static-gallery"),
+          fetchJsonWithPolicy(staticAssetPath("/reports/index.json"), { cache: "no-store" }, {
+            label: "Generated report index",
+            maxBytes: MAX_DIRECTORY_JSON_BYTES,
+            signal,
+            httpError: () => new Error("Report manifest unavailable.")
+          })
+        ]);
         if (!isStaticReportManifest(payload)) throw new Error("Generated report index was not valid.");
-        return payload.reports;
+        return { Gallery: StaticReportGallery, reports: payload.reports };
       },
       {
-        onStart: () => setStaticReportsError(null),
-        onSuccess: (reports) => {
-          setStaticReports(reports);
-          setStaticReportsError(null);
-        },
-        onError: (readError) => {
-          setStaticReports(null);
-          setStaticReportsError(
-            readError instanceof Error ? readError.message : "Generated report index is not available."
-          );
-        }
+        onStart: () => setArchive("loading"),
+        onSuccess: result => setArchive(result),
+        onError: error => setArchive({
+          error: clientReadMessage(error, "Saved-report tools could not load. Check your connection and try again.")
+        })
       }
     );
   }
@@ -290,6 +285,8 @@ export function SiteBehaviorApp({
           if (issues.length > 0) {
             throw new Error(`This report could not be opened. ${issues[0]}`);
           }
+          await prepareViewer();
+          signal.throwIfAborted();
           clearEvidenceFragment();
           setLoaded(null);
           setLiveV3Result(null);
@@ -324,7 +321,7 @@ export function SiteBehaviorApp({
           if (next) showOpenedReport(next);
         },
         onError: (readError: unknown) => {
-          setError(readError instanceof Error ? readError.message : "Report JSON could not be opened.");
+          setError(clientReadMessage(readError, "Report JSON could not be opened. Check your connection and try reopening the file."));
         },
         onSettled: () => setLoading(false)
       }
@@ -356,7 +353,7 @@ export function SiteBehaviorApp({
       },
       onSuccess: showOpenedReport,
       onError: (readError: unknown) => {
-        setError(readError instanceof Error ? readError.message : fallbackMessage);
+        setError(clientReadMessage(readError, fallbackMessage));
       },
       onSettled: () => setLoading(false)
     };
@@ -535,11 +532,9 @@ export function SiteBehaviorApp({
                 onCreateComparison={acceptCreatedComparison}
                 liveScanEnabled={LIVE_SCAN_ENABLED}
                 staticExport={STATIC_EXPORT}
-                staticReports={staticReports}
-                staticReportsError={staticReportsError}
+                archive={archive}
                 homepageDiscovery={homepageDiscovery}
                 corpusHighlights={corpusHighlights}
-                archiveRequested={archiveRequested}
                 onLoadArchive={() => void loadStaticArchive()}
               />
             )}
@@ -712,11 +707,9 @@ function EmptyState({
   onCreateComparison,
   liveScanEnabled,
   staticExport,
-  staticReports,
-  staticReportsError,
+  archive,
   homepageDiscovery,
   corpusHighlights,
-  archiveRequested,
   onLoadArchive
 }: {
   rowMarks: Record<string, ReactNode>;
@@ -729,17 +722,16 @@ function EmptyState({
   onCreateComparison: (comparison: LoadedReport) => void;
   liveScanEnabled: boolean;
   staticExport: boolean;
-  staticReports: StaticReportManifestEntry[] | null;
-  staticReportsError: string | null;
+  archive: ArchiveState;
   homepageDiscovery: HomeLibrary | null;
   corpusHighlights: CorpusHighlights | null;
-  archiveRequested: boolean;
   onLoadArchive: () => void;
 }) {
   const latestReport = homepageDiscovery?.latestReport ?? null;
   const highlights =
     corpusHighlights && corpusHighlights.attemptedSiteCount > 0 ? corpusHighlights : null;
   const archiveToolsRef = useRef<HTMLElement | null>(null);
+  const archiveRequested = archive !== null;
 
   useEffect(() => {
     if (archiveRequested) archiveToolsRef.current?.focus();
@@ -816,19 +808,20 @@ function EmptyState({
             Embedded requests may be missing.{" "}
             <a href="https://github.com/iAnonymous3000/site-behavior-lab/blob/main/docs/pagegraph-adapter.md">PageGraph format and metadata</a>.
           </p>
-          {staticExport && archiveRequested && (
+          {staticExport && archive && (
             <section aria-label="Saved-report tools" ref={archiveToolsRef} tabIndex={-1}>
-              <Suspense fallback={<p className="muted" role="status">Loading saved-report tools…</p>}>
-                <LazyStaticReportGallery
-                  reports={staticReports}
-                  error={staticReportsError}
-                  onRetry={() => {
-                    archiveToolsRef.current?.focus();
-                    onLoadArchive();
-                  }}
-                  onCreateComparison={onCreateComparison}
-                />
-              </Suspense>
+              {archive === "loading" ? <p className="muted" role="status">Loading saved-report tools…</p>
+                : "error" in archive ? (
+                  <div className="static-gallery-empty">
+                    <span role="alert">{archive.error}</span>
+                    <button className="secondary-button" type="button" onClick={() => {
+                      archiveToolsRef.current?.focus();
+                      onLoadArchive();
+                    }}>
+                      Retry saved-report tools
+                    </button>
+                  </div>
+                ) : <archive.Gallery reports={archive.reports} onCreateComparison={onCreateComparison} />}
             </section>
           )}
         </div>

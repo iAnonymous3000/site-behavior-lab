@@ -29,7 +29,7 @@ function mountSearch(snapshot: unknown, name = "CorpusExplorerV3") {
       filterStaticCorpusSnapshotV3
     },
     "./ReportViewV3": { ReportViewV3: ({ embedded }: { embedded?: boolean }) => embedded ? "Embedded report" : "Standalone report" }
-  }, ["./useCorpusSearchV3", "./useLoadMoreV3"]);
+  }, ["./useCorpusSearchV3", "./useLoadMoreV3", "../../investigate/use-leave-warning"]);
 }
 
 /**
@@ -240,7 +240,7 @@ test("the static explorer without a scanner links to published JSON and omits li
   const row = makeIndexedRow(1);
   const view = mountWithHooksV3("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", { initialItems: [row] }, {
     "@/app/client-runtime": { STATIC_EXPORT: true, LIVE_SCAN_API_BASE: "", STATIC_BASE_PATH: "/lab" }
-  }, ["./useCorpusSearchV3", "./useLoadMoreV3"]);
+  }, ["./useCorpusSearchV3", "./useLoadMoreV3", "../../investigate/use-leave-warning"]);
   const markup = view.render();
   assert.ok(markup.includes(`href="/lab/v3/reports/${row.reportId}.json"`));
   assert.doesNotMatch(markup, /<form|Plan visit|\/v3\/sites\//);
@@ -383,7 +383,7 @@ test("form submission by keyboard respects health, operator access and an in-fli
   assert.equal(requests.length, 0);
   const first = confirmScan(view);
   const repeated = confirmScan(view);
-  assert.match(view.render(), /The scanner is visiting the page/);
+  assert.match(view.render(), /Keep this tab open until the visit finishes.*open in a new tab/);
   scan.resolve(new Response(null, { status: 429 }));
   await Promise.all([first, repeated]);
   assert.equal(requests.length, 1);
@@ -456,7 +456,7 @@ test("the explorer can retry a failed viewer chunk without losing the unlisted l
           `Recovered ${report.reportId} with ${expiresAt}`;
       }
     }
-  }, ["./useCorpusSearchV3", "./useLoadMoreV3"]);
+  }, ["./useCorpusSearchV3", "./useLoadMoreV3", "../../investigate/use-leave-warning"]);
   t.after(() => view.unmount());
   await view.waitFor(m => m.includes("Plan visit"), "available scanner");
   changeScanInput(view, "url", "example.org");
@@ -693,7 +693,7 @@ test("DeepCorpusSection keeps loading through snapshot fallback, avoids false ze
         filterStaticCorpusSnapshotV3: () => []
       }
     },
-    ["./useCorpusSearchV3", "./useLoadMoreV3"]
+    ["./useCorpusSearchV3", "./useLoadMoreV3", "../../investigate/use-leave-warning"]
   );
   outageView.render();
   t.mock.timers.tick(150);

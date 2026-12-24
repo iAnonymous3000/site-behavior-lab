@@ -11,6 +11,15 @@ export const CLIENT_FETCH_OPERATION_TIMEOUT_MS = 30_000;
 export const MAX_DIRECTORY_JSON_BYTES = 8 * 1024 * 1024;
 export const MAX_CORPUS_STATS_JSON_BYTES = 1024 * 1024;
 
+// Preserve application and policy messages. Browser, storage and chunk errors
+// can contain internal paths and URLs that do not help someone retry.
+export function clientReadMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback;
+  const code = (error as { code?: unknown }).code;
+  return error.name === "Error" || (typeof code === "string" && code.startsWith("client-"))
+    ? error.message || fallback : fallback;
+}
+
 export type ClientFetchTimeoutPhase = "connect" | "operation";
 
 export class ClientFetchTimeoutError extends Error {

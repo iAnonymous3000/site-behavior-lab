@@ -535,3 +535,11 @@ body:has(.da) .skip-link:focus {
     padding-top: 22px;
   }
 }
+
+/* Keep the archived links and disclosure available without a running client. */
+@media (scripting: none) {
+  .da.da [data-needs-script],
+  .da.da .scan-panel > :is(.scan-address, .run-mode-row, .scan-followups) {
+    display: none !important;
+  }
+}

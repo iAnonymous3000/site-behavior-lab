@@ -60,13 +60,10 @@ test("mutable report and comparison reads are fenced by latest-operation ownersh
 
 test("a failed archive read remains retryable instead of becoming an empty success", () => {
   const app = source("app/site-behavior-app.tsx");
-  const gallery = source("app/_components/static-gallery.tsx");
-
-  assert.doesNotMatch(app, /onError:[\s\S]{0,300}setStaticReports\(\[\]\)/);
-  assert.match(app, /onError:[\s\S]{0,300}setStaticReports\(null\)/);
-  assert.match(gallery, /<span role="alert">\{error\}<\/span>/);
-  assert.match(gallery, /Retry saved-report tools/);
-  assert.match(gallery, /onClick=\{onRetry\}/);
+  assert.match(app, /archiveOperation\.run\([\s\S]{0,180}import\("\.\/_components\/static-gallery"\)/);
+  assert.match(app, /onError: error => setArchive\(\{\s*error: clientReadMessage/);
+  assert.match(app, /<span role="alert">\{archive\.error\}<\/span>/);
+  assert.match(app, /onClick=\{\(\) => \{\s*archiveToolsRef\.current\?\.focus\(\);\s*onLoadArchive\(\);[\s\S]{0,70}Retry saved-report tools/);
 });
 
 test("the server-rendered directory does not add a redundant client fetch layer", () => {

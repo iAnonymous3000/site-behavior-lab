@@ -5,7 +5,7 @@ import { useEffect } from "react";
 /** Best effort only. Page exits still clear the tab, even when the browser skips its warning. */
 export function useLeaveWarning(dirty: boolean) {
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || typeof window === "undefined") return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;

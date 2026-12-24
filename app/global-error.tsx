@@ -16,9 +16,10 @@ import "./_design/base.css";
  * base-path deployment; that helper only reads build-time inlined constants,
  * so it cannot itself be a casualty of whatever broke the layout.
  */
-export default function GlobalError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function GlobalError() {
   return (
     <html lang="en">
+      <head><title>Page could not load · Site Behavior Lab</title></head>
       <body>
         <main className="app-shell route-state-shell da">
           <section className="side-card route-state-card" role="alert" aria-labelledby="global-error-title">
@@ -29,11 +30,11 @@ export default function GlobalError({ reset }: { error: Error & { digest?: strin
             <p className="eyebrow">Site Behavior Lab could not load</p>
             <h1 id="global-error-title">The page failed before it could be displayed.</h1>
             <p>
-              Retry once. If the page still fails, the evidence library is unaffected: every published report stays
-              readable from the public directory.
+              Retry reloads this page and can clear unsaved work. Published reports are separate files
+              and may still be readable from the public directory.
             </p>
             <div className="route-state-actions">
-              <button className="primary-button" type="button" onClick={reset}>Retry</button>
+              <button className="primary-button" type="button" onClick={() => window.location.reload()}>Retry</button>
               <a className="secondary-button" href={staticAssetPath("/")}>Scanner home</a>
               <a className="ghost-button" href={staticAssetPath("/directory/")}>Browse reports</a>
             </div>
