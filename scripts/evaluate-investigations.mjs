@@ -10,6 +10,14 @@ import { bool, check, distinct, list, number, object, oneOf, optional, text } fr
 const methods = ["assistant", "lab", "combined"];
 const verdicts = ["supported", "contradicted", "unresolved"];
 const max = 300;
+
+// Print only fixed stage and packet names. Parser messages, filenames,
+// case IDs and checkpoint values can all contain private material.
+let context = "the input and unused output directory";
+function verifyCheckpoint(actual, pin) {
+  context = "the independent checkpoint";
+  check(actual === pin);
+}
 const digest = obj => createHash("sha256").update(JSON.stringify(obj)).digest("hex");
 const hash = text(/^[a-f0-9]{64}$/);
 const code = text(/^[a-zA-Z0-9_-]{1,50}$/);
@@ -55,8 +63,11 @@ function answers(plan, read) {
   return methods.flatMap(method => {
     const submitted = object({ method: oneOf(method), items: list(output, max) })(read(method));
     return byId(submitted.items, cases).map(row => {
-      check(row.seconds <= plan.budget.seconds && row.visits <= plan.budget.visits &&
-        row.modelTokens <= (method === "lab" ? 0 : plan.budget.modelTokens));
+      if (row.seconds > plan.budget.seconds || row.visits > plan.budget.visits ||
+          row.modelTokens > (method === "lab" ? 0 : plan.budget.modelTokens)) {
+        context = `the answer budget in ${method}.json`;
+        check(false);
+      }
       return { method, ...row };
     });
   });
@@ -137,24 +148,31 @@ function load(path) {
 }
 function run(stage, dir, pin) {
   const name = file => join(dir, file + ".json");
-  const read = file => load(name(file));
+  const read = file => {
+    context = `the fields and IDs in ${file}.json`;
+    return load(name(file));
+  };
   const save = (file, value) => {
+    context = `size and an unused output path for ${file}.json`;
     const bytes = JSON.stringify(value, null, 2) + "\n";
     check(Buffer.byteLength(bytes) <= limit);
     writeFileSync(name(file), bytes, { flag: "wx", mode: 0o600 });
   };
+  context = "the fields and IDs in plan.json";
   const plan = registration(stage === "freeze" ? load(pin) : read("plan"));
   distinct(plan.cases.map(c => c.id));
   distinct(plan.reviewers);
   check((plan.task === "interpretation") === (plan.budget.visits === 0));
   // The materials are kept in place so that private studies are never
   // silently copied into a review packet. Recheck each file at every stage.
+  context = "the materials directory and recorded file digests";
   const materialDir = join(stage === "freeze" ? dirname(pin) : dirname(dir), "materials");
   for (const row of plan.cases) {
     const bytes = bytesAt(join(materialDir, row.id + ".json"));
     check(createHash("sha256").update(bytes).digest("hex") === row.materialsSha256);
   }
   if (stage === "freeze") {
+    context = "an unused output directory beside the plan";
     check(resolve(dirname(pin)) === resolve(dirname(dir)));
     mkdirSync(dir, { mode: 0o700 });
     save("plan", plan);
@@ -165,8 +183,9 @@ function run(stage, dir, pin) {
     });
     return digest(plan);
   }
+  context = "the independent checkpoint";
   hash(pin);
-  if (stage === "lock") check(digest(plan) === pin);
+  if (stage === "lock") verifyCheckpoint(digest(plan), pin);
   const references = labels(plan, read);
   const fixed = digest({ plan, references });
   if (stage === "lock") {
@@ -178,7 +197,7 @@ function run(stage, dir, pin) {
     });
     return fixed;
   }
-  if (stage === "blind") check(fixed === pin);
+  if (stage === "blind") verifyCheckpoint(fixed, pin);
   const outputs = answers(plan, read);
   const tokens = stage === "blind" ? outputs.map(() => randomUUID()) : distinct(list(code, 3*max)(read("private-map")));
   check(tokens.length === outputs.length);
@@ -201,7 +220,8 @@ function run(stage, dir, pin) {
   }
   const blinded = read("responses");
   const locked = lockResponses(blinded);
-  check(stage === "score" && locked === pin);
+  verifyCheckpoint(locked, pin);
+  context = "the locked response rows in responses.json";
   const packet = byId(blinded, tokens, "token");
   outputs.forEach(({ id, verdict, answer, citations }, i) =>
     check(digest(packet[i]) === digest({ token: tokens[i], id, verdict, answer, citations })));
@@ -259,7 +279,7 @@ if (!["pilot", "exercise", "freeze", "lock", "blind", "score"].includes(stage) |
 } else {
   try { console.log(stage === "pilot" ? pilot(folder, input) : stage === "exercise" ? exercise(folder, input) : run(stage, folder, input)); }
   catch {
-    console.error("Evaluation stopped. Check the independent checkpoint, required fields, unique IDs, limits and unused output paths. See research/investigation-evaluation.md.");
+    console.error(`Evaluation stopped during ${stage}. Check ${context}. See research/investigation-evaluation.md.`);
     process.exitCode = 1;
   }
 }

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { countDetectorCases, evaluateV3Detectors } from "./v3-detector-evaluation";
 import * as beacons from "./v3/probes/beacons";
@@ -110,4 +113,14 @@ test("an unrelated endpoint misclassified without a named event still counts as 
   }]);
   const settings = evaluateV3Detectors().cases.find(row => row.id === "pixel-settings")!;
   assert.equal(countDetectorCases([settings]).falsePositive, 1);
+});
+
+test("the offline panel fingerprints loaded project code, including schema and decoders", () => {
+  const result = JSON.parse(execFileSync(process.execPath, ["scripts/evaluate-v3-detectors.mjs"], { encoding: "utf8" }));
+  assert.deepEqual(result.cases, JSON.parse(JSON.stringify(evaluateV3Detectors().cases)));
+  for (const name of ["lib/v3/schema.ts", "lib/v3-detector-evaluation.ts", "lib/multipart-form-data.ts", "lib/strict-json.ts"]) {
+    assert.equal(result.sourceSha256[name], createHash("sha256").update(readFileSync(name)).digest("hex"));
+    assert.match(result.compiledSha256[name.replace(/\.ts$/, ".js")], /^[0-9a-f]{64}$/);
+  }
+  assert.ok(!Object.keys(result.sourceSha256).some(name => name.includes(".test.") || !name.startsWith("lib/")));
 });

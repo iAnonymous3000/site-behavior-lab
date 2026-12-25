@@ -71,12 +71,18 @@ test("the blinded comparison pins evidence, keeps every output and counts an uns
   });
   const save = (name: string, value: unknown) => writeFileSync(join(dir, name + ".json"), JSON.stringify(value));
   const read = (name: string) => JSON.parse(readFileSync(join(dir, "run", name + ".json"), "utf8"));
-  const run = (stage: string, pin: string, ok = true) => {
+  const run = (stage: string, pin: string, ok = true, expected?: RegExp) => {
     const result = spawnSync(process.execPath, ["scripts/evaluate-investigations.mjs", stage, join(dir, "run"), pin], { encoding: "utf8" });
     assert.equal(result.status, ok ? 0 : 1, result.stderr);
     if (ok) assert.match(result.stdout.trim(), /^[0-9a-f]{64}$/);
-    else assert.equal(result.stdout, "");
-    assert.doesNotMatch(result.stderr, /unproven accusation/);
+    else {
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, new RegExp("Evaluation stopped during " + stage));
+      if (expected) assert.match(result.stderr, expected);
+      assert.ok(!result.stderr.includes(dir));
+      assert.ok(!result.stderr.includes(pin));
+    }
+    assert.doesNotMatch(result.stderr, /unproven accusation|private-typo/);
     return result.stdout.trim();
   };
   const plan = { schema: "sbl-evaluation/2", scope: "rehearsal", task: "interpretation",
@@ -88,8 +94,10 @@ test("the blinded comparison pins evidence, keeps every output and counts an uns
   const a = { id: "signal", verdict: "supported", materialIssue: true, justification: "See /response." };
   const b = { id: "gap", verdict: "unresolved", materialIssue: false, justification: "No recording." };
   save("run/a", { reviewer: "first", items: [a, b] });
+  save("run/b", { reviewer: "second", items: [a, { ...b, verdict: "private-typo" }] });
+  run("lock", frozen, false, /in b\.json/);
   save("run/b", { reviewer: "second", items: [a, { ...b, verdict: "contradicted" }] });
-  run("lock", frozen, false);
+  run("lock", frozen, false, /in resolve\.json/);
   save("run/resolve", { reviewer: "adjudicator", items: [b] });
   const fixed = run("lock", frozen);
   const answer = { id: "signal", verdict: "supported", answer: "Response only", citations: ["/response"],
@@ -101,7 +109,7 @@ test("the blinded comparison pins evidence, keeps every output and counts an uns
   save("run/combined", { method: "combined", items: [answer, answer] });
   run("blind", fixed, false);
   save("run/combined", { method: "combined", items: [answer, { ...gap, visits: 1 }] });
-  run("blind", fixed, false);
+  run("blind", fixed, false, /answer budget in combined\.json/);
   save("run/combined", { method: "combined", items: [answer, gap] });
   const locked = run("blind", fixed);
   const responses = read("responses");
@@ -115,7 +123,7 @@ test("the blinded comparison pins evidence, keeps every output and counts an uns
   save("run/ratings", { reviewer: "adjudicator", items: items.slice(1) });
   run("score", locked, false);
   save("run/ratings", { reviewer: "adjudicator", items });
-  run("score", fixed, false);
+  run("score", fixed, false, /independent checkpoint/);
   save("run/ratings", { reviewer: "adjudicator", items: items.map((i: object) => ({ ...i, suspectedUnblinding: null })) });
   run("score", locked, false);
   save("run/ratings", { reviewer: "adjudicator", items });
@@ -125,7 +133,7 @@ test("the blinded comparison pins evidence, keeps every output and counts an uns
   run("score", locked, false);
   save("run/responses", responses);
   save("materials/signal", {response: 404});
-  run("score", locked, false);
+  run("score", locked, false, /materials directory/);
   save("materials/signal", {response: 204});
   run("score", locked);
   const result = read("tally");

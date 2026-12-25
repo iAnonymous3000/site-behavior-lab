@@ -21,7 +21,9 @@ npm run --silent test:v3:repeatability > "$out/repeats-again.json"
 ```
 
 Inspect the results and check each exit status. The detector command prints
-all outcomes. Its unit tests enforce the expected controls. The browser command
+all outcomes and fingerprints the project source and compiled modules loaded
+during that run. It excludes unrelated tests and third-party dependencies.
+Its unit tests enforce the expected controls. The browser command
 also exits unsuccessfully if a planned visit is missing, a complete report
 disagrees with the local server or either control fails. Neither command needs
 a Cloudflare account, a production target or a public scan.
