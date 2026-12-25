@@ -611,6 +611,11 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[], historicalRedir
             ...c,
             quote: redactProseString(c.quote, 220, sentinels)
           })),
+          ...(arm.policy.passagesForReview ? {
+            passagesForReview: arm.policy.passagesForReview.map(({ kind, quote, offset }) => ({
+              kind, offset, quote: redactProseString(quote, 220, sentinels)
+            }))
+          } : {}),
           mentionedEntities: arm.policy.mentionedEntities.map(name => scrubServiceName(name, sentinels)),
           unmentionedEntities: arm.policy.unmentionedEntities.map(name => scrubServiceName(name, sentinels)),
           ...(arm.policy.uncertainEntities ? {
@@ -722,7 +727,7 @@ export function assertNoUnredactedSecretsV3(report: ScanReportV3, sentinels: rea
   for (const arm of [report.leadArm, ...report.comparisonArms]) {
     assertCleanUrlField(arm.finalUrl, `arm ${arm.armId} finalUrl`);
     assertCleanUrlField(arm.policy?.url, `arm ${arm.armId} policy.url`);
-    for (const claim of arm.policy?.claims ?? []) {
+    for (const claim of [...(arm.policy?.claims ?? []), ...(arm.policy?.passagesForReview ?? [])]) {
       assertCleanProseUrls(claim.quote, `arm ${arm.armId} policy.claims.quote`);
     }
     assertCleanUrlField(arm.consent.interaction.frameUrl, `arm ${arm.armId} consent.interaction.frameUrl`);

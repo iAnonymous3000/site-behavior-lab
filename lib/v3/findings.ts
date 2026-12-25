@@ -4,10 +4,19 @@
  * responses, and cannot be joined to individual redacted requests by time. */
 import { isThirdParty } from "../domain-utils";
 import { armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "./count-format";
-import { visitFirstPartyV3 } from "./entity-evidence";
+import { findingDestination } from "./evidence-links";
+import { relatedReview } from "./cases/related";
+import { canCheckPolicyNames, coverageGaps, families, hasPolicyText } from "./coverage";
+import { readerNoticesV3 } from "./reader-notices";
+import { timingDescription, visitTiming } from "./visit-timing";
+import { reportSiteDomainV3, visitFirstPartyV3 } from "./entity-evidence";
+import { requestBreakdown } from "./request-breakdown";
 import { qualifyRecordedVisitV3 } from "./page-subject";
-import { resolveArmComparisonsV3 } from "./scanner/summary";
-import { beaconEvidenceIssueV3, completedPhaseV3, getContactIdentifierCategoriesV3, visitEvidenceGapsV3, type ReportHighlightV3, type ScanArmV3, type ScanReportV3 } from "./schema";
+import { buildReportHighlightsV3, resolveArmComparisonsV3 } from "./scanner/summary";
+import {
+  REQUIRED_PROBES, beaconEvidenceIssueV3, completedPhaseV3, formatProbeNameV3, formatProbeReasonV3,
+  getContactIdentifierCategoriesV3, visitEvidenceGapsV3, type ReportHighlightV3, type ScanArmV3, type ScanReportV3
+} from "./schema";
 import { investigationQuestions } from "./investigation-questions";
 import { typingEvidenceV3 } from "./typing-evidence";
 
@@ -33,7 +42,8 @@ export function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlig
       leadId: undefined, visible, remaining: visible
     };
   }
-  const lead = failure ?? visible.find(({ id }) => id !== "older-scanner-withheld") ?? visible[0];
+  const lead = failure ?? visible.find(({ id, category }) => id !== "older-scanner-withheld" && category !== "policy")
+    ?? visible.find(h => h.category !== "policy");
   return {
     leadId: lead?.id,
     title: lead?.title ?? "This visit produced no summary finding.",
@@ -49,6 +59,8 @@ export function printedFindings(arm: ScanArmV3, highlights: readonly ReportHighl
 }
 
 export const TRACKING_SCOPE = "The tracking count covers classified third-party requests. Same-site analytics are counted separately.";
+export const PARTY_SCOPE = "Third-party means a different registrable domain from the page reached. The same organization may own both domains.";
+export const SINGLE_PAIR_LIMIT = "Normal variation was not measured. One visit per condition cannot establish why the counts differ.";
 export const BEACON_LIMIT = "A request pattern cannot establish who processed, stored or forwarded the data.";
 const EVENTS = ["page_view", "scroll", "scroll_depth", "form_start", "form_submit", "click", "user_engagement"] as const;
 
@@ -117,11 +129,34 @@ function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
   const thirdParty = measure(arm.summary.thirdPartyRequests, !network.label, eligible && !network.partial);
   const blocked = arm.network.filter(r => r.shields.blocked).length;
   const typed = typingEvidenceV3(arm);
+  // Never accept saved highlight text or details with page-supplied
+  // names. Only regenerated titles, built from counts and fixed labels,
+  // belong in a portable findings file.
+  const { leadId, title } = visitFindings(arm, buildReportHighlightsV3(
+    arm, report.canonicalDomain, undefined, report.provenance.engineVersions.entityCatalogDigest
+  ));
+  const section = findingDestination(leadId)[0];
+  const field = section === "beacons" ? "beacons" : section === "typing" ? "keystrokes" :
+    section === "aliases" ? "cnameCloaks" : section === "fingerprinting" ? "fingerprinting" :
+    section === "requests" ? "network" : "probes";
   const policy = arm.policy;
   const conditions = arm.conditions;
-  const policySupported = policy && countProbeStatusV3(arm.probes.policy) === "complete" &&
-    policy.truncated !== true && policy.textLength > 0 && eligible && conditions.policyCheck &&
-    completedPhaseV3(arm, "policy-check");
+  const probes = [...REQUIRED_PROBES, "adblockLists" as const].map(probe => {
+    const reading = arm.probes[probe];
+    return {
+      probe, status: countProbeStatusV3(reading) ?? null, reason: formatProbeReasonV3(reading?.reason),
+      omittedCount: reading?.omittedCount ?? null, path: reading ? path + "/probes/" + probe : null
+    };
+  });
+  const checks = families.map(check => ({ check, gaps: coverageGaps(arm, check) }));
+  const policySupported = canCheckPolicyNames(arm);
+  const readable = hasPolicyText(arm);
+  // Offsets locate the quote in a separately acquired normalized document.
+  // The findings file never needs to include the document or quote itself.
+  const passages = (field: "claims" | "passagesForReview") => (policy?.[field] ?? []).map(({ kind, offset }, index) => ({
+    topic: (["no-cookies","no-third-party-cookies","honors-gpc","no-selling-or-sharing"] as const)
+      .find(c => c === kind) ?? "other", offset: offset ?? null, path: path + "/policy/" + field + "/" + index
+  }));
   const answer = !consistent && allowed ? "The report lacks sufficient host evidence for its analytics counts." : sameSiteRequests
     ? (blocked && !network.label ? "The browser blocked traffic and still recorded same-site analytics patterns."
       : tracked === 0 ? "Same-site analytics appeared alongside a zero third-party tracking count."
@@ -133,7 +168,10 @@ function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
     : "No analytics message was decoded. The third-party tracking count is unknown.";
   const cookie = armCountDisplayV3(arm,"cookies");
   return {
-    visit: i + 1, path, answer, eligible, questions: investigationQuestions(arm,path,eligible),
+    visit: i + 1, path, answer, eligible, lead: { id: leadId ?? null, title, path: path + "/" + field },
+    questions: investigationQuestions(arm,path,eligible),
+    probes, checks, timing: visitTiming(arm, i ? report.leadArm : undefined),
+    requestBreakdown: requestBreakdown(arm, reportSiteDomainV3(report, arm)),
     gpcRequested: conditions.gpcEnabled === true, gpcInPage: arm.gpcPageReadback === true ? true :
       arm.gpcPageReadback === false ? false : null,
     shields: conditions.shieldsMode === "standard" || conditions.shieldsMode === "aggressive" ? conditions.shieldsMode : "off",
@@ -146,10 +184,17 @@ function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
     clicked: arm.consent.interaction.clicked === true ? true : countProbeStatusV3(arm.probes.consent) === "complete" &&
       completedPhaseV3(arm, "consent-choice") ? false : null,
     typed: typed.exercised, inputMatches: typed.observed || (typed.covered && eligible ? 0 : null), inputComplete: typed.covered && eligible,
-    policy: policy ? { complete: Boolean(policySupported), claims: (policySupported ? policy.claims : []).map(({ kind }, index) => ({
-        topic: (["no-cookies","no-third-party-cookies","honors-gpc","no-selling-or-sharing"] as const)
-          .find(c => c === kind) ?? "other", path: path + "/policy/claims/" + index
-      })) } : null,
+    policy: policy ? {
+      complete: policySupported, readable, truncated: policy.truncated === true,
+      textSha256: policy.textSha256 ?? null,
+      claims: readable ? passages("claims") : [],
+      review: [...(readable ? [] : passages("claims")), ...passages("passagesForReview")],
+      names: {
+        matched: policySupported ? policy.mentionedEntities.length : null,
+        unmatched: policySupported ? policy.unmentionedEntities.length : null,
+        inconclusive: policy.uncertainEntities?.length ?? 0
+      }
+    } : null,
     evidence: ["network","beacons","probes","cookies","consent/interaction","keystrokes","policy","summary"].map(k => path + "/" + k)
   };
 }
@@ -170,19 +215,28 @@ function comparisonAnswer(a: VisitFinding, b: VisitFinding) {
 
 export function findingsV3(report: ScanReportV3) {
   const visits = [report.leadArm, ...report.comparisonArms].map((a, i) => describeArm(report, a, i));
-  const comparisons = resolveArmComparisonsV3(report).map(({delta}, i) => {
+  const comparisons = resolveArmComparisonsV3(report).map(({delta, reason}, i) => {
     const first = visits[0], next = visits[i + 1];
     const supported = delta && delta.beaconsDelta !== null && first.analytics.complete && next.analytics.complete;
     return {
       visit: i + 2, comparable: Boolean(delta), answer: supported ? comparisonAnswer(first, next) : null,
+      reason, variationMeasured: false,
+      delta: delta && {
+        axis: delta.axis, requests: delta.requestsDelta, thirdPartyRequests: delta.thirdPartyRequestsDelta,
+        thirdPartyDomains: delta.thirdPartyDomainsDelta, cookies: delta.cookiesDelta,
+        beaconPlatforms: delta.beaconsDelta, entitiesWithheld: Boolean(delta.entitiesWithheld)
+      },
       evidence: [first.path + "/beacons", next.path + "/beacons", "/comparisons"]
     };
   });
   return {
     schema: "sbl-visit-findings/1" as const, visits, comparisons,
-    limits: [TRACKING_SCOPE, BEACON_LIMIT,
+    interpretationVersion: 2, review: relatedReview(report), notices: readerNoticesV3(report, true),
+    limits: [PARTY_SCOPE, TRACKING_SCOPE, BEACON_LIMIT,
       "Counts describe recorded observations. Null means withheld. A partial positive is a lower bound.",
-      "Each condition is a separate visit. Timing and page differences can change results.",
+      "A recorded request does not confirm delivery. Network snapshots exclude later activity and the policy visit.",
+      "A policy name search covers one document. An unmatched name cannot establish nondisclosure or noncompliance.",
+      SINGLE_PAIR_LIMIT,
       "These visits do not test whether a saved refusal survives a reload or whether an identifier was reused."]
   };
 }
@@ -199,17 +253,32 @@ export function visitSentence(v: VisitFinding) {
 }
 
 /** Only authored text and numeric evidence pointers enter Markdown. */
-export function findingsMarkdown(report: ScanReportV3) {
-  const f = findingsV3(report);
+export function findingsMarkdown(report: ScanReportV3, options: {
+  includeNotices?: boolean; includeBaselineLead?: boolean; interpretation?: ReturnType<typeof findingsV3>
+} = {}) {
+  const f = options.interpretation ?? findingsV3(report);
+  const arms = [report.leadArm, ...report.comparisonArms];
   return [
     "## Did analytics requests use the site's own domains?", "",
     ...f.visits.map(v => "- Visit " + v.visit + " · " + visitSentence(v) +
       " See `" + v.path + "/beacons` and `" + v.path + "/network`."),
-    ...f.comparisons.map(c => "- Visit 1 and visit " + c.visit + " · " + (c.answer ?? "Analytics comparison withheld.")),
-    "", TRACKING_SCOPE, BEACON_LIMIT, "These comparisons cannot establish what happened after saving a refusal and reopening the page.",
+    ...f.comparisons.map(c => "- Visit 1 and visit " + c.visit + " · " +
+      (c.answer ?? (c.reason ? "Comparison withheld because " + c.reason + "." : "Analytics comparison withheld."))),
+    "", ...f.limits, ...(options.includeNotices === false ? [] : f.notices),
+    ...(f.review ? ["", f.review.finding + " " + f.review.limit + " [Read the document review](https://sitebehavior.org" + f.review.path + ")"] : []),
     "",
     ...f.visits.flatMap(v => [
       "## Visit " + v.visit + " · Questions to check", "",
+      ...(v.visit === 1 && options.includeBaselineLead === false ? [] : [v.lead.title + " · See `" + v.lead.path + "`.", ""]),
+      "Visit " + v.visit + timingDescription(arms[v.visit - 1], v.visit > 1 ? arms[0] : undefined), "",
+      ...(v.requestBreakdown?.largest.length ? [
+        "Top final domains by recorded third-party request count. Each pointer identifies one example row.", "",
+        ...v.requestBreakdown.largest.map(g => "- " + g.rows + " of " + v.requestBreakdown!.recorded +
+          " · `" + v.path + "/network/" + g.index + "/registrableDomain`"), ""
+      ] : []),
+      ...v.probes.filter(p => p.status !== "complete").map(p =>
+        "- " + formatProbeNameV3(p.probe) + " · " + (p.status ?? "not recorded") + (p.reason ? " · " + p.reason : "")),
+      "",
       ...v.questions.flatMap(q => ["### " + q.question, "", q.answer + " " + q.limit,
         "", "Evidence · " + q.evidence.map(p => "\u0060" + p + "\u0060").join(" · "), ""])
     ])

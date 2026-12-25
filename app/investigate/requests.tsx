@@ -1,3 +1,4 @@
+import { serviceLabelV3 } from "@/lib/v3/policy-names";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { plural } from "@/lib/text-format";
 import {
@@ -50,7 +51,7 @@ function Details({ row, search, arm }: { arm: ScanArmV3; row: InspectionRow; sea
       </li>
     </ol>
     <dl className={s.facts}>
-      <dt>Service</dt><dd>{entity ? label(entity.entity) : "No label"}
+      <dt>Service</dt><dd>{entity ? label(serviceLabelV3(entity.entity, request)) : "No label"}
         {entity && <div className={s.muted}>{label(entity.parentOrg)} · {label(entity.category)} · {label(entity.confidence)}</div>}</dd>
       <dt>Filter list</dt><dd>{shields.matched ? label(shields.list) || "Match recorded" : "No match recorded"}
         {shields.exception && " · exception"}{shields.blocked && " · blocked"}</dd>

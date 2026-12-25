@@ -268,7 +268,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </li>
           <li>
             <strong>Scroll.</strong> Unless this step is off, the scanner requests scrolls to 35%, 70%, and 100%
-            of the initial document height, pausing 200 milliseconds at each step, and then waits 1.2 seconds.
+            of the initial document height, pausing 200 milliseconds at each step, and then waits two seconds.
+            Before <code>sbl-v3.34.0</code> that wait was 1.2 seconds. The same wait applies to both
+            conditions so extra requests cannot extend one side of a comparison. A visit can end
+            while new requests are still starting.
             The targets stay fixed if the page grows. From <code>sbl-v3.6.0</code>, the original document must
             acknowledge all three commands and a final check within five seconds.
             <p>
@@ -436,7 +439,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             The organization and region are estimates. A filter-list match with no catalog entry keeps a
             domain label. Third-party counts follow registrable domain boundaries, so an asset host can count
             even if it shares an owner with the site. A catalog match alone cannot establish tracking intent.
-            Archived visits use the catalog digest recorded at capture when that version is available.
+            Archived visits use the catalog digest recorded at capture when that version is available.{" "}
+            <a href="https://github.com/iAnonymous3000/site-behavior-lab/blob/main/docs/v3-service-labels.md#checking-a-domain-group" rel="noreferrer">
+              Reproduce four domain counts from the recorded requests
+            </a>.
           </li>
           <li>
             <strong>Analytics and advertising beacons.</strong> Requests in recognized protocols, including GA4,

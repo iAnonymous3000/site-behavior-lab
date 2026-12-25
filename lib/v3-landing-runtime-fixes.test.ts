@@ -1018,7 +1018,7 @@ for (const outcome of ["recovery", "second disconnect", "caller cancellation"] a
       assert.ok(id <= 2, "more than one replay");
       return createMockSharedBrowser({ id, onNewContext: async () => assert.fail("unexpected browser context") });
     });
-    const attempts: string[] = [];
+    const attempts: { browserId: number; armId: string; attempt?: number; launchOrder?: number }[] = [];
     const deadlines = new Set<number>();
     const cacheSizes: number[] = [];
     // Exercise the real batch, browser replacement and report assembly. One
@@ -1026,11 +1026,12 @@ for (const outcome of ["recovery", "second disconnect", "caller cancellation"] a
     t.mock.method(armRunner, "runScanArmV3", async (options: armRunner.RunArmOptionsV3) => {
       const { armId, conditions, sharedCaches, scanDeadlineAtMs } = options;
       const browser = options.browser as MockSharedBrowser;
-      attempts.push(`${browser.id}/${armId}`);
+      attempts.push({ browserId: browser.id, armId, attempt: options.attempt, launchOrder: options.launchOrder });
       assert.ok(sharedCaches && scanDeadlineAtMs);
       deadlines.add(scanDeadlineAtMs);
       cacheSizes.push(sharedCaches.cnameByHost.size);
-      if (armId === "baseline") {
+      // The first visit seeds the cache regardless of the assigned condition.
+      if (options.launchOrder === 1) {
         sharedCaches.cnameByHost.set("shop.example", Promise.resolve({ chain: [], terminated: true }));
       }
       if (browser.id === 1 && armId === "gpc-enabled") await finishSibling.promise;
@@ -1078,7 +1079,11 @@ for (const outcome of ["recovery", "second disconnect", "caller cancellation"] a
     }
     const ids = outcome === "caller cancellation" ? [1] : [1, 2];
     assert.equal(launches(), ids.length);
-    assert.deepEqual(attempts, ids.flatMap((id) => [`${id}/baseline`, `${id}/gpc-enabled`, `${id}/consent-accept`]));
+    const order = attempts.slice(0, 3).map(a => a.armId);
+    assert.deepEqual(order.toSorted(), ["baseline", "consent-accept", "gpc-enabled"]);
+    assert.deepEqual(attempts, ids.flatMap(id => order.map((armId, index) => ({
+      browserId: id, armId, attempt: id, launchOrder: index + 1
+    }))), "a replacement must replay every visit once in the original assignment");
     assert.equal(deadlines.size, 1, "recovery reset the deadline");
     assert.deepEqual(cacheSizes, ids.flatMap(() => [0, 1, 1]), "cache sharing crossed attempt boundaries");
   });

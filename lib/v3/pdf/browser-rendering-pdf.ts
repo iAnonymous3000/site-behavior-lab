@@ -6,6 +6,7 @@
  * are cached by renderer version, report ID and digest.
  */
 
+import { serviceLabelV3 } from "../policy-names";
 import { REPORT_USE_PARAGRAPH } from "../../claim-boundary";
 import { ReportPdfUnavailableError } from "../../report-pdf-unavailable";
 import { SITE_SCOPE_CAVEAT } from "../../site-navigation";
@@ -16,11 +17,11 @@ import { readUpstreamV3, UpstreamHttpErrorV3 } from "../runtime/upstream-respons
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingSummaryV3 } from "../typing-evidence";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
-import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence, printedFindings } from "../findings";
+import { BEACON_LIMIT, PARTY_SCOPE, TRACKING_SCOPE, findingsV3, visitSentence, printedFindings } from "../findings";
 import { readerNoticesV3 } from "../reader-notices";
 import { toPublicScanReportV3 } from "../public-report";
 import { redactScanReportV3, snapshotStoredReportV3, storedReportV3Digest } from "../redaction";
-import { describeConsentEvidenceV3, rejectControlLabelV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
+import { describeConsentEvidenceV3, rejectControlLabelV3, describeUnknownStorageSizesV3, printPolicyEvidence } from "../report-evidence";
 import { trackingCountDisplayV3, armCountDisplayV3, countProbeStatusV3, formatEntityCountsV3 } from "../count-format";
 import { UNCONFIRMED_DELIVERY_NOTE_V3 } from "../summary-evidence";
 import {
@@ -183,7 +184,8 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
   const arm = report.leadArm;
   const s = arm.summary;
   const comparison = describeVisitComparisonsV3(report);
-  const excerpts = policyExcerptsV3(arm);
+  const interpretation = findingsV3(report);
+  const review = interpretation.review;
   const version = report.provenance.scannerVersion;
   const baseline = coverageForVisit(arm, version);
   const footer = `<footer>
@@ -220,7 +222,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
   const entityRows = s.topEntities
     .map(
       (e) =>
-        `<tr><td>${esc(e.entity)}</td><td>${esc(e.parentOrg)}</td><td>${esc(e.category)}</td><td class="num">${esc(network.format(e.requests))}</td><td class="num">${esc(network.format(e.domains))}</td></tr>`
+        `<tr><td>${esc(serviceLabelV3(e.entity))}</td><td>${esc(e.parentOrg)}</td><td>${esc(e.category)}</td><td class="num">${esc(network.format(e.requests))}</td><td class="num">${esc(network.format(e.domains))}</td></tr>`
     )
     .join("");
 
@@ -295,6 +297,7 @@ ${report.provenance.pageIdentityReduced ? "<p>The stored address omits parts of 
     <div class="meta">${comparison.rows.length ? "Baseline visit" : esc(comparison.summary)} · ${esc(comparison.baseline.description)}</div>
     ${comparison.rows.length ? "" : `<div class="meta">${esc(comparison.baseline.gpcEvidence)}</div>`}
   </header>${readerNoticesV3(report).map(note => `<p>${esc(note)}</p>`).join("")}
+  ${review ? `<p>${esc(review.finding)} ${esc(review.limit)} https://sitebehavior.org${esc(review.path)}</p>` : ""}
 
   <section class="grid">
     <div class="card"><div class="val">${esc(thirdPartyDomainsLabel)}</div><div class="lbl">Third-Party Domains</div></div>
@@ -304,8 +307,8 @@ ${report.provenance.pageIdentityReduced ? "<p>The stored address omits parts of 
   </section>${comparison.baseline.deliveryUnconfirmed ? `<p>${esc(UNCONFIRMED_DELIVERY_NOTE_V3)}</p>` : ""}
 
   <h2>Analytics across visits</h2>
-  <p>${esc(TRACKING_SCOPE)}</p>
-  ${findingsV3(report).visits.map(v => `<p>Visit ${v.visit} · ${esc(visitSentence(v))}</p>`).join("")}
+  <p>${esc(PARTY_SCOPE)} ${esc(TRACKING_SCOPE)}</p>
+  ${interpretation.visits.map(v => `<p>Visit ${v.visit} · ${esc(visitSentence(v))}</p>`).join("")}
   <p>${esc(BEACON_LIMIT)}</p>
 <h2>${comparison.rows.length ? "Baseline · " : ""}Key Observed Behaviors</h2>
 <ul class="hl-list">${findingList(arm, report.highlights)}</ul>
@@ -324,9 +327,7 @@ ${report.provenance.pageIdentityReduced ? "<p>The stored address omits parts of 
       : ""
   }
 
-  ${excerpts.length ? `<h2>Policy excerpts</h2>
-<p>These passages describe the policy. This visit cannot establish compliance.</p>
-  <ul>${excerpts.map((quote) => `<li>“${esc(quote)}”</li>`).join("")}</ul>` : ""}
+  ${printPolicyEvidence(arm, esc)}
 
 ${coverageBlock(1, baseline.html)}
 ${renderVisitComparisonsHtmlV3(comparison, esc)}

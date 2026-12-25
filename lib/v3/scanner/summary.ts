@@ -9,6 +9,7 @@
  */
 
 import { typingEvidenceV3, typingTransportLabelV3 } from "../typing-evidence";
+import { canCheckPolicyNames } from "../coverage";
 import {
   countThirdPartyTrackingRequestsV3,
   hasUnconfirmedDeliveryV3,
@@ -58,6 +59,7 @@ import {
   withholdConsentVerdictV3,
   isPreV323ScannerVersionV3,
   isPreV333ScannerVersionV3,
+  isPreV334ScannerVersionV3,
   confirmedWebSocketHostV3,
   isServerSideTaggingBeaconV3,
   isElevatedFingerprintDetectionV3,
@@ -681,10 +683,13 @@ export function buildReportHighlightsV3(
     }
   }
 
+  let policyLead: ReportHighlightV3 | undefined;
+  const original = publishedVersion !== undefined && isPreV334ScannerVersionV3(publishedVersion);
   if (
     leadArm.policy &&
     !leadArm.policy.truncated &&
     leadArm.policy.unmentionedEntities.length > 0 &&
+    (original || canCheckPolicyNames(leadArm)) &&
     isCompleteProbeV3(leadArm.probes.policy) &&
     isCompleteProbeV3(leadArm.probes.network) &&
     (historicalJson || isCompleteProbeV3(leadArm.probes.cname))
@@ -694,17 +699,23 @@ export function buildReportHighlightsV3(
     const names = missing.slice(0, 5).join(", ");
     const caveat = " The policy may use a different name or describe a category of services.";
     const detail = `Not found in ${leadArm.policy.url}: ${names}.`;
-    highlights.push({
+    policyLead = {
       id: "policy-unmentioned-entities",
-      severity: "medium",
+      severity: original ? "medium" : "info",
       category: "policy",
-      title: historicalJson
+      title: !original
+        ? `Check linked notices for ${count} unmatched service ${plural(missing.length, "name")}`
+        : historicalJson
         ? `${leadArm.policy.unmentionedEntities.length} observed tracking ${plural(leadArm.policy.unmentionedEntities.length, "company", "companies")} not found in the page that was read`
         : `The scanner did not find ${count} observed tracking ${plural(missing.length, "name")} in the policy page it read.`,
-      detail: historicalJson ? detail : detail.length + caveat.length <= MAX_HIGHLIGHT_DETAIL_CHARS_V3
+      detail: !original
+        ? `No match on the one page read for ${names}. A linked list may name the service.${caveat}`
+        : historicalJson ? detail : detail.length + caveat.length <= MAX_HIGHLIGHT_DETAIL_CHARS_V3
         ? detail + caveat
         : `The policy page did not name these observed services by any recognized name or alias. ${names}.${caveat}`
-    });
+    };
+    // Reproduce the original order only for byte-for-byte seed verification.
+    if (original) highlights.push(policyLead);
   }
 
   const thirdPartySockets = leadArm.websockets.filter(ws => ws.thirdParty);
@@ -788,6 +799,7 @@ export function buildReportHighlightsV3(
     });
   }
 
+  if (policyLead && !original) highlights.push(policyLead);
   return highlights;
 }
 

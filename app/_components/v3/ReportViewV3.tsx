@@ -9,13 +9,19 @@ import reportStyles from "./ReportViewV3.module.css";
 import { downloadReportFile, formatUtcTimestamp } from "./report-files";
 import { V3_REPORT_ID_RE } from "@/lib/v3/report-id";
 import { ResultStatusV3 } from "./ResultStatusV3";
+import { PolicyVerification } from "./PolicyVerification";
+import { RequestBreakdown } from "./RequestBreakdown";
+import { ReaderNotes } from "./ReaderNotes";
+import { publicLibraryUrl } from "@/lib/site-url";
+import { sha256Hex } from "@/lib/sha256";
+import { serviceLabelV3 } from "@/lib/v3/policy-names";
 import { formatDeltaV3 } from "@/lib/v3/count-format";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3, matchedWithoutBlockV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
 import {
   describeConsentEvidenceV3, rejectControlLabelV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3,
-  FINGERPRINT_COUNT_SCOPE_V3, SCRIPT_NAME_LIMIT_V3, policyExcerptsV3
+  FINGERPRINT_COUNT_SCOPE_V3, SCRIPT_NAME_LIMIT_V3, policyReading, printPolicyEvidence
 } from "@/lib/v3/report-evidence";
-import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence, visitFindings, printedFindings } from "@/lib/v3/findings";
+import { BEACON_LIMIT, PARTY_SCOPE, TRACKING_SCOPE, findingsV3, visitSentence, visitFindings, printedFindings } from "@/lib/v3/findings";
 import {
   evidenceHash, findingDestination, readEvidenceHash, tabForSection, type EvidenceSection, type EvidenceTab
 } from "@/lib/v3/evidence-links";
@@ -213,7 +219,7 @@ export function ReportViewV3({
     : `The scanner recorded ${network.format(s.totalRequests)} ${s.totalRequests === 1 ? "request" : "requests"}.`;
   const trackingLabel = (count: number) => lists.label
     ? `tracking ${lists.label.toLowerCase()}` : `${lists.format(count)} tracking`;
-  const policyExcerpts = policyExcerptsV3(activeArm);
+  const policy = policyReading(activeArm);
   const shields = activeArm.conditions.shieldsMode;
   const unmatchedBlocks = useMemo(() => activeArm.network.filter(row => matchedWithoutBlockV3(row, shields)).length,
     [activeArm, shields]);
@@ -244,7 +250,6 @@ export function ReportViewV3({
 
   const siteDomain = reportSiteDomainV3(report, activeArm);
   const catalogDigest = report.provenance.engineVersions.entityCatalogDigest;
-  const readerNotices = useMemo(() => readerNoticesV3(report), [report]);
   const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm, siteDomain, catalogDigest), [activeArm, siteDomain, catalogDigest]);
   const causalityRoots = useMemo(
     () => activeVisit.showCounts ? buildInitiatorCausalityTreeV3(activeArm, siteDomain, catalogDigest) : [],
@@ -301,8 +306,8 @@ export function ReportViewV3({
   const requestRows = useMemo(() => {
     const site = normalizeFirstPartyRegV3(siteDomain, activeArm.network);
     const services = requestServicesV3(activeArm, siteDomain, catalogDigest);
-    return activeArm.network.map((req) => ({
-      req,
+    return activeArm.network.map((req, index) => ({
+      req, index,
       related: services.get(req.id)?.filter(service => service.entity !== req.entity?.entity) ?? [],
       redirects: (req.redirectChain ?? []).map((url) => redactUrlV3(url)).filter(Boolean),
       hasThirdPartyRedirect: extractThirdPartyRedirectHopsV3(req, site).length > 0
@@ -327,6 +332,7 @@ export function ReportViewV3({
         redirects.some((url) => url.toLowerCase().includes(q)) ||
         related.some(service => service.entity.toLowerCase().includes(q) || service.parentOrg.toLowerCase().includes(q)) ||
         (req.entity?.entity.toLowerCase().includes(q) ?? false) ||
+        (req.entity && serviceLabelV3(req.entity.entity, req).toLowerCase().includes(q)) ||
         (req.entity?.parentOrg.toLowerCase().includes(q) ?? false) ||
         (req.shields.rule?.toLowerCase().includes(q) ?? false)
       );
@@ -539,9 +545,29 @@ export function ReportViewV3({
     }
   }
 
+  function localDownloadPlan() {
+    return precomputedDownloadPlan ?? planV3ReportDownload(toPublicScanReportV3(rawReport), { originalFile });
+  }
+
+  async function downloadLocalFindings() {
+    try {
+      const plan = localDownloadPlan();
+      // Bind to the exact bytes offered by the adjacent JSON action,
+      // including a BOM in a fallback file. Never upload a local report.
+      const sourceSha256 = plan.kind === "projected" ? sha256Hex(plan.content) :
+        Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await plan.file.arrayBuffer())),
+          b => b.toString(16).padStart(2, "0")).join("");
+      downloadReportFile(new Blob([JSON.stringify({ sourceSha256, root: "", ...privacy }) + "\n"],
+        { type: "application/json;charset=utf-8" }), "visit-findings.json");
+      setExportMessage("Keep the findings with the matching JSON download.");
+    } catch {
+      setExportMessage("Could not prepare findings. Keep the original JSON.");
+    }
+  }
+
   function downloadLocalJson() {
     if (typeof window === "undefined") return;
-    const plan = precomputedDownloadPlan ?? planV3ReportDownload(toPublicScanReportV3(rawReport), { originalFile });
+    const plan = localDownloadPlan();
     const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80);
     const blob =
       plan.kind === "original-fallback"
@@ -590,20 +616,41 @@ export function ReportViewV3({
                 Key Observed Behaviors{allArms.length > 1 ? ` (${activeArm.label})` : ""}
               </h2>
               <p className={styles.lede}>{findings.title}</p>
+              {activeVisit.showCounts && !network.label && s.thirdPartyRequests > 0 &&
+                <p className={styles.highlightDetail}>
+                  Third-party requests · <strong>{network.format(s.thirdPartyRequests)}</strong>
+                  {!cookies.label && s.cookiesTotal > 0 && <> · Cookies recorded · <strong>{cookies.format(s.cookiesTotal)}</strong></>}
+                </p>}
               <p className={styles.highlightDetail}>
                 {findings.explainContacts
-                  ? "These domains are outside the site the scanner visited. They can provide content, measure visits or serve ads."
+                  ? PARTY_SCOPE
                   : findings.detail}
               </p>
               {Boolean(observation.analytics.sameSiteRequests) &&
                 <p className={styles.highlightDetail}><strong>{visitSentence(observation)}</strong> {BEACON_LIMIT}</p>}
-              <p className={styles.subtitle}>{activeVisit.description.replace("GPC ", "Global Privacy Control ")}</p>
+              <p className={styles.subtitle}>{(activeVisit.configuration + activeVisit.redirects).replace("GPC ", "Global Privacy Control ")}</p>
               {activeVisit.deliveryUnconfirmed && <p className={styles.subtitle}>{UNCONFIRMED_DELIVERY_NOTE_V3}</p>}
             </div>
             <nav aria-label="Explore the evidence">
               {proof(findings.leadId, "finding")}
             </nav>
-            {readerNotices.map(note => <p key={note} className={styles.subtitle}>{note}</p>)}
+            {privacy.review && (
+              <p className={styles.highlightDetail}>
+                {privacy.review.finding} {privacy.review.limit}{" "}
+                <a className={styles.link} href={resolveV3StaticPageUrl(privacy.review.path, STATIC_BASE_PATH)}>
+                  Read the document review
+                </a>
+              </p>
+            )}
+            {activeVisit.scope && (
+              <details key={activeArmIndex} className={reportStyles.counts}>
+                <summary>Timing and capture limits{observation.timing.clocksDisagree ? " · clocks disagree"
+                  : observation.timing.networkCutoffMs === null ? " · cutoff unknown"
+                  : observation.timing.rowsStartedInFinalTwoSeconds ? " · activity near cutoff" : ""}</summary>
+                <p className={styles.highlightDetail}>{activeVisit.scope.replace(/^ · /, "")}</p>
+              </details>
+            )}
+            <ReaderNotes report={report} noteClass={styles.subtitle} disclosureClass={reportStyles.counts} />
             {findings.explainContacts && (
               <details className={reportStyles.counts}>
                 <summary>How the scanner classified these requests</summary>
@@ -649,6 +696,7 @@ export function ReportViewV3({
                     <button type="button" className={styles.btn} onClick={() => tryExport(downloadLocalJson, "Check that the JSON file downloaded before leaving.")}>
                       {isOriginalDownloadFallback ? "Download original JSON" : "Download JSON"}
                     </button>
+                    <button type="button" className={styles.btn} onClick={downloadLocalFindings}>Findings JSON</button>
                     <button type="button" className={styles.btn} onClick={() => tryExport(openLocalPrintView, "If no new tab opened, use Print / Save PDF to print from this tab.")}>
                       Print HTML
                     </button>
@@ -671,6 +719,10 @@ export function ReportViewV3({
                       JSON
                       <span className="visually-hidden"> (opens in a new tab)</span>
                     </a>
+                    <a href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}?view=findings`, LIVE_SCAN_API_BASE)}
+                      className={styles.btn} target="_blank" rel="noreferrer">
+                      Findings JSON<span className="visually-hidden"> (opens in a new tab)</span>
+                    </a>
                     <a
                       href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf?format=html`, LIVE_SCAN_API_BASE)}
                       className={styles.btn}
@@ -692,6 +744,9 @@ export function ReportViewV3({
                   </>
                 )}
               </div>
+              <p className={styles.subtitle}>
+                JSON preserves the evidence. Findings JSON includes current corrections, limits and the matching file hash.
+              </p>
               {localOnly
                 ? <p className={styles.subtitle} role="status">{exportMessage}</p>
                 : <p className={styles.subtitle}>If PDF is unavailable, open Print HTML and choose Save as PDF in your browser.
@@ -928,6 +983,11 @@ export function ReportViewV3({
           <p className={styles.subtitle}>
             {comparison.limits}
             {comparison.available > 0 ? " Differences are relative to the baseline. Blocked counts are totals for each visit." : ""}
+            {!localOnly && allArms.some(a => a.conditions.gpcEnabled !== allArms[0].conditions.gpcEnabled) && <>
+              {" "}<a className={styles.link} href={publicLibraryUrl("/investigate/live/#review=signals")}
+                target="_blank" rel="noreferrer">Plan repeated signal checks (new tab)</a> with permission.
+              This link carries no website or report ID.
+            </>}
           </p>
           <div className={styles.interventionGrid}>
             <button
@@ -1193,10 +1253,10 @@ export function ReportViewV3({
                 </div>
                 <div className={styles.causalityEntities}>
                   {root.entities.map((ent) => {
-                    const label = `${ent.entity} (${ent.parentOrg}) · ${ent.requests}` +
+                    const label = `${serviceLabelV3(ent.entity)} (${ent.parentOrg}) · ${ent.requests}` +
                       (!lists.label && ent.trackingRequests > 0 ? ` · ${trackingLabel(ent.trackingRequests)}` : "");
                     const chip = `${styles.chip} ${!lists.label && ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`;
-                    if (!ent.attributed) return <span key={ent.entity} className={chip}>{label}</span>;
+                    if (!ent.attributed || serviceLabelV3(ent.entity) !== ent.entity) return <span key={ent.entity} className={chip}>{label}</span>;
                     return (
                       <a
                         key={ent.entity}
@@ -1325,6 +1385,11 @@ export function ReportViewV3({
                 <> {unmatchedBlocks} recorded {unmatchedBlocks === 1 ? "row matched" : "rows matched"} the {shields} rules without a recorded block.</>
               )}
             </p>
+            <RequestBreakdown arm={activeArm} counts={observation.requestBreakdown} openRequest={index => {
+              clearRequestFilters();
+              setReqPage(Math.floor(index / PAGE_SIZE) + 1);
+              setArrival({ id: "v3-log-row-" + index });
+            }} />
             {!!activeArm.probes.network.preconnectionFailures && (
               <p>{activeArm.probes.network.preconnectionFailures} attempted requests failed before connection and are excluded from the log.</p>
             )}
@@ -1447,8 +1512,8 @@ export function ReportViewV3({
                   </tr>
                 </thead>
                 <tbody role="rowgroup">
-                  {pageRequests.map(({ req, redirects, related }) => (
-                    <tr key={req.id} role="row">
+                  {pageRequests.map(({ req, index, redirects, related }) => (
+                    <tr key={req.id} id={"v3-log-row-" + index} tabIndex={-1} role="row">
                       <td className={styles.mono} role="cell" data-label="Method / Status" headers="v3-log-0">
                         {req.method} {req.status ?? "-"}{req.preflightAnsweredLocally ? " (local permission check)" : ""}
                         {hasUnconfirmedDeliveryV3(req) && <div>Delivery unconfirmed</div>}
@@ -1470,7 +1535,7 @@ export function ReportViewV3({
                         {req.entity ? (
                           <>
                             <div>{req.thirdParty ? "Third-party" : "First-party"}</div>
-                            <strong>{req.entity.entity}</strong>
+                            <strong>{serviceLabelV3(req.entity.entity, req)}</strong>
                             <div style={{ color: "var(--a-slate)" }}>
                               {req.entity.parentOrg} · {req.entity.category}
                             </div>
@@ -1481,7 +1546,7 @@ export function ReportViewV3({
                           </span>
                         )}
                         {related.map(service => <div key={service.entity}>
-                          Redirect or site alias · <strong>{service.entity}</strong>
+                          Redirect or site alias · <strong>{serviceLabelV3(service.entity)}</strong>
                           {service.parentOrg !== service.entity && <> · {service.parentOrg}</>}
                         </div>)}
                       </td>
@@ -1742,7 +1807,7 @@ export function ReportViewV3({
                         </td>
                         <td>
                           {ws.thirdParty ? "Third-party" : "First-party"}
-                          {ws.entity ? ` · ${ws.entity.entity}` : ""}
+                          {ws.entity ? ` · ${serviceLabelV3(ws.entity.entity)}` : ""}
                         </td>
                         <td className={styles.mono}>{stageLabel(ws.phase)}</td>
                         <td className={styles.num}>
@@ -1898,7 +1963,7 @@ export function ReportViewV3({
                         <td className={styles.mono}>{c.host}</td>
                         <td className={styles.mono}>{c.cnameChain.join(" → ")}</td>
                         <td>
-                          {c.entity.entity} ({c.entity.parentOrg})
+                          {serviceLabelV3(c.entity.entity)} ({c.entity.parentOrg})
                         </td>
                         <td className={styles.num}>{c.requestCount === 0 ? "WebSocket only" : c.requestCount}</td>
                       </tr>
@@ -2043,17 +2108,22 @@ export function ReportViewV3({
                   {activeArm.policy.language ?? "unknown"}, {activeArm.policy.textLength} chars
                   {activeArm.policy.fromIframe ? ", discovered in iframe" : ""})
                 </div>
-                {policyExcerpts.length > 0 && (
+                <p>{policy.summary}</p>
+                {(policy.passages.length > 0 || policy.review.length > 0) && (
                   <div>
                     <strong>Policy excerpts</strong>
                     <p>These passages describe the policy. This visit cannot establish compliance.</p>
                     <ul>
-                      {policyExcerpts.map((quote, i) => (
-                        <li key={i}>&ldquo;{quote}&rdquo;</li>
+                      {policy.passages.map(({quote, offset}, i) => (
+                        <li key={i}>&ldquo;{quote}&rdquo;{offset !== undefined && <> · offset {offset}</>}</li>
+                      ))}
+                      {policy.review.map(({quote, offset}) => (
+                        <li key={"review-" + offset}><strong>For review only</strong> · &ldquo;{quote}&rdquo; · offset {offset}</li>
                       ))}
                     </ul>
                   </div>
                 )}
+                <PolicyVerification key={activeArmIndex + "-" + activeArm.policy.textSha256} policy={activeArm.policy} />
                 {activeArm.policy.truncated && (
                   <p>Only the first part of this policy was read. An unlisted name could appear later in the policy.</p>
                 )}
@@ -2069,15 +2139,20 @@ export function ReportViewV3({
                       Mentioned: {m}
                     </span>
                   ))}
-                  {!activeArm.policy.truncated && activeArm.policy.unmentionedEntities.map((u) => (
-                    <span key={u} className={`${styles.chip} ${styles.chipWarn}`}>
-                      Not found in page: {u}
+                  {policy.comparable && activeArm.policy.unmentionedEntities.map((u) => (
+                    <span key={u} className={styles.chip}>
+                      No match on this page · {u}
                     </span>
                   ))}
                   {activeArm.policy.uncertainEntities?.map((u) => (
                     <span key={u} className={styles.chip}>Name check inconclusive: {u}</span>
                   ))}
                 </div>
+                <p>A separate vendor list or cookie notice may answer the question.{" "}
+                  <a className={styles.link} href={resolveV3StaticPageUrl("/investigate/", STATIC_BASE_PATH)}>
+                    Investigate linked disclosures
+                  </a>
+                </p>
               </div>
             )}
           </div>
@@ -2163,6 +2238,8 @@ export function renderLocalSummaryHtmlV3(
 ): string {
   const display = toPublicScanReportV3(report, "display");
   const comparison = describeVisitComparisonsV3(display);
+  const interpretation = findingsV3(display);
+  const review = interpretation.review;
   const { scannerVersion, buildCommit, engineVersions: engines, egressRegion, locale, timezone, acquisition } = report.provenance;
   const provenance = [
     `${scannerVersion} · commit ${buildCommit} · ${acquisition}`,
@@ -2225,11 +2302,13 @@ export function renderLocalSummaryHtmlV3(
     <div class="card"><span>Entities</span><strong>${escapeLocalHtml(entitiesText)}</strong></div>
   </div>${deliveryUnconfirmed ? `<p>${escapeLocalHtml(UNCONFIRMED_DELIVERY_NOTE_V3)}</p>` : ""}
   <h2>Analytics across visits</h2>
-  <p>${escapeLocalHtml(TRACKING_SCOPE)}</p>
-  ${findingsV3(display).visits.map(v => `<p>Visit ${v.visit} · ${escapeLocalHtml(visitSentence(v))}</p>`).join("")}
+  <p>${escapeLocalHtml(PARTY_SCOPE)} ${escapeLocalHtml(TRACKING_SCOPE)}</p>
+  ${interpretation.visits.map(v => `<p>Visit ${v.visit} · ${escapeLocalHtml(visitSentence(v))}</p>`).join("")}
   <p>${escapeLocalHtml(BEACON_LIMIT)}</p>
   <h2>Key Observed Behaviors</h2>
   <ul>${highlightItems}</ul>
+  ${review ? `<p>${escapeLocalHtml(review.finding)} ${escapeLocalHtml(review.limit)} https://sitebehavior.org${escapeLocalHtml(review.path)}</p>` : ""}
+  ${printPolicyEvidence(arm, escapeLocalHtml)}
   ${renderVisitComparisonsHtmlV3(comparison, escapeLocalHtml)}
   <h2>Check coverage for the selected visit</h2>
   <table>

@@ -19,7 +19,7 @@ import { attributionFindings } from "./attribution";
 import { adChanges, documentCookies, lifetimes, paymentFindings, references as refs, visitorFinding, type Finding } from "./outcomes";
 import {
   CHOICE_SCOPE, shown, afterScroll, at, collection, comparison, complete, condition, count, every, field, oldIdentifier, qualifying,
-  ratio, repeated, samples, STOP, viewed, type Comparison, type Metric, type Reference, type Sample
+  primaryDomainCounts, ratio, repeated, samples, STOP, viewed, type Comparison, type Metric, type Reference, type Sample
 } from "./observations";
 
 const combined = (...items: Metric[]) => items.flatMap(m => m.refs);
@@ -156,7 +156,45 @@ function controlSummary(file: Case, rows: Sample[]) {
   return { notes, confirmed, pre, after, open, reopened, subsequent, saved, old, exposed, form, settings };
 }
 
-function signalNotes(matrix: Comparison[]) {
+// A complete split can occur without a signal effect. This illustration
+// conditions on the total successes. Fixed, ordered trials do not supply a
+// randomization distribution, and channels are selected after observation.
+function splitLimit(control: Metric, conditions: Metric[]) {
+  const split = control.planned === 2 && complete(control) &&
+    conditions.some(m => m.planned === 2 && complete(m) &&
+      ((control.yes === 2 && !m.yes) || (m.yes === 2 && !control.yes)));
+  return split
+    ? " Even a 2/2 versus 0/2 split can happen by chance. If two hits were placed uniformly among four visits, 2 of 6 placements would put both under one setting. With fixed order and many checks, this gives no probability for this site."
+    : "";
+}
+
+/** The two primary rounds reverse page and condition order. Count within
+ * those rounds only. Never pool the extra diagnostic pair, replace a
+ * missing visit or borrow a spread from another day, build, page or site. */
+function variationNote(site: string, doc: "entry" | "related", trials: Comparison[]): Finding {
+  const primary = trials.filter(r => ["default", "gpc", "dnt"].includes(r.mode));
+  const counts = primary.map(({ mode, group }) => ({ mode, values: primaryDomainCounts(site, group) }));
+  const [first, second] = counts.find(row => row.mode === "default")?.values ?? [null, null];
+  const describe = ({ mode, values }: typeof counts[number]) => {
+    const label = CONDITION_NAME[mode as keyof typeof CONDITION_NAME];
+    const [a, b] = values;
+    const observed = label + " · " + values.map(v => v ?? "unknown").join(" then ");
+    if (a === null || b === null) return observed + " (spread unknown)";
+    const spread = " (spread " + Math.abs(a - b) + ")";
+    if (mode === "default" || first === null || second === null) return observed + spread;
+    const change = [a - first, b - second].map(d => d > 0 ? "+" + d : String(d));
+    return observed + spread + ", differences from default " + change.join(" and ");
+  };
+  return {
+    key: "variation-" + doc,
+    question: "How much did the " + (doc === "entry" ? "homepage" : "second page") + " vary under the same setting?",
+    answer: "Distinct third-party domains with a 2xx response, in round order. " + counts.map(describe).join(". ") + ".",
+    limit: "Spread is the gap between two observed counts. It cannot establish a normal range or a signal effect. Page order, timing and cache hits can change the result. The same organization may own several domains.",
+    refs: refs(primary.flatMap(r => r.group))
+  };
+}
+
+function signalNotes(matrix: Comparison[], site: string) {
   const notes: Finding[] = [];
   for (const doc of ["entry", "related"] as const) {
     const find = (mode: Variant) => matrix.find(r => r.mode === mode && r.document === doc);
@@ -176,9 +214,11 @@ function signalNotes(matrix: Comparison[]) {
       key: "signals-" + doc, question: "What changed with privacy signals on the " + (doc === "entry" ? "homepage" : "second page") + "?",
       answer: prefix + trials.map(r => CONDITION_NAME[r.mode as keyof typeof CONDITION_NAME] + " · " + ratio(r.metrics.collection)).join(". ") +
         "." + (diagnostic ? " Collection returned in both header-only checks." : ""),
-      limit: "GPC and DNT are simulated as both a browser property and an HTTP header. Header-only tests are separate diagnostics. Different responses alone cannot establish why the site changed.",
+      limit: "GPC and DNT are simulated as both a browser property and an HTTP header. Header-only tests are separate diagnostics. Different responses alone cannot establish why the site changed." +
+        splitLimit(successes[0], successes.slice(1)),
       refs: combined(...successes)
     });
+    notes.push(variationNote(site, doc, trials));
   }
   return notes;
 }
@@ -210,7 +250,8 @@ function patternNotes(file: Case, matrix: Comparison[], patterns: ReturnType<typ
           (item.service === "ga4" ? "GA4" : item.service) + " at " + item.destination + " on " + control.group[0].step.path + "?",
         answer: "We counted " + page + " visits with a successful response. Default · " +
           ratio(baseline) + ". " + counts.join(". ") + ".",
-        limit: "The same destination and request format were checked each time. A change in this pattern alone cannot establish why the site changed or what other recipients received." + (outcomes.some(x => x.mode === "analytics-off") ? " " + CHOICE_SCOPE : ""),
+        limit: "The same destination and request format were checked each time. A change in this pattern alone cannot establish why the site changed or what other recipients received." +
+          splitLimit(baseline, outcomes.map(x => x.count)) + (outcomes.some(x => x.mode === "analytics-off") ? " " + CHOICE_SCOPE : ""),
         refs: combined(baseline, ...outcomes.map(x => x.count))
       });
     }
@@ -486,7 +527,7 @@ export function analyze(bundle: Bundle) {
   const government = publicService(new URL(file.origin).hostname);
   const patterns = channels(file, all);
   const notes = [...controls.notes, ...flowFindings(file, all), ...paymentFindings(file, matrix), ...patternNotes(file, matrix, patterns),
-    ...signalNotes(matrix), ...signalCoverage(all), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(all)];
+    ...signalNotes(matrix, new URL(file.origin).hostname), ...signalCoverage(all), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(all)];
   if (government) notes.push(...publicServiceFindings(all));
   const flagged = source.statements.find(d => d.identified && d.signalLead);
   const priority = flagged?.signalLead ? {

@@ -3,16 +3,111 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { findingsMarkdown, findingsV3, visitSentence } from "./v3/findings";
+import { findingsMarkdown, findingsV3, visitFindings, visitSentence } from "./v3/findings";
 import { prepareInspection } from "./v3/inspect";
 import { readPublishedManifest, readAgentReport } from "./v3/agent-reports";
 import { runSblCli } from "./v3/cli";
+import { countProbeStatusV3 } from "./v3/count-format";
+import { cases, reviewPath } from "./v3/cases/questions";
+import { validateScanReportV3 } from "./v3/schema";
+import { timingDescription, visitTiming } from "./v3/visit-timing";
+import { requestBreakdown } from "./v3/request-breakdown";
+import { toPublicScanReportV3 } from "./v3/public-report";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 
 const id = "20261219-165fce3fb1e07ca3bed5fc3312339e8f";
 // Raw v3 bytes from the December 19 manifest, independent of weekly refreshes.
 const path = `test-fixtures/v3/${id}.json`;
 const sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 const example = () => prepareInspection(JSON.parse(readFileSync(path,"utf8")));
+
+test("the domain breakdown partitions counted rows, without assigning a redirect to a blocked host", () => {
+  const arm = makeSyntheticReportV3().leadArm;
+  const [own, third] = arm.network;
+  const redirectChain = ["https://first.test/", "https://second.test/"];
+  const blocked = { ...third, shields: { ...third.shields, blocked: true } };
+  arm.network = [own, { ...third, resourceType: "image", status: null },
+    { ...third, resourceType: "script", redirectChain }, { ...blocked, redirectChain },
+    blocked, { ...third, fromServiceWorker: true }, { ...third, preflightAnsweredLocally: true }];
+  arm.summary.thirdPartyRequests = 3;
+  assert.deepEqual(requestBreakdown(arm, own.domain), { recorded: 3, redirectOnly: 1, otherFinal: 0,
+    largest: [{ index: 1, rows: 2, visualResources: 1, scripts: 1, unconfirmed: 1 }] });
+  for (let i = 0; i < 6; i++) {
+    arm.network.push({ ...third, registrableDomain: i + ".test" });
+    arm.summary.thirdPartyRequests++;
+  }
+  const many = requestBreakdown(arm, own.domain)!;
+  assert.deepEqual(many.largest.map(g => g.index), [1, 7, 8, 9, 10]);
+  assert.equal(many.otherFinal, 2);
+  assert.doesNotMatch(JSON.stringify(many), /\.test|google/i);
+  arm.summary.thirdPartyRequests++;
+  assert.equal(requestBreakdown(arm, own.domain), null);
+  arm.summary.thirdPartyRequests--;
+  arm.probes.network = { status: "unavailable" };
+  assert.equal(requestBreakdown(arm, own.domain), null);
+});
+
+test("the request window ends at capture, never at an interaction or the last request", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.durationMs = 9000;
+  arm.network[0].startedAtMs = 100;
+  arm.network[1].startedAtMs = 4100;
+  const prior = visitTiming(arm);
+  assert.equal(prior.networkCutoffMs, null);
+  assert.equal(prior.rowsStartedInFinalTwoSeconds, null);
+  assert.equal(prior.lastRecordedStartMs, 4100);
+  assert.match(timingDescription(arm), /cutoff unknown.*4\.100 s/);
+  arm.capture = { networkCutoffMs: 6100, initialIdle: "not-observed", startOffsetMs: 500, browser: "headless-chromium",
+    navigationAgent: "headless-chrome", launchOrder: 1, attempt: 1 };
+  const overlap = structuredClone(arm);
+  overlap.capture!.startOffsetMs = 5100;
+  const current = visitTiming(overlap, arm);
+  assert.equal(current.overlapWithBaselineMs, 1500);
+  assert.equal(current.rowsStartedInFinalTwoSeconds, 1);
+  assert.equal(current.countedRowsStartedInFinalTwoSeconds, 1);
+  assert.equal(current.countedRowsStartedInFinalHalfSecond, 0);
+  const ongoing = structuredClone(overlap);
+  ongoing.network[1].startedAtMs = 5600;
+  assert.equal(visitTiming(ongoing).countedRowsStartedInFinalHalfSecond, 1);
+  assert.match(timingDescription(ongoing), /1 counted request began in the last half second/);
+  ongoing.network[1].fromServiceWorker = true;
+  assert.equal(visitTiming(ongoing).countedRowsStartedInFinalHalfSecond, 0);
+  assert.match(timingDescription(overlap, arm), /6\.100 s.*quiet network.*1\.500 s/);
+  assert.deepEqual(toPublicScanReportV3(report).leadArm.capture, arm.capture);
+  assert.equal(findingsV3(report).visits[0].timing.countedRows, arm.summary.totalRequests);
+  overlap.capture!.startOffsetMs = 6600;
+  assert.equal(visitTiming(overlap, arm).overlapWithBaselineMs, 0);
+  overlap.network[1].startedAtMs = 6200;
+  assert.equal(visitTiming(overlap).clocksDisagree, true);
+  assert.equal(visitTiming(overlap).countedRowsStartedInFinalTwoSeconds, null);
+  assert.equal(visitTiming(overlap).countedRowsStartedInFinalHalfSecond, null);
+  for (const n of [-1, 2.3, 9001, NaN]) {
+    arm.capture.networkCutoffMs = n;
+    assert.ok(validateScanReportV3(report).some(s => s.includes("capture")));
+  }
+});
+
+test("capture metadata cannot mix attempts, duplicate a launch or carry a raw header", () => {
+  const report = makeSyntheticReportV3();
+  const timing = { networkCutoffMs: 20, initialIdle: "observed", startOffsetMs: 0, browser: "headless-chromium",
+    navigationAgent: "headless-chrome", launchOrder: 1, attempt: 1 } as const;
+  report.leadArm.capture = { ...timing, launchOrder: 2 };
+  const second = structuredClone(report.leadArm);
+  second.armId = "gpc-enabled";
+  report.comparisonArms = [second];
+  second.capture = timing;
+  const issues = () => validateScanReportV3(report).filter(s => s.includes("capture"));
+  assert.deepEqual(issues(), []);
+  for (const invalid of [{ launchOrder: 2 }, { launchOrder: 3 }, { startOffsetMs: null }, { attempt: 2 },
+    { attempt: 0 }, { startOffsetMs: Number.MAX_SAFE_INTEGER }, { navigationAgent: "full header" },
+    { userAgent: "full header" }, { browser: "unknown" }, { initialIdle: "probably" }]) {
+    second.capture = Object.assign({}, timing, invalid);
+    assert.ok(issues().length, JSON.stringify(invalid));
+  }
+  delete second.capture;
+  assert.equal(visitTiming(second, report.leadArm).overlapWithBaselineMs, null);
+});
 
 test("the archived Mozilla comparison separates same-site beacons from third-party tracking",async()=>{
   const input = readFileSync(path);
@@ -81,6 +176,7 @@ test("answers project a closed vocabulary and point into the exact published evi
   const marker="privateMarker123";
   const r=example(),b=r.leadArm.beacons[0];
   b.events.push(marker);
+  r.highlights[0].title = marker;
   r.leadArm.network[0].url="https://example.org/"+marker;
   const safe=JSON.stringify([findingsV3(r),findingsMarkdown(r)]);
   assert.ok(!safe.includes(marker) && !safe.includes("mozilla.org"));
@@ -89,7 +185,22 @@ test("answers project a closed vocabulary and point into the exact published evi
     assert.equal(sha(bytes),entry.sha256);
     const report=prepareInspection(JSON.parse(bytes.toString()));
     const findings=findingsV3(report);
+    const review=cases.find(c=>c.reportId===entry.reportId && c.sha256===entry.sha256);
+    assert.equal(findings.review?.path,review && reviewPath(review));
+    if(review){
+      assert.equal(findings.review?.reviewed, review.reviewed);
+      const copy=structuredClone(report);
+      copy.leadArm.network[0].status=418;
+      assert.equal(findingsV3(copy).review,null,"a copied ID is not a reviewed observation");
+    }
     const agent=readAgentReport(entry.reportId)!;
+    assert.equal(findings.visits[0].lead.title, visitFindings(report.leadArm, report.highlights).title);
+    assert.ok(agent.markdown.includes(findings.visits[0].lead.title));
+    for (const v of findings.visits) {
+      const key = v.lead.path.slice(v.path.length + 1);
+      const arm = v.visit === 1 ? report.leadArm : report.comparisonArms[v.visit - 2];
+      assert.ok(Object.hasOwn(arm, key));
+    }
     assert.equal(sha(agent.findings),agent.entry.findingsSha256);
     assert.deepEqual(Object.keys(agent.entry).sort(), Object.keys(agentMethodologyV3().reportFields).sort());
     assert.deepEqual(JSON.parse(agent.findings),{sourceUrl:agent.entry.sourceUrl,sourceSha256:entry.sha256,...findings});
@@ -97,6 +208,14 @@ test("answers project a closed vocabulary and point into the exact published evi
     assert.equal(arms.length,findings.visits.length);
     for(const [i,arm] of arms.entries()){
       const v=findings.visits[i];
+      assert.equal(v.timing.recordedRows,arm.network.length);
+      assert.equal(v.timing.countedRows,arm.summary.totalRequests,entry.reportId);
+      assert.equal(v.probes.length,12);
+      for(const reading of v.probes){
+        const source=arm.probes[reading.probe];
+        assert.equal(reading.status,countProbeStatusV3(source)??null);
+        if(source)assert.equal(reading.path,v.path+"/probes/"+reading.probe);
+      }
       assert.equal(v.path,i===0?"/leadArm":"/comparisonArms/"+(i-1));
       if(!v.analytics.complete)assert.notEqual(v.analytics.sameSiteRequests,0);
       if(!v.trackingComplete)assert.notEqual(v.tracked,0);
@@ -126,7 +245,12 @@ test("answers project a closed vocabulary and point into the exact published evi
         }
       }
     }
-    for(const c of findings.comparisons)if(c.answer)
-      assert.ok(c.comparable && findings.visits[0].analytics.complete && findings.visits[c.visit-1].analytics.complete);
+    assert.equal(findings.comparisons.filter(c=>c.comparable).length,report.comparisons.length);
+    for(const c of findings.comparisons){
+      if(c.answer)assert.ok(c.comparable && findings.visits[0].analytics.complete && findings.visits[c.visit-1].analytics.complete);
+      assert.equal(c.delta===null,!c.comparable);
+      assert.equal(Boolean(c.reason),!c.comparable);
+      if(c.delta)assert.equal(c.delta.requests,arms[c.visit-1].summary.totalRequests-arms[0].summary.totalRequests);
+    }
   }
 });

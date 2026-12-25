@@ -7,6 +7,19 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- Investigations start with saved evidence or an observation-only plan.
+  Active checks require an explicit choice. Repeated studies show
+  variation across rounds and leave incomplete comparisons unknown.
+- Scanner `sbl-v3.34.0` records the network cutoff, profile and randomized
+  launch order. After scrolling it waits two seconds on both sides of a
+  comparison. The home form now starts with Global Privacy Control off.
+  A single comparison cannot establish an effect. Earlier visits keep
+  their original times and evidence. See the [measurement limits](docs/limitations.md#reading-a-v334-visit).
+- Readers distinguish shared Google script hosting from container evidence
+  and link reviewed notices to their source visits. New policy readings
+  separate qualified passages and support local text verification.
+  The [validation data](https://sitebehavior.org/agents/validation.json)
+  distinguish constructed messages, controlled visits and published coverage.
 - The reader applies [SBL-CORR-2026-005](https://sitebehavior.org/corrections/policy-hub-reads/)
   to all 52 archived reports in the clarification, including the two
   replacement copies. It withdraws 24 unsupported company-name findings

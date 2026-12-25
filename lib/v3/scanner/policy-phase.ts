@@ -3,6 +3,7 @@ import type { Page } from "playwright";
 import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../../privacy-policy";
 import { partyKey } from "../../domain-utils";
 import { attributeDomainV3, isTrackingCategoryV3 } from "../entity-catalog";
+import { TAG_MANAGER, tagManagerResponse } from "../policy-names";
 import { extractThirdPartyRedirectHopsV3 } from "../entity-evidence";
 import {
   analyzePolicyTextV3,
@@ -33,35 +34,36 @@ export function observedTrackingEntities({ network, cnameCloaks }: PolicyEvidenc
   // session-replay, CDP, identity brokers, tag managers, marketing automation,
   // sGTM) and CNAME-cloaked trackers — never flag CDNs, CMPs, anti-bot,
   // error monitors, or uncurated gov/infra domains as undisclosed trackers.
-  return [
-    ...new Set([
-      ...network
-        .filter(
-          (r) =>
-            !r.shields.blocked &&
-            !r.fromServiceWorker &&
-            r.thirdParty &&
-            r.entity &&
-            r.entity.confidence === "curated" &&
-            isTrackingCategoryV3(r.entity.category)
+  const names = new Set([
+    ...network
+      .filter(
+        (r) =>
+          !r.shields.blocked &&
+          !r.fromServiceWorker &&
+          !r.preflightAnsweredLocally && Boolean(r.status) &&
+          r.thirdParty &&
+          r.entity &&
+          r.entity.confidence === "curated" &&
+          isTrackingCategoryV3(r.entity.category)
+      )
+      .map((r) => r.entity!.entity),
+    ...network.flatMap((r) => {
+      // The redirecting servers already answered, independently of what
+      // happened at the final address. Local worker redirects are excluded
+      // by the collector before it appends a hop to this list.
+      return extractThirdPartyRedirectHopsV3(r, firstPartyReg)
+        .map((hop) => attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain }))
+        .filter((ent): ent is NonNullable<typeof ent> =>
+          Boolean(ent && ent.confidence === "curated" && isTrackingCategoryV3(ent.category))
         )
-        .map((r) => r.entity!.entity),
-      ...network.flatMap((r) => {
-        // The redirecting servers already answered, independently of what
-        // happened at the final address. Local worker redirects are excluded
-        // by the collector before it appends a hop to this list.
-        return extractThirdPartyRedirectHopsV3(r, firstPartyReg)
-          .map((hop) => attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain }))
-          .filter((ent): ent is NonNullable<typeof ent> =>
-            Boolean(ent && ent.confidence === "curated" && isTrackingCategoryV3(ent.category))
-          )
-          .map((ent) => ent.entity);
-      }),
-      ...cnameCloaks
-        .filter((c) => isTrackingCategoryV3(c.entity.category))
-        .map((c) => c.entity.entity)
-    ])
-  ];
+        .map((ent) => ent.entity);
+    }),
+    ...cnameCloaks
+      .filter((c) => isTrackingCategoryV3(c.entity.category))
+      .map((c) => c.entity.entity)
+  ]);
+  if (names.has(TAG_MANAGER) && !network.some(tagManagerResponse)) names.delete(TAG_MANAGER);
+  return [...names];
 }
 
 export async function runPolicyPhaseV3(phase: InteractionPhaseV3, input: {

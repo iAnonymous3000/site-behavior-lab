@@ -13,6 +13,7 @@ import type {
   AllowlistedRequestHeadersV3,
   AllowlistedResponseHeadersV3,
   CallStackFrameV3,
+  CaptureTimingV3,
   NetworkRequestV3,
   RequestInitiatorV3,
   ScanPhaseName,
@@ -217,6 +218,7 @@ export type CdpNetworkOptionsV3 = {
   shieldsMode: ShieldsModeV3;
   adblockEngine: AdblockEngineArg;
   startedAtEpochMs: number;
+  startedAtTick?: number;
   /** Optional override for the per-arm request cap (defaults to MAX_V3_REQUESTS). */
   maxRequests?: number;
 };
@@ -227,6 +229,8 @@ export class CdpNetworkV3 {
   private readonly shieldsMode: ShieldsModeV3;
   private readonly adblockEngine: AdblockEngineArg;
   private readonly startedAtEpochMs: number;
+  private readonly startedAtTick?: number;
+  private firstNavigationAgent?: CaptureTimingV3["navigationAgent"];
   private readonly maxRequests: number;
   private cdpClockOriginSec: number | null = null;
   private mainFrameId: string | null = null;
@@ -276,6 +280,7 @@ export class CdpNetworkV3 {
     this.shieldsMode = options.shieldsMode;
     this.adblockEngine = options.adblockEngine;
     this.startedAtEpochMs = options.startedAtEpochMs;
+    this.startedAtTick = options.startedAtTick;
     this.maxRequests =
       typeof options.maxRequests === "number" && Number.isFinite(options.maxRequests) && options.maxRequests >= 1
         ? Math.floor(options.maxRequests)
@@ -323,10 +328,19 @@ export class CdpNetworkV3 {
     return this.documentStatuses.get(JSON.stringify([this.mainFrameId, this.committedLoaderId])) ?? null;
   }
 
+  navigationAgent(): CaptureTimingV3["navigationAgent"] {
+    return this.firstNavigationAgent ?? "unknown";
+  }
+
+  private elapsedMs() {
+    return Math.max(0, this.startedAtTick === undefined ? Date.now() - this.startedAtEpochMs
+      : Math.round(performance.now() - this.startedAtTick));
+  }
+
   setClockOrigin(originSec: number): number {
     // Map the browser's monotonic timestamps onto the arm clock used for
     // phase boundaries and socket notifications (including setup time).
-    this.cdpClockOriginSec = originSec - Math.max(0, Date.now() - this.startedAtEpochMs) / 1000;
+    this.cdpClockOriginSec = originSec - this.elapsedMs() / 1000;
     return this.cdpClockOriginSec;
   }
 
@@ -452,7 +466,7 @@ export class CdpNetworkV3 {
     } else if (method === "Network.webSocketClosed") {
       const id = String(scopedParams.requestId ?? "");
       const ws = this.websocketsById.get(id);
-      if (ws) ws.closedAtMs = Math.max(0, Date.now() - this.startedAtEpochMs);
+      if (ws) ws.closedAtMs = this.elapsedMs();
     }
     if (channel && typeof rawReqId === "string" &&
         (method === "Network.requestWillBeSent" || method === "Network.requestWillBeSentExtraInfo")) {
@@ -546,7 +560,7 @@ export class CdpNetworkV3 {
       if (!isCurrent()) return;
       const id = String(params.requestId ?? "");
       const ws = this.websocketsById.get(id);
-      if (ws) ws.closedAtMs = Math.max(0, Date.now() - this.startedAtEpochMs);
+      if (ws) ws.closedAtMs = this.elapsedMs();
     });
   }
 
@@ -766,6 +780,11 @@ export class CdpNetworkV3 {
     if (!this.mainFrameId && resourceType === "document" && frameId && !parent && !workerType) {
       this.mainFrameId = frameId;
     }
+    if (!this.firstNavigationAgent && resourceType === "document" && frameId && frameId === this.mainFrameId && !workerType) {
+      const agent = headers["user-agent"];
+      this.firstNavigationAgent = !agent ? "unknown" : /\bHeadlessChrome\/\d/.test(agent) ? "headless-chrome"
+        : /\bChrome\/\d/.test(agent) ? "chrome" : "other";
+    }
     // For a navigation CDP's documentURL is the destination. Freeze the
     // parent's committed document now, before the frame can redirect,
     // navigate again or detach. A missing initiator stack is immaterial.
@@ -781,7 +800,7 @@ export class CdpNetworkV3 {
         : 0;
     const startedAtMs = cdpTimestamp > 0
       ? this.relativeTimestampMs(cdpTimestamp)
-      : Math.max(0, Date.now() - this.startedAtEpochMs);
+      : this.elapsedMs();
 
     const early = this.earlyExtraInfo.get(requestId);
     this.earlyExtraInfo.delete(requestId);
@@ -1069,7 +1088,7 @@ export class CdpNetworkV3 {
       framesReceived: 0,
       bytesSent: 0,
       bytesReceived: 0,
-      startedAtMs: Math.max(0, Date.now() - this.startedAtEpochMs),
+      startedAtMs: this.elapsedMs(),
       closedAtMs: null
     });
   }

@@ -10,6 +10,20 @@ import {
   openInspectionFile, prepareInspection
 } from "./v3/inspect";
 
+test("historical comparison recovery is bounded to a fixed set of original file digests", () => {
+  const bytes = readFileSync("lib/v3/archived-v30-files.json");
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), "049aa4fa63f61ee1cc241117bf4b7e178f21d502490ce46e872dc604e1919e27");
+  const originals: string[] = JSON.parse(bytes.toString());
+  assert.equal(new Set(originals).size, 60);
+  const report = makeSyntheticReportV3();
+  report.provenance.scannerVersion = "sbl-v3.0.0";
+  report.reportId = "20261126-03c6667c5d53ccf081da21338e945c35";
+  report.comparisons = [{ variantArmId: "missing" } as typeof report.comparisons[number]];
+  const hash = createHash("sha256").update(JSON.stringify(report)).digest("hex");
+  assert.throws(() => prepareInspection(report, hash), /Inconsistent evidence/);
+  assert.throws(() => prepareInspection(report), /Inconsistent evidence/);
+});
+
 test("local inspection preserves every published visit, row and original position without changing stored evidence", () => {
   const dir = join(process.cwd(), "public", "v3");
   const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));

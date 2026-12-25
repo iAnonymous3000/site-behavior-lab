@@ -50,7 +50,7 @@ if (fs.existsSync("fail")) {
   process.exit(1);
 }
 if (fs.existsSync("delay")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 180);
-fs.writeFileSync(path.join(out, "sibling.js"), 'module.exports = async args => { console.log(args[0]); return 0; };');
+fs.writeFileSync(path.join(out, "sibling.js"), 'module.exports = async args => { console.log(["scan","record"].includes(args[0]) ? process.env.SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX : args[0]); return 0; };');
 `;
 
 function launcherCopy(t: import("node:test").TestContext) {
@@ -70,6 +70,19 @@ function launcherCopy(t: import("node:test").TestContext) {
   const builds = () => readFileSync(path.join(project, "builds"), "utf8").trim().split("\n").length;
   return { project, script, launch, builds };
 }
+
+test("the CLI requires Chromium sandboxing even with a conflicting inherited setting", t => {
+  const { project, script } = launcherCopy(t);
+  for (const command of ["scan", "record"]) {
+    for (const value of [undefined, "0", "1"]) {
+      const result = spawnSyncBounded(process.execPath, [script, command], {
+        cwd: project, encoding: "utf8", env: { ...process.env, SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX: value }
+      }, 20_000);
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout, "1\n");
+    }
+  }
+});
 
 test("the documented read-only grants let a prepared CLI start without a compiler or write access", t => {
   const { project, script, launch, builds } = launcherCopy(t);

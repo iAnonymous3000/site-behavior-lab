@@ -3,9 +3,9 @@ import path from "node:path";
 import { summarizeRepeatabilitySnapshot } from "@/lib/v3-repeatability-snapshot";
 import type { exampleSnapshot } from "../../research/v3-fieldwork/attempt-ledger";
 import { sitePagesBasePath } from "@/lib/site-url";
-import { evaluateV3Detectors } from "@/lib/v3-detector-evaluation";
+import { evaluateV3Detectors, type countDetectorCases } from "@/lib/v3-detector-evaluation";
 import { SCANNER_V3_VERSION } from "@/lib/v3/scanner/version";
-import { auditV3Coverage } from "@/lib/v3/measurement-coverage";
+import { publishedCoverage, controlledSample, onlineSample } from "./validation-data";
 
 const labels = {
   network: "Network requests",
@@ -17,10 +17,31 @@ const labels = {
   policy: "Policy comparison"
 };
 
+function Outcomes({ caption, rows }: {
+  caption: string;
+  rows: (ReturnType<typeof countDetectorCases> & { label: string })[];
+}) {
+  return <div className="method-repeats">
+    <table>
+      <caption>{caption} Misses use known positives. False alarms use known negatives.
+        Unknowns are outside both denominators.</caption>
+      <thead><tr><th scope="col">Check</th><th scope="col">Misses</th>
+        <th scope="col">False alarms</th><th scope="col">Unknown</th></tr></thead>
+      <tbody>{rows.map(c => <tr key={c.label}>
+        <th scope="row">{c.label}</th>
+        <td>{c.falseNegative} / {c.truePositive + c.falseNegative}</td>
+        <td>{c.falsePositive} / {c.trueNegative + c.falsePositive}</td>
+        <td>{c.unknownPrediction + c.unknownReference}</td>
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
 // Run against the built scanner and the manifest shipped alongside this page.
 // Only the aggregate results reach the browser.
 function DetectorChecks() {
-  const { cases } = evaluateV3Detectors();
+  const { cases, summaries } = evaluateV3Detectors();
+  const detectors = { typing: "Typing", beacon: "Analytics or ads", contact: "Contact fields" };
   const controls = cases.filter(row => row.group !== "limited");
   const limits = cases.filter(row => row.group === "limited");
   const matched = controls.filter(row =>
@@ -50,13 +71,65 @@ function DetectorChecks() {
         {unscored > 0 && <>We could not score {unscored} cases because we lacked a known answer or a usable prediction. </>}
         An incomplete read cannot establish that a site sent nothing.
       </p>
+      <Outcomes caption="All constructed messages, including the large or incomplete examples."
+        rows={summaries.map(({ detector, counts }) => ({ label: detectors[detector], ...counts }))} />
+      <p>Incorrect event labels on detected positives · {summaries.reduce((n, s) => n + s.wrongLabels.length, 0)}.
+        Run <code>npm run test:v3:detectors</code> to inspect each example and the source hashes.</p>
     </>
   );
 }
 
+function ControlledChecks() {
+  const sample = controlledSample();
+  const online = onlineSample();
+  const visits = sample.pairs.flatMap(p => p.visits);
+  const received = visits.reduce((n, v) => n + v.received, 0);
+  const counted = visits.reduce((n, v) => n + v.counted, 0);
+  const windows = [1200, 2000].map(wait => {
+    const visits = sample.scrollWindows.pairs.filter(p => p.waitMs === wait).flatMap(p => p.visits);
+    return { wait, visits: visits.length, received: visits.filter(v => v.receivedTimersMs.includes(1800)).length };
+  });
+  return <>
+    <h3>Did the receiver see the same requests?</h3>
+    <p>On December 25, 2026 we ran four pairs of visits in Chromium {sample.engineVersions.chromium}
+      {" "}with <code>{sample.scannerVersion}</code>. Our local server recorded <strong>{received} requests</strong>.
+      The scanner counted {counted}. Each visit used a fresh browser context. Four separate notice reads are outside those totals.</p>
+    <p>We designed the page to change. The differences with GPC on, in order,
+      were {sample.pairs.map(p => p.difference).join(", ")} requests. This checks both directions of change.
+      The sample cannot predict how other sites respond to GPC.</p>
+    <details className="method-repeats">
+      <summary>Check the seven controlled results</summary>
+      <Outcomes caption="One scripted behavior per check. The checks share visits. The alias test uses two supplied DNS answers. Only baseline visits read a notice."
+        rows={sample.detectors.map(d => ({label: labels[d.family], ...d}))} />
+      <p>One server counted the synthetic requests independently of the scanner. We supplied the page,
+        control labels and notice text. Repeated fixtures cannot establish accuracy on other websites.</p>
+      <h4>Does the wait after scrolling matter?</h4>
+      <p>In a separate experiment, a local page scheduled a request 1.8 seconds after it reached
+        the bottom. The receiver and scanner agreed on which requests occurred.</p>
+      <ul>{windows.map(w => <li key={w.wait}>After a {w.wait / 1000}-second wait · {w.received} of {w.visits} visits
+        included the request.</li>)}</ul>
+      <p>Neither wait captured the request scheduled for 2.7 seconds. A complete log can still
+        miss what a person who stayed longer would see.</p>
+      <p>Reproduce with <code>npm run test:v3:fieldwork -- --controlled-pairs</code>.
+        Launch order and elapsed times can vary.</p>
+    </details>
+    <h3>What did the online investigation miss?</h3>
+    <p>In a separate local test of <code>{online.protocol}</code>, the server received{" "}
+      <strong>{online.received.pageViews} page views</strong>. The investigation recorded{" "}
+      <strong>{online.observed.pageViews}</strong>. Two requests came from a dedicated worker,
+      code running separately from the page. Both visits showed incomplete coverage.
+      The missing page views remained unknown.</p>
+    <p>We checked eight request types on each of {online.visits} visits to controlled pages.
+      Of {online.routeChecks.toLocaleString("en-US")} counts, {online.matchingNonzero} agreed
+      on a positive number and {online.matchingZeros.toLocaleString("en-US")} agreed on zero.
+      The pages were designed for these checks. Their results cannot establish a field error rate.</p>
+  </>;
+}
+
 function PublishedCoverage() {
-  const read = (file: string) => readFileSync(path.join(process.cwd(), "public", "v3", file));
-  const sample = auditV3Coverage(read("manifest.json"), read);
+  const sample = publishedCoverage();
+  const audit = sample.interpretation;
+  const byDomains = audit.byRecordedThirdPartyDomains;
   const rows = sample.coverage.toSorted((a, b) => b.coveredBaselines - a.coveredBaselines);
   const network = rows.find(row => row.family === "network")!;
   const policy = rows.find(row => row.family === "policy")!;
@@ -111,7 +184,32 @@ function PublishedCoverage() {
           <>The {sample.comparisonArmsIgnored} comparison visits do not count as repeats. </>}
         See the <a href="#repeatability">separate repeat visits</a> for a same-settings comparison.
       </p>
+      <h3>What changes when we read older evidence?</h3>
+      <p>Of {audit.comparisonVisits} comparison visits, {audit.recordedComparisons} had a recorded difference.
+        The current reader supports <strong>{audit.supportedComparisons} comparisons</strong>. It also
+        qualifies {audit.completeRequalified} checks originally marked complete across {audit.reportsRequalified} reports.
+        The original files remain unchanged.</p>
+      {audit.comparisonVisits > 0 && <>
+        <h3>Where were comparisons missing?</h3>
+        <ul>
+          {([["Five or more", byDomains.fiveOrMore], ["Fewer than five", byDomains.belowFive],
+            ["Unknown number of", byDomains.unknown]] as const).filter(([, group]) => group.baselines > 0)
+            .map(([label, group]) => <li key={label}>
+              <strong>{label} recorded third-party domains</strong> · {group.supported} of {group.visits} comparisons
+              supported. No usable comparison for {group.noneSupported} of {group.baselines} baselines.
+              {" "}{group.visitOrNetworkGaps} with gaps in the visit or network capture.
+            </li>)}
+        </ul>
+        <p>We grouped this sample by what each baseline recorded. Gaps can hide domains and move a visit
+          between groups. This split describes the sample and cannot predict success on another page.</p>
+      </>}
+      <p>{audit.withCutoff} of {audit.visits} visits recorded the exact network cutoff.
+        {audit.offsetsAboveMarker > 0 && <> Across {audit.reportsAboveMarker} reports, {audit.offsetsAboveMarker} counted request
+          offsets exceed the end marker of the typing phase in {audit.visitsAboveMarker} visits. On earlier scanners
+          the two clocks could start at different times. This is a comparison of saved numbers only.</>} A final request time cannot establish
+        when recording stopped.</p>
       <nav className="method-links" aria-label="Validation sources">
+        <a href={sitePagesBasePath() + "/agents/validation.json"}>Validation data (JSON)</a>
         <a href={`${sitePagesBasePath()}/v3/manifest.json`}>Sample manifest</a>
         <a href="#detector-calibration">Accuracy study requirements</a>
       </nav>
@@ -209,6 +307,7 @@ export function ValidationResults() {
       <section className="legal-section" id="validation">
         <h2>Validation and reliability</h2>
         <DetectorChecks />
+        <ControlledChecks />
         <PublishedCoverage />
       </section>
       <RepeatVisits />

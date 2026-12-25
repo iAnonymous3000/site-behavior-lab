@@ -125,6 +125,10 @@ export class CdpSessionCollectorV3 {
   }
 
   /** Null means the page session could not verify document identity. */
+  navigationAgent() {
+    return this.network.navigationAgent();
+  }
+
   topLevelDocumentCount(): number | null {
     return this.documentCommits;
   }

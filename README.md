@@ -15,8 +15,9 @@ That includes showing where the evidence ends. A typing test that found no
 eligible fields, for example, tells us nothing about whether the site
 transmits text before submission.
 
-[**Scan a website**](https://sitebehavior.org/) ·
-[**Investigate online**](https://sitebehavior.org/investigate/live/) ·
+[**Investigate a website**](https://sitebehavior.org/investigate/) ·
+[Plan repeated visits](https://sitebehavior.org/investigate/live/) ·
+[Check one page](https://sitebehavior.org/) ·
 [Explore v3 reports](https://sitebehavior.org/v3/) ·
 [Methodology](https://sitebehavior.org/methodology/) ·
 [Documentation](docs/README.md) ·
@@ -83,9 +84,9 @@ To make a new visit, install Chromium and scan from your machine.
 The `scan` command tries synthetic typing by default. Use `--no-typing` to turn
 it off. Hosted scans require an explicit choice to enable typing.
 
-Local CLI visits run without Chromium's process sandbox by default. Set
-`SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX=1` on a host with sandbox support.
-Use a disposable, isolated environment for untrusted pages.
+The CLI requires Chromium's process sandbox and stops if it cannot start.
+Use a disposable, isolated environment with sandbox support for untrusted
+pages. Offline commands such as `findings` and `verify` need no browser.
 
 ```sh
 npx playwright install chromium
@@ -160,6 +161,8 @@ whether a test enforces it against the scanner source or it rests on review.
 - After loading the page and checking the banner, the scanner
   normally requests scrolls to 35, 70 and 100 percent of the initial page
   height. The `scroll-interaction` phase groups traffic by when it began.
+  From `sbl-v3.34.0`, the wait after those steps is two seconds instead
+  of 1.2. Check for requests near the recorded network cutoff.
   From `sbl-v3.6.0`, the scanner checks the page position with Chromium
   before and after scrolling. A long page must move down to at least its
   original bottom. A page that fit at the start must still fit. An
@@ -474,6 +477,7 @@ The retired `POST /api/scan` returns `410 Gone`.
 | GET route | Response |
 |---|---|
 | `/api/v3/reports/:id` and `/api/v3/reports/:id/pdf` | Report JSON and printable PDF |
+| `/api/v3/reports/:id?view=findings` | Current interpretation, evidence pointers, coverage gaps and SHA-256 of the corresponding JSON response. Same access and expiry as the report. |
 | `/api/v3/corpus` | Published reports. Use `?domain=example.org` for site history, `?view=stats` for totals or `?footprint=Alphabet` for vendor coverage. |
 | `/api/v3/watches/diff?previous=<id>&current=<id>` | Differences between two saved reports |
 | `/api/reports/:id` and `/api/reports/:id/pdf` | Historical v1/v2 report JSON and PDF |

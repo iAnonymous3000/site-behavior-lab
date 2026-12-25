@@ -654,7 +654,7 @@ test("v3 policy categories require the entire quoted statement to support the sp
     ["honors-gpc", "We honour GPC."]
   ];
   for (const [kind, quote] of controls) {
-    assert.deepEqual(policyPassages(quote), [{ kind, quote }]);
+    assert.deepEqual(policyPassages(quote), [{ kind, quote, offset: 9 * "Contact us for more information about this notice. ".length }]);
   }
   const sale = "We do not sell or share your personal information.";
   const signal = "We honor Global Privacy Control (GPC) signals sent by your browser.";
@@ -664,8 +664,8 @@ test("v3 policy categories require the entire quoted statement to support the sp
     observedEntities: []
   });
   assert.deepEqual(page?.claims, [
-    { kind: "no-selling-or-sharing", quote: sale },
-    { kind: "honors-gpc", quote: signal }
+    { kind: "no-selling-or-sharing", quote: sale, offset: "Privacy Policy ".length },
+    { kind: "honors-gpc", quote: signal, offset: "Privacy Policy ".length + sale.length + 1 }
   ]);
 });
 
@@ -706,7 +706,9 @@ test("v3 policy excerpts never turn a clipped phrase or a quote missing its evid
   assert.deepEqual(policyPassages(before + "and we do not use cookies."), []);
   assert.deepEqual(policyPassages("We do not use cookies", true), []);
   assert.deepEqual(policyPassages("We do not sell or share personal data", true), []);
-  assert.deepEqual(policyPassages("We honor GPC. We honor GPC."), [{ kind: "honors-gpc", quote: "We honor GPC." }]);
+  assert.deepEqual(policyPassages("We honor GPC. We honor GPC."), [
+    { kind: "honors-gpc", quote: "We honor GPC.", offset: 9 * "Contact us for more information about this notice. ".length }
+  ]);
 });
 
 test("v3 redaction is idempotent, strips queries/tokens/emails, and validates clean reports", () => {
@@ -794,7 +796,7 @@ test("v3 redaction is idempotent, strips queries/tokens/emails, and validates cl
   assert.equal(reportV3Digest(cleanReport), reportV3Digest(redactScanReportV3(cleanReport)));
 });
 
-test("truncated privacy policies keep mentioned entities and claims while suppressing unmentioned-entity accusations", () => {
+test("truncated policies keep positive names without concluding that statements are unqualified", () => {
   const policyBody =
     "Shop Example Privacy Policy. We value your privacy and describe how our website collects, stores, and processes data across desktop and mobile visits. " +
     "We work with Google Analytics to measure site performance, traffic patterns, and navigation latency across pages. " +
@@ -809,7 +811,8 @@ test("truncated privacy policies keep mentioned entities and claims while suppre
   assert.equal(truncatedPolicy.truncated, true);
   assert.deepEqual(truncatedPolicy.mentionedEntities, ["Google Analytics"]);
   assert.deepEqual(truncatedPolicy.unmentionedEntities, []);
-  assert.ok(truncatedPolicy.claims.some((c) => c.kind === "no-selling-or-sharing"));
+  assert.deepEqual(truncatedPolicy.claims, []);
+  assert.equal(truncatedPolicy.passagesForReview, undefined);
 
   const completePolicy = analyzePolicyTextV3({
     url: "https://shop.example/privacy",
@@ -911,7 +914,9 @@ test("capped or unavailable cookie probes withhold numeric cookiesDelta across b
   // Truncated policy must also not emit an unmentioned-entity highlight even if unmentionedEntities was populated.
   const highlights = buildReportHighlightsV3(baseline, "shop.example");
   const hasOmission = (truncated: boolean) => buildReportHighlightsV3({
-    ...baseline, probes: makeCompleteProbesV3(), policy: { ...baseline.policy!, truncated }
+    ...baseline, probes: makeCompleteProbesV3(), policy: { ...baseline.policy!, truncated },
+    conditions: { ...baseline.conditions, policyCheck: true },
+    phases: [...baseline.phases, { name: "policy-check", status: "completed", startedAtMs: 500, endedAtMs: 800 }]
   }, "shop.example").some(h => h.id === "policy-unmentioned-entities");
   assert.equal(hasOmission(false), true);
   assert.equal(hasOmission(true), false);

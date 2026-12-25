@@ -1,4 +1,6 @@
 import { canvasTextCounts } from "../canvas-evidence";
+import { sha256Hex } from "../sha256";
+import { canCheckPolicyNames, hasPolicyText } from "./coverage";
 import { checkedConsentSignalsV3 } from "./probes/consent-probe";
 import {
   isConsentClickTimeUnavailableV3,
@@ -7,6 +9,7 @@ import {
   isPreV333ScannerVersionV3,
   type ConsentSummaryV3,
   type FingerprintDetectionV3,
+  type PolicySummaryV3,
   type ScanArmV3
 } from "./schema";
 
@@ -122,9 +125,48 @@ export function describeUnknownStorageSizesV3(arm: ScanArmV3, scannerVersion: st
     : "";
 }
 
-/** Print complete excerpts from the redacted source without promoting a classification to a promise. */
-export function policyExcerptsV3(arm: ScanArmV3): string[] {
-  if (!arm.policy || arm.policy.truncated || arm.probes.policy.status !== "complete") return [];
-  return arm.policy.claims.flatMap(({ quote }) =>
-    typeof quote === "string" && quote.trim() ? [quote.trim()] : []);
+/** Keep the question about a document separate from comparing it with the visit. */
+export function policyReading(arm: ScanArmV3) {
+  const policy = arm.policy;
+  const readable = policy && hasPolicyText(arm);
+  const passages = readable ? policy.claims : [];
+  const review = readable ? policy.passagesForReview ?? [] : [];
+  const comparable = canCheckPolicyNames(arm);
+  const summary = !readable ? "This visit cannot support a complete policy check."
+    : [
+        passages.length ? "The scanner matched wording on one page. Check its scope and exceptions."
+          : "No unqualified wording matched the narrow checks for cookies, selling or sharing data, and GPC. The notice may discuss them in other words.",
+        review.length ? "Other wording may qualify or contradict the passages marked for review." : "",
+        comparable ? "" : "The visit lacks the coverage needed to compare the notice with observed services."
+      ].filter(Boolean).join(" ");
+  return { comparable, summary, passages, review };
+}
+
+/** For human-readable exports of a redacted visit only. */
+export function policyEvidenceLines(arm: ScanArmV3) {
+  const reading = policyReading(arm);
+  return [
+    ...reading.passages.map(p => "“" + p.quote + "”" + (p.offset === undefined ? "" : " · offset " + p.offset)),
+    ...reading.review.map(p => "For review only · “" + p.quote + "” · offset " + p.offset)
+  ];
+}
+
+export function printPolicyEvidence(arm: ScanArmV3, escape: (s: string) => string) {
+  if (!arm.policy) return "";
+  const entries = policyEvidenceLines(arm);
+  return `<h2>${entries.length ? "Policy excerpts" : "Policy check"}</h2>
+    <p>${escape(policyReading(arm).summary)} This visit cannot establish compliance.</p>
+    ${entries.length ? "<ul>" + entries.map(item => "<li>" + escape(item) + "</li>").join("") + "</ul>" : ""}
+    ${arm.policy.textSha256 ? "<p>Captured text SHA-256 · " + escape(arm.policy.textSha256) + "</p>" : ""}`;
+}
+
+/** Compare visible text independently obtained by the reader. Never fetch the
+ * policy, serialize its body, accept a matching substring or infer authorship. */
+export function verifyPolicyText(policy: PolicySummaryV3, text: string) {
+  if (!policy.textSha256 || policy.truncated) return "unavailable";
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length !== policy.textLength || sha256Hex(normalized) !== policy.textSha256) return "different";
+  return [...policy.claims, ...(policy.passagesForReview ?? [])].every(p =>
+    p.offset !== undefined && normalized.slice(p.offset, p.offset + p.quote.length) === p.quote)
+    ? "match" : "passage-mismatch";
 }

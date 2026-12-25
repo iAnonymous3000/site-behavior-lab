@@ -202,6 +202,14 @@
   font: 400 var(--a-t-read) / 1.5 var(--a-serif);
 }
 
+.da.da.da .investigate-start {
+  margin: 12px 0 4px;
+}
+
+.da.da.da .investigate-start > span {
+  display: none;
+}
+
 .da.da.da .workbench-lede .sample-report-links {
   display: flex;
   flex-wrap: wrap;
@@ -311,8 +319,7 @@
   padding-bottom: 8px;
 }
 
-/* Sites to try: each a control that fills the field, with what it shows. */
-/* Top aligned: a button stretched to its row's height centers its words. */
+/* Links to reviewed investigations never populate or submit the form. */
 .da.da.da .scan-examples {
   display: grid;
   align-items: start;
@@ -322,9 +329,8 @@
 
 /* The underline is the name's alone: the hint is an inline block, which an
    underline does not cross, so it reads as text beside the name. */
-.da.da.da .scan-examples button {
-  all: unset;
-  cursor: pointer;
+.da.da.da .scan-examples a {
+  min-height: 44px;
   display: block;
   font: 600 0.9375rem / 1.4 var(--a-mono);
   color: var(--a-link);
@@ -333,7 +339,7 @@
   text-underline-offset: 0.18em;
 }
 
-.da.da.da .scan-examples button:hover {
+.da.da.da .scan-examples a:hover {
   text-decoration-thickness: 2px;
 }
 
@@ -536,23 +542,35 @@
     }
 
     .da.da.da .workbench-lede {
-      grid-column: 1;
+      display: grid;
+      grid-template-columns: subgrid;
+    }
+
+    .da.da.da .workbench-lede .investigate-start {
+      grid-column: 2;
+      grid-row: 1 / 4;
+      align-self: center;
+      margin: 0;
+    }
+
+    .da.da.da .investigate-start > span {
+      display: block;
+      margin-top: 8px;
+      color: var(--a-slate);
+      font: 400 var(--a-t-body) / 1.45 var(--a-sans);
     }
 
     .da.da.da .scan-panel-stack {
       display: grid;
       grid-template-columns: subgrid;
-      grid-template-rows: auto auto 1fr;
       align-items: start;
       margin-top: 28px;
     }
 
     .da.da.da .scan-panel-stack > form.scan-panel {
       grid-column: 1 / -1;
-      grid-row: 1 / -1;
       display: grid;
       grid-template-columns: subgrid;
-      grid-template-rows: subgrid;
       align-items: start;
       margin: 0;
     }
@@ -579,7 +597,7 @@
 
     .da.da.da .scan-followups {
       grid-column: 1;
-      grid-row: 2 / -1;
+      grid-row: 2;
     }
 
     .da.da.da .scan-disclosure {
@@ -588,8 +606,7 @@
     }
 
     .da.da.da .scan-panel-stack > .method-card {
-      grid-column: 2;
-      grid-row: 3;
+      grid-column: 1 / -1;
       min-width: 0;
     }
 
@@ -604,7 +621,7 @@
       grid-column: 1 / -1;
     }
 
-    .da.da.da .scan-examples button {
+    .da.da.da .scan-examples a {
       overflow-wrap: anywhere;
     }
 
@@ -654,9 +671,8 @@
     padding: 0 18px;
   }
 
-  /* Two columns of sites to try, each name over what it shows. */
   .da.da.da .scan-examples {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
     gap: 10px 16px;
   }
 
@@ -664,7 +680,7 @@
     grid-column: 1 / -1;
   }
 
-  .da.da.da .scan-examples button {
+  .da.da.da .scan-examples a {
     font-size: 0.875rem;
     overflow-wrap: anywhere;
   }
@@ -988,6 +1004,15 @@
   margin: 22px 0 0;
 }
 
+.da.da.da .archive-examples > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  width: fit-content;
+  color: var(--a-link);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
 .da.da.da .featured-name {
   display: flex;
   flex-direction: column-reverse;
@@ -1117,10 +1142,7 @@
 }
 
 /* ---- 7. What one visit records (visit-records.tsx) ----
- * On the first screen: in the limit column under the disclosure on a wide
- * screen, after the form on a phone. No card and no fill: a hairline above,
- * the titles semibold, the questions in slate, and the closing sentence, the
- * block's limit, with its hatched edge. */
+ * Read across the page after the form, including when its options expand. */
 .da.da.da .method-card {
   margin: 18px 0 0;
   padding: 10px 0 0;
@@ -1135,8 +1157,8 @@
 
 .da.da.da .method-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 18px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
   list-style: none;
   margin: 8px 0 0;
   padding: 0;
@@ -1151,7 +1173,7 @@
 .da.da.da .method-list span {
   display: block;
   margin-top: 1px;
-  font: 400 0.8125rem / 1.3 var(--a-sans);
+  font: 400 var(--a-t-fine) / 1.4 var(--a-sans);
   color: var(--a-slate);
 }
 
@@ -1166,6 +1188,12 @@
     margin-top: 20px;
   }
 
+  .da.da.da .method-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media screen and (max-width: 520px) {
   .da.da.da .method-list {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;

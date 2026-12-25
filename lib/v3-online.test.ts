@@ -606,6 +606,35 @@ test("an earlier complete flag cannot establish absence in Clarity or Zaraz fiel
   }
 });
 
+test("repeat evidence keeps paired counts, missing rounds and secondary diagnostics separate", () => {
+  const file = measured();
+  const row = (site: string) => ({
+    site, attempts: 3, responses: 2, scripts: 1, posts: 0, firstResponse: 300, afterDecision: 0,
+    queryEchoes: 0, fragmentEchoes: 0
+  });
+  for (const p of file.profiles) {
+    if (p.variant === "default") p.visits[0].recipients.push(row("example.com"));
+    if (p.variant === "default" && p.round === 2) p.visits[0].recipients.push(row("example.net"));
+    if (p.variant === "gpc-header") p.visits[0].recipients.push(row("example.net"));
+  }
+  function reading() {
+    const bundle = seal(file);
+    const analysis = analyze(bundle);
+    const variation = analysis.notes.find(n => n.key === "variation-entry")!;
+    assert.ok(markdown(bundle, analysis).includes(variation.answer));
+    assert.equal(new Set(variation.refs.map(r => r.sample.profile)).size, 6);
+    assert.ok(variation.refs.every(r => !r.sample.diagnostic));
+    return variation;
+  }
+  const variation = reading();
+  assert.match(variation.answer, /Default · 1 then 2 \(spread 1\).*GPC · 0 then 0 \(spread 0\), differences from default -1 and -2/);
+  assert.match(variation.limit, /cannot establish a normal range/);
+  file.profiles.find(p => p.variant === "default" && p.round === 2)!.visits[0].incompleteNetwork = true;
+  const incomplete = reading();
+  assert.match(incomplete.answer, /1 then unknown \(spread unknown\)/);
+  assert.doesNotMatch(incomplete.answer, /differences from default/);
+});
+
 test("a second vendor cannot hide a repeated change, and a failed response is not a negative control", () => {
   const f = measured();
   for (const p of f.profiles) {
@@ -620,6 +649,7 @@ test("a second vendor cannot hide a repeated change, and a failed response is no
   assert.equal(compare.length, 1);
   assert.match(compare[0].question, /example\.com/);
   assert.match(compare[0].answer, /Default · 2\/2.*GPC · 0\/2/);
+  assert.match(compare[0].limit, /2 of 6 placements.*no probability for this site/);
   assert.equal(changed.matrix.find(row => row.mode === "gpc")!.metrics.collection.yes, 2);
   const gpc = f.profiles.find(p => p.variant === "gpc")!.visits[0];
   pixel(gpc, "example.com", false);
@@ -1760,6 +1790,60 @@ test("only provider metadata and a fixed scanner probe can establish a US start,
   assert.match(result.headers.get("cache-control")!, /no-store/);
   assert.doesNotMatch(JSON.stringify([...result.headers]), /SECRET|INVALID/);
   assert.equal(await result.text(), "");
+});
+
+test("a saved retest can show four ordered visits per setting without filling gaps or pooling regions", async () => {
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const initial = policyFile(undefined, "/second");
+  const next = structuredClone(initial);
+  next.startedAt = "2026-01-02T00:00:00.000Z";
+  next.intent.requestId = "2".repeat(32);
+  const home = (file: Case, mode: string, round: number) =>
+    file.profiles.find(p => p.variant === mode && p.round === round)!.visits.find(v => v.document === "entry")!;
+  pixel(home(initial, "default", 1), "example.net");
+  pixel(home(next, "gpc", 2), "example.net");
+  const a = await openDownload(JSON.stringify(issued(initial, pair).bundle));
+  const b = await openDownload(JSON.stringify(issued(next, pair).bundle));
+  const result = compareStudies(a, b).variation;
+  assert.equal(result.length, 6);
+  const gpc = result.find(r => r.mode === "gpc" && r.doc === "entry")!;
+  assert.deepEqual(gpc.values, [0, 0, 0, 1]);
+  assert.deepEqual(gpc.differences, [-1, 0, 0, 1]);
+  assert.equal(gpc.spread, 1);
+  assert.deepEqual(result.find(r => r.mode === "gpc" && r.doc === "related")!.differences, [0, 0, 0, 0]);
+  const studies = [{ bundle: a }, { bundle: b }];
+  const cited = portable(studies, "cited");
+  const schema = JSON.parse(readFileSync("public/schemas/investigation-findings.v1.schema.json", "utf8"));
+  const valid = new Ajv2020({ strict: true }).compile(schema);
+  assert.ok(valid(cited), JSON.stringify(valid.errors));
+  const series = cited.comparisons[0].pairs.filter(p => p.test.includes("per primary visit"));
+  assert.equal(series.length, 6);
+  const row = series.find(p => p.test.startsWith("Homepage · GPC"))!;
+  assert.equal(row.first, "0, 0 (" + gpc.first.join(", ") + ")");
+  assert.equal(row.second, "0, 1 (" + gpc.second.join(", ") + ")");
+  assert.match(portableMarkdown(cited), /Spread 1\. Differences from default -1, 0, 0, \+1/);
+  assert.doesNotMatch(JSON.stringify(portable(studies, "reduced")), /per primary visit/);
+  const compare = () => compareStudies(a, issued(next, pair).bundle);
+  next.location!.before!.state = next.location!.after!.state = "NY";
+  assert.deepEqual(compare().variation, []);
+  next.location = structuredClone(initial.location);
+  next.startedAt = "2026-01-01T00:00:00.050Z";
+  assert.match(compare().blocked!, /overlap/);
+  next.startedAt = b.evidence.startedAt;
+  next.intent.requestId = initial.intent.requestId;
+  assert.match(compare().blocked!, /identifier/);
+  next.intent.requestId = b.evidence.intent.requestId;
+  home(next, "default", 2).incompleteNetwork = true;
+  const incomplete = compare().variation;
+  assert.equal(incomplete[0].values, null);
+  assert.equal(incomplete[0].spread, null);
+  assert.equal(incomplete[1].differences, null);
+  assert.deepEqual(incomplete[1].values, gpc.values);
+  const missing = portable([{ bundle: a }, { bundle: issued(next, pair).bundle }], "cited")
+    .comparisons[0].pairs.filter(p => p.test.includes("per primary visit"));
+  assert.equal(missing[0].result, "Comparison withheld");
+  assert.ok(missing[0].reason);
+  assert.match(missing[1].result, /Differences from default withheld/);
 });
 
 test("signed geography separates comparable retests from regional contrasts and refuses incomplete or conflicting labels", async () => {

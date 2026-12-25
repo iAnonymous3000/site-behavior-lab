@@ -314,9 +314,10 @@ test("pinned receipt signing checks storage continuity and never initializes a m
 async function signedPair(project: typeof portable) {
   const store = localIssuer();
   const key = await publicSigningKey(store);
+  const end = Date.now();
   const studies = await Promise.all([0, 1].map(async i => {
     const file = policyFile(i ? quiet : adsPromise, "/study-info");
-    file.startedAt = new Date(Date.now() - 60_000 * (2 - i)).toISOString();
+    file.startedAt = new Date(end - file.elapsed * (2 - i)).toISOString();
     file.intent.requestId = (i ? "a" : "b").repeat(32);
     if (i === 1) for (const p of file.profiles) if (p.variant === "default") {
       pixel(p.visits.find(v => v.document === "entry")!, "example.net");
@@ -331,6 +332,10 @@ async function signedPair(project: typeof portable) {
   const text = JSON.stringify(studies);
   const cited = portable(studies, "cited");
   assert.ok(cited.studies.every(s => s.source?.keySha256 === key.sha256 && s.source.deployment === deployed));
+  // An ineligible comparison has no locations to remove. Prove this
+  // fixture exercises the disclosure boundary before checking reduction.
+  assert.equal(cited.comparisons[0].blocked, null);
+  assert.deepEqual(cited.comparisons[0].locations, ["US-CA", "US-CA"]);
   const reduced = project(studies, "reduced");
   const rendered = JSON.stringify(reduced) + portableMarkdown(reduced);
   holds(disclosure, reduced.comparisons.length === 1 &&

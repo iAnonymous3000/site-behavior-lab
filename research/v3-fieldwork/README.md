@@ -73,6 +73,63 @@ the [production comparison reader](../../lib/v3/runtime/watch-diff.ts)
 about all three pairs. Even three comparable pairs share visits. They
 cannot establish independent observations or a repeatability rate.
 
+## Reproduce four local GPC pairs
+
+Run `npm run --silent test:v3:fieldwork -- --controlled-pairs` from
+the repository root with the pinned runtime, dependencies and Chromium.
+The command takes no URLs. It requests the Chromium sandbox, uses a
+local HTTP receiver and supplies DNS answers for the alias controls.
+It never asks an outside site to participate. The
+[recorded December 25 run](controlled-pairs-2026-12-25.json) includes
+fixture hashes, scanner version, engine inputs, all trial outcomes and
+elapsed times. Launch order and timings can differ on replay.
+
+The [page](controlled-pairs.ts) varies by design. A marker is present on
+both visits, only with GPC off, only with GPC on and finally on neither.
+The [receiver](loopback.ts) assigns a fresh path to each navigation
+independently of order, then matches URL, method, status and GPC header
+against the report. Each context checks for missing prior state. We disable
+the disconnect retry and check that each returned visit is attempt one.
+A mismatch fails the run. An ineligible check has an unknown prediction.
+
+| Check | Positive reference | Negative reference |
+| --- | --- | --- |
+| Network | Receiver saw the optional request | No optional request |
+| Typing | Synthetic value reached the receiver | Last character changed |
+| Analytics | Receiver saw a GA4-shaped page view | Ordinary path |
+| Consent | Page contains a visible first-layer rejection | No banner |
+| Fingerprinting | Page recorded a read of the drawn canvas | Read of another canvas |
+| Alias | Injected answer points at a cataloged analytics service | Same-site answer |
+| Notice | Explicit GPC statement | Definition question only |
+
+The local server counted 52 main-page requests across eight contexts.
+The scanner matched all 52. Four policy reads were separate. With GPC on
+minus off, counts changed by 0, −1, +1 and 0. All eight visits had a
+counted request in their final two seconds. Multiple checks shared each
+visit. Expected results were known to the authors. This cannot measure
+real-site accuracy, whether a user understood the output or whether
+another investigator can reproduce it independently. See the
+[separate study procedure](../investigation-evaluation.md).
+
+### Does the wait after scrolling matter?
+
+The same command runs a separate experiment on one build. A long page
+sets timers at 300, 1,000, 1,800 and 2,700 ms once it reaches the bottom.
+With GPC off and on we compared the previous 1,200 ms wait to the new
+2,000 ms default. Four pairs per wait ran in an ABBA then BAAB sequence.
+We checked each request against the receiver. The clock from the first
+scroll command to capture also includes three pauses and final checks.
+
+| Wait | Visits | Median time from first scroll to capture | 1,800 ms request | 2,700 ms request |
+| --- | ---: | ---: | ---: | ---: |
+| 1,200 ms | 8 | 1,834.5 ms | 0 of 8 | 0 of 8 |
+| 2,000 ms | 8 | 2,632.5 ms | 8 of 8 | 0 of 8 |
+
+Every visit captured the first two requests and recorded one counted
+request in its final half second. The extra wait adds no browser visits.
+Timers name scheduled delays. They cannot show the exact firing time or
+what fraction of traffic a longer observation would capture on real sites.
+
 ## Run a controlled rehearsal
 
 Install the pinned toolchain, dependencies and Playwright Chromium. From

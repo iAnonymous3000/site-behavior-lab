@@ -27,6 +27,7 @@ import {
   evaluateBaselineGateV3,
   evaluatePolicyGatesV3,
   formatDiffMarkdownV3,
+  humanTextV3,
   formatReportMarkdownV3,
   isRetiredFailOnRuleV3,
   policyViolationsV3,
@@ -194,7 +195,7 @@ function missingOptionValue(args: string[], i: number, flags: string[], err: (s:
 // Verification must retain exact input bytes for hashing and machine output.
 // Keep each human-readable field on one terminal line.
 function terminalField(value: unknown): string {
-  return String(value).replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, "�");
+  return humanTextV3(String(value)).replaceAll("\n", "�");
 }
 
 /** Abort before Chromium disconnects. Otherwise a requested stop can look
@@ -217,7 +218,8 @@ async function withVisitSignals(err: (s: string) => void, run: (signal: AbortSig
 
 export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}): Promise<number> {
   const out = deps.stdout ?? ((s: string) => process.stdout.write(s));
-  const err = deps.stderr ?? ((s: string) => process.stderr.write(s));
+  const writeError = deps.stderr ?? ((s: string) => process.stderr.write(s));
+  const err = (s: string) => writeError(humanTextV3(s));
 
   if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h") {
     out(SBL_CLI_HELP);

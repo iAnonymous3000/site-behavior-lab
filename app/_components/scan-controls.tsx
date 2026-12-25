@@ -80,8 +80,6 @@ type ScanControlsProps = {
   awaitingScannerHealth: boolean;
   scannerRequiresAccessKey: boolean;
   onAccessKeyChange: (accessKey: string) => void;
-  examples: { url: string; hint: string }[];
-  onPickExample: (url: string) => void;
   knownSites: HomeSite[];
   /** The address a site's own "Scan ... again" link prefilled, if the visitor arrived that way. */
   prefilledUrl: string | null;
@@ -126,8 +124,6 @@ export function ScanControls({
   awaitingScannerHealth,
   scannerRequiresAccessKey,
   onAccessKeyChange,
-  examples,
-  onPickExample,
   knownSites,
   prefilledUrl,
   shareReportMaxAgeDays,
@@ -538,15 +534,12 @@ export function ScanControls({
         )}
 
         {!knownSite && !review && (
-          <div className="scan-examples" role="group" aria-label="Example sites">
-            <span>Try</span>
-            {examples.map((example) => (
-              <button disabled={!ready} key={example.url} type="button" onClick={() => onPickExample(example.url)}>
-                {example.url}
-                <small>{example.hint}</small>
-              </button>
-            ))}
-          </div>
+          <nav className="scan-examples" aria-label="Reviewed privacy investigations">
+            <span>Explore completed investigations · no new visits</span>
+            <a href={staticAssetPath("/investigate/cases/cdc/")}>CDC.gov<small>Does the notice name Google Analytics?</small></a>
+            <a href={staticAssetPath("/investigate/cases/medicare/")}>Medicare.gov<small>Was Do Not Track tested?</small></a>
+            <a href={staticAssetPath("/investigate/mozilla/")}>Mozilla.org<small>What changed after refusal?</small></a>
+          </nav>
         )}
       </div>
 

@@ -9,7 +9,7 @@ import {
   type Activity, type Actor, type Casebook, type Original
 } from "@/lib/v3/cases/casebook";
 import { documents, snapshotReview, SNAPSHOT_LIMIT, SNAPSHOTS } from "@/lib/v3/cases/snapshot";
-import { compareStudies, measureScope, reviewerBrief } from "@/lib/v3/cases/retest";
+import { compareStudies, describeVariation, measureScope, reviewerBrief } from "@/lib/v3/cases/retest";
 import { FILE_BYTES } from "@/lib/v3/online/protocol";
 import { STOP } from "@/lib/v3/online/observations";
 import { keyFingerprint, SignatureUnavailable } from "@/lib/v3/online/signature";
@@ -26,7 +26,7 @@ const labels = {
 } as const;
 
 const Difference = memo(function Difference({ first, second }: { first: Original; second: Original }) {
-  const { axis, locations, blocked, paired, notices } = compareStudies(first.bundle, second.bundle);
+  const { axis, locations, blocked, paired, notices, variation } = compareStudies(first.bundle, second.bundle);
   return <section>
     <h3>{axis === "region" ? "Visits from different regions" : "Earlier and later visits"}</h3>
     {locations && <p>Scanner network · {locations[0]} then {locations[1]}.</p>}
@@ -34,6 +34,23 @@ const Difference = memo(function Difference({ first, second }: { first: Original
       A difference cannot be attributed to location alone.</p>}
     <p>{measureScope} Visit IDs belong to each original separately.</p>
     {blocked && <p className={s.notice}>Comparison withheld. {blocked} Read each study on its own.</p>}
+    {variation.length > 0 && <details>
+      <summary>How much did the same setting vary across four visits?</summary>
+      <p>Distinct third-party domains with a 2xx response, including possible cache hits.
+        The first two counts are from the earlier study. The last two are from the later study.
+        The spread is the largest count minus the smallest.</p>
+      <dl>{variation.map(describeVariation).map(row => <div key={row.title} className={c.pair}>
+        <dt>{row.title}</dt>
+        {row.spread !== null ? <>
+          <dd>Earlier · {row.first}</dd>
+          <dd>Later · {row.second}</dd>
+          <dd>Spread · {row.spread}</dd>
+          {row.differences !== null && <dd>Differences from default · {row.differences}</dd>}
+        </> : <dd>Withheld. {row.reason}</dd>}
+      </div>)}</dl>
+      <p>Counts can stay the same while domains change. These four visits cannot establish a normal range
+        or show that a privacy signal caused a difference. Follow-up tests are excluded.</p>
+    </details>}
     <dl>{paired.map(p => <div className={c.pair} key={p.question}>
       <dt>{p.question}</dt>
       <dd>Earlier · {p.first}</dd><dd>Later · {p.second}</dd>

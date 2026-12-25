@@ -4,21 +4,42 @@ import { CATALOG_F4D55DB5_DIGEST } from "./catalog-f4d55db5";
 import { partyKey } from "../domain-utils";
 import { extractThirdPartyRedirectHopsV3, visitFirstPartyV3 } from "./entity-evidence";
 import { lookupEntityV3 } from "./entity-catalog";
+import { TAG_MANAGER, tagManagerResponse } from "./policy-names";
 import { hasSimulatedPreflightsV3, incompleteStackV3, isPreV333ScannerVersionV3, type ScanReportV3 } from "./schema";
 
 // Keep the original observations and identifiers reproducible. Publish
 // corrections separately and only when the affected label was recorded.
-export function readerNoticesV3(report: ScanReportV3): string[] {
+export function readerNoticesV3(report: ScanReportV3, omitHosts = false): string[] {
+  return readerGuidanceV3(report, omitHosts).all;
+}
+
+export function readerGuidanceV3(report: ScanReportV3, omitHosts = false) {
   const notices = new Set<string>();
+  // Corrections, lost evidence and limitations affecting the counts are
+  // visible by default. Group only explanatory notes about individual
+  // fields. All exports retain the same full list in the original order.
+  const background = new Map<string, string>();
+  function explain(topic: string, note: string) {
+    background.set(note, topic);
+    notices.add(note);
+  }
   const { scannerVersion, engineVersions } = report.provenance;
+  if (scannerVersion === "sbl-v3.0.0") {
+    notices.add("Some published files from this scanner contain unsupported comparisons. The reader withholds those differences. Opening a visit does not mean the original file passed verification.");
+  }
   const browser = Number(engineVersions.chromium?.split(".")[0]);
   const requested = URL.canParse(report.targetUrl) ? new URL(report.targetUrl).hostname : "";
   let repeated = 0;
-  for (const arm of [report.leadArm, ...report.comparisonArms]) {
-    if (arm.policy?.uncertainEntities?.length) {
-      notices.add(arm.policy.nameMatching === "service-specific-v2"
-        ? "Some service names matched ordinary words. The report leaves these names undecided."
-        : "Earlier policy checks could miss alternate service names or match ordinary words. The reader withholds those name conclusions. Check the original notice.");
+  const sharedTag: number[] = [];
+  for (const [i, arm] of [report.leadArm, ...report.comparisonArms].entries()) {
+    if (arm.policy?.uncertainEntities?.includes(TAG_MANAGER) ||
+        (arm.network.some(r => r.entity?.entity === TAG_MANAGER) && !arm.network.some(tagManagerResponse))) {
+      sharedTag.push(i + 1);
+    }
+    if (arm.policy?.uncertainEntities?.some(name => name !== TAG_MANAGER)) {
+      explain("policy names", arm.policy.nameMatching === "service-specific-v2"
+        ? "Names marked inconclusive in the policy check also match ordinary words."
+        : "Earlier policy checks could miss alternate service names or match ordinary words. Only the names marked inconclusive are withheld for that reason.");
     }
     if (isPreV333ScannerVersionV3(scannerVersion) && arm.fingerprinting.some(f =>
         f.kind === "canvas" || f.kind === "webgl" || f.kind === "audio")) {
@@ -40,10 +61,12 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
     const site = visitFirstPartyV3(arm, report.canonicalDomain);
     if (requested && partyKey(requested) !== site &&
         arm.network.some(r => r.redirectChain.some(url => URL.canParse(url) && new URL(url).hostname === requested))) {
-      notices.add(`A visit starting at ${requested} landed on ${site}. Third-party counts for that visit include the starting site.`);
+      notices.add(omitHosts
+        ? "A visit landed on another site. Third-party counts for that visit include the starting site."
+        : `A visit starting at ${requested} landed on ${site}. Third-party counts for that visit include the starting site.`);
     }
     if (arm.network.some(r => incompleteStackV3(r.initiator))) {
-      notices.add("Some recorded call stacks may omit callers. The starting script is unknown for those requests.");
+      explain("script sources", "Some recorded call stacks may omit callers. The starting script is unknown for those requests.");
     }
     if (browser !== 159 && browser !== 160) continue;
     const transferred = new Set<string>();
@@ -52,6 +75,10 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
       if (row.encodedBytes > 0) transferred.add(row.url);
       else if (row.status === 200 && row.durationMs === 0 && transferred.has(row.url)) repeated++;
     }
+  }
+  if (sharedTag.length) {
+    explain("Google tags", (sharedTag.length === 1 ? "Visit " : "Visits ") + sharedTag.join(", ") +
+      " · The Google tag host serves several products. Its name alone cannot confirm a separate Tag Manager container.");
   }
   if (repeated) {
     notices.add(`In this report, ${repeated} zero-byte repeat${repeated === 1 ? "" : "s"} may reflect browser cache reuse. The original transfers establish host contact. Request totals may include local reads.`);
@@ -100,7 +127,9 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
     }
   }
   if (regrouped.size) {
-    notices.add(`Organization counts use the previous catalog. The current catalog lists ${[...regrouped].join(", ")}.`);
+    explain("ownership", `Organization counts use the previous catalog. The current catalog lists ${[...regrouped].join(", ")}.`);
   }
-  return [...notices];
+  const all = [...notices];
+  return { all, visible: all.filter(note => !background.has(note)), details: [...background.keys()],
+    topics: [...new Set(background.values())] };
 }

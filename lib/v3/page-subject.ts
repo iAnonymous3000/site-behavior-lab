@@ -1,7 +1,7 @@
 import { googleCollectionRouteV3 } from "./google-beacon";
 import { POLICY_SHELL_SUSPECT_MAX_CHARS } from "../privacy-policy";
 import { isPrivacyTopicPathV3 } from "./probes/policy-probe";
-import { ambiguous } from "./policy-names";
+import { ambiguous, TAG_MANAGER, tagManagerResponse } from "./policy-names";
 import { entityPolicyAliasesV3 } from "./entity-catalog";
 import { qualifyLegacyTypingV3 } from "./typing-evidence";
 import { fingerprintCoverageV3, resolveBeaconCoverageV3 } from "./count-format";
@@ -137,13 +137,15 @@ const expandedPolicyNames = new Set([
   "Meta Pixel / Facebook", "Microsoft Advertising", "Amazon Ads", "X (Twitter)", "Snap",
   "Awin affiliate network", "AppLovin / Adjust", "Twilio Segment", "Plausible"
 ]);
-function qualifyPolicyNames(arm: ScanArmV3): ScanArmV3 {
+function qualifyPolicyNames(arm: ScanArmV3, earlier: boolean): ScanArmV3 {
   const p = arm.policy;
-  if (!p || p.nameMatching === "service-specific-v2") return arm;
-  const unknown = [
+  if (!p) return arm;
+  const unknown = earlier && p.nameMatching !== "service-specific-v2" ? [
     ...p.mentionedEntities.filter(n => entityPolicyAliasesV3(n).some(ambiguous)),
     ...p.unmentionedEntities.filter(n => expandedPolicyNames.has(n))
-  ];
+  ] : [];
+  if ((p.mentionedEntities.includes(TAG_MANAGER) || p.unmentionedEntities.includes(TAG_MANAGER)) &&
+      !arm.network.some(tagManagerResponse)) unknown.push(TAG_MANAGER);
   if (!unknown.length) return arm;
   const withheld = new Set([...(p.uncertainEntities ?? []), ...unknown]);
   return {
@@ -185,7 +187,7 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalo
   const subject = qualifyEarlierSearches(qualifyPageSubjectV3(input, version), version);
   let arm = qualifyPermissionChecks(old ? qualifyLegacyTypingV3(subject) : subject, version, catalogDigest);
   arm = qualifyAliasPings(arm, version, catalogDigest);
-  if (isPreV333ScannerVersionV3(version)) arm = qualifyPolicyNames(arm);
+  arm = qualifyPolicyNames(arm, isPreV333ScannerVersionV3(version));
   const fingerprinting = fingerprintCoverageV3(arm);
   if (fingerprinting !== arm.probes.fingerprinting) arm = { ...arm, probes: { ...arm.probes, fingerprinting } };
   const reason = proxyInterruptionV3(arm);

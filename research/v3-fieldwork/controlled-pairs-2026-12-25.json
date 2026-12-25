@@ -1,0 +1,847 @@
+{
+  "fixtureSha256": {
+    "research/v3-fieldwork/controlled-pairs.ts": "c11a33083db8b8b0aa301a754d646d3a8b2d26baca9a51e309dd035aca8d8541",
+    "research/v3-fieldwork/loopback.ts": "4eeeceed049ea0bff2f824ee74e11a8e14427ab36f7a0e9dc9ed7a5b451b23a6"
+  },
+  "scope": "Four synthetic detector pairs and a separate scroll timing experiment. Fresh contexts, shared Chromium. The pages change by design. No field or participant results.",
+  "startedAt": "2026-12-25T22:33:05.373Z",
+  "scannerVersion": "sbl-v3.34.0",
+  "engineVersions": {
+    "chromium": "161.0.8219.4",
+    "playwright": "1.66.1",
+    "adblockRust": "adblock-rust-0.13.7",
+    "filterListsDigest": "4e4618b4ee17ffb11d128f704541da5e3274a23dadb0e9a8c54b39295736efef",
+    "entityCatalogDigest": "fb85ce72a636888dbb95bb5f7bae956903b9933148c090443e8ac2cfb04e0b26"
+  },
+  "dwell": {
+    "passiveDwellMs": 850,
+    "inputDwellMs": 1250
+  },
+  "chromiumSandboxRequested": true,
+  "cases": [
+    {
+      "family": "network",
+      "slot": 1,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "keystrokes",
+      "slot": 1,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "beacons",
+      "slot": 1,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "fingerprinting",
+      "slot": 1,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "consent",
+      "slot": 1,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "policy",
+      "slot": 1,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "network",
+      "slot": 2,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "keystrokes",
+      "slot": 2,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "beacons",
+      "slot": 2,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "fingerprinting",
+      "slot": 2,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "consent",
+      "slot": 2,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "network",
+      "slot": 3,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "keystrokes",
+      "slot": 3,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "beacons",
+      "slot": 3,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "fingerprinting",
+      "slot": 3,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "consent",
+      "slot": 3,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "policy",
+      "slot": 3,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "network",
+      "slot": 4,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "keystrokes",
+      "slot": 4,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "beacons",
+      "slot": 4,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "fingerprinting",
+      "slot": 4,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "consent",
+      "slot": 4,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "network",
+      "slot": 5,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "keystrokes",
+      "slot": 5,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "beacons",
+      "slot": 5,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "fingerprinting",
+      "slot": 5,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "consent",
+      "slot": 5,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "policy",
+      "slot": 5,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "network",
+      "slot": 6,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "keystrokes",
+      "slot": 6,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "beacons",
+      "slot": 6,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "fingerprinting",
+      "slot": 6,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "consent",
+      "slot": 6,
+      "expected": "present",
+      "observed": "present"
+    },
+    {
+      "family": "network",
+      "slot": 7,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "keystrokes",
+      "slot": 7,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "beacons",
+      "slot": 7,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "fingerprinting",
+      "slot": 7,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "consent",
+      "slot": 7,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "policy",
+      "slot": 7,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "network",
+      "slot": 8,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "keystrokes",
+      "slot": 8,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "beacons",
+      "slot": 8,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "fingerprinting",
+      "slot": 8,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "consent",
+      "slot": 8,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "cname",
+      "slot": 1,
+      "expected": "absent",
+      "observed": "absent"
+    },
+    {
+      "family": "cname",
+      "slot": 2,
+      "expected": "present",
+      "observed": "present"
+    }
+  ],
+  "pairs": [
+    {
+      "round": 1,
+      "visits": [
+        {
+          "slot": 1,
+          "gpc": false,
+          "received": 7,
+          "counted": 7,
+          "timing": {
+            "browser": "headless-chromium",
+            "initialIdle": "not-observed",
+            "startOffsetMs": 0,
+            "navigationAgent": "headless-chrome",
+            "launchOrder": 1,
+            "attempt": 1,
+            "networkCutoffMs": 3110,
+            "lastRecordedStartMs": 1833,
+            "clocksDisagree": false,
+            "overlapWithBaselineMs": null,
+            "recordedRows": 7,
+            "countedRows": 7,
+            "deliveryUnconfirmed": 0,
+            "countedOffsetsAboveInputMarker": 0,
+            "rowsStartedInFinalTwoSeconds": 1,
+            "countedRowsStartedInFinalHalfSecond": 0,
+            "countedRowsStartedInFinalTwoSeconds": 1,
+            "thirdPartyDomainsFirstInFinalRows": 1
+          }
+        },
+        {
+          "slot": 2,
+          "gpc": true,
+          "received": 7,
+          "counted": 7,
+          "timing": {
+            "browser": "headless-chromium",
+            "initialIdle": "not-observed",
+            "startOffsetMs": 2,
+            "navigationAgent": "headless-chrome",
+            "launchOrder": 2,
+            "attempt": 1,
+            "networkCutoffMs": 3130,
+            "lastRecordedStartMs": 1832,
+            "clocksDisagree": false,
+            "overlapWithBaselineMs": 3108,
+            "recordedRows": 7,
+            "countedRows": 7,
+            "deliveryUnconfirmed": 0,
+            "countedOffsetsAboveInputMarker": 0,
+            "rowsStartedInFinalTwoSeconds": 1,
+            "countedRowsStartedInFinalHalfSecond": 0,
+            "countedRowsStartedInFinalTwoSeconds": 1,
+            "thirdPartyDomainsFirstInFinalRows": 1
+          }
+        }
+      ],
+      "difference": 0
+    },
+    {
+      "round": 2,
+      "visits": [
+        {
+          "slot": 3,
+          "gpc": false,
+          "received": 7,
+          "counted": 7,
+          "timing": {
+            "browser": "headless-chromium",
+            "initialIdle": "not-observed",
+            "startOffsetMs": 0,
+            "navigationAgent": "headless-chrome",
+            "launchOrder": 2,
+            "attempt": 1,
+            "networkCutoffMs": 3067,
+            "lastRecordedStartMs": 1796,
+            "clocksDisagree": false,
+            "overlapWithBaselineMs": null,
+            "recordedRows": 7,
+            "countedRows": 7,
+            "deliveryUnconfirmed": 0,
+            "countedOffsetsAboveInputMarker": 0,
+            "rowsStartedInFinalTwoSeconds": 1,
+            "countedRowsStartedInFinalHalfSecond": 0,
+            "countedRowsStartedInFinalTwoSeconds": 1,
+            "thirdPartyDomainsFirstInFinalRows": 1
+          }
+        },
+        {
+          "slot": 4,
+          "gpc": true,
+          "received": 6,
+          "counted": 6,
+          "timing": {
+            "browser": "headless-chromium",
+            "initialIdle": "not-observed",
+            "startOffsetMs": 0,
+            "navigationAgent": "headless-chrome",
+            "launchOrder": 1,
+            "attempt": 1,
+            "networkCutoffMs": 3066,
+            "lastRecordedStartMs": 1793,
+            "clocksDisagree": false,
+            "overlapWithBaselineMs": 3066,
+            "recordedRows": 6,
+            "countedRows": 6,
+            "deliveryUnconfirmed": 0,
+            "countedOffsetsAboveInputMarker": 0,
+            "rowsStartedInFinalTwoSeconds": 1,
+            "countedRowsStartedInFinalHalfSecond": 0,
+            "countedRowsStartedInFinalTwoSeconds": 1,
+            "thirdPartyDomainsFirstInFinalRows": 1
+          }
+        }
+      ],
+      "difference": -1
+    },
+    {
+      "round": 3,
+      "visits": [
+        {
+          "slot": 5,
+          "gpc": false,
+          "received": 6,
+          "counted": 6,
+          "timing": {
+            "browser": "headless-chromium",
+            "initialIdle": "not-observed",
+            "startOffsetMs": 0,
+            "navigationAgent": "headless-chrome",
+            "launchOrder": 1,
+            "attempt": 1,
+            "networkCutoffMs": 3063,
+            "lastRecordedStartMs": 1792,
+            "clocksDisagree": false,
+            "overlapWithBaselineMs": null,
+            "recordedRows": 6,
+            "countedRows": 6,
+            "deliveryUnconfirmed": 0,
+            "countedOffsetsAboveInputMarker": 0,
+            "rowsStartedInFinalTwoSeconds": 1,
+            "countedRowsStartedInFinalHalfSecond": 0,
+            "countedRowsStartedInFinalTwoSeconds": 1,
+            "thirdPartyDomainsFirstInFinalRows": 1
+          }
+        },
+        {
+          "slot": 6,
+          "gpc": true,
+          "received": 7,
+          "counted": 7,
+          "timing": {
+            "browser": "headless-chromium",
+            "initialIdle": "not-observed",
+            "startOffsetMs": 0,
+            "navigationAgent": "headless-chrome",
+            "launchOrder": 2,
+            "attempt": 1,
+            "networkCutoffMs": 3065,
+            "lastRecordedStartMs": 1792,
+            "clocksDisagree": false,
+            "overlapWithBaselineMs": 3063,
+            "recordedRows": 7,
+            "countedRows": 7,
+            "deliveryUnconfirmed": 0,
+            "countedOffsetsAboveInputMarker": 0,
+            "rowsStartedInFinalTwoSeconds": 1,
+            "countedRowsStartedInFinalHalfSecond": 0,
+            "countedRowsStartedInFinalTwoSeconds": 1,
+            "thirdPartyDomainsFirstInFinalRows": 1
+          }
+        }
+      ],
+      "difference": 1
+    },
+    {
+      "round": 4,
+      "visits": [
+        {
+          "slot": 7,
+          "gpc": false,
+          "received": 6,
+          "counted": 6,
+          "timing": {
+            "browser": "headless-chromium",
+            "initialIdle": "not-observed",
+            "startOffsetMs": 0,
+            "navigationAgent": "headless-chrome",
+            "launchOrder": 1,
+            "attempt": 1,
+            "networkCutoffMs": 3060,
+            "lastRecordedStartMs": 1793,
+            "clocksDisagree": false,
+            "overlapWithBaselineMs": null,
+            "recordedRows": 6,
+            "countedRows": 6,
+            "deliveryUnconfirmed": 0,
+            "countedOffsetsAboveInputMarker": 0,
+            "rowsStartedInFinalTwoSeconds": 1,
+            "countedRowsStartedInFinalHalfSecond": 0,
+            "countedRowsStartedInFinalTwoSeconds": 1,
+            "thirdPartyDomainsFirstInFinalRows": 1
+          }
+        },
+        {
+          "slot": 8,
+          "gpc": true,
+          "received": 6,
+          "counted": 6,
+          "timing": {
+            "browser": "headless-chromium",
+            "initialIdle": "not-observed",
+            "startOffsetMs": 0,
+            "navigationAgent": "headless-chrome",
+            "launchOrder": 2,
+            "attempt": 1,
+            "networkCutoffMs": 3061,
+            "lastRecordedStartMs": 1794,
+            "clocksDisagree": false,
+            "overlapWithBaselineMs": 3060,
+            "recordedRows": 6,
+            "countedRows": 6,
+            "deliveryUnconfirmed": 0,
+            "countedOffsetsAboveInputMarker": 0,
+            "rowsStartedInFinalTwoSeconds": 1,
+            "countedRowsStartedInFinalHalfSecond": 0,
+            "countedRowsStartedInFinalTwoSeconds": 1,
+            "thirdPartyDomainsFirstInFinalRows": 1
+          }
+        }
+      ],
+      "difference": 0
+    }
+  ],
+  "scrollWindows": {
+    "timersMs": [
+      300,
+      1000,
+      1800,
+      2700
+    ],
+    "passiveDwellMs": 720,
+    "pairs": [
+      {
+        "waitMs": 1200,
+        "visits": [
+          {
+            "gpc": false,
+            "launchOrder": 2,
+            "windowFromScrollStartMs": 1836,
+            "receivedTimersMs": [
+              300,
+              1000
+            ],
+            "counted": 2,
+            "countedInLast500Ms": 1
+          },
+          {
+            "gpc": true,
+            "launchOrder": 1,
+            "windowFromScrollStartMs": 1840,
+            "receivedTimersMs": [
+              300,
+              1000
+            ],
+            "counted": 2,
+            "countedInLast500Ms": 1
+          }
+        ]
+      },
+      {
+        "waitMs": 2000,
+        "visits": [
+          {
+            "gpc": false,
+            "launchOrder": 1,
+            "windowFromScrollStartMs": 2636,
+            "receivedTimersMs": [
+              300,
+              1000,
+              1800
+            ],
+            "counted": 3,
+            "countedInLast500Ms": 1
+          },
+          {
+            "gpc": true,
+            "launchOrder": 2,
+            "windowFromScrollStartMs": 2632,
+            "receivedTimersMs": [
+              300,
+              1000,
+              1800
+            ],
+            "counted": 3,
+            "countedInLast500Ms": 1
+          }
+        ]
+      },
+      {
+        "waitMs": 2000,
+        "visits": [
+          {
+            "gpc": false,
+            "launchOrder": 2,
+            "windowFromScrollStartMs": 2630,
+            "receivedTimersMs": [
+              300,
+              1000,
+              1800
+            ],
+            "counted": 3,
+            "countedInLast500Ms": 1
+          },
+          {
+            "gpc": true,
+            "launchOrder": 1,
+            "windowFromScrollStartMs": 2633,
+            "receivedTimersMs": [
+              300,
+              1000,
+              1800
+            ],
+            "counted": 3,
+            "countedInLast500Ms": 1
+          }
+        ]
+      },
+      {
+        "waitMs": 1200,
+        "visits": [
+          {
+            "gpc": false,
+            "launchOrder": 1,
+            "windowFromScrollStartMs": 1831,
+            "receivedTimersMs": [
+              300,
+              1000
+            ],
+            "counted": 2,
+            "countedInLast500Ms": 1
+          },
+          {
+            "gpc": true,
+            "launchOrder": 2,
+            "windowFromScrollStartMs": 1829,
+            "receivedTimersMs": [
+              300,
+              1000
+            ],
+            "counted": 2,
+            "countedInLast500Ms": 1
+          }
+        ]
+      },
+      {
+        "waitMs": 2000,
+        "visits": [
+          {
+            "gpc": false,
+            "launchOrder": 1,
+            "windowFromScrollStartMs": 2640,
+            "receivedTimersMs": [
+              300,
+              1000,
+              1800
+            ],
+            "counted": 3,
+            "countedInLast500Ms": 1
+          },
+          {
+            "gpc": true,
+            "launchOrder": 2,
+            "windowFromScrollStartMs": 2639,
+            "receivedTimersMs": [
+              300,
+              1000,
+              1800
+            ],
+            "counted": 3,
+            "countedInLast500Ms": 1
+          }
+        ]
+      },
+      {
+        "waitMs": 1200,
+        "visits": [
+          {
+            "gpc": false,
+            "launchOrder": 1,
+            "windowFromScrollStartMs": 1850,
+            "receivedTimersMs": [
+              300,
+              1000
+            ],
+            "counted": 2,
+            "countedInLast500Ms": 1
+          },
+          {
+            "gpc": true,
+            "launchOrder": 2,
+            "windowFromScrollStartMs": 1850,
+            "receivedTimersMs": [
+              300,
+              1000
+            ],
+            "counted": 2,
+            "countedInLast500Ms": 1
+          }
+        ]
+      },
+      {
+        "waitMs": 1200,
+        "visits": [
+          {
+            "gpc": false,
+            "launchOrder": 2,
+            "windowFromScrollStartMs": 1831,
+            "receivedTimersMs": [
+              300,
+              1000
+            ],
+            "counted": 2,
+            "countedInLast500Ms": 1
+          },
+          {
+            "gpc": true,
+            "launchOrder": 1,
+            "windowFromScrollStartMs": 1833,
+            "receivedTimersMs": [
+              300,
+              1000
+            ],
+            "counted": 2,
+            "countedInLast500Ms": 1
+          }
+        ]
+      },
+      {
+        "waitMs": 2000,
+        "visits": [
+          {
+            "gpc": false,
+            "launchOrder": 1,
+            "windowFromScrollStartMs": 2631,
+            "receivedTimersMs": [
+              300,
+              1000,
+              1800
+            ],
+            "counted": 3,
+            "countedInLast500Ms": 1
+          },
+          {
+            "gpc": true,
+            "launchOrder": 2,
+            "windowFromScrollStartMs": 2631,
+            "receivedTimersMs": [
+              300,
+              1000,
+              1800
+            ],
+            "counted": 3,
+            "countedInLast500Ms": 1
+          }
+        ]
+      }
+    ]
+  },
+  "detectors": [
+    {
+      "family": "network",
+      "total": 8,
+      "scored": 8,
+      "truePositive": 4,
+      "falsePositive": 0,
+      "trueNegative": 4,
+      "falseNegative": 0,
+      "unknownReference": 0,
+      "unknownPrediction": 0
+    },
+    {
+      "family": "keystrokes",
+      "total": 8,
+      "scored": 8,
+      "truePositive": 4,
+      "falsePositive": 0,
+      "trueNegative": 4,
+      "falseNegative": 0,
+      "unknownReference": 0,
+      "unknownPrediction": 0
+    },
+    {
+      "family": "beacons",
+      "total": 8,
+      "scored": 8,
+      "truePositive": 4,
+      "falsePositive": 0,
+      "trueNegative": 4,
+      "falseNegative": 0,
+      "unknownReference": 0,
+      "unknownPrediction": 0
+    },
+    {
+      "family": "consent",
+      "total": 8,
+      "scored": 8,
+      "truePositive": 4,
+      "falsePositive": 0,
+      "trueNegative": 4,
+      "falseNegative": 0,
+      "unknownReference": 0,
+      "unknownPrediction": 0
+    },
+    {
+      "family": "fingerprinting",
+      "total": 8,
+      "scored": 8,
+      "truePositive": 4,
+      "falsePositive": 0,
+      "trueNegative": 4,
+      "falseNegative": 0,
+      "unknownReference": 0,
+      "unknownPrediction": 0
+    },
+    {
+      "family": "cname",
+      "total": 2,
+      "scored": 2,
+      "truePositive": 1,
+      "falsePositive": 0,
+      "trueNegative": 1,
+      "falseNegative": 0,
+      "unknownReference": 0,
+      "unknownPrediction": 0
+    },
+    {
+      "family": "policy",
+      "total": 4,
+      "scored": 4,
+      "truePositive": 2,
+      "falsePositive": 0,
+      "trueNegative": 2,
+      "falseNegative": 0,
+      "unknownReference": 0,
+      "unknownPrediction": 0
+    }
+  ]
+}

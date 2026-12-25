@@ -72,6 +72,13 @@ test("a local recording links observed scripts to this visit only and leaves cod
   assert.doesNotMatch(bytes.toString(), /unique-private-query|uniquePrivateMarker|uniquePrivateFunction/);
   const file = await openInspectionFile(new Blob([new Uint8Array(bytes)]), new AbortController().signal);
   const arm = file.report.leadArm;
+  assert.equal(arm.capture?.browser, "headless-chromium");
+  assert.equal(arm.capture.navigationAgent, "headless-chrome");
+  assert.equal(arm.capture.launchOrder, 1);
+  assert.equal(arm.capture.attempt, 1);
+  assert.ok(arm.capture && arm.capture.networkCutoffMs <= arm.durationMs);
+  assert.ok(arm.capture.startOffsetMs !== null && arm.capture.startOffsetMs >= 0);
+  assert.ok(arm.network.every(r => r.startedAtMs <= arm.capture!.networkCutoffMs));
   const early = arm.network.find(r => r.url.endsWith("/early.js"));
   const late = arm.network.find(r => r.url.endsWith("/late.js"));
   const preload = arm.network.find(r => r.url.endsWith("/not-run.js"));

@@ -96,7 +96,7 @@ export async function findingsCommand(args: string[], out: Writer, err: Writer) 
     } else {
       check(!plan && input && (input.schema === undefined || input.schema === LOCAL_RECORDING));
       const wrapped = input.schema === LOCAL_RECORDING;
-      const report = prepareInspection(wrapped ? input.report : input);
+      const report = wrapped ? prepareInspection(input.report) : prepareInspection(input, sourceSha256);
       if (wrapped) recordedVisit(input,report);
       const root = wrapped ? "/report" : "";
       out(format === "markdown" ? findingsMarkdown(report).join("\n") + (wrapped ? "\nPointers start at /report.\n" : "") +

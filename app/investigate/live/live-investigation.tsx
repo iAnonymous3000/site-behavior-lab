@@ -6,7 +6,7 @@ import { ElapsedTime } from "@/app/_components/visit-wait";
 import { TurnstileCheckV3 } from "@/app/_components/v3/TurnstileCheckV3";
 import { LIVE_SCAN_API_BASE, LIVE_SCAN_ENABLED, LIVE_SCAN_TURNSTILE_SITE_KEY, scannerApiUrl } from "@/app/client-runtime";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
-import { proposal } from "@/lib/v3/cases/proposal";
+import { proposal, topics, type Topic } from "@/lib/v3/cases/proposal";
 import { CONDITION } from "@/lib/v3/journey/findings";
 import { InvestigationProblem, requestInvestigation } from "@/lib/v3/online/client";
 import type { Bundle } from "@/lib/v3/online/evidence";
@@ -21,6 +21,13 @@ import { useLeaveWarning } from "../use-leave-warning";
 import { BrowserControls } from "../browser-controls";
 import s from "../investigate.module.css";
 import c from "../online.module.css";
+
+const topicNames: Record<Topic, string> = {
+  signals: "Privacy signals",
+  refusal: "After a refusal",
+  policy: "Policy disclosures",
+  markers: "URL sharing"
+};
 
 function current(p: Progress) {
   if (p.phase === "discovery") {
@@ -57,9 +64,9 @@ export function LiveInvestigation({ base }: { base: string }) {
   const [target, setTarget] = useState("");
   const [domainTouched, setDomainTouched] = useState(false);
   const [authorized, setAuthorized] = useState(false);
-  const [choices, setChoices] = useState(true);
+  const [choices, setChoices] = useState(false);
   const [repeat, setRepeat] = useState(false);
-  const [markers, setMarkers] = useState(true);
+  const [markers, setMarkers] = useState(false);
   const [requireUS, setRequireUS] = useState(false);
   const [token, setToken] = useState("");
   const [key, setKey] = useState("");
@@ -88,15 +95,21 @@ export function LiveInvestigation({ base }: { base: string }) {
     setToken("");
     setError("");
   }
+  function clearActiveChecks() {
+    setChoices(false);
+    setRepeat(false);
+    setMarkers(false);
+    requirePermission();
+  }
+
   function cancel() {
     operation.cancel();
     pending.current = false;
     stop.current = null;
     setSaveConfirmed(false);
-    requirePermission();
     setDomainTouched(false);
     setRunning(false); setUpdate(null); setKey("");
-    setSuggested(null); setRequireUS(false); setBundle(null); setTarget(""); setMarkers(true); setChoices(true); setRepeat(false);
+    setSuggested(null); setRequireUS(false); setBundle(null); setTarget(""); clearActiveChecks();
   }
   useEffect(() => {
     const hash = window.location.hash;
@@ -104,7 +117,6 @@ export function LiveInvestigation({ base }: { base: string }) {
       window.history.replaceState(window.history.state, "", window.location.pathname);
       const request = proposal(hash.slice(8));
       setSuggested(request);
-      setMarkers(false); setChoices(false); setRepeat(false);
     } else if (hash.startsWith("#site=")) {
       window.history.replaceState(window.history.state, "", window.location.pathname);
       if (hash.length <= 1024) {
@@ -174,24 +186,31 @@ export function LiveInvestigation({ base }: { base: string }) {
           <div className={c.setup}>
             <form autoComplete="off" onSubmit={submit}>
               <BrowserControls base={base} label="Study plans and live visits">
-              {suggested && <div className={s.notice}>
+              <label className={c.field} htmlFor="live-question">Choose a question (optional)
+                <select id="live-question" className={c.selector} value={suggested?.topic ?? ""}
+                  onChange={e => { setSuggested(proposal(e.currentTarget.value)); clearActiveChecks(); }}>
+                  <option value="">General investigation</option>
+                  {topics.map(topic => <option key={topic} value={topic}>{topicNames[topic]}</option>)}
+                </select>
+              </label>
+              {suggested && <div className={s.notice} aria-live="polite">
                 <strong>Proposed question · {suggested.question}</strong>
                 <p>{suggested.steps}</p>
-                <p>No visits started. Choose the site and checks yourself.</p>
+                <p>Changing this question resets active checks and permission. Review the plan below before starting.</p>
               </div>}
               <label className={c.field} htmlFor="live-domain">Public website
                 <input ref={website} id="live-domain" type="text" maxLength={512} autoCorrect="off" autoCapitalize="off" inputMode="url"
                   placeholder="example.org" autoComplete="off" aria-invalid={invalidDomain} value={target} spellCheck={false}
                   aria-describedby={invalidDomain ? "live-domain-error" : undefined}
                   onBlur={() => setDomainTouched(true)}
-                  onChange={e => { setDomainTouched(false); setTarget(e.currentTarget.value); requirePermission(); }} />
+                  onChange={e => { setDomainTouched(false); setTarget(e.currentTarget.value); clearActiveChecks(); }} />
               </label>
               {invalidDomain && <p id="live-domain-error" role="alert">{siteMessage}</p>}
               <fieldset className={c.permissions}>
                 <legend>Checks for this investigation</legend>
                 <p>Compare default behavior, Global Privacy Control (GPC) and Do Not Track (DNT) in fresh browser profiles.</p>
                 <label><input type="checkbox" checked={choices && (!origin || eligible)} disabled={!!origin && !eligible}
-                  onChange={e => { setChoices(e.currentTarget.checked); requirePermission(); }} />
+                  onChange={e => { setChoices(e.currentTarget.checked); setRepeat(false); requirePermission(); }} />
                   <span>Test supported refusals and reopen the page. This can save privacy choices in the test browser and leave other settings at their defaults.</span>
                 </label>
                 {!!origin && !eligible && <p>Choice tests require HTTPS.</p>}
@@ -208,9 +227,7 @@ export function LiveInvestigation({ base }: { base: string }) {
                 }} />
                   <span>Require a US scanner network at the start. If the placement and network checks do not agree on the US, stop before visiting. This attempt can still count toward the limit.</span>
                 </label>
-                <button type="button" onClick={() => {
-                  setChoices(false); setRepeat(false); setMarkers(false); requirePermission();
-                }}>Observe only, without refusals or markers</button>
+                <button type="button" onClick={clearActiveChecks}>Observe only, without refusals or markers</button>
               </fieldset>
               <div className={c.access}>
                 <p aria-live="polite"><strong>Study plan</strong> · Up to {visitCeiling(choices && (!origin || eligible), markers)} visits.

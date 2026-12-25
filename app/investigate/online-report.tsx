@@ -134,7 +134,13 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
       </table>
     </div>
     <p className={s.muted}>Counts of analytics, advertising and other recognized channels need a 2xx response.
-      A zero covers only the observed window. Missing or ambiguous evidence is inconclusive.</p>
+      A zero covers only the observed window. Missing or ambiguous evidence is inconclusive.
+      Two rounds can show a difference even when a setting has no effect.</p>
+    {report.notes.filter(n => n.key.startsWith("variation-") && (page === "both" || n.key === "variation-" + page))
+      .map(n => <article key={n.key} className={c.finding}>
+        <h4>{n.question}</h4><p>{n.answer}</p>
+        <p className={s.muted}>{n.limit}</p><Pointers items={n.refs} show={show} />
+      </article>)}
   </section>;
 }
 
@@ -427,7 +433,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
     {report.matrix.length > 0 && <Conditions report={report} show={show} />}
     <section>
       <h3 id="report-findings" tabIndex={-1}>Findings and controls</h3>
-      {report.notes.filter(n => n.key !== headline.key || n.answer !== headline.answer).map(n =>
+      {report.notes.filter(n => !n.key.startsWith("variation-") && (n.key !== headline.key || n.answer !== headline.answer)).map(n =>
         <div id={n.summary ? "finding-" + n.key : undefined} key={n.key} className={c.finding} tabIndex={n.summary ? -1 : undefined}>
         <h4>{n.question}</h4><p>{n.answer}</p>
         <p className={s.muted}>{n.limit}</p><Pointers items={n.refs} show={show} />

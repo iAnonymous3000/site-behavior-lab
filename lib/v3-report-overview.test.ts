@@ -18,6 +18,19 @@ function render(report: ScanReportV3, initialTab = "requests") {
   return renderTsxComponent(component, "ReportViewV3", { report, initialTab });
 }
 
+test("a signal retest link shares only a question and a failed visit cannot claim the retained counts", () => {
+  const report = makeLegacyStoredReportV3();
+  const html = render(report);
+  const link = html.match(/<a [^>]+>Plan repeated signal checks \(new tab\)<\/a>/)?.[0] ?? "";
+  const url = new URL(link.match(/href="([^"]+)"/)![1]);
+  assert.equal(url.pathname + url.search + url.hash, "/investigate/live/#review=signals");
+  assert.match(link, /rel="noreferrer"/);
+  assert.match(html, /Third-party requests · <strong>1<\/strong> · Cookies recorded · <strong>1<\/strong>/);
+  assert.doesNotMatch(renderTsxComponent(component, "ReportViewV3", { report, localOnly: true }), /#review=signals/);
+  report.leadArm.loadOutcome = "http-error";
+  assert.doesNotMatch(render(report), /Third-party requests · <strong>/);
+});
+
 test("evidence links contain only a known section and a recorded visit position", () => {
   for (const section of ["requests", "policy", "cookies", "beacons", "privacy-signals", "coverage",
     "aliases", "fingerprinting", "typing", "visits", "finding", "observations"] as const) {
@@ -321,8 +334,10 @@ test("a policy name check does not count services as separate companies", () => 
   } }) });
   const original = JSON.stringify(report);
   const html = render(report);
-  assert.match(html, /2 observed tracking names in the policy page/);
-  assert.match(html, /Google Analytics, Google Tag Manager/);
+  assert.match(html, /Check linked notices for 1 unmatched service name/);
+  assert.match(html, /one page read for Google Analytics\./);
+  assert.doesNotMatch(html, /one page read for [^.]*Google Tag Manager/);
+  assert.match(render(report, "policy"), /Name check inconclusive: Google Tag Manager/);
   assert.match(html, /a different name or describe a category/);
   assert.doesNotMatch(html, /2 observed tracking companies/);
   assert.equal(JSON.stringify(report), original);

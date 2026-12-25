@@ -114,6 +114,10 @@ export type LocalScriptProbeV3 = {
 };
 
 export type RunArmOptionsV3 = {
+  attemptStart?: number;
+  attempt?: 1 | 2;
+  launchOrder?: number;
+  browserProfile?: "headless-chromium" | "supplied";
   localScriptProbe?: LocalScriptProbeV3;
   armId: string;
   label: string;
@@ -180,6 +184,7 @@ export function buildArmContextOptionsV3(options: {
     viewport: options.device === "mobile" ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT,
     isMobile: options.device === "mobile",
     hasTouch: options.device === "mobile",
+    acceptDownloads: false,
     locale: options.locale ?? "en-US",
     timezoneId: options.timezone ?? "America/New_York",
     serviceWorkers: "allow",
@@ -233,13 +238,15 @@ export async function readPassivePageV3(
 export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResultV3> {
   const startedAt = Date.now();
   const startTick = performance.now();
+  const startOffsetMs = options.attemptStart === undefined ? null : Math.round(startTick - options.attemptStart);
+  let initialIdle: "observed" | "not-observed" | "not-checked" = "not-checked";
   const elapsed = () => Math.round(performance.now() - startTick);
   const targetParsed = new URL(options.targetUrl);
   let firstPartyHost = targetParsed.hostname.toLowerCase();
   let firstPartyReg = partyKey(firstPartyHost).toLowerCase();
   const navTimeoutMs = options.navigationTimeoutMs ?? 20_000;
   const passiveDwellMs = options.passiveDwellMs ?? 2_200;
-  const scrollDwellMs = options.scrollDwellMs ?? 1_200;
+  const scrollDwellMs = options.scrollDwellMs ?? 2_000;
   const inputDwellMs = options.inputDwellMs ?? 1_200;
   const armDeadlineMs = options.armDeadlineMs ?? V3_ARM_DEADLINE_MS;
 
@@ -338,6 +345,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       shieldsMode: options.conditions.shieldsMode,
       adblockEngine: options.adblockEngine,
       startedAtEpochMs: startedAt,
+      startedAtTick: startTick,
       maxRequests: options.maxRequests
     });
 
@@ -425,6 +433,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     evidence.keystrokes = keystrokes;
     const activeCollector = collector;
     const captureNetwork = () => {
+      const networkCutoffMs = elapsed();
       networkFrozen = true;
       if (crashed) {
         loadOutcome = "page-unverified";
@@ -490,7 +499,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         unresolvedRoute: captured.unresolvedRoute,
         cacheDisableFailed
       };
-      return { captured, documents, coverage };
+      return { captured, documents, coverage, timing: {
+        networkCutoffMs, startOffsetMs, initialIdle, browser: options.browserProfile ?? "supplied",
+        navigationAgent: activeCollector.navigationAgent(), launchOrder: options.launchOrder ?? null,
+        attempt: options.attempt ?? 1 as const
+      } };
     };
     let networkWindow: ReturnType<typeof captureNetwork> | undefined;
     let documentsAtDeadline: number | null = null;
@@ -524,7 +537,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         gpcPageReadback: typeof signal === "boolean" ? signal : null,
         ...(typeof signal === "string" ? { gpcPageReadbackReason: signal } : {}),
         finalUrl, httpStatus, loadOutcome: deadlineExceeded && loadOutcome === "ok" ? "timeout" : loadOutcome,
-        durationMs, phases: records, probes: coverage
+        ...(networkWindow ? { capture: networkWindow.timing } : {}),
+        durationMs: Math.max(durationMs, networkWindow?.timing.networkCutoffMs ?? 0), phases: records, probes: coverage
       }, firstPartyReg);
       return { arm, sentinelsUsed };
     };
@@ -568,7 +582,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       if (httpStatus !== null && httpStatus >= 400) {
         loadOutcome = "http-error";
       }
-      await page.waitForLoadState("networkidle", { timeout: Math.min(4_000, passiveDwellMs) }).catch(() => {});
+      initialIdle = await page.waitForLoadState("networkidle", { timeout: Math.min(4_000, passiveDwellMs) })
+        .then(() => "observed" as const, () => "not-observed" as const);
       await sleep(Math.min(passiveDwellMs, 1_500), stopped.signal);
       assertNotAborted();
       await collector.snapshotPhaseState(() => !options.signal?.aborted && !deadlineExceeded);

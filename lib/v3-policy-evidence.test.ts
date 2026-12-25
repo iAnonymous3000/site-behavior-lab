@@ -1,3 +1,4 @@
+import { serviceLabelV3 } from "./v3/policy-names";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -10,6 +11,9 @@ import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { observedTrackingEntities } from "./v3/scanner/policy-phase";
 import { buildComparisonDeltaV3 } from "./v3/scanner/summary";
+import { policyReading, verifyPolicyText } from "./v3/report-evidence";
+import { validateScanReportV3 } from "./v3/schema";
+import { findingsV3 } from "./v3/findings";
 
 function policy(text: string, observedEntities: string[], truncated = false) {
   const result = analyzePolicyTextV3({
@@ -29,6 +33,7 @@ test("only recorded tracking services enter the policy name check", () => {
   const blocked = { ...tracker, status: null, shields: { ...tracker.shields, blocked: true } };
   for (const [label, request, expected] of [
     ["sent", tracker, ["Google Analytics"]],
+    ["no response", { ...tracker, status: null }, []],
     ["blocked", blocked, []],
     ["worker", { ...tracker, fromServiceWorker: true }, []],
     ["cdn", cdn, []],
@@ -45,6 +50,74 @@ test("only recorded tracking services enter the policy name check", () => {
     entity: { ...lookupEntityV3("criteo.com")!, confidence: "cname-uncloaked" }, shieldsMatched: true
   }] }, "shop.example");
   assert.deepEqual(policy("We ship orders.", cloaked).unmentionedEntities, ["Criteo"]);
+});
+
+test("only a successful container script supports checking the Tag Manager name", () => {
+  const domain = "www.googletagmanager.com";
+  const base = { ...makeLegacyStoredReportV3().leadArm.network[1], entity: lookupEntityV3(domain),
+    domain, registrableDomain: "googletagmanager.com", resourceType: "script", status: 200 };
+  for (const [path, status, resourceType, expected] of [
+    ["/gtag/js", 200, "script", []], ["/gtm.js", 404, "script", []], ["/gtm.js", 200, "image", []],
+    ["/gtm.js", 200, "script", ["Google Tag Manager"]]
+  ] as const) {
+    const row = { ...base, url: "https://" + domain + path, status, resourceType };
+    assert.equal(serviceLabelV3("Google Tag Manager", row),
+      expected.length ? "Google Tag Manager script path" : "Shared Google tag host");
+    assert.equal(serviceLabelV3("Google Tag Manager"), "Shared Google tag host");
+    assert.deepEqual(observedTrackingEntities({ network: [row], cnameCloaks: [] }, "shop.example"), expected);
+  }
+});
+
+test("a definition is not a conflict, a restriction is, and a quote is bound to the entire captured text", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  const heading = "Privacy Policy\n";
+  const quote = "We honor GPC.";
+  const text = heading + quote + "  What is Global Privacy Control (GPC)?\n" +
+    "This policy covers all visitors. ".repeat(18);
+  arm.policy = analyzePolicyTextV3({ text, url: "https://shop.example/privacy", observedEntities: [] });
+  assert.ok(arm.policy);
+  const p = arm.policy;
+  assert.deepEqual(p.claims, [{ kind: "honors-gpc", quote, offset: heading.length }]);
+  assert.equal(verifyPolicyText(p, text.trim().replace(/\s+/g, " ")), "match");
+  assert.equal(verifyPolicyText(p, text + "Extra."), "different");
+  assert.equal(verifyPolicyText({ ...p, claims: [{...p.claims[0], offset: 0}] }, text), "passage-mismatch");
+  assert.equal(verifyPolicyText({ ...p, truncated: true }, text), "unavailable");
+  assert.equal(validateScanReportV3(report).length, 0);
+  for (const context of ["However, this is limited to one state.", "We ignore global privacy control.", "For residents of Ohio only."]) {
+    arm.policy = policy(quote + " " + context, []);
+    const reading = policyReading(arm);
+    assert.deepEqual(reading.passages, []);
+    assert.deepEqual(reading.review, [{ kind: "honors-gpc", quote, offset: 0 }]);
+    const result = findingsV3(report).visits[0].policy!;
+    assert.deepEqual(result.claims, []);
+    assert.equal(result.review[0].path, "/leadArm/policy/passagesForReview/0");
+    assert.ok(!JSON.stringify(result).includes(quote));
+  }
+  const bad = arm.policy!.passagesForReview![0];
+  bad.offset = arm.policy!.textLength;
+  assert.ok(validateScanReportV3(report).some(e => e.includes("passagesForReview")));
+});
+
+test("an unavailable policy phase or incomplete visit withholds the name comparison", () => {
+  const input = makeSyntheticReportV3();
+  input.leadArm.policy = policy("We honor GPC.", ["Google Analytics"]);
+  for (const gap of ["phase", "scroll", "network", "cname"]) {
+    const report = structuredClone(input);
+    const arm = report.leadArm;
+    if (gap === "phase") arm.phases = arm.phases.filter(p => p.name !== "policy-check");
+    else if (gap === "scroll") arm.phases = arm.phases.filter(p => p.name !== "scroll-interaction");
+    else if (gap === "network" || gap === "cname") arm.probes[gap].status = "partial";
+    const display = toPublicScanReportV3(report, "display");
+    assert.equal(policyReading(display.leadArm).comparable, false, gap);
+    assert.ok(!display.highlights.some(h => h.category === "policy"), gap);
+    const check = findingsV3(display).visits[0].policy;
+    assert.equal(check?.names.unmatched, null, gap);
+    assert.equal(check?.readable, gap !== "phase", gap);
+    assert.equal(check?.claims.length, gap === "phase" ? 0 : 1, gap);
+    assert.equal(check?.claims.length, policyReading(display.leadArm).passages.length, gap);
+    assert.ok(!reportToSarifV3(report).runs[0].results.some(r => r.ruleId === "SBL-POLICY-GAP"), gap);
+  }
 });
 
 test("a shared brand or a sibling service does not establish a service name match", () => {

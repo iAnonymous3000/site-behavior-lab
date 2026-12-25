@@ -1,5 +1,6 @@
 import type { Bundle } from "../online/evidence";
-import { at, collection, identifiedNotice, ratio, repeated, samples, samplesForBriefV1, STOP, type Metric } from "../online/observations";
+import { at, collection, count, identifiedNotice, primaryDomainCounts, ratio, repeated, samples,
+  samplesForBriefV1, STOP, type Metric, type Sample } from "../online/observations";
 import { chooseControls } from "../online/schedule";
 import { routesIncomplete } from "../online/collection";
 import { pageConflict, pointName, stableExit, type ExitPoint } from "../online/location";
@@ -62,6 +63,8 @@ function comparability(a: Bundle, b: Bundle) {
   const x = a.evidence, y = b.evidence;
   if (x.origin !== y.origin || x.intent.origin !== y.intent.origin) return "Different starting sites.";
   if (x.startedAt >= y.startedAt) return "The second study must be later.";
+  if (x.intent.requestId === y.intent.requestId) return "The same study identifier appears twice.";
+  if (Date.parse(x.startedAt) + x.elapsed > Date.parse(y.startedAt)) return "The study windows overlap.";
   if (x.stop !== "complete" || y.stop !== "complete") return "At least one study stopped early.";
   if (x.intent.version !== y.intent.version || x.chromium !== y.chromium) return "The protocol or browser build changed.";
   if (!a.receipt || !b.receipt) return "A signed scanner build is missing.";
@@ -113,13 +116,59 @@ function pairReason(a: Metric, b: Metric, first?: ExitPoint, second?: ExitPoint)
   }
   return null;
 }
+// Two primary rounds per signed study. Never pool different regions or
+// substitute a diagnostic visit. Preserve the boundary between studies.
+function fourVisits(site: string, a: Sample[], b: Sample[], x: ExitPoint, y: ExitPoint) {
+  return (["entry", "related"] as const).flatMap(doc => {
+    const rows = (["default", "gpc", "dnt"] as const).flatMap(mode => {
+      const primary = (all: Sample[]) => at(all, mode, doc).filter(s => s.round <= 2 && !s.diagnostic);
+      const first = primary(a), second = primary(b);
+      if (!first.length && !second.length) return [];
+      const coverage = (g: Sample[]) => count(g, v => v.incompleteNetwork ? null : true);
+      const reason = pairReason(coverage(first), coverage(second), x, y);
+      const ordered = [...primaryDomainCounts(site, first), ...primaryDomainCounts(site, second)];
+      const values = ordered.filter(n => n !== null);
+      return [{
+        mode, first: first.map(s => s.id), second: second.map(s => s.id),
+        reason: reason ?? (values.length === 4 ? null : "Two complete rounds per study are required."),
+        values: !reason && values.length === 4 ? values : null
+      }];
+    });
+    const baseline = rows.find(r => r.mode === "default")?.values;
+    return rows.map(r => ({
+      ...r, doc,
+      spread: r.values ? Math.max(...r.values) - Math.min(...r.values) : null,
+      differences: r.mode !== "default" && baseline && r.values ? r.values.map((v, i) => v - baseline[i]) : null
+    }));
+  });
+}
+
+/** The cited export and the local reader name both source slots in each
+ * study. A missing value must never shift the order of a paired series. */
+export function describeVariation(row: ReturnType<typeof fourVisits>[number]) {
+  const page = row.doc === "entry" ? "Homepage" : "Second page";
+  const condition = row.mode === "default" ? "Default" : row.mode.toUpperCase();
+  const series = (start: number, slots: string[]) => row.values
+    ? row.values.slice(start, start + 2).join(", ") + " (" + slots.join(", ") + ")"
+    : "withheld";
+  return {
+    title: page + " · " + condition, first: series(0, row.first), second: series(2, row.second),
+    differences: row.mode === "default" ? null :
+      row.differences?.map(n => n > 0 ? "+" + n : n).join(", ") ?? "withheld",
+    spread: row.spread, reason: row.reason
+  };
+}
+
 export function compareStudies(a: Bundle, b: Bundle) {
   const geo = geography(a, b);
   const blocked = comparability(a, b) ?? geo.reason;
   const axis = blocked ? "unknown" : geo.axis;
   const locations = !blocked && geo.x && geo.y ? [pointName(geo.x), pointName(geo.y)] : null;
-  const earlier = outcomes(a);
-  const paired = outcomes(b).flatMap(([question, current], index) => {
+  const first = samples(a.evidence), second = samples(b.evidence);
+  const variation = axis === "time" && geo.x && geo.y
+    ? fourVisits(new URL(a.evidence.origin).hostname, first, second, geo.x, geo.y) : [];
+  const earlier = outcomes(a, first);
+  const paired = outcomes(b, second).flatMap(([question, current], index) => {
     const prior = earlier[index][1];
     if (!prior.planned && !current.planned) return [];
     const reason = blocked ?? pairReason(prior, current, geo.x, geo.y);
@@ -161,5 +210,5 @@ export function compareStudies(a: Bundle, b: Bundle) {
       "Same normalized text" : "Normalized text changed. Check the wording and page layout.",
       earlierDate: before.date, laterDate: after.date, changes };
   });
-  return { axis, locations, blocked, paired, notices };
+  return { axis, locations, blocked, paired, notices, variation };
 }

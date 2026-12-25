@@ -112,6 +112,11 @@ Regenerate from a checked original before relying on a copy.
 6. For comparisons read `blocked` first and respect every per-pair reason.
    Compare changed text with the complete dated source. Earlier-only or
    later-only matches can reflect a wording or layout change.
+   For two eligible signed studies from the same region, cited copies
+   include per-visit domain counts in `pairs`. Read the earlier study's
+   two primary rounds first, then the later study's two. Each slot ID
+   refers to its own study. The spread is the largest count minus the
+   smallest. It cannot show whether a signal caused a change.
 
 ### Reproducing an evidence digest
 

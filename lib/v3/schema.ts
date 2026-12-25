@@ -451,6 +451,11 @@ export function isPreV333ScannerVersionV3(scannerVersion: string | undefined | n
   return isScannerVersionBeforeV3(scannerVersion, 33);
 }
 
+/** 3.34 records network cutoffs and treats policy matches as review leads. */
+export function isPreV334ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 34);
+}
+
 export function hasSimulatedPreflightsV3(arm: ScanArmV3, version: string): boolean {
   return isPreV333ScannerVersionV3(version) && arm.conditions.shieldsMode !== "off" &&
     (!!arm.probes.network.simulatedPreflights ||
@@ -1014,6 +1019,10 @@ export type PolicyClaimKindV3 =
   | "honors-gpc";
 
 export type PolicySummaryV3 = {
+  /** Digest of normalized, visible text (only the inspected prefix when truncated). */
+  textSha256?: string;
+  /** Exact, allowlisted statements whose surrounding text requires manual review. */
+  passagesForReview?: { kind: PolicyClaimKindV3; quote: string; offset: number }[];
   /** Prior scans accepted shared brand names and retained at most 30 missing names. */
   nameMatching?: "service-specific" | "service-specific-v2";
   /** Ambiguous words or incomplete historical alias coverage. */
@@ -1023,7 +1032,7 @@ export type PolicySummaryV3 = {
   textLength: number;
   fromIframe: boolean;
   truncated?: boolean;
-  claims: { kind: PolicyClaimKindV3; quote: string }[];
+  claims: { kind: PolicyClaimKindV3; quote: string; offset?: number }[];
   mentionedEntities: string[];
   unmentionedEntities: string[];
 };
@@ -1088,6 +1097,20 @@ export type LoadOutcomeV3 = (typeof LOAD_OUTCOMES_V3)[number];
 
 const VALID_LOAD_OUTCOMES = new Set<string>(LOAD_OUTCOMES_V3);
 
+/** Elapsed milliseconds on the scanner's monotonic clock. Network capture
+ * stops independently of the last interaction and the separate notice read. */
+export type CaptureTimingV3 = {
+  startOffsetMs: number | null;
+  networkCutoffMs: number;
+  /** One-based scheduling order, independent of display order and network delivery. */
+  launchOrder: number | null;
+  attempt: 1 | 2;
+  initialIdle: "observed" | "not-observed" | "not-checked";
+  browser: "headless-chromium" | "supplied";
+  /** Reduced from the first top-level navigation event. Never save a raw header. */
+  navigationAgent: "headless-chrome" | "chrome" | "other" | "unknown";
+};
+
 export type ScanArmV3 = {
   armId: string;
   label: string;
@@ -1100,6 +1123,7 @@ export type ScanArmV3 = {
   httpStatus: number | null;
   loadOutcome: LoadOutcomeV3;
   durationMs: number;
+  capture?: CaptureTimingV3;
   phases: ScanPhaseRecordV3[];
   probes: Record<ProbeName, ProbeCoverageV3> & { adblockLists?: ProbeCoverageV3 };
   network: NetworkRequestV3[];
@@ -1377,6 +1401,17 @@ export function validateScanReportV3(value: unknown, options: { verifyProvenance
     for (const [idx, arm] of report.comparisonArms.entries()) {
       issues.push(...validateArm(arm, `comparisonArms[${idx}]`, scannerVersion));
     }
+    const arms = [report.leadArm, ...report.comparisonArms];
+    const seen = new Set<number>();
+    const attempts = new Set<number>();
+    for (const arm of arms) {
+      const order = arm?.capture?.launchOrder;
+      if (arm?.capture) attempts.add(arm.capture.attempt);
+      if (typeof order !== "number") continue;
+      if (order > arms.length || seen.has(order)) issues.push("capture.launchOrder must be unique within the visit plan");
+      seen.add(order);
+    }
+    if (attempts.size > 1) issues.push("capture must describe the same attempt for every visit");
   }
   if (!Array.isArray(report.comparisons)) {
     issues.push("comparisons must be an array");
@@ -1505,6 +1540,22 @@ function validateArm(
   }
   if (typeof arm.durationMs !== "number" || !Number.isFinite(arm.durationMs) || arm.durationMs < 0) {
     issues.push(`${prefix}.durationMs must be a non-negative finite number`);
+  }
+  if (arm.capture !== undefined) {
+    const c = arm.capture;
+    if (!isPlainObjectV3(c) || !Number.isSafeInteger(c.networkCutoffMs) ||
+        c.networkCutoffMs < 0 || c.networkCutoffMs > (arm.durationMs ?? 0) ||
+        (c.launchOrder === null) !== (c.startOffsetMs === null) ||
+        (c.launchOrder !== null && (!Number.isSafeInteger(c.launchOrder) || c.launchOrder < 1 || c.launchOrder > 9)) ||
+        (c.attempt !== 1 && c.attempt !== 2) ||
+        !["headless-chrome", "chrome", "other", "unknown"].includes(c.navigationAgent) ||
+        Object.keys(c).some(k => !["networkCutoffMs", "startOffsetMs", "launchOrder", "attempt", "initialIdle", "browser", "navigationAgent"].includes(k)) ||
+        (c.startOffsetMs !== null && (!Number.isSafeInteger(c.startOffsetMs) || c.startOffsetMs < 0 ||
+          !Number.isSafeInteger(c.startOffsetMs + c.networkCutoffMs))) ||
+        !["observed", "not-observed", "not-checked"].includes(c.initialIdle) ||
+        !["headless-chromium", "supplied"].includes(c.browser)) {
+      issues.push(`${prefix}.capture must identify a valid network cutoff and browser profile`);
+    }
   }
   if (!isPlainObjectV3(arm.conditions)) {
     issues.push(`${prefix}.conditions is required`);
@@ -1965,6 +2016,26 @@ function validateArm(
         issues.push(`${prefix}.policy.textLength must be a non-negative finite number`);
       }
       if (!Array.isArray(policy.claims)) issues.push(`${prefix}.policy.claims must be an array`);
+      if (policy.textSha256 !== undefined && (typeof policy.textSha256 !== "string" || !/^[0-9a-f]{64}$/.test(policy.textSha256))) {
+        issues.push(`${prefix}.policy.textSha256 must be a SHA-256 digest`);
+      }
+      for (const field of ["claims", "passagesForReview"] as const) {
+        const passages = policy[field];
+        if (field === "passagesForReview" && passages !== undefined && (!Array.isArray(passages) || passages.length > 4)) {
+          issues.push(`${prefix}.policy.passagesForReview must contain at most four passages`);
+        }
+        if (!Array.isArray(passages)) continue;
+        for (const p of passages) {
+          if (!isPlainObjectV3(p) || typeof p.quote !== "string" || !p.quote || p.quote.length > 220 ||
+              !["no-cookies", "no-third-party-cookies", "no-selling-or-sharing", "honors-gpc"].includes(p.kind) ||
+              ((field === "passagesForReview" || p.offset !== undefined) &&
+                (!policy.textSha256 || p.offset === undefined || !Number.isSafeInteger(p.offset) ||
+                  p.offset < 0 || p.offset + p.quote.length > (policy.textLength ?? 0)))) {
+            issues.push(`${prefix}.policy.${field} contains an invalid passage`);
+            break;
+          }
+        }
+      }
       for (const key of ["mentionedEntities", "unmentionedEntities", "uncertainEntities"] as const) {
         const names = policy[key];
         if (key === "uncertainEntities" && names === undefined) continue;

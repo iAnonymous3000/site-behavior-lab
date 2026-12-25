@@ -1,5 +1,6 @@
 "use client";
 
+import { serviceLabelV3 } from "@/lib/v3/policy-names";
 import { formatUtcTimestamp } from "./report-files";
 
 import { useEffect, useState } from "react";
@@ -365,12 +366,12 @@ export function SiteHistoryViewV3({
             <div className={styles.chipsRow} style={{ marginTop: 14 }}>
               {diff.entitiesAdded?.map((e) => (
                 <span key={`add-${e}`} className={`${styles.chip} ${styles.chipLoud}`}>
-                  + Entity: {e}
+                  + Entity: {serviceLabelV3(e)}
                 </span>
               ))}
               {diff.entitiesRemoved?.map((e) => (
                 <span key={`rem-${e}`} className={`${styles.chip} ${styles.chipOk}`}>
-                  - Entity: {e}
+                  - Entity: {serviceLabelV3(e)}
                 </span>
               ))}
             </div>

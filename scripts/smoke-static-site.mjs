@@ -318,6 +318,29 @@ async function main() {
     if (!(await page.getByRole("link", { name: "Investigate", exact: true }).isVisible())) {
       fail("public investigation page is missing from primary navigation");
     }
+    const primary = page.getByRole("link", { name: "Investigate a website", exact: true });
+    if (!await primary.isVisible() || await primary.getAttribute("href") !== basePath + "/investigate/") {
+      fail("homepage is missing its investigation entry point");
+    }
+    const archiveExamples = page.locator(".archive-examples");
+    const expandArchive = archiveExamples.locator("summary");
+    const earlier = archiveExamples.locator(".featured-card-site");
+    if (!await expandArchive.isVisible() || !(await earlier.count()) || await earlier.first().isVisible()) {
+      fail("archived examples should be available separately from current investigations");
+    }
+    await expandArchive.press("Enter");
+    if (!await earlier.first().isVisible() || !(await expandArchive.innerText()).includes(String(await earlier.count()))) {
+      fail("archived visit count or keyboard access failed");
+    }
+    await expandArchive.press("Enter");
+    if (liveScanApiBase) {
+      const examples = page.getByRole("navigation", { name: "Reviewed privacy investigations" });
+      const links = await examples.getByRole("link").evaluateAll(a => a.map(el => el.getAttribute("href")));
+      const expected = ["cases/cdc/", "cases/medicare/", "mozilla/"].map(p => basePath + "/investigate/" + p);
+      if (links.join() !== expected.join() || await examples.getByRole("button").count()) {
+        fail("home examples must open reviewed evidence without requesting new visits");
+      }
+    }
     const inspectionSeed = publishedRows.find(row =>
       row.visibility === "corpus" && row.loadOutcome === "ok" && row.networkProbeStatus === "complete" && row.totalRequests > 1
     );
@@ -3213,7 +3236,7 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     // An address with no evidence changes nothing.
     await field.fill("unlisted.example");
     if ((await note.count()) !== 0 || (await page.locator(".scan-panel .scan-examples").count()) !== 1) {
-      fail("an address with no evidence lost the example chips or gained a known-site note");
+      fail("an address with no evidence lost the completed investigations or gained a known-site note");
     }
     const unknown = await submitState();
     if (unknown.text !== "Plan visit" || !unknown.primary || unknown.describedBy !== "scan-share-line") {
@@ -3695,7 +3718,8 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     await expectText(page.getByRole("region", { name: "Review your visit" }), "query and fragment were removed");
     await first.click();
     await page.locator('[data-report-v3="true"]').waitFor({ timeout: 30_000 });
-    if (sentBodies.length !== 1 || sentBodies[0].url !== "https://example.com/" || sentBodies[0].comparisons.length !== 0) {
+    if (sentBodies.length !== 1 || sentBodies[0].url !== "https://example.com/" ||
+        sentBodies[0].gpcEnabled !== false || sentBodies[0].comparisons.length !== 0) {
       fail(`homepage single v3 scan sent unexpected body: ${JSON.stringify(sentBodies[0])}`);
     }
     const report = page.locator('[data-report-v3="true"]');

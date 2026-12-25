@@ -7,6 +7,7 @@
  */
 
 import { ambiguous } from "../policy-names";
+import { sha256Hex } from "../../sha256";
 import { entityPolicyAliasesV3 } from "../entity-catalog";
 import type { PolicyClaimKindV3, PolicySummaryV3 } from "../schema";
 
@@ -133,31 +134,59 @@ const CLAIM_RULES: readonly { kind: PolicyClaimKindV3; topic: RegExp; statements
   }
 ];
 
+const restriction = /^(?:however|unless|except|this applies|but|only|if |this does not|outside |in (?:some|certain) |for (?:some|certain) |subject to|provided that|this (?:excludes|depends)|these (?:exclude|do not)|although|note that)\b/i;
+// A jurisdiction, an example or a local exception can reverse the reading
+// even when the sentence itself fits a supported form. Leave open questions
+// for a reader. Never infer geographic scope from a page's chosen language.
+const adjacent = /\b(?:unless|exceptions?|except|excluding|appl(?:y|ies) (?:only |just )?to|(?:only|solely) (?:for|in|on|when)|does not apply|do not apply|may not apply|residents? of|provided that|subject to|limited to|depending on|in certain (?:cases|regions|states)|for example|example (?:text|policy)|sample (?:text|policy)|prior policy|previous policy|formerly|no longer applies)\b/i;
+export function qualified(sentences: string[], i: number) {
+  const previous = (sentences[i - 1] ?? "").replace(/([.!?])["”]$/, "$1");
+  const next = sentences[i + 1] ?? "";
+  return restriction.test(next) || adjacent.test(previous) || adjacent.test(next) ||
+    /(?:[:“"]$|^(?:for (?:users|visitors|residents)|(?:california|european|eu|us|u\.s\.) (?:residents|visitors|users))\b)/i.test(previous);
+}
+
 const FOLLOWING_QUALIFICATION =
   /^(?:however|but|except|unless|only|this applies|this does not|this is limited|we cannot|we no longer|allerdings|aber|jedoch|außer|cependant|mais|sauf|sin embargo|pero|excepto)\b/i;
 
-export function policyPassages(normalized: string, separateParagraphs = false): PolicySummaryV3["claims"] {
+function extractPassages(normalized: string, separateParagraphs: boolean, start = 0) {
   const sentences = normalized.split(separateParagraphs
     ? /(?<=[。！？])\s*|(?<=[.!?])\s+|\n+/
     : /(?<=[。！？])\s*|(?<=[.!?])\s+/);
-  const matches = new Map<PolicyClaimKindV3, string>();
+  const matches = new Map<PolicyClaimKindV3, { quote: string; offset: number }>();
   const ambiguous = new Set<PolicyClaimKindV3>();
+  let cursor = 0;
   for (const [index, sentence] of sentences.entries()) {
+    const offset = normalized.indexOf(sentence, cursor);
+    cursor = offset + sentence.length;
     // Never prefix-clip the supporting quote. A trailing fragment could end
     // just before a restriction, including at the document capture limit.
-    const complete = sentence.length <= 220 && /[.!]$/.test(sentence) &&
-      !FOLLOWING_QUALIFICATION.test(sentences[index + 1] ?? "");
+    const complete = sentence.length <= 220 && /[.!]$/.test(sentence);
     const text = complete ? sentence.slice(0, -1) : "";
     const rule = CLAIM_RULES.find((r) => r.statements.some((pattern) => pattern.test(text)));
     if (rule) {
-      if (!matches.has(rule.kind)) matches.set(rule.kind, sentence);
+      if (!matches.has(rule.kind)) matches.set(rule.kind, { quote: sentence, offset: start + offset });
+      if (FOLLOWING_QUALIFICATION.test(sentences[index + 1] ?? "") || qualified(sentences, index)) {
+        ambiguous.add(rule.kind);
+      }
     } else {
+      // A definition heading says nothing about whether a signal is honored.
+      // Do not generalize this exception to other questions or to answers.
+      if (/^what is (?:the )?(?:global privacy control(?: \(gpc\))?|gpc)\?$/i.test(sentence)) continue;
       for (const candidate of CLAIM_RULES) {
         if (candidate.topic.test(sentence)) ambiguous.add(candidate.kind);
       }
     }
   }
-  return Array.from(matches, ([kind, quote]) => ({ kind, quote })).filter(({ kind }) => !ambiguous.has(kind));
+  const passages = Array.from(matches, ([kind, match]) => ({ kind, ...match }));
+  return {
+    claims: passages.filter(p => !ambiguous.has(p.kind)),
+    review: passages.filter(p => ambiguous.has(p.kind))
+  };
+}
+
+export function policyPassages(normalized: string, separateParagraphs = false) {
+  return extractPassages(normalized, separateParagraphs).claims.map(({ kind, quote }) => ({ kind, quote }));
 }
 
 /** Select the highest-confidence privacy policy URL belonging to the site (or an approved policy host). */
@@ -232,13 +261,16 @@ export function analyzePolicyTextV3(input: {
   }
 
   const truncated = Boolean(input.truncated);
+  const { claims, review } = extractPassages(body, false, normalized.length - body.length);
   return {
     url: input.url,
     language: input.language ?? null,
     textLength: normalized.length,
     fromIframe: Boolean(input.fromIframe),
     ...(truncated ? { truncated: true } : {}),
-    claims: policyPassages(body),
+    textSha256: sha256Hex(normalized),
+    claims: truncated ? [] : claims,
+    ...(!truncated && review.length ? { passagesForReview: review } : {}),
     nameMatching: "service-specific-v2",
     ...(uncertainEntities.length ? { uncertainEntities } : {}),
     mentionedEntities,

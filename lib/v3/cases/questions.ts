@@ -44,9 +44,9 @@ export const cases: PublicCase[] = [
         rows: ["/leadArm/policy", "/leadArm/network/48", "/leadArm/network/51"]
       }, {
         id: "cdc-before-scroll", question: "Was there a collection request before the scroll?",
-        answer: "Yes. The first recorded Google Analytics POST began 3,530 ms before the scroll phase.",
-        observation: "Request 49 to www.google-analytics.com/g/collect began at 869 ms and returned HTTP 204. Scrolling began at 4,399 ms. Request 52 began at 5,879 ms and also returned 204.",
-        limit: "A successful response does not show what was logged. The second event coincided with scrolling. A timer could also have fired.",
+        answer: "Yes. The scanner recorded the first Google Analytics POST during page load, before scrolling.",
+        observation: "Request 49 to www.google-analytics.com/g/collect is marked passive load. Request 52 is marked scroll interaction. Both returned HTTP 204.",
+        limit: "This scanner used different clock origins for requests and phases. The exact gap is unknown. A timer could also explain the second request. A response cannot tell us what was logged.",
         next: "Which events are configured to fire on initial load, and which need user interaction?",
         rows: ["/leadArm/network/48", "/leadArm/phases/2", "/leadArm/network/51"]
       }, {

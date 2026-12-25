@@ -7,6 +7,10 @@ and [privacy notice](https://sitebehavior.org/privacy/) before submitting a URL.
 
 ## Read or challenge a finding
 
+Try the [CDC example with Python alone](../research/investigation-evaluation.md#reproduce-a-public-timing-finding-from-the-original-file).
+Check the [validation data](https://sitebehavior.org/agents/validation.json)
+for sample sizes, missing evidence and controlled results.
+
 The project release and the report format have separate versions. Release
 1.0.0 writes **ScanReport v3**. Choose instructions by the report you have.
 
@@ -34,7 +38,7 @@ Use [private reporting](../SECURITY.md) for exposed data or vulnerabilities.
 | Compare browser or detector versions | [Toolchain changes](toolchain-epoch.md), [native Shields comparison](native-shields-differential.md) |
 | Assess a verification claim | [Formal claims and assumptions](formal-verification.md), [model checks](../specs/README.md), [build provenance](supply-chain-assurance.md) |
 | Review historical performance | [Validation and deployment timings from September 2026](validation-performance.md#measured-bottlenecks) |
-| Evaluate a proposed study | [v3 coverage and repeated visits](../research/v3-fieldwork/README.md), [research evidence](research-evidence-model.md), [calibration findings](calibration-findings.md) |
+| Evaluate a proposed study | [v3 coverage and repeated visits](../research/v3-fieldwork/README.md), [blind review and reproduction](../research/investigation-evaluation.md), [research evidence](research-evidence-model.md), [calibration findings](calibration-findings.md) |
 | Review the private workspace | [Offline tests and remaining prerequisites](post-rc1-checks.md#owner-only-workspace). Hosted private capture remains disabled. |
 
 ## Run and maintain a service

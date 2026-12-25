@@ -219,6 +219,7 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
     httpStatus: arm.httpStatus,
     loadOutcome: arm.loadOutcome,
     durationMs: arm.durationMs,
+    ...(arm.capture ? { capture: arm.capture } : {}),
     phases: typingWithheld ? arm.phases.filter((p) => p.name !== "active-input") : arm.phases,
     probes,
     network: arm.network,

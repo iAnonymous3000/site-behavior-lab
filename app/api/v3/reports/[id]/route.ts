@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
+import { sha256Hex } from "@/lib/sha256";
+import { findingsV3 } from "@/lib/v3/findings";
 import { isReportLiveV3 } from "@/lib/v3/report-expiry";
 import {
   getV3RuntimeContext,
@@ -42,7 +44,12 @@ async function handleGetReportV3(
     const ctx = await getV3RuntimeContext();
     const servable = await loadServableReportV3(ctx, id);
     // Project and serialize before sampling the deadline for the response.
-    const body = servable ? JSON.stringify(toPublicScanReportV3(servable.report)) : null;
+    const findings = new URL(request.url).searchParams.get("view") === "findings";
+    const source = servable && toPublicScanReportV3(servable.report);
+    const json = source && JSON.stringify(source);
+    const body = findings && source && json
+      ? JSON.stringify({ sourceSha256: sha256Hex(json), root: "", ...findingsV3(toPublicScanReportV3(source, "display")) })
+      : json;
     const nowMs = Date.now();
     if (!servable || !isReportLiveV3(servable.expiresAt, nowMs)) {
       return NextResponse.json(
@@ -57,6 +64,9 @@ async function handleGetReportV3(
       status: 200,
       headers: {
         "content-type": "application/json; charset=utf-8",
+        "link": findings
+          ? `</api/v3/reports/${id}>; rel="describes"; type="application/json"`
+          : '<?view=findings>; rel="describedby"; type="application/json"',
         "cache-control": cacheControl,
         "x-content-type-options": "nosniff",
         "x-robots-tag": "noindex, noarchive"

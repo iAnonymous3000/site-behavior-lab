@@ -34,7 +34,7 @@ import {
   detectKeystrokeLeaksV3
 } from "./v3/probes/keystroke-probe";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
-import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
+import { closeSharedBrowserV3, scanSiteV3, visitLaunchOrder } from "./v3/scanner";
 import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, MAX_V3_COOKIES } from "./v3/scanner/cdp-session";
 import { resolveCookieProbeCoverageV3, resolveStorageProbeCoverageV3, runScanArmV3 } from "./v3/scanner/run-arm";
 import {
@@ -1330,7 +1330,8 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   );
   const policyHl = highlights.find((h) => h.id === "policy-unmentioned-entities");
   assert.ok(policyHl, "policy highlight should be present");
-  assert.match(policyHl.title, /did not find 1 observed tracking name in the policy page it read/i);
+  assert.match(policyHl.title, /check linked notices for 1 unmatched service name/i);
+  assert.notEqual(highlights[0].id, policyHl.id);
   assert.equal(/not named in privacy policy/i.test(policyHl.title), false);
 
   const printHtml = renderReportV3PrintHtml(report);
@@ -1504,6 +1505,16 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   }
 });
 
+test("each three-visit launch order has one assignment and a single visit needs no draw", () => {
+  assert.deepEqual(visitLaunchOrder(1, () => assert.fail("unexpected draw")), [0]);
+  const seen = new Set<string>();
+  for (const first of [0, 1, 2]) for (const next of [0, 1]) {
+    const order = visitLaunchOrder(3, limit => limit === 3 ? first : next);
+    seen.add(order.join(""));
+  }
+  assert.deepEqual([...seen].sort(), ["012", "021", "102", "120", "201", "210"]);
+});
+
 test("comparison arms keep their intervention labels when the lead arm uses a consent mode", async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -1540,6 +1551,12 @@ test("comparison arms keep their intervention labels when the lead arm uses a co
     );
 
     assert.equal(report.leadArm.label, "Consent: Accept All clicked");
+    const visits = [report.leadArm, ...report.comparisonArms];
+    assert.deepEqual(visits.map(a => a.armId), ["baseline", "shields-standard", "gpc-enabled"]);
+    const starts = visits.map(a => a.capture!).sort((a,b) => a.launchOrder! - b.launchOrder!);
+    assert.deepEqual(starts.map(s => s.launchOrder), [1, 2, 3]);
+    assert.ok(starts.every((s,i) => !i || s.startOffsetMs! >= starts[i-1].startOffsetMs!));
+    assert.ok(starts.every(s => s.networkCutoffMs > 0 && s.attempt === 1));
     const shieldsArm = report.comparisonArms.find((a) => a.armId === "shields-standard");
     const gpcArm = report.comparisonArms.find((a) => a.armId === "gpc-enabled");
     assert.ok(shieldsArm, "expected shields-standard comparison arm");

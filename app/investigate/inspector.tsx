@@ -1,11 +1,13 @@
 "use client";
 
+import { serviceLabelV3 } from "@/lib/v3/policy-names";
 import { Component, useMemo, useRef, useState, type ReactNode } from "react";
 import { plural } from "@/lib/text-format";
 import { describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3 } from "@/lib/v3/report-evidence";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3 } from "@/lib/v3/comparison-presentation";
 import { countProbeStatusV3, fingerprintCoverageV3, formatDeltaV3 } from "@/lib/v3/count-format";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
+import { ReaderNotes } from "@/app/_components/v3/ReaderNotes";
 import { formatLoadOutcomeV3, formatProbeReasonV3, type ProbeCoverageV3, type ScanArmV3, type ScanReportV3 } from "@/lib/v3/schema";
 import { typingScopeV3 } from "@/lib/v3/typing-evidence";
 import type { ScriptActivity } from "@/lib/v3/local-recording";
@@ -56,8 +58,8 @@ function Differences({ requests, thirdParty, cookies, added, removed }: {
     <div>Third-party requests <b>{formatDeltaV3(thirdParty)}</b></div>
     <div>Cookies <b>{formatDeltaV3(cookies)}</b></div>
     {added && removed ? <>
-      <div>New service labels <b>{added.map(v => label(v)).join(", ") || "None"}</b></div>
-      <div>Absent service labels <b>{removed.map(v => label(v)).join(", ") || "None"}</b></div>
+      <div>New service labels <b>{added.map(v => label(serviceLabelV3(v))).join(", ") || "None"}</b></div>
+      <div>Absent service labels <b>{removed.map(v => label(serviceLabelV3(v))).join(", ") || "None"}</b></div>
     </> : <div>Service labels <b>Not comparable</b></div>}
   </div>;
 }
@@ -230,7 +232,6 @@ export function VisitInspector({ report, visit, activity, digest }: {
   const [jump, setJump] = useState<Jump>();
   const [selection, select] = useState(0);
   const rows = useMemo(() => inspectRequests(report, arm), [report, arm]);
-  const notices = useMemo(() => readerNoticesV3(report), [report]);
   const nav = useRef<HTMLDivElement>(null);
   function show(tab: typeof VIEWS[number]) {
     setJump(undefined);
@@ -251,7 +252,7 @@ export function VisitInspector({ report, visit, activity, digest }: {
     <div className={s.muted}><Coverage probe={arm.probes.network} name="Network capture" />
       {" · "}{condition(arm)} · {label(report.provenance.egressRegion)}</div>
     {activity && <p className={s.notice}>Script profiling was enabled. This can change timing and page behavior.</p>}
-    {notices.map(note => <div className={s.notice} key={note}>{note}</div>)}
+    <ReaderNotes report={report} noteClass={s.notice} />
     <Findings report={report} visit={visit} digest={digest} root={activity ? "/report" : ""}
       openHost={host => reveal({ kind: "host", host })}
       openRequest={index=>reveal({kind:"row",index})} show={show} />

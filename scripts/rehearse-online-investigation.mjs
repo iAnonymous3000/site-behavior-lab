@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:https";
 import { connect } from "node:net";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -26,6 +26,18 @@ const { buildArmContextOptionsV3 } = load("v3/scanner/run-arm");
 const { partitionedStorageProfileV3 } = load("v3/scanner/chromium-profile");
 const { sendsDnt, sendsGpc } = load("v3/journey/plan");
 const { browserProcessEnvironment } = load("browser-process-env");
+// Refuse a reused path before launching a browser. Keep exclusive writes at
+// publication too, in case another process opened the path in the meantime.
+const output = process.argv[2];
+const withCounts = output && process.env.SBL_RECEIVER_COUNTS === "1";
+for (const file of output ? [output, ...(withCounts ? [output + ".receiver.json"] : [])] : []) {
+  try {
+    await lstat(file);
+    throw new Error("Choose a new rehearsal output path.");
+  } catch (issue) {
+    if (issue.code !== "ENOENT") throw issue;
+  }
+}
 const directory = await mkdtemp(join(tmpdir(), "sbl-investigation-"));
 const denied = process.argv[3] === "--denied";
 const directoryCase = process.argv[3] === "--directory";
@@ -299,7 +311,6 @@ try {
   const result = reader.finish(Buffer.concat(received));
   assert.ok(released);
   const raw = JSON.stringify(result);
-  if (process.argv[2]) await writeFile(process.argv[2], raw, { mode: 0o600, flag: "wx" });
   const { evidence } = openBundle(raw, intent);
   assert.equal(evidence.stop, denied ? "challenge" : "complete");
   assert.ok(!raw.includes("fixture-secret") && !raw.includes(before) && !raw.includes(after) && !raw.includes("sblq"));
@@ -549,7 +560,8 @@ try {
   }
   // Publish only fixed counters from the independent receiving socket. The
   // visit ordinal comes from the test driver. No request data leaves it.
-  if (process.argv[2] && process.env.SBL_RECEIVER_COUNTS === "1") {
+  let counts;
+  if (withCounts) {
     const rows = Array.from({ length: phase.number }, (_, index) => {
       const requests = log.filter(e => e.phase.number === index + 1);
       const count = path => requests.filter(e => e.path === path).length;
@@ -566,9 +578,11 @@ try {
       };
     });
     assert.ok(rows.every(r => r.forbidden === 0));
-    const counts = { schema: "sbl-loopback-counts/1", studySha256: createHash("sha256").update(raw).digest("hex"), rows };
-    await writeFile(process.argv[2] + ".receiver.json", JSON.stringify(counts, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    counts = { schema: "sbl-loopback-counts/1", studySha256: createHash("sha256").update(raw).digest("hex"), rows };
   }
+  // Only a complete, checked fixture belongs in a rehearsal packet.
+  if (output) await writeFile(output, raw, { mode: 0o600, flag: "wx" });
+  if (counts) await writeFile(output + ".receiver.json", JSON.stringify(counts, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   console.log("Independent HTTPS receiver and offline recomputation passed.", phase.number, "visits.");
 } finally {
   await browser?.close();

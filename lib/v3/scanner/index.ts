@@ -11,7 +11,7 @@ import { BROWSER_LAUNCH_TIMEOUT_MS, launchWithinCapacity } from "../../chromium-
  */
 
 import { sha256Hex } from "../../sha256";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import net from "node:net";
 import { chromium, type Browser } from "playwright";
 import { adblockListMeta, checkAdblockDetailed, getAdblockEngine } from "../../adblock-engine";
@@ -94,6 +94,17 @@ export const V3_SCAN_TIMEOUT_MESSAGE = "The scan timed out. " + VISIT_RETRY_WARN
 const MAX_CONCURRENT_ARMS_PER_SCAN = 3;
 const SHARED_BROWSER_IDLE_SHUTDOWN_MS = 90_000;
 const MAX_SHARED_BROWSER_ACQUIRE_ATTEMPTS = 2;
+
+/** Draw once before any results. Retain the assignment on a browser restart.
+ * A shuffled launch order cannot guarantee navigation or completion order. */
+export function visitLaunchOrder(count: number, draw: (limit: number) => number = randomInt) {
+  const order = Array.from({ length: count }, (_, i) => i);
+  for (let end = count - 1; end > 0; end--) {
+    const offset = draw(end + 1);
+    [order[offset], order[end]] = [order[end], order[offset]];
+  }
+  return order;
+}
 
 type BrowserPool = {
   launch: Promise<Browser> | null;
@@ -386,22 +397,29 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     let browser = suppliedBrowser ?? await borrow();
 
     const armSpecs = planVisitArmsV3(request);
+    const order = visitLaunchOrder(armSpecs.length);
 
     // Run arms in bounded concurrency batches with Promise.allSettled so sibling
     // contexts always finish teardown cleanly before the proxy closes.
-    const runArmBatches = async (activeBrowser: Browser) => {
+    const runArmBatches = async (activeBrowser: Browser, attempt: 1 | 2) => {
       // Share measurements only within this attempt. A replay must not
       // inherit lookups from the discarded browser.
       const sharedCaches: SharedArmCachesV3 = {
         cnameByHost: new Map()
       };
       const results: Awaited<ReturnType<typeof runScanArmV3>>[] = [];
+      // A relaunched browser begins a fresh attempt. Do not mix offsets
+      // from the failed attempt with the returned observations.
+      const attemptStart = performance.now();
       for (let i = 0; i < armSpecs.length; i += MAX_CONCURRENT_ARMS_PER_SCAN) {
         assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
-        const batch = armSpecs.slice(i, i + MAX_CONCURRENT_ARMS_PER_SCAN);
+        const batch = order.slice(i, i + MAX_CONCURRENT_ARMS_PER_SCAN);
         const settled = await Promise.allSettled(
-          batch.map((spec) =>
-            runScanArmV3({
+          batch.map((position, slot) => {
+            const spec = armSpecs[position];
+            return runScanArmV3({
+              launchOrder: i + slot + 1, attempt,
+              attemptStart, browserProfile: suppliedBrowser ? "supplied" : "headless-chromium",
               localScriptProbe: deps.localScriptProbe,
               armId: spec.armId,
               label: spec.label,
@@ -427,13 +445,13 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
               signal: effectiveSignal,
               resolveCnameChain: deps.resolveCnameChain,
               sharedCaches
-            })
-          )
+            });
+          })
         );
         const firstRejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
         if (firstRejected) throw firstRejected.reason;
-        for (const r of settled) {
-          if (r.status === "fulfilled") results.push(r.value);
+        for (const [slot, r] of settled.entries()) {
+          if (r.status === "fulfilled") results[batch[slot]] = r.value;
         }
       }
       return results;
@@ -441,14 +459,14 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
 
     let armResults: Awaited<ReturnType<typeof runScanArmV3>>[];
     try {
-      armResults = await runArmBatches(browser);
+      armResults = await runArmBatches(browser, 1);
     } catch (firstErr) {
       // If the shared browser disconnected mid-scan (e.g. Chromium crashed or
       // restarted in the container) and the caller/deadline has not aborted,
       // relaunch once on a clean browser before failing the request.
       if (!deps.disableBrowserRetry && !suppliedBrowser && !effectiveSignal.aborted && !browser.isConnected()) {
         browser = await borrow(browser);
-        armResults = await runArmBatches(browser);
+        armResults = await runArmBatches(browser, 2);
       } else {
         throw firstErr;
       }

@@ -86,7 +86,8 @@ export async function runBoundedScroll(
   const completed = await withEvalTimeout(scroll(), timeoutMs, false);
   // Keep the verdict and its evidence together even if a late browser reply arrives during the dwell.
   const timedOutAt = completed ? undefined : pending;
-  await sleep(Math.min(dwellMs, 1_500), signal);
+  // A signal-dependent idle stop would give the busier condition more time.
+  await sleep(Math.min(dwellMs, 2_000), signal);
   signal?.throwIfAborted();
   if (timedOutAt) return { reason: "scroll-timeout", scrollTimeoutAt: timedOutAt };
 

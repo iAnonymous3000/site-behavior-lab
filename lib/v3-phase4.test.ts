@@ -108,7 +108,8 @@ function makeFixtureReport(opts: {
       phases: [
         { name: "passive-load", startedAtMs: 0, endedAtMs: 1200, status: "completed" },
         { name: "scroll-interaction", startedAtMs: 1200, endedAtMs: 1800, status: "completed" },
-        { name: "active-input", startedAtMs: 1800, endedAtMs: 2100, status: "completed" }
+        { name: "active-input", startedAtMs: 1800, endedAtMs: 2000, status: "completed" },
+        { name: "policy-check", startedAtMs: 2000, endedAtMs: 2100, status: "completed" }
       ],
       websockets: [],
       serviceWorkers: [],
@@ -1033,6 +1034,27 @@ test("sbl diff refuses a --format value it cannot write, in the scan command's w
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("summary and diff keep terminal controls out of human output while preserving input and machine data", async () => {
+  const report = makeFixtureReport({
+    reportId: "20261209-f1000000000000000000000000000001", domain: "shop.example", thirdPartyDomains: 4
+  });
+  const label = "sample\u001b\u009b\u202e\u2066text";
+  report.provenance.egressRegion = label;
+  const before = JSON.stringify(report);
+  const diff = diffScanReportsV3(report, report);
+  diff.comparability.notes.push(label);
+  for (const text of [formatReportMarkdownV3(report), formatDiffMarkdownV3(diff)]) {
+    assert.match(text, /sample����text/);
+    assert.doesNotMatch(text, /[\u001b\u009b\u202e\u2066]/);
+    assert.ok(text.includes("\n"));
+  }
+  assert.equal(JSON.stringify(report), before);
+  assert.equal(diff.comparability.notes.at(-1), label);
+  let error = "";
+  assert.equal(await runSblCli(["summary", "missing-" + label], { stderr: s => error += s }), 1);
+  assert.doesNotMatch(error, /[\u001b\u009b\u202e\u2066]/);
 });
 
 test("sbl verify rejects reports missing leadArm.conditions or required summary counters with field-specific issues", async () => {

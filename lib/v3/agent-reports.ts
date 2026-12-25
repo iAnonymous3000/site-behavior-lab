@@ -9,7 +9,7 @@ import { siteUrl } from "../site-url";
 import { readStatusManifestV3 } from "../status-snapshot";
 import { verifyReportV3Json } from "./cli/formatters";
 import { describeVisitComparisonsV3 } from "./comparison-presentation";
-import { armCountDisplayV3, formatDeltaV3 } from "./count-format";
+import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3 } from "./count-format";
 import { typingEvidenceV3, typingScopeV3 } from "./typing-evidence";
 import { checkBaseline, families, gaps, parse, sha256 } from "./measurement-coverage";
 import { findingsMarkdown, findingsV3 } from "./findings";
@@ -29,7 +29,7 @@ type Family = typeof families[number];
 
 function coverageFor(report: ScanReportV3, family: Family) {
   const missing = gaps(report, family);
-  return { status: report.leadArm.probes[family].status, eligible: !missing.length, gaps: missing };
+  return { status: countProbeStatusV3(report.leadArm.probes[family]) ?? "unavailable", eligible: !missing.length, gaps: missing };
 }
 
 // Preserve a witnessed transmission even if the rest of the check was
@@ -61,7 +61,7 @@ const gapLabels: Record<string, string> = {
   "policy-text": "policy text incomplete", "document-changed": "page changed", "document-unverified": "page unverified"
 };
 
-function renderMarkdown(report: ScanReportV3, source: PublishedEntry, sourceUrl: string) {
+function renderMarkdown(report: ScanReportV3, source: PublishedEntry, sourceUrl: string, interpretation: ReturnType<typeof findingsV3>) {
   const arm = report.leadArm;
   const comparison = describeVisitComparisonsV3(report);
   const network = armCountDisplayV3(arm, "network");
@@ -73,14 +73,15 @@ function renderMarkdown(report: ScanReportV3, source: PublishedEntry, sourceUrl:
     `${source.scannedAt} · ${report.provenance.scannerVersion} · ${arm.conditions.device}`,
     "GPC and Shields were off. Consent mode was set to observation only.", "",
     `[Source JSON](${sourceUrl}) · [Manifest](${siteUrl("/v3/manifest.json")}) · [Measurement rules](${siteUrl("/agents/methodology.json")})`,
-    "", "## What this visit recorded", "",
+    "", "## What this visit recorded", "", interpretation.visits[0].lead.title,
+    "See `" + interpretation.visits[0].lead.path + "`.", "",
     ...readerNoticesV3(report),
     ...(arm.loadOutcome === "page-unverified" ? ["The response did not establish that the working page was reached."] : []),
     network.label ? "Network counts are unavailable." :
       `HTTP request total · ${network.format(summary.totalRequests)}. Third-party domains · ${network.format(summary.thirdPartyDomains)}.`,
     ...(comparison.baseline.deliveryUnconfirmed ? ["Delivery to some destinations is unconfirmed."] : []),
     "", [typingText(report), typingScopeV3(report.leadArm)].filter(Boolean).join(" "),
-    "", ...findingsMarkdown(report), "## Evidence coverage", "",
+    "", ...findingsMarkdown(report, { includeNotices: false, includeBaselineLead: false, interpretation }), "## Evidence coverage", "",
     "Eligibility uses the validation chart’s prerequisites for each check. A complete probe alone may be insufficient.", "",
     "| Check | Probe status | Eligible for validation |", "| --- | --- | --- |"
   ];
@@ -120,8 +121,9 @@ function publish(source: PublishedEntry, read: typeof readPublishedFile) {
   const report = toPublicScanReportV3(raw, "display");
   const { reportId, canonicalDomain, scannedAt } = source;
   const sourceUrl = siteUrl("/v3/" + source.file);
-  const markdown = renderMarkdown(report, source, sourceUrl);
-  const findings = JSON.stringify({ sourceUrl, sourceSha256: source.sha256, ...findingsV3(report) }) + "\n";
+  const interpretation = findingsV3(report);
+  const markdown = renderMarkdown(report, source, sourceUrl, interpretation);
+  const findings = JSON.stringify({ sourceUrl, sourceSha256: source.sha256, ...interpretation }) + "\n";
   const arm = report.leadArm;
   const network = armCountDisplayV3(arm, "network");
   const entry = {

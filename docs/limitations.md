@@ -31,6 +31,51 @@ the entire scan within its deadline. The site can see both attempts,
 while the report contains evidence from the final attempt only.
 Resubmitting after an interrupted response starts a new scan.
 
+### Reading a v3.34 visit
+
+From `sbl-v3.34.0` the home form starts with Global Privacy Control (GPC)
+off, matching the comparison baseline. The setting belongs to a fresh
+test profile. It says nothing about your own browser. Check the recorded
+header and the page's JavaScript reading separately.
+
+The scanner shuffles the launch order once, before any results. It keeps
+the same assignment if a browser disconnect requires a fresh attempt.
+No automatic retry fills in a partial visit, refusal or challenge.
+The report always presents the baseline first. Visits can overlap, share
+a Chromium process, network and resolver, and influence each other.
+One difference cannot establish cause. Compare repeated, matched visits
+before interpreting a change. A different site's variation or a range
+from an older scanner cannot supply a noise threshold.
+
+Each recorded `capture` object gives elapsed milliseconds to the main
+network snapshot, the initial idle check, browser profile, a short
+navigation header classification and attempt number. No raw user agent
+is needed. Launch number and start offset within that attempt can be
+unknown. Overlap measures simultaneous capture intervals including setup.
+It cannot establish simultaneous delivery.
+
+After the last scroll step, the scanner now waits two seconds instead of
+1.2. A busy page cannot earn a longer wait than a quiet one. Using an idle
+event to end each side of a comparison at a different time would let the
+traffic under investigation affect the size of its observation window.
+Navigation and later checks can still take different amounts of time.
+The reader flags counted requests starting in the final 500 ms. Keep
+this version separate from earlier visits in comparisons.
+
+The scrolling and typing phase markers, final request start and total
+duration all measure different events. A skipped phase can have a timestamp.
+The network log can still grow after it. Earlier reports lack a precise
+cutoff. The reader leaves it unknown. The final two seconds count starts
+of retained rows and, separately, rows contributing to the total. A redirect
+chain has one start time. A domain first seen in these rows may have
+answered later. Short windows and clocks that disagree cannot yield this
+count. Even a quiet ending cannot rule out later activity.
+
+The fixed observation budgets limit cost and keep the tested conditions
+consistent. A busy page receives no extra time for generating more traffic.
+Use a new report ID for a new visit. Keep older reports as measured and
+check the recorded scanner versions before comparing them.
+
 ### Local multi-page tests
 
 The [journey recorder](experiments/README.md) is a separate local instrument.
@@ -102,6 +147,24 @@ distinguishes a failed load from a measurement that did not run.
    After a redirect, Chromium can send the follow-up request without
    giving the scanner another chance to block it. A filter rule can
    match that destination even though the scanner did not block it.
+
+### Opening early v3 examples
+
+On December 25 we checked the original Git blobs for 191 published report
+IDs through `5d1f616e`. All 191 passed the structural check. Strict offline
+verification passed for 121 files. In 60 of the earliest files at least
+one comparison lacked support. Ten other files changed under current
+redaction. These counts include superseded examples and say nothing about
+the accuracy of a detector.
+
+The investigation reader and `sbl findings` can inspect those 60 original
+`sbl-v3.0.0` files by [exact file SHA-256](../lib/v3/archived-v30-files.json).
+They check each retained visit, reapply current redaction and withhold
+72 of 120 comparison rows. A changed byte, a copied ID or an embedded
+report cannot activate this path. The original bytes stay unchanged.
+`sbl verify` still rejects unsupported comparisons. Opening the file
+does not authenticate its publisher or justify sharing an older file
+under today's redaction rules.
 
 ### Report addresses and evidence readers in v3.33
 
@@ -488,6 +551,17 @@ can reflect reuse across frames. Earlier positive transfers still count.
   including 3.31, and excludes recognized
   topic archives such as `/issues/privacy`. Longer reads can still contain
   incomplete text. Confirm the applicable notice manually.
+  From `sbl-v3.34.0`, complete readings can include a SHA-256 digest
+  over the visible text with whitespace runs collapsed to one space and
+  both ends trimmed. Excerpt offsets count UTF-16 code units from zero.
+  A digest of truncated text cannot verify a complete notice. The local
+  checker compares a separately obtained copy without uploading it.
+  Wording with conflicting or qualifying context stays in a separate
+  review list. Read linked disclosures and check the applicable date.
+  An unmatched service name on one page cannot establish nondisclosure.
+  A shared Google tag host can also serve Analytics or Ads. Only a successful
+  script response on the container path qualifies for the Tag Manager
+  name check. Even then, execution and the destination account are unknown.
 - **CNAME comparisons.** A new first-party alias, target registrable domain
   (including private suffixes) or identified service can trigger a regression
   alert. When only the target hostname changes within that domain and

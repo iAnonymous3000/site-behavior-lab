@@ -79,6 +79,7 @@ export function agentMethodologyV3() {
     scope: "published-v3-baselines",
     humanMethodologyUrl: siteUrl("/methodology/"),
     investigationsUrl: siteUrl("/agents/investigations.json"),
+    validationUrl: siteUrl("/agents/validation.json"),
     indexUrl: siteUrl("/v3/summaries/index.json"),
     indexFields: {
       schemaVersion: "Version of the summary index format. Source reports have a separate schema version.",
@@ -97,7 +98,7 @@ export function agentMethodologyV3() {
       sourceSha256: "Hex SHA-256 of the exact source JSON file bytes.",
       reportDigest: "Hex SHA-256 of the stored report as canonical UTF-8 JSON. Sort object keys recursively in JavaScript string order, preserve array order and serialize with JSON.stringify without indentation. Do not reapply redaction.",
       markdownUrl: "Derived Markdown summary. Use the source report to check evidence.",
-      findingsUrl: "Derived findings JSON for this visit. Each finding points to source evidence.",
+      findingsUrl: "Current interpretation for all visits. Verify the file and its sourceSha256 before using it. Consult notices, limits and any separate dated review.",
       findingsSha256: "Hex SHA-256 of the exact findings JSON file bytes.",
       markdownSha256: "Hex SHA-256 of the exact Markdown file bytes.",
       evidence: "JSON pointers into the source report for network, probes, phases, typing and comparisons.",
@@ -143,6 +144,12 @@ export function agentMethodologyV3() {
       rule: "Use only an eligible recorded comparison for the named axis and arm IDs. Deltas are variant minus baseline. Null or withheld differences are unknown. Separate visits can vary, so a difference cannot establish causation."
     },
     interpretation: {
+      requestBreakdown: "Each counted third-party row appears once. largest groups up to five final registrable domains. index is the zero-based position of an example in the visit's network array. visualResources includes image, font, stylesheet and media rows. unconfirmed overlaps the types. Other final domains and rows counted only for an earlier redirect are separate. These groups establish neither ownership nor purpose.",
+      version: "sbl-visit-findings/1 interpretationVersion 2. The source preserves what was recorded. Interpret it with the current findings. Earlier files may lack these qualifications.",
+      visits: "For each visit, lead contains the regenerated finding and its evidence pointer. The probes array lists current status, bounded reasons and source paths. A null status is unrecorded. checks lists joint eligibility gaps by detector. An empty list of gaps does not validate accuracy.",
+      timing: "Milliseconds from visit start to networkCutoffMs, independent of interaction and policy phases. startOffsetMs is relative to the scan attempt. countedOffsetsAboveInputMarker compares saved offsets only. Earlier request and phase clocks can have different origins. Missing historical cutoffs, mismatched clocks and windows under two seconds cannot support final-two-second counts.",
+      policy: "One document only. Recheck textSha256 against whitespace-collapsed and trimmed visible text. UTF-16 offsets start at zero. Review passages and inconclusive names cannot establish a promise or missing disclosure.",
+      corrections: "Use comparison deltas only when comparable is true. The reason explains withheld comparisons. The source can retain an earlier comparison. Third-party means a different registrable domain, not necessarily a different owner.",
       evidence: "All evidence paths are JSON pointers relative to the source report. Optional fields may be absent.",
       network: "The network object is null when counts are withheld. Never substitute zero for missing evidence.",
       scope: "Observations apply to the recorded visit and conditions. Eligibility does not establish independent validation, prevalence or repeatability.",

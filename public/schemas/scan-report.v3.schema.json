@@ -184,6 +184,9 @@
         "durationMs": {
           "type": "number"
         },
+        "capture": {
+          "$ref": "#/definitions/CaptureTimingV3"
+        },
         "phases": {
           "type": "array",
           "items": {
@@ -421,6 +424,70 @@
         "unavailable",
         "page-unverified"
       ]
+    },
+    "CaptureTimingV3": {
+      "type": "object",
+      "properties": {
+        "startOffsetMs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "networkCutoffMs": {
+          "type": "number"
+        },
+        "launchOrder": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "One-based scheduling order, independent of display order and network delivery."
+        },
+        "attempt": {
+          "type": "number",
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "initialIdle": {
+          "type": "string",
+          "enum": [
+            "observed",
+            "not-observed",
+            "not-checked"
+          ]
+        },
+        "browser": {
+          "type": "string",
+          "enum": [
+            "headless-chromium",
+            "supplied"
+          ]
+        },
+        "navigationAgent": {
+          "type": "string",
+          "enum": [
+            "headless-chrome",
+            "chrome",
+            "other",
+            "unknown"
+          ],
+          "description": "Reduced from the first top-level navigation event. Never save a raw header."
+        }
+      },
+      "required": [
+        "startOffsetMs",
+        "networkCutoffMs",
+        "launchOrder",
+        "attempt",
+        "initialIdle",
+        "browser",
+        "navigationAgent"
+      ],
+      "additionalProperties": false,
+      "description": "Elapsed milliseconds on the scanner's monotonic clock. Network capture stops independently of the last interaction and the separate notice read."
     },
     "ScanPhaseRecordV3": {
       "type": "object",
@@ -1820,6 +1887,34 @@
     "PolicySummaryV3": {
       "type": "object",
       "properties": {
+        "textSha256": {
+          "type": "string",
+          "description": "Digest of normalized, visible text (only the inspected prefix when truncated)."
+        },
+        "passagesForReview": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/definitions/PolicyClaimKindV3"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "quote",
+              "offset"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Exact, allowlisted statements whose surrounding text requires manual review."
+        },
         "nameMatching": {
           "type": "string",
           "enum": [
@@ -1863,6 +1958,9 @@
               },
               "quote": {
                 "type": "string"
+              },
+              "offset": {
+                "type": "number"
               }
             },
             "required": [

@@ -422,18 +422,6 @@ export function useScanRuntime({
     window.requestAnimationFrame(() => document.getElementById("url")?.focus());
   }
 
-  function useExample(url: string) {
-    setReviewInput(null);
-    setReviewNotice("");
-    setPrefilledUrl(null);
-    setForm((current) => ({ ...current, url: `https://${url}` }));
-    setUrlNotice("");
-    setUrlError("");
-    // Example chips prefill only; the visitor still chooses scan options and
-    // deliberately submits before any paid browser work begins.
-    window.requestAnimationFrame(() => document.getElementById("url")?.focus());
-  }
-
   function updateAccessKey(accessKey: string) {
     setForm((current) => ({ ...current, accessKey }));
   }
@@ -481,7 +469,6 @@ export function useScanRuntime({
     }),
     retryScannerHealth,
     prepareVisit,
-    useExample,
     updateAccessKey,
     cancelActiveScan,
     dismissBanner

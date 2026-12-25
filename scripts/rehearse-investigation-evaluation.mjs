@@ -42,10 +42,14 @@ const exercises = [
 ];
 
 const types = ["tag", "conversion", "pixel", "pageViews", "scrolls", "frame", "page", "worker"];
-function compare(rows, samples, matrix) {
+export function compareReceiver(variant, rows, samples, matrix) {
   // Join by the test driver's visit ordinal, never by matching totals.
   // Compare selected successful routes to independent socket counters.
   const positive = Object.fromEntries(types.map(key => [key, 0]));
+  const received = Object.fromEntries(types.map(key => [key, 0]));
+  let matchingZeroChecks = 0;
+  const gaps = [];
+  assert.equal(rows.length, samples.length);
   let headerChecks = 0;
   for (const [index, s] of samples.entries()) {
     const r = rows[index];
@@ -61,8 +65,25 @@ function compare(rows, samples, matrix) {
         x.delivery === "response" && x.status >= 200 && x.status < 300)).length,
       pageViews: event("page_view"), scrolls: event("scroll"), frame: route("matomo-record", "frame"),
       page: route("plausible-event"), worker: route("umami-event", "service-worker") };
+    // In the contexts fixture only, a dedicated worker sends one page
+    // view on each full DNT visit. The main-page trace cannot observe it.
+    // Check that the receiver got it AND the reader abstained. Never score
+    // that pair as agreement, or let a generic partial flag excuse a miss.
+    const workerControl = variant === "contexts" && s.mode === "dnt";
+    if (variant === "contexts") assert.equal(r.pageViews, Number(workerControl));
     for (const key of types) {
-      assert.equal(seen[key], r[key], "Receiver disagreement at visit " + r.visit + " for " + key);
+      const mismatch = "Receiver disagreement at visit " + r.visit + " for " + key;
+      received[key] += r[key];
+      if (key === "pageViews" && workerControl) {
+        const group = matrix.find(g => g.group.some(slot => slot.id === s.id));
+        assert.ok(s.usable && s.visit.incompleteNetwork && seen[key] === 0 &&
+          detail.review.contexts?.rows.some(c => c.kind === "dedicated-worker") &&
+          group?.metrics.pageView.planned === 2 && group.metrics.pageView.tested === 0, mismatch);
+        gaps.push({ visit: r.visit, route: key, received: r[key], observed: seen[key], result: "unknown" });
+      } else {
+        assert.equal(seen[key], r[key], mismatch);
+        if (!r[key]) matchingZeroChecks++;
+      }
       positive[key] += seen[key];
     }
     if (r.home === 1 && s.usable) {
@@ -74,19 +95,22 @@ function compare(rows, samples, matrix) {
   }
   // A tag load alone is not a collection event. Rebuild the displayed
   // experimental counts from what arrived at the controlled server.
-  const received = new Map(samples.map((s, i) => [s.id, rows[i]]));
+  const byId = new Map(samples.map((s, i) => [s.id, rows[i]]));
   let comparisons = 0;
   for (const { group, metrics } of matrix) {
     const conclusive = group.filter(s => s.usable);
     const matched = conclusive.filter(s => {
-      const r = received.get(s.id);
+      const r = byId.get(s.id);
       return r.pixel || r.pageViews || r.scrolls || r.conversion || r.page || r.frame || r.worker;
     });
     assert.equal(metrics.collection.tested, conclusive.length, "Unexpected collection coverage");
     assert.equal(metrics.collection.yes, matched.length, "Displayed collection count differs from receiver");
     comparisons++;
   }
-  return { matchedRequests: positive, headerChecks, comparisons, visitRouteChecks: types.length * samples.length };
+  assert.equal(gaps.length, variant === "contexts" ? 2 : 0);
+  const visitRouteChecks = types.length * samples.length;
+  return { matchedRequests: positive, received, headerChecks, comparisons, visitRouteChecks,
+    matchingZeroChecks, matchingRouteChecks: visitRouteChecks - gaps.length, gaps };
 }
 function selected(variant, samples) {
   const trials = samples.filter(s => s.profile >= 0 && !s.diagnostic);
@@ -117,13 +141,13 @@ async function prepare(folders) {
     const samples = report.all.filter(s => s.visit);
     assert.equal(samples.length, expected);
     assert.equal(received.rows.length, expected);
-    const counts = compare(received.rows, samples, report.matrix);
+    const counts = compareReceiver(variant, received.rows, samples, report.matrix);
     const id = randomUUID();
     const citations = selected(variant, samples);
     for (const p of citations) assert.ok(p.slice(1).split("/").reduce((o,k) => o[k], bundle) !== undefined);
     cases.push({ variant, raw, row: { id, claim, materialsSha256: hash(raw) }, citations,
       label: { id, verdict, materialIssue: verdict !== "unresolved", justification: reason + " See " + citations[0] },
-      counts: { variant, id, visits: samples.length, ...counts } });
+      counts: { variant, id, chromium: bundle.evidence.chromium, visits: samples.length, ...counts } });
   }
   // The fixture name, expected labels and receiver records stay with the coordinator.
   for (let i = cases.length - 1; i > 0; i--) {
@@ -202,24 +226,46 @@ function exercise(root, cases) {
   const sum = field => cases.reduce((n,c) => n + c.counts[field], 0);
   const result = { scope: disclaimer, checkpoints: { frozen, fixed, locked, scored }, cases: cases.length,
     maskedSubmissions: responses.length, controlledVisits: sum("visits"), visitRouteChecks: sum("visitRouteChecks"),
+    matchingRouteChecks: sum("matchingRouteChecks"),
+    unobservedRequests: cases.flatMap(c => c.counts.gaps).reduce((n, g) => n + g.received - g.observed, 0),
     headerChecks: sum("headerChecks"), comparisons: sum("comparisons"), controls: cases.map(c => c.counts) };
   save(join(root, "rehearsal.json"), result);
+  // Only fixed fixture names, counters and tool versions go into the public
+  // copy. No study, random assignment, reviewer or evidence identifier.
+  const chromium = cases[0].counts.chromium;
+  assert.ok(/^\d+\.\d+\.\d+\.\d+$/.test(chromium) && cases.every(c => c.counts.chromium === chromium));
+  const totals = field => Object.fromEntries(types.map(key =>
+    [key, cases.reduce((n, c) => n + c.counts[field][key], 0)]));
+  save(join(root, "receiver-totals.json"), {
+    schema: "sbl-receiver-totals/1", scope: disclaimer, protocol: ONLINE_VERSION, chromium,
+    fixtureSha256: hash(readFileSync(new URL("./rehearse-online-investigation.mjs", import.meta.url))),
+    evaluatorSha256: hash(readFileSync(new URL(import.meta.url))),
+    scenarios: result.cases, visits: result.controlledVisits, routeChecks: result.visitRouteChecks,
+    matchingZeros: sum("matchingZeroChecks"), matchingNonzero: result.matchingRouteChecks - sum("matchingZeroChecks"),
+    received: totals("received"), observed: totals("matchedRequests"),
+    gaps: cases.flatMap(c => c.counts.gaps.map(g => ({ scenario: c.variant, ...g }))),
+    headerChecks: result.headerChecks, collectionComparisons: result.comparisons
+  });
   writeFileSync(join(root, "README.txt"), [
     disclaimer, "", "Keep the coordinator folder and rehearsal.json separate. Never send the whole directory to participants.",
     "For training, pair each reference labeler’s own blank template with the claims and materials only.",
     "Only the adjudicator should receive the masked packet and materials after reference labels have been locked.",
     "The zero seconds and token counts are placeholders. The checks compare selected route and header counts by visit and the displayed collection counts by condition.",
+    "See rehearsal.json for worker page views received but missing from the browser trace. Those checks count as gaps.",
     "Use fresh withheld cases for a real study. See research/investigation-evaluation.md.", ""
   ].join("\n"), { flag: "wx", mode: 0o600 });
   console.log(disclaimer);
   console.log("Cases", cases.length, "controlled visits", result.controlledVisits, "masked submissions", responses.length);
+  console.log("Matching route counts", result.matchingRouteChecks, "of", result.visitRouteChecks,
+    "worker requests missing from the trace", result.unobservedRequests);
 }
 
-const [root, ...folders] = process.argv.slice(2);
-if (!root || !folders.length) {
-  console.error("Provide a new private directory and the folders of loopback studies with receiver counts.");
-  process.exitCode = 2;
-} else {
+async function main([root, ...folders]) {
+  if (!root || !folders.length) {
+    console.error("Provide a new private directory and the folders of loopback studies with receiver counts.");
+    process.exitCode = 2;
+    return;
+  }
   try {
     exercise(root, await prepare(folders));
   } catch (error) {
@@ -229,3 +275,5 @@ if (!root || !folders.length) {
     process.exitCode = 1;
   }
 }
+
+if (import.meta.main) void main(process.argv.slice(2));

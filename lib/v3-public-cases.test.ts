@@ -148,8 +148,8 @@ test("public answers cite the right requests, controls, phases and storage, even
   assert.deepEqual([first.id, second.id, first.startedAtMs, second.startedAtMs], [49, 52, 869, 5879]);
   const scroll = from("phases/2");
   assert.equal(scroll.name, "scroll-interaction");
-  assert.equal(scroll.startedAtMs - first.startedAtMs, 3530);
-  assert.ok(scroll.startedAtMs < second.startedAtMs && second.startedAtMs < scroll.endedAtMs);
+  assert.equal(scroll.startedAtMs, 4399);
+  assert.deepEqual([first.phase, second.phase], ["passive-load", "scroll-interaction"]);
   assert.ok([first, second].every(row => row.status === 204 && row.method === "POST" &&
     row.url === "https://www.google-analytics.com/g/collect"));
   assert.ok([9, 10].map(i => from("cookies/" + i)).every(c =>

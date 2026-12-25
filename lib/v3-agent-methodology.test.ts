@@ -26,6 +26,7 @@ test("the static methodology links to the index and human guide under the config
   assert.equal(data.schemaVersion, 1);
   assert.equal(data.scope, "published-v3-baselines");
   assert.equal(data.indexUrl, "https://library.example.org/project/v3/summaries/index.json");
+  assert.equal(data.validationUrl, "https://library.example.org/project/agents/validation.json");
   assert.equal(data.humanMethodologyUrl, "https://library.example.org/project/methodology/");
 });
 

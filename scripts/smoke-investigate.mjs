@@ -70,7 +70,8 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     assert.equal(await questionList.count(), 1);
     assert.equal(await questionPicker.count(), 0, "Hide the narrow-screen picker alongside the desktop list");
     await button("Was there a collection request before the scroll?").click();
-    await page.getByText(/3,530 ms before/).waitFor();
+    await page.getByText(/first Google Analytics POST during page load, before scrolling/).waitFor();
+    await page.getByText(/different clock origins for requests and phases/).waitFor();
     await page.getByText("Inspect 3 source rows", { exact: true }).click();
     await page.getByText("/leadArm/network/48", { exact: true }).first().click();
     await page.getByRole("region", { name: "Source row /leadArm/network/48" }).waitFor();

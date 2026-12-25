@@ -4,10 +4,83 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import React from "react";
 import { summarizeRepeatabilitySnapshot } from "./v3-repeatability-snapshot";
-import { evaluateV3Detectors } from "./v3-detector-evaluation";
+import { countDetectorCases, evaluateV3Detectors } from "./v3-detector-evaluation";
 import { loadTsxModule, renderTsxElement } from "./v3-test-render";
 import { auditV3Coverage } from "./v3/measurement-coverage";
 import { SCANNER_V3_VERSION } from "./v3/scanner/version";
+
+test("agent validation separates field accuracy from constructed cases and replays the original coverage", async () => {
+  const route = loadTsxModule<{ dynamic: string; GET(): Response }>("app/agents/validation.json/route.ts");
+  assert.equal(route.dynamic, "force-static");
+  const response = await route.GET().json();
+  assert.equal(response.schema, "sbl-validation/1");
+  assert.equal(response.fieldAccuracy, null);
+  const online = response.onlineReceiver;
+  const totals = readFileSync("research/v3-fieldwork/controlled-online-2026-12-25.json");
+  assert.equal(online.fileSha256, createHash("sha256").update(totals).digest("hex"));
+  assert.equal(online.visits * Object.keys(online.received).length, online.routeChecks);
+  assert.equal(online.matchingZeros + online.matchingNonzero + online.gaps.length, online.routeChecks);
+  assert.equal(online.gaps.length, 2);
+  for (const key of Object.keys(online.received)) {
+    assert.equal(online.received[key] - online.observed[key], key === "pageViews" ? 2 : 0);
+  }
+  assert.doesNotMatch(totals.toString(), /https?:|sblcanary|localhost|127\.0\.0\.1|requestId|studySha256|checkpoints/i);
+  const control = response.controlledPairs;
+  assert.equal(control.chromiumSandboxRequested, true);
+  const retained = readFileSync("research/v3-fieldwork/controlled-pairs-2026-12-25.json");
+  assert.equal(control.fileSha256, createHash("sha256").update(retained).digest("hex"));
+  assert.ok(!/https?:|sblcanary|localhost|127\.0\.0\.1/i.test(retained.toString()));
+  for (const { family, ...measured } of control.detectors) {
+    const cases = control.cases.filter((r: { family: string }) => r.family === family);
+    assert.equal(cases.length, family === "cname" ? 2 : family === "policy" ? 4 : 8);
+    assert.deepEqual(measured, countDetectorCases(cases));
+    assert.equal(measured.truePositive, cases.length / 2);
+    assert.equal(measured.trueNegative, cases.length / 2);
+  }
+  assert.equal(control.detectors.length, 7);
+  const windows = control.scrollWindows;
+  assert.deepEqual(windows.timersMs, [300, 1000, 1800, 2700]);
+  assert.deepEqual(windows.pairs.map((p: { waitMs: number }) => p.waitMs), [1200, 2000, 2000, 1200, 2000, 1200, 1200, 2000]);
+  for (const { waitMs, visits } of windows.pairs) {
+    assert.deepEqual(visits.map((v: { gpc: boolean }) => v.gpc), [false, true]);
+    for (const v of visits) {
+      assert.deepEqual(v.receivedTimersMs, waitMs === 1200 ? [300, 1000] : [300, 1000, 1800]);
+      assert.equal(v.counted, v.receivedTimersMs.length);
+      assert.equal(v.countedInLast500Ms, 1);
+      assert.ok(v.windowFromScrollStartMs >= waitMs);
+    }
+  }
+  assert.deepEqual(control.pairs.map((p: { difference: number }) => p.difference), [0, -1, 1, 0]);
+  for (const { visits, difference } of control.pairs) {
+    assert.equal(visits.length, 2);
+    assert.equal(visits[1].received - visits[0].received, difference);
+    for (const visit of visits) {
+      assert.equal(visit.received, visit.counted);
+      assert.equal(visit.timing.countedRows, visit.counted);
+      assert.equal(visit.timing.countedOffsetsAboveInputMarker, 0);
+      assert.ok(!("countedRowsAfterInputPhase" in visit.timing));
+      assert.equal(visit.timing.countedRowsStartedInFinalTwoSeconds, 1);
+    }
+  }
+  const file = readFileSync("public/v3/manifest.json");
+  assert.equal(response.publication.manifestSha256, createHash("sha256").update(file).digest("hex"));
+  assert.equal(response.constructedMessages.scannerVersion, SCANNER_V3_VERSION);
+  assert.deepEqual(response.constructedMessages.summaries, evaluateV3Detectors().summaries);
+  // These counts describe a specific publication. A replacement sample
+  // must never inherit its numbers.
+  if (response.publication.manifestSha256 === "d4484f2d12d7d10506c1451ef1b931eb5d05f818b56c47bb0c33eee70930ca02") {
+    assert.deepEqual(response.publication.interpretation, {
+      visits: 78, withCutoff: 0, offsetsAboveMarker: 62, visitsAboveMarker: 6, reportsAboveMarker: 5,
+      completeRequalified: 28, reportsRequalified: 10, recordedComparisons: 38,
+      supportedComparisons: 34, comparisonVisits: 52,
+      byRecordedThirdPartyDomains: {
+        belowFive: { baselines: 16, visitOrNetworkGaps: 1, visits: 32, supported: 29, noneSupported: 1 },
+        fiveOrMore: { baselines: 10, visitOrNetworkGaps: 4, visits: 20, supported: 5, noneSupported: 6 },
+        unknown: { baselines: 0, visitOrNetworkGaps: 0, visits: 0, supported: 0, noneSupported: 0 }
+      }
+    });
+  }
+});
 
 test("the public validation section distinguishes decoder cases, eligible baselines and repeated visits", () => {
   const read = (file: string) => readFileSync("public/v3/" + file);
@@ -17,11 +90,24 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   const { ValidationResults } = loadTsxModule<{ ValidationResults: React.FC }>(
     "app/methodology/validation-results.tsx", {
       "@/lib/v3-detector-evaluation": { evaluateV3Detectors: () => panel },
-      "@/lib/v3/measurement-coverage": { auditV3Coverage: () => sample }
+      "./validation-data": {
+        ...loadTsxModule<Record<string, unknown>>("app/methodology/validation-data.ts"),
+        publishedCoverage: () => sample
+      }
     }
   );
   const render = () => renderTsxElement(React.createElement(ValidationResults));
   const html = render();
+  const comparison = sample.interpretation;
+  const groups = Object.values(comparison.byRecordedThirdPartyDomains);
+  assert.equal(groups.reduce((n, g) => n + g.visits, 0), comparison.comparisonVisits);
+  assert.equal(groups.reduce((n, g) => n + g.supported, 0), comparison.supportedComparisons);
+  assert.equal(comparison.visits, sample.baselines + sample.comparisonArmsIgnored);
+  assert.ok(html.includes(`${comparison.supportedComparisons} comparisons`));
+  for (const { counts: c } of panel.summaries) {
+    assert.ok(html.includes(`<td>${c.falseNegative} / ${c.truePositive + c.falseNegative}</td>`));
+    assert.ok(html.includes(`<td>${c.falsePositive} / ${c.trueNegative + c.falsePositive}</td>`));
+  }
   if (sample.selection) {
     assert.ok(html.includes(`We published ${sample.baselines} of ${sample.selection.attempted} attempted`));
     for (const { host, reason } of sample.selection.omitted) assert.ok(html.includes(host + " (" + reason + ")"));

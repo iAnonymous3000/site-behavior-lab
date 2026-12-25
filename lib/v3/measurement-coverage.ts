@@ -2,6 +2,8 @@
  * Offline evidence coverage counts published baselines only. Report attempted
  * targets separately when the seeder or a reviewed publication recorded them.
  */
+import { findingsV3 } from "./findings";
+import { toPublicScanReportV3 } from "./public-report";
 import { reportSiteDomainV3 } from "./entity-evidence";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -14,16 +16,14 @@ import { evaluateDiffComparabilityV3 } from "./runtime/watch-diff";
 import { qualifyRecordedVisitV3 } from "./page-subject";
 import { buildArmSummaryV3 } from "./scanner/summary";
 import {
-  completedPhaseV3,
-  visitEvidenceGapsV3,
   isPreV34ScannerVersionV3,
   validateScanReportV3,
-  type ScanArmV3,
   type ScanReportV3
 } from "./schema";
 
-export const families = ["network", "keystrokes", "beacons", "consent", "fingerprinting", "cname", "policy"] as const;
-type Family = typeof families[number];
+import { coverageGaps, families, type Family } from "./coverage";
+
+export { families };
 export const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 export const parse = (bytes: Buffer, limit: number) =>
   parseStrictJson(new TextDecoder("utf8", { fatal: true }).decode(bytes), limit);
@@ -37,33 +37,7 @@ export function visitIdentity(report: ScanReportV3) {
 // A later study must still establish an independent reference for each label.
 export function gaps(report: ScanReportV3, family: Family) {
   const arm = qualifyRecordedVisitV3(report.leadArm, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest);
-  const reasons = visitEvidenceGapsV3(arm);
-  const requireProbe = (name: keyof ScanArmV3["probes"]) => {
-    const probe = arm.probes[name];
-    if (probe?.status !== "complete" || probe.reason !== undefined ||
-        (probe.omittedCount !== undefined && probe.omittedCount !== 0)) {
-      reasons.push(name);
-    }
-  };
-  requireProbe(family);
-  if (family === "beacons" || family === "keystrokes" || family === "cname" || family === "policy") {
-    requireProbe("network");
-  }
-  if (family === "cname" || family === "policy") requireProbe("adblockLists");
-  if (family === "keystrokes") {
-    requireProbe("websockets");
-    if (!arm.conditions.activeInputProbe || !completedPhaseV3(arm, "active-input") ||
-        !Number.isSafeInteger(arm.keystrokes.fieldsTyped) || arm.keystrokes.fieldsTyped < 1) reasons.push("input");
-  }
-  if (family === "consent" && !completedPhaseV3(arm, "consent-choice")) reasons.push("consent-phase");
-  if (family === "policy") {
-    requireProbe("cname");
-    if (!arm.conditions.policyCheck || !completedPhaseV3(arm, "policy-check") || !arm.policy ||
-        arm.policy.truncated || !Number.isSafeInteger(arm.policy.textLength) || arm.policy.textLength < 1) {
-      reasons.push("policy-text");
-    }
-  }
-  return reasons;
+  return coverageGaps(arm, family);
 }
 
 export function checkBaseline(report: ScanReportV3, acquisition: "cli" | "ci-corpus" = "ci-corpus") {
@@ -142,7 +116,15 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
     family, reported: { complete: 0, partial: 0, unavailable: 0, skipped: 0 },
     coveredBaselines: 0, comparableTriplets: 0, excluded: [] as { reportId: string; missing: string[] }[]
   }));
-  let comparisonArmsIgnored = 0;
+  // Keep comparison visits out of the baseline study. Separately show how
+  // the current reader interprets every arm, bound to the original bytes.
+  const groupCounts = () => ({ baselines: 0, visitOrNetworkGaps: 0, visits: 0, supported: 0, noneSupported: 0 });
+  const interpretation = {
+    visits: 0, withCutoff: 0, offsetsAboveMarker: 0, visitsAboveMarker: 0, reportsAboveMarker: 0,
+    completeRequalified: 0, reportsRequalified: 0, recordedComparisons: 0, supportedComparisons: 0,
+    comparisonVisits: 0,
+    byRecordedThirdPartyDomains: { belowFive: groupCounts(), fiveOrMore: groupCounts(), unknown: groupCounts() }
+  };
   let candidateTriplets = 0;
   let identity: string | undefined;
   let scannerVersion: string | undefined;
@@ -161,7 +143,40 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
     identity ??= conditions;
     scannerVersion ??= report.provenance.scannerVersion;
     if (identity !== conditions) throw new Error("Mixed producer or baseline conditions");
-    comparisonArmsIgnored += report.comparisonArms.length;
+    const f = findingsV3(toPublicScanReportV3(report, "display"));
+    const raw = [report.leadArm, ...report.comparisonArms];
+    const before = interpretation.completeRequalified;
+    let after = 0;
+    for (const [i, visit] of f.visits.entries()) {
+      interpretation.visits++;
+      if (visit.timing.networkCutoffMs !== null) interpretation.withCutoff++;
+      if (visit.timing.countedOffsetsAboveInputMarker) {
+        after += visit.timing.countedOffsetsAboveInputMarker;
+        interpretation.visitsAboveMarker++;
+      }
+      interpretation.completeRequalified += visit.probes.filter(p =>
+        raw[i].probes[p.probe]?.status === "complete" && p.status !== "complete").length;
+    }
+    interpretation.offsetsAboveMarker += after;
+    if (after) interpretation.reportsAboveMarker++;
+    if (before !== interpretation.completeRequalified) interpretation.reportsRequalified++;
+    interpretation.comparisonVisits += report.comparisonArms.length;
+    interpretation.recordedComparisons += report.comparisons.length;
+    const supported = f.comparisons.filter(c => c.comparable).length;
+    interpretation.supportedComparisons += supported;
+    // Descriptive split on retained rows. An incomplete visit can fall on
+    // either side of the threshold. Never classify withheld totals as zero.
+    if (report.comparisonArms.length) {
+      const baseline = f.visits[0];
+      const key = baseline.thirdParty === null ? "unknown" :
+        report.leadArm.summary.thirdPartyDomains >= 5 ? "fiveOrMore" : "belowFive";
+      const group = interpretation.byRecordedThirdPartyDomains[key];
+      group.baselines++;
+      if (!baseline.networkComplete) group.visitOrNetworkGaps++;
+      group.visits += report.comparisonArms.length;
+      group.supported += supported;
+      if (!supported) group.noneSupported++;
+    }
     return report;
   };
   // Retain full network and probe observations for at most one site at a time.
@@ -183,10 +198,10 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
     }
   }
   return {
-    scope: "Published baselines only. Independent labels and fresh browser sessions cannot be inferred.",
-    selection,
+    scope: "Coverage and triplets use baselines only. Interpretation includes all recorded visits. Independent labels and fresh browser sessions cannot be inferred.",
+    selection, interpretation,
     manifestSha256: summary.manifestSha256, sites: summary.siteCount, baselines: summary.reportCount,
     producerAndConditionsSha256: identity!, scannerVersion: scannerVersion!,
-    comparisonArmsIgnored, candidateTriplets, typingOff, coverage
+    comparisonArmsIgnored: interpretation.comparisonVisits, candidateTriplets, typingOff, coverage
   };
 }

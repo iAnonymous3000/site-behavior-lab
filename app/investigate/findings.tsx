@@ -1,5 +1,10 @@
 import { useMemo } from "react";
 import { BEACON_LIMIT, findingsV3, visitSentence, type VisitFinding } from "@/lib/v3/findings";
+import { PolicyVerification } from "@/app/_components/v3/PolicyVerification";
+import { RequestBreakdown } from "@/app/_components/v3/RequestBreakdown";
+import { staticAssetPath } from "@/app/client-runtime";
+import { policyReading } from "@/lib/v3/report-evidence";
+import { timingDescription } from "@/lib/v3/visit-timing";
 import { label } from "@/lib/v3/inspect";
 import type { ScanReportV3 } from "@/lib/v3/schema";
 import s from "./investigate.module.css";
@@ -27,6 +32,8 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
   const v = file.visits[visit];
   const arm = visit ? report.comparisonArms[visit - 1] : report.leadArm;
   const other = file.comparisons[visit - 1];
+  const reading = policyReading(arm);
+  const timing = timingDescription(arm, visit ? report.leadArm : undefined);
   const groups = v.analytics.groups;
   const hosts = useMemo(() => new Set(arm.network.map(r => r.domain)), [arm]);
   return <section className={s.findings} aria-label="Privacy findings">
@@ -34,7 +41,12 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
     <h4>{v.answer}</h4>
     <p>{visitSentence(v)}{v.blocked ? " The browser also recorded " + amount(v.blocked, v.networkComplete) +
       (v.blocked === 1 ? " blocked request." : " blocked requests.") : ""}</p>
-    {other && <AnalyticsComparison visits={file.visits} index={visit} answer={other.answer} />}
+    {file.review && <p className={s.notice}>{file.review.finding} {file.review.limit}{" "}
+      <a href={staticAssetPath(file.review.path)}>Read the document review</a>.</p>}
+    {timing && <p className={s.muted}>Visit {v.visit}{timing}</p>}
+    <RequestBreakdown arm={arm} counts={v.requestBreakdown} openRequest={openRequest} />
+    {other && (other.reason ? <p>Comparison withheld because {other.reason}.</p> :
+      <AnalyticsComparison visits={file.visits} index={visit} answer={other.answer} />)}
     {!visit && file.comparisons.some(c => c.answer) && <div className={s.related}>
       {file.comparisons.filter(c => c.answer).map(c => {
         const row = file.visits[c.visit-1];
@@ -94,8 +106,7 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
       <p>Evidence in the report · <code>{v.path}/beacons</code> · <code>{v.path}/network</code> · <code>{v.path}/consent</code></p>
       {v.policy && <div>
         <strong>Policy cross-check</strong>
-        <p>{v.policy.complete ? "One page was checked." : "Policy evidence was incomplete."}
-          {" "}Compare each excerpt with the recorded activity. An exception, a different page or a regional default can change its meaning.</p>
+        <p>{reading.summary} Check linked documents, exceptions and regional defaults.</p>
         {v.policy.claims.map((c, i) => <div key={c.path}>
           <blockquote>{label(arm.policy?.claims[i]?.quote, 480)}</blockquote>
           <p>{c.topic === "no-cookies" || c.topic === "no-third-party-cookies"
@@ -103,7 +114,11 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
             : c.topic === "honors-gpc" ? "Check the header and page signal, then compare visits. The signal does not prohibit every request."
             : "The browser cannot establish sale or onward sharing."} <code>{c.path}</code></p>
         </div>)}
-        {v.policy.complete && !v.policy.claims.length && <p>No supported claim was extracted. Read the original policy before drawing conclusions.</p>}
+        {reading.review.map((p, i) => <div key={i}>
+          <p>For review only · offset {p.offset}</p>
+          <blockquote>{label(p.quote, 480)}</blockquote>
+        </div>)}
+        {arm.policy && <PolicyVerification key={visit + "-" + arm.policy.textSha256} policy={arm.policy} />}
       </div>}
       <p>A single visit per condition cannot establish cause. Repeat with a fresh profile, then test a saved refusal in the same profile.</p>
       <button type="button" onClick={() => downloadJson({sourceSha256:digest ?? null,root,...file}, "visit-findings.json")}>Export findings for all visits</button>

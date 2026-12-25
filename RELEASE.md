@@ -1039,10 +1039,25 @@ path for an urgent fix and record the incident and its verification. Follow
 
 ## Measurement freeze
 
-Setting the repository variable `SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE` to `1`
-quiesces every corpus writer except the controlled collection lane, so a
-measurement epoch's claim-affecting inputs cannot move while its evidence is
-being collected:
+The [filter refresh](.github/workflows/update-brave-lists.yml) checks
+`SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE`. Setting it to `1` suspends that
+refresh. It does not stop the [v3 seed job](.github/workflows/seed-v3-corpus.yml),
+in-flight runs, dependency changes or merges. A weekly seed run can open a
+proposal. Publication requires review, integration and the ordinary promotion
+and deployment checks. The [compatibility promise](docs/compatibility-promise.md)
+describes the snapshots that reach publication.
+
+Use the [current qualification procedure](docs/v1-release-qualification.md)
+for a tag and the [v3 study requirements](research/v3-fieldwork/README.md#decisions-before-collecting-new-evidence)
+for new measurements. Keep any required evidence from earlier releases.
+The retired featured-gallery jobs cannot produce a new receipt.
+
+<details>
+<summary>Historical v2 collection procedure and August 2026 deferral review</summary>
+
+The instructions below describe the original collection plan. The dated
+jobs and dispatches are historical records. Do not use them to start a v3
+collection or wait for them to run.
 
 Three of the four writers listed here no longer exist:
 `dependabot-bookkeeping` and `scan.yml` were removed in commit `2bffb6d1` and
@@ -1160,6 +1175,8 @@ claim-affecting implementation, catalog, lists, and runtime identity without
 including a preregistration or target frame. An A/A preregistration can
 therefore bind that identity digest without forming a circular
 preregistration-to-manifest hash.
+
+</details>
 
 The variable also quiesced only this repository's Dependabot bookkeeping,
 which was removed in commit `2bffb6d1`, never GitHub's core Dependabot

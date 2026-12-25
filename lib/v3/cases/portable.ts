@@ -9,7 +9,7 @@ import { cited } from "../online/references";
 import { signalRecord } from "../online/signal-coverage";
 import { requiresUS } from "../online/protocol";
 import { keyFingerprint } from "../online/signature";
-import { compareStudies } from "./retest";
+import { compareStudies, describeVariation } from "./retest";
 
 export const FINDINGS = "sbl-investigation-findings/1";
 export type Disclosure = "reduced" | "cited";
@@ -116,9 +116,21 @@ export function portable(studies: { bundle: Bundle; sha256?: string }[], disclos
     })),
     comparisons: studies.slice(1).map(({ bundle }, i) => {
       const comparison = compareStudies(studies[i].bundle, bundle);
+      const pairs = comparison.paired.map(p => ({
+        test: p.question, first: p.first, second: p.second, result: p.result, reason: p.reason
+      }));
+      if (included) for (const row of comparison.variation.map(describeVariation)) {
+        pairs.push({
+          test: row.title + " · distinct third-party domains with a 2xx response per primary visit",
+          first: row.first, second: row.second, reason: row.reason,
+          result: row.spread === null ? "Comparison withheld" :
+            "Spread " + row.spread + (row.differences === null ? "" : ". Differences from default " + row.differences) +
+            ". Possible cache hits included. Four visits cannot establish a normal range or a signal effect."
+        });
+      }
       return { earlier: i + 1, later: i + 2, blocked: comparison.blocked,
         axis: comparison.axis, locations: included ? comparison.locations : null,
-        pairs: comparison.paired.map(p => ({ test: p.question, first: p.first, second: p.second, result: p.result, reason: p.reason })),
+        pairs,
         notices: included ? comparison.notices : [] };
     })
   };

@@ -1,0 +1,53 @@
+{
+  "schema": "sbl-receiver-totals/1",
+  "scope": "Controlled rehearsal only. Scripted responses, labels and ratings. No participant, model comparison, timing or real-world accuracy result.",
+  "protocol": "sbl-online/7",
+  "chromium": "161.0.8219.4",
+  "fixtureSha256": "bc385fb86095f8f2b469837787b51ba02bcfac2c7481a0f7b636e9cf03bd63dd",
+  "evaluatorSha256": "bbaf2132fb4bbe2403aaeb2e56477e835abffae04a06c067c29a1e144269ab9e",
+  "scenarios": 13,
+  "visits": 254,
+  "routeChecks": 2032,
+  "matchingZeros": 1851,
+  "matchingNonzero": 179,
+  "received": {
+    "tag": 19,
+    "conversion": 11,
+    "pixel": 52,
+    "pageViews": 63,
+    "scrolls": 9,
+    "frame": 9,
+    "page": 9,
+    "worker": 9
+  },
+  "observed": {
+    "tag": 19,
+    "conversion": 11,
+    "pixel": 52,
+    "pageViews": 61,
+    "scrolls": 9,
+    "frame": 9,
+    "page": 9,
+    "worker": 9
+  },
+  "gaps": [
+    {
+      "scenario": "contexts",
+      "visit": 4,
+      "route": "pageViews",
+      "received": 1,
+      "observed": 0,
+      "result": "unknown"
+    },
+    {
+      "scenario": "contexts",
+      "visit": 5,
+      "route": "pageViews",
+      "received": 1,
+      "observed": 0,
+      "result": "unknown"
+    }
+  ],
+  "headerChecks": 324,
+  "collectionComparisons": 96
+}

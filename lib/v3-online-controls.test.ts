@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -9,11 +9,27 @@ import { chromium, type BrowserContext } from "playwright";
 import { browserProcessEnvironment } from "./browser-process-env";
 import { partitionedStorageProfileV3 } from "./v3/scanner/chromium-profile";
 import { decline, inspectControls } from "./v3/online/controls";
+import { openDownload } from "./v3/online/evidence";
+import { analyze } from "./v3/online/analysis";
 import { blankVisit } from "./v3/online/record";
 import { snapshot } from "./v3/online/capture";
 import { runVisit } from "./v3/online/visit";
 import { ONLINE_VERSION } from "./v3/online/protocol";
 import { ProfileAliases } from "./v3/journey/reduce";
+
+test("a rehearsal refuses an existing packet or counter file before opening Chromium", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "sbl-reserved-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const [i, suffix] of ["", ".receiver.json"].entries()) {
+    const study = join(directory, "reserved-" + i + ".json");
+    await writeFile(study + suffix, "preserve");
+    await assert.rejects(promisify(execFile)(process.execPath, ["scripts/rehearse-online-investigation.mjs", study], {
+      signal: t.signal, timeout: 10000, env: { ...process.env, SBL_RECEIVER_COUNTS: "1" }
+    }), /Choose a new rehearsal output path/);
+    assert.equal(await readFile(study + suffix, "utf8"), "preserve");
+    if (suffix) await assert.rejects(readFile(study), { code: "ENOENT" });
+  }
+});
 
 test("online studies distinguish delivered GPC and DNT headers from page, frame and worker properties", { timeout: 240_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), "sbl-contexts-"));
@@ -27,6 +43,26 @@ test("online studies distinguish delivered GPC and DNT headers from page, frame 
   for (const row of rows) {
     assert.deepEqual([row.home, row.page, row.frame, row.worker, row.forbidden], [1, 1, 1, 1, 0]);
   }
+  const { compareReceiver } = require(join(process.cwd(), "scripts/rehearse-investigation-evaluation.mjs"));
+  const report = analyze(await openDownload(await readFile(study, "utf8")));
+  const samples = report.all.filter(s => s.visit);
+  const check = (variant = "contexts") => compareReceiver(variant, rows, samples, report.matrix);
+  const result = check();
+  assert.equal(result.matchingRouteChecks, 70);
+  assert.deepEqual(result.gaps, [4, 5].map(visit =>
+    ({ visit, route: "pageViews", received: 1, observed: 0, result: "unknown" })));
+  assert.throws(() => check("standard"), /Receiver disagreement/);
+  rows[3].pageViews = 0;
+  assert.throws(() => check());
+  rows[3].pageViews = 1;
+  rows[3].scrolls++;
+  assert.throws(() => check(), /Receiver disagreement/);
+  rows[3].scrolls--;
+  samples[3].visit!.incompleteNetwork = false;
+  assert.throws(() => check(), /Receiver disagreement/);
+  samples[3].visit!.incompleteNetwork = true;
+  report.matrix.find(g => g.mode === "dnt")!.metrics.pageView.tested = 2;
+  assert.throws(() => check(), /Receiver disagreement/);
 });
 
 const url = "https://example.org/";

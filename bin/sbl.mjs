@@ -93,6 +93,10 @@ function resolveCli() {
   }
 }
 
+// This process owns the CLI browser. Require Chromium's sandbox even if
+// the caller inherited a development server's environment. Never relaunch
+// without it after a failed start.
+process.env.SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX = "1";
 const require = createRequire(import.meta.url);
 const { runSblCli } = require(resolveCli());
 

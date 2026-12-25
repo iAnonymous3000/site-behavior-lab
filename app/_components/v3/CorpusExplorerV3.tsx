@@ -374,7 +374,7 @@ export function CorpusExplorerV3({
             <fieldset className={formStyles.comparisons} disabled={!interactive || scanning} aria-describedby="scan-choices">
               <legend>Compare with the first visit</legend>
               <p id="scan-choices" className={formStyles.hint} aria-live="polite">
-                The baseline has Global Privacy Control (GPC) off. The Scan page starts with one visit and GPC on.{" "}
+                These baselines and the default single visit have Global Privacy Control (GPC) off.{" "}
                 {comparisons.length ? `${1 + comparisons.length} visits planned.` : "One visit planned."}{" "}
                 Each choice adds a separate visit. {comparisons.length} of {maxComparisons} selected.
                 {comparisons.length >= maxComparisons && maxComparisons < availableCount && " Clear a choice to try another."}

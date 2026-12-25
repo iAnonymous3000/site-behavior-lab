@@ -1,5 +1,8 @@
 /** Browser-only analysis of an existing report. Never use an observed URL
  * as a fetch target, a link, an HTML fragment, or an identifier for a row. */
+import { serviceLabelV3 } from "./policy-names";
+import archivedFiles from "./archived-v30-files.json";
+import { resolveArmComparisonsV3 } from "./scanner/summary";
 import { ClientFileTooLargeError, readClientFileArrayBuffer } from "../client-file-policy";
 import { parseJsonTextWithPolicy } from "../client-fetch-policy";
 import { sha256BytesHex } from "../sha256";
@@ -73,8 +76,8 @@ function supportedRequest(r: NetworkRequestV3): boolean {
 
 // Bound the extra work before building indexes. The report validator also
 // serves archival readers, where some of these fields were optional.
-export function prepareInspection(input: unknown): ScanReportV3 {
-  const report = input as ScanReportV3;
+export function prepareInspection(input: unknown, sourceSha256?: string): ScanReportV3 {
+  let report = input as ScanReportV3;
   if (report?.schemaVersion !== 3 || !Array.isArray(report.comparisonArms) || report.comparisonArms.length > 8) {
     throw new Error("Expected a v3 report.");
   }
@@ -91,7 +94,16 @@ export function prepareInspection(input: unknown): ScanReportV3 {
       throw new Error("Unsupported evidence rows.");
     }
   }
-  if (validateReportEvidenceV3(input, "reader").length) throw new Error("Inconsistent evidence.");
+  // File readers compute the SHA-256 over the actual input bytes. Sixty
+  // published 3.0 files contain unsupported comparison rows. Remove only
+  // those rows in memory and check every remaining claim as usual. Never
+  // apply this to a wrapper, another file with the same ID or sbl verify.
+  if (report.provenance?.scannerVersion === "sbl-v3.0.0" && sourceSha256 && archivedFiles.includes(sourceSha256)) {
+    const supported = new Set(resolveArmComparisonsV3(report, "validate-stored")
+      .flatMap(({ delta }) => delta ? [delta.variantArmId] : []));
+    report = { ...report, comparisons: report.comparisons.filter(row => supported.has(row.variantArmId)) };
+  }
+  if (validateReportEvidenceV3(report, "reader").length) throw new Error("Inconsistent evidence.");
   // Keep the original file outside application state. Reapply current privacy
   // and historical rules even to a report whose source is unknown.
   const clean = redactScanReportV3(report);
@@ -135,7 +147,7 @@ export async function openInvestigation(file: Pick<File, "size" | "arrayBuffer">
     const report = prepareInspection(input.report);
     return { report, sha256, activity: recordedVisit(input, report) };
   }
-  return { report: prepareInspection(input), sha256 };
+  return { report: prepareInspection(input, sha256), sha256 };
 }
 
 function outcome(row: NetworkRequestV3) {
@@ -162,6 +174,7 @@ export function inspectRequests(report: ScanReportV3, arm: ScanArmV3) {
     const url = address(request.url);
     const text = [
       request.domain, url, request.method, request.resourceType, request.entity?.entity, request.entity?.parentOrg,
+      request.entity && serviceLabelV3(request.entity.entity, request),
       request.initiator?.scriptDomain, script, ...request.redirectChain.map(address),
       ...request.initiator?.callStack?.map(f => address(f.url)) ?? []
     ].map(v => label(v, 512)).join(" ").toLowerCase();
@@ -198,7 +211,7 @@ export function groupDestinations(rows: readonly InspectionRow[]) {
     const host = row.request.domain;
     const group = hosts.get(host) ?? { host, rows: [] as InspectionRow[], services: new Set<string>() };
     group.rows.push(row);
-    const service = label(row.request.entity?.entity);
+    const service = label(row.request.entity && serviceLabelV3(row.request.entity.entity, row.request));
     if (service) group.services.add(service);
     hosts.set(host, group);
   }

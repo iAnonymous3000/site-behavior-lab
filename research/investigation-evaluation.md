@@ -6,6 +6,74 @@ uncertainty. The authors knew the answers. Keep all ten out of future blind
 tests. A passing exercise, a matching digest and a signed receipt cannot
 estimate how often a conclusion is correct.
 
+## Reproduce a public timing finding from the original file
+
+This is a worked example. Download the [December 19 CDC source](https://github.com/iAnonymous3000/site-behavior-lab/raw/428fb9a9130b360108ce1e53db4ebf87a5c89d58/public/v3/reports/20261219-48409f498a79a5c9b2f1eb91688c86cc.json)
+as `cdc.json`. Verify its SHA-256 independently against the
+[manifest at that revision](https://github.com/iAnonymous3000/site-behavior-lab/blob/428fb9a9130b360108ce1e53db4ebf87a5c89d58/public/v3/manifest.json).
+Before opening the review, find the first POST to the Google Analytics
+collection path. Check which phase was active when each request began.
+The following offline check uses Python 3 and no Lab software.
+
+```sh
+python3 - cdc.json <<'PY'
+import hashlib, json, pathlib, sys
+
+source = pathlib.Path(sys.argv[1]).read_bytes()
+pin = "7465eb15ef8398ffe935f303ee4dc96b95e02629357a93f110c546864fa82964"
+if hashlib.sha256(source).hexdigest() != pin:
+    raise SystemExit("This is not the reviewed source file.")
+visit = json.loads(source)["leadArm"]
+if visit["loadOutcome"] != "ok" or visit["probes"]["network"] != {"status": "complete"}:
+    raise SystemExit("Check coverage before interpreting order.")
+completed = [p["name"] for p in visit["phases"] if p["status"] == "completed"]
+if completed.index("passive-load") >= completed.index("scroll-interaction"):
+    raise SystemExit("The recorded phases do not support this order.")
+for i, row in enumerate(visit["network"]):
+    if row["url"] != "https://www.google-analytics.com/g/collect" or row["method"] != "POST":
+        continue
+    if row["shields"]["blocked"] or row.get("fromServiceWorker"):
+        continue
+    print(i, row["status"], row["phase"])
+PY
+```
+
+Each line gives the zero-based row, HTTP status and phase. Row 48
+was recorded in passive load, row 51 in the scroll phase. Both had
+204 responses. Only the first was recorded before scrolling. This build
+used [different clock origins](../docs/limitations.md#filtering-and-network-coverage-in-v333)
+for requests and phases. Subtracting their offsets cannot establish an
+exact delay. Neither response proves retention, and the second phase
+label cannot establish that scrolling caused the request. A second implementation checking the
+same file cannot substitute for an independent participant.
+
+## First-time reader and outside reproduction study
+
+Use fresh, withheld cases and a frozen interpretation registration below.
+Give first-time readers the same starting screen, time limit and instructions.
+Before showing any explanation, ask each reader to locate the relevant visit,
+state one supported conclusion, cite its row, name a competing explanation or
+measurement gap and identify a useful next check. Include a failed visit and
+a notice with a relevant linked exception. Ask what information would leave
+the device before anyone presses a live control. No new visits are needed.
+
+Pre-register the number of readers, accessibility accommodations, tasks and
+success criterion. Count each recruited reader once for comprehension.
+Require a correct verdict with cited evidence and the key limitation on
+every assigned task, with no unsupported allegation. Report the numerator,
+total recruited, incomplete attempts, errors by task, assistance and time
+to the first independently located row. Report accessibility problems
+separately. Keep the per-claim, per-method tally below separate from the
+per-reader result. Never exclude a stalled reader to improve the rate.
+
+Give a separate reviewer just the original consented files, trusted hashes,
+the claim and its measurement definition. Withhold our derived reports,
+expected row numbers and answer key. Ask for their file hashes, calculation,
+verdict, limits and discrepancies before revealing the review. Record a
+disagreement even if the answer changes later. Publish only consented
+aggregate counts and redacted methods. No external reviewer has completed
+this study as part of the controlled rehearsal.
+
 ## Two separate questions
 
 1. **Interpretation.** Can someone with the same frozen material identify a
@@ -68,9 +136,27 @@ node scripts/rehearse-investigation-evaluation.mjs rehearsal receiver
 The exercise matches eight selected request counts per visit with counters
 from the receiving TLS socket. It also compares header flags on usable
 homepage requests. The extra receiver file contains only fixed counters
-and the hash of the corresponding study. A mismatch stops the exercise.
+and the hash of the corresponding study. An unexpected mismatch stops
+the exercise.
 A common visit ordinal comes from the driver. These checks are not an
 independent audit of the driver or an accuracy estimate for outside sites.
+
+The [December 25 receiver totals](v3-fieldwork/controlled-online-2026-12-25.json)
+come from 13 controlled scenarios in Chromium 161. Across 254 visits, 179
+route counts agreed on a positive number and 1,851 agreed on zero. The
+remaining two were missed page views. The receiver saw 63 page views in
+total and the browser trace contained 61. The 324 header checks and 96
+comparisons of collection counts agreed. A different observed event can
+still establish collection even when a page view is missing.
+
+The `contexts` page deliberately sends a page view from a dedicated
+worker on each full DNT visit. The receiver must record both. The current
+trace misses both, marks coverage incomplete and leaves the page-view
+metric unknown. The exercise checks these conditions separately and counts
+each miss as a gap. Removing a received request, reporting a negative
+result, or missing a different request fails the check. Compare the new
+`rehearsal/receiver-totals.json` with the recorded totals. Keep the rest
+of the rehearsal private.
 
 `materials/` holds originals named by random case ID. `training/` has blank
 forms. `masked/` holds the questions, scripted references, shuffled outputs

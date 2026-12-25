@@ -1,13 +1,13 @@
 import type { ComparisonAxisV3, ScanRegionIdV3 } from "./schema";
 
-// Both forms start with passive typing settings. The single visit requests
-// GPC by default. Comparisons need an untreated baseline to vary that signal.
-const common = { device: "desktop", region: "auto", activeInputProbe: false } as const;
+// All entry points start with the same signal-free baseline. Changing a
+// synthetic visit never changes a visitor's own browser preference.
+const common = { device: "desktop", region: "auto", activeInputProbe: false, gpcEnabled: false } as const;
 export const SINGLE_VISIT_DEFAULTS = {
-  ...common, gpcEnabled: true, compareGpc: false, compareShields: false, shieldsStrength: "standard"
+  ...common, compareGpc: false, compareShields: false, shieldsStrength: "standard"
 } as const;
 export const COMPARISON_DEFAULTS = {
-  ...common, gpcEnabled: false, comparisons: ["shields-standard", "gpc"] as const satisfies readonly ComparisonAxisV3[]
+  ...common, comparisons: ["shields-standard", "gpc"] as const satisfies readonly ComparisonAxisV3[]
 } as const;
 
 /** A language and time zone describe the browser profile. The scanner

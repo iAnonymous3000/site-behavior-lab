@@ -3,6 +3,7 @@
  * cryptographic/redaction verifier for the Site Behavior Lab v3 `sbl` CLI.
  */
 
+import { serviceLabelV3 } from "../policy-names";
 import { parseStrictJson } from "../../strict-json";
 import { typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { sha256Hex } from "../../sha256";
@@ -19,7 +20,7 @@ import {
   canonicalJsonV3,
   redactScanReportV3
 } from "../redaction";
-import { describeConsentEvidenceV3, rejectControlLabelV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
+import { describeConsentEvidenceV3, rejectControlLabelV3, describeUnknownStorageSizesV3, policyEvidenceLines, policyReading } from "../report-evidence";
 import { ENTITY_LIST_LIMITS_V3, getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   formatArmProbeCountV3,
@@ -282,7 +283,7 @@ export function evaluateBaselineGateV3(
     if (entities.status !== "comparable") {
       record("insufficient-evidence", `Insufficient evidence to evaluate new-entities against baseline: ${entities.reasons.join(" ")}`);
     } else if (diff.entitiesAdded.length > 0) {
-      record("policy-violation", `New tracking/service entities added relative to baseline: ${diff.entitiesAdded.join(", ")}.`);
+      record("policy-violation", `New tracking/service entities added relative to baseline: ${diff.entitiesAdded.map(name => escapeMarkdownExcerpt(serviceLabelV3(name))).join(", ")}.`);
     }
   } else {
     if (rule === "regressions" && diff.regressions.length > 0) {
@@ -470,10 +471,11 @@ export function formatReportMarkdownV3(
     }
   }
 
-  const excerpts = policyExcerptsV3(arm);
-  if (excerpts.length) {
-    lines.push("", "### Policy excerpts", "", "The scanner matched these passages in the policy page it read.", "");
-    for (const quote of excerpts) lines.push(`- “${escapeMarkdownExcerpt(quote)}”`);
+  if (arm.policy) {
+    const entries = policyEvidenceLines(arm);
+    lines.push("", entries.length ? "### Policy excerpts" : "### Policy check", "", policyReading(arm).summary, "");
+    for (const entry of entries) lines.push(`- ${escapeMarkdownExcerpt(entry)}`);
+    if (arm.policy.textSha256) lines.push("", "Captured text SHA-256 · " + markdownCode(arm.policy.textSha256));
   }
 
   const roots = network.label ? [] : buildInitiatorCausalityTreeV3(arm, reportSiteDomainV3(report, arm), report.provenance.engineVersions.entityCatalogDigest).slice(0, 5);
@@ -484,7 +486,7 @@ export function formatReportMarkdownV3(
       const trackingLabel =
         lists.label ? `tracking ${lists.label.toLowerCase()}` : `${lists.format(r.trackingRequests)} tracking`;
       lines.push(
-        `- ${markdownCode(r.label)} (${network.format(r.totalRequests)} req, ${trackingLabel}) → ${r.entities.map((e) => escapeMarkdownExcerpt(e.entity)).slice(0, 5).join(", ")}`
+        `- ${markdownCode(r.label)} (${network.format(r.totalRequests)} req, ${trackingLabel}) → ${r.entities.map((e) => escapeMarkdownExcerpt(serviceLabelV3(e.entity))).slice(0, 5).join(", ")}`
       );
     }
   }
@@ -520,14 +522,20 @@ export function formatReportMarkdownV3(
       }
     }
   }
-  lines.push("", ...findingsMarkdown(report));
+  lines.push("", ...findingsMarkdown(report, { includeNotices: false }));
 
   if (diff) {
     lines.push("");
     lines.push(formatDiffMarkdownV3(diff));
   }
 
-  return `${lines.join("\n")}\n`;
+  return humanTextV3(lines.join("\n") + "\n");
+}
+
+// Only for human output. Keep formatter line breaks, leave archived bytes,
+// digests, JSON and SARIF untouched.
+export function humanTextV3(value: string): string {
+  return value.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, ch => ch === "\n" ? ch : "�");
 }
 
 // A backslash does not escape a backtick inside a code span.
@@ -544,7 +552,7 @@ function escapeMarkdownExcerpt(quote: string): string {
 /** Format a `TemporalReportDiffV3` as crisp GitHub-Flavored Markdown. */
 export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   const lines: string[] = [];
-  lines.push(`## Baseline Diff (\`${diff.previousReportId}\` → \`${diff.currentReportId}\`)`);
+  lines.push(`## Baseline Diff (${markdownCode(diff.previousReportId)} → ${markdownCode(diff.currentReportId)})`);
   lines.push("");
   const compLabel =
     diff.comparability.status === "comparable"
@@ -625,14 +633,14 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   if (diff.comparability.reasons.length === 0 && diff.comparability.families.entities.status === "comparable") {
     if (diff.entitiesAdded.length > 0) {
       lines.push("");
-      lines.push(`**Entities added:** ${diff.entitiesAdded.join(", ")}`);
+      lines.push(`**Entities added:** ${diff.entitiesAdded.map(name => escapeMarkdownExcerpt(serviceLabelV3(name))).join(", ")}`);
     }
     if (diff.entitiesRemoved.length > 0) {
-      lines.push(`**Entities removed:** ${diff.entitiesRemoved.join(", ")}`);
+      lines.push(`**Entities removed:** ${diff.entitiesRemoved.map(name => escapeMarkdownExcerpt(serviceLabelV3(name))).join(", ")}`);
     }
   }
 
-  return `${lines.join("\n")}\n`;
+  return humanTextV3(lines.join("\n") + "\n");
 }
 
 /**

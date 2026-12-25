@@ -336,7 +336,13 @@ export async function assertV3ReportAcceptance(browser, baseUrl) {
         assert.match(sheets.join(""), /BaselineCheckCoverage&MeasurementScope.*Visitcomparisons.*Visit2checkcoverage.*cookierecordinglimit.*Visit3checkcoverage/);
       }
 
-      const single = { ...reopened, comparisonArms: [], comparisons: [] };
+      // This pagination fixture has no comparison plan. The baseline may
+      // have launched second or third in the original, randomized plan.
+      // Keep its capture duration without inventing a solo launch order.
+      const single = { ...reopened, leadArm: structuredClone(reopened.leadArm), comparisonArms: [], comparisons: [] };
+      assert.ok(single.leadArm.capture);
+      single.leadArm.capture.launchOrder = null;
+      single.leadArm.capture.startOffsetMs = null;
       assert.deepEqual(load("schema").validateScanReportV3(single), []);
       const oneVisit = load("pdf/browser-rendering-pdf").renderReportV3PrintHtml(single);
       const solo = await pressurePrint(oneVisit, ".hl-list { break-before: page; min-height: 193mm; }",

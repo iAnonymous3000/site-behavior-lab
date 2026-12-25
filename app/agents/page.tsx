@@ -41,6 +41,7 @@ export default function AgentsPage() {
           <nav className="status-actions" aria-label="Files for agents">
             <a className="primary-button" href={`${base}/v3/summaries/index.json`}>Report index (JSON)</a>
             <a href={`${base}/agents/methodology.json`}>Methodology (JSON)</a>
+            <a href={base + "/agents/validation.json"}>Validation and known misses (JSON)</a>
             <a href={base + "/schemas/investigation-findings.v1.schema.json"}>Findings schema (JSON)</a>
             <a href="#private">Use a private study</a>
             <a href={`${base}/llms.txt`}>llms.txt</a>
@@ -141,6 +142,11 @@ export default function AgentsPage() {
           <p>For analytics, open <code>findingsUrl</code> and verify <code>findingsSha256</code> from the index.
             Check the linked source digest and follow each visit’s JSON pointers. A zero third-party tracking count
             can coexist with analytics on the site’s own domain. A missing comparison is inconclusive.</p>
+          <p>For a saved report you may access, append <code>?view=findings</code> to its JSON API URL.
+            Verify <code>sourceSha256</code> against the exact bytes of the original API response.
+            Read the notices and each visit’s probe status, timing and eligibility gaps.
+            Older evidence can retain comparisons the current reader withholds.
+            Keep private links and reports out of external tools.</p>
           <ol>
             <li>
               Find <strong>{canonicalDomain}</strong> in the index. Its <code>typing.observedTransmissions</code>{" "}

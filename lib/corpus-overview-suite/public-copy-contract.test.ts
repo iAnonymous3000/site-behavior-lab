@@ -440,15 +440,12 @@ test("the status page scopes its exclusion rule to request evidence, and the exp
   assert.doesNotMatch(exportNote, /consent comparisons\) and are lower bounds\./);
 });
 
-test("example buttons make no undated count claims and archived request counts retain their floors", () => {
-  // The old WebMD hint came from two capped visits. A later scan may have
-  // different coverage, so keep even a qualified count off the example button.
-  const home = source("app/site-behavior-app.tsx");
-  const hints = [...home.matchAll(/url: "([^"]+)", hint: "([^"]+)"/g)];
-  assert.ok(hints.some(([, site, hint]) => site === "webmd.com" && hint === "Explore third-party requests"));
-  for (const [, site, hint] of hints) {
-    assert.doesNotMatch(hint, /\d|\bzero\b/i, `${site} advertises a count outside its dated report`);
-  }
+test("examples link to reviewed cases without undated counts and archived request counts retain their floors", () => {
+  const nav = source("app/_components/scan-controls.tsx").match(/<nav className="scan-examples"[\s\S]*?<\/nav>/)?.[0];
+  assert.ok(nav);
+  assert.doesNotMatch(nav, /<button|onClick|\d|\bzero\b/i);
+  assert.deepEqual([...nav.matchAll(/href=\{staticAssetPath\("([^"]+)"\)\}/g)].map(m => m[1]),
+    ["/investigate/cases/cdc/", "/investigate/cases/medicare/", "/investigate/mozilla/"]);
   const profile = source("app/sites/[domain]/page.tsx");
   for (const visit of ["latest", "entry"]) {
     assert.ok(profile.includes(`{!${visit}.requestEvidenceComplete && "at least "}{${visit}.thirdPartyRequests.toLocaleString()}`));

@@ -325,7 +325,7 @@ for (const scenario of ["available", "unavailable", "unavailable after selecting
     const ready = await view.waitFor(m => m.includes("Plan visit"), "available scanner");
     assert.equal(ready.includes("Brave Shields comparisons are currently unavailable"), !available);
     assert.match(ready, available ? /2 of 2 selected/ : /1 of 1 selected/);
-    assert.match(ready, /baseline has Global Privacy Control \(GPC\) off/);
+    assert.match(ready, /baselines and the default single visit have Global Privacy Control \(GPC\) off/);
     assert.match(ready, /German, Berlin time/);
     assert.match(ready, available ? /3 visits planned/ : /2 visits planned/);
     assert.equal(choice(standard).checked, available);

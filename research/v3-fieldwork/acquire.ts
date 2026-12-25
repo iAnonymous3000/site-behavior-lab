@@ -23,6 +23,7 @@ async function acquire() {
   const [mode, url, destination] = process.argv.slice(2);
   const examples = mode === "examples" || mode === "examples-preflight";
   const local = mode === "rehearsal" || mode === "examples-preflight";
+  if (!local) process.env.SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX = "1";
   if (local ? !/^http:\/\/(north|south)\.localhost:\d+\/$/.test(url)
     : (mode !== "pilot" && !examples) || !url.startsWith("https://")) throw new Error("Unexpected visit");
 

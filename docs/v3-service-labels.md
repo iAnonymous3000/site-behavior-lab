@@ -21,6 +21,56 @@ same company can cross the scanner's registrable-domain boundary.
    the observed request. Report a disputed label with the redacted host,
    capture ID and supporting source. Keep private URLs out of public issues.
 
+## Checking a domain group
+
+The first visit in each December 19, 2026 report puts these rows under
+third-party requests. Each row in the selected group has a recorded HTTP
+200 or 206. Visual resources include images, fonts, stylesheets and media.
+The last two columns need not exhaust the group.
+
+| Page | Final registrable domain | Rows in group | All third-party rows | Visual resources | Scripts |
+| --- | --- | ---: | ---: | ---: | ---: |
+| theguardian.com | guim.co.uk | 211 | 550 | 143 | 64 |
+| bbc.com | bbci.co.uk | 161 | 394 | 85 | 73 |
+| target.com | targetimg1.com | 111 | 301 | 26 | 74 |
+| khanacademy.org | kastatic.org | 65 | 176 | 54 | 11 |
+
+In the last example, 65 rows ended at one domain.
+[Khan Academy’s access guide](https://support.khanacademy.org/hc/en-us/articles/203580580-Which-sites-domains-do-I-need-to-allow-so-my-students-can-access-all-of-Khan-Academy)
+lists `kastatic.org` alongside services such as YouTube. This supports
+a connection to the site’s operation. It leaves ownership and the purpose
+of each request open. A static resource can still carry an identifier.
+Keep the observed total intact. Any grouping by operator needs separate,
+dated evidence for both the page and the specific service.
+
+Reproduce these four groups offline in a checkout with the original
+commit. The denominator is the recorded summary. The script counts
+the selected rows independently. Its status check applies to these
+four groups only. Other visits can include redirects, cached responses
+and unconfirmed attempts.
+
+```sh
+python3 - <<'PY'
+import json, subprocess
+
+revision = "5d1f616e2ba1e5b27c38606128a4785a2dc5398f"
+for suffix, domain in [
+    ("7e37d1639a67ac390aa23a375ddcc311", "guim.co.uk"),
+    ("288d3c6905aa34c76cc717c3a49e0a2f", "bbci.co.uk"),
+    ("8bc8fca5af0e6984c4bb0af7dedb4e80", "targetimg1.com"),
+    ("b4dbd6ac6ff2636b13225b9220879a35", "kastatic.org"),
+]:
+    path = f"public/v3/reports/20261219-{suffix}.json"
+    report = json.loads(subprocess.check_output(["git", "show", f"{revision}:{path}"]))
+    visit = report["leadArm"]
+    rows = [r for r in visit["network"] if r["registrableDomain"] == domain]
+    assert all(r["thirdParty"] and r["status"] in (200, 206) for r in rows)
+    media = sum(r["resourceType"] in ("image", "font", "stylesheet", "media") for r in rows)
+    scripts = sum(r["resourceType"] == "script" for r in rows)
+    print(domain, len(rows), visit["summary"]["thirdPartyRequests"], media, scripts)
+PY
+```
+
 ## Classification changes in sbl-v3.33.0
 
 Reviewed December 23, 2026. The organization is a grouping for the product

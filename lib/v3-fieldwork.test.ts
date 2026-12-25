@@ -133,6 +133,9 @@ test("visit variants, matching timestamps, changed URLs and extra trials cannot 
   multiple.comparisonArms = [makeSyntheticArmV3({ armId: "gpc-enabled" }), makeSyntheticArmV3({ armId: "shields" })];
   const variant = bundle([multiple]).run();
   assert.equal(variant.comparisonArmsIgnored, 2);
+  assert.equal(variant.interpretation.comparisonVisits, 2);
+  assert.equal(variant.interpretation.visits, 3);
+  assert.equal(variant.interpretation.supportedComparisons, 0);
   assert.equal(variant.baselines, 1);
   const repeated = visit(3);
   repeated.scannedAt = visit(1).scannedAt;

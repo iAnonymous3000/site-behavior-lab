@@ -2,6 +2,7 @@ import { armCountDisplayV3, formatDeltaV3 } from "./count-format";
 import { resolveArmComparisonsV3 } from "./scanner/summary";
 import { describeConsentEvidenceV3 } from "./report-evidence";
 import { hasUnconfirmedDeliveryV3 } from "./summary-evidence";
+import { timingDescription } from "./visit-timing";
 import {
   formatGpcPageReadbackReasonV3,
   formatLoadOutcomeV3,
@@ -19,15 +20,6 @@ export function describeGpcEvidenceV3(arm: ScanArmV3): string {
     : arm.gpcPageReadback === false ? "The page signal was off or absent."
     : formatGpcPageReadbackReasonV3(arm.gpcPageReadback === null ? arm.gpcPageReadbackReason : undefined);
   return `${header} ${page} Worker scripts were not checked for this signal.`;
-}
-
-// Policy retrieval is a separate operation that the comparison visits skip.
-function visitWindow(arm: ScanArmV3): string {
-  const start = arm.phases.filter((p) => p.name === "passive-load");
-  const end = arm.phases.filter((p) => p.name === "active-input");
-  if (start.length !== 1 || end.length !== 1) return "";
-  const ms = end[0].endedAtMs - start[0].startedAtMs;
-  return Number.isFinite(ms) && ms > 0 ? ` · ${(ms / 1000).toFixed(2)} s visit window` : "";
 }
 
 /** Only a routed subresource could have been blocked by this simulation. */
@@ -48,7 +40,7 @@ function shieldsRedirectNote(arm: ScanArmV3): string {
 
 // Describe recorded settings without relying on a stored label or implying
 // that a site honored a signal, a consent request or a button click.
-function describeVisit(arm: ScanArmV3) {
+function describeVisit(arm: ScanArmV3, reference?: ScanArmV3) {
   const { device, gpcEnabled, shieldsMode, consentMode } = arm.conditions;
   const consent = consentMode === "observe"
     ? "consent observation only"
@@ -64,10 +56,12 @@ function describeVisit(arm: ScanArmV3) {
     : !measured ? "network capture unavailable"
     : partial ? "partial network capture" : "complete network capture";
   const reason = formatProbeReasonV3(network.reason);
-  return { measured, showCounts, partial, gpcEvidence: describeGpcEvidenceV3(arm),
+  const configuration = `${settings} · ${status}${reason && reason !== status ? ` (${reason})` : ""}`;
+  const scope = timingDescription(arm, reference);
+  const redirects = showCounts ? shieldsRedirectNote(arm) : "";
+  return { measured, showCounts, partial, configuration, scope, redirects, gpcEvidence: describeGpcEvidenceV3(arm),
     deliveryUnconfirmed: showCounts && arm.network.some(hasUnconfirmedDeliveryV3),
-    description: `${settings} · ${status}${reason && reason !== status ? ` (${reason})` : ""}${visitWindow(arm)}` +
-      (showCounts ? shieldsRedirectNote(arm) : "") };
+    description: (configuration + scope + redirects).replace(/\.$/, "") };
 }
 
 function cookieGap(baseline: ScanArmV3, visit: ScanArmV3): string {
@@ -84,7 +78,7 @@ function cookieGap(baseline: ScanArmV3, visit: ScanArmV3): string {
 export function describeVisitComparisonsV3(report: ScanReportV3) {
   const baseline = describeVisit(report.leadArm);
   const rows = resolveArmComparisonsV3(report).map(({ arm, delta, reason }, index) => {
-    const visit = describeVisit(arm);
+    const visit = describeVisit(arm, report.leadArm);
     const note = !delta ? `Not compared (${reason})` : [
       delta.cookiesDelta === null ? cookieGap(report.leadArm, arm) : "",
       delta.entitiesWithheld ? "Service changes withheld because an alias check was incomplete." : ""
@@ -100,7 +94,8 @@ export function describeVisitComparisonsV3(report: ScanReportV3) {
     ? `${measured} of ${visits.length} visits measured${partial ? `, including ${partial} with partial network capture` : ""}. ` +
       `${available} of ${rows.length} ${rows.length === 1 ? "comparison" : "comparisons"} available.`
     : measured ? "One visit measured." : "One visit recorded without a measurement.";
-  const limits = "A single visit per condition cannot establish cause and effect. Page content and timing can vary between visits." +
+  const limits = "A single visit per condition cannot establish cause and effect. Page content and timing can vary between visits. " +
+    "This comparison did not measure normal variation. Even a large difference cannot show whether the site honored a signal." +
     ([report.leadArm, ...report.comparisonArms].some((a) => a.conditions.consentMode !== "observe")
       ? " Totals include activity before a consent choice." : "");
   return { baseline, rows, summary, limits, available };

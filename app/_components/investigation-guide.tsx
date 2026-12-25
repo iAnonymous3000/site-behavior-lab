@@ -12,9 +12,9 @@ export function InvestigationGuide({ here }: { here: "/" | "/v3/" | "/investigat
         <dt>{route("/investigate/", "Find existing evidence")}</dt>
         <dd>Search a domain or open a saved file in this tab. Neither action visits the website.</dd>
         <dt>{route("/", "Scan one page")}</dt>
-        <dd>See what a public page loads and stores. The default is one visit with Global Privacy Control on.</dd>
+        <dd>See what one automated visit loads and stores. Global Privacy Control starts off. You can turn it on before a visit.</dd>
         <dt>{route("/v3/", "Compare browser settings")}</dt>
-        <dd>With all options available, the default is three visits. Global Privacy Control is off for the first.
+        <dd>With all options available, the default is three visits. Global Privacy Control is off for the baseline.
           The others test blocking rules and the signal separately.
           Scan and Compare create unlisted reports. Anyone with the link can read them until expiry.</dd>
         <dt>{route("/investigate/live/", "Investigate a notice or refusal")}</dt>

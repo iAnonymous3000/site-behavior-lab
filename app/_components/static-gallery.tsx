@@ -35,8 +35,8 @@ import {
 import type { ScanDevice, StaticReportManifestEntry } from "@/lib/types";
 
 /**
- * The committed-report surfaces of the static export: the curated "Start here"
- * gallery, the saved-report archive with filters, and the temporal comparison
+ * The committed-report surfaces of the static export include the
+ * saved-report archive with filters and the temporal comparison
  * tools. Split from the app shell so the shell stays focused on scanning and
  * report rendering.
  */

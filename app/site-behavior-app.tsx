@@ -66,17 +66,6 @@ const V3_LOCATION = {
   basePath: STATIC_BASE_PATH
 };
 
-// Offer questions to investigate. Findings belong to one dated visit and
-// can differ across visits, even to the same address.
-const EXAMPLES = [
-  { url: "weather.gov", hint: "Review third-party services" },
-  { url: "webmd.com", hint: "Explore third-party requests" },
-  { url: "coolmathgames.com", hint: "See which services loaded" },
-  { url: "capitalone.com", hint: "Inspect domain aliases" },
-  { url: "homedepot.com", hint: "Look at advertising events" },
-  { url: "wikipedia.org", hint: "Trace request destinations" }
-];
-
 export type CorpusHighlights = {
   /** Distinct real sites represented by any committed attempt. */
   attemptedSiteCount: number;
@@ -150,7 +139,6 @@ export function SiteBehaviorApp({
     reviewRemoved,
     closeReview,
     confirmVisit,
-    useExample,
     updateAccessKey,
     cancelActiveScan,
     dismissBanner
@@ -423,8 +411,6 @@ export function SiteBehaviorApp({
       awaitingScannerHealth={awaitingScannerHealth}
       scannerRequiresAccessKey={scannerRequiresAccessKey}
       onAccessKeyChange={updateAccessKey}
-      examples={EXAMPLES}
-      onPickExample={useExample}
       knownSites={homepageDiscovery?.knownSites ?? []}
       prefilledUrl={prefilledUrl}
       shareReportMaxAgeDays={shareReportMaxAgeDays}
@@ -434,9 +420,6 @@ export function SiteBehaviorApp({
   const scanForm = (
     <div className="scan-panel-stack">
       {scanControls}
-      {/* After the form in the source, so a phone reads it after More
-          options; a wide screen lays it in the limit column under the scan
-          disclosure (app/_design/home.css). */}
       {visitRecords}
     </div>
   );
@@ -457,9 +440,13 @@ export function SiteBehaviorApp({
       <section className="scan-workbench" id="scan" tabIndex={-1} aria-label="Find a report or plan a visit">
         <div className="workbench-lede">
           <h1>See what a site does.</h1>
-          <p>
-            Find a saved report or check what a page loads, stores and sends.
-          </p>
+          <p>Which services received requests? Does the privacy notice explain them?</p>
+          <div className="investigate-start">
+            <a className="primary-button" href={staticAssetPath("/investigate/")}>
+              Investigate a website <span aria-hidden="true">→</span>
+            </a>
+            <span>Start with saved evidence or plan repeated visits with permission.</span>
+          </div>
           {sample && sampleLink && (
             <div className="sample-report-links">
               <a className="sample-report-link" href={sampleLink.href}>
@@ -832,51 +819,54 @@ function HomepageFeaturedGallery({
   return (
     <section className="featured-gallery homepage-featured-gallery" aria-labelledby="featured-title">
       <div className="featured-heading">
-        <p className="eyebrow">Start here</p>
-        <h3 id="featured-title">Real sites, already scanned</h3>
-        <p>One lead finding per site, from an archived visit. Open the report for its date. Each category gets a place before any category receives a second card.</p>
+        <h3 id="featured-title">Earlier visits by category</h3>
+        <p>These reports used an older scanner. A difference with a blocker enabled describes those visits.
+          It cannot show how a site responds to a privacy choice today.</p>
       </div>
-      <div className="homepage-featured-groups">
-        {groups.map((group) => (
-          <div className="featured-group" key={group.id}>
-            <div className="featured-cards">
-              {group.items.map((item, index) => (
-                <div className="featured-card" key={item.id}>
-                  <div className="featured-name">
-                    {index === 0 && <h4>{group.label}</h4>}
-                    <a
-                      className="featured-card-site"
-                      href={committedReportLocation(item.id, clientReportRuntime()).pagePath}
-                    >
-                      {item.siteLabel}
-                    </a>
+      <details className="archive-examples">
+        <summary>Browse {plural(groups.reduce((n, group) => n + group.items.length, 0), "archived report")}</summary>
+        <div className="homepage-featured-groups">
+          {groups.map((group) => (
+            <div className="featured-group" key={group.id}>
+              <div className="featured-cards">
+                {group.items.map((item, index) => (
+                  <div className="featured-card" key={item.id}>
+                    <div className="featured-name">
+                      {index === 0 && <h4>{group.label}</h4>}
+                      <a
+                        className="featured-card-site"
+                        href={committedReportLocation(item.id, clientReportRuntime()).pagePath}
+                      >
+                        {item.siteLabel}
+                      </a>
+                    </div>
+                    <span className="featured-card-headline">{item.headline}</span>
+                    {!item.requestEvidenceComplete && (
+                      <span className="capped-chip">
+                        {item.requestCapped ? "recording capped" : "request evidence incomplete"}
+                      </span>
+                    )}
+                    <span className="featured-card-stats">
+                      {rowMarks[item.id]}
+                      <span className="featured-card-stat">
+                        {!item.requestEvidenceComplete && "at least "}
+                        <b>{item.thirdPartyRequests.toLocaleString("en-US")}</b> third-party{" "}
+                        {item.thirdPartyRequests === 1 ? "request" : "requests"}
+                      </span>
+                      <span className="featured-card-stat">
+                        {!item.requestEvidenceComplete && "at least "}
+                        <b>{item.trackerRequests.toLocaleString("en-US")}</b> third-party tracking-service{" "}
+                        {item.trackerRequests === 1 ? "request" : "requests"}
+                      </span>
+                    </span>
                   </div>
-                  <span className="featured-card-headline">{item.headline}</span>
-                  {!item.requestEvidenceComplete && (
-                    <span className="capped-chip">
-                      {item.requestCapped ? "recording capped" : "request evidence incomplete"}
-                    </span>
-                  )}
-                  <span className="featured-card-stats">
-                    {rowMarks[item.id]}
-                    <span className="featured-card-stat">
-                      {!item.requestEvidenceComplete && "at least "}
-                      <b>{item.thirdPartyRequests.toLocaleString("en-US")}</b> third-party{" "}
-                      {item.thirdPartyRequests === 1 ? "request" : "requests"}
-                    </span>
-                    <span className="featured-card-stat">
-                      {!item.requestEvidenceComplete && "at least "}
-                      <b>{item.trackerRequests.toLocaleString("en-US")}</b> third-party tracking-service{" "}
-                      {item.trackerRequests === 1 ? "request" : "requests"}
-                    </span>
-                  </span>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
-      {rowKey}
+          ))}
+        </div>
+        {rowKey}
+      </details>
     </section>
   );
 }

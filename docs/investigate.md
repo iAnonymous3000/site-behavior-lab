@@ -213,9 +213,9 @@ and fragments in the supplied address. It creates a new owner-only file on
 POSIX systems that support hard links and refuses to overwrite an existing
 destination. Check file permissions on other systems.
 
-Local recording leaves Chromium's process sandbox off by default. To enable
-it on a supported host, set `SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX=1`. Use an
-isolated, disposable environment for untrusted pages.
+The CLI requires Chromium's process sandbox for local recording. If
+Chromium cannot launch with that setting, the command stops. Use an
+isolated, disposable environment with sandbox support for untrusted pages.
 
 Exit code 3 means the file was saved with a gap in the load, request
 capture, scroll step or script samples. Exit code 0 checks those same

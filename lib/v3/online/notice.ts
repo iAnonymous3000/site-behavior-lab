@@ -1,6 +1,6 @@
 import { sha256BytesHex } from "../../sha256";
 import { check, distinct, list, object, oneOf, optional, text, bool } from "../journey/shape";
-import { analyzePolicyTextV3, policyPassages } from "../probes/policy-probe";
+import { analyzePolicyTextV3, policyPassages, qualified } from "../probes/policy-probe";
 import { ambiguous, noticeNames, services } from "./notice-names";
 import type { Detail } from "./record";
 
@@ -52,18 +52,6 @@ type Statement = { kind: ReturnType<typeof claimKind>; quote: string };
 // A reference to a named section only applies to the tools in that
 // section. A company name is allowed only if it matches the site itself.
 const scopedDnt = /^(?:in addition, )?if (?:you (?:have )?configured your browser to send|your browser sends|you send) (?:a )?["“]?do not track["”]?(?: signal)?(?: when (?:accessing|visiting) our websites?)?, (we|[a-z]{2,24}) (?:will not|do not) (?:use|utilize) (?:any of )?the tools (?:described|listed) in (?:the )?(?:metrics|analytics) section[.!]$/i;
-const restriction = /^(?:however|unless|except|this applies|but|only|if |this does not|outside |in (?:some|certain) |for (?:some|certain) |subject to|provided that|this (?:excludes|depends)|these (?:exclude|do not)|although|note that)\b/i;
-// A jurisdiction, an example or a local exception can reverse the reading
-// even when the sentence itself fits a supported form. Leave open questions
-// for a reader. Never infer geographic scope from a page's chosen language.
-const adjacent = /\b(?:unless|exceptions?|except|excluding|appl(?:y|ies) (?:only |just )?to|(?:only|solely) (?:for|in|on|when)|does not apply|do not apply|may not apply|residents? of|provided that|subject to|limited to|depending on|in certain (?:cases|regions|states)|for example|example (?:text|policy)|sample (?:text|policy)|prior policy|previous policy|formerly|no longer applies)\b/i;
-function qualified(sentences: string[], i: number) {
-  const previous = (sentences[i - 1] ?? "").replace(/([.!?])["”]$/, "$1");
-  const next = sentences[i + 1] ?? "";
-  return restriction.test(next) || adjacent.test(previous) || adjacent.test(next) ||
-    /(?:[:“"]$|^(?:for (?:users|visitors|residents)|(?:california|european|eu|us|u\.s\.) (?:residents|visitors|users))\b)/i.test(previous);
-}
-
 export function subjectMatches(quote: string, domain: string) {
   const name = dntAds.exec(quote)?.[1].toLowerCase();
   if (name && !name.startsWith("our ")) return name === domain;

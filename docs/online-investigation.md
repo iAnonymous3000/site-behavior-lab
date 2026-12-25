@@ -7,6 +7,13 @@ API key or test plan on the public site. The investigator does not type
 into forms or sign in. Seeing a form event or a contact field cannot
 establish that the site recorded anything a visitor typed.
 
+Start with [saved evidence](https://sitebehavior.org/investigate/) when
+available. Choosing a question gives guidance without authorizing a visit.
+The initial live plan observes in fresh profiles, with up to 25 visits.
+Refusal tests and random URL markers each require an explicit choice.
+Changing the website or question clears those checks and permission.
+Changing any study option requires confirming permission again.
+
 A useful first question is whether a request starts after a refusal, while
 an old identifier is still in its Cookie header. Check the original event,
 the saved choice, the later event and a second document in the same profile.
@@ -20,6 +27,16 @@ Seeing the cookie in storage alone cannot answer that question.
 - **A comparison by page.** Select a destination and request format to see
   whether the same pattern continued. A cell counts visits with a match out
   of conclusive visits. A single visit can contain many events.
+- **Variation under one setting.** Read the two rounds in order. The spread
+  is the absolute difference between their counts of distinct third-party
+  registrable domains with a 2xx response. Each change uses the default
+  visit for the same page and round. A missing or incomplete visit leaves
+  the full paired comparison unknown. Header-only diagnostics and return
+  visits cannot fill those gaps. Cache reuse can affect counts.
+  If two matches were randomly assigned to four visits, two of the six
+  possible placements put both under one setting. The real study has
+  ordered trials and many checks. This illustration supplies no probability
+  for a specific site and two rounds cannot establish a normal range.
 - **A tested sequence for visitors.** Look for a repeated default pattern
   and a condition with no recognized measurement, account-flow or Stripe
   signal requests on either sampled content page. The report separates
@@ -231,6 +248,16 @@ For a regional comparison, at least one study must be in the US. The
 cannot isolate geography from time, routing, personalization or experiments.
 The studies also need matched signed builds, key, browser, origin, options,
 pages, controls, order, usable rounds and compatible page region evidence.
+For two matching studies with a stable, matching scanner region, open
+the four-visit comparison in the private case. Each row shows the
+number of distinct third-party domains with a 2xx response on one page
+under one setting. Differences subtract the default in the same round
+and study. An incomplete setting cannot supply a spread. Missing baseline
+coverage also withholds the differences. The studies must have separate
+identifiers and nonoverlapping time windows. Diagnostic visits and
+regional contrasts never fill a slot. A spread describes these visits
+only. Saving or opening a case does not schedule another study.
+
 A conflicting page label, changing exit or incomplete location evidence
 withholds the comparison. Earlier studies without these checks retain
 their page-label comparison and cannot establish a verified scanner region.

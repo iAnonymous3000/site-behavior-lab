@@ -1,6 +1,6 @@
 /** Every comparison is rebuilt from expected trial positions. An interrupted
  * profile leaves unknown cells, even when the only successful row looks clean. */
-import { isThirdParty } from "../../domain-utils";
+import { isThirdParty, partyKey } from "../../domain-utils";
 import type { JourneyRequest as Row } from "../journey/evidence";
 import { beacon, collectionEvidence, inScroll, type CollectionWindow } from "./collection";
 export { beacon };
@@ -217,4 +217,18 @@ export const METRICS: Record<keyof Comparison["metrics"], string> = {
 
 export function at(samples: Sample[], mode: Variant, doc: Purpose) {
   return samples.filter(s => s.profile >= 0 && s.mode === mode && s.step.document === doc && s.step.role === "page");
+}
+
+// One page under one setting. Exclude result-triggered follow-ups. A missing
+// or incomplete round has no value, even when the other round was quiet.
+export function primaryDomainCounts(site: string, group: Sample[]) {
+  const value = (round: number) => {
+    const rows = group.filter(s => s.round === round && !s.diagnostic);
+    const s = rows[0];
+    if (rows.length !== 1 || !s.usable || !s.visit || s.visit.incompleteNetwork) return null;
+    const domains = new Set(s.visit.recipients.filter(r => r.responses > 0 && isThirdParty(site, r.site))
+      .map(r => partyKey(r.site)));
+    return domains.size;
+  };
+  return [value(1), value(2)] as const;
 }

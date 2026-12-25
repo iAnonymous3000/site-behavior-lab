@@ -243,15 +243,15 @@ const METHODOLOGY_FACTS: {
     },
     { statement: /\b35%, 70%, and 100%/, file: SCROLL_PHASE_FILE, text: "const steps = [0.35, 0.7, 1.0];", label: "scroll steps" },
     {
-      statement: /\bpausing 200 milliseconds at each step, and then waits 1\.2 seconds\b/,
+      statement: /\bpausing 200 milliseconds at each step, and then waits two seconds\b/,
       file: SCROLL_PHASE_FILE,
       text: "await sleep(200, signal);",
       label: "scroll pause"
     },
     {
-      statement: /\bpausing 200 milliseconds at each step, and then waits 1\.2 seconds\b/,
+      statement: /\bpausing 200 milliseconds at each step, and then waits two seconds\b/,
       file: RUN_ARM_FILE,
-      text: "const scrollDwellMs = options.scrollDwellMs ?? 1_200;",
+      text: "const scrollDwellMs = options.scrollDwellMs ?? 2_000;",
       label: "wait after the scroll"
     },
     {

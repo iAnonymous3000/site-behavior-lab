@@ -132,7 +132,9 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
         starts++;
         const { turnstileToken, ...intent } = request.postDataJSON();
         assert.equal(intent.origin, "https://example.org");
-        assert.ok(intent.authorized && intent.choices && intent.markers);
+        assert.ok(intent.authorized);
+        assert.equal(intent.choices, mode === "ready");
+        assert.equal(intent.markers, mode === "ready");
         if (checks) assert.equal(turnstileToken, "local-only");
         assert.equal(request.headers().cookie, undefined);
         assert.equal(request.headers().referer, undefined);
@@ -160,6 +162,10 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     assert.equal(starts + checks, 0);
     await width();
     await accessibility(page, "review a proposed study");
+    const topic = page.getByLabel("Choose a question (optional)");
+    await topic.selectOption("refusal");
+    await page.getByText(/What continues after a refusal/).waitFor();
+    assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
     await page.goto(baseUrl + "/investigate/", { waitUntil: "networkidle" });
     const search = page.getByLabel("Find evidence for a website");
     await search.fill("http://example.org");
@@ -188,9 +194,23 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.getByText(/If the scanner revision changes/).waitFor();
     await accessibility(page, "online permissions");
     const permission = page.getByRole("checkbox", { name: /permission to test/ });
+    const choices = page.getByRole("checkbox", { name: /Test supported refusals/ });
     const markers = page.getByRole("checkbox", { name: /random URL markers/ });
     const repeat = page.getByRole("checkbox", { name: /Prioritize repetition/ });
     const usOnly = page.getByRole("checkbox", { name: /Require a US scanner/ });
+    assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
+    await page.getByText(/Up to 25 visits/).waitFor();
+    await permission.check();
+    await choices.check();
+    assert.ok(!await permission.isChecked());
+    await markers.check();
+    await permission.check();
+    await topic.selectOption("policy");
+    await page.getByText(/Does a notice describe the activity/).waitFor();
+    assert.ok(!await permission.isChecked() && !await markers.isChecked() && !await choices.isChecked());
+    assert.equal(await input.inputValue(), "https://example.org");
+    await choices.check();
+    await markers.check();
     await permission.check();
     await usOnly.check();
     assert.ok(!await permission.isChecked());
@@ -207,10 +227,13 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await markers.check();
     await permission.check();
     await input.fill("example.net");
+    assert.ok(!await markers.isChecked() && !await choices.isChecked());
     assert.ok(!await permission.isChecked());
     assert.ok(await button("Start investigation").isDisabled());
     assert.equal(starts, 0);
     await input.fill("example.org");
+    await choices.check();
+    await markers.check();
     if (evidence?.intent.repeat) await repeat.check();
     await permission.check();
     await button("Start investigation").click();
@@ -449,6 +472,28 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await copy.click();
     assert.equal(await modeSelector.inputValue(), "reduced");
     await width();
+    if (evidence) {
+      // Use the same throwaway signer, a new intent and a later study.
+      // The context stays offline, including while verifying both originals.
+      const later = JSON.parse(data.toString());
+      later.evidence.startedAt = "2026-01-02T00:00:00.000Z";
+      later.evidence.intent.requestId = later.evidence.intent.requestId === "2".repeat(32) ? "3".repeat(32) : "2".repeat(32);
+      const hash = value => createHash("sha256").update(canonicalJsonV3(value)).digest("hex");
+      later.sha256 = hash(later.evidence);
+      Object.assign(later.receipt.claim, { startedAt: later.evidence.startedAt,
+        scopeSha256: hash(later.evidence.intent), evidenceSha256: later.sha256 });
+      later.receipt.proof = issuer.prove(later.receipt.claim);
+      await open(Buffer.from(JSON.stringify(later)), "Add a later study");
+      const series = page.locator("details").filter({ has: page.locator("summary").filter({ hasText: /setting vary across four visits/ }) });
+      await series.locator("summary").click();
+      assert.equal(await series.getByText(/Spread · 0$/).count(), 6);
+      assert.equal(await series.getByText(/Differences from default/).count(), 4);
+      await width();
+      await accessibility(page, "four matched visits per setting");
+      const updated = await save("Save private case");
+      await open(updated, "Verify downloaded case");
+      await page.getByText("Saved file matches the current case.").waitFor();
+    }
     await button("Clear all").click();
     await open(Buffer.from(privateCase.toString().replace("hidden-marker", "tampered-marker")), "Open private case");
     await page.getByText(/Could not verify the case/).waitFor();
