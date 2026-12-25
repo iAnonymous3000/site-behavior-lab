@@ -18,6 +18,7 @@ import {
   openNodeSqliteReportIndex,
   V3_INDEX_SCHEMA_STATEMENTS
 } from "./v3/storage/report-index";
+import * as runtimeStore from "./v3/runtime/store-context";
 import {
   loadServableReportV3,
   persistFreshReportV3,
@@ -310,6 +311,29 @@ test("runtimeStatus recognizes the controlled acquisition alias without publishi
     status.warnings.some((warning) => warning.includes("not in the reviewed public vocabulary")),
     false
   );
+});
+
+test("v3 maintenance warns without closing a healthy scanner", async t => {
+  process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
+  process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
+  process.env[CHROMIUM_SANDBOX_ENV] = "1";
+  const healthy = runtimeStore.v3MaintenanceStatus();
+  const snapshot = t.mock.method(runtimeStore, "v3MaintenanceStatus", () => healthy);
+  const check = async (state: typeof healthy, warning?: RegExp) => {
+    snapshot.mock.mockImplementation(() => state);
+    const result = await runtimeStatus(loadedAdblock);
+    assert.equal(result.scansAvailable, true);
+    assert.equal(result.status, warning ? "degraded" : "ok");
+    assert.equal(result.checks.v3Readiness, warning ? "degraded" : "ready");
+    assert.equal(result.warnings.length, warning ? 1 : 0);
+    if (warning) assert.match(result.warnings[0], warning);
+  };
+  await check(healthy);
+  await check({ ...healthy, cleanup: { ...healthy.cleanup, lastDelete: "failed" } }, /cleanup deletion failed/);
+  await check({ ...healthy, cleanup: { ...healthy.cleanup, consecutiveFailures: 1 } });
+  await check({ ...healthy, cleanup: { ...healthy.cleanup, consecutiveFailures: 2 } }, /cleanup has failed repeatedly/);
+  await check({ ...healthy, seedHydration: "incomplete" }, /corpus could not be fully loaded/);
+  await check(healthy);
 });
 
 test("runtimeStatus reports ok status when production controls are configured", async () => {

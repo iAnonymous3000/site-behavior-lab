@@ -138,13 +138,17 @@ function runProductionConfigController(config: string): { status: number; stderr
     .join("\n");
   const configFile = path.join(mkdtempSync(path.join(tmpdir(), "production-config-")), "wrangler.container.jsonc");
   const envFile = path.join(path.dirname(configFile), "github-env");
-  writeFileSync(configFile, config);
-  writeFileSync(envFile, "");
-  const run = spawnSyncBounded(process.execPath, ["--input-type=commonjs", "-e", controller], {
-    encoding: "utf8",
-    env: { ...process.env, PRODUCTION_CONFIG_FILE: configFile, GITHUB_ENV: envFile }
-  });
-  return { status: run.status ?? -1, stderr: run.stderr, env: readFileSync(envFile, "utf8") };
+  try {
+    writeFileSync(configFile, config);
+    writeFileSync(envFile, "");
+    const run = spawnSyncBounded(process.execPath, ["--input-type=commonjs", "-e", controller], {
+      encoding: "utf8",
+      env: { ...process.env, PRODUCTION_CONFIG_FILE: configFile, GITHUB_ENV: envFile }
+    });
+    return { status: run.status ?? -1, stderr: run.stderr, env: readFileSync(envFile, "utf8") };
+  } finally {
+    removeFixtureTree(path.dirname(configFile));
+  }
 }
 
 test("the committed production config satisfies the monitor's own activation invariants", () => {
@@ -858,7 +862,7 @@ test("production health never cancels a delivered probe and never alerts on a ca
 });
 
 /** The literal shell of one named workflow step, as the runner executes it. */
-function workflowStepShell(name: string): string {
+function literalWorkflowStep(name: string): string {
   const start = requireIndex(workflow, `- name: ${name}\n`, WORKFLOW);
   const next = workflow.indexOf("\n      - name: ", start + 1);
   const end = next === -1 ? workflow.length : next;
@@ -869,6 +873,11 @@ function workflowStepShell(name: string): string {
     .split("\n")
     .map((line) => line.replace(/^ {10}/, ""))
     .join("\n");
+  return shell;
+}
+
+function workflowStepShell(name: string): string {
+  const shell = literalWorkflowStep(name);
   assert.ok(shell.startsWith("set -euo pipefail\n"), `${name}: the extracted block must be the whole step`);
   return shell;
 }
@@ -1371,4 +1380,62 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
   for (const mode of ["wrong-id", "prefix", "truncated"] as const) {
     expectFailure({ request: 4, mode }, "report PDF was unreadable or did not identify the requested report");
   }
+});
+
+test("the complete posture step accepts a healthy deployment and fails on one bad check", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "health-posture-"));
+  t.after(() => removeFixtureTree(dir));
+  function write(name: string, value: unknown) {
+    const file = path.join(dir, name);
+    writeFileSync(file, JSON.stringify(value));
+    return file;
+  }
+  const script = literalWorkflowStep("Validate availability and production posture");
+  assert.ok(script.startsWith("node <<'NODE'\n") && script.trimEnd().endsWith("\nNODE"));
+  const deployment = "a".repeat(40);
+  const off = { requested: false, enabled: false, readiness: "disabled" };
+  const now = Date.now();
+  const health = {
+    timestamp: new Date(now).toISOString(), deployment, workerDeployment: deployment, workerBundleSha256: "b".repeat(64),
+    ok: true, status: "ok", warnings: [], scansAvailable: true, openAccess: true, authenticated: false,
+    turnstile: true, storage: "r2", capabilities: { scheduledRescans: false, savedReports: true },
+    limits: { publicScanRateLimitPerMinute: 6, publicScanRateLimitPerDay: 120 },
+    checks: {
+      addressKernel: "ready", scannerEgress: "configured", scannerEgressRegion: "configured",
+      scanAccess: "open", adblock: { active: true, engine: "loaded" }, chromiumSandbox: "enabled",
+      chromiumPreload: {
+        version: "159.0.8154.6", estimatedDaysRemaining: 30, estimatedCutoff: new Date(now + 30 * 86_400_000).toISOString()
+      },
+      reportStore: { kind: "r2", configuredPath: true, maxAgeDays: 7 },
+      v3ReportStore: { healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "sqlite", maxAgeDays: 7, maxCount: null },
+      consentVerification: "enabled", publicR2Reports: { status: "enabled" }, v2ShadowEmission: { status: "disabled" },
+      durableJobs: { ...off, containerSharding: { ...off, shardCount: 1 } }, encryptedWatches: off
+    }
+  };
+  const env = {
+    PATH: process.env.PATH, EXPECTED_PRODUCTION_SHA: deployment, EXPECTED_DURABLE_JOBS: "0",
+    EXPECTED_CONTAINER_SHARDING: "0", EXPECTED_CONTAINER_SHARD_COUNT: "1", EXPECTED_ENCRYPTED_WATCHES: "0",
+    PAGES_DEPLOYMENT_FILE: write("pages", { deployment, schemaVersion: 1 }),
+    SCHEMA_FILE: write("schema", { $id: "https://sitebehavior.org/schemas/scan-report.v2.r2.schema.json" }),
+    PUBLIC_INGRESS_FILE: write("ingress", {
+      ok: true, status: "ready", scope: "public-ingress-preflight",
+      checks: {
+        openAccess: true, turnstile: { configuration: "verified", challengeSolved: false },
+        quota: { readiness: "ready", consumed: false }, monitorBypassUsed: false, scanSubmitted: false
+      }
+    })
+  };
+  const run = (turnstile: boolean) => spawnSyncBounded("bash", ["--noprofile", "--norc", "-e", "-c", script], {
+    encoding: "utf8", cwd: root, env: {
+      ...env, HEALTH_FILE: write("health", { ...health, turnstile }), GITHUB_STEP_SUMMARY: path.join(dir, "summary")
+    }
+  });
+  const good = run(true);
+  assert.equal(good.status, 0, good.stderr);
+  const summary = readFileSync(path.join(dir, "summary"), "utf8");
+  assert.match(summary, /Production scanner health/);
+  const failed = run(false);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /Production health regression::Turnstile must be enabled/);
+  assert.equal(readFileSync(path.join(dir, "summary"), "utf8"), summary);
 });
