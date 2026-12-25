@@ -93,10 +93,9 @@ function readBoundedRegular(file, label) {
     if (descriptor !== undefined) closeSync(descriptor);
   }
 }
-let receiptBytes;
+const receiptBytes = readBoundedRegular(receiptPath, "--receipt");
 let receiptText;
 try {
-  receiptBytes = readBoundedRegular(receiptPath, "--receipt");
   receiptText = new TextDecoder("utf-8", { fatal: true }).decode(
     receiptBytes
   );

@@ -283,8 +283,8 @@
       "requiredSuites": [
         {
           "id": "investigation/test/case-exploration.test.ts",
-          "minimumTests": 130,
-          "minimumVariants": 122
+          "minimumTests": 131,
+          "minimumVariants": 123
         },
         {
           "id": "investigation/test/evidence-model.test.ts",
@@ -293,7 +293,7 @@
         },
         {
           "id": "investigation/test/purge.test.ts",
-          "minimumTests": 14,
+          "minimumTests": 22,
           "minimumVariants": 21
         },
         {
@@ -303,7 +303,7 @@
         },
         {
           "id": "lib/address-kernel.test.ts",
-          "minimumTests": 7,
+          "minimumTests": 10,
           "minimumVariants": 0
         },
         {
@@ -323,7 +323,7 @@
         },
         {
           "id": "lib/fv-online.test.ts",
-          "minimumTests": 16,
+          "minimumTests": 17,
           "minimumVariants": 9
         },
         {
@@ -333,8 +333,8 @@
         },
         {
           "id": "lib/fv-report-consistency.test.ts",
-          "minimumTests": 20,
-          "minimumVariants": 11
+          "minimumTests": 26,
+          "minimumVariants": 15
         },
         {
           "id": "lib/fv-share-lifecycle.test.ts",
@@ -363,7 +363,7 @@
         },
         {
           "id": "scripts/tla-case-machine-conformance.test.mjs",
-          "minimumTests": 30,
+          "minimumTests": 31,
           "minimumVariants": 0
         }
       ]

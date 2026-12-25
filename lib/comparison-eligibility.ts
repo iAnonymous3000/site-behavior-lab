@@ -104,7 +104,7 @@ const STORAGE_SNAPSHOT_WARNING_FRAGMENT = "could not read this page's storage in
 const POLICY_LINK_SEARCH_WARNING_FRAGMENT = "search of this page for a privacy-policy link did not cover every link";
 const CNAME_CANDIDATES_OMITTED_WARNING_FRAGMENT = "looked up CNAME records for only some of the first-party subdomains";
 const CNAME_LOOKUP_FAILED_WARNING_FRAGMENT = "could not complete one or more CNAME lookups";
-// The six sentences consentInteractionWarning (lib/consent-interaction.ts)
+// The seven sentences consentInteractionWarning (lib/consent-interaction.ts)
 // writes for a banner search or choice that did not complete, and observe
 // mode's banner-visibility line. Fragments rather than an import: that module
 // carries the whole control catalog, which does not belong in the client

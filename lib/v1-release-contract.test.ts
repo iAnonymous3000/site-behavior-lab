@@ -762,6 +762,10 @@ test("a small truthful corpus is release-valid while its benchmarks stay unavail
   write(stats);
   const check = () => c.publishedCorpusProblems(root, path.join(__dirname, "corpus-stats-builder.js"), corpusSchema, Date.parse("2026-09-06T11:00:00Z"));
   assert.deepEqual(check(), []);
+  const failingBuilder = path.join(root, "failed-builder.cjs");
+  writeFileSync(failingBuilder, 'exports.buildCorpusStats = async () => { throw new Error("managed report missing its sidecar") };');
+  assert.deepEqual(c.publishedCorpusProblems(root, failingBuilder, corpusSchema, Date.parse("2026-09-06T11:00:00Z")),
+    ["managed report missing its sidecar"]);
   assert.equal(corpusSchema.CORPUS_MIN_SAMPLE, 50);
   assert.equal(corpusSchema.corpusIsUsable(stats), false);
   write({ ...stats, sampleSize: 50 });

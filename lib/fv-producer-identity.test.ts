@@ -353,7 +353,9 @@ test("EB1 catches a variant: the Node match key loses runtime identity", async (
 });
 
 test("EB1 catches a variant: a refetch retires the row", async () => {
-  const broken = contractVariant({ find: 'const { fetchedAt: _fetchedAt } = identity, measured = __rest(identity, ["fetchedAt"]);\n    return measured;', replace: "return identity;" });
+  // Keep the timestamp in the comparison regardless of how the compiler
+  // emits object rest. The loader requires this edit to match exactly once.
+  const broken = contractVariant({ find: "return measured;", replace: "return identity;" });
   await assertCaughtBy("a refetch retires the row", "a-refetch-of-the-same-lists-keeps-the-row", () => checkOneFieldSubstitutions(broken));
 });
 

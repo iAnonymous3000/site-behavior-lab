@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTIVE_PROBE_SUBJECT_WARNING, CONSENT_RELOAD_SUBJECT_WARNING } from "./active-probe-subject-warnings";
+import { ACTIVE_PROBE_SUBJECT_WARNING, CONSENT_RELOAD_FAILED_WARNING, CONSENT_RELOAD_SUBJECT_WARNING } from "./active-probe-subject-warnings";
 import { PAGE_SUBJECT_UNVERIFIED_WARNING, SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_WARNING } from "./bot-wall-classifier";
 import * as productionEligibility from "./comparison-eligibility";
 import { CONSENT_CMP_SELECTORS, CONSENT_PROBE_OUTCOMES, consentInteractionWarning } from "./consent-interaction";
-import { CONSENT_INTERACTION_LEFT_SUBJECT_WARNING } from "./consent-subject-loss-warning";
+import { CONSENT_INTERACTION_LEFT_SUBJECT_WARNING, CONSENT_RESPONSE_FAILED_WARNING } from "./consent-subject-loss-warning";
+import { TYPING_ATTEMPT_OMITTED } from "./keystroke-disclosure-warning";
 import { assertCaughtBy, holds, loadVariant, type SourceEdit } from "./finite-check";
 import { GPC_WORKER_CAPTURE_LOSS_WARNING } from "./gpc-injection";
 import { publicStringPolicyInputs, RedactionPass, redactScannerWarnings } from "./redact-scan-report-v1";
@@ -54,7 +55,7 @@ import { sharedWorkersEndedAtOnceWarning } from "./shared-worker-ended-at-once";
 
 type Eligibility = typeof productionEligibility;
 
-const PATTERN_VERSION_THE_FORMS_FOLLOW = "scanner-warning-patterns-v10";
+const PATTERN_VERSION_THE_FORMS_FOLLOW = "scanner-warning-patterns-v11";
 const LARGE_COUNT = 1000;
 
 const counted = (form: (count: number) => string) => [form(1), form(2), form(LARGE_COUNT)];
@@ -74,6 +75,11 @@ const typedOmittedLines = FIELD_COUNTS.flatMap((fields) => [typedCurrent(fields,
 const MODES = ["accept-all", "reject-all"] as const;
 const CONSENT_FAILURES = CONSENT_PROBE_OUTCOMES.filter((outcome) => outcome !== null);
 const consentFailureLines = MODES.flatMap((mode) => CONSENT_FAILURES.map((failure) => consentInteractionWarning({ mode, clicked: false }, failure)));
+// Both modes had different wording for two outcomes before the form-submission change.
+const historicalConsentFailures = ["Accept all", "Reject all"].flatMap((label) => [
+  `This visit was asked to choose "${label}" on a cookie/consent banner, and clicked a control that never visibly responded. A page shows an unresponsive control both when it is a decoy in front of the real one and when the real one acts more slowly than the scanner waits, so whether a choice registered is unknown, and this visit's requests, cookies, and storage may include traffic from after that click.`,
+  `This visit was asked to choose "${label}" on a cookie/consent banner, but one or more frames could not be read, so the search did not cover the whole page. A recognizable control may exist in a frame this visit could not search, and no control was clicked.`
+]);
 
 const PROXY_BUDGET_LINE = "The scan stopped opening additional proxy requests after reaching its connection and target safety budget.";
 
@@ -138,19 +144,19 @@ const SINGLE_PREDICATE_LINES: Readonly<Record<string, readonly string[]>> = {
   runHitKeystrokeProbeRequestUnread: [KEYSTROKE_PROBE_REQUEST_UNREAD_WARNING],
   runHitKeystrokeProbeTestIncomplete: [KEYSTROKE_PROBE_TEST_INCOMPLETE_WARNING],
   runHitKeystrokeProbeNavigationStopped: [KEYSTROKE_PROBE_NAVIGATION_STOPPED_WARNING],
-  runHitKeystrokeProbeRequestsOmitted: typedOmittedLines,
+  runHitKeystrokeProbeRequestsOmitted: [...typedOmittedLines, TYPING_ATTEMPT_OMITTED],
   runKeystrokeProbePageLeft: [KEYSTROKE_PROBE_PAGE_LEFT_WARNING],
   runPageLeftSubjectBeforeState: [PAGE_LEFT_SUBJECT_BEFORE_STATE_WARNING],
   runHitAuxiliaryPageRequestsBlocked: [AUXILIARY_PAGE_REQUESTS_BLOCKED_WARNING],
   runHitRouteGuardRequestsBlocked: routeGuardRefusalLines,
-  runKeystrokeProbeLeftSubject: [CONSENT_INTERACTION_LEFT_SUBJECT_WARNING, CONSENT_RELOAD_SUBJECT_WARNING, ACTIVE_PROBE_SUBJECT_WARNING],
-  runConsentInteractionLeftSubject: [CONSENT_INTERACTION_LEFT_SUBJECT_WARNING],
+  runKeystrokeProbeLeftSubject: [CONSENT_RESPONSE_FAILED_WARNING, CONSENT_RELOAD_FAILED_WARNING, CONSENT_INTERACTION_LEFT_SUBJECT_WARNING, CONSENT_RELOAD_SUBJECT_WARNING, ACTIVE_PROBE_SUBJECT_WARNING],
+  runConsentInteractionLeftSubject: [CONSENT_RESPONSE_FAILED_WARNING, CONSENT_INTERACTION_LEFT_SUBJECT_WARNING],
   runHitStorageSnapshotCaptureLoss: [STORAGE_SNAPSHOT_CAPTURE_LOSS_WARNING],
   runHitPolicyLinkSearchIncomplete: [POLICY_LINK_SEARCH_INCOMPLETE_WARNING],
   runHitCnameCandidatesOmitted: [CNAME_CANDIDATES_OMITTED_WARNING],
   runHitCnameLookupFailed: [CNAME_LOOKUP_FAILED_WARNING],
-  runConsentBannerIncomplete: [CONSENT_BANNER_CHECK_INCOMPLETE_WARNING, ...consentFailureLines],
-  runConsentReloadLeftSubject: [CONSENT_RELOAD_SUBJECT_WARNING]
+  runConsentBannerIncomplete: [CONSENT_BANNER_CHECK_INCOMPLETE_WARNING, ...consentFailureLines, ...historicalConsentFailures],
+  runConsentReloadLeftSubject: [CONSENT_RELOAD_FAILED_WARNING, CONSENT_RELOAD_SUBJECT_WARNING]
 };
 
 /** The lines that censor the request family, read through the predicates that make it up. */
@@ -284,9 +290,9 @@ test("the domain is what the policy admits, under the pattern version its forms 
     PATTERN_VERSION_THE_FORMS_FOLLOW,
     "A new warning pattern moves what this domain must cover. Add its forms here, then move this pin."
   );
-  assert.ok(inputs.fixedWarnings.length >= 62, `only ${inputs.fixedWarnings.length} fixed lines`);
-  // The forms below, each outside the fixed list: 54, plus, per mode, the unclicked line, the labelled click and one per banner.
-  assert.equal(LINES.length, inputs.fixedWarnings.length + 54 + 2 * (2 + CONSENT_CMP_SELECTORS.length));
+  assert.equal(inputs.fixedWarnings.length, 75, "Review any change to the fixed warning set.");
+  // Outside the fixed list, 42 forms plus each failure, no click, a labelled click and one click per banner in each mode.
+  assert.equal(LINES.length, inputs.fixedWarnings.length + 42 + consentFailureLines.length + 2 * (2 + CONSENT_CMP_SELECTORS.length));
   for (const line of LINES) {
     assert.deepEqual(redactScannerWarnings([line], new RedactionPass()), [line], `not an admitted line: ${line}`);
   }
@@ -300,8 +306,9 @@ test("the one consent click form left out of the domain is one the policy refuse
 });
 
 test("every consent outcome and every catalogued banner is in the domain", () => {
-  assert.deepEqual(new Set(CONSENT_PROBE_OUTCOMES), new Set(["budget-unavailable", "scan-failed", "engine-unavailable", "search-interrupted", "frames-unreadable", "dispatch-unconfirmed", null]));
-  assert.equal(consentFailureLines.length, 12);
+  assert.deepEqual(new Set(CONSENT_PROBE_OUTCOMES), new Set(["budget-unavailable", "scan-failed", "engine-unavailable", "search-interrupted", "frames-unreadable", "candidate-limit", "dispatch-unconfirmed", null]));
+  assert.equal(consentFailureLines.length, 14);
+  for (const line of [...consentFailureLines, ...historicalConsentFailures]) assert.ok(LINES.includes(line));
   assert.ok(CONSENT_CMP_SELECTORS.length > 0);
 });
 
@@ -423,8 +430,8 @@ test("CL6 catches a new predicate with no pinned row", async () => {
 
 test("CL6 catches a variant: a whole-line predicate starts reading substrings", async () => {
   const broken = variant({
-    find: "return run.warnings.includes(active_probe_subject_warnings_1.CONSENT_RELOAD_SUBJECT_WARNING);\n}\nfunction runRequestEvidenceCapped",
-    replace: "return run.warnings.some((warning) => warning.includes(active_probe_subject_warnings_1.CONSENT_RELOAD_SUBJECT_WARNING));\n}\nfunction runRequestEvidenceCapped"
+    find: "run.warnings.includes(active_probe_subject_warnings_1.CONSENT_RELOAD_SUBJECT_WARNING)",
+    replace: "run.warnings.some((warning) => warning.includes(active_probe_subject_warnings_1.CONSENT_RELOAD_SUBJECT_WARNING))"
   });
   await assertCaughtBy("a whole-line predicate reads substrings", "a-label-keeps-a-substring-reading-and-hides-a-whole-line", () => checkLabelledLines(broken, LINES));
 });

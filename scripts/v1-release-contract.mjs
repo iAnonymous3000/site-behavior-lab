@@ -34,32 +34,29 @@ export const V1_FORMAL_VERIFICATION_BUNDLE_PATH = "research/measurement-candidat
 // its run must show: tests that passed, and catches the harness recorded.
 // minimumVariants counts catches, and a variant caught for two properties is
 // two of them. The manifest's requiredSuites must equal this list (see
-// v1ProfileProblems). The numbers are each file's counts on the
-// day the gate landed. They are change detectors, never evidence: one refuses
-// a suite that lost tests and says nothing of the tests it keeps. A suite may
-// grow without an edit here.
-// The entries for lib/address-kernel.test.ts and the conformance suite
-// under scripts came with the register's rows for the trust kernel and the
-// TLA+ specification, with their counts on that day. Those two record no
+// v1ProfileProblems). These floors detect counts below the last reviewed
+// run. New tests above a floor can disappear until that pin is raised. Even
+// at the floor, counts alone say nothing about the strength of the tests.
+// The address kernel and the TLA+ conformance suite under scripts record no
 // catch: their seeded faults do not go through the harness's catch log.
 export const V1_REQUIRED_SUITES = Object.freeze([
-  { id: "investigation/test/case-exploration.test.ts", minimumTests: 130, minimumVariants: 122 },
+  { id: "investigation/test/case-exploration.test.ts", minimumTests: 131, minimumVariants: 123 },
   { id: "investigation/test/evidence-model.test.ts", minimumTests: 24, minimumVariants: 148 },
-  { id: "investigation/test/purge.test.ts", minimumTests: 14, minimumVariants: 21 },
+  { id: "investigation/test/purge.test.ts", minimumTests: 22, minimumVariants: 21 },
   { id: "investigation/test/readings.test.ts", minimumTests: 134, minimumVariants: 129 },
-  { id: "lib/address-kernel.test.ts", minimumTests: 7, minimumVariants: 0 },
+  { id: "lib/address-kernel.test.ts", minimumTests: 10, minimumVariants: 0 },
   { id: "lib/finite-check.test.ts", minimumTests: 9, minimumVariants: 1 },
   { id: "lib/fv-coverage-loss.test.ts", minimumTests: 26, minimumVariants: 19 },
   { id: "lib/fv-ipv4-classifier.test.ts", minimumTests: 125, minimumVariants: 113 },
-  { id: "lib/fv-online.test.ts", minimumTests: 16, minimumVariants: 9 },
+  { id: "lib/fv-online.test.ts", minimumTests: 17, minimumVariants: 9 },
   { id: "lib/fv-producer-identity.test.ts", minimumTests: 38, minimumVariants: 29 },
-  { id: "lib/fv-report-consistency.test.ts", minimumTests: 20, minimumVariants: 11 },
+  { id: "lib/fv-report-consistency.test.ts", minimumTests: 26, minimumVariants: 15 },
   { id: "lib/fv-share-lifecycle.test.ts", minimumTests: 5, minimumVariants: 3 },
   { id: "lib/fv-v3-comparisons.test.ts", minimumTests: 17, minimumVariants: 10 },
   { id: "lib/fv-warning-fragments.test.ts", minimumTests: 22, minimumVariants: 15 },
   { id: "lib/turnstile-probe-cache-walk.test.ts", minimumTests: 4, minimumVariants: 0 },
   { id: "lib/turnstile-probe-cache.test.ts", minimumTests: 11, minimumVariants: 0 },
-  { id: "scripts/tla-case-machine-conformance.test.mjs", minimumTests: 30, minimumVariants: 0 }
+  { id: "scripts/tla-case-machine-conformance.test.mjs", minimumTests: 31, minimumVariants: 0 }
 ].map((entry) => Object.freeze(entry)));
 // A new file needs an explicit classification. Historical and workspace
 // checks still block a release, but cannot inflate the live scanner counts.
@@ -412,5 +409,9 @@ export function publishedCorpusProblems(rootDir, builderModulePath, schema, now 
     ], { cwd: rootDir, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: 120000, stdio: ["ignore", "pipe", "pipe"] });
     requireValue(isDeepStrictEqual(corpus, JSON.parse(raw)), "published corpus does not equal the managed-report aggregation across every cohort");
     return [];
-  } catch (error) { return [String(error.message ?? error).slice(0, 500)]; }
+  } catch (error) {
+    // execFileSync's message starts with the entire inline program and paths.
+    const diagnostic = error.stderr?.trim() || (error.cmd ? "Corpus builder did not complete" : error.message);
+    return [String(diagnostic ?? "Corpus validation failed").slice(0, 500)];
+  }
 }

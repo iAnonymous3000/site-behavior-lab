@@ -93,8 +93,8 @@ export function compiledSuitePath(id) {
  * Every way a gate's requiredSuites is not a list this module can judge by.
  * Each entry names one suite file and the least it must show: tests that
  * passed, and catches the harness recorded. minimumVariants counts catches,
- * not distinct variants. A minimum is a change detector, never evidence: it
- * refuses a suite that lost tests, and says nothing of the tests it keeps.
+ * not distinct variants. Counts below a floor fail. Growth above a floor
+ * can mask later losses, and counts do not measure test quality.
  */
 export function formalVerificationRequiredSuitesProblems(requiredSuites) {
   if (!Array.isArray(requiredSuites) || requiredSuites.length === 0) {

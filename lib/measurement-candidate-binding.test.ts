@@ -4920,3 +4920,23 @@ test("the final verifier refuses a held detector even when the candidate and car
   const fixture = makeFixture(t, { heldDetector: true });
   assert.throws(() => inspectFixture(fixture.root), /approved proceed assignment/);
 });
+
+test("freeze activation distinguishes receipt file errors from invalid UTF-8", t => {
+  const folder = mkdtempSync(path.join(tmpdir(), "sbl-activation-input-"));
+  t.after(() => removeFixtureTree(folder));
+  const input = path.join(folder, "receipt.json");
+  function refusal() {
+    const result = spawnSyncBounded(process.execPath, [
+      "scripts/validate-measurement-freeze-activation-receipt.mjs", "--receipt", input
+    ], { encoding: "utf8" });
+    assert.equal(result.status, 1);
+    return result.stderr;
+  }
+  assert.match(refusal(), /ENOENT/);
+  for (const size of [0, 1024 * 1024 + 1]) {
+    writeFileSync(input, Buffer.alloc(size));
+    assert.match(refusal(), /non-empty regular file/);
+  }
+  writeFileSync(input, Buffer.from([0xff]));
+  assert.match(refusal(), /must contain valid UTF-8/);
+});

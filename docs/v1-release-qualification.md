@@ -141,9 +141,9 @@ those suites ran at the candidate.
   for passing tests and recorded catches. `minimumVariants` counts catches.
   Nine v1/v2 live producer suites retired with `/api/scan`.
   `scripts/v1-release-contract.mjs` pins the same list. Removing the gate,
-  changing its kind, dropping an entry or lowering a minimum is a refusal. The
-  minimums are change detectors: one refuses a suite that lost tests and says
-  nothing of the tests it keeps.
+  changing its kind, dropping an entry or lowering a minimum is a refusal.
+  The gate refuses counts below the pinned minimums. Counts alone cannot detect
+  a replacement test or prove that the tests cover every relevant behavior.
 - **The report.** `npm run release:formal-verification-report -- --output <file>`
   runs each required file alone at a clean commit and writes one canonical
   execution report: for each file, the test runner's counts, its own counts
