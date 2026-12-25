@@ -388,6 +388,7 @@ async function main() {
       maxInitialJsGzipBytes
     });
     pass("static home defers saved-report tools on first load");
+    await assertReadingBudgets();
 
     if (liveScanApiBase) {
       // The permission and sharing notice, mode choices and full interaction
@@ -1778,6 +1779,25 @@ async function assertReadingDoesNotPrefetch(page, url, label) {
     if (requests.size) fail(`${label} fetched data for linked pages without navigation (${requests.size} requests)`);
   } finally {
     page.off("request", record);
+  }
+}
+
+async function assertReadingBudgets() {
+  const cases = await readdir(path.join(outDir, "investigate/cases"), { withFileTypes: true });
+  const reviews = cases.filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+  if (!reviews.length) fail("no public cases to check");
+  // KiB of plain HTML and gzip-compressed script tags. Keep case pages and
+  // the practice exercise independent of the full local evidence viewer.
+  for (const [route, html, scripts] of [
+    ["directory", 232, 196],
+    ["catalog", 368, 184],
+    ["investigate", 296, 436],
+    ["investigate/verify", 80, 168],
+    ...reviews.map(slug => [`investigate/cases/${slug}`, 100, 168])
+  ]) {
+    await assertStaticRouteBudgets(path.join(outDir, route, "index.html"), {
+      label: route, maxHtmlBytes: html * 1024, maxInitialJsGzipBytes: scripts * 1024
+    });
   }
 }
 
