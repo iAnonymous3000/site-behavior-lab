@@ -230,7 +230,12 @@ recording timestamps must be ordered. Receipt version 3 binds the exact
 `scan-featured.yml` run (that workflow was removed in commit `90e4556b`) to its lowercase source SHA, r2/`ci-workflow`
 provenance, one of the two committed collection catalogs, the acquisition job,
 the immutable publication artifact, and a separate hosted destruction
-readback. Version 2 receipts remain readable for historical diagnosis but are
+readback. Each collection and destruction needs its own run ID. The destruction
+artifact and readback digests must be unique across cycles. When supplied,
+`expectedCandidateCommit` applies to both workflow sources. The egress binding
+still covers the collection sources only. The historical readback capture
+stub had no provider and has been removed. Version 2 receipts remain readable
+for historical diagnosis but are
 release-ineligible. Version 3 exposes only domain-separated SHA-256 references
 for the runner label, host image, registration labels, and NAT identity. Both
 workflows the example below names were removed, in commits `90e4556b` and

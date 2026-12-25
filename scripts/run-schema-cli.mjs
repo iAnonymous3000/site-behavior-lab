@@ -63,10 +63,6 @@ const TARGETS = {
     "scripts",
     "capture-release-tag-governance.mjs"
   ],
-  "runner-destruction-evidence": [
-    "scripts",
-    "runner-destruction-evidence.mjs"
-  ],
   "runner-expected-environment": [
     "scripts",
     "controlled-runner-expected-environment.mjs"

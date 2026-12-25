@@ -745,6 +745,8 @@ export function runnerDestructionReceiptIssues(receipt) {
       }
       if (!positiveSafeInteger(destructionEvidence.runId)) {
         push("destructionEvidence.runId must be a positive integer");
+      } else if (destructionEvidence.runId === receipt.actionsRunId) {
+        push("collection and destruction must use separate Actions runs");
       }
       if (
         !Number.isSafeInteger(destructionEvidence.runAttempt) ||
@@ -1105,6 +1107,15 @@ export function runnerDestructionReceiptSetIssues(receipts, options = {}) {
 
   const seenCollectionDates = new Map();
   const seenRunIds = new Map();
+  const seenDestructionArchives = new Map();
+  const seenReadbacks = new Map();
+  function checkUnique(seen, value, field, index) {
+    if (seen.has(value)) {
+      issues.push(`receipt ${index + 1} ${field} duplicates receipt ${seen.get(value) + 1}`);
+    } else {
+      seen.set(value, index);
+    }
+  }
   const referenceEnvironment = receipts.length > 0
     ? canonicalize(runnerDestructionEnvironmentTuple(receipts[0]))
     : null;
@@ -1131,14 +1142,13 @@ export function runnerDestructionReceiptSetIssues(receipts, options = {}) {
       seenCollectionDates.set(date, index);
     }
 
-    const priorRun = seenRunIds.get(receipt.actionsRunId);
-    if (priorRun !== undefined) {
-      issues.push(
-        `receipt ${index + 1} actionsRunId ${receipt.actionsRunId} duplicates receipt ${priorRun + 1}; a rerun is not a second controlled cycle`
-      );
-    } else {
-      seenRunIds.set(receipt.actionsRunId, index);
-    }
+    const destruction = receipt.destructionEvidence;
+    // One Actions run cannot be both a collection and a destruction run,
+    // even across receipts. An attempt of the same run is still one cycle.
+    checkUnique(seenRunIds, receipt.actionsRunId, "actionsRunId", index);
+    checkUnique(seenRunIds, destruction.runId, "destructionEvidence.runId", index);
+    checkUnique(seenDestructionArchives, destruction.artifact.sha256, "destructionEvidence.artifact.sha256", index);
+    checkUnique(seenReadbacks, destruction.readback.sha256, "destructionEvidence.readback.sha256", index);
 
     if (
       referenceEnvironment !== null &&
@@ -1150,12 +1160,13 @@ export function runnerDestructionReceiptSetIssues(receipts, options = {}) {
     }
     if (
       typeof options.expectedCandidateCommit === "string" &&
-      FULL_GIT_SHA.test(options.expectedCandidateCommit) &&
-      receipt.runEvidence.headSha !== options.expectedCandidateCommit
+      FULL_GIT_SHA.test(options.expectedCandidateCommit)
     ) {
-      issues.push(
-        `receipt ${index + 1} source ${receipt.runEvidence.headSha} does not match expectedCandidateCommit`
-      );
+      for (const source of ["runEvidence", "destructionEvidence"]) {
+        if (receipt[source].headSha !== options.expectedCandidateCommit) {
+          issues.push(`receipt ${index + 1} ${source}.headSha does not match expectedCandidateCommit`);
+        }
+      }
     }
 
     const jobStartedAt = Date.parse(receipt.runEvidence.job.startedAt);
