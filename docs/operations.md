@@ -106,6 +106,37 @@ automatic production builds off so each surface has one deployment writer.
 Confirm scanner non-production builds are disabled, Pages automatic preview
 deployments are disabled and existing preview deployments remain Access-protected.
 
+### Retaining signed container deployment records
+
+Production deployment artifacts expire after 90 days. Before expiry select
+successful [container runs](https://github.com/iAnonymous3000/site-behavior-lab/actions/workflows/deploy-container.yml)
+from the production branch. The signed record format starts with the
+November 19, 2026 UTC deployment. To keep the files locally, set `RUN_IDS`
+to one to twenty comma-separated run IDs and choose a private output root.
+
+```sh
+node scripts/archive-deployment-records.mjs collect --runs "$RUN_IDS" --into "$OUTPUT_ROOT"
+```
+
+The pinned GitHub CLI reads Actions and attestations. The collector checks
+the deployment identity and verifies each signature online and against the
+downloaded bundle. Review the run and attempt names on stderr. Expired
+records remain missing. Only an explicitly empty [GitHub attestation
+inventory](https://docs.github.com/en/rest/repos/attestations#list-attestations)
+for the exact digest and a verified later record in the same run allow a
+missing signature to be skipped. A failed verification stops the batch.
+
+Keep each original JSON file and its `.bundle.jsonl` together under
+`research/production-deployments/` in the output root. Do not publish
+application identifiers without review. A matching deployment record
+cannot prove that a particular scan ran in that image.
+
+Alternatively, start [Archive Deployment Records](../.github/workflows/archive-deployment-records.yml)
+on protected `main` with the same IDs. Download the review artifact
+`verified-deployment-records-<run-id>-<attempt>` within seven days and retain
+the pairs privately. The workflow has read-only repository access. It
+cannot publish a branch, approve a release or deploy.
+
 ### Health checks and provider controls
 
 The [health workflow](../.github/workflows/production-health.yml) requests

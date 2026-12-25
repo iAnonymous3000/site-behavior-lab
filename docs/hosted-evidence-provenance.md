@@ -18,17 +18,19 @@ be backed by an immutable hosted-evidence archive under:
 research/hosted-evidence/<profile>/<subject-sha256>/
 ```
 
-`Archive Hosted Evidence` runs only from protected `main` on a GitHub-hosted
-runner. Its collection job retains the exact Actions run response, every
-bounded jobs/artifacts page, artifact metadata, the public artifact ZIP, and
-the profile-required members. The caller selects run and artifact IDs only;
-trusted workflow paths, events, job names, artifact names, source roles, and
-member sets come from the repository profile contract.
+`Archive Hosted Evidence` runs from protected `main` on a GitHub-hosted
+runner. For a staging teardown epoch, supply the capture run ID, first
+attempt, capture commit, artifact ID, staged source commit, receipt digest
+and target manifest digest. The collector validates the capture against
+the repository's fixed workflow, job, role and artifact requirements.
 
-The collector attests canonical `context.json` with GitHub OIDC. A separate
-job downloads that exact handoff, verifies the Sigstore bundle, reconstructs
-all digests from retained bytes, and uploads the verified epoch as a
-review artifact. There is no automatic branch creation. Release verification requires:
+Separate jobs sign the context and verify the exact handoff. The earlier
+workflow proposed an automation branch. The current workflow uploads
+`staging-teardown-epoch-<run-id>-<attempt>` for 90 days. Download and review
+the verified artifact before expiry, then retain it with the toolchain
+comparison. No branch or pull request is created.
+
+Verification of retained release archives requires the following.
 
 - the canonical repository and archive workflow on `refs/heads/main`;
 - the exact archiver source commit as signer and source digest;
@@ -241,10 +243,8 @@ schema-v2 safe receipt and sanitized manifest both retain only
 validated before the first provider request. The raw
 `STAGING_TEARDOWN_TARGETS_JSON` value is never copied into either safe
 artifact and is not archived. The controlled-runner destruction workflow
-likewise remains red until a runner VM
-provider is selected. A caller-supplied URL, transcript, or digest is not a
-substitute. These remaining red workflows are operational blockers, not
-permission to accept self-authored evidence.
+was removed in `2bffb6d1`. A caller-supplied URL, transcript or digest cannot
+stand in for the missing provider evidence.
 
 ### Hosted producer source-trust inventory
 
@@ -274,6 +274,6 @@ The hosted archiver is separately pinned by workflow identity and source
 commit; candidate-owned canonical verification replays its complete semantic
 checks over the retained API and artifact bytes.
 
-Generated evidence proposals must not be hand-merged across conflicts. Close
-the conflicting proposal and rerun the archive workflow so one trusted run
-recomputes the complete archive from one source set.
+If a retained evidence proposal conflicts, preserve its original bytes.
+Review the complete source set together. A retired workflow cannot supply
+a new archive, and a staging teardown epoch cannot replace one.

@@ -121,6 +121,8 @@ const STAGING_TEARDOWN_RULE = Object.freeze({
   })
 });
 
+// Retained contexts still need these contracts. Only staging-teardown-epoch
+// has a collection workflow today. See docs/hosted-evidence-provenance.md.
 const PROFILE_RULES = Object.freeze({
   "controlled-publication": Object.freeze({
     exactRoles: Object.freeze(["publisher"]),
@@ -399,12 +401,14 @@ function productionHealthRule() {
       "lib/report-pdf-limits.ts",
       "lib/scan-failure-causes.ts",
       "lib/strict-json.ts",
+      "lib/v3/production-investigation-key.json",
       "lib/v3/canonical-json.ts",
       "lib/v3/scanner/version.ts",
       "lib/v3/schema.ts",
       "lib/v3/share-retention.ts",
       "package.json",
       "scripts/http-response.mjs",
+      "scripts/monitor-investigation.mjs",
       "scripts/pdf-text-lib.mjs",
       "scripts/production-v3-posture.mjs",
       "scripts/smoke-production-r2-delete.mjs",
@@ -1067,26 +1071,27 @@ function extractZipMembers(
       dataOffset + compressedSize
     );
     let bytes;
-    try {
-      if (method === 0) {
-        requireValue(
-          compressedSize === uncompressedSize,
-          `stored ZIP member ${name} has inconsistent sizes`
-        );
-        bytes = Buffer.from(compressed);
-      } else {
-        const inflated = inflateRawSync(compressed, {
+    if (method === 0) {
+      requireValue(
+        compressedSize === uncompressedSize,
+        `stored ZIP member ${name} has inconsistent sizes`
+      );
+      bytes = Buffer.from(compressed);
+    } else {
+      let inflated;
+      try {
+        inflated = inflateRawSync(compressed, {
           maxOutputLength: uncompressedSize,
           info: true
         });
-        requireValue(
-          inflated.engine.bytesWritten === compressed.byteLength,
-          `artifact ZIP member ${name} has trailing compressed data`
-        );
-        bytes = inflated.buffer;
+      } catch {
+        throw new Error(`artifact ZIP member ${name} cannot be decompressed`);
       }
-    } catch {
-      throw new Error(`artifact ZIP member ${name} cannot be decompressed`);
+      requireValue(
+        inflated.engine.bytesWritten === compressed.byteLength,
+        `artifact ZIP member ${name} has trailing compressed data`
+      );
+      bytes = inflated.buffer;
     }
     requireValue(
       bytes.byteLength === uncompressedSize &&

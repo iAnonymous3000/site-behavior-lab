@@ -349,9 +349,9 @@ test("operator docs distinguish landed code from remaining configuration work", 
     /staging teardown adapter `cloudflare-github-exact-v1` is implemented and\s+source-closed/i
   );
   assert.doesNotMatch(hosted, /fails closed\s+until its exact provider adapter/i);
-  assert.match(calibrationChecklist, /\[x\] CODE: assemble custody wiring is implemented/i);
+  assert.match(calibrationChecklist, /new study requires a reviewed custody path[\s\S]*v3 assembly\s+command is retired/i);
   assert.doesNotMatch(calibrationChecklist, /refuses at line 35 today/i);
-  assert.match(frameConstruction, /assemble custody wiring is already implemented and tested/i);
+  assert.match(frameConstruction, /v3 assembly command\s+is retired[\s\S]*requires a reviewed custody path/i);
   assert.doesNotMatch(frameConstruction, /same PR as the assemble custody wiring/i);
   assert.match(
     release,

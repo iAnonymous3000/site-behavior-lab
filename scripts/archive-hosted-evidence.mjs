@@ -1063,6 +1063,7 @@ function exactOptionSet(values, expected) {
 function usage() {
   return [
     "Usage:",
+    "  Only staging-teardown-epoch has a current capture and archive workflow. Other profiles are for retained evidence.",
     "  archive-hosted-evidence.mjs --collect-staging-epoch",
     "  archive-hosted-evidence.mjs --verify-staging-epoch --root ABS --archiver-commit SHA",
     "  archive-hosted-evidence.mjs --collect --profile PROFILE --subject-file ABS --subject-path PATH --subject-commit SHA --sources ABS --output-root ABS",

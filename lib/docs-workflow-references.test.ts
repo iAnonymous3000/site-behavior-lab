@@ -27,7 +27,6 @@ const REMOVED_WORKFLOWS: Readonly<Record<string, string>> = {
   "activate-measurement-freeze.yml": "2bffb6d1",
   "anchor-transparency-log.yml": "2bffb6d1",
   "archive-aa-study.yml": "2bffb6d1",
-  "archive-deployment-records.yml": "2bffb6d1",
   "calibration-label-batch.yml": "2bffb6d1",
   "calibration-label-roster.yml": "2bffb6d1",
   "calibration-study.yml": "2bffb6d1",

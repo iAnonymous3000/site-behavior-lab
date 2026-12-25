@@ -12,10 +12,10 @@
 // (scripts/production-deployment-record.mjs); requires GitHub's attestation
 // of each record to verify as signed by that workflow at that commit on
 // refs/heads/production; and writes each record and its attestation bundle
-// beside each other, as <run>-<attempt>. A record whose artifact has expired
-// is named as not kept, and the run's other records are still kept. It
-// never overwrites an existing file. The archive workflow that used to
-// propose those records was removed in 2bffb6d1.
+// beside each other, as <run>-<attempt>. Never overwrite a file. Name
+// expired records and earlier attempts with no listed attestation. Such an
+// attempt can only be omitted if a later record from that run verifies.
+// Collect by hand locally or with the read-only workflow in docs/operations.md.
 //
 // A record says what the provider reported the application runs and what
 // the live scanner reported as its commit. Keeping it here keeps those two
@@ -28,7 +28,7 @@ import { createHash } from "node:crypto";
 import { constants as fsConstants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { REPOSITORY } from "./production-ci-lib.mjs";
 import { DEPLOYMENT_RECORD_FILE, deploymentRecordProblems } from "./production-deployment-record.mjs";
 
@@ -202,26 +202,29 @@ export function recordAttestationArgs(file, commit, pages = false) {
   ];
 }
 
-const defaultGh = (args, options = {}) => execFileSync("gh", args, { encoding: "utf8", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, ...options });
-
 /**
  * Collects and checks the records of the named runs, then writes them under
- * `root`. Nothing is written unless every run passes. `gh` runs the GitHub
- * CLI and `verifier` the GitHub CLI that verifies attestations: the runner's
- * own, whose version this script does not pin.
+ * `root`. Nothing is written unless every run passes. The command uses
+ * the pinned GitHub CLI for both collection and signature verification.
+ * Tests supply offline readers for each.
  */
-export function collectDeploymentRecords({ runIds, root, gh = defaultGh, verifier = defaultGh }) {
+export function collectDeploymentRecords({ runIds, root, gh, verifier = gh }) {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "sbl-deployment-records-"));
+  const unattested = [];
   try {
     const expired = [];
     const collected = runIds.flatMap((runId) => {
       const run = JSON.parse(gh(["api", `repos/${REPOSITORY}/actions/runs/${runId}`]));
       const runProblems = deploymentRunProblems(run, runId);
       if (runProblems.length > 0) throw new Error(`run ${runId} is refused:\n- ${runProblems.join("\n- ")}`);
-      const artifacts = JSON.parse(gh(["api", `repos/${REPOSITORY}/actions/runs/${runId}/artifacts?per_page=100`])).artifacts ?? [];
+      const page = JSON.parse(gh(["api", `repos/${REPOSITORY}/actions/runs/${runId}/artifacts?per_page=100`]));
+      const artifacts = page.artifacts;
+      if (!Array.isArray(artifacts) || page.total_count !== artifacts.length) {
+        throw new Error(`run ${runId} returned an incomplete artifact list`);
+      }
       const found = recordArtifacts(run, artifacts);
       expired.push(...found.expired);
-      return found.kept.map(({ name, attempt }) => {
+      return found.kept.flatMap(({ name, attempt }, index) => {
         const label = `run ${runId} attempt ${attempt}`;
         const directory = path.join(scratch, `${runId}-${attempt}`);
         mkdirSync(directory);
@@ -233,7 +236,29 @@ export function collectDeploymentRecords({ runIds, root, gh = defaultGh, verifie
           commit: run.head_sha, deployRunId: run.id, deployRunAttempt: attempt
         });
         if (problems.length > 0) throw new Error(`${label}'s record is refused:\n- ${problems.join("\n- ")}`);
-        const results = JSON.parse(verifier(recordAttestationArgs(recordFile, run.head_sha)));
+        // A successful, explicitly empty digest inventory permits omission
+        // only before a later attempt. The last available record must verify
+        // before this batch writes anything, even when that inventory is empty.
+        if (index < found.kept.length - 1) {
+          const digest = createHash("sha256").update(bytes).digest("hex");
+          let listing;
+          try {
+            listing = JSON.parse(gh(["api", `repos/${REPOSITORY}/attestations/sha256:${digest}?per_page=1`]));
+          } catch {
+            throw new Error(`${label}'s attestation inventory could not be read`);
+          }
+          if (!Array.isArray(listing?.attestations)) throw new Error(`${label}'s attestation inventory is malformed`);
+          if (listing.attestations.length === 0) {
+            unattested.push(`${label} has no listed attestation for sha256:${digest} and is not kept`);
+            return [];
+          }
+        }
+        let results;
+        try {
+          results = JSON.parse(verifier(recordAttestationArgs(recordFile, run.head_sha)));
+        } catch {
+          throw new Error(`${label}'s record could not be verified`);
+        }
         if (!Array.isArray(results) || results.length === 0) throw new Error(`${label}'s record has no verified attestation`);
         const bundles = path.join(scratch, `${runId}-${attempt}-bundle`);
         mkdirSync(bundles);
@@ -248,13 +273,15 @@ export function collectDeploymentRecords({ runIds, root, gh = defaultGh, verifie
         let bundleResults;
         try {
           bundleResults = JSON.parse(verifier([...recordAttestationArgs(recordFile, run.head_sha), "--bundle", bundle]));
-        } catch (error) {
-          throw new Error(`${label}'s downloaded attestation bundle does not verify: ${error instanceof Error ? error.message : String(error)}`);
+        } catch {
+          throw new Error(`${label}'s downloaded attestation bundle does not verify`);
         }
         if (!Array.isArray(bundleResults) || bundleResults.length === 0) {
           throw new Error(`${label}'s downloaded attestation bundle has no verified attestation`);
         }
-        return { run, attempt, bytes, bundle };
+        const bundleProblems = recordBundleProblems(bytes, readFileSync(bundle, "utf8"));
+        if (bundleProblems.length) throw new Error(`${label}'s archived bundle does not bind the record`);
+        return [{ run, attempt, bytes, bundle }];
       });
     });
     const written = [];
@@ -271,7 +298,7 @@ export function collectDeploymentRecords({ runIds, root, gh = defaultGh, verifie
       copyFileSync(bundle, path.join(root, paths.bundle), fsConstants.COPYFILE_EXCL);
       written.push(paths.record, paths.bundle);
     }
-    return { written, expired };
+    return { written, expired, unattested };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -286,22 +313,35 @@ function option(argv, name) {
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [command, ...rest] = process.argv.slice(2);
   try {
-    if (command !== "collect") throw new Error("Usage: archive-deployment-records.mjs collect --runs <id,id,...> --into <repository root>");
+    if (command !== "collect" || rest.length !== 4 || ![rest[0], rest[2]].includes("--runs") ||
+        ![rest[0], rest[2]].includes("--into") || !rest[1] || !rest[3]) {
+      throw new Error("Usage: archive-deployment-records.mjs collect --runs <id,id,...> --into <output root>");
+    }
     const root = path.resolve(option(rest, "--into"));
-    const pinnedGh = execFileSync(process.execPath, [path.join(root, "scripts/ensure-gh-attestation-verifier.mjs")], {
-      cwd: root, encoding: "utf8", timeout: 120_000
-    }).trim();
-    const { written, expired } = collectDeploymentRecords({
-      runIds: parseRunIds(option(rest, "--runs")),
-      root,
-      verifier: (args, options = {}) => execFileSync(pinnedGh, args, { encoding: "utf8", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, ...options })
+    const runIds = parseRunIds(option(rest, "--runs"));
+    const resolver = fileURLToPath(new URL("./ensure-gh-attestation-verifier.mjs", import.meta.url));
+    // The CLI version probe writes local state if HOME is missing. Keep it
+    // out of the checkout and keep the API credential out of the resolver.
+    const home = mkdtempSync(path.join(os.tmpdir(), "sbl-gh-bootstrap-"));
+    let pinnedGh;
+    try {
+      pinnedGh = execFileSync(process.execPath, [resolver], {
+        cwd: path.dirname(path.dirname(resolver)), encoding: "utf8", timeout: 120_000,
+        env: { HOME: home, PATH: process.env.PATH, SITE_BEHAVIOR_LAB_GH_BOOTSTRAP_OFFLINE: process.env.SITE_BEHAVIOR_LAB_GH_BOOTSTRAP_OFFLINE }
+      }).trim();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+    if (!path.isAbsolute(pinnedGh)) throw new Error("Expected the pinned GitHub CLI");
+    process.umask(0o077);
+    const gh = (args, options = {}) => execFileSync(pinnedGh, args, {
+      encoding: "utf8", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"], ...options
     });
-    // What was written goes to standard output, which the workflow counts and
-    // proposes; an attempt not kept is named in the run's log.
-    for (const line of expired) console.error(line);
+    const { written, expired, unattested } = collectDeploymentRecords({ root, runIds, gh });
+    for (const line of [...expired, ...unattested]) console.error(line);
     console.log(written.join("\n"));
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(error?.cmd ? "GitHub command failed during deployment record collection" : error.message);
     process.exitCode = 1;
   }
 }

@@ -7,7 +7,8 @@ invent their own subject digests. The producer tools in this document create
 the underlying canonical receipts from which release readiness derives those
 bindings.
 
-All receipts use schema version 1 and recursively key-sorted compact JSON with
+Staging teardown receipts use schema version 2. The other receipts in this
+guide use version 1. All use recursively key-sorted compact JSON with
 one trailing newline. The verifier rejects any other byte serialization. Every
 producer creates a new mode-`0600` file and refuses an existing file, directory,
 or symlink. Output must stay under the real repository root, and no parent
