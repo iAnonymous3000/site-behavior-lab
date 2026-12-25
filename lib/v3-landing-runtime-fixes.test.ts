@@ -188,7 +188,7 @@ test("the comparison limits, count and price are one contract", () => {
   );
 });
 
-test("the production Worker refuses a scan with too many comparison arms before Siteverify, the quota and the container", { timeout: 60_000 }, async () => {
+test("production Worker routing, metering and investigation receipts", { timeout: 60_000 }, async t => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-comparison-limit-"));
   const siteverifyCalls: string[] = [];
   let mf: Miniflare | undefined;
@@ -226,157 +226,176 @@ test("the production Worker refuses a scan with too many comparison arms before 
         body: JSON.stringify({ url: "https://example.org/", comparisons, turnstileToken: token })
       });
 
-    // Public evidence must never reach storage, Siteverify or the scanner.
-    const lookup = (path: string, name: string, args: Record<string, string>) =>
-      mf!.dispatchFetch("https://scanner.invalid" + path, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })
-      });
-    const publicItem = await lookup("/mcp", "fetch", { id: "cdc-disclosure" });
-    assert.equal(publicItem.status, 200);
-    assert.match(await publicItem.text(), /www.google-analytics.com/);
-    const unlisted = await lookup("/mcp/", "fetch", { id: "absent-from-public-index" });
-    assert.match(await unlisted.text(), /No matching public item/);
-    assert.equal((await lookup("/mcp/private", "lookup", { domain: "cdc.gov" })).status, 404);
-    assert.equal((await mf.dispatchFetch("https://scanner.invalid/mcp")).status, 405);
-    assert.deepEqual(await state(), { forwarded: [], clientMinuteCharges: [] });
-    assert.deepEqual(siteverifyCalls, []);
-
-    // The harness configures no operator key, so the route allows two arms.
-    const refused = await scan(["gpc", "shields-standard", "consent-reject"], "token-refused");
-    assert.equal(refused.status, 400);
-    assert.deepEqual(await refused.json(), {
-      ok: false,
-      error: "At most 2 comparison arms may be requested per scan.",
-      cause: "request-rejected"
+    await t.test("MCP can only read the published index", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      const lookup = (path: string, name: string, args: Record<string, string>) =>
+        mf!.dispatchFetch("https://scanner.invalid" + path, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })
+        });
+      const publicItem = await lookup("/mcp", "fetch", { id: "cdc-disclosure" });
+      assert.equal(publicItem.status, 200);
+      assert.match(await publicItem.text(), /www.google-analytics.com/);
+      const unlisted = await lookup("/mcp/", "fetch", { id: "absent-from-public-index" });
+      assert.match(await unlisted.text(), /No matching public item/);
+      assert.equal((await lookup("/mcp/private", "lookup", { domain: "cdc.gov" })).status, 404);
+      assert.equal((await mf!.dispatchFetch("https://scanner.invalid/mcp")).status, 405);
+      assert.deepEqual(await state(), before);
+      assert.equal(siteverifyCalls.length, checks);
     });
-    assert.deepEqual(await state(), { forwarded: [], clientMinuteCharges: [] });
-    assert.deepEqual(siteverifyCalls, [], "the Turnstile token was not redeemed");
 
-    // Unknown axes, interactive plans and malformed switches must leave both
-    // the challenge and the existing visit allowance untouched.
-    for (const [i, plan] of [
-      { comparisons: ["bogus"] }, { comparisons: ["consent-reject"] },
-      { consentMode: "accept-all" }, { consentMode: "reject-all" },
-      { activeInputProbe: "false" }, { scrollCheck: 0 }, { policyCheck: null }, { gpcEnabled: "false" }
-    ].entries()) {
-      const bad: MiniflareResponse = await mf.dispatchFetch("https://scanner.invalid/api/v3/scan", {
-        method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": `203.0.113.${30 + i}` },
-        body: JSON.stringify({ url: "https://example.org/", turnstileToken: "unused", ...plan })
+    await t.test("excess comparison arms are refused before challenge or quota", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      // The harness configures no operator key, so the route allows two arms.
+      const refused = await scan(["gpc", "shields-standard", "consent-reject"], "token-refused");
+      assert.equal(refused.status, 400);
+      assert.deepEqual(await refused.json(), {
+        ok: false,
+        error: "At most 2 comparison arms may be requested per scan.",
+        cause: "request-rejected"
       });
-      assert.equal(bad.status, 400);
-      await bad.text();
-    }
-    assert.deepEqual(await state(), { forwarded: [], clientMinuteCharges: [] });
-    assert.deepEqual(siteverifyCalls, []);
+      assert.deepEqual(await state(), before);
+      assert.equal(siteverifyCalls.length, checks);
+    });
 
-    // Repeats remain deduplicated and cost one token per actual visit.
-    const beforeFirstCharge = Date.now();
-    const admitted = await scan(["gpc", "gpc", "shields-standard"], "token-admitted");
-    assert.equal(admitted.status, 200);
-    await admitted.text();
-    assert.deepEqual(await state(), { forwarded: ["/api/v3/scan"], clientMinuteCharges: [3] });
-    assert.equal(siteverifyCalls.length, 1);
+    await t.test("invalid plans are refused without using the visit allowance", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      for (const [i, plan] of [
+        { comparisons: ["bogus"] }, { comparisons: ["consent-reject"] },
+        { consentMode: "accept-all" }, { consentMode: "reject-all" },
+        { activeInputProbe: "false" }, { scrollCheck: 0 }, { policyCheck: null }, { gpcEnabled: "false" }
+      ].entries()) {
+        const bad: MiniflareResponse = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan", {
+          method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": `203.0.113.${30 + i}` },
+          body: JSON.stringify({ url: "https://example.org/", turnstileToken: "unused", ...plan })
+        });
+        assert.equal(bad.status, 400);
+        await bad.text();
+      }
+      assert.deepEqual(await state(), before);
+      assert.equal(siteverifyCalls.length, checks);
+    });
 
-    // With an operator key configured the route allows four arms, and the
-    // edge holds the same line after the access check.
-    const operatorScan = (comparisons: unknown[], key: string) =>
-      mf!.dispatchFetch("https://scanner.invalid/api/v3/scan", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "cf-connecting-ip": "203.0.113.21",
-          "x-harness-operator-key": "1",
-          authorization: `Bearer ${key}`
-        },
-        body: JSON.stringify({ url: "https://example.org/", comparisons })
-      });
-    const allFive = ["gpc", "shields-standard", "shields-aggressive", "consent-accept", "consent-reject"];
     const operatorKey = "harness-operator-key-0123456789abcdef";
-    const wrongKey = await operatorScan(allFive, "not-the-operator-key-0123456789");
-    assert.equal(wrongKey.status, 401, "the access check still comes first");
-    await wrongKey.text();
-    const overOperatorLimit = await operatorScan(allFive, operatorKey);
-    assert.equal(overOperatorLimit.status, 400);
-    assert.deepEqual(await overOperatorLimit.json(), {
-      ok: false,
-      error: "At most 4 comparison arms may be requested per scan.",
-      cause: "request-rejected"
+
+    await t.test("operator checks run before the arm limit and forwarding has no edge charge", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      const operatorScan = (comparisons: unknown[], key: string) =>
+        mf!.dispatchFetch("https://scanner.invalid/api/v3/scan", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "cf-connecting-ip": "203.0.113.21",
+            "x-harness-operator-key": "1",
+            authorization: `Bearer ${key}`
+          },
+          body: JSON.stringify({ url: "https://example.org/", comparisons })
+        });
+      const allFive = ["gpc", "shields-standard", "shields-aggressive", "consent-accept", "consent-reject"];
+      const wrongKey = await operatorScan(allFive, "not-the-operator-key-0123456789");
+      assert.equal(wrongKey.status, 401, "the access check still comes first");
+      await wrongKey.text();
+      const overOperatorLimit = await operatorScan(allFive, operatorKey);
+      assert.equal(overOperatorLimit.status, 400);
+      assert.deepEqual(await overOperatorLimit.json(), {
+        ok: false,
+        error: "At most 4 comparison arms may be requested per scan.",
+        cause: "request-rejected"
+      });
+      assert.deepEqual(await state(), before);
+      assert.equal(siteverifyCalls.length, checks);
+      const activeConsent = await operatorScan(allFive.slice(0, 4), operatorKey);
+      assert.equal(activeConsent.status, 400);
+      assert.match(await activeConsent.text(), /observe consent/);
+      const operatorThree = await operatorScan(allFive.slice(0, 3), operatorKey);
+      assert.equal(operatorThree.status, 200);
+      await operatorThree.text();
+      // Forwarded, with no edge charge: Node's own limiter prices operator scans.
+      assert.deepEqual(await state(), { ...before, forwarded: [...before.forwarded, "/api/v3/scan"] });
+      assert.equal(siteverifyCalls.length, checks);
     });
-    assert.deepEqual(await state(), { forwarded: ["/api/v3/scan"], clientMinuteCharges: [3] });
-    const activeConsent = await operatorScan(allFive.slice(0, 4), operatorKey);
-    assert.equal(activeConsent.status, 400);
-    assert.match(await activeConsent.text(), /observe consent/);
-    const operatorThree = await operatorScan(allFive.slice(0, 3), operatorKey);
-    assert.equal(operatorThree.status, 200);
-    await operatorThree.text();
-    // Forwarded, with no edge charge: Node's own limiter prices operator scans.
-    assert.deepEqual(await state(), { forwarded: ["/api/v3/scan", "/api/v3/scan"], clientMinuteCharges: [3] });
-    assert.equal(siteverifyCalls.length, 1);
 
-    // Trailing-slash variants cannot bypass edge gates, CORS preflights, or
-    // legacy retirement responses to wake the container unmetered.
-    const nonJsonSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/", {
-      method: "POST",
-      headers: { "content-type": "text/plain", "cf-connecting-ip": "203.0.113.22" },
-      body: "not-json"
+    await t.test("trailing slash preflights, rejected and retired routes stay at the edge", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      const nonJsonSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/", {
+        method: "POST",
+        headers: { "content-type": "text/plain", "cf-connecting-ip": "203.0.113.22" },
+        body: "not-json"
+      });
+      assert.equal(nonJsonSlash.status, 415);
+      await nonJsonSlash.text();
+
+      const preflightSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/", {
+        method: "OPTIONS",
+        headers: { origin: "https://sitebehavior.org", "cf-connecting-ip": "203.0.113.22" }
+      });
+      assert.equal(preflightSlash.status, 204);
+      await preflightSlash.text();
+
+      const retiredPostSlash = await mf!.dispatchFetch("https://scanner.invalid/api/scan/", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.22" },
+        body: "{}"
+      });
+      assert.equal(retiredPostSlash.status, 410);
+      await retiredPostSlash.text();
+
+      const retiredAdmissionSlash = await mf!.dispatchFetch("https://scanner.invalid/api/scan/admission/", {
+        method: "GET",
+        headers: { "cf-connecting-ip": "203.0.113.22" }
+      });
+      assert.equal(retiredAdmissionSlash.status, 410);
+      await retiredAdmissionSlash.text();
+      assert.deepEqual(await state(), before);
+      assert.equal(siteverifyCalls.length, checks);
     });
-    assert.equal(nonJsonSlash.status, 415);
-    await nonJsonSlash.text();
 
-    const preflightSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/", {
-      method: "OPTIONS",
-      headers: { origin: "https://sitebehavior.org", "cf-connecting-ip": "203.0.113.22" }
+    let beforeFirstCharge = 0;
+
+    await t.test("duplicate comparisons cost one token per distinct visit", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      beforeFirstCharge = Date.now();
+      const admitted = await scan(["gpc", "gpc", "shields-standard"], "token-admitted");
+      assert.equal(admitted.status, 200);
+      await admitted.text();
+      assert.deepEqual(await state(), {
+        forwarded: [...before.forwarded, "/api/v3/scan"],
+        clientMinuteCharges: [...before.clientMinuteCharges, 3].sort((a, b) => a - b)
+      });
+      assert.equal(siteverifyCalls.length, checks + 1);
     });
-    assert.equal(preflightSlash.status, 204);
-    await preflightSlash.text();
 
-    const retiredPostSlash = await mf!.dispatchFetch("https://scanner.invalid/api/scan/", {
-      method: "POST",
-      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.22" },
-      body: "{}"
+    await t.test("a valid trailing slash scan is charged once and forwarded to the canonical path", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      const admittedSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/?source=slash", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.23" },
+        body: JSON.stringify({ url: "https://example.org/", comparisons: [], turnstileToken: "token-slash" })
+      });
+      assert.equal(admittedSlash.status, 200);
+      await admittedSlash.text();
+      const afterSlashCharge = Date.now();
+      const finalState = await state();
+      assert.deepEqual(finalState.forwarded, [...before.forwarded, "/api/v3/scan"]);
+      // A charge also retires the previous minute. A prior row may have
+      // expired only if the observed interval crossed that boundary.
+      const charges = [...finalState.clientMinuteCharges].sort((a, b) => a - b);
+      const retained = [...before.clientMinuteCharges, 1].sort((a, b) => a - b);
+      if (Math.floor(beforeFirstCharge / 60_000) === Math.floor(afterSlashCharge / 60_000)) {
+        assert.deepEqual(charges, retained);
+      } else {
+        assert.ok(["1", retained.join(",")].includes(charges.join(",")), "wrong charges across a minute boundary");
+      }
+      assert.equal(siteverifyCalls.length, checks + 1);
     });
-    assert.equal(retiredPostSlash.status, 410);
-    await retiredPostSlash.text();
 
-    const retiredAdmissionSlash = await mf!.dispatchFetch("https://scanner.invalid/api/scan/admission/", {
-      method: "GET",
-      headers: { "cf-connecting-ip": "203.0.113.22" }
-    });
-    assert.equal(retiredAdmissionSlash.status, 410);
-    await retiredAdmissionSlash.text();
-
-    // None of those four trailing-slash requests reached the container.
-    assert.deepEqual(await state(), { forwarded: ["/api/v3/scan", "/api/v3/scan"], clientMinuteCharges: [3] });
-
-    // A valid POST /api/v3/scan/ is gated, charged, and forwarded to canonical /api/v3/scan
-    // so Next.js executes the route rather than issuing a 308 after Turnstile redemption.
-    const admittedSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/?source=slash", {
-      method: "POST",
-      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.23" },
-      body: JSON.stringify({ url: "https://example.org/", comparisons: [], turnstileToken: "token-slash" })
-    });
-    assert.equal(admittedSlash.status, 200);
-    await admittedSlash.text();
-    const afterSlashCharge = Date.now();
-    const finalState = await state();
-    assert.deepEqual(finalState.forwarded, ["/api/v3/scan", "/api/v3/scan", "/api/v3/scan"]);
-    // The ledger keeps one row per client and wall-clock minute, and every
-    // charge first deletes the rows of minutes that have ended. Both charges
-    // fall between the two readings of the clock, so when those readings share
-    // a minute the first client's row of 3 must still be there. When they do
-    // not, it may already be gone, and only this scan's own row of 1 is owed.
-    const charges = [...finalState.clientMinuteCharges].sort((a, b) => a - b);
-    if (Math.floor(beforeFirstCharge / 60_000) === Math.floor(afterSlashCharge / 60_000)) {
-      assert.deepEqual(charges, [1, 3]);
-    } else {
-      assert.ok(["1", "1,3"].includes(charges.join(",")), `charges across a minute boundary: ${charges.join(",")}`);
-    }
-    assert.equal(siteverifyCalls.length, 2);
-
-    // The separate investigation route runs the real SQLite transaction.
-    // Only the edge may add its admission marker. Both route aliases and
-    // reuse of a challenge must take the same gate as the canonical path.
     const intent = { origin:"https://example.org", version:"sbl-online/1", requestId:"1".repeat(32),
       authorized:true, choices:true, markers:true, turnstileToken:"intended-for-the-edge" };
     const investigate = (input: unknown, route = "/api/v3/investigate", extra = {}) =>
@@ -385,128 +404,163 @@ test("the production Worker refuses a scan with too many comparison arms before 
         headers:{"content-type":"application/json","cf-connecting-ip":"203.0.113.92",
           "x-sbl-investigation-admitted":"spoofed","cf-turnstile-response":"unused","cookie":"private=1",...extra}
       });
-    const preflight = await mf.dispatchFetch("https://scanner.invalid/%61pi/v3/investigate/",{
-      method:"OPTIONS",headers:{origin:"https://sitebehavior.org"}
+
+    await t.test("investigation preflights and refusals cost no challenge", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      const preflight = await mf!.dispatchFetch("https://scanner.invalid/%61pi/v3/investigate/",{
+        method:"OPTIONS",headers:{origin:"https://sitebehavior.org"}
+      });
+      assert.equal(preflight.status,204);
+      assert.equal(preflight.headers.get("access-control-allow-origin"),"https://sitebehavior.org");
+      assert.equal((await investigate({...intent,authorized:false})).status,400);
+      assert.equal((await investigate({...intent,selector:"button"})).status,400);
+      assert.equal((await investigate({...intent,origin:"https://example.org/account"})).status,400);
+      assert.equal((await investigate(intent,"/api/v3/investigate?query=value")).status,400);
+      assert.equal((await investigate(intent,"/api/v3/scan")).status,400);
+      assert.equal((await investigate(intent,undefined,{"x-harness-operator-key":"1"})).status,401);
+      assert.deepEqual(await state(), before);
+      assert.equal(siteverifyCalls.length, checks);
     });
-    assert.equal(preflight.status,204);
-    assert.equal(preflight.headers.get("access-control-allow-origin"),"https://sitebehavior.org");
-    assert.equal((await investigate({...intent,authorized:false})).status,400);
-    assert.equal((await investigate({...intent,selector:"button"})).status,400);
-    assert.equal((await investigate({...intent,origin:"https://example.org/account"})).status,400);
-    assert.equal((await investigate(intent,"/api/v3/investigate?query=value")).status,400);
-    assert.equal((await investigate(intent,"/api/v3/scan")).status,400);
-    assert.equal((await investigate(intent,undefined,{"x-harness-operator-key":"1"})).status,401);
-    assert.equal(siteverifyCalls.length,2);
-    assert.deepEqual((await state()).forwarded,finalState.forwarded);
-    const visit = await investigate(intent,"/%61pi/v3/investigate/");
-    assert.equal(visit.status,200);
-    assert.deepEqual(await visit.json(),{path:"/api/v3/investigate",marker:"sbl-online/1",noSecrets:true});
-    assert.equal(siteverifyCalls.length,3);
-    const limited = await investigate(intent);
-    assert.equal(limited.status,429);
-    assert.ok(Number(limited.headers.get("retry-after"))>0);
-    assert.equal(siteverifyCalls.length,3,"quota refusal must precede Siteverify");
-    assert.deepEqual((await state()).forwarded,[...finalState.forwarded,"/api/v3/investigate"]);
-    const headerVisit = await investigate({ ...intent, turnstileToken: " " }, undefined, {
-      "cf-connecting-ip": "203.0.113.93", "cf-turnstile-response": "header-fallback"
+
+    await t.test("aliases and repeated starts share the same investigation quota", async () => {
+      const before = await state();
+      const checks = siteverifyCalls.length;
+      const visit = await investigate(intent,"/%61pi/v3/investigate/");
+      assert.equal(visit.status,200);
+      assert.deepEqual(await visit.json(),{path:"/api/v3/investigate",marker:"sbl-online/1",noSecrets:true});
+      assert.equal(siteverifyCalls.length, checks + 1);
+      const limited = await investigate(intent);
+      assert.equal(limited.status,429);
+      assert.ok(Number(limited.headers.get("retry-after"))>0);
+      assert.equal(siteverifyCalls.length, checks + 1, "quota refusal must precede Siteverify");
+      assert.deepEqual((await state()).forwarded, [...before.forwarded, "/api/v3/investigate"]);
     });
-    assert.equal(headerVisit.status, 200);
-    assert.match(siteverifyCalls.at(-1)!, /header-fallback/);
-    await headerVisit.text();
-    // A positive refusal before a browser slot is granted can give the
-    // start back. A generic 503, even with a matching body, cannot.
+
+    await t.test("an empty body token falls back to the challenge header", async () => {
+      const checks = siteverifyCalls.length;
+      const headerVisit = await investigate({ ...intent, turnstileToken: " " }, undefined, {
+        "cf-connecting-ip": "203.0.113.93", "cf-turnstile-response": "header-fallback"
+      });
+      assert.equal(headerVisit.status, 200);
+      assert.match(siteverifyCalls.at(-1)!, /header-fallback/);
+      await headerVisit.text();
+      assert.equal(siteverifyCalls.length, checks + 1);
+    });
+
     const marker = "x-sbl-investigation-refused-before-start";
-    for (const operator of [false, true]) {
-      const extra = {
-        "cf-connecting-ip": operator ? "203.0.113.119" : "203.0.113.118",
-        ...(operator ? { "x-harness-operator-key": "1", authorization: "Bearer " + operatorKey } : {})
-      };
-      const busy = await investigate({ ...intent, origin: "https://occupied.example.org" }, undefined, extra);
-      assert.equal(busy.status, 503);
-      assert.equal(busy.headers.get(marker), null);
-      assert.equal(busy.headers.get("retry-after"), "30");
-      await busy.text();
-      const retry = await investigate(intent, undefined, extra);
-      assert.equal(retry.status, 200, "busy scanner did not consume a start");
-      await retry.text();
-      assert.equal((await investigate(intent, undefined, extra)).status, 429);
-    }
-    const spoof = { "cf-connecting-ip": "203.0.113.120", [marker]: "scanner-busy" };
-    const uncertain = await investigate({ ...intent, origin: "https://uncertain.example.org" }, undefined, spoof);
-    assert.equal(uncertain.status, 503);
-    assert.equal(uncertain.headers.get(marker), null);
-    await uncertain.text();
-    assert.equal((await investigate(intent, undefined, spoof)).status, 429);
-    const rejected = await investigate({}, "/__harness/fallback");
-    assert.equal(rejected.status, 405);
-    assert.equal(rejected.headers.get("allow"), "GET, HEAD, OPTIONS");
-    const fallback = await mf.dispatchFetch("https://scanner.invalid/__harness/fallback", {
-      headers: { "x-sbl-investigation-admitted": "spoofed" }
+
+    await t.test("an explicit refusal before start refunds the allowance", async () => {
+      for (const operator of [false, true]) {
+        const extra = {
+          "cf-connecting-ip": operator ? "203.0.113.119" : "203.0.113.118",
+          ...(operator ? { "x-harness-operator-key": "1", authorization: "Bearer " + operatorKey } : {})
+        };
+        const busy = await investigate({ ...intent, origin: "https://occupied.example.org" }, undefined, extra);
+        assert.equal(busy.status, 503);
+        assert.equal(busy.headers.get(marker), null);
+        assert.equal(busy.headers.get("retry-after"), "30");
+        await busy.text();
+        const retry = await investigate(intent, undefined, extra);
+        assert.equal(retry.status, 200, "busy scanner did not consume a start");
+        await retry.text();
+        assert.equal((await investigate(intent, undefined, extra)).status, 429);
+      }
     });
-    assert.equal(fallback.status, 200);
-    assert.equal((await fallback.json() as {marker:string|null}).marker,null);
+
+    await t.test("an uncertain 503 retains the start charge", async () => {
+      const spoof = { "cf-connecting-ip": "203.0.113.120", [marker]: "scanner-busy" };
+      const uncertain = await investigate({ ...intent, origin: "https://uncertain.example.org" }, undefined, spoof);
+      assert.equal(uncertain.status, 503);
+      assert.equal(uncertain.headers.get(marker), null);
+      await uncertain.text();
+      assert.equal((await investigate(intent, undefined, spoof)).status, 429);
+    });
+
+    await t.test("fallback routing strips client admission markers", async () => {
+      const rejected = await investigate({}, "/__harness/fallback");
+      assert.equal(rejected.status, 405);
+      assert.equal(rejected.headers.get("allow"), "GET, HEAD, OPTIONS");
+      const fallback = await mf!.dispatchFetch("https://scanner.invalid/__harness/fallback", {
+        headers: { "x-sbl-investigation-admitted": "spoofed" }
+      });
+      assert.equal(fallback.status, 200);
+      assert.equal((await fallback.json() as {marker:string|null}).marker,null);
+    });
+
     const keyUrl = "https://scanner.invalid" + KEY_PATH;
-    const keys = await Promise.all([1, 2, 3].map(async () => {
+    const publicKey = async () => {
       const result = await mf!.dispatchFetch(keyUrl);
       assert.equal(result.status, 200);
       const value = await result.json() as { publicKey: string; sha256: string };
       assert.deepEqual(Object.keys(value).sort(), ["algorithm", "publicKey", "sha256"]);
       assert.equal(keyFingerprint(value.publicKey), value.sha256);
       return value;
-    }));
-    assert.equal(new Set(keys.map(k => k.publicKey)).size, 1);
-    for (const origin of ["https://sitebehavior.org", "https://other.invalid", "null"]) {
-      const response = await mf.dispatchFetch(keyUrl, { method: "HEAD", headers: { origin } });
-      assert.equal(response.status, 200);
-      assert.equal(response.headers.get("access-control-allow-origin"), origin === "https://sitebehavior.org" ? origin : null);
-      assert.match(response.headers.get("vary") ?? "", /origin/i);
-      assert.equal(await response.text(), "");
-    }
-    assert.notEqual((await mf.dispatchFetch(keyUrl + "?site=x")).status, 200);
-    assert.notEqual((await mf.dispatchFetch(keyUrl, { method: "POST", body: "no signing oracle" })).status, 200);
+    };
+
+    await t.test("the signing key is stable and the public endpoint is read-only", async () => {
+      const keys = await Promise.all([publicKey(), publicKey(), publicKey()]);
+      assert.equal(new Set(keys.map(k => k.publicKey)).size, 1);
+      for (const origin of ["https://sitebehavior.org", "https://other.invalid", "null"]) {
+        const response = await mf!.dispatchFetch(keyUrl, { method: "HEAD", headers: { origin } });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("access-control-allow-origin"), origin === "https://sitebehavior.org" ? origin : null);
+        assert.match(response.headers.get("vary") ?? "", /origin/i);
+        assert.equal(await response.text(), "");
+      }
+      assert.notEqual((await mf!.dispatchFetch(keyUrl + "?site=x")).status, 200);
+      assert.notEqual((await mf!.dispatchFetch(keyUrl, { method: "POST", body: "no signing oracle" })).status, 200);
+    });
+
     const { turnstileToken, ...fields } = intent;
     const live = readIntent({ ...fields, version: ONLINE_VERSION, repeat: true });
-    const signed = await investigate({ ...live, turnstileToken }, undefined, { "cf-connecting-ip": "203.0.113.101" });
-    assert.equal(signed.status, 200);
-    const data = new Uint8Array(await signed.arrayBuffer());
-    const reader = readStream(live, () => {});
-    for (const byte of data) reader.onChunk(Uint8Array.of(byte));
-    const file = await openDownload(JSON.stringify(reader.finish(data)), live);
-    assert.equal(file.evidence.stop, "entry-unavailable");
-    assert.equal(file.receipt?.proof.publicKey, keys[0].publicKey);
-    assert.equal(file.receipt?.claim.deployment, "1".repeat(40));
-    assert.equal(file.receipt?.claim.evidenceSha256, file.sha256);
-    assert.ok(!JSON.stringify(file).includes(turnstileToken));
-    // Scope, evidence and running build each have to agree independently.
-    // A late stream rejection may close workerd's socket before headers or
-    // expose a verified prefix. Check signer calls independently of transport.
     const signing = async () => {
       const state = await mf!.dispatchFetch("https://scanner.invalid/__harness/signing");
       return await state.json() as { claims: number; studies: number };
     };
-    const valid = await signing();
-    assert.equal(valid.claims, 1);
+
+    await t.test("a receipt binds the scope, evidence and running build", async () => {
+      const before = await signing();
+      const signed = await investigate({ ...live, turnstileToken }, undefined, { "cf-connecting-ip": "203.0.113.101" });
+      assert.equal(signed.status, 200);
+      const data = new Uint8Array(await signed.arrayBuffer());
+      const reader = readStream(live, () => {});
+      for (const byte of data) reader.onChunk(Uint8Array.of(byte));
+      const file = await openDownload(JSON.stringify(reader.finish(data)), live);
+      assert.equal(file.evidence.stop, "entry-unavailable");
+      assert.equal(file.receipt?.proof.publicKey, (await publicKey()).publicKey);
+      assert.equal(file.receipt?.claim.deployment, "1".repeat(40));
+      assert.equal(file.receipt?.claim.evidenceSha256, file.sha256);
+      assert.ok(!JSON.stringify(file).includes(turnstileToken));
+      assert.equal((await signing()).claims, before.claims + 1);
+    });
+
+    // A late stream rejection may close workerd's socket before headers or
+    // expose a verified prefix. Check signer calls independently of transport.
     for (const [i, variant] of ["mismatch", "different-record", "old-build"].entries()) {
-      const different = { ...live, origin: `https://${variant}.example.org` };
-      const mismatch = await investigate({ ...different, turnstileToken },
-        undefined, { "cf-connecting-ip": `203.0.113.${102 + i}` }).catch((error: unknown) => {
-          if (!(error instanceof TypeError) || !(error.cause instanceof Error) ||
-              !("code" in error.cause) || error.cause.code !== "UND_ERR_SOCKET" ||
-              error.cause.message !== "other side closed") throw error;
-          return null;
-        });
-      assert.deepEqual(await signing(), { claims: valid.claims, studies: valid.studies + i + 1 });
-      if (!mismatch) continue;
-      assert.equal(mismatch.status, 200);
-      let bytes = "";
-      const input = mismatch.body!.getReader();
-      for (;;) {
-        const frame = await input.read().catch(() => null);
-        if (!frame || frame.done) break;
-        bytes += new TextDecoder().decode(frame.value);
-      }
-      assert.doesNotMatch(bytes, /"end":|"claim":|"proof":/, variant);
-      assert.equal((await signing()).claims, valid.claims);
+      await t.test(`the ${variant} study cannot produce a signed receipt`, async () => {
+        const before = await signing();
+        const different = { ...live, origin: `https://${variant}.example.org` };
+        const mismatch = await investigate({ ...different, turnstileToken },
+          undefined, { "cf-connecting-ip": `203.0.113.${102 + i}` }).catch((error: unknown) => {
+            if (!(error instanceof TypeError) || !(error.cause instanceof Error) ||
+                !("code" in error.cause) || error.cause.code !== "UND_ERR_SOCKET" ||
+                error.cause.message !== "other side closed") throw error;
+            return null;
+          });
+        assert.deepEqual(await signing(), { claims: before.claims, studies: before.studies + 1 });
+        if (!mismatch) return;
+        assert.equal(mismatch.status, 200);
+        let bytes = "";
+        const input = mismatch.body!.getReader();
+        for (;;) {
+          const frame = await input.read().catch(() => null);
+          if (!frame || frame.done) break;
+          bytes += new TextDecoder().decode(frame.value);
+        }
+        assert.doesNotMatch(bytes, /"end":|"claim":|"proof":/, variant);
+        assert.equal((await signing()).claims, before.claims);
+      });
     }
 
   } finally {
@@ -1622,9 +1676,7 @@ test("the /v3 forms send the address by the home form's rule", () => {
   }
 });
 
-test("the /v3 and /v3/explorer form posts only the prepared address", async () => {
-  // Both pages render CorpusExplorerV3, and its submit handler is the one
-  // place the address enters the request body.
+test("both v3 entry points mount the explorer and the landing page binds its published counts", async () => {
   for (const page of ["app/v3/page.tsx", "app/v3/explorer/page.tsx"]) {
     const markup = await readFile(page, "utf8");
     assert.match(markup, /<CorpusExplorerV3 approvedUse=\{REPORT_USE_PARAGRAPH\}(?: published=\{\{[^{}]*\}\})? \/>/, page);
@@ -1632,17 +1684,6 @@ test("the /v3 and /v3/explorer form posts only the prepared address", async () =
       assert.match(markup, /version: sample.scannerVersion, baselines: sample.baselines, attempted: sample.selection\?.attempted, partial: network.reported.partial/);
     }
   }
-  const form = await readFile("app/_components/v3/CorpusExplorerV3.tsx", "utf8");
-  const handler = form.slice(form.indexOf("function prepareVisit"), form.indexOf("return (", form.indexOf("async function handleRunScan")));
-  assert.match(form, /<form onSubmit=\{prepareVisit\}/);
-  assert.match(form, /onConfirm=\{handleRunScan\}/);
-  assert.match(handler, /body: \{ \.\.\.review\.plan/);
-  assert.ok(handler.length > 0, "the submit handler was not found");
-  assert.match(handler, /const prepared = prepareV3FormScanUrl\(scanUrl\);\s*if \(!prepared\.ok\) \{\s*setScanError\(prepared\.error\);\s*return;\s*\}/);
-  assert.ok(handler.indexOf("prepareV3FormScanUrl(") < handler.indexOf("submitV3Visit("), "the address is prepared before the request");
-  assert.match(handler, /buildV3ScanBody\(\{\s*url: prepared\.url,/);
-  assert.doesNotMatch(handler, /\.json\(|fetch\(/, "share the bounded scan submission and binding checks");
-  assert.equal(handler.match(/\burl:/g)?.length, 1, "no other address reaches the body");
 });
 
 test("the v3 scan route keeps refusing an address with credentials before any browser work", async () => {

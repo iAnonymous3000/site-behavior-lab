@@ -378,6 +378,25 @@ test("JSON withholds unsupported families without erasing observed zeros or othe
   assert.equal(limited.metrics.totalRequestsDelta, 0);
 });
 
+test("CLI verify rejects conflicting references and missing option values", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "sbl-verify-options-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "visit.json");
+  await writeFile(file, JSON.stringify(visits().after));
+  for (const flag of ["--expected-sha256", "--manifest"]) {
+    let stderr = "";
+    assert.equal(await runSblCli(["verify", file, flag, "one", flag, "two"], {
+      stdout: () => assert.fail("conflicting references"), stderr: s => stderr += s
+    }), 1);
+    assert.match(stderr, /only once/);
+    stderr = "";
+    assert.equal(await runSblCli(["verify", file, flag, "--json"], {
+      stdout: () => assert.fail("missing option value"), stderr: s => stderr += s
+    }), 1);
+    assert.ok(stderr.includes(flag + " requires a value"), stderr);
+  }
+});
+
 test("the diff API and both CLI JSON paths suppress every directional value for a reversed pair", async t => {
   const { before, after } = visits();
   const dir = await mkdtemp(path.join(os.tmpdir(), "sbl-json-diff-"));
@@ -394,18 +413,6 @@ test("the diff API and both CLI JSON paths suppress every directional value for 
     assert.equal(status, 0, stderr);
     return JSON.parse(stdout);
   };
-  for (const flag of ["--expected-sha256", "--manifest"]) {
-    let stderr = "";
-    assert.equal(await runSblCli(["verify", files[0], flag, "one", flag, "two"], {
-      stdout: () => assert.fail("conflicting references"), stderr: s => stderr += s
-    }), 1);
-    assert.match(stderr, /only once/);
-    stderr = "";
-    assert.equal(await runSblCli(["verify", files[0], flag, "--json"], {
-      stdout: () => assert.fail("missing option value"), stderr: s => stderr += s
-    }), 1);
-    assert.ok(stderr.includes(flag + " requires a value"), stderr);
-  }
   const diff = await cli(["diff", ...files, "--format", "json"]);
   assert.equal(diff.comparability.status, "insufficient-evidence");
   assert.match(diff.comparability.reasons.join(" "), /strictly later/);

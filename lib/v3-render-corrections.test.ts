@@ -42,6 +42,7 @@ import {
   makeSyntheticArmV3,
   makeSyntheticReportV3
 } from "./v3-test-fixtures";
+import { fixtureReportIndex } from "./v3-sqlite-fixtures";
 import {
   assertPageMatchV3,
   assertPageNoMatchV3,
@@ -3969,7 +3970,7 @@ test("third-parties highlight counts the same contacted third-party rows and dev
   );
 });
 
-test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for DERIVED_COUNTS_VERSION_V3", async () => {
+test("derived counts drift guard pins counts, parent attribution, coverage and page eligibility for each version", async () => {
   const fixedFixture = makeSyntheticReportV3({
     reportId: "20261127-dc000000000000000000000000000001",
     scannedAt: "2026-11-27T12:00:00.000Z",
@@ -4115,8 +4116,10 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
     { kind: "canvas", count: 2, realms: ["main"], apis: ["canvas2d.toDataURL"], scriptDomains: [], evidence: {} }
   ];
 
-  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  const db = new DatabaseSync(":memory:");
+  const store = fixtureReportIndex(db);
   try {
+    await store.init();
     await store.indexReport(fixedFixture, { r2Key: reportBlobKeyV3(fixedFixture.reportId), visibility: "corpus" });
     const row = await store.getReportMeta(fixedFixture.reportId);
     assert.ok(row);
@@ -4132,7 +4135,40 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
       fingerprintKindsCount: 1,
       trackingRequests: 2
     });
-    const actualSha256 = createHash("sha256").update(JSON.stringify(derived), "utf8").digest("hex");
+    const parents = (id: string) => db.prepare(
+      "SELECT entity, parent_org FROM report_entities WHERE report_id = ? ORDER BY entity"
+    ).all(id).map(r => [r.entity, r.parent_org]);
+    const listed = makeSyntheticReportV3({ reportId: "20261127-dc000000000000000000000000000003" });
+    listed.leadArm.probes.cname = { status: "partial", reason: "host-cap-reached" };
+    Object.assign(listed.leadArm.network[1], { domain: "listed.example", registrableDomain: "listed.example", url: "https://listed.example/" });
+    listed.leadArm.network[1].entity = {
+      entity: "listed.example", parentOrg: "listed.example", category: "analytics", region: "US",
+      confidence: "shields-list", matchedDomain: "listed.example"
+    };
+    await store.indexReport(listed, { r2Key: reportBlobKeyV3(listed.reportId), visibility: "corpus" });
+    const listRow = await store.getReportMeta(listed.reportId);
+    assert.ok(listRow);
+    assert.deepEqual(parents(listed.reportId), [["listed.example", ""]]);
+    const documents = [];
+    for (const [minor, bytes, cookies, expected] of [
+      [22, 2048, 0, "page-unverified"], [23, 2048, 0, "ok"],
+      [23, 2048, 1, "page-unverified"], [23, 2049, 1, "ok"]
+    ] as const) {
+      const reportId = "20261127-dc00000000000000000000000000000" + (4 + documents.length);
+      const small = makeSyntheticReportV3({ reportId });
+      small.provenance.scannerVersion = `sbl-v3.${minor}.0`;
+      small.leadArm.network = [{ ...small.leadArm.network[0], encodedBytes: bytes, responseHeaders: { setCookieCount: cookies } }];
+      await store.indexReport(small, { r2Key: reportBlobKeyV3(reportId), visibility: "corpus" });
+      const meta = await store.getReportMeta(reportId);
+      assert.equal(meta?.loadOutcome, expected);
+      documents.push(meta.loadOutcome);
+    }
+    const projection = {
+      ...derived, distinctParentOrgs: row.distinctParentOrgs, entities: parents(row.reportId),
+      listParentCount: listRow.distinctParentOrgs, listEntities: parents(listRow.reportId),
+      cnameCoverage: [row.cnameProbeStatus, listRow.cnameProbeStatus], documents
+    };
+    const actualSha256 = createHash("sha256").update(JSON.stringify(projection), "utf8").digest("hex");
     const PINNED_DERIVED_COUNTS_BY_VERSION: Record<string, string> = {
       "v3.1": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130",
       // v3.2 stepped DERIVED_COUNTS_VERSION_V3 for F03/F10 so upgraded existing
@@ -4146,7 +4182,8 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
       // Re-evaluate page subject eligibility without changing the four counters.
       "v3.4": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130",
       // Recheck lone documents with cookie headers, including version 3.23.
-      "v3.5": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130"
+      // This version now pins the wider projection. Earlier pins used the four counters only.
+      "v3.5": "b5ff6322683fa71bfbe6e20694df951d8ce8ef79756919389a93649805f44720"
     };
     assert.equal(
       actualSha256,
@@ -4194,7 +4231,7 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
       }
     );
   } finally {
-    close();
+    db.close();
   }
 });
 

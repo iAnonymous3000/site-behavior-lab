@@ -653,16 +653,11 @@ test("action.yml defines the reusable composite GitHub Action backed by bin/sbl.
   assert.match(actionYml, /SBL_ACTION_REF: \$\{\{ github\.action_ref \}\}/);
   assert.match(actionYml, /actions\/setup-node@[^\n]+\n\s+with:\n\s+node-version: .+\n\s+package-manager-cache: false/);
   assert.match(actionYml, /npm ci --ignore-scripts --include=dev/);
-  assertPageMatchV3(actionYml, /bin\/sbl\.mjs/);
-  assertPageMatchV3(actionYml, /--format sarif/);
-  assertPageMatchV3(actionYml, /GITHUB_STEP_SUMMARY/);
 
   const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   assert.equal(pkg.bin?.sbl, "./bin/sbl.mjs");
   assertPageMatchV3(actionYml, /fail-on-insufficient-evidence/);
   assertPageMatchV3(actionYml, /baseline-comparability/);
-  assertPageMatchV3(actionYml, /--fail-on-insufficient-evidence/);
-  assertPageMatchV3(actionYml, /insufficient-evidence/);
 });
 
 test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit code 3 instead of a silent pass", async () => {
@@ -1286,14 +1281,6 @@ test("CLI protects baseline from aliased --save-report, keeps --index local, for
     }
     assert.equal(await readFile(baselinePath, "utf8"), baselineRaw);
     assert.equal(await readFile(freshPath, "utf8"), freshRaw);
-
-    // 5. action.yml prevents baseline collision (including hard links), removes stale report before scanning, and gates outputs/summary strictly on completed exits 0|2|3
-    const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
-    assertPageMatchV3(actionYml, /rm -f -- "\$SBL_REPORT_OUT"/);
-    assertPageMatchV3(actionYml, /case "\$SCAN_EXIT" in[\s\S]*0\|2\|3\)/);
-    assertPageMatchV3(actionYml, /"\$COMPLETED_RUN" -eq 1.*-f "\$SBL_REPORT_OUT"/);
-    assertPageMatchV3(actionYml, /report-output and baseline resolve to the same file/);
-    assertPageMatchV3(actionYml, /sameInode/);
   } finally {
     for (const [key, val] of Object.entries(savedEnv)) {
       if (val === undefined) delete process.env[key];
@@ -2051,15 +2038,11 @@ test("F24: action.yml removes stale SARIF on operational failure, preserves fres
 import fs from "node:fs";
 const args = process.argv.slice(2);
 const cmd = args[0];
+fs.appendFileSync(process.env.FAKE_SBL_CALLS, JSON.stringify(args) + "\\n");
 const flag = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : null;
 };
-if (process.env.FAKE_SBL_MODE === "mapped") {
-  const start = args.indexOf("--map-pages");
-  if (start < 0 || args[start + 1] !== "https://live.example/cart" || args[start + 2] !== "https://example.com") process.exit(1);
-  if (cmd === "scan" && !args.includes("--no-typing")) process.exit(1);
-}
 if (cmd === "scan") {
   const mode = process.env.FAKE_SBL_MODE || "pass";
   if (mode === "error") {
@@ -2105,11 +2088,15 @@ process.exit(0);
     const ghSummary = path.join(dir, `gh-sum-${Math.random().toString(16).slice(2)}`);
     await writeFile(ghOutput, "", "utf8");
     await writeFile(ghSummary, "", "utf8");
+    const callsFile = ghOutput + ".calls";
+    await writeFile(callsFile, "");
     const res = spawnSyncBounded("bash", ["-c", scanScript], {
       cwd: workDir,
       encoding: "utf8",
       env: {
         ...process.env,
+        FAKE_SBL_CALLS: callsFile,
+        SBL_SCENARIO: "", SBL_TYPING_SCENARIO: "",
         FAKE_SBL_MODE: opts.mode,
         SBL_TYPING: opts.typing ?? "true",
         SBL_MAPPED_BASELINE_PAGE: opts.mode === "mapped" ? "https://live.example/cart" : "",
@@ -2142,7 +2129,8 @@ process.exit(0);
         })
     );
     const summary = await readFile(ghSummary, "utf8");
-    return { status: res.status, stdout: res.stdout, stderr: res.stderr, outputs, summary };
+    const calls: string[][] = (await readFile(callsFile, "utf8")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr, outputs, summary, calls };
   };
 
   try {
@@ -2172,6 +2160,14 @@ process.exit(0);
     assert.equal(mapped.status, 0, mapped.stderr);
     assert.equal(mapped.outputs.baseline_comparability, "comparable");
     assert.match(mapped.summary, /Declared environment comparison/);
+    const mapping = ["--map-pages", "https://live.example/cart", "https://example.com"];
+    assert.deepEqual(mapped.calls, [
+      ["scan", "https://example.com", "--device", "desktop", "--region", "auto", "--scope", "lead",
+        "--format", "sarif", "--output", "sbl-results.sarif", "--save-report", "sbl-report.v3.json",
+        ...mapping, "--compare", "gpc", "--diff", "before.json", "--fail-on-insufficient-evidence",
+        "--fail-on", "keystrokes,cname", "--no-typing"],
+      ...["json", "markdown"].map(format => ["diff", "before.json", "sbl-report.v3.json", ...mapping, "--format", format])
+    ]);
     const unreadable = await runActionStep({ mode: "diff-failed", baseline: "before.json" });
     assert.equal(unreadable.status, 3);
     assert.equal(unreadable.outputs.baseline_comparability, "insufficient-evidence");
@@ -2228,13 +2224,21 @@ process.exit(0);
       assert.equal(existsSync(sarifFile), false, `SARIF file must be absent on unexpected exit ${expectedExit}`);
     }
 
-    // 4. Path collision between baseline and sarif-output fails without deleting baseline.
     const baselineFile = path.join(workDir, "baseline.json");
-    await writeFile(baselineFile, '{"baseline":true}\n', "utf8");
-    const rColl = await runActionStep({ mode: "pass", baseline: "baseline.json", sarifOut: "baseline.json" });
-    assert.equal(rColl.status, 1);
-    assert.equal(rColl.outputs.sarif_path, "");
-    assert.equal(existsSync(baselineFile), true, "baseline must never be deleted on path collision");
+    const baseline = '{"baseline":true}\n';
+    await writeFile(baselineFile, baseline);
+    await link(baselineFile, path.join(workDir, "other.json"));
+    for (const collision of [
+      { sarifOut: "baseline.json" }, { reportOut: "baseline.json" },
+      { sarifOut: "other.json" }, { reportOut: "other.json" }
+    ]) {
+      const refused = await runActionStep({ mode: "pass", baseline: "baseline.json", ...collision });
+      assert.equal(refused.status, 1);
+      assert.deepEqual(refused.calls, []);
+      assert.deepEqual(refused.outputs, { outcome: "error", baseline_comparability: "none", report_path: "", sarif_path: "" });
+      assert.equal(await readFile(baselineFile, "utf8"), baseline);
+      assert.equal(await readFile(path.join(workDir, "other.json"), "utf8"), baseline);
+    }
 
     // 5. Hosted CI defines the clean Ubuntu 24.04 smoke job executing `uses: ./`.
     const ciWorkflow = await readFile(path.join(process.cwd(), ".github/workflows/ci.yml"), "utf8");
