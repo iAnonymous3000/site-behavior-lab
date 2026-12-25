@@ -206,6 +206,14 @@
   margin: 12px 0 4px;
 }
 
+.da.da.da .investigate-start .primary-button {
+  max-width: 100%;
+  padding-block: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
 .da.da.da .investigate-start > span {
   display: none;
 }

@@ -502,6 +502,22 @@ async function main() {
     }
     pass("archived visits open and close by keyboard without losing focus");
 
+    const originalSize = page.viewportSize();
+    const originalText = await primary.evaluate(link => parseFloat(getComputedStyle(link).fontSize));
+    await page.setViewportSize({ width: 1024, height: 900 });
+    const largerText = await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    await assertNoHorizontalOverflow(page, "homepage at double text size");
+    if (!await primary.evaluate((link, size) => {
+      const box = link.getBoundingClientRect();
+      const parent = link.parentElement.getBoundingClientRect();
+      return parseFloat(getComputedStyle(link).fontSize) >= size * 1.99 &&
+        box.left >= parent.left - 1 && box.right <= parent.right + 1 &&
+        link.scrollWidth <= link.clientWidth + 1 && link.scrollHeight <= link.clientHeight + 1;
+    }, originalText)) fail("the investigation link must fit its column with text enlarged to 200%");
+    await largerText.evaluate(node => node.remove());
+    await page.setViewportSize(originalSize);
+    pass("the investigation link fits its column at double text size");
+
     // Both immutable ScanReport v2 revisions publish independently; the
     // stable alias serves the current r2 revision (RFC 10.3/14.11).
     const { response: revisionedResponse, value: revisionedSchema } = await fetchJsonResource(
