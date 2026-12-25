@@ -12,7 +12,7 @@ import {
   chargeAdmissionAttempt,
   isAdmissionAttempt
 } from "./admission-attempt-limit";
-import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
+import { durableFixtureSql } from "./v3-sqlite-fixtures";
 import { scanTokenCost } from "./edge-scan-gate";
 import { parsePublicReportReadPath, refusePublicReportRouteMethod } from "./report-read-edge";
 import {
@@ -316,18 +316,7 @@ test("redaction drops oversized input and complete key material, including secre
 
 test("H1: Rotating single-shot IPv6 flood cannot evict an active high-rate client's admission limit", () => {
   const db = new DatabaseSync(":memory:");
-  const sql: DurableScanJobStoreSql = {
-    exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-      query: string,
-      ...bindings: Array<ArrayBuffer | string | number | null>
-    ) {
-      const stmt = db.prepare(query);
-      const vals = bindings.map((v) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v));
-      const rows = /^\s*SELECT/.test(query) ? (stmt.all(...vals) as T[]) : [];
-      if (!/^\s*SELECT/.test(query)) stmt.run(...vals);
-      return { toArray: () => rows };
-    }
-  };
+  const sql = durableFixtureSql(db);
   const hashOf = (n: number) => n.toString(16).padStart(64, "0");
   try {
     const attacker = hashOf(1);

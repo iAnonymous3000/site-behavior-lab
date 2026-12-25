@@ -19,7 +19,7 @@ import * as urlSafety from "./url-safety";
 import { intent as fixtureIntent } from "./v3-online-fixtures";
 import { investigate as runInvestigation } from "./v3/online/run";
 import * as exitCheck from "./v3/online/check-exit";
-import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
+import { durableFixtureSql } from "./v3-sqlite-fixtures";
 import {
   assertPublicScanRateLimitCharge,
   chargePublicScanRateLimit,
@@ -1533,19 +1533,9 @@ const AUTHENTICATED_COST_3: PublicScanRateLimitCharge = {
 function rateLimitDatabase() {
   const database = new DatabaseSync(":memory:");
   let schemaReads = 0;
-  const sql: DurableScanJobStoreSql = {
-    exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-      query: string,
-      ...bindings: Array<ArrayBuffer | string | number | null>
-    ) {
-      if (query.includes("sqlite_master")) schemaReads += 1;
-      const statement = database.prepare(query);
-      const values = bindings.map((value) => (value instanceof ArrayBuffer ? new Uint8Array(value) : value));
-      const rows = /^\s*SELECT\b/i.test(query) ? (statement.all(...values) as T[]) : [];
-      if (!/^\s*SELECT\b/i.test(query)) statement.run(...values);
-      return { toArray: () => rows };
-    }
-  };
+  const sql = durableFixtureSql(database, query => {
+    if (query.includes("sqlite_master")) schemaReads++;
+  });
   // The Durable Object's transactionSync: synchronous, and a throw rolls back.
   const transactionSync = <T>(operation: () => T): T => {
     database.exec("BEGIN");

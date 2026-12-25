@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { makeRecordedVisitV3 } from "./v3-test-fixtures";
+import { fixtureReportIndex } from "./v3-sqlite-fixtures";
 import { formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
 import {
@@ -87,7 +88,6 @@ function makeReport(overrides: {
   scannedAt: string;
   egressRegion?: string;
   thirdPartyDomains?: number;
-  darkPatternScore?: number;
   keystrokeLeaks?: number;
   cnameCloaks?: number;
   serverSideTagging?: boolean;
@@ -100,7 +100,6 @@ function makeReport(overrides: {
 }): ScanReportV3 {
   const domain = overrides.canonicalDomain;
   const thirdPartyDomains = overrides.thirdPartyDomains ?? 8;
-  const darkPatternScore = overrides.darkPatternScore ?? 10;
   const keystrokeCount = overrides.keystrokeLeaks ?? 0;
   const cnameCount = overrides.cnameCloaks ?? 0;
   const fpKinds = overrides.fingerprintKinds ?? [];
@@ -148,15 +147,6 @@ function makeReport(overrides: {
     leadArm: makeRecordedVisitV3(domain, thirdPartyDomains, topEntities, {
       armId: "baseline",
       label: "Baseline visit",
-      conditions: {
-        device: "desktop",
-        gpcEnabled: false,
-        shieldsMode: "off",
-        consentMode: "observe",
-        scrollCheck: true,
-        activeInputProbe: true,
-        policyCheck: true
-      },
       loadOutcome: "ok",
       httpStatus: 200,
       finalUrl: `https://${domain}/`,
@@ -166,19 +156,6 @@ function makeReport(overrides: {
         { name: "scroll-interaction", startedAtMs: 1200, endedAtMs: 2000, status: "completed" },
         { name: "active-input", startedAtMs: 2000, endedAtMs: 2500, status: "completed" }
       ],
-      probes: {
-        network: { status: "complete" },
-        websockets: { status: "complete" },
-        serviceWorkers: { status: "complete" },
-        cookies: { status: "complete" },
-        storage: { status: "complete" },
-        beacons: { status: "complete" },
-        cname: { status: "complete" },
-        fingerprinting: { status: "complete" },
-        keystrokes: { status: "complete" },
-        consent: { status: "complete" },
-        policy: { status: "complete" }
-      },
       websockets: [],
       serviceWorkers: [],
       beacons: overrides.beacons ?? [
@@ -236,29 +213,6 @@ function makeReport(overrides: {
           phase: "active-input"
         }))
       },
-      consent: {
-        mode: "observe",
-        banner: {
-          detected: true,
-          cmp: "OneTrust",
-          hasFirstLayerAccept: true,
-          hasFirstLayerReject: darkPatternScore < 25,
-          hasSettingsEntry: true
-        },
-        interaction: {
-          attempted: false,
-          clicked: false,
-          layer: null
-        },
-        verification: {
-          tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" },
-          gpp: { present: false, applicableSections: [], state: "unavailable" },
-          usp: { present: false, optOutSale: null },
-          googleConsentMode: [],
-          cmpCookies: [],
-          consistency: "unavailable"
-        }
-      },
       policy: {
         url: `https://${domain}/privacy`,
         language: "en",
@@ -291,7 +245,6 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
       canonicalDomain: "alpha.example",
       scannedAt: "2026-11-20T10:00:00.000Z",
       thirdPartyDomains: 5,
-      darkPatternScore: 10
     });
     const rAlphaNew = makeReport({
       reportId: "20261125-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -299,7 +252,6 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
       scannedAt: "2026-11-25T10:00:00.000Z",
       egressRegion: "eu-central",
       thirdPartyDomains: 18,
-      darkPatternScore: 55,
       keystrokeLeaks: 2,
       cnameCloaks: 1,
       serverSideTagging: true,
@@ -311,7 +263,6 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
       scannedAt: "2026-11-25T11:00:00.000Z",
       egressRegion: "us-east",
       thirdPartyDomains: 3,
-      darkPatternScore: 0,
       topEntities: [
         {
           entity: "Google Analytics",
@@ -732,7 +683,6 @@ test("diffScanReportsV3 identifies regressions and improvements accurately", () 
     canonicalDomain: "news.example",
     scannedAt: "2026-11-20T00:00:00.000Z",
     thirdPartyDomains: 10,
-    darkPatternScore: 15,
     keystrokeLeaks: 0,
     cnameCloaks: 0,
     serverSideTagging: false,
@@ -746,7 +696,6 @@ test("diffScanReportsV3 identifies regressions and improvements accurately", () 
     canonicalDomain: "news.example",
     scannedAt: "2026-11-25T00:00:00.000Z",
     thirdPartyDomains: 17,
-    darkPatternScore: 45,
     keystrokeLeaks: 1,
     cnameCloaks: 1,
     serverSideTagging: true,
@@ -1044,22 +993,7 @@ function hookedSqliteIndex(hooks: {
   supportsTransactions?: false;
 }) {
   const sqlite = new DatabaseSync(":memory:");
-  const store = new D1ReportIndexStoreV3({
-    ...(hooks.supportsTransactions === false ? { supportsTransactions: false } : {}),
-    exec: (sql) => {
-      hooks.exec?.(sql);
-      sqlite.exec(sql);
-    },
-    run: (sql, params = []) => {
-      hooks.run?.(sql, params);
-      const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-      return { changes: Number(res.changes ?? 0) };
-    },
-    all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
-      sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
-    first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
-      (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
-  });
+  const store = fixtureReportIndex(sqlite, hooks);
   return { sqlite, store };
 }
 
@@ -1154,23 +1088,14 @@ test("pruneExpiredReports, deleteReportRows, and updateCorpusDigestIfConsistent 
   const blobsDeleted = new Promise<void>((resolve) => {
     releaseBlobs = resolve;
   });
-  const store = new D1ReportIndexStoreV3({
+  const store = fixtureReportIndex(sqlite, {
     supportsTransactions: true,
-    exec: async (sql) => {
-      sqlite.exec(sql);
-    },
-    run: async (sql, params = []) => {
+    async run(sql, params) {
       if (sql.includes("INTO report_beacons") && params[0] === failingIncoming.reportId) {
         if (pauseIncoming) await pauseIncoming;
         throw new Error("beacon insert failed for incoming");
       }
-      const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-      return { changes: Number(res.changes ?? 0) };
-    },
-    all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
-      sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
-    first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
-      (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    }
   });
   try {
     await store.init();
@@ -2939,21 +2864,7 @@ test("two overlapping transactionless (D1) writers cannot publish partial result
 
   const sqlite = new DatabaseSync(":memory:");
   const makeD1Store = (hooks: { beforeRun?: (sql: string) => Promise<void> | void }) =>
-    new D1ReportIndexStoreV3({
-      supportsTransactions: false,
-      exec: async (sql) => {
-        sqlite.exec(sql);
-      },
-      run: async (sql, params = []) => {
-        await hooks.beforeRun?.(sql);
-        const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-        return { changes: Number(res.changes ?? 0) };
-      },
-      all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
-        sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
-      first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
-        (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
-    });
+    fixtureReportIndex(sqlite, { supportsTransactions: false, run: hooks.beforeRun });
 
   try {
     const cleanStore = makeD1Store({});
@@ -3477,25 +3388,7 @@ test("concurrent D1 hydration instances do not fall through to indexReport when 
   const sqlite = new DatabaseSync(":memory:");
   const runSqlPeer: string[] = [];
   const makeD1Store = (hooks: { onSelect?: (sql: string) => void | Promise<void>; onRun?: (sql: string) => void | Promise<void> }) =>
-    new D1ReportIndexStoreV3({
-      supportsTransactions: false,
-      exec: async (sql) => {
-        sqlite.exec(sql);
-      },
-      all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T[]> => {
-        await hooks.onSelect?.(sql);
-        return sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[];
-      },
-      first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T | null> => {
-        await hooks.onSelect?.(sql);
-        return (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null;
-      },
-      run: async (sql: string, params: readonly unknown[] = []): Promise<{ changes: number }> => {
-        await hooks.onRun?.(sql);
-        const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-        return { changes: Number(res.changes ?? 0) };
-      }
-    });
+    fixtureReportIndex(sqlite, { supportsTransactions: false, run: hooks.onRun, select: hooks.onSelect });
 
   try {
     const cleanStore = makeD1Store({});
@@ -4408,7 +4301,12 @@ test("F10: corpus CNAME stats distinguish partial checks from complete and unkno
       stats: { ...stats, measuredCnameSites: 0, sitesWithCnameCloaks: 0, partialCnameSites: 0 }
     });
     assert.match(noneHtml, /CNAME coverage incomplete or unknown/i);
-    assert.doesNotMatch(noneHtml, /0 CNAME-cloaked/);
+    const legacyHtml = renderTsxComponent("app/_components/v3/CorpusSummaryCardsV3.tsx", "CorpusSummaryCardsV3", {
+      stats: { ...stats, measuredCnameSites: 0, sitesWithCnameCloaks: 0,
+        partialNetworkSitesWithCurrentCounts: undefined, sitesWithFirstPartyAnalyticsOnPartialVisits: undefined }
+    });
+    assert.match(legacyHtml, /CNAME coverage incomplete or unknown/i);
+    assert.doesNotMatch(legacyHtml, /0 CNAME-cloaked/);
   } finally {
     sqlite.close();
   }
@@ -4512,24 +4410,13 @@ test("F19: D1ReportIndexStoreV3.init fails closed on transient ALTER TABLE error
   `);
 
   let failFirstAlter = true;
-  const store = new D1ReportIndexStoreV3({
+  const store = fixtureReportIndex(sqlite, {
     supportsTransactions: false,
-    exec: async (sql) => {
+    exec(sql) {
       if (failFirstAlter && /ALTER TABLE reports ADD COLUMN typing_counts_version/i.test(sql)) {
         failFirstAlter = false;
         throw new Error("simulated transient SQLITE_BUSY during ALTER TABLE");
       }
-      sqlite.exec(sql);
-    },
-    all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T[]> => {
-      return sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[];
-    },
-    first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T | null> => {
-      return (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null;
-    },
-    run: async (sql: string, params: readonly unknown[] = []): Promise<{ changes: number }> => {
-      const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-      return { changes: Number(res.changes ?? 0) };
     }
   });
 
@@ -4865,25 +4752,14 @@ test("F20: generation-fenced hydration and shared storage watermarks prevent pau
     releaseOld = resolve;
   });
   const makeSharedD1 = (pauseOnReportInsert: boolean) =>
-    new D1ReportIndexStoreV3({
+    fixtureReportIndex(sharedSqlite, {
       supportsTransactions: false,
-      exec: async (sql) => {
-        sharedSqlite.exec(sql);
-      },
-      all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T[]> => {
-        return sharedSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[];
-      },
-      first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T | null> => {
-        return (sharedSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null;
-      },
-      run: async (sql: string, params: readonly unknown[] = []): Promise<{ changes: number }> => {
+      async run(sql) {
         if (pauseOnReportInsert && pauseOldWriteOnce && sql.startsWith("INSERT OR REPLACE INTO reports")) {
           pauseOldWriteOnce = false;
           signalOldPaused();
           await allowOld;
         }
-        const res = sharedSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-        return { changes: Number(res.changes ?? 0) };
       }
     });
 
@@ -5019,22 +4895,8 @@ test("F03/F10: upgraded and fresh indexes agree with every published seed, with 
     upgClose = () => upgSqlite.close();
     let sqlWriteCount = 0;
     const isWriteSql = (sql: string) => /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP)\b/i.test(sql);
-    const countingStore = new D1ReportIndexStoreV3({
-      supportsTransactions: true,
-      exec: (sql) => {
-        if (isWriteSql(sql)) sqlWriteCount += 1;
-        upgSqlite.exec(sql);
-      },
-      run: (sql, params = []) => {
-        if (isWriteSql(sql)) sqlWriteCount += 1;
-        const r = upgSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-        return { changes: Number(r.changes ?? 0) };
-      },
-      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T[] =>
-        upgSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
-      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T | null =>
-        (upgSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
-    });
+    const countSqlWrite = (sql: string) => { if (isWriteSql(sql)) sqlWriteCount += 1; };
+    const countingStore = fixtureReportIndex(upgSqlite, { exec: countSqlWrite, run: countSqlWrite });
     await countingStore.init();
     sqlWriteCount = 0;
 
@@ -5095,22 +4957,8 @@ test("F03/F10: upgraded and fresh indexes agree with every published seed, with 
     await writeFile(path.join(histDir, "reports", `${histReport.reportId}.json`), histSerialized.serialized, "utf8");
 
     let histWrites = 0;
-    const histStore = new D1ReportIndexStoreV3({
-      supportsTransactions: true,
-      exec: (sql) => {
-        if (isWriteSql(sql)) histWrites += 1;
-        histSqlite.exec(sql);
-      },
-      run: (sql, params = []) => {
-        if (isWriteSql(sql)) histWrites += 1;
-        const r = histSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-        return { changes: Number(r.changes ?? 0) };
-      },
-      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T[] =>
-        histSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
-      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T | null =>
-        (histSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
-    });
+    const countHistoryWrite = (sql: string) => { if (isWriteSql(sql)) histWrites += 1; };
+    const histStore = fixtureReportIndex(histSqlite, { exec: countHistoryWrite, run: countHistoryWrite });
     await histStore.init();
     const histCounts = histStore.expectedChildRowCounts(histSerialized.report);
     await writeFile(
@@ -5430,23 +5278,14 @@ test("F20: two writers sharing transactionless D1 preserve newer corrected bytes
   });
 
   const makeSharedD1 = (pauseBeforeInsert: boolean) =>
-    new D1ReportIndexStoreV3({
+    fixtureReportIndex(sharedSqlite, {
       supportsTransactions: false,
-      exec: async (sql) => {
-        sharedSqlite.exec(sql);
-      },
-      all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T[]> =>
-        sharedSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
-      first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T | null> =>
-        (sharedSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null,
-      run: async (sql: string, params: readonly unknown[] = []): Promise<{ changes: number }> => {
+      async run(sql) {
         if (pauseBeforeInsert && pauseOldD1Once && /INSERT OR REPLACE INTO reports/i.test(sql)) {
           pauseOldD1Once = false;
           signalOldPaused();
           await allowOld;
         }
-        const res = sharedSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-        return { changes: Number(res.changes ?? 0) };
       }
     });
 
@@ -5770,24 +5609,15 @@ test("F20: paused D1 retirement resuming after a newer generation reintroduces t
   let pausedOnce = false;
 
   const makeSharedD1 = (pauseBeforeEntityDelete: boolean) =>
-    new D1ReportIndexStoreV3({
+    fixtureReportIndex(sharedSqlite, {
       supportsTransactions: false,
-      exec: (sql) => {
-        sharedSqlite.exec(sql);
-      },
-      run: async (sql, params = []) => {
+      async run(sql) {
         if (pauseBeforeEntityDelete && !pausedOnce && sql.includes("DELETE FROM report_entities")) {
           pausedOnce = true;
           markV2Paused();
           await v2Gate;
         }
-        const r = sharedSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
-        return { changes: Number(r.changes ?? 0) };
-      },
-      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T[] =>
-        sharedSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
-      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T | null =>
-        (sharedSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+      }
     });
 
   const d1V1 = makeSharedD1(false);

@@ -275,7 +275,8 @@ export function makeRecordedVisitV3(
   domain: string,
   thirdPartyDomains: number,
   entities: ScanArmV3["summary"]["topEntities"],
-  visit: Omit<ScanArmV3, "network" | "cookies" | "storage" | "summary">
+  visit: Omit<ScanArmV3, "network" | "cookies" | "storage" | "summary" | "probes" | "conditions" | "consent"> &
+    Partial<Pick<ScanArmV3, "probes" | "conditions" | "consent">>
 ): ScanArmV3 {
   const template = makeSyntheticArmV3();
   const [own, remote] = template.network;
@@ -337,7 +338,8 @@ export function makeRecordedVisitV3(
     origin: `https://${domain}`, domain, thirdParty: false, area: "localStorage",
     keyOrStore: "settings", valueBytes: 12, phase: "passive-load", entity: null
   }];
-  const arm = { ...visit, network, cookies, storage };
+  const { conditions, probes, consent } = template;
+  const arm = { conditions, probes, consent, ...visit, network, cookies, storage };
   return { ...arm, summary: buildArmSummaryV3({ ...arm, firstPartyDomain: domain }) };
 }
 

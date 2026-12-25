@@ -45,7 +45,6 @@ function makeFixtureReport(opts: {
   scannedAt?: string;
   domain: string;
   thirdPartyDomains: number;
-  darkPatternScore: number;
   keystrokeLeaks?: number;
   cnameCloaks?: number;
   sgtm?: boolean;
@@ -102,15 +101,6 @@ function makeFixtureReport(opts: {
     leadArm: makeRecordedVisitV3(opts.domain, opts.thirdPartyDomains, topEntities, {
       armId: "baseline",
       label: "Baseline visit",
-      conditions: {
-        device: "desktop",
-        gpcEnabled: false,
-        shieldsMode: "off",
-        consentMode: "observe",
-        scrollCheck: true,
-        activeInputProbe: true,
-        policyCheck: true
-      },
       finalUrl: `https://${opts.domain}/`,
       httpStatus: 200,
       loadOutcome: "ok",
@@ -120,19 +110,6 @@ function makeFixtureReport(opts: {
         { name: "scroll-interaction", startedAtMs: 1200, endedAtMs: 1800, status: "completed" },
         { name: "active-input", startedAtMs: 1800, endedAtMs: 2100, status: "completed" }
       ],
-      probes: {
-        network: { status: "complete" },
-        websockets: { status: "complete" },
-        serviceWorkers: { status: "complete" },
-        cookies: { status: "complete" },
-        storage: { status: "complete" },
-        beacons: { status: "complete" },
-        cname: { status: "complete" },
-        fingerprinting: { status: "complete" },
-        keystrokes: { status: "complete" },
-        consent: { status: "complete" },
-        policy: { status: "complete" }
-      },
       websockets: [],
       serviceWorkers: [],
       beacons: [
@@ -194,25 +171,6 @@ function makeFixtureReport(opts: {
           phase: "active-input"
         }))
       },
-      consent: {
-        mode: "observe",
-        banner: {
-          detected: opts.darkPatternScore > 0,
-          cmp: opts.darkPatternScore > 0 ? "OneTrust" : null,
-          hasFirstLayerAccept: opts.darkPatternScore > 0,
-          hasFirstLayerReject: opts.darkPatternScore < 25,
-          hasSettingsEntry: opts.darkPatternScore > 0
-        },
-        interaction: { attempted: false, clicked: false, layer: null },
-        verification: {
-          tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" },
-          gpp: { present: false, applicableSections: [], state: "unavailable" },
-          usp: { present: false, optOutSale: null },
-          googleConsentMode: [],
-          cmpCookies: [],
-          consistency: "unavailable"
-        }
-      },
       policy: {
         url: `https://${opts.domain}/privacy`,
         language: "en",
@@ -242,13 +200,11 @@ test("SARIF 2.1.0 exporter emits valid rules & results for reports and regressio
     reportId: "20261120-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     domain: "app.example",
     thirdPartyDomains: 4,
-    darkPatternScore: 0
   });
   const risky = makeFixtureReport({
     reportId: "20261125-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     domain: "staging.app.example",
     thirdPartyDomains: 14,
-    darkPatternScore: 55,
     keystrokeLeaks: 1,
     cnameCloaks: 1,
     sgtm: true,
@@ -284,7 +240,7 @@ test("SARIF 2.1.0 exporter emits valid rules & results for reports and regressio
 test("Markdown, PDF and SARIF limit an older backend label to the observed first-party request pattern", () => {
   const report = makeFixtureReport({
     reportId: "20261125-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    domain: "app.example", thirdPartyDomains: 3, darkPatternScore: 0, sgtm: true, beaconPii: true
+    domain: "app.example", thirdPartyDomains: 3, sgtm: true, beaconPii: true
   });
   const [beacon] = report.leadArm.beacons;
   beacon.platform = "Legacy sGTM server";
@@ -310,7 +266,7 @@ test("Markdown, PDF and SARIF limit an older backend label to the observed first
 test("policy exports quote the redacted excerpt without endorsing its category or inferring a missing disclosure", () => {
   const report = makeFixtureReport({
     reportId: "20261125-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    domain: "app.example", thirdPartyDomains: 3, darkPatternScore: 0, extraEntity: "Criteo"
+    domain: "app.example", thirdPartyDomains: 3, extraEntity: "Criteo"
   });
   const policy = report.leadArm.policy!;
   policy.claims = [{ kind: "honors-gpc", quote: "GPC applies in some regions. <b>Details</b> https://example.org/help?secret=yes" }];
@@ -339,7 +295,7 @@ test("policy exports quote the redacted excerpt without endorsing its category o
 test("Markdown and print separate configured GPC, consent activation, signals and unknown storage sizes", () => {
   const report = makeFixtureReport({
     reportId: "20261125-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    domain: "app.example", thirdPartyDomains: 3, darkPatternScore: 10
+    domain: "app.example", thirdPartyDomains: 3
   });
   const arm = report.leadArm;
   arm.network = [];
@@ -386,7 +342,6 @@ test("evaluateFailOnRulesV3 enforces every CI privacy gate cleanly", () => {
     reportId: "20261120-11111111111111111111111111111111",
     domain: "shop.example",
     thirdPartyDomains: 3,
-    darkPatternScore: 0
   });
   assert.deepEqual(
     evaluateFailOnRulesV3(clean, null, [
@@ -404,7 +359,6 @@ test("evaluateFailOnRulesV3 enforces every CI privacy gate cleanly", () => {
     reportId: "20261125-22222222222222222222222222222222",
     domain: "shop.example",
     thirdPartyDomains: 15,
-    darkPatternScore: 45,
     keystrokeLeaks: 1,
     cnameCloaks: 1,
     sgtm: true,
@@ -431,7 +385,6 @@ test("verifyReportV3Json passes redacted reports and rejects unredacted secrets"
     reportId: "20261125-33333333333333333333333333333333",
     domain: "verify.example",
     thirdPartyDomains: 4,
-    darkPatternScore: 0
   });
   const res = verifyReportV3Json(JSON.stringify(clean));
   assert.equal(res.ok, true, res.issues.join("; "));
@@ -451,7 +404,6 @@ test("a comparison arm that is not an object is a schema issue, not a thrown Typ
     reportId: "20261125-34343434343434343434343434343434",
     domain: "verify.example",
     thirdPartyDomains: 4,
-    darkPatternScore: 0
   });
   for (const arm of [null, "arm", 7, []]) {
     const broken = { ...structuredClone(clean), comparisonArms: [arm] };
@@ -468,7 +420,7 @@ test("typing totals must agree with retained rows in each visit under both count
   for (const rows of [0, 1]) {
     const report = makeFixtureReport({
       reportId: "20261216-11112222333344445555666677778888",
-      domain: "shop.example", thirdPartyDomains: 2, darkPatternScore: 0, keystrokeLeaks: rows
+      domain: "shop.example", thirdPartyDomains: 2, keystrokeLeaks: rows
     });
     const variant = structuredClone(report.leadArm);
     variant.armId = "gpc-enabled";
@@ -497,7 +449,7 @@ test("typing totals must agree with retained rows in each visit under both count
 test("verification checks the fingerprint observations consumed by readers on both visits", () => {
   const report = makeFixtureReport({
     reportId: "20261216-22223333444455556666777788889999",
-    domain: "shop.example", thirdPartyDomains: 2, darkPatternScore: 0, fingerprinting: true
+    domain: "shop.example", thirdPartyDomains: 2, fingerprinting: true
   });
   const variant = structuredClone(report.leadArm);
   variant.armId = "gpc-enabled";
@@ -534,7 +486,7 @@ test("diff refuses a baseline with an unsupported typing count before it can pro
   t.after(() => rm(dir, { recursive: true, force: true }));
   const base = makeFixtureReport({
     reportId: "20261216-33334444555566667777888899990000",
-    domain: "shop.example", thirdPartyDomains: 2, darkPatternScore: 0
+    domain: "shop.example", thirdPartyDomains: 2
   });
   const before = path.join(dir, "before.json");
   const after = path.join(dir, "after.json");
@@ -566,13 +518,11 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
       reportId: "20261120-44444444444444444444444444444444",
       domain: "shop.example",
       thirdPartyDomains: 5,
-      darkPatternScore: 10
     });
     const staging = makeFixtureReport({
       reportId: "20261125-55555555555555555555555555555555",
       domain: "staging.shop.example",
       thirdPartyDomains: 12,
-      darkPatternScore: 45,
       keystrokeLeaks: 1,
       extraEntity: "Criteo"
     });
@@ -722,14 +672,12 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
       reportId: "20261120-aaaa1111111111111111111111111111",
       domain: "shop.example",
       thirdPartyDomains: 5,
-      darkPatternScore: 10,
       keystrokeLeaks: 1
     });
     const zeroFieldsCurrent = makeFixtureReport({
       reportId: "20261125-bbbb2222222222222222222222222222",
       domain: "shop.example",
       thirdPartyDomains: 5,
-      darkPatternScore: 10,
       keystrokeLeaks: 0
     });
     zeroFieldsCurrent.leadArm.keystrokes.fieldsTyped = 0;
@@ -756,7 +704,7 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
     assert.equal(diffCode, 3, `Expected exit code 3 for unevaluable baseline diff, got ${diffCode}`);
     assertPageMatchV3(stdout, /#### Insufficient Evidence/);
     assertPageMatchV3(stdout, /typed into 0 fields/i);
-    assertPageNoMatchV3(stdout, /No privacy regressions detected relative to baseline\./);
+    assertPageNoMatchV3(stdout, /No regression rule fired for this pair of visits\./);
     assertPageMatchV3(stderr, /insufficient evidence/i);
 
     // 2. Reverse order (0 fields -> leak) with sbl diff --fail-on-regression also exits 3 (insufficient evidence)
@@ -911,7 +859,6 @@ test("runSblCli --allow-loopback keeps the proxy path and does not pass allowLoo
     reportId: "20261203-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     domain: "127.0.0.1",
     thirdPartyDomains: 0,
-    darkPatternScore: 0
   });
   const code = await runSblCli(["scan", "http://127.0.0.1:4321/", "--allow-loopback", "--format", "json"], {
     scanImpl: async (_req, deps) => {
@@ -934,13 +881,11 @@ test("regression gate exits 0 on a cookies-only comparability gap while exiting 
       reportId: "20261203-d0000000000000000000000000000001",
       domain: "shop.example",
       thirdPartyDomains: 3,
-      darkPatternScore: 0
     });
     const cookiesGapCurrent = makeFixtureReport({
       reportId: "20261203-d0000000000000000000000000000002",
       domain: "shop.example",
       thirdPartyDomains: 3,
-      darkPatternScore: 0
     });
     cookiesGapCurrent.scannedAt = "2026-12-03T13:00:00.000Z";
     cookiesGapCurrent.leadArm.probes.cookies = {
@@ -953,7 +898,6 @@ test("regression gate exits 0 on a cookies-only comparability gap while exiting 
       reportId: "20261203-d0000000000000000000000000000003",
       domain: "shop.example",
       thirdPartyDomains: 3,
-      darkPatternScore: 0
     });
     keystrokesGapCurrent.scannedAt = "2026-12-03T13:00:00.000Z";
     keystrokesGapCurrent.leadArm.probes.keystrokes = {
@@ -1032,7 +976,7 @@ test("sbl diff refuses a --format value it cannot write, in the scan command's w
       [beforePath, "20261206-f0000000000000000000000000000001"],
       [afterPath, "20261206-f0000000000000000000000000000002"]
     ]) {
-      const report = makeFixtureReport({ reportId, domain: "shop.example", thirdPartyDomains: 3, darkPatternScore: 0 });
+      const report = makeFixtureReport({ reportId, domain: "shop.example", thirdPartyDomains: 3 });
       await writeFile(file, JSON.stringify(report), "utf8");
     }
     const run = async (argv: string[]) => {
@@ -1103,7 +1047,6 @@ test("sbl verify rejects reports missing leadArm.conditions or required summary 
       reportId: "20261209-f1000000000000000000000000000001",
       domain: "shop.example",
       thirdPartyDomains: 4,
-      darkPatternScore: 0
     });
 
     const missingConditions = structuredClone(base) as unknown as Record<string, Record<string, unknown>>;
@@ -1172,13 +1115,11 @@ test("CLI protects baseline from aliased --save-report, keeps --index local, for
       reportId: "20261210-c1000000000000000000000000000001",
       domain: "shop.example",
       thirdPartyDomains: 2,
-      darkPatternScore: 0
     });
     const fresh = makeFixtureReport({
       reportId: "20261210-c1000000000000000000000000000002",
       domain: "shop.example",
       thirdPartyDomains: 3,
-      darkPatternScore: 0,
       keystrokeLeaks: 1
     });
     const baselinePath = path.join(dir, "baseline.json");
@@ -1369,7 +1310,6 @@ test("sbl verify rejects missing nested structures that would crash summary or d
       reportId: "20261210-d1000000000000000000000000000001",
       domain: "shop.example",
       thirdPartyDomains: 2,
-      darkPatternScore: 0
     });
     const validPath = path.join(dir, "valid.json");
     await writeFile(validPath, `${JSON.stringify(base, null, 2)}\n`, "utf8");
@@ -1445,7 +1385,6 @@ test("sbl verify rejects missing nested structures that would crash summary or d
       reportId: "20261210-d2000000000000000000000000000001",
       domain: "shop.example",
       thirdPartyDomains: 2,
-      darkPatternScore: 0,
       cnameCloaks: 0
     });
     prevVisit.leadArm.probes.cname = { status: "partial", reason: "dns-lookup-failures", omittedCount: 1 };
@@ -1463,7 +1402,6 @@ test("sbl verify rejects missing nested structures that would crash summary or d
       reportId: "20261210-d2000000000000000000000000000002",
       domain: "shop.example",
       thirdPartyDomains: 2,
-      darkPatternScore: 0,
       cnameCloaks: 1
     });
     currVisit.leadArm.policy = {
@@ -1504,7 +1442,6 @@ test("F11 and F12: verify rejects conflicting or canonical-hash manifests and ma
       reportId: "20261210-f1100000000000000000000000000001",
       domain: "verify-strict.example",
       thirdPartyDomains: 2,
-      darkPatternScore: 0
     });
     const rawJson = `${JSON.stringify(base, null, 2)}\n`;
     const reportPath = path.join(dir, `${base.reportId}.json`);
@@ -1591,7 +1528,8 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     };
   };
 
-  // Helper matching app/site-behavior-app.tsx's exact upload path (bounded strict parse, no header sniff).
+  // Mirrors the app's upload size limit and strict parse. The browser smoke in
+  // scripts/smoke-static-site.mjs uses uploadHomeReport to exercise the real handler.
   const openUploadedReport = async (file: Pick<File, "size" | "arrayBuffer">): Promise<{ kind: "v3"; report: ScanReportV3 } | { kind: "other"; payload: unknown }> => {
     const contents = await readClientFileText(file, {
       label: "This report JSON",
@@ -1616,7 +1554,6 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     reportId: "20261210-f2200000000000000000000000000001",
     domain: "large-import.example",
     thirdPartyDomains: 2,
-    darkPatternScore: 0
   });
   base.leadArm.gpcPageReadback = false;
   // The size fixture replaces the entire trace with script requests.
@@ -2309,7 +2246,7 @@ process.exit(0);
 });
 
 test("changing the typing counting rule cannot create an improvement or regression", () => {
-  const options = { domain: "typing.example", thirdPartyDomains: 2, darkPatternScore: 0 };
+  const options = { domain: "typing.example", thirdPartyDomains: 2 };
   const older = makeFixtureReport({ ...options, reportId: "20261210-e1000000000000000000000000000001", keystrokeLeaks: 2 });
   const current = makeFixtureReport({ ...options, reportId: "20261210-e1000000000000000000000000000002", keystrokeLeaks: 1 });
   current.scannedAt = "2026-12-10T13:00:00.000Z";
@@ -2333,14 +2270,12 @@ test("documented V1 typing diff rule compares leak counts while --fail-on keystr
     reportId: "20261210-f24a0000000000000000000000000001",
     domain: "typing-swap.example",
     thirdPartyDomains: 2,
-    darkPatternScore: 0,
     keystrokeLeaks: 1
   });
   const current = makeFixtureReport({
     reportId: "20261210-f24b0000000000000000000000000002",
     domain: "typing-swap.example",
     thirdPartyDomains: 2,
-    darkPatternScore: 0,
     keystrokeLeaks: 1
   });
   current.scannedAt = "2026-12-10T13:00:00.000Z";
