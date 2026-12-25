@@ -315,7 +315,10 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("Inspect "));
     await button("Clear and start over").click();
     assert.equal(await input.inputValue(), "");
-    assert.ok(await input.evaluate(el => el === document.activeElement));
+    // Clearing a result remounts the form. Focus must survive that
+    // transition without another click or carrying over authorization.
+    assert.ok(await input.evaluate(el => el.matches(":enabled:focus")), "the new website field did not receive focus on reset");
+    assert.equal(await permission.isChecked(), false);
     assert.ok(await button("Start investigation").isDisabled());
     await width();
     mode = "invalid";
