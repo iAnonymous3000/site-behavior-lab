@@ -6,12 +6,12 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { staticAssetPath } from "@/app/client-runtime";
 import { SiteChrome } from "@/app/_components/site-chrome";
-import { ReportViewV3 } from "@/app/_components/v3/ReportViewV3";
+import { Permalink } from "./permalink";
 import styles from "@/app/v3/v3.module.css";
 import { publicLibraryUrl, siteBaseUrl, sitePagesBasePath, siteUrl } from "@/lib/site-url";
 import { readStatusManifestV3 } from "@/lib/status-snapshot";
 import { qualifyPageSubjectV3 } from "@/lib/v3/page-subject";
-import { sharePageValuesV3 } from "@/lib/v3/report-page-props";
+import { packPageReportV3 } from "@/lib/v3/report-page-props";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { storedReportV3Digest } from "@/lib/v3/redaction";
 import { isReportLiveV3 } from "@/lib/v3/report-expiry";
@@ -163,7 +163,7 @@ export default async function V3ReportPage(context: {
             <li aria-current="page">{report.canonicalDomain}</li>
           </ol>
         </nav>
-        <ReportViewV3 approvedUse={REPORT_USE_PARAGRAPH} report={sharePageValuesV3(report)} expiresAt={expiresAt} publishedFiles={saved.files} />
+        <Permalink approvedUse={REPORT_USE_PARAGRAPH} report={packPageReportV3(report)} expiresAt={expiresAt} publishedFiles={saved.files} />
       </div>
     </SiteChrome>
   );

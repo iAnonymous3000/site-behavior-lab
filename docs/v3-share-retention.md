@@ -75,6 +75,32 @@ Permanent corpus entries and local CLI archives consume no slots. Published
 examples, historical reports and correction records retain their separate
 publication and removal rules.
 
+### Large report pages
+
+The server renders a report from the public projection. When at least 32
+requests have the same ordered keys, the page sends the keys once and a
+column of values for each. The browser reconstructs the original rows
+before displaying them. The page rejects truncated columns.
+Mixed shapes travel as rows. This saves page bytes without another fetch
+for a private link. Storage, the JSON download and its digest are unchanged.
+
+A local test of the December 19 NPR and WebMD examples compared the
+production build at `f6d22825` with only this transport change. In Chromium,
+use a fresh 390 × 830 mobile context with cache disabled, 4× CPU slowdown,
+150 ms latency and 200,000 download bytes per second. Click Cookies on the
+first animation frame after the tab appears. Stop once its panel exists
+and the tab is selected. Alternate builds in the order B A A B A B B A
+(B uses columns). The four-run medians per build were:
+
+| Saved example | Encoded HTML bytes, before → after | Click to selected panel, before → after |
+| --- | ---: | ---: |
+| NPR | 152,932 → 124,973 | 2,792 → 2,608 ms |
+| WebMD | 147,059 → 120,088 | 2,781 → 2,625 ms |
+
+Scripts grew by 295 encoded bytes on both pages. An early click still
+waited over two seconds. These controlled observations do not predict
+timing on a physical phone or in a deployed region.
+
 ## Storage and cleanup
 
 Keep the blob store private and serve links through the scanner. Do not

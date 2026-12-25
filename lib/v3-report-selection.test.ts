@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { sharePageValuesV3 } from "./v3/report-page-props";
+import { packPageReportV3, sharePageValuesV3, unpackPageReportV3 } from "./v3/report-page-props";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
@@ -209,6 +209,37 @@ test("permalink props preserve every byte of the JSON projection for every publi
     const report = toPublicScanReportV3(raw);
     const bytes = JSON.stringify(report);
     assert.equal(JSON.stringify(sharePageValuesV3(report)), bytes, reportId);
+    const payload = packPageReportV3(report);
+    const expanded = unpackPageReportV3(JSON.parse(JSON.stringify(payload)));
+    assert.equal(JSON.stringify(expanded) === bytes, true, reportId);
+    assert.equal(JSON.stringify(unpackPageReportV3(payload)) === bytes, true, reportId);
     assert.equal(JSON.stringify(report), bytes, reportId);
   }
+});
+
+test("permalink transport keeps mixed row shapes intact and rejects a truncated column", () => {
+  const report = makeSyntheticReportV3();
+  const row = report.leadArm.network[1];
+  report.leadArm.network = Array.from({ length: 50 }, (_, i) => ({ ...row, id: i + 1 }));
+  const packed = packPageReportV3(report);
+  const columns = packed.leadArm.network;
+  assert.ok(!Array.isArray(columns));
+  assert.equal(JSON.stringify(unpackPageReportV3(packed)), JSON.stringify(report));
+  columns.values[1].pop();
+  assert.throws(() => unpackPageReportV3(packed), /Incomplete request table/);
+  columns.values.forEach(column => { column.length = 49; });
+  assert.throws(() => unpackPageReportV3(packed), /Incomplete request table/);
+  columns.count = 49;
+  const original = columns.keys[1];
+  columns.keys[1] = columns.keys[0];
+  assert.throws(() => unpackPageReportV3(packed), /Incomplete request table/);
+  columns.values.pop();
+  columns.keys[1] = original;
+  assert.throws(() => unpackPageReportV3(packed), /Incomplete request table/);
+  const [head, ...tail] = report.leadArm.network;
+  const { id, ...rest } = head;
+  report.leadArm.network = [{ ...rest, id }, ...tail];
+  const mixed = packPageReportV3(report);
+  assert.ok(Array.isArray(mixed.leadArm.network));
+  assert.equal(JSON.stringify(unpackPageReportV3(mixed)), JSON.stringify(report));
 });
