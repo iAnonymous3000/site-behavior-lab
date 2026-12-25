@@ -1,5 +1,11 @@
 # Instrument repeatability, study 2. Declared 2026-08-21
 
+> **Status update, December 25, 2026.** This study has no observations.
+> Changes `2bffb6d1` and `bc502204` retired the workflow and instrument
+> named below. The current v3 driver produces different evidence. Leave
+> the study uncollected or declare a new design before any collection.
+> The original declaration follows unchanged.
+
 **Status: design declared, frame not yet fixed, not collected.** No scan in this
 study has run. Two things must land before collection begins: the frame file
 (below) and the instrument extension (below). Both are named here so that

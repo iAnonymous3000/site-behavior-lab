@@ -67,5 +67,6 @@ test("the research analysis imports this implementation rather than restating it
   );
   assert.doesNotMatch(research, /function clusterInterval/);
   // Wilson moved to the same home; the research script keeps only an alias.
-  assert.doesNotMatch(research, /function wilson(Interval)?\s*\(/);
+  assert.doesNotMatch(research, /\bfunction\s+wilson\w*\s*\(/i);
+  assert.match(research, /const lower = wilson\(arm\.filter\(cnameScoreable\)\.length, arm\.length\)\.lo;/);
 });

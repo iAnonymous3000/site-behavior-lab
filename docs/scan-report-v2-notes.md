@@ -4,6 +4,14 @@ The [approved RFC](scan-report-v2-rfc.md) records the original design and
 the published schema errata. The release manifest pins its exact bytes.
 Keep later guidance here unless the maintainer approves a new disposition.
 
+## Erratum E2
+
+The [approved erratum](scan-report-v2-rfc.md) is the correction for
+release 1.0. Its body still describes the proposal as pending. The
+[release decision](../RELEASE_READINESS.json) for `reportRevisionR3`
+on August 2, 2026 selected `no-r3-for-1.0`. A third revision was
+deferred. The r1 and r2 schema bytes remain frozen.
+
 ## Handling published reports
 
 **Superseded guidance in RFC section 9.6.** Do not re-redact published

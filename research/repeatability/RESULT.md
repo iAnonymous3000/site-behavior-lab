@@ -46,6 +46,16 @@ Relative spread `(max - min) / mean` across the three repeats of one page:
 | catalogued tracking-service requests | 7/20 | 3.2% | 9.0% | 10.1% |
 | third-party cookies | 14/20 | 0.0% | 21.8% | 34.8% |
 
+> **Reading zero counts, December 25, 2026.** The table counts three
+> zero readings on a page as identical with 0% spread. The formula alone
+> is undefined there. This applies to zero pages for third-party requests,
+> three for catalogued tracking-service requests and four for third-party
+> cookies. Restricting each metric to pages with at least one nonzero
+> reading gives identical counts on 8 of 20, 4 of 17 and 10 of 16 pages,
+> respectively. Median tracker spread becomes 3.5%. The original medians
+> use the upper middle observation for an even number of pages. These
+> calculations use the [same 60 observations](results.json).
+
 Detector outcome agreement across the three repeats of one page:
 
 | detector | agreed |

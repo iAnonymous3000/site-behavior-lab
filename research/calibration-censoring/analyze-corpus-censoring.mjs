@@ -184,25 +184,10 @@ const cnameScoreable = (r) => cnameStageFinished(r) && cnameInputsComplete(r);
 /** Stage finished but inputs truncated: a prediction of unknown completeness. */
 const cnameIndeterminate = (r) => cnameStageFinished(r) && !cnameInputsComplete(r);
 
-// Extracted to scripts/cluster-interval-lib.mjs beside clusterInterval; the
-// byte-exact findings reproduction below proves the extraction changed nothing.
+// Use the same Wilson interval for observed rates and conservative sizing.
 const wilson = wilsonInterval;
 
-// Extracted to scripts/cluster-interval-lib.mjs so the reliability sweep's
-// loss bound uses the identical method; the byte-exact reproduction of the
-// committed findings below is the proof the extraction changed nothing.
-// (imported at the top of this file)
-
 const pct = (x) => (x === null ? "n/a" : `${(x * 100).toFixed(1)}%`);
-
-/** Wilson bounds on an observed rate, for sizing that does not assume the point estimate. */
-function wilsonBounds(k, n, z = 1.96) {
-  if (n === 0) return { lo: 0, hi: 1 };
-  const p = k / n, d = 1 + (z * z) / n;
-  const c = (p + (z * z) / (2 * n)) / d;
-  const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
-  return { lo: Math.max(0, c - h), hi: Math.min(1, c + h) };
-}
 
 function rateRow(label, items, predicate) {
   const k = items.filter(predicate).length, n = items.length;
@@ -402,8 +387,8 @@ for (const point of OPERATING_POINTS) {
       // For C: references unknown, and references obtained. Obtaining a
       // reference REVEALS the composition of the missing rows; it does not make
       // that composition balanced. Prospective sizing must therefore bound over
-      // the composition, so the "obtained" row takes the WORST of
-      // all-present / all-absent / balanced rather than assuming balance.
+      // every integer allocation of the missing cases. The "obtained"
+      // row uses the worst of those compositions.
       const scenarios = POLICIES[policyId].admitsIndeterminate
         ? [
             { label: "refs unknown, worst composition", mode: "including-unknown-reference" },
@@ -443,7 +428,7 @@ say(`  PER-CASE WILSON BOUND and therefore an iid-only diagnostic: this arm has`
 say(`  ${armClusterCount} clusters, so it is NOT a defensible design lower bound, only an`);
 say(`  indication that sizing on the point estimate assumes what is not pinned down.`);
 {
-  const lower = wilsonBounds(arm.filter(cnameScoreable).length, arm.length).lo;
+  const lower = wilson(arm.filter(cnameScoreable).length, arm.length).lo;
   for (const N of [350, 500]) {
     const r = simulatePolicy({
       policy: "bounded-censoring-with-sensitivity-analysis",

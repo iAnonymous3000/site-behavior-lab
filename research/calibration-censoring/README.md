@@ -1,11 +1,11 @@
 # Calibration censoring policy: decision package
 
-Evidence for a named decision on
-`RELEASE_READINESS.json → calibrationCensoringPolicy`, whose only currently
-supported selection is `complete-case-only-zero-censoring`. That entry already
-carries the assessment "near-unsatisfiable on the open web (pilot capture
-failure: 37.5%)", and this package measures what the alternatives would actually
-yield.
+The [technical decision](../../docs/calibration-censoring-policy-decision.md)
+was approved on August 25, 2026. The
+[release record](../../RELEASE_READINESS.json) selects
+`per-detector-censoring-assignments-v1`. The analysis below compares
+alternatives to the previous global zero-censoring rule. It records the
+evidence used for that decision and does not authorize collection.
 
 Reproduce with:
 
@@ -219,7 +219,8 @@ a study runs. That is reducible rather than circular:
 ## Not settled here
 
 - Reference availability, which is an independent-reviewer question.
-- Whether the 12-host lookup cap should become a bounded work queue. It fired
+- Whether the 10-host lookup cap (`MAX_CNAME_LOOKUPS` in the historical
+  [scanner](../../lib/scanner.ts)) should become a bounded work queue. It fired
   once in the arm (`cname-uncloaking: partial(evidence-cap-reached) = 1`), so it
   is not currently a yield problem, but cap-exceeded must publish as "no
   measurement", never "not detected".
