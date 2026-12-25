@@ -220,7 +220,11 @@ isolated, disposable environment for untrusted pages.
 Exit code 3 means the file was saved with a gap in the load, request
 capture, scroll step or script samples. Exit code 0 checks those same
 conditions only. Inspect the other probes separately. Exit code 1 means
-the command failed.
+the command failed. An interrupted visit may leave no recording. If the
+final hard link fails, the command prints the name and SHA-256 digest of
+the completed, private `.sbl-*.tmp` file in the output directory. Check that
+digest before moving it to a new private JSON file. A forced exit may leave
+an incomplete temporary file without a digest.
 
 Open the resulting `sbl-local-visit/1` file in the viewer and check the
 printed file digest. It wraps one reduced v3 report and two script activity

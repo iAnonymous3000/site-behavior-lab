@@ -93,7 +93,7 @@ export class LocalScriptRecorder {
 }
 
 export async function recordCommand(
-  args: string[], deps: SblCliDeps, out: (text: string) => void, err: (text: string) => void
+  args: string[], deps: SblCliDeps, out: (text: string) => void, err: (text: string) => void, signal: AbortSignal
 ) {
   const [url, flag, target] = args;
   if (args.length !== 3 || flag !== "--output" || !target || target.startsWith("-") || !target.endsWith(".json")) {
@@ -114,10 +114,11 @@ export async function recordCommand(
     const { scanSiteV3, closeSharedBrowserV3 } = await import("../scanner");
     const capture = new LocalScriptRecorder();
     const scan = deps.scanImpl ?? scanSiteV3;
+    signal.throwIfAborted();
     const report = await scan({
       url, device: "desktop", acquisition: "cli", comparisons: [], consentMode: "observe",
       activeInputProbe: false, policyCheck: false, scrollCheck: true, gpcEnabled: false, shieldsMode: "off"
-    }, { disableBrowserRetry: true, localScriptProbe: capture })
+    }, { signal, cliHandlesSignals: true, disableBrowserRetry: true, localScriptProbe: capture })
       .finally(deps.closeBrowserImpl ?? closeSharedBrowserV3);
     const arm = report.leadArm;
     // The ordinary network stack can independently contain names even
@@ -152,7 +153,7 @@ export async function saveLocalCase(
 ) {
   const destination = path.resolve(target);
   const staging = path.join(path.dirname(destination), ".sbl-" + randomUUID() + ".tmp");
-  let created = false;
+  let removeStaging = false;
   try {
     const exists = await lstat(destination).catch(e => {
       if (e?.code === "ENOENT") return null;
@@ -160,7 +161,7 @@ export async function saveLocalCase(
     });
     if (exists) { err("Choose a new file. The destination already exists.\n"); return 1; }
     const file = await open(staging, "wx", 0o600);
-    created = true;
+    removeStaging = true;
     let bytes: Buffer;
     let incomplete: boolean;
     let summary: string;
@@ -171,14 +172,26 @@ export async function saveLocalCase(
     } finally {
       await file.close();
     }
-    await link(staging, destination);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    try {
+      await link(staging, destination);
+    } catch (error) {
+      // The synced file is now the only complete copy. Leave its mode and
+      // random name intact. Never echo the destination or a raw OS error.
+      removeStaging = false;
+      const reason = (error as NodeJS.ErrnoException).code === "EEXIST"
+        ? "Another file took the destination." : "Could not link the recording at the destination.";
+      err(`${reason} Recover the private recording from ${path.basename(staging)} in the output folder.\n` +
+        summary + "SHA-256 " + digest + "\n");
+      return 1;
+    }
     out("Saved a private local recording. Review coverage gaps before drawing conclusions.\n" + summary +
-      "SHA-256 " + createHash("sha256").update(bytes).digest("hex") + "\n");
+      "SHA-256 " + digest + "\n");
     return incomplete ? 3 : 0;
   } catch {
     err("Could not save this recording. Check the target, Chromium installation and local output directory.\n");
     return 1;
   } finally {
-    if (created) await unlink(staging).catch(() => err("Check the output folder for a remaining private .sbl-*.tmp file.\n"));
+    if (removeStaging) await unlink(staging).catch(() => err("Check the output folder for a remaining private .sbl-*.tmp file.\n"));
   }
 }

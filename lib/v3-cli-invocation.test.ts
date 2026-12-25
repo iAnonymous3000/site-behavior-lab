@@ -177,3 +177,29 @@ test("a passing new-entities check names its narrower scope without changing the
   assert.match(note, /filter lists changed/);
   assert.ok(r.stderr.includes(note));
 });
+
+test("interrupted scans and recordings stop the visit and release signal listeners and staging files", async t => {
+  const dir = await temp(t);
+  const target = path.join(dir, "case.json");
+  for (const command of ["scan", "record"]) {
+    for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+      const listeners = process.listenerCount(name);
+      let closed = 0;
+      let aborted = false;
+      const r = await run([command, scan[1], command === "scan" ? "--save-report" : "--output", target], {
+        scanImpl: async (_, deps) => {
+          process.emit(name, name);
+          aborted = deps?.signal?.aborted === true;
+          throw new Error("Interrupted");
+        },
+        closeBrowserImpl: async () => { closed++; }
+      });
+      assert.equal(r.code, 1);
+      assert.equal(aborted, true);
+      assert.equal(closed, 1);
+      assert.match(r.stderr, /interrupt/i);
+      assert.equal(process.listenerCount(name), listeners);
+      assert.deepEqual(await readdir(dir), []);
+    }
+  }
+});

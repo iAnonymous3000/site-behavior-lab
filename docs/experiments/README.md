@@ -127,6 +127,13 @@ Exit 0 means no flagged capture gaps, 3 means a case with incomplete
 observations and 1 means an invalid invocation or a failed operation.
 Review the saved case even after exit 0.
 
+A profile timeout preserves earlier visits. Interrupt once to stop the run.
+After browser startup the recorder can finish a partial case, marking
+unfinished visits as closed. A forced exit may prevent saving it.
+If the final link fails, exit 1 names the complete private `.sbl-*.tmp`
+file in the output folder. Check its SHA-256 digest against the one
+printed before moving it to a new private JSON file.
+
 ### Decide what to vary
 
 - `default`, `gpc` and `dnt` run without settings actions. GPC and DNT

@@ -197,6 +197,24 @@ function terminalField(value: unknown): string {
   return String(value).replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, "�");
 }
 
+/** Abort before Chromium disconnects. Otherwise a requested stop can look
+ * like a crash and cause a second visit. Keep listeners through cleanup. */
+async function withVisitSignals(err: (s: string) => void, run: (signal: AbortSignal) => Promise<number>) {
+  const stop = new AbortController();
+  const interrupt = () => {
+    if (stop.signal.aborted) return;
+    stop.abort(new Error("Visit interrupted by the operator."));
+    err("Interrupted. Stopping visits and finishing local cleanup.\n");
+  };
+  const names = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const name of names) process.once(name, interrupt);
+  try {
+    return await run(stop.signal);
+  } finally {
+    for (const name of names) process.off(name, interrupt);
+  }
+}
+
 export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}): Promise<number> {
   const out = deps.stdout ?? ((s: string) => process.stdout.write(s));
   const err = deps.stderr ?? ((s: string) => process.stderr.write(s));
@@ -211,11 +229,13 @@ export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}):
   }
 
   const [command, ...rest] = argv;
-  if (command === "scan") return handleScanCommand(rest, deps, out, err);
-  if (command === "journey") return (await import("./journey")).journeyCommand(rest, out, err);
+  if (command === "scan") return withVisitSignals(err, signal => handleScanCommand(rest, deps, out, err, signal));
+  if (command === "journey") return withVisitSignals(err, async signal =>
+    (await import("./journey")).journeyCommand(rest, out, err, signal));
   if (command === "findings") return (await import("./journey")).findingsCommand(rest, out, err);
   if (command === "evidence-mcp") return (await import("./private-mcp")).privateMcpCommand(rest, err);
-  if (command === "record") return (await import("./record")).recordCommand(rest, deps, out, err);
+  if (command === "record") return withVisitSignals(err, async signal =>
+    (await import("./record")).recordCommand(rest, deps, out, err, signal));
   if (command === "diff") return handleDiffCommand(rest, out, err);
   if (command === "repeat") return handleRepeatCommand(rest, out, err);
   if (command === "summary") return handleSummaryCommand(rest, out, err);
@@ -230,7 +250,8 @@ async function handleScanCommand(
   args: string[],
   deps: SblCliDeps,
   out: (s: string) => void,
-  err: (s: string) => void
+  err: (s: string) => void,
+  signal: AbortSignal
 ): Promise<number> {
   const url = args[0] && !args[0].startsWith("-") ? args[0] : "";
   if (!url) {
@@ -426,11 +447,14 @@ async function handleScanCommand(
       err("Cannot prepare output. Choose file paths with writable parent directories. No visit started.\n");
       return 1;
     }
+    signal.throwIfAborted();
     const report = await scanFn(req, {
+      signal, cliHandlesSignals: true,
       ...(comparisonScenario ? { comparisonScenario } : {}),
       ...(allowLoopback ? { allowTargetLoopback: true } : {}),
       ...(typingScenario ? { typingScenario } : {})
     });
+    signal.throwIfAborted();
     if (report.leadArm.loadOutcome !== "ok") {
       err(`Lead visit: ${formatLoadOutcomeV3(report.leadArm.loadOutcome)}. Review coverage before interpreting results.\n`);
     }

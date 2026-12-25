@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
+import { chromium } from "playwright";
+import * as publicProxy from "./public-scan-proxy";
+import * as urlSafety from "./url-safety";
 import { runSblCli } from "./v3/cli";
+import { runJourney } from "./v3/journey/run";
+import * as trace from "./v3/journey/trace";
 import { openInvestigation, openInspectionFile } from "./v3/inspect";
 import { design, parsePlan, passivePlan, planSha256 } from "./v3/journey/plan";
 import { JOURNEY, readJourney, type Journey } from "./v3/journey/evidence";
@@ -274,4 +279,60 @@ test("local v2 can disclose a partial or redirected independent beacon without e
   start.gaps.pop();
   scroll.complete = false;
   assert.throws(() => readJourney(file));
+});
+
+test("a stop during the second page retains the first response, with every unvisited page accounted for", async t => {
+  const plan = passivePlan(["https://sample.example/", "https://sample.example/second"], 1);
+  t.mock.method(urlSafety, "assertPublicHttpUrl", async () => {});
+  t.mock.method(publicProxy, "startPublicScanProxy", async () => ({
+    server: "http://127.0.0.1:1",
+    getDiagnostics: () => ({ trafficBudget: {}, responseByteBudget: {}, uploadByteBudget: {}, invalidUpstreamResponseCount: 0 }),
+    close: async () => {}
+  }));
+  t.mock.method(trace, "startTrace", async () => ({ finish: async () => {} }));
+  const stop = new AbortController();
+  let interrupt = false;
+  let pageCount = 0;
+  let closed = 0;
+  const launch = t.mock.method(chromium, "launch", async () => ({
+    version: () => "1.2.3.4", close: async () => { closed++; },
+    newContext: async () => ({
+      close: async () => {},
+      newPage: async () => {
+        if (++pageCount === 2) {
+          if (interrupt) process.emit("SIGINT", "SIGINT");
+          else stop.abort(new DOMException("Expired", "TimeoutError"));
+          throw new Error("Page creation stopped");
+        }
+        return { on() {}, setDefaultTimeout() {}, goto: async () => ({ status: () => 503 }), close: async () => {} };
+      }
+    })
+  }));
+  const file = await runJourney(plan, false, undefined, stop.signal);
+  assert.equal(launch.mock.calls[0].arguments[0]?.handleSIGINT, false);
+  assert.equal(pageCount, 2);
+  assert.equal(closed, 1);
+  const [saved, ...missing] = file.profiles.flatMap(p => p.visits);
+  assert.equal(saved.status, 503);
+  assert.deepEqual(saved.gaps, ["navigation", "signal"]);
+  assert.equal(missing.length, 5);
+  for (const row of missing) assert.deepEqual(row.gaps, ["deadline"]);
+
+  interrupt = true;
+  pageCount = 0;
+  const dir = await mkdtemp(join(tmpdir(), "sbl-stop-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const destination = join(dir, "partial.json");
+  const exit = await runSblCli(["journey", plan.origin, plan.origin + "/second", "--output", destination], {
+    stdout: () => {}, stderr: () => {}
+  });
+  assert.equal(exit, 3);
+  assert.equal(pageCount, 2);
+  assert.equal(closed, 2);
+  assert.deepEqual(await readdir(dir), ["partial.json"]);
+  const journey = readJourney(JSON.parse(await readFile(destination, "utf8")));
+  const [first, ...rest] = journey.profiles.flatMap(p => p.visits);
+  assert.equal(first.status, 503);
+  assert.equal(rest.length, 11);
+  for (const row of rest) assert.deepEqual(row.gaps, ["closed"]);
 });

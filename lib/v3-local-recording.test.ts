@@ -130,15 +130,30 @@ test("local recorder never opens a target for an invalid plan or overwrites a pr
     assert.deepEqual(await readdir(dir), []);
   }
   assert.equal(await runSblCli([...args, "--allow-loopback"], denied), 1);
-  assert.equal(await runSblCli(args, { ...silent, scanImpl: async () => {
+  let message = "";
+  assert.equal(await runSblCli(args, { ...silent, stderr: s => { message += s; }, scanImpl: async () => {
     await writeFile(target, "preserve");
     const arm = makeSyntheticArmV3();
     arm.conditions = { ...arm.conditions, activeInputProbe: false, policyCheck: false };
+    arm.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
+    arm.probes.policy = { status: "skipped", reason: "probe-disabled" };
+    arm.keystrokes.fieldsTyped = 0;
+    arm.keystrokes.fieldTypes = [];
     const report = makeSyntheticReportV3({ leadArm: arm });
     report.provenance.acquisition = "cli";
     return report;
   } }), 1);
-  assert.deepEqual(await readdir(dir), ["case.json"]);
+  const recovered = (await readdir(dir)).filter(name => name !== "case.json");
+  assert.equal(recovered.length, 1);
+  assert.match(recovered[0], /^\.sbl-[a-f0-9-]+\.tmp$/);
+  assert.ok(message.includes(recovered[0]));
+  assert.ok(!message.includes(dir));
+  const backup = join(dir, recovered[0]);
+  if (process.platform !== "win32") assert.equal((await stat(backup)).mode & 0o077, 0);
+  const bytes = await readFile(backup);
+  assert.equal(JSON.parse(bytes.toString("utf8")).schema, LOCAL_RECORDING);
+  assert.ok(message.includes(createHash("sha256").update(bytes).digest("hex")));
+  await openInspectionFile(new Blob([Uint8Array.from(bytes)]), new AbortController().signal);
   assert.equal(await runSblCli(args, denied), 1);
   assert.equal(await readFile(target, "utf8"), "preserve");
   const invalid = { schema: LOCAL_RECORDING, activity: new LocalScriptRecorder().activity, report: makeSyntheticReportV3() };

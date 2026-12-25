@@ -53,6 +53,8 @@ export type { ScanRequestV3 };
 
 export type ScanSiteV3Deps = {
   localScriptProbe?: LocalScriptProbeV3;
+  /** The CLI installed interrupt listeners and owns browser cleanup until it exits. */
+  cliHandlesSignals?: boolean;
   browser?: Browser;
   /** A planned study visit must retain a failed attempt rather than silently repeating it. */
   disableBrowserRetry?: boolean;
@@ -168,7 +170,7 @@ function releaseSharedBrowser(browser: Browser): void {
   if (owner.users === 0 && retiredBrowsers.delete(owner.launch)) scheduleBrowserClose(owner.launch);
 }
 
-function launchSharedBrowser(): Promise<Browser> {
+function launchSharedBrowser(cliHandlesSignals: boolean): Promise<Browser> {
   const shutdown = scannerPool.shutdown.signal;
   const launch: Promise<Browser> = (async () => {
     const devtoolsPort = await reserveLoopbackPort();
@@ -178,6 +180,8 @@ function launchSharedBrowser(): Promise<Browser> {
       headless: true, timeout: BROWSER_LAUNCH_TIMEOUT_MS,
       ignoreDefaultArgs: storage.ignoreDefaultArgs,
       chromiumSandbox: chromiumSandboxEnabled(),
+      // The interactive CLI owns termination so it can finish local files.
+      ...(cliHandlesSignals ? { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false } : {}),
       env: browserProcessEnvironment(),
       args: [
         ...storage.args,
@@ -206,7 +210,7 @@ function assertScanActive(signal: AbortSignal, deadlineAtMs: number): void {
 }
 
 async function acquireSharedBrowser(
-  signal: AbortSignal, deadlineAtMs: number, replaceBrowser?: Browser,
+  signal: AbortSignal, deadlineAtMs: number, cliHandlesSignals: boolean, replaceBrowser?: Browser,
   maxAttempts = MAX_SHARED_BROWSER_ACQUIRE_ATTEMPTS
 ): Promise<Browser> {
   if (scannerPool.idleTimer) {
@@ -219,7 +223,7 @@ async function acquireSharedBrowser(
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     assertScanActive(signal, deadlineAtMs);
-    const launch = (scannerPool.launch ??= launchSharedBrowser());
+    const launch = (scannerPool.launch ??= launchSharedBrowser(cliHandlesSignals));
     // The scan owns only its wait. Other scans can still need this launch.
     const cancelled = Promise.withResolvers<never>();
     const onAbort = () => cancelled.reject(signal.reason);
@@ -374,7 +378,8 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       if (borrowedBrowser) releaseSharedBrowser(borrowedBrowser);
       borrowedBrowser = undefined;
       borrowedBrowser = await acquireSharedBrowser(
-        effectiveSignal, wholeScanDeadlineAtMs, previous, deps.disableBrowserRetry ? 1 : undefined
+        effectiveSignal, wholeScanDeadlineAtMs, request.acquisition === "cli" && !!deps.cliHandlesSignals && !!deps.signal,
+        previous, deps.disableBrowserRetry ? 1 : undefined
       );
       return borrowedBrowser;
     };

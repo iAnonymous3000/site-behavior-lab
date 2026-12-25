@@ -19,7 +19,7 @@ async function loadPlan(file: string) {
   return parsePlan((await read(file,PLAN_LIMIT)).input);
 }
 
-export async function journeyCommand(args: string[], out: Writer, err: Writer) {
+export async function journeyCommand(args: string[], out: Writer, err: Writer, signal: AbortSignal) {
   try {
     let allow = false;
     let plan: JourneyPlan | undefined;
@@ -50,7 +50,7 @@ export async function journeyCommand(args: string[], out: Writer, err: Writer) {
       const file = await runJourney(study,allow,o => {
         err("Visit " + (++finished) + "/" + total + " · " + o.role + " · " +
           (o.gaps.length ? "check " + o.gaps.join(", ") : "observed") + "\n");
-      });
+      },signal);
       const bytes = Buffer.from(JSON.stringify(file) + "\n");
       check(bytes.length <= REPORT_LIMIT);
       const incomplete = file.profiles.flatMap(p => p.visits).filter(o => o.gaps.length).length;

@@ -33,6 +33,10 @@ function mark(o: Observation, reason: Gap) {
   if (!o.gaps.includes(reason)) o.gaps.push(reason);
 }
 
+function stoppedReason(signal: AbortSignal): Gap {
+  return signal.aborted && signal.reason?.name === "TimeoutError" ? "deadline" : "closed";
+}
+
 async function scroll(page: Page, signal: AbortSignal) {
   for (const fraction of [0.3,0.55,0.8,1]) {
     signal.throwIfAborted();
@@ -95,7 +99,7 @@ async function observe(page: Page, plan: JourneyPlan, o: Observation, v: Variant
         o.before.preferenceSelected !== null && o.after.preference !== o.before.preferenceSelected) mark(o,"persistence");
     if (page.url() !== url.href) mark(o,"wrong-page");
   } catch {
-    mark(o,signal.aborted ? "deadline" : (o.save !== null && o.confirmed === null ? "confirmation" : stage));
+    mark(o,signal.aborted ? stoppedReason(signal) : (o.save !== null && o.confirmed === null ? "confirmation" : stage));
   } finally {
     await trace.finish();
     if (!signalObserved(v,o)) mark(o,"signal");
@@ -112,10 +116,10 @@ export async function observeProfile(context: BrowserContext, plan: JourneyPlan,
   const aliases = new ProfileAliases();
   try {
     if (v === "gpc" || v === "gpc-analytics-off" || v === "dnt") {
-      await context.addInitScript(mode => {
+      await waitForScanOperationV3(context.addInitScript(mode => {
         if (mode === "dnt") Object.defineProperty(Navigator.prototype, "doNotTrack", {get: () => "1", configurable:true});
         else Object.defineProperty(Navigator.prototype, "globalPrivacyControl", {get: () => true, configurable:true});
-      },v);
+      },v),signal);
     }
     for (const step of steps(v,plan.pages.length,round)) {
       const o = blank(step);
@@ -131,7 +135,7 @@ export async function observeProfile(context: BrowserContext, plan: JourneyPlan,
         // A pending read can finish after cancellation. Give it no reference
         // to the observation committed to the case.
         const missed = blank(step);
-        mark(missed,deadline.aborted ? "deadline" : "closed");
+        mark(missed,stoppedReason(deadline));
         visits.push(missed);
       } finally {
         if (page) await close(page);
@@ -156,7 +160,9 @@ async function runOne(browser: Browser, plan: JourneyPlan, v: Variant, round: nu
     }),signal,close);
     let profile: Profile;
     try {
-      profile = await waitForScanOperationV3(observeProfile(context,plan,v,round,signal,progress),signal);
+      // Each step observes the signal independently. Racing the whole
+      // profile against it would discard every already completed step.
+      profile = await observeProfile(context,plan,v,round,signal,progress);
     } finally {
       await close(context);
     }
@@ -165,14 +171,18 @@ async function runOne(browser: Browser, plan: JourneyPlan, v: Variant, round: nu
   } finally { await close(proxy); }
 }
 
-export async function runJourney(input: JourneyPlan, allowChoices: boolean, progress?: (o: Observation) => void) {
+export async function runJourney(input: JourneyPlan, allowChoices: boolean, progress?: (o: Observation) => void, stop?: AbortSignal) {
   const plan = parsePlan(input);
   check(allowChoices || !plan.variants.some(changesChoice));
-  const deadline = AbortSignal.timeout(35 * 60_000);
+  const timeout = AbortSignal.timeout(35 * 60_000);
+  const deadline = stop ? AbortSignal.any([timeout, stop]) : timeout;
+  deadline.throwIfAborted();
   await assertPublicHttpUrl(new URL(plan.origin),{signal:deadline});
+  deadline.throwIfAborted();
   const storage = partitionedStorageProfileV3();
   const browser = await waitForScanOperationV3(chromium.launch({
     headless:true, chromiumSandbox:true, env:browserProcessEnvironment(), ignoreDefaultArgs:storage.ignoreDefaultArgs,
+    ...(stop ? {handleSIGINT:false, handleSIGTERM:false, handleSIGHUP:false} : {}),
     args:[...storage.args, "--disable-background-networking", "--disable-sync", "--metrics-recording-only",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
   }),deadline,close);
@@ -187,7 +197,7 @@ export async function runJourney(input: JourneyPlan, allowChoices: boolean, prog
       } catch {
         profiles.push({variant,round,visits:planned.map(step => {
           const o = blank(step);
-          mark(o,signal.aborted ? "deadline" : "closed");
+          mark(o,stoppedReason(signal));
           return o;
         })});
       }
