@@ -326,7 +326,7 @@ export function ReportRenderer({
   async function downloadCsv() {
     const { reportExportBundle } = await import("@/lib/report-export-bundle");
     const corrections = publishedReportCorrections(reportView.reportId);
-    const csv = requestLogToCsv(displayedRun.evidence.requests, requestLogRecordingState(displayedRun), corrections.subjectEvents);
+    const csv = requestLogToCsv(displayedRun.evidence.requests, requestLogRecordingState(displayedRun), corrections);
     const bundle = reportExportBundle(
       await exportWire(),
       JSON.stringify(corrections, null, 2),

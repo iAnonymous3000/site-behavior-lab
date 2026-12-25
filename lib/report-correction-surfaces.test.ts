@@ -43,7 +43,7 @@ test("corrected archived purchase claims cannot lead the headline, findings or C
     assert.equal(buildReportHeadline(reopened.loaded.view).semantic.story, "correction");
     assert.deepEqual(buildFindings(reopened.loaded.view, null).map(f => f.id), ["public-correction"]);
     const run = view.runs[0];
-    const csv = requestLogToCsv(run.evidence.requests, requestLogRecordingState(run), context.subjectEvents);
+    const csv = requestLogToCsv(run.evidence.requests, requestLogRecordingState(run), context);
     assert.match(csv, /correction_event,correction_state,correction_summary,correction_url/);
     for (const correction of context.subjectEvents) assert.ok(csv.includes(correction.eventId));
   }
@@ -131,7 +131,7 @@ test("a privacy replacement carries its removed original's correction context on
       const current = context.currentSubjectEvent;
       if (current) assert.ok(buildReportHeadline(view).subhead.includes(current.eventId));
       const run = view.runs[0];
-      const csv = requestLogToCsv(run.evidence.requests, requestLogRecordingState(run), context.subjectEvents);
+      const csv = requestLogToCsv(run.evidence.requests, requestLogRecordingState(run), context);
       for (const eventId of inherited) assert.ok(csv.includes(eventId), `${replacementId} CSV lost ${eventId}`);
       checked++;
     }
@@ -209,7 +209,7 @@ test("the static smoke expects every report's correction context the site gives 
   agree(later, new Set(named));
 });
 
-test("a later clarification never lifts a correction, on the site or in the smoke", async () => {
+test("a later clarification never lifts a correction, on the site, in a CSV or in the smoke", async () => {
   // The latest event alone used to decide: an active clarification appended
   // after a correction, for any reason, put the corrected report back in the
   // sitemap, the corpus and the findings board. A disposition stands until
@@ -239,6 +239,15 @@ test("a later clarification never lifts a correction, on the site or in the smok
   const clarification = appended(2_000, "active", "A clarification about a different finding.");
   const later = { ...ledger, entries: [...ledger.entries, correction, clarification] };
   const site = reportCorrections(parseCorrectionsLedger(later), published);
+  const csv = requestLogToCsv([{
+    id: 1, domain: "shop.example", method: "GET", resourceType: "document", status: 200,
+    thirdParty: false, url: "https://shop.example/", tracker: null, startedAtMs: 0
+  }], "complete", site);
+  const [header, row] = csv.split("\r\n");
+  const column = (name: string) => row.split(",")[header.split(",").indexOf(name)];
+  assert.equal(column("correction_state"), "corrected");
+  assert.equal(column("correction_event"), site.subjectEvents.map(event => event.eventId).join(" "));
+  assert.ok(csv.includes(correction.summary) && csv.includes(clarification.summary));
   assert.deepEqual(
     {
       suppressIndexing: site.suppressIndexing,

@@ -55,6 +55,22 @@ test("csvCell neutralizes a formula that a semicolon or tab reader would start a
   }
 });
 
+test("request log columns preserve third-party tracking, response status and missing observations", () => {
+  const csv = requestLogToCsv([
+    { id: 1, domain: "ads.example", method: "POST", resourceType: "fetch", status: 204, thirdParty: true,
+      tracker: { domain: "ads.example", entity: "Example Ads", category: "advertising", confidence: "curated" },
+      url: "https://ads.example/send", startedAtMs: 2 },
+    { id: 2, domain: "shop.example", method: "GET", resourceType: "image", status: null, thirdParty: false,
+      tracker: null, url: "https://shop.example/photo", startedAtMs: 8 }
+  ], "complete");
+  assert.deepEqual(csv.split("\r\n"), [
+    "id,domain,method,resource_type,status,third_party,tracker_entity,tracker_category,url,recording_state",
+    "1,ads.example,POST,fetch,204,yes,Example Ads,advertising,https://ads.example/send,complete",
+    "2,shop.example,GET,image,,no,,,https://shop.example/photo,complete",
+    ""
+  ]);
+});
+
 test("requestLogToCsv escapes a hostile domain/url without breaking columns", () => {
   const requests: NetworkRequestRecord[] = [
     {

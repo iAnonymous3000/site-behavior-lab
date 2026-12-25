@@ -1,7 +1,7 @@
 import type { NetworkRequestRecord } from "./types";
 import { requestEvidenceState, type RequestEvidenceState, type RunView } from "./scan-report-views";
 import { displayHost, displayPublicUrl } from "./text-format";
-import type { CorrectionsLedgerEvent } from "./corrections-ledger-model";
+import type { ReportCorrections } from "./corrections-ledger-model";
 
 /**
  * Request-log CSV export, shared by the report UI.
@@ -41,8 +41,13 @@ export function requestLogRecordingState(run: RunView): RequestLogRecordingState
  * leaves the page, parsers expect header plus rows, and a downloaded capped
  * log of exactly 1,000 rows otherwise reads as a complete recording.
  */
-export function requestLogToCsv(requests: NetworkRequestRecord[], recordingState: RequestLogRecordingState, corrections: readonly CorrectionsLedgerEvent[] = []): string {
-  const current = corrections.at(-1);
+export function requestLogToCsv(
+  requests: NetworkRequestRecord[],
+  recordingState: RequestLogRecordingState,
+  context?: ReportCorrections
+): string {
+  const current = context?.currentSubjectEvent;
+  const corrections = context?.subjectEvents ?? [];
   const correctionCells = current ? [
     corrections.map(event => event.eventId).join(" "), current.state,
     corrections.map(event => `${event.eventId}: ${event.summary}`).join(" "),
