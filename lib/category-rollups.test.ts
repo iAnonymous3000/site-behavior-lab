@@ -29,7 +29,7 @@ function site(partial: Partial<RollupSite>): RollupSite {
   };
 }
 
-test("buildCategoryRollups groups, medians, and orders heaviest category first", () => {
+test("buildCategoryRollups reports medians and paired visits by category", () => {
   const rollups = buildCategoryRollups([
     site({ category: "dating", categoryLabel: "Dating", trackerRequests: 40, thirdPartyRequests: 100, shieldsThirdPartyChange: -30 }),
     site({ category: "dating", categoryLabel: "Dating", trackerRequests: 60, thirdPartyRequests: 140, shieldsThirdPartyChange: -50 }),
@@ -37,15 +37,14 @@ test("buildCategoryRollups groups, medians, and orders heaviest category first",
   ]);
 
   assert.equal(rollups.length, 2);
-  // Dating has the higher median trackers, so it ranks first.
-  assert.equal(rollups[0].id, "dating");
-  assert.equal(rollups[0].siteCount, 2);
-  assert.equal(rollups[0].medianTrackers, 50); // median(40,60)
-  assert.equal(rollups[0].medianShieldsChange, -40); // median(-30,-50)
-  assert.equal(rollups[0].shieldsPairedSites, 2);
-  assert.equal(rollups[0].shieldsDecreased, 2);
-  assert.equal(rollups[1].id, "news");
-  assert.equal(rollups[1].medianTrackers, 10);
+  const dating = rollups.find(category => category.id === "dating");
+  assert.ok(dating);
+  assert.equal(dating.siteCount, 2);
+  assert.equal(dating.medianTrackers, 50);
+  assert.equal(dating.medianShieldsChange, -40);
+  assert.equal(dating.shieldsPairedSites, 2);
+  assert.equal(dating.shieldsDecreased, 2);
+  assert.equal(rollups.find(category => category.id === "news")?.medianTrackers, 10);
 });
 
 test("buildCategoryRollups excludes uncategorized sites and reports null Shields median when absent", () => {

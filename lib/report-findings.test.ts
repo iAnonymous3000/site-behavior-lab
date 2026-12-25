@@ -770,7 +770,7 @@ test("uses measured percentile wording when the corpus is usable, fixed threshol
 
   const withoutCorpus = buildFindings(viewFromV1Report(result), null);
   const fixedBenchmark = byId(withoutCorpus, "third-party-services").benchmark ?? "";
-  assert.doesNotMatch(fixedBenchmark, /fully measured sites/);
+  assert.doesNotMatch(fixedBenchmark, /sites measured for this metric/);
   assert.match(byId(withoutCorpus, "bottom-line").detail, /fixed reference thresholds/);
   assert.equal(byId(withoutCorpus, "bottom-line").benchmarkScope, undefined);
 });
@@ -1986,7 +1986,7 @@ test("a v2 view is never benchmarked against the v1-only corpus", () => {
   // its exact cohort.
   const view = viewFromV2(makePublicSingleReportV2(), 1);
   const findings = buildFindings(view, makeCorpus(60));
-  assert.doesNotMatch(byId(findings, "third-party-services").benchmark ?? "", /fully measured sites/);
+  assert.doesNotMatch(byId(findings, "third-party-services").benchmark ?? "", /sites measured for this metric/);
   assert.match(byId(findings, "bottom-line").detail, /fixed reference thresholds/);
   assert.equal(byId(findings, "bottom-line").benchmarkScope, undefined, "no cohort is named for an unranked card");
 });
@@ -2172,7 +2172,7 @@ test("the board withholds a percentile rank from a run the corpus builder exclud
 test("small corpora below the honesty gate fall back to fixed thresholds", () => {
   const result = makeResult({ thirdPartyDomains: 40, thirdPartyRequests: 40 });
   const tiny = buildFindings(viewFromV1Report(result), makeCorpus(10));
-  assert.doesNotMatch(byId(tiny, "third-party-services").benchmark ?? "", /fully measured sites/);
+  assert.doesNotMatch(byId(tiny, "third-party-services").benchmark ?? "", /sites measured for this metric/);
 });
 
 test("adds a Shields-block card only when ad-block is active", () => {
@@ -5303,7 +5303,7 @@ test("a comparison card that observed no change never asserts a difference", () 
     );
     assert.doesNotMatch(
       card.detail,
-      /\\bAn observed difference\\b|treat this as an observed difference\\b/,
+      /\bAn observed difference\b|treat this as an observed difference\b/i,
       `${cardId} says no change was observed and must not assert one in the same card`
     );
     // The limitation itself must survive the branch: dropping the

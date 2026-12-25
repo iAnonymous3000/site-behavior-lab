@@ -692,12 +692,8 @@ test("no methodology carries two of the registries the cohort key leaves to it, 
   const known = new Set([...registriesByMethodology.values()].flatMap((registries) => [...registries]));
   for (const version of DETECTOR_REGISTRIES_NAMED_BY_METHODOLOGY) assert.ok(known.has(version), version);
   assert.equal(DETECTOR_REGISTRIES_NAMED_BY_METHODOLOGY.includes(DETECTOR_REGISTRY_VERSION), false);
-  // The pool the key exists to prevent: one methodology across detector
-  // epochs. The r2 methodology the 2026-11 toolchain epoch retired (Playwright
-  // 1.63.0) ran thirteen registries, node-detectors-v11 to v23; the one the
-  // 2026-12 toolchain epoch retired (Playwright 1.64.1) ran two,
-  // node-detectors-v23 and v24, and the live one (Playwright 1.65.0) has run
-  // four, node-detectors-v24, v25, v26 and v27.
+  // A single methodology may span multiple detector registries. These
+  // retired Playwright builds exemplify why the cohort key separates them.
   const retired = [...registriesByMethodology].filter(([methodology]) => methodology.includes("-playwright-1.63.0+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2+"));
   assert.equal(retired.length, 1);
   assert.deepEqual(

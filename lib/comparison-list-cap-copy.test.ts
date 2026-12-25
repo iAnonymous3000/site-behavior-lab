@@ -74,6 +74,46 @@ test("a comparison list is called cut only when it holds more changes than it sh
   assert.deepEqual([...comparisonListsCut(arms.baseline, arms.variant, "rows")], ["removedDomains"]);
 });
 
+test("the cap and disclosure agree for every added and removed comparison list", () => {
+  function withChanges(scannedAt: string, count: number): ScanResult {
+    const run = visit(scannedAt, count);
+    run.requests = run.domains.map(({ domain }, i) => ({
+      id: i + 1, domain, url: "https://" + domain + "/script", thirdParty: true, method: "GET",
+      status: 200, resourceType: "script", startedAtMs: i, provenance: { scriptDomain: "app.example.org" },
+      tracker: { domain, entity: "Company " + i, category: "analytics", confidence: "curated" }
+    }));
+    run.cookies = run.domains.map(({ domain }, i) => ({
+      domain, name: "id" + i, path: "/", thirdParty: true, sameSite: "None", secure: true, httpOnly: false, session: true
+    }));
+    run.storage = run.domains.map((_, i) => ({ area: "localStorage", key: "id" + i, valueBytes: 8 }));
+    run.pixelEvents = run.domains.map((_, i) => ({
+      platform: "Platform " + i, product: "Pixel", events: ["View"], advancedMatching: [], requests: 1
+    }));
+    // Exercise the reader's row cap with repeated synthetic detections.
+    // The scanner does not emit 101 distinct fingerprint kinds.
+    run.fingerprintDetections = run.domains.map(() => ({
+      kind: "canvas-fingerprinting", heuristic: "openwpm-canvas-v1", count: 1,
+      evidence: { readApis: ["toDataURL"], maxCanvasWidth: 30, maxCanvasHeight: 30,
+        maxDistinctTextCharacters: 24, maxTextWriteCalls: 2 }
+    }));
+    return run;
+  }
+  const families = ["Domains", "Cookies", "StorageKeys", "Entities", "Fingerprinting", "PixelEvents", "Provenance"] as const;
+  for (const direction of ["added", "removed"] as const) {
+    for (const count of [100, 101]) {
+      const before = withChanges("2026-07-09T10:00:00.000Z", direction === "removed" ? count : 0);
+      const after = withChanges("2026-07-16T10:00:00.000Z", direction === "added" ? count : 0);
+      const view = viewFromV1Report(createTemporalComparisonReport(before, after));
+      const diff = comparisonDiffView(view);
+      const arms = comparisonArmViews(view);
+      assert.ok(diff && arms);
+      const lists = families.map(family => `${direction}${family}` as const);
+      for (const name of lists) assert.equal(diff[name]?.length, 100, name);
+      assert.deepEqual(comparisonListsCut(arms.baseline, arms.variant, "rows"), new Set(count === 101 ? lists : []));
+    }
+  }
+});
+
 test("the panel takes each list's cut from the builder and never from a list's length", () => {
   const panel = readFileSync(path.join(process.cwd(), "app", "_components", "comparison-panel.tsx"), "utf8");
   assert.match(panel, /comparisonListsCut\(pair\.baseline, pair\.variant, "rows"\)/);

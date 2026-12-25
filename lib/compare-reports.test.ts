@@ -391,9 +391,8 @@ function makeScanResult(domains: DomainSummary[], extras: ScanResultExtras = {})
 }
 
 test("a diff list clipped at its cap keeps the largest changes and records no drop", () => {
-  // The cap is applied at build time and the shape carries no omittedCount, so
-  // a clipped list is indistinguishable from a complete one. This pins the
-  // boundary the reader keys its disclosure on.
+  // The stored diff alone carries no omitted count. The reader rebuilds
+  // changes from the visit rows to distinguish exactly 100 from a cut list.
   const before = makeScanResult([]);
   const after = makeScanResult(
     Array.from({ length: MAX_DIFF_LIST + 40 }, (_, index) =>

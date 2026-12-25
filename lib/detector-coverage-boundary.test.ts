@@ -379,18 +379,9 @@ test("validation rejects hollow, duplicated, and mislabeled entries", () => {
 });
 
 test("the causality boundary states what the scanner actually records", () => {
-  // The initiator join landed as a pure, unwired module, and this entry then
-  // described a capability no code path provides: RequestInitiatorIndex has no
-  // production caller and the scan opens no CDP session, so no live report has
-  // ever carried an initiator. A published boundary that overstates the
-  // instrument is precisely the defect this surface exists to prevent, so the
-  // wording and the wiring are pinned to each other in both directions.
-  // Reachability from the LIVE PRODUCER, not import presence in the repo.
-  // Presence is the wrong question: the selective calibration CLI already
-  // opens a CDP session of its own, so importing the index there would force
-  // this sentence to be withdrawn while live scans still recorded nothing.
-  // What makes the sentence false is the capture becoming reachable from the
-  // module that produces a live report.
+  // The live scanner joins observations through RequestInitiatorIndex.
+  // Follow imports from that producer so a separate calibration harness
+  // cannot establish that the live capture path exists.
   const liveProducer = path.join(root, "lib", "scanner.ts");
   const initiatorModule = path.join(root, "lib", "request-initiator.ts");
 

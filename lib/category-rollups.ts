@@ -56,10 +56,7 @@ export function median(values: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
 
-/**
- * Group categorized sites and summarize each category by median behavior, heaviest
- * category (most median trackers) first. Sites with no category are excluded.
- */
+/** Summarize the medians of each named category, omitting uncategorized sites. */
 export function buildCategoryRollups(sites: RollupSite[]): CategoryRollup[] {
   const byCategory = new Map<string, RollupSite[]>();
   for (const site of sites) {
@@ -89,10 +86,5 @@ export function buildCategoryRollups(sites: RollupSite[]): CategoryRollup[] {
     });
   }
 
-  return rollups.sort(
-    (a, b) =>
-      b.medianTrackers - a.medianTrackers ||
-      b.medianThirdParty - a.medianThirdParty ||
-      a.label.localeCompare(b.label)
-  );
+  return rollups;
 }

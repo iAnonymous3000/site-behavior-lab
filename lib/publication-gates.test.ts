@@ -120,8 +120,6 @@ test("artifact-only dispatch keeps offline v3 validation and skips the repositor
   assert.match(validation, /actions\/upload-artifact@/);
   assert.match(validation, /node scripts\/validate-v3-seed\.mjs/);
   const gate = source("scripts/validate-v3-seed.mjs");
-  assert.match(gate, /validateScanReportV3\(report\)/);
-  assert.match(gate, /assertNoUnredactedSecretsV3\(report\)/);
   assert.match(gate, /if \(totalBytes > 25 \* 1024 \* 1024\)/);
   assert.match(gate, /if \(Buffer\.byteLength\(snapshotRaw, "utf8"\) > 1024 \* 1024\)/);
   assert.match(writes, /^.*\n        if: github\.event_name != 'workflow_dispatch' \|\| !inputs\.artifact_only\n/);
@@ -220,6 +218,47 @@ test("offline seed publication discards a fabricated snapshot and rebuilds only 
   await assert.rejects(validateSeedBundle(dir), /duplicate/);
   writeFileSync(manifestFile, JSON.stringify({ ...input, reports: [{ ...entry, canonicalDomain: "fabricated.example" }] }));
   await assert.rejects(validateSeedBundle(dir), /metadata/);
+
+  // Rebind bytes and digests after each edit so the earlier integrity
+  // check cannot conceal a decision by a later publication gate.
+  type Seed = typeof clean;
+  const controls: [string, (r: Seed) => void, RegExp][] = [
+    ["wrong hash", () => {}, /byte count or SHA-256 mismatch/],
+    ["wrong build", r => { r.provenance.buildCommit = "2".repeat(40); }, /does not match this producer/],
+    ["typing", r => {
+      const typed = makeSyntheticReportV3().leadArm;
+      r.leadArm.conditions.activeInputProbe = true;
+      r.leadArm.keystrokes = typed.keystrokes;
+      r.leadArm.phases = typed.phases;
+      r.leadArm.probes.keystrokes = typed.probes.keystrokes;
+      assert.ok(typed.keystrokes.fieldsTyped);
+    }, /observation-only/],
+    ["extra field", r => { Object.assign(r, { unexpected: true }); }, /does not match the public projection/],
+    ["invalid schema", r => { r.leadArm.network[0].id = -1; }, /schema or derived evidence mismatch/],
+    ["wrong count", r => { r.leadArm.summary.totalRequests++; }, /schema or derived evidence mismatch/],
+    ["unredacted query", r => { r.leadArm.network[0].url += "?ref=synthetic"; }, /unredacted query\/fragment/],
+    ["unverified page", r => {
+      const a = r.leadArm;
+      a.network = [{ ...a.network[0], encodedBytes: 512, responseHeaders: { setCookieCount: 1 } }];
+      a.summary = buildArmSummaryV3({ ...a, firstPartyDomain: r.canonicalDomain });
+    }, /page outcome is unsupported/],
+    ["different serialization", () => {}, /does not match the public projection/]
+  ];
+  for (const [name, change, reason] of controls) {
+    await t.test(name, async () => {
+      const sample = structuredClone(clean);
+      change(sample);
+      const raw = JSON.stringify(sample) + (name === "different serialization" ? "\n" : "");
+      const row = {
+        ...entry, bytes: Buffer.byteLength(raw), reportDigest: reportV3Digest(sample),
+        sha256: name === "wrong hash" ? "0".repeat(64) : createHash("sha256").update(raw).digest("hex"),
+        ...store.expectedChildRowCounts(sample)
+      };
+      writeFileSync(manifestFile, JSON.stringify({ ...input, reports: [row] }));
+      writeFileSync(path.join(dir, row.file), raw);
+      await assert.rejects(validateSeedBundle(dir), reason);
+    });
+  }
 });
 
 test("corpus visits disable synthetic input and consent actions before dispatch and reject contradictory evidence", () => {

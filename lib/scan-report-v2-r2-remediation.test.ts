@@ -301,6 +301,14 @@ test("managed v4 reads reject forged values in every public evidence family", ()
   const reportId = `20260721-${"c".repeat(32)}`;
   const clock = { createdAt: "2026-07-21T12:00:00.000Z", expiresAt: null };
   const cases: Array<{ name: string; mutate: (report: typeof current) => void }> = [
+    {
+      name: "free-text warning",
+      mutate: report => { report.run.warnings.push("At 203.0.113.5 see https://shop.example/page?item=synthetic"); }
+    },
+    {
+      name: "CNAME target label",
+      mutate: report => { report.run.evidence.cnameCloaks[0].cname = "abcdf0123456789abcdf0123456789ab.google-analytics.com"; }
+    },
     { name: "request method", mutate: (report) => { report.run.evidence.requests[1].method = "ALICE-METHOD"; } },
     { name: "request resource type", mutate: (report) => { report.run.evidence.requests[1].resourceType = "alice-resource"; } },
     {
