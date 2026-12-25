@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 
 export const CONTROLLED_RUNNER_IDENTITY_REF_PATTERN =
   /^sha256:[0-9a-f]{64}$/;
@@ -43,5 +44,9 @@ export function runnerHostImageIdentityRef(value) {
 }
 
 export function runnerNatIdentityRef(value) {
+  // A public digest of a literal address is still an address identifier.
+  if (typeof value === "string" && isIP(value.replace(/^\[(.+)\]$/, "$1"))) {
+    throw new Error("Use the provider's opaque NAT identifier instead of an IP address");
+  }
   return identityRef("nat-identity", value);
 }

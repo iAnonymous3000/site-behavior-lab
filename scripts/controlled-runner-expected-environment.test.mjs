@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -188,4 +190,29 @@ test("the helper uses the receipt tuple's locale-independent blocked-class order
       }
     })
   );
+});
+
+test("linked entry points still run and address literals cannot be published as NAT references", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "sbl-linked-environment-"));
+  try {
+    const entry = path.join(directory, "expected.mjs");
+    symlinkSync(SCRIPT, entry);
+    const run = (env) => spawnSync(process.execPath, [entry], {
+      env, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL"
+    });
+    assert.equal(run({}).status, 1);
+    const valid = run(exactEnvironment());
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.deepEqual(JSON.parse(valid.stdout), buildControlledRunnerExpectedEnvironment(exactEnvironment()));
+    const key = CONTROLLED_RUNNER_EXPECTED_ENVIRONMENT_INPUTS.natIdentity;
+    for (const address of ["192.0.2.1", "2001:db8::1", "[2001:db8::1]", "::ffff:192.0.2.1"]) {
+      const invalid = run(exactEnvironment({ [key]: address }));
+      assert.equal(invalid.status, 1);
+      assert.equal(invalid.stdout, "");
+      assert.match(invalid.stderr, /opaque NAT identifier/);
+      assert.equal(invalid.stderr.includes(address), false);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

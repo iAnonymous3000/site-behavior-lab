@@ -326,7 +326,9 @@ The policy must be owned outside the application process, default-deny, allow
 only public TCP 80/443, and contain the canonical private, link-local, and
 metadata CIDR sets. It also records domain-separated references for the
 controlled collection egress label and NAT identity, plus the coarse public
-region. The positive control is fail-closed to the reviewed
+region. Use an opaque provider NAT identifier. IP literals are refused because
+a public reference to a guessable value can identify it.
+The positive control is fail-closed to the reviewed
 literal `1.1.1.1:443`; IPv6, mapped IPv6, documentation ranges, and alternate
 destinations are not accepted as a substitute.
 

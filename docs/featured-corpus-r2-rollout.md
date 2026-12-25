@@ -403,6 +403,10 @@ shape is exactly:
 }
 ```
 
+Supply the provider's opaque NAT identifier. The helper rejects literal IP
+addresses. Use unpredictable private identifiers for the runner and labels
+where possible. A public digest can still identify a guessable value.
+
 Do not put the raw runner label, image identity, registration labels, or NAT
 identity in command arguments, shell history, or the repository. A secret
 manager may inject the six exact variables accepted by the helper. For manual
