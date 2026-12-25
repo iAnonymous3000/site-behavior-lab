@@ -113,6 +113,13 @@ run that never arrived. The [backup scheduler](production-health-monitor.md#back
 checks for missing probes from a separate Cloudflare cron trigger. Its
 dispatches remain separate from native schedule and release evidence.
 
+If the synthetic returns a different scanner build, a deferral requires
+a successful visit and artifact checks, a fresh health receipt for that
+build, and Git evidence that it descends from the pin and belongs to
+current production. The named synthetic step and delete canary then stay
+skipped. This cannot close an alert or certify a deep check. Confirm the
+newer deployment's own health run.
+
 During a promotion, check the creation time of the Pages **push** run
 for that exact production SHA. That starts the 45-minute rollout window.
 Time spent awaiting promotion is excluded. A retry cannot extend the

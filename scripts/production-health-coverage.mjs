@@ -79,8 +79,12 @@ function verifyAttempt(data, { run, created, source, deep }, now) {
   const start = instant(job.started_at, created, now + observationLead);
   const end = instant(job.completed_at, start, now + observationLead);
   const steps = {};
-  for (const [key, name] of Object.entries(coverageSteps)) {
+  // Earlier runs performed the visit in the named verification step.
+  // A split probe can finish a visit but defer verification during rollout.
+  const names = { ...coverageSteps, probe: "Exercise the scanner and verify the saved JSON, HTML and PDF" };
+  for (const [key, name] of Object.entries(names)) {
     const matches = job.steps.filter(step => step?.name === name);
+    if (key === "probe" && matches.length === 0) continue;
     requireEvidence(matches.length === 1 && matches[0].status === "completed" && outcomes.has(matches[0].conclusion));
     const step = matches[0];
     if (step.conclusion !== "skipped") {
@@ -90,7 +94,8 @@ function verifyAttempt(data, { run, created, source, deep }, now) {
     steps[key] = step;
   }
   const passed = key => steps[key].conclusion === "success";
-  const attempted = [steps.synthetic, steps.canary].some(step => step.conclusion !== "skipped");
+  if (steps.probe && passed("synthetic")) requireEvidence(passed("probe"));
+  const attempted = [steps.probe, steps.synthetic, steps.canary].some(step => step && step.conclusion !== "skipped");
   if (run.conclusion !== "success") return { attempted };
   requireEvidence(steps.marker.conclusion === (source === "schedule" && deep ? "success" : "skipped"));
   const sample = step => ({

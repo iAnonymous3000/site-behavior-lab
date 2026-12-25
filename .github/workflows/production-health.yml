@@ -882,19 +882,36 @@ jobs:
             echo "- Operator-only synthetic: **not activated** (operator secrets are missing)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Run production scan, R2 readback, and report-page synthetic
-        id: synthetic_run
+      - name: Exercise the scanner and verify the saved JSON, HTML and PDF
+        id: synthetic_probe
         if: steps.synthetic_monitor.outputs.configured == 'true'
         env:
           SCAN_BASE_URL: https://scan.sitebehavior.org
           PRODUCTION_SYNTHETIC_MONITOR_TOKEN: ${{ secrets.PRODUCTION_SYNTHETIC_MONITOR_TOKEN }}
           PRODUCTION_SYNTHETIC_REQUEST_TIMEOUT_MS: "15000"
+          PRODUCTION_SYNTHETIC_TRACK_ROLLOUT: "1"
         run: npm run test:smoke:production-v3-synthetic
+
+      # Release, soak and coverage checks use this step's exact name.
+      # A verified advance leaves it skipped. A failed probe fails the
+      # named step too, so the alert records which lane needs recovery.
+      - name: Run production scan, R2 readback, and report-page synthetic
+        id: synthetic_run
+        if: >-
+          !cancelled() && steps.synthetic_monitor.outputs.configured == 'true' &&
+          (steps.synthetic_probe.outcome != 'success' || steps.synthetic_probe.outputs.deferred != 'true')
+        env:
+          PROBE_OUTCOME: ${{ steps.synthetic_probe.outcome }}
+          VERIFIED_COMMIT: ${{ steps.synthetic_probe.outputs.verified }}
+        run: |
+          set -euo pipefail
+          [[ "$PROBE_OUTCOME" == success && "$VERIFIED_COMMIT" =~ ^[0-9a-f]{40}$ && "$VERIFIED_COMMIT" == "$EXPECTED_PRODUCTION_SHA" ]]
 
       - name: Resolve R2 delete-canary activation
         id: r2_delete_canary
         if: >-
           steps.rollout.outputs.pending != 'true' &&
+          steps.synthetic_probe.outputs.deferred != 'true' &&
           ((github.event_name == 'workflow_dispatch' && inputs.backup != 'posture') ||
           github.event.schedule == '7 * * * *' ||
           github.event.client_payload.synthetic == true)
@@ -940,6 +957,7 @@ jobs:
           HEALTH_JOB_STATUS: ${{ job.status }}
           HEALTH_REPORT_FILE: ${{ runner.temp }}/production-health-alert.md
           ROLLOUT_PENDING: ${{ steps.rollout.outputs.pending }}
+          SYNTHETIC_DEFERRED: ${{ steps.synthetic_probe.outputs.deferred }}
           POSTURE_OUTCOME: ${{ steps.posture.outcome }}
           SYNTHETIC_ACTIVATION_OUTCOME: ${{ steps.synthetic_monitor.outcome }}
           SYNTHETIC_OUTCOME: ${{ steps.synthetic_run.outcome }}
@@ -959,7 +977,7 @@ jobs:
           # either one, closed the issue.
           [[ "$SYNTHETIC_OUTCOME" == "success" || "$SYNTHETIC_OUTCOME" == "failure" || "$SYNTHETIC_ACTIVATION_OUTCOME" == "failure" ]] && lanes+=("synthetic")
           [[ "$R2_DELETE_CANARY_OUTCOME" == "success" || "$R2_DELETE_CANARY_OUTCOME" == "failure" || "$R2_DELETE_CANARY_ACTIVATION_OUTCOME" == "failure" ]] && lanes+=("r2-delete")
-          [[ "$ROLLOUT_PENDING" == "true" ]] && lanes+=("rollout-pending")
+          [[ "$ROLLOUT_PENDING" == "true" || "$SYNTHETIC_DEFERRED" == "true" ]] && lanes+=("rollout-pending")
           coverage="$(IFS=,; echo "${lanes[*]:-none}")"
           echo "coverage=${coverage}" >> "$GITHUB_OUTPUT"
 
@@ -1081,6 +1099,7 @@ jobs:
             # lanes, so without this a shallow pass would retract a synthetic or
             # canary alarm it never re-measured.
             local required="$1" executed="$2" lane
+            [[ ",${executed}," != *",rollout-pending,"* ]] || return 1
             # A run that executed no check (a rollout still in progress skips
             # them all) re-measured nothing, so it never closes the issue, even
             # one that waits on no named lane because it failed before posture.

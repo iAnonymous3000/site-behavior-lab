@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { gitFixtureEnv, initFixtureRepo, removeFixtureTree, runFixtureGit } from "./git-fixture";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import http from "node:http";
@@ -368,12 +369,18 @@ function monitorReport(targetUrl: string) {
   });
 }
 
-async function syntheticMonitorFixture(t: TestContext) {
+async function syntheticMonitorFixture(t: TestContext, rollout?: { root: string; live: string; reported: string }) {
   const submitted: { url: string }[] = [];
   let report: ReturnType<typeof monitorReport>;
   let expiresAt: string;
   let fault = "";
   const server = http.createServer((req, res) => {
+    if (req.url === "/api/health" && rollout) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ deployment: rollout.live, workerDeployment: rollout.live,
+        ok: fault !== "unhealthy", scansAvailable: true }));
+      return;
+    }
     if (req.method === "OPTIONS" && req.url === "/api/v3/scan") {
       res.writeHead(204).end();
       return;
@@ -401,7 +408,7 @@ async function syntheticMonitorFixture(t: TestContext) {
           return;
         }
         report = monitorReport(payload.url);
-        report.provenance.buildCommit = productionCommit;
+        report.provenance.buildCommit = rollout?.reported ?? productionCommit;
         if (fault === "wrong-build" || fault === "wrong-build-timeout") report.provenance.buildCommit = workflowCommit;
         if (fault === "local-build") report.provenance.buildCommit = "local-dev";
         if (fault === "empty-build") report.provenance.buildCommit = "";
@@ -501,8 +508,11 @@ async function syntheticMonitorFixture(t: TestContext) {
     fault = scenario;
     return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [path.join(process.cwd(), "scripts/smoke-production-v3-synthetic.mjs")], {
+        cwd: rollout?.root,
         env: {
-          ...process.env,
+          ...gitFixtureEnv(),
+          GITHUB_OUTPUT: undefined,
+          PRODUCTION_SYNTHETIC_TRACK_ROLLOUT: undefined,
           GITHUB_ACTIONS: "true",
           GITHUB_STEP_SUMMARY: undefined,
           GITHUB_SHA: workflowCommit,
@@ -523,6 +533,55 @@ async function syntheticMonitorFixture(t: TestContext) {
   }
   return { run, submitted };
 }
+
+test("only a verified production advance can defer a complete synthetic", async t => {
+  const root = mkdtempSync(path.join(tmpdir(), "sbl-synthetic-git-"));
+  t.after(() => removeFixtureTree(root));
+  initFixtureRepo(root);
+  const git = (...args: string[]) => runFixtureGit(root, args).trim();
+  const commit = (name: string) => {
+    git("commit", "--allow-empty", "-qm", name);
+    return git("rev-parse", "HEAD");
+  };
+  const pin = commit("pinned");
+  const next = commit("next");
+  const latest = commit("latest");
+  git("branch", "-f", "production", latest);
+  git("remote", "add", "origin", root);
+  git("checkout", "-q", "--detach", pin);
+  const fork = commit("outside production");
+  git("checkout", "-q", "--detach", pin);
+  const rollout = { root, live: next, reported: next };
+  const { run, submitted } = await syntheticMonitorFixture(t, rollout);
+  let attempt = 0;
+  const check = async (fault = "", expected = pin) => {
+    const output = path.join(root, "result-" + ++attempt);
+    const result = await run(fault, {
+      PRODUCTION_SYNTHETIC_TRACK_ROLLOUT: "1", EXPECTED_PRODUCTION_SHA: expected, GITHUB_OUTPUT: output
+    });
+    assert.equal(submitted.length, 1);
+    assert.doesNotMatch(result.stdout + result.stderr, /production-v3-synthetic-test-token/);
+    return { ...result, output };
+  };
+  const deferred = await check();
+  assert.equal(deferred.code, 0, deferred.stderr);
+  assert.match(deferred.stderr, /Production advanced during the probe/);
+  assert.doesNotMatch(deferred.stdout, /PASS/);
+  assert.equal(readFileSync(deferred.output, "utf8"), "deferred=true\n");
+  const pinned = await check("", next);
+  assert.equal(pinned.code, 0, pinned.stderr);
+  assert.equal(readFileSync(pinned.output, "utf8"), "verified=" + next + "\n");
+  for (const [live, reported, expected, fault] of [
+    [fork, fork, pin, ""], [next, next, fork, ""], [latest, next, pin, ""],
+    [next, next, pin, "unhealthy"],
+    [next, next, latest, ""], [next, next, pin, "other-pdf"], [next, next, next, "wrong-version"]
+  ]) {
+    Object.assign(rollout, { live, reported });
+    const failed = await check(fault, expected);
+    assert.equal(failed.code, 1, failed.stdout);
+    assert.throws(() => readFileSync(failed.output), { code: "ENOENT" });
+  }
+});
 
 test("the production synthetic checks the pinned scanner build and version before trying another target", async (t) => {
   const { run, submitted } = await syntheticMonitorFixture(t);

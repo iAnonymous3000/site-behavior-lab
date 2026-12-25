@@ -80,6 +80,17 @@ test("a deferred deployment cannot refresh coverage or reset the deep cooldown",
   assert.deepEqual([only.posture, only.deep], [null, null]);
 });
 
+test("a visit interrupted by promotion cools down without certifying the deep lane", async () => {
+  const recent = attempt(5, 4);
+  const name = "Exercise the scanner and verify the saved JSON, HTML and PDF";
+  assert.ok(readFileSync(".github/workflows/production-health.yml", "utf8").includes("- name: " + name + "\n"));
+  recent.job.steps.push({ ...recent.step("synthetic"), name });
+  recent.step("synthetic").conclusion = recent.step("canary").conclusion = "skipped";
+  const result = await fixture([recent, attempt(1, 70)]).measure();
+  assert.equal(result.deepRecent, true);
+  assert.equal(result.deep.runId, 1);
+});
+
 test("a failed probe cools down without hiding earlier evidence, skipped probes do not", async () => {
   const failed = attempt(3, 20, "backup");
   failed.run.conclusion = failed.job.conclusion = failed.step("synthetic").conclusion = "failure";

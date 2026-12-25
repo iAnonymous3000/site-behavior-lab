@@ -13,6 +13,7 @@
 //   5. Dynamic SSR report render (`GET /v3/reports/<id>` -> 200 HTML)
 //   6. Readable PDF export identifying that same report and site
 
+import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isScanFailureCause } from "../lib/scan-failure-causes.ts";
@@ -116,6 +117,8 @@ const { origin: baseUrl, loopback } = exactScannerOrigin(configuredBaseUrl);
 const expectedBuild = process.env.EXPECTED_PRODUCTION_SHA;
 const localFixture = loopback && process.env.GITHUB_ACTIONS !== "true" && expectedBuild === undefined;
 const commitPattern = /^[0-9a-f]{40}$/;
+const trackRollout = process.env.PRODUCTION_SYNTHETIC_TRACK_ROLLOUT === "1" &&
+  process.env.GITHUB_ACTIONS === "true" && Boolean(process.env.GITHUB_OUTPUT);
 if (!localFixture && !commitPattern.test(expectedBuild ?? "")) {
   fail("Set EXPECTED_PRODUCTION_SHA to the full production commit before running the synthetic.");
 }
@@ -167,7 +170,9 @@ function assertFreshV3ReportContract(report, submissionStartedAt, targetUrl) {
   const buildMatches = localFixture
     ? buildCommit === "local-dev" || commitPattern.test(buildCommit)
     : buildCommit === expectedBuild;
-  if (typeof buildCommit !== "string" || !buildMatches || scannerVersion !== SCANNER_V3_VERSION) {
+  const changedBuild = trackRollout && typeof buildCommit === "string" && commitPattern.test(buildCommit) &&
+    buildCommit !== expectedBuild && report.leadArm?.loadOutcome === "ok";
+  if (!changedBuild && (typeof buildCommit !== "string" || !buildMatches || scannerVersion !== SCANNER_V3_VERSION)) {
     fail("v3 synthetic report did not match the expected scanner build or version.");
   }
   if (validateScanReportV3(report).length > 0) {
@@ -355,6 +360,7 @@ async function runV3SyntheticAttempt(targetUrl) {
 
   return {
     targetUrl,
+    buildCommit: readback.provenance.buildCommit,
     probes,
     totalRequests: readback.leadArm.summary.totalRequests,
     keystrokeProbeStatus: readback.leadArm.probes.keystrokes.status,
@@ -380,6 +386,43 @@ for (const targetUrl of PRODUCTION_SYNTHETIC_TARGETS) {
 
 if (!completed) {
   fail(`v3 production synthetic failed on every candidate target: ${failures.join("; ")}`);
+}
+
+// A deployment can advance after posture passed. Only reconsider a build
+// mismatch after every other check, including the persisted bytes, passed.
+async function confirmProductionAdvance(buildCommit) {
+  const health = await readSaved("/api/health", {
+    label: "GET current scanner health", read: readResponseJsonWithinLimit, maxBytes: 256 * 1024, type: "application/json"
+  });
+  if (health?.deployment !== buildCommit || health.workerDeployment !== buildCommit ||
+      health.ok !== true || health.scansAvailable !== true) return false;
+  const env = { ...process.env };
+  delete env.PRODUCTION_SYNTHETIC_MONITOR_TOKEN;
+  const git = (...args) => execFileSync("git", args, {
+    env, timeout: 30_000, stdio: "ignore"
+  });
+  try {
+    git("fetch", "--quiet", "--no-tags", "origin", "+refs/heads/production:refs/remotes/origin/production");
+    git("merge-base", "--is-ancestor", expectedBuild, buildCommit);
+    git("merge-base", "--is-ancestor", buildCommit, "refs/remotes/origin/production");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+if (trackRollout) {
+  if (completed.buildCommit !== expectedBuild) {
+    if (!await confirmProductionAdvance(completed.buildCommit)) {
+      fail("v3 synthetic report did not match the expected scanner build or version.");
+    }
+    const note = "Production advanced during the probe. Synthetic verification deferred to the newer deployment.";
+    warn(note);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, "- " + note + "\n");
+    appendFileSync(process.env.GITHUB_OUTPUT, "deferred=true\n");
+    process.exit(0);
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT, `verified=${expectedBuild}\n`);
 }
 
 const details = `target=${completed.targetUrl} failed-targets=${failures.length} busy-retries=${Number(retriedBusy)} ${completed.probes}`;

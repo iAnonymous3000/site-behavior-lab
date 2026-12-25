@@ -294,6 +294,7 @@ test("backup checks keep distinct titles and only deep backups request both priv
   for (const id of ["synthetic_monitor", "r2_delete_canary"]) {
     const gate = sliceToNext(workflow, `id: ${id}\n`, "        env:", WORKFLOW).trim().replace(/\s+/g, " ");
     assert.equal(gate, `id: ${id} if: >- steps.rollout.outputs.pending != 'true' && ` +
+      (id === "r2_delete_canary" ? "steps.synthetic_probe.outputs.deferred != 'true' && " : "") +
       "((github.event_name == 'workflow_dispatch' && inputs.backup != 'posture') || " +
       "github.event.schedule == '7 * * * *' || github.event.client_payload.synthetic == true)");
   }
@@ -426,6 +427,9 @@ test("production health only closes its canonical issue when it re-ran every lan
   assert.match(workflow, /id: synthetic_run/);
   assert.match(workflow, /id: r2_delete_canary_run/);
   assert.match(workflow, /SYNTHETIC_OUTCOME: \$\{\{ steps\.synthetic_run\.outcome \}\}/);
+  assert.match(workflow, /SYNTHETIC_DEFERRED: \$\{\{ steps\.synthetic_probe\.outputs\.deferred \}\}/);
+  assert.match(workflow, /steps\.synthetic_probe\.outcome != 'success' \|\| steps\.synthetic_probe\.outputs\.deferred != 'true'/);
+  assert.match(workflow, /"\$VERIFIED_COMMIT" == "\$EXPECTED_PRODUCTION_SHA"/);
   assert.match(workflow, /R2_DELETE_CANARY_OUTCOME: \$\{\{ steps\.r2_delete_canary_run\.outcome \}\}/);
   assert.match(workflow, /POSTURE_OUTCOME: \$\{\{ steps\.posture\.outcome \}\}/);
   // The activation steps' own outcomes feed the lanes too: the issue replay
@@ -925,6 +929,7 @@ type MonitorRun = {
   posture?: string;
   syntheticActivation?: string;
   synthetic?: string;
+  deferred?: "true";
   canaryActivation?: string;
   canary?: string;
 };
@@ -968,6 +973,7 @@ function replayMonitorRuns(runs: MonitorRun[]): Array<{ state: string; waitingOn
           POSTURE_OUTCOME: run.posture ?? "",
           SYNTHETIC_ACTIVATION_OUTCOME: run.syntheticActivation ?? "",
           SYNTHETIC_OUTCOME: run.synthetic ?? "",
+          SYNTHETIC_DEFERRED: run.deferred ?? "",
           R2_DELETE_CANARY_ACTIVATION_OUTCOME: run.canaryActivation ?? "",
           R2_DELETE_CANARY_OUTCOME: run.canary ?? ""
         }
@@ -1058,6 +1064,18 @@ test("the issue replay keeps the existing lane rules: a shallow pass closes a po
     DEEP_PASS
   ]);
   assert.deepEqual(deep.map((run) => run.state), ["open", "open", "closed"]);
+});
+
+test("an advance during the synthetic cannot retract an existing issue", () => {
+  const deferred: MonitorRun = { jobStatus: "success", posture: "success", synthetic: "skipped", deferred: "true", canary: "skipped" };
+  for (const synthetic of ["failure", "skipped"]) {
+    const runs = replayMonitorRuns([
+      { jobStatus: "failure", posture: synthetic === "failure" ? "success" : "failure", synthetic },
+      deferred,
+      DEEP_PASS
+    ]);
+    assert.deepEqual(runs.map(run => run.state), ["open", "open", "closed"]);
+  }
 });
 
 test("posture is skipped only while a rollout is pending, which is what the issue close rule relies on", () => {
