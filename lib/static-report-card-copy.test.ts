@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  staticReportCardLabel,
+  staticReportCardExtraEvidenceLabel,
   staticReportRequestCountLabel,
   staticReportRequestEvidenceStatus
 } from "./static-report-card-copy";
@@ -43,9 +43,8 @@ test("an incomplete non-cap archive row announces retained request counts as low
     "request evidence incomplete; retained request counts are lower bounds"
   );
   assert.equal(
-    staticReportCardLabel(incomplete),
-    "at least 4 third-party requests, at least 2 catalogued service requests, at least 3 third-party domains, " +
-      "request evidence incomplete; retained request counts are lower bounds"
+    staticReportCardExtraEvidenceLabel(incomplete),
+    "at least 2 catalogued service requests, at least 3 third-party domains"
   );
 });
 
@@ -60,24 +59,19 @@ test("a capped archive row keeps its specific reason distinct from other incompl
     staticReportRequestEvidenceStatus(capped),
     "request recording capped; retained request counts are lower bounds"
   );
-  assert.doesNotMatch(staticReportCardLabel(capped), /request evidence incomplete/);
 });
 
-test("incomplete Shields matched-request counts are also announced as lower bounds", () => {
-  const incompleteShields: StaticReportManifestEntry = {
-    ...COMPLETE_ENTRY,
-    reportType: "comparison",
-    comparisonType: "shields",
-    gpcEnabled: "comparison",
-    requestEvidenceComplete: false,
-    metrics: {
-      ...COMPLETE_ENTRY.metrics,
-      shieldsBlockedRequests: 3
-    }
-  };
-
-  assert.match(
-    staticReportCardLabel(incompleteShields),
-    /at least 3 requests matched Brave Shields filter lists/
+test("a complete archive row displays exact counts and any applicable correction", () => {
+  assert.equal(staticReportCardExtraEvidenceLabel(COMPLETE_ENTRY), "2 catalogued service requests, 3 third-party domains");
+  assert.equal(staticReportRequestEvidenceStatus(COMPLETE_ENTRY), null);
+  const corrected = { ...COMPLETE_ENTRY, id: "20260625-e633e42c3ccc90348ea024fe00356d18" };
+  assert.equal(
+    staticReportRequestEvidenceStatus(corrected),
+    "Public correction SBL-CORR-2026-003 applies; read it with this report"
+  );
+  assert.equal(
+    staticReportRequestEvidenceStatus({ ...corrected, requestEvidenceComplete: false }),
+    "Public correction SBL-CORR-2026-003 applies; read it with this report. " +
+      "request evidence incomplete; retained request counts are lower bounds"
   );
 });

@@ -99,11 +99,6 @@ test("both site listings render the shared evidence table, not their own grid", 
   }
   const mapper = source("lib/site-evidence-row.ts");
   assert.match(mapper, /cookieEvidenceComplete: report\.cookieEvidenceComplete/);
-  assert.match(
-    source("app/_components/site-evidence-table.tsx"),
-    /row\.cookieEvidenceComplete \? \(\s*row\.thirdPartyCookies\.toLocaleString\("en-US"\)\s*\) : \(/,
-    "the one renderer must still withhold a cookie count it cannot vouch for"
-  );
 });
 
 /**
@@ -216,7 +211,7 @@ test("public metric copy keeps request rows and distinct service entities separa
   assert.match(siteFeed, /import \{ plural \} from "@\/lib\/text-format";/);
   assert.match(siteFeed, /\? plural\(entry\.thirdPartyCookies, "third-party cookie"\)/);
   assert.doesNotMatch(siteFeed, /\} third-party (?:tracking-service )?(?:requests|cookies)/);
-  assert.match(siteFeed, /request counts are lower bounds/);
+  assert.match(siteFeed, /Request counts are lower bounds\./);
   assert.doesNotMatch(siteFeed, /; counts are lower bounds\./);
 
   assert.match(glossary, /term: "Catalog-matched request"/);

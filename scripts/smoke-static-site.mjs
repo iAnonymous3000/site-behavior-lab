@@ -1047,6 +1047,12 @@ async function main() {
     const visitSummary = noScriptPage.locator(".findings-board .report-visit-summary");
     await expectText(visitSummary, "What was checked");
     await expectText(visitSummary, "could not see");
+    const longName = manifest.reports.find(report =>
+      report.domain.length >= 19 && report.domain.length <= 20 && report.metrics.thirdPartyRequests > 0
+    );
+    if (!longName) fail("archive lacks a long site name with recorded third-party requests");
+    await noScriptPage.goto(`${baseUrl}/reports/${longName.id}/`, { waitUntil: "load" });
+    await assertReportGeometry(noScriptPage, "desktop report");
     // The banner keeps its first-screen position: on a phone, taking the
     // lists out of the page does not move it, and they start right after the
     // bottom-line card.
@@ -1064,6 +1070,9 @@ async function main() {
       lists.remove();
       return { bannerTop, bannerTopWithoutLists: banner.getBoundingClientRect().top, follows, gap };
     });
+    await phonePage.goto(`${baseUrl}/reports/${longName.id}/`, { waitUntil: "load" });
+    await assertReportGeometry(phonePage, "phone report");
+    pass("request marks and visit limitations are visible and the site name fits on desktop and phone");
     await phoneContext.close();
     if (!placement) fail("the first report renders no banner, bottom line or visit summary to place");
     if (placement.bannerTop !== placement.bannerTopWithoutLists) {
@@ -2629,6 +2638,36 @@ async function expectText(locator, expected) {
     const excerpt = text && text.length > 1_000 ? `${text.slice(0, 500)} ... ${text.slice(-500)}` : (text ?? "");
     fail(`expected text "${expected}" was not found in ${JSON.stringify(excerpt)}`);
   }
+}
+
+async function assertReportGeometry(page, label) {
+  const fault = await page.evaluate(async () => {
+    await document.fonts.ready;
+    for (const selector of [".a-dest .a-marks", ".report-visit-limits", ".a-rec h1"]) {
+      const elements = document.querySelectorAll(selector);
+      if (!elements.length) return `missing ${selector}`;
+      for (const element of elements) {
+        const rect = element.getBoundingClientRect();
+        if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !rect.width || !rect.height) {
+          return `hidden ${selector}`;
+        }
+      }
+    }
+    const heading = document.querySelector(".a-rec h1");
+    const column = heading.closest("dd").getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    const text = range.getBoundingClientRect();
+    if (text.left < column.left - 1 || text.right > column.right + 1 || text.bottom > column.bottom + 1) {
+      return "site name outside its column";
+    }
+    // The selected long name fits on one desktop line. Wrapping is expected on narrow screens.
+    if (window.innerWidth >= 1200 && heading.clientHeight > parseFloat(getComputedStyle(heading).lineHeight) + 1) {
+      return "site name wraps on desktop";
+    }
+    return null;
+  });
+  if (fault) fail(`${label}: ${fault}`);
 }
 
 async function assertPrimaryLandmarks(page, label) {

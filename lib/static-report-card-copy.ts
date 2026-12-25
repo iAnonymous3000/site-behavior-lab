@@ -36,23 +36,3 @@ export function staticReportCardExtraEvidenceLabel(report: StaticReportManifestE
     staticReportRequestCountLabel(report, report.metrics.thirdPartyDomains, "third-party domain")
   ].join(", ");
 }
-
-export function staticReportCardLabel(report: StaticReportManifestEntry): string {
-  const parts = [
-    staticReportRequestCountLabel(report, report.metrics.thirdPartyRequests, "third-party request"),
-    staticReportRequestCountLabel(report, report.metrics.knownTrackerRequests, "catalogued service request"),
-    staticReportRequestCountLabel(report, report.metrics.thirdPartyDomains, "third-party domain")
-  ];
-  const requestEvidenceStatus = staticReportRequestEvidenceStatus(report);
-  if (requestEvidenceStatus) parts.push(requestEvidenceStatus);
-  if (report.comparisonType === "shields" && (report.metrics.shieldsBlockedRequests ?? 0) > 0) {
-    parts.push(
-      `${staticReportRequestCountLabel(
-        report,
-        report.metrics.shieldsBlockedRequests ?? 0,
-        "request"
-      )} matched Brave Shields filter lists`
-    );
-  }
-  return parts.join(", ");
-}

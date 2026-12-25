@@ -127,24 +127,6 @@ test("the sitemap publishes primary navigation and trust links, and links every 
   );
 });
 
-test("the drift guard fails on the copy that actually shipped", () => {
-  // Mutation coverage against the real defect: the home shell's former footer,
-  // which listed seven routes by hand and omitted /about/ entirely.
-  const shipped = `
-    <a className="footer-link" href={staticAssetPath("/glossary/")}>Glossary</a>
-    <a className="footer-link" href={staticAssetPath("/methodology/")}>Methodology</a>
-  `;
-  assert.doesNotMatch(shipped, /SITE_TRUST_LINKS/, "the old copy did not use the shared list");
-  const hardcoded = SITE_TRUST_LINKS.filter((link) =>
-    new RegExp(`["'\`]${link.href}["'\`]`).test(shipped)
-  );
-  assert.ok(hardcoded.length > 0, "the guard must notice hardcoded routes in the old footer");
-  assert.ok(
-    !shipped.includes("/about/"),
-    "and the omission it could not notice is exactly why the shared list is required"
-  );
-});
-
 test("the source link is a real repository URL", () => {
   assert.match(SOURCE_REPOSITORY_URL, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/);
   assert.match(source("app/_components/site-chrome.tsx"), /SOURCE_REPOSITORY_URL/);

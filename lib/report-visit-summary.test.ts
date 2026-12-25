@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { clientImportTrails } from "./client-import-graph";
+import { renderTsxComponent } from "./v3-test-render";
 import { createGpcComparisonReport, createShieldsComparisonReport } from "./compare-reports";
 import { CONSENT_RELOAD_DISCLOSURE } from "./consent-verification";
 import { loadCommittedCorpusStats } from "./current-scan-cohort";
@@ -509,6 +510,20 @@ test("where a visit ran from is named in words for every admitted egress label",
   }
 });
 
+test("the visit summary shows every check and limitation with links to its findings", () => {
+  const refusal = "Blocked a request that could not be verified as public: http://example.com/{seg}";
+  const summary = summaryFor(publishedV1View(v1Result([OBSERVE_LIMITS, refusal])));
+  const html = renderTsxComponent("app/_components/report-visit-summary-block.tsx", "ReportVisitSummaryBlock", { summary });
+  assert.doesNotMatch(html, /<details|<section|<h2/);
+  assert.deepEqual([...html.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map(m => m[1]), [summary.checkedTitle, summary.limitsTitle]);
+  assert.ok(summary.checked.length > 1 && summary.limits.length > 1);
+  assert.deepEqual([...html.matchAll(/<dt>(.*?)<\/dt>/g)].map(m => m[1]), summary.checked.map(f => f.term));
+  assert.deepEqual([...html.matchAll(/<strong>(.*?)<\/strong>/g)].map(m => m[1]), summary.limits.map(l => l.lead));
+  const links = summary.limits.flatMap(l => l.body.filter(s => s.cardId).map(s => s.cardId));
+  assert.ok(links.length);
+  assert.deepEqual([...html.matchAll(/<a href="#([^"]+)"/g)].map(m => m[1]), links);
+});
+
 test("the board states the summary right after its bottom line, and the header keeps its place", () => {
   const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const context = source("app/_components/report-page-context.tsx");
@@ -526,10 +541,6 @@ test("the board states the summary right after its bottom line, and the header k
   assert.match(list, /return finding\.id === "bottom-line" && afterBottomLine \? \(\s*<Fragment key=\{finding\.id\}>\s*\{card\}\s*\{afterBottomLine\}\s*<\/Fragment>\s*\) : card;/);
   assert.match(list, /\}\)\}\s*\{!hasBottomLine && afterBottomLine\}\s*<\/div>/);
   const block = source("app/_components/report-visit-summary-block.tsx");
-  assert.match(block, /<a href=\{`#\$\{segment\.cardId\}`\} key=\{index\}>/);
-  assert.match(block, /<h3 className="report-visit-heading">\{summary\.checkedTitle\}<\/h3>/);
-  assert.match(block, /<h3 className="report-visit-heading">\{summary\.limitsTitle\}<\/h3>/);
-  assert.doesNotMatch(block, /<details|<section|<h2/);
 
   // Both report routes hand the same server-built block to every board they
   // render: the permalink's summary and its explorer, and the printed board.

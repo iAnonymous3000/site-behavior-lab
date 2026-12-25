@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { listOverflowCopy, tableCoverage } from "./report-table-copy";
+import { renderTsxComponent } from "./v3-test-render";
 
 test("evidence captions distinguish displayed rows from matching rows", () => {
   assert.equal(tableCoverage("request", 80, 1000), "Showing the first 80 of 1,000 matching requests.");
@@ -18,23 +19,29 @@ test("privacy-filtered overflow copy stays in-list while located lists name thei
   assert.doesNotMatch(listOverflowCopy(14, 4) ?? "", /JSON export/);
 });
 
-test("the domain chip never claims an identified operator for a framework-endpoint-only host", () => {
-  // A shared IAB TCF endpoint names the standard a host serves, not the CMP
-  // that ran it, so the "operator identified" chip may only be driven by
-  // namers that actually identify an operator.
-  const table = readFileSync(
-    path.join(process.cwd(), "app/_components/report-tables.tsx"),
-    "utf8"
-  );
-  assert.match(table, /namer\.kind !== "framework-endpoint"/);
-  assert.match(table, /namer\.kind === "framework-endpoint"/);
-  assert.match(table, /operatorNames\.join\(", "\)\} · operator identified; no tracking-service classification/);
-  assert.match(
-    table,
-    /frameworkNames\.join\(", "\)\} · shared consent framework endpoint; operator not identified/
-  );
-  // The old shape fed every namer name into the "operator identified" copy.
-  assert.doesNotMatch(table, /\bnames\.join\(", "\)\} · operator identified/);
+test("each chip distinguishes a shared framework from evidence of an operator", () => {
+  const framework = { source: "cmp", name: "Shared framework", kind: "framework-endpoint" };
+  const operator = { source: "cmp", name: "Example CMP" };
+  const chips = (namers: (typeof operator | typeof framework)[]) => {
+    const host = "consent.example.test";
+    return renderTsxComponent("app/_components/report-tables.tsx", "TopThirdParties", {
+      facts: {
+        run: { evidence: { domains: [{ domain: host, thirdParty: true, requests: 2 }] } },
+        identity: { hosts: [{ host, namers }] },
+        evidence: { requests: { state: "complete" } },
+        subject: { describesSubject: true }
+      }
+    });
+  };
+  const shared = chips([framework]);
+  assert.match(shared, /Shared framework · shared consent framework endpoint; operator not identified/);
+  assert.doesNotMatch(shared, /operator identified/);
+  for (const namers of [[operator], [framework, operator]]) {
+    const identified = chips(namers);
+    assert.match(identified, /Example CMP · operator identified; no tracking-service classification/);
+    assert.doesNotMatch(identified, /Shared framework|operator not identified/);
+  }
+  assert.match(chips([]), /operator unidentified/);
 });
 
 test("a report table's empty line does not call the visit passive", () => {

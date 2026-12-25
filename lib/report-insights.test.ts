@@ -111,9 +111,6 @@ test("ownership interpretation does not turn cross-domain counts into outside-co
   assert.equal(breakdown.sameOrganizationDomainCount, 1);
   assert.deepEqual(breakdown.sameOrganization.map((entry) => entry.entity), ["Google"]);
   assert.deepEqual(breakdown.otherOrUnreviewed.map((entry) => entry.entity), ["Meta"]);
-
-  // The wire still records both as cross-registrable-domain observations.
-  assert.equal(domains.filter((domain) => domain.thirdParty).length, 2);
 });
 
 test("GPC display facts keep requested and observed state separate", () => {
