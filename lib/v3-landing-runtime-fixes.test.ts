@@ -43,6 +43,7 @@ import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 import * as armRunner from "./v3/scanner/run-arm";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { liveReportDigestV3 } from "./v3/live-response";
 import { loadTsxModule } from "./v3-test-render";
 
 // Runtime and edge fixes made when Part 2 of the v3 work landed. Each test
@@ -582,7 +583,11 @@ function scanAdmissionFixture(t: TestContext, getV3RuntimeContext: () => Promise
   const route = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
     "@/lib/access-control": { assertScanAccess() {} },
     "@/lib/v3/runtime/store-context": {
-      getV3RuntimeContext, persistFreshReportV3: save, maybePruneExpiredV3Reports() {}
+      getV3RuntimeContext, maybePruneExpiredV3Reports() {},
+      async persistFreshReportV3(_: unknown, report: ReturnType<typeof makeSyntheticReportV3>) {
+        await save();
+        return { report, reportDigest: liveReportDigestV3(report) };
+      }
     },
     "@/lib/v3/scanner": {
       async scanSiteV3({ url }: { url: string }) {

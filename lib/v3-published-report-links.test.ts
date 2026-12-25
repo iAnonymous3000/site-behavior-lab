@@ -51,6 +51,9 @@ test("only the current published report gets links to its library Markdown and o
   assert.ok(html.includes(`href="${base}/${entry.file}"`));
   assert.ok(html.includes("Markdown summary") && html.includes("Source JSON"));
 
+  assert.equal(await render({ ...published, verifiedDigest: entry.reportDigest }), html);
+  const different = await render({ ...published, verifiedDigest: "0".repeat(64) });
+  assert.ok(!different.includes("/v3/summaries/"));
   const changed = structuredClone(published);
   changed.report.leadArm.durationMs++;
   const other = structuredClone(published);

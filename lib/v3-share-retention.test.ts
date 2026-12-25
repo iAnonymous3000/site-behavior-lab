@@ -361,7 +361,12 @@ test("a lost recovery acknowledgement needs an exact readback before returning a
       }
     };
     const save = persistFreshReportV3({ ...ctx, blobStore }, item, { visibility: "unlisted", expiresAt: deadline });
-    if (fault === "lost") assert.equal(await save, reportBlobKeyV3(item.reportId));
+    if (fault === "lost") {
+      const result = await save;
+      assert.equal(result.r2Key, reportBlobKeyV3(item.reportId));
+      assert.deepEqual(result.report, item);
+      assert.equal(result.reportDigest, (await ctx.reportIndex.getReportMeta(item.reportId))?.reportDigest);
+    }
     else await assert.rejects(save, /unknown write outcome/);
     assert.ok(await ctx.reportIndex.getReportMeta(item.reportId));
     await ctx.reportIndex.deleteReportRows(item.reportId);
@@ -465,7 +470,7 @@ test("the saved JSON, page, print HTML and PDF expire together even when deletio
   t.after(ctx.close);
   const item = report(1);
   const id = item.reportId;
-  const key = await persistFreshReportV3(ctx, item, { visibility: "unlisted", expiresAt: deadline });
+  const { r2Key: key } = await persistFreshReportV3(ctx, item, { visibility: "unlisted", expiresAt: deadline });
   const pdfKey = reportPdfBlobKeyV3(item);
   const legacyKey = legacyPdfBlobKeyV3(id);
   for (const pdf of [pdfKey, legacyKey]) await ctx.blobStore.putBinary(pdf, Buffer.from("%PDF-cached"), "application/pdf");
@@ -508,7 +513,7 @@ for (const side of ["previous", "current"] as const) {
     const share = report(1);
     const permanent = report(2);
     await persistFreshReportV3(ctx, share, { visibility: "unlisted", expiresAt: deadline });
-    const permanentKey = await persistFreshReportV3(ctx, permanent, { visibility: "corpus" });
+    const { r2Key: permanentKey } = await persistFreshReportV3(ctx, permanent, { visibility: "corpus" });
     const route = loadTsxModule<{ GET(req: Request): Promise<Response> }>("app/api/v3/watches/diff/route.ts", {
       "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() {} },
       "@/lib/v3/runtime/store-context": { getV3RuntimeContext: async () => ctx, loadServableReportV3 }
@@ -658,7 +663,7 @@ test("missing report bytes after a completed save produce an anonymous warning",
   const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
   t.after(ctx.close);
   const item = report(96);
-  const key = await persistFreshReportV3(ctx, item, { visibility: "unlisted", expiresAt: deadline });
+  const { r2Key: key } = await persistFreshReportV3(ctx, item, { visibility: "unlisted", expiresAt: deadline });
   await ctx.blobStore.delete(key);
   const errors = t.mock.method(console, "error", () => {});
   assert.equal(await loadServableReportV3(ctx, item.reportId, start), null);

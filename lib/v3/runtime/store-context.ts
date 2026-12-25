@@ -45,7 +45,7 @@ import {
   type D1ReportIndexStoreV3,
   type IndexedReportVisibilityV3
 } from "../storage/report-index";
-import { createReportReaderV3, shareCommitV3 } from "./report-reader";
+import { createReportReaderV3, shareCommitFromDigest } from "./report-reader";
 import { runSeedHydration } from "./seed-corpus";
 import { withVerifiedSeedFallbackV3 } from "./seed-freshness";
 import type { RegionalWorkerUpstreamConfigV3 } from "./worker-dispatch";
@@ -154,7 +154,7 @@ export async function maybePruneExpiredV3Reports(ctx: V3RuntimeContext, nowMs = 
 
 /**
  * Saves a newly scanned report, then indexes it, and returns the saved
- * report's key. If indexing fails, try to remove any partial rows and the
+ * report's key, redacted report and digest. If indexing fails, try to remove any partial rows and the
  * saved report before propagating the original error. The expiry lease lets
  * cleanup retry a failed rollback of an expiring report. Use this only
  * for a report id made for this scan: if the id already names a stored
@@ -164,15 +164,18 @@ export async function persistFreshReportV3(
   stores: Pick<V3RuntimeContext, "blobStore" | "reportIndex">,
   report: ScanReportV3,
   meta: { visibility: IndexedReportVisibilityV3; expiresAt?: string | null; maxCount?: number | null }
-): Promise<string> {
+): Promise<{ r2Key: string; report: ScanReportV3; reportDigest: string }> {
   const leaseKey = expiringRetentionBlobKeyV3(report.reportId);
   const expiresAt = canonicalReportExpiryV3(meta.expiresAt);
   let wroteLease = false;
   let saveAttempted = false;
   let r2Key: string | null = null;
   const cleanReport = redactScanReportV3(report);
+  // Bind the response and completion receipts to this redacted object.
+  // The storage and index layers keep their independent checks.
+  const reportDigest = storedReportV3Digest(cleanReport);
   const targetKey = expiresAt === null && meta.visibility === "corpus"
-    ? reportDigestBlobKeyV3(cleanReport.reportId, storedReportV3Digest(cleanReport))
+    ? reportDigestBlobKeyV3(cleanReport.reportId, reportDigest)
     : reportBlobKeyV3(cleanReport.reportId);
   const needsReceipt = expiresAt !== null && meta.maxCount == null;
   const pending = JSON.stringify({
@@ -200,7 +203,7 @@ export async function persistFreshReportV3(
     });
     if (needsReceipt) {
       const completion = JSON.stringify({
-        reportId: report.reportId, expiresAt, version: 2, commit: shareCommitV3(cleanReport, expiresAt)
+        reportId: report.reportId, expiresAt, version: 2, commit: shareCommitFromDigest(cleanReport.reportId, expiresAt, reportDigest)
       });
       try {
         await stores.blobStore.putJson(leaseKey, completion);
@@ -218,7 +221,7 @@ export async function persistFreshReportV3(
       // The promotion may have succeeded even if its acknowledgement
       // never returns. Preserve the completed share through its deadline.
       mayHaveCommitted = true;
-      await stores.reportIndex.publishCompletedShare(report.reportId, r2Key, storedReportV3Digest(cleanReport), expiresAt);
+      await stores.reportIndex.publishCompletedShare(report.reportId, r2Key, reportDigest, expiresAt);
     }
   } catch (error) {
     if (mayHaveCommitted) throw error;
@@ -229,7 +232,7 @@ export async function persistFreshReportV3(
       const row = await stores.reportIndex.getReportMeta(report.reportId).catch(() => undefined);
       if (row !== null) {
         if (!row || row.r2Key !== r2Key || row.expiresAt !== null || row.visibility !== meta.visibility) throw error;
-        if (row.reportDigest === storedReportV3Digest(cleanReport)) return r2Key;
+        if (row.reportDigest === reportDigest) return { r2Key, report: cleanReport, reportDigest };
         if (!isPendingReportDigestV3(row.reportDigest)) throw error;
       }
     }
@@ -261,7 +264,7 @@ export async function persistFreshReportV3(
     }
     throw error;
   }
-  return r2Key;
+  return { r2Key, report: cleanReport, reportDigest };
 }
 
 export const loadServableReportV3 = createReportReaderV3(index => maintenance.get(index));

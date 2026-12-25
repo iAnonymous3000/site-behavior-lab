@@ -4,6 +4,7 @@ import { fixtureReceiptV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule } from "./v3-test-render";
 import { submitV3Visit } from "./v3/client-scan";
 import { buildV3ScanBody } from "./v3/client-urls";
+import { liveReportDigestV3 } from "./v3/live-response";
 import type { ScanReportV3 } from "./v3/schema";
 import { validateLiveResponseV3 } from "./v3/validate-live-response";
 
@@ -103,7 +104,10 @@ test("a real route response binds only this POST, keeps its nonce out of storage
     "@/lib/access-control": { assertScanAccess() {} },
     "@/lib/v3/runtime/store-context": {
       getV3RuntimeContext: async () => ({ sharePolicy: { maxAgeDays: 2, maxCount: null } }),
-      persistFreshReportV3: async (_: unknown, report: ScanReportV3) => { saved.push(report); },
+      persistFreshReportV3: async (_: unknown, report: ScanReportV3) => {
+        saved.push(report);
+        return { report, reportDigest: liveReportDigestV3(report) };
+      },
       maybePruneExpiredV3Reports() {}
     },
     "@/lib/v3/scanner": {

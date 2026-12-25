@@ -1325,7 +1325,7 @@ test("a fresh report whose index write succeeds is stored and indexed with its e
   const blobStore = createFsBlobStoreV3(dir);
   try {
     await store.init();
-    const key = await persistFreshReportV3({ blobStore, reportIndex: store }, report, {
+    const { r2Key: key } = await persistFreshReportV3({ blobStore, reportIndex: store }, report, {
       visibility: "unlisted",
       expiresAt: "2026-12-15T06:00:00.000Z"
     });
@@ -3943,7 +3943,7 @@ test("replacing an ephemeral SQLite index still physically deletes expired share
       scannedAt: "2026-11-23T10:00:00.000Z"
     });
 
-    const expKey = await persistFreshReportV3(
+    const { r2Key: expKey } = await persistFreshReportV3(
       { blobStore: sharedBlobs, reportIndex: index1.store },
       expiredUnlisted,
       { visibility: "unlisted", expiresAt: "2026-11-17T10:00:00.000Z" }
@@ -3951,7 +3951,7 @@ test("replacing an ephemeral SQLite index still physically deletes expired share
     const expPdfKey = reportPdfBlobKeyV3(expiredUnlisted);
     await sharedBlobs.putBinary(expPdfKey, new Uint8Array(Buffer.from("%PDF-1.7\nEXP\n")), "application/pdf");
 
-    const liveKey = await persistFreshReportV3(
+    const { r2Key: liveKey } = await persistFreshReportV3(
       { blobStore: sharedBlobs, reportIndex: index1.store },
       liveUnlisted,
       { visibility: "unlisted", expiresAt: "2026-11-30T10:00:00.000Z" }
@@ -4074,7 +4074,7 @@ test("two independent local SQLite indexes sharing a blob store never delete ano
       canonicalDomain: "permanent-a.example",
       scannedAt: nineDaysAgo
     });
-    const corpusAKey = await persistFreshReportV3(
+    const { r2Key: corpusAKey } = await persistFreshReportV3(
       { blobStore: sharedBlobs, reportIndex: indexA.store },
       corpusA,
       { visibility: "corpus", expiresAt: null }
@@ -4099,7 +4099,7 @@ test("two independent local SQLite indexes sharing a blob store never delete ano
       canonicalDomain: "temp-share.example",
       scannedAt: nineDaysAgo
     });
-    const expKey = await persistFreshReportV3(
+    const { r2Key: expKey } = await persistFreshReportV3(
       { blobStore: sharedBlobs, reportIndex: indexA.store },
       expiringShare,
       { visibility: "unlisted", expiresAt: "2026-11-23T10:00:00.000Z" }

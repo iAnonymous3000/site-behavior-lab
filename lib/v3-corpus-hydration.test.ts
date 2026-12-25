@@ -480,7 +480,8 @@ test("a lost permanent index acknowledgement cannot erase committed evidence", a
     assert.equal(row.reportDigest, storedReportV3Digest(report));
     assert.equal(row.visibility, visibility);
     assert.ok(await primary.getJson(row.r2Key), "lost acknowledgement must leave the indexed bytes readable");
-    assert.equal(outcome, i === 2 ? error : row.r2Key);
+    if (i === 2) assert.equal(outcome, error);
+    else assert.deepEqual(outcome, { r2Key: row.r2Key, report, reportDigest: row.reportDigest });
     assert.ok(await loadServableReportV3({ ...ctx, seedDir: null }, report.reportId, Date.parse(newer)));
   }
   assert.equal(rollbacks, 0);
@@ -490,9 +491,9 @@ test("expiry rows cannot delete permanent evidence or unrelated objects", async 
   const { store, primary, seeds, dbPath } = await fixture(t, 2);
   const ctx = { reportIndex: store, blobStore: primary };
   const [permanent, share] = seeds;
-  const key = await persistFreshReportV3(ctx, permanent.report, { visibility: "corpus" });
+  const { r2Key: key } = await persistFreshReportV3(ctx, permanent.report, { visibility: "corpus" });
   assert.equal(key, "v3/corpus/reports/" + permanent.entry.reportId + "." + permanent.entry.reportDigest + ".json");
-  const shareKey = await persistFreshReportV3(ctx, share.report, { visibility: "unlisted", expiresAt: newer });
+  const { r2Key: shareKey } = await persistFreshReportV3(ctx, share.report, { visibility: "unlisted", expiresAt: newer });
   assert.equal(shareKey, "v3/reports/" + share.entry.reportId + ".json");
   const db = new DatabaseSync(dbPath);
   try {
@@ -527,4 +528,25 @@ test("idle runtime schedules bounded cleanup and cancels it on close", async t =
     await resetV3RuntimeContextForTests();
     resetV3ExpiredPruneForTests();
   }
+});
+
+test("only unchanged, independently checked corpus reports carry a reusable digest", async t => {
+  const { store, primary, seedDir, seeds: [{ entry, report }] } = await fixture(t, 1);
+  const ctx = { reportIndex: store, blobStore: primary, seedDir };
+  const read = () => loadServableReportV3(ctx, entry.reportId);
+  const fallback = await read();
+  assert.ok(fallback);
+  assert.equal(fallback.verifiedDigest, undefined);
+  await hydrateV3SeedCorpus(store, seedDir, primary);
+  assert.equal((await read())?.verifiedDigest, entry.reportDigest);
+  const r2Key = reportBlobKeyV3(entry.reportId);
+  const earlier = { ...report, targetUrl: report.targetUrl + "?ticket=synthetic" };
+  await primary.putJson(r2Key, JSON.stringify(earlier));
+  await store.indexReport(earlier, { source: "verified-seed", visibility: "corpus", r2Key, expiresAt: null });
+  const redacted = await loadServableReportV3({ ...ctx, seedDir: null }, entry.reportId);
+  assert.ok(redacted);
+  assert.notEqual(redacted.report.targetUrl, earlier.targetUrl);
+  assert.equal(redacted.verifiedDigest, undefined);
+  await primary.putJson(r2Key, JSON.stringify(report));
+  await assert.rejects(loadServableReportV3({ ...ctx, seedDir: null }, entry.reportId), /integrity mismatch/);
 });

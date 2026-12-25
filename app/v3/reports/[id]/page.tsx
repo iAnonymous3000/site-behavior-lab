@@ -65,13 +65,13 @@ const earlyEvidenceTabs = `(() => {
 
 // A permanent corpus row can outlive its publication or come from a
 // different seed directory. Match the library manifest before projection.
-async function publishedFiles(id: string, { visibility, expiresAt, report }: ServableReportV3) {
+async function publishedFiles(id: string, { visibility, expiresAt, verifiedDigest, report }: ServableReportV3) {
   if (visibility !== "corpus" || expiresAt !== null || report.reportId !== id) return null;
   try {
     const bytes = await readFile(path.join(process.cwd(), "public", "v3", "manifest.json"));
     const entry = readStatusManifestV3(bytes).reports.find(row => row.reportId === id);
     if (!entry || entry.canonicalDomain !== report.canonicalDomain || entry.scannedAt !== report.scannedAt ||
-        entry.reportDigest !== storedReportV3Digest(report)) return null;
+        entry.reportDigest !== (verifiedDigest ?? storedReportV3Digest(report))) return null;
     const base = publicLibraryUrl(`${sitePagesBasePath()}/v3`);
     return { markdown: `${base}/summaries/${id}/report.md`, json: `${base}/${entry.file}` };
   } catch {

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { sha256Hex } from "../../sha256";
 import { parseShareLeaseV3, type ShareLeaseV3 } from "../storage/share-lease";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, storedReportV3Digest } from "../redaction";
@@ -41,6 +42,8 @@ const LEASE_REQUIRED_FROM_UTC_DAY = "20261212";
 
 export type ServableReportV3 = {
   report: ScanReportV3;
+  /** Set only after checking a corpus digest and preserving its content through redaction. */
+  verifiedDigest?: string;
   /** The index row's visibility; corpus for a committed seed read with no row; null for any other read with no row. */
   visibility: IndexedReportVisibilityV3 | null;
   /** Effective finite expiry timestamp (ISO-8601), or null for permanent reports. */
@@ -100,7 +103,7 @@ async function loadSharedCorrectionV3(
   const authoritativeKey = reportDigestBlobKeyV3(reportId, digest);
   const storedNewer = await loadIndexedPrimaryReportV3(blobStore, reportId, authoritativeKey);
   if (storedNewer && storedNewer.reportId === reportId && storedReportV3Digest(storedNewer) === digest) {
-    return { report: storedNewer, visibility: "corpus", expiresAt };
+    return { report: storedNewer, visibility: "corpus", expiresAt, verifiedDigest: digest };
   }
   if (storedNewer) {
     throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against newer shared watermark.`);
@@ -136,13 +139,13 @@ async function loadIndexedCorpusReportV3(
     ? await loadReportV3(createReadOnlySeedBlobStoreV3(seedDir, freshness.localManifest), reportId)
     : null;
   if (seed && !isPendingReportDigestV3(meta.reportDigest) && storedReportV3Digest(seed) === meta.reportDigest) {
-    return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
+    return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt, verifiedDigest: meta.reportDigest };
   }
   if (!isPendingReportDigestV3(meta.reportDigest)) {
     try {
       const stored = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, meta.r2Key);
       if (stored && stored.reportId === reportId && storedReportV3Digest(stored) === meta.reportDigest) {
-        return { report: stored, visibility: "corpus", expiresAt: meta.expiresAt };
+        return { report: stored, visibility: "corpus", expiresAt: meta.expiresAt, verifiedDigest: meta.reportDigest };
       }
       if (seed && !freshness.manifestOlder) {
         return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
@@ -170,7 +173,7 @@ export function shareCommitV3(stored: ScanReportV3, expiresAt: string): string {
   return shareCommitFromDigest(stored.reportId, expiresAt, storedReportV3Digest(stored));
 }
 
-function shareCommitFromDigest(reportId: string, expiresAt: string, digest: string): string {
+export function shareCommitFromDigest(reportId: string, expiresAt: string, digest: string): string {
   return sha256Hex(JSON.stringify([reportId, expiresAt, digest]));
 }
 
@@ -244,7 +247,8 @@ async function loadVerifiedReportV3(
     if (stored.reportId !== reportId || storedReportV3Digest(stored) !== meta.reportDigest) {
       throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against index metadata.`);
     }
-    return { report: stored, visibility: meta.visibility, expiresAt: meta.expiresAt };
+    return { report: stored, visibility: meta.visibility, expiresAt: meta.expiresAt,
+      ...(meta.visibility === "corpus" ? { verifiedDigest: meta.reportDigest } : {}) };
   }
   if (
     typeof ctx.reportIndex.isCorpusReportExpired === "function" &&
@@ -290,6 +294,11 @@ export function createReportReaderV3(
     // reports, only after checking the original payload and retention metadata.
     const report = redactScanReportV3(stored.report);
     assertNoUnredactedSecretsV3(report);
+    // The index authenticates the original object. A changed projection
+    // cannot inherit its digest or a link to different publication bytes.
+    if (stored.verifiedDigest && !isDeepStrictEqual(stored.report, report)) {
+      return { report, visibility: stored.visibility, expiresAt: stored.expiresAt };
+    }
     return { ...stored, report };
   };
 }

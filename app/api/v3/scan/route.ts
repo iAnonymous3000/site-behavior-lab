@@ -9,7 +9,7 @@ import {
   clientKeyFromRequest,
   MAX_BODY_BYTES
 } from "@/lib/scan-limits";
-import { liveReportDigestV3, liveReportPathsV3 } from "@/lib/v3/live-response";
+import { liveReportPathsV3 } from "@/lib/v3/live-response";
 import { parseHostedScanPlan } from "@/lib/v3/hosted-scan-plan";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { redactScanReportV3 } from "@/lib/v3/redaction";
@@ -114,7 +114,7 @@ async function handleScanV3(request: Request): Promise<Response> {
       : null;
     if (deadline !== null && !(deadline > issued)) throw new Error("Invalid share deadline");
     const expiresAt = deadline === null ? null : new Date(deadline).toISOString();
-    await persistFreshReportV3(ctx, report, { visibility, expiresAt, maxCount: policy?.maxCount });
+    const saved = await persistFreshReportV3(ctx, report, { visibility, expiresAt, maxCount: policy?.maxCount });
     void maybePruneExpiredV3Reports(ctx);
 
     return NextResponse.json(
@@ -124,12 +124,12 @@ async function handleScanV3(request: Request): Promise<Response> {
         requestId: plan.raw.requestId,
         receiptVersion: plan.raw.receiptVersion,
         reportId: report.reportId,
-        reportDigest: liveReportDigestV3(report),
+        reportDigest: saved.reportDigest,
         visibility,
         issuedAt: new Date(issued).toISOString(),
         expiresAt,
         ...liveReportPathsV3(report.reportId),
-        report
+        report: saved.report
       },
       { headers: { "x-content-type-options": "nosniff", "cache-control": "private, no-store" } }
     );
