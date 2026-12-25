@@ -1640,7 +1640,7 @@ async function main() {
       fail("directory search must be visible without scrolling on a 320 × 568 phone");
     }
     const lookup = page.getByRole("search");
-    const searchStatus = lookup.getByRole("status");
+    const searchStatus = lookup.locator("#directory-search-status");
     const currentSection = page.locator("#deep-signals");
     const currentRows = currentSection.locator("ol > li");
     const siteRows = page.locator("#historical-profiles table tbody tr");
@@ -1655,7 +1655,7 @@ async function main() {
     const searchDomain = searchReport.canonicalDomain.replace(/^www\./, "");
     const searchProfileHref = `${basePath}/sites/${encodeURIComponent(searchDomain)}/`;
     const searchArchiveHref = `${basePath}/reports/${archivedBySite.get(searchDomain).id}/`;
-    const currentAction = liveScanApiBase ? "Inspect report" : "Open report JSON";
+    const currentAction = `${liveScanApiBase ? "Inspect report" : "Open report JSON"} for ${searchReport.canonicalDomain}`;
     const currentShortcut = `Current report for ${searchReport.canonicalDomain}${liveScanApiBase ? "" : " (JSON)"}`;
     for (const query of [searchDomain.toUpperCase(), `https://www.${searchDomain}/path?q=1#details`, `www.${searchDomain}/path`]) {
       await search.fill(query);
@@ -1694,6 +1694,12 @@ async function main() {
     await search.fill("no-such-site.invalid");
     await expectText(searchStatus, "0 matching current reports");
     await expectText(searchStatus, "0 matching historical profiles");
+    // Visible counts update with the rows. The live region waits until typing pauses.
+    const announced = lookup.getByRole("status");
+    await announced.filter({ hasText: "0 matching current reports" }).waitFor({ state: "attached" });
+    if (await announced.textContent() !== await searchStatus.textContent()) {
+      fail("directory announcement does not match the settled search counts");
+    }
     if (await currentRows.count() || await siteRows.count() || await lookup.getByRole("link").count()) {
       fail("unmatched directory search retained stale rows or shortcuts");
     }
