@@ -710,6 +710,28 @@
   }
 }
 
+@media screen and (max-width: 480px) {
+  /* Give each sample link room to wrap within its own touch target. */
+  .da.da.da .workbench-lede .sample-report-links {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .da.da.da .workbench-lede .sample-report-link {
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  .da.da.da .sample-report-link > span[aria-hidden] {
+    display: none;
+  }
+
+  .da.da.da .known-evidence {
+    line-height: 1.4;
+  }
+}
+
 /* ---- 4. A scan in progress, and what went wrong ---- */
 .da.da.da .error-banner {
   display: flex;

@@ -224,7 +224,7 @@ export function ScanControls({
         <span className={reviewNotice ? "scanner-status-note" : "visually-hidden"} role="status">{reviewNotice}</span>
         <p className="scan-share-line" id="scan-share-line">
           {leadsWithReport
-            ? "Read the saved report without visiting the site again."
+            ? "Read the report without visiting the site."
             : "Lookup stays on this page. New visits scroll and save an unlisted report. You review the plan before starting."}
         </p>
         {/* Announce the kind of match without echoing the
