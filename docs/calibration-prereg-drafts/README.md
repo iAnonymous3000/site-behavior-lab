@@ -27,12 +27,10 @@ A new design and policy approval are required before collection.
 
 In dependency order:
 
-1. **The frame producer** (code, landed). Custody assembly is implemented:
-   `scripts/calibration-study-assemble.mjs` re-fetches and cross-binds the
-   roster authorization, roster-selection ledger, and complete
-   acquisition-attempt ledger before it reads the reveal key, with the refusal
-   paths covered by `scripts/calibration-assemble-custody-lib.test.mjs`. The
-   deterministic `calibration:frame` producer specified in
+1. **The frame producer.** The v3 assembly command was retired after
+   the workflows were removed in `2bffb6d1`. The custody library tests
+   cover the historical protocol. A new study needs an independently
+   reviewed assembly path. The deterministic `calibration:frame` command in
    `frame-construction.md` has landed too (`scripts/calibration-frame.mjs`,
    npm script `calibration:frame`) and emits the canonical case inputs and
    plan rows. The labeler appendix remains outstanding. The sweep caller

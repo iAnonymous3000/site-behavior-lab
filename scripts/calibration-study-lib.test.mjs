@@ -37,7 +37,7 @@ import {
 import {
   buildCalibrationAcquisitionAuthorizationIdentity
 } from "./calibration-acquisition-authorization-lib.mjs";
-import { finalizeCalibrationStudy } from "./calibration-study-finalize.mjs";
+import { finalizeCalibrationStudy } from "./calibration-study-binding-lib.mjs";
 import {
   authenticatedCalibrationCommitmentSummaries,
   calibrationLabelRosterRunName,
@@ -600,17 +600,16 @@ test("a prediction is censored when its own causal inputs were cut, and only the
 
 // One pixel-events study taken through acquisition, label assembly and
 // study assembly, for the tests of what is bound and finalized from it.
-function assembledPixelStudy() {
+function assembledPixelStudy(modifyReport = () => {}) {
   const fixture = candidateFixture("pixel-events");
   const caseInputs = validateCalibrationCaseInputs({
     candidate: fixture.candidate,
     caseInputRoot: fixture.inputRoot
   });
   const acquisitionDir = path.join(fixture.root, "acquisition");
-  const sourceReportText = calibrationSourceReportText(
-    "pixel-events",
-    true
-  );
+  const report = JSON.parse(calibrationSourceReportText("pixel-events", true));
+  modifyReport(report.run);
+  const sourceReportText = canonicalPrettyJson(report);
   const created = createCalibrationAcquisition({
     candidate: fixture.candidate,
     candidateCommit: CANDIDATE,
@@ -843,8 +842,7 @@ test("acquisition contains no labels; assembly accepts exact separate labels and
   );
 });
 
-// The propose job of calibration-study.yml finalizes the prepared commit
-// with scripts/calibration-study-finalize.mjs; these run that code over an
+// Exercise the historical binding helper over an
 // assembled study written as the assemble step writes it.
 function preparedPixelStudy() {
   const { fixture, assembled } = assembledPixelStudy();
@@ -876,6 +874,68 @@ const CUSTODY_FILES = [
   ["rosterSelectionLedger", "roster-selection-ledger.json"],
   ["acquisitionAttemptLedger", "acquisition-attempt-ledger.json"]
 ];
+
+test("acquisition requires the candidate and a dot-bounded site even with matching hashes", () => {
+test("a conflicting policy in the output checkout leaves no partial frame on refusal", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sbl-policy-conflict-"));
+  const id = "conflicting-policy";
+  const detector = "pixel-events";
+  const values = caseInputValues(id, detector, "https://example.com/");
+  const scaffold = calibrationCandidateScaffold(plan(id, detector, values.selectionText,
+    values.conditionText, values.referenceEvidenceText));
+  const file = path.join(dir, CALIBRATION_CENSORING_POLICY_PATH);
+  writeJson(file, {});
+  assert.throws(() => writeCalibrationCandidateScaffold(dir, scaffold), /different bytes/);
+  for (const entry of scaffold.files) {
+    if (entry.path !== CALIBRATION_CENSORING_POLICY_PATH) assert.equal(existsSync(path.join(dir, entry.path)), false);
+  }
+  writeFileSync(file, scaffold.files.find(entry => entry.path === CALIBRATION_CENSORING_POLICY_PATH).text);
+  assert.doesNotThrow(() => writeCalibrationCandidateScaffold(dir, scaffold));
+});
+
+  assert.throws(() => assembledPixelStudy(run => { run.provenance.buildCommit = "0".repeat(40); }),
+    /retained source report build differs/);
+  assert.throws(() => assembledPixelStudy(run => { run.subject.requested.registrableDomain = "ample.com"; }),
+    /retained source report subject differs/);
+});
+
+test("a mismatched binding leaves no bundle behind and a corrected retry succeeds", () => {
+  const { fixture, finalize } = preparedPixelStudy();
+  const file = path.join(fixture.root, CALIBRATION_BINDING_PATH);
+  const original = readFileSync(file);
+  writeJson(file, {});
+  assert.throws(finalize, /binding is missing/);
+  assert.equal(existsSync(path.join(fixture.root, "calibration", fixture.studyId, "runtime-receipt.sigstore.json")), false);
+  writeFileSync(file, original);
+  assert.doesNotThrow(finalize);
+});
+
+test("candidate validation binds both reviewer protocols to their text", () => {
+  const { root, studyId } = candidateFixture("pixel-events");
+  const file = path.join(root, "calibration", studyId, "preregistration.json");
+  const original = readFileSync(file, "utf8");
+  for (const protocol of ["referenceProtocol", "adjudicationProtocol"]) {
+    const changed = JSON.parse(original);
+    changed.design[protocol + "Digest"] = "0".repeat(64);
+    writeJson(file, changed);
+    assert.throws(() => validateCalibrationCandidateFiles(root, studyId), new RegExp(protocol + "Digest does not match"));
+  }
+});
+
+test("distinct case ids and hashes cannot turn the same URL into independent cases", () => {
+  const { inputRoot, candidate } = candidateFixture("pixel-events");
+  const other = { ...candidate.frameById.get("case-a"), caseId: "case-b" };
+  for (const role of ["selection", "condition"]) {
+    const name = role + ".json";
+    const copy = JSON.parse(readFileSync(path.join(inputRoot, "cases", "case-a", name), "utf8"));
+    copy.caseId = "case-b";
+    if (role === "selection") copy.url = "https://EXAMPLE.com:443";
+    writeJson(path.join(inputRoot, "cases", "case-b", name), copy);
+    other[role + "Digest"] = sha256Hex(canonicalPrettyJson(copy));
+  }
+  candidate.frameById.set("case-b", other);
+  assert.throws(() => validateCalibrationCaseInputs({ candidate, caseInputRoot: inputRoot }), /repeats a selection URL/);
+});
 
 test("finalization binds every governed file of an assembled study, the three custody files with the rest", () => {
   const { fixture, finalize } = preparedPixelStudy();
@@ -1651,27 +1711,14 @@ test("server metadata authenticates label actors and exact proposal OIDs", () =>
   );
 });
 
-// The calibration-study.yml and calibration-label-batch.yml workflows were removed in 2bffb6d1; their contract assertions went with them.
-test("the assembler reads the label reveal key exactly once, and only after it holds assembly custody", () => {
-  const assemblyScript = readFileSync(
-    path.join(process.cwd(), "scripts", "calibration-study-assemble.mjs"),
-    "utf8"
-  );
-  assert.match(
-    assemblyScript,
-    // The reveal key is read only AFTER the pre-acquisition custody phase
-    // succeeds: a custody failure must never cost a sealed envelope its
-    // secrecy. The ordering is asserted here and, independently, in
-    // calibration-assemble-custody-lib.test.mjs.
-    /const checkoutCommit = git[\s\S]*acquireAssemblyCustody\(\{[\s\S]*const revealPrivateKeyPem = requiredSecret\([\s\S]*delete process\.env\.CALIBRATION_LABEL_REVEAL_PRIVATE_KEY;[\s\S]*assembleAuthenticatedCalibrationLabels\(\{/
-  );
-  assert.equal(
-    assemblyScript.match(
-      /requiredSecret\(\s*"CALIBRATION_LABEL_REVEAL_PRIVATE_KEY"\s*\)/g
-    )
-      ?.length,
-    1
-  );
+test("retired v3 producer commands refuse before compilation, custody or collection", () => {
+  const launcher = path.join(process.cwd(), "scripts", "run-schema-cli.mjs");
+  for (const command of ["preflight", "acquire", "assemble", "finalize"]) {
+    const result = spawnSync(process.execPath, [launcher, "calibration-" + command], { encoding: "utf8", env: {} });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /retired.*2bffb6d1.*calibration-pilot-runbook/);
+    assert.equal(result.stdout, "");
+  }
 });
 
 function candidateFixture(detector) {
@@ -1930,6 +1977,8 @@ function calibrationSourceReportText(detector, detected) {
     schemaRevision: 2,
     reportType: "single",
     run: {
+      provenance: { buildCommit: CANDIDATE },
+      subject: { requested: { registrableDomain: "example.com" } },
       conditions: {
         device: { kind: measurementCondition.device },
         gpc: measurementCondition.gpcEnabled,

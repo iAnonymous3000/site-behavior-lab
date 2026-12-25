@@ -189,18 +189,3 @@ test("an attempt ledger whose digest disagrees with its bytes refuses", async ()
     /digest does not match its canonical bytes/
   );
 });
-
-test("the assemble CLI reads the reveal key only after custody succeeds", async () => {
-  const { readFileSync } = await import("node:fs");
-  const source = readFileSync(new URL("./calibration-study-assemble.mjs", import.meta.url), "utf8");
-  assert.ok(!source.includes("not yet implemented"), "the refusal must be gone");
-  const custodyAt = source.indexOf("acquireAssemblyCustody({");
-  const revealAt = source.indexOf('requiredSecret(\n  "CALIBRATION_LABEL_REVEAL_PRIVATE_KEY"');
-  const labelsAt = source.indexOf("assembleAuthenticatedCalibrationLabels({");
-  const studyAt = source.indexOf("assembleCalibrationStudy({");
-  assert.ok(custodyAt > 0 && revealAt > 0 && labelsAt > 0 && studyAt > 0);
-  assert.ok(custodyAt < revealAt, "custody must be held before the reveal key is read");
-  assert.ok(revealAt < labelsAt, "the key is read only for label assembly");
-  assert.ok(source.indexOf("roster,", custodyAt) < labelsAt + 200, "labels assembly receives the roster descriptor");
-  assert.match(source.slice(studyAt, studyAt + 200), /custody,/);
-});

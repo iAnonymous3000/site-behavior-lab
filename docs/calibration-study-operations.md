@@ -2,6 +2,13 @@
 
 ## Current limits
 
+**Historical v3 procedure.** Commit `2bffb6d1` removed the roster,
+label and acquisition workflows. The obsolete preflight, acquisition,
+assembly and finalization commands have been retired. Preserve v3 files
+for historical verification only. The [v4 pilot runbook](calibration-pilot-runbook.md)
+describes the current pilot limits. These instructions grant no authority
+to collect or publish evidence.
+
 This document describes the research protocol. The 1.1.0 programme needs a
 new candidate binding contract before it can support a release. The existing
 verifier still pins target 1.0.0, requires durable jobs enabled (currently
@@ -368,10 +375,12 @@ Use one keypair per study. Do not reuse the private key across candidates or
 studies. Because the protected environment has one fixed secret slot, reveal
 ceremonies are serial: load the exact study key, verify its derived key id
 against the frozen frame, approve only that study's waiting deployment, and do
-not rotate the secret while another reveal is queued or running. The assembly
-process reads the key once and deletes
-`CALIBRATION_LABEL_REVEAL_PRIVATE_KEY` from its process environment before it
-invokes any `git` or `gh` child process. A wrong key fails closed, but it still
+not rotate the secret while another reveal is queued or running. The
+historical assembly design ran Git and GitHub custody checks first.
+Those child processes inherited the environment, including the key.
+Only after custody succeeded did it read the key once and remove
+`CALIBRATION_LABEL_REVEAL_PRIVATE_KEY` from the process environment.
+A wrong key fails closed, but it still
 wastes the protected reveal window. After the attested proposal is merged,
 remove the secret from the GitHub environment, destroy every remaining
 private-key copy under the project's credential-destruction procedure, and
@@ -528,5 +537,5 @@ npm run test:calibration-producer
 They cover all six detector mappings, explicit policy approval and sample
 adequacy, frozen-frame set equality, nonserializable consent facts, retained
 input recomputation, label separation and chronology, binding entry generation,
-Actions metadata authentication, isolated attestation workflow structure, and
+Actions metadata authentication and
 hostile raw-ZIP inputs without consulting `PATH`.

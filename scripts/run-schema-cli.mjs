@@ -4,12 +4,7 @@
 // (tsconfig.schema.json, RFC 10.3), so the "skip the compile when an
 // orchestrator already built it" rule is written once.
 //
-// The npm scripts used to spell `tsc -p tsconfig.schema.json && node dist/...`
-// inline, which no env flag can suppress. The hottest caller is
-// scripts/run-ci-scan.mjs, which runs the remediation check once PER SITE and
-// sets SITE_BEHAVIOR_LAB_SCHEMA_DIST_READY expressly to prevent that
-// recompile, so a full featured refresh paid for one whole schema build per
-// scanned site while believing it had already skipped them.
+// One schema build can serve a sequence of commands in the same validation run.
 
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -18,16 +13,16 @@ import { requireStaticReportPruningAllowed } from "./measurement-freeze-retentio
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const [target, ...forwarded] = process.argv.slice(2);
+if (/^calibration-(?:preflight|acquire|assemble|finalize)$/.test(target ?? "")) {
+  console.error("The v3 producer was retired with the workflows removed in 2bffb6d1. See docs/calibration-pilot-runbook.md for the v4 pilot.");
+  process.exit(1);
+}
 
 // Exact names only. This runs with the repo's own privileges, so the target is
 // never assembled from a caller-supplied path.
 const TARGETS = {
   "aggregate-v2-shadow": ["dist", "schema", "lib", "aggregate-v2-shadow-cli.js"],
   "brave-snapshot-adoption": ["dist", "schema", "lib", "brave-snapshot-adoption-cli.js"],
-  "calibration-acquire": ["scripts", "calibration-study-acquire.mjs"],
-  "calibration-assemble": ["scripts", "calibration-study-assemble.mjs"],
-  "calibration-finalize": ["scripts", "calibration-study-finalize.mjs"],
-  "calibration-preflight": ["scripts", "calibration-study-preflight.mjs"],
   "calibration-producer-test": ["scripts", "calibration-study-lib.test.mjs"],
   "calibration-scaffold": ["scripts", "calibration-study-scaffold.mjs"],
   "corpus-neutrality": ["dist", "schema", "lib", "corpus-neutrality-cli.js"],
@@ -137,16 +132,6 @@ function compileOrExit(args) {
 // env flag so repeated invocations skip the recompile.
 if (process.env.SITE_BEHAVIOR_LAB_SCHEMA_DIST_READY !== "1") {
   compileOrExit([path.join(rootDir, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.schema.json"]);
-}
-if (
-  target === "calibration-acquire" &&
-  process.env.SITE_BEHAVIOR_LAB_CALIBRATION_DIST_READY !== "1"
-) {
-  compileOrExit([
-    path.join(rootDir, "node_modules", "typescript", "bin", "tsc"),
-    "-p",
-    "tsconfig.calibration.json"
-  ]);
 }
 
 runOrExit([path.join(rootDir, ...relative), ...forwarded]);

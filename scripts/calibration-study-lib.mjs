@@ -536,21 +536,22 @@ export function calibrationCandidateScaffold(planInput) {
 
 export function writeCalibrationCandidateScaffold(rootDir, scaffold) {
   const root = realpathSync(rootDir);
+  const pending = [];
   for (const file of scaffold.files) {
     const destination = repoPath(root, file.path);
-    mkdirSync(path.dirname(destination), { recursive: true, mode: 0o755 });
-    if (
-      file.path === CALIBRATION_CENSORING_POLICY_PATH &&
-      existsSync(destination)
-    ) {
-      const existing = readJsonFile(destination, file.path);
+    if (existsSync(destination)) {
+      require(file.path === CALIBRATION_CENSORING_POLICY_PATH, "calibration scaffold file already exists");
       require(
-        existing.text === file.text,
+        readJsonFile(destination, file.path).text === file.text,
         "the shared calibration censoring policy already exists with different bytes"
       );
     } else {
-      writeFileSync(destination, file.text, { flag: "wx", mode: 0o644 });
+      pending.push({ destination, file });
     }
+  }
+  for (const { destination, file } of pending) {
+    mkdirSync(path.dirname(destination), { recursive: true, mode: 0o755 });
+    writeFileSync(destination, file.text, { flag: "wx", mode: 0o644 });
   }
 }
 
@@ -619,9 +620,8 @@ export function validateCalibrationCandidateFiles(rootDir, studyId) {
     "calibration label-sealing public-key identity does not match the frozen frame"
   );
   require(preregistration.detector === frame.detector, "candidate detector disagrees between preregistration and frame");
-  // The per-detector disposition binds the CLASSIC ceremony path too: a
-  // held detector cannot be scaffolded, preflighted, acquired, or
-  // assembled, not only refused by the v4 pilot CLIs.
+  // A draft may be scaffolded for review. A held detector cannot pass
+  // candidate validation or proceed to the pilot.
   {
     const detectorRow = policyRead.value.detectors?.[preregistration.detector];
     require(isRecord(detectorRow), `the policy assignments carry no row for detector ${preregistration.detector}`);
@@ -646,6 +646,11 @@ export function validateCalibrationCandidateFiles(rootDir, studyId) {
     frame.selectionProtocolDigest === sha256Hex(preregistration.design.selectionProtocol),
     "frame selectionProtocolDigest does not match preregistration"
   );
+  for (const protocol of ["referenceProtocol", "adjudicationProtocol"]) {
+    const design = preregistration.design;
+    require(design[protocol + "Digest"] === sha256Hex(design[protocol]),
+      protocol + "Digest does not match preregistration text");
+  }
   require(
     canonicalizeCalibrationValue(frame.measurementCondition) ===
       canonicalizeCalibrationValue(
@@ -879,6 +884,7 @@ export function validateCalibrationCaseInputs(input) {
   const observed = exactRelativeFiles(root);
   const expected = [];
   const cases = [];
+  const subjects = new Set();
   for (const [caseId, frameCase] of candidate.frameById.entries()) {
     const prefix = `cases/${caseId}`;
     const selectionPath = `${prefix}/selection.json`;
@@ -898,7 +904,8 @@ export function validateCalibrationCaseInputs(input) {
       selectionRead.value,
       candidate.studyId,
       candidate.detector,
-      caseId
+      caseId,
+      subjects
     );
     const condition = conditionObject(
       conditionRead.value,
@@ -1766,8 +1773,9 @@ export function inspectCalibrationAcquisition(artifactDir, expected = {}) {
     JSON.stringify(exactRelativeFiles(root)) === JSON.stringify(expectedPaths),
     "calibration acquisition contains an undeclared, missing, or non-regular file"
   );
+  const subjects = new Set();
   for (const calibrationCase of acquisition.cases) {
-    verifyRetainedAcquisitionCase(acquisition, calibrationCase, artifacts);
+    verifyRetainedAcquisitionCase(acquisition, calibrationCase, artifacts, subjects);
   }
   return { acquisition, acquisitionSha256: sha256Hex(read.text), root };
 }
@@ -1775,12 +1783,12 @@ export function inspectCalibrationAcquisition(artifactDir, expected = {}) {
 function verifyRetainedAcquisitionCase(
   acquisition,
   calibrationCase,
-  artifacts
+  artifacts, subjects
 ) {
   const caseId = calibrationCase.caseId;
   const selection = artifacts.get(calibrationCase.selection.path);
   const condition = artifacts.get(calibrationCase.condition.path);
-  selectionObject(selection, acquisition.studyId, acquisition.detector, caseId);
+  selectionObject(selection, acquisition.studyId, acquisition.detector, caseId, subjects);
   conditionObject(
     condition,
     acquisition.studyId,
@@ -1812,6 +1820,13 @@ function verifyRetainedAcquisitionCase(
         isRecord(sourceReport.run),
       `${caseId} retained source report is not one public v2/r2 single report`
     );
+    require(sourceReport.run.provenance?.buildCommit === acquisition.candidateCommit,
+      `${caseId} retained source report build differs from the acquisition candidate`);
+    const domain = sourceReport.run.subject?.requested?.registrableDomain;
+    const host = new URL(selection.url).hostname.toLowerCase().replace(/\.$/, "");
+    require(typeof domain === "string" && domain.length > 0 &&
+      (host === domain || host.endsWith("." + domain)),
+      `${caseId} retained source report subject differs from the frozen selection`);
     require(
       sourceReport.run?.conditions?.device?.kind ===
         acquisition.measurementCondition.device &&
@@ -2538,7 +2553,7 @@ export function addAssembledCalibrationToMeasurementBinding(
       attestation.path === paths.runtimeReceiptBundlePath,
     "calibration runtime-receipt attestation path is invalid"
   );
-  const bundleBytes = readRegularNoFollow(
+  const bundleBytes = attestation.bytes ?? readRegularNoFollow(
     repoPath(root, paths.runtimeReceiptBundlePath),
     MAX_JSON_BYTES,
     paths.runtimeReceiptBundlePath
@@ -2622,6 +2637,11 @@ export function addAssembledCalibrationToMeasurementBinding(
   binding.calibrationStudies.sort((left, right) =>
     String(left.studyId).localeCompare(String(right.studyId))
   );
+  if (attestation.bytes !== undefined) {
+    const bundle = repoPath(root, paths.runtimeReceiptBundlePath);
+    mkdirSync(path.dirname(bundle), { recursive: true, mode: 0o755 });
+    writeFileSync(bundle, bundleBytes, { flag: "wx", mode: 0o644 });
+  }
   writeExistingRegularNoFollow(
     bindingAbsolute,
     canonicalPrettyJson(binding),
@@ -2930,7 +2950,7 @@ function measurementConditionObject(value, detector, label) {
   return value;
 }
 
-function selectionObject(value, studyId, detector, caseId) {
+function selectionObject(value, studyId, detector, caseId, subjects) {
   require(isRecord(value), `${caseId} selection must be an object`);
   exactKeys(value, SELECTION_KEYS, `${caseId} selection`);
   require(
@@ -2941,7 +2961,9 @@ function selectionObject(value, studyId, detector, caseId) {
       value.caseId === caseId,
     `${caseId} selection identity is invalid`
   );
-  requireCalibrationSubjectUrl(value.url, `${caseId} selection`);
+  const target = requireCalibrationSubjectUrl(value.url, `${caseId} selection`).href;
+  require(!subjects.has(target), `${caseId} repeats a selection URL`);
+  subjects.add(target);
   return value;
 }
 

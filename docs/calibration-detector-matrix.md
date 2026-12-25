@@ -242,13 +242,10 @@ request OR visible control) is circular for the published proposition and
 structurally mismatched for the seam; F2 already records that scoring the
 visibility predictor against it makes region-gated CMP loads score as errors.
 
-**Censoring.** Unit: one planned frame case, retained as a governed
-censored-attempt row. One integrity edge is one-shot-fatal rather than
-censoring: CalibrationMeasurementInvariantError is rethrown as fatal by the
-acquisition loop (scripts/calibration-study-acquire.mjs:203-208), so an
-invariant breach on any single case destroys the ceremony. Under the
-non-retryable ceremony rule this is a real study-level risk that the step-3
-decision should weigh explicitly.
+**Censoring.** The retired v3 acquisition procedure distinguished a
+censored frame case from a measurement invariant failure. The latter
+stopped the study. A future collection design needs to preserve evidence
+of that failure without treating it as a retryable case.
 
 **Estimand under missingness.** Sensitivity/specificity of banner-visibility@1
 against adjudicated visibility labels on the frozen frame; detector-free

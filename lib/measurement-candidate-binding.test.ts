@@ -2020,6 +2020,13 @@ test("wrong digests, traversal, symlinks, and freeze cross-binding fail before s
 });
 
 test("calibration preregistration and retained raw artifacts are byte-verified", async (t) => {
+  for (const mismatch of ["build", "subject"] as const) {
+    await t.test(`a correctly hashed report still needs the selected ${mismatch}`, child => {
+      const fixture = makeFixture(child, { sourceMismatch: mismatch });
+      assert.throws(() => inspectFixture(fixture.root), new RegExp("retained source report " + mismatch + " differs"));
+    });
+  }
+
   await t.test(
     "pixel complete cases require verified registered consent after reload",
     (child) => {
@@ -2344,6 +2351,7 @@ function makeFixture(
     extraDurableTransitionChange?: boolean;
     shortDurableSoak?: boolean;
     adequateCalibrationStudy?: boolean;
+    sourceMismatch?: "build" | "subject";
     unverifiedPixelConsent?: boolean;
     censorRequestsInSourceReport?: boolean;
     censoredCaseRetainsCleanSourceReport?: boolean;
@@ -2862,7 +2870,8 @@ RUN test "$(node --version)" = "v${calibrationNodeVersion}"
       artifactManifestPath,
       options.unverifiedPixelConsent === true,
       options.censorRequestsInSourceReport === true,
-      options.censoredCaseRetainsCleanSourceReport === true
+      options.censoredCaseRetainsCleanSourceReport === true,
+      options.sourceMismatch
     );
     createCalibrationLabelsManifest(
       root,
@@ -4324,9 +4333,9 @@ function calibrationDesign(
     samplingFrameDigest,
     selectionProtocol: "Select cases before detector output.",
     referenceProtocol: "Two blinded reviewers label independent evidence.",
-    referenceProtocolDigest: digest("reference"),
+    referenceProtocolDigest: digest("Two blinded reviewers label independent evidence."),
     adjudicationProtocol: "A third reviewer resolves disagreements.",
-    adjudicationProtocolDigest: digest("adjudication"),
+    adjudicationProtocolDigest: digest("A third reviewer resolves disagreements."),
     measurementCondition:
       detectorCalibrationMeasurementCondition("pixel-events"),
     independentUnits: true,
@@ -4406,6 +4415,7 @@ function calibrationReferenceEvidenceDigest(
 }
 
 function calibrationSourceReport(
+  buildCommit: string,
   prediction: "detected" | "not-detected",
   unverifiedPixelConsent: boolean = false,
   censorRequests: boolean = false
@@ -4415,6 +4425,8 @@ function calibrationSourceReport(
     schemaRevision: 2,
     reportType: "single",
     run: {
+      provenance: { buildCommit },
+      subject: { requested: { registrableDomain: "calibration.example" } },
       conditions: {
         device: { kind: "desktop" },
         gpc: false,
@@ -4502,7 +4514,8 @@ function createCalibrationArtifacts(
   artifactManifestPath: string,
   unverifiedPixelConsent: boolean = false,
   censorRequests: boolean = false,
-  censoredCaseRetainsCleanSourceReport: boolean = false
+  censoredCaseRetainsCleanSourceReport: boolean = false,
+  sourceMismatch?: "build" | "subject"
 ): void {
   const artifacts: Array<{
     role:
@@ -4570,7 +4583,7 @@ function createCalibrationArtifacts(
             ? addArtifact(
                 calibrationCase.caseId,
                 "source-report",
-                calibrationSourceReport("not-detected", false, false)
+                calibrationSourceReport(studyValue.release.buildCommit, "not-detected", false, false)
               )
             : null,
           recordedAt: "2026-08-01T00:06:00.000Z"
@@ -4579,10 +4592,13 @@ function createCalibrationArtifacts(
       continue;
     }
     const sourceReport = calibrationSourceReport(
+      studyValue.release.buildCommit,
       calibrationCase.prediction.value,
       unverifiedPixelConsent,
       censorRequests
     );
+    if (sourceMismatch === "build") sourceReport.run.provenance.buildCommit = "4".repeat(40);
+    if (sourceMismatch === "subject") sourceReport.run.subject.requested.registrableDomain = "ibration.example";
     const sourceReportDigest = addArtifact(
       calibrationCase.caseId,
       "source-report",

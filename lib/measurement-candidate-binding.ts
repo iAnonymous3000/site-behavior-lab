@@ -3604,6 +3604,13 @@ function verifyCalibrationSamplingFrame(
       createHash("sha256").update(selectionProtocol).digest("hex"),
     `${label} selectionProtocolDigest does not match the preregistered study design`
   );
+  for (const protocol of ["referenceProtocol", "adjudicationProtocol"]) {
+    const text = requireNonEmptyString(design[protocol], `${label} ${protocol}`);
+    requireValue(
+      design[protocol + "Digest"] === createHash("sha256").update(text).digest("hex"),
+      `${label} ${protocol}Digest does not match the preregistered study design`
+    );
+  }
   requireValue(
     Array.isArray(study.cases) && Array.isArray(frame.cases),
     `${label} and study cases must be arrays`
@@ -5129,6 +5136,8 @@ function verifyCalibrationRetainedArtifactBindings(
     createHash("sha256")
       .update(`${JSON.stringify(value, null, 2)}\n`)
       .digest("hex");
+  const subjects = new Set<string>();
+  const release = requiredRecord(study.release, `${label} study.release`);
 
   for (const [index, rawCase] of study.cases.entries()) {
     const caseLabel = `${label} study.cases[${index}]`;
@@ -5171,6 +5180,8 @@ function verifyCalibrationRetainedArtifactBindings(
         parsedSelectionUrl.hash === "",
       `${caseLabel} retained selection URL must be credential-free HTTPS without a fragment`
     );
+    requireValue(!subjects.has(parsedSelectionUrl.href), `${caseLabel} repeats a selection URL`);
+    subjects.add(parsedSelectionUrl.href);
 
     const condition = artifact("condition", caseId);
     requireExactOrderedKeys(
@@ -5222,6 +5233,15 @@ function verifyCalibrationRetainedArtifactBindings(
         sourceReport.run,
         `${caseLabel} retained source report.run`
       );
+      const provenance = requiredRecord(sourceRun.provenance, `${caseLabel} source provenance`);
+      requireValue(provenance.buildCommit === release.buildCommit,
+        `${caseLabel} retained source report build differs from the study candidate`);
+      const subject = requiredRecord(sourceRun.subject, `${caseLabel} source subject`);
+      const requested = requiredRecord(subject.requested, `${caseLabel} source requested subject`);
+      const domain = requireNonEmptyString(requested.registrableDomain, `${caseLabel} requested domain`);
+      const host = parsedSelectionUrl.hostname.toLowerCase().replace(/\.$/, "");
+      requireValue(host === domain || host.endsWith("." + domain),
+        `${caseLabel} retained source report subject differs from the frozen selection`);
       const sourceConditions = requiredRecord(
         sourceRun.conditions,
         `${caseLabel} retained source report.run.conditions`

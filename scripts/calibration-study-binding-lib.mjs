@@ -1,13 +1,5 @@
-#!/usr/bin/env node
-
-import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  readFileSync,
-  writeFileSync
-} from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   addAssembledCalibrationToMeasurementBinding,
   canonicalPrettyJson,
@@ -17,10 +9,10 @@ import {
 } from "./calibration-study-lib.mjs";
 
 /**
- * Binds the prepared, attested calibration study under `rootDir` into the
- * measurement binding. `producerCommit` is the trusted producer parent of
- * the prepared commit checked out there, and `bundleSource` the attestation
- * bundle of its runtime receipt. Returns the binding entry.
+ * Historical binding helper. Records the supplied attestation bytes for
+ * independent verification. It does not establish that the signature
+ * or producer identity is valid. See the release verifier.
+ * Retained to exercise the archived file contract.
  */
 export function finalizeCalibrationStudy({ rootDir, studyId, detector, candidateCommit, bundleSource, producerCommit }) {
   const options = { studyId, detector, candidateCommit, bundleSource };
@@ -110,11 +102,6 @@ export function finalizeCalibrationStudy({ rootDir, studyId, detector, candidate
   if (bundleBytes.byteLength < 2 || bundleBytes.byteLength > 32 * 1024 * 1024) {
     throw new Error("calibration attestation bundle is outside the byte bound");
   }
-  JSON.parse(bundleBytes.toString("utf8"));
-  const bundlePath = absolute(corePaths.bundle);
-  mkdirSync(path.dirname(bundlePath), { recursive: true, mode: 0o755 });
-  writeFileSync(bundlePath, bundleBytes, { flag: "wx", mode: 0o644 });
-
   const assembled = {
     study: studyRead.value,
     files: [
@@ -132,6 +119,7 @@ export function finalizeCalibrationStudy({ rootDir, studyId, detector, candidate
     assembled,
     {
       path: corePaths.bundle,
+      bytes: bundleBytes,
       sha256: sha256Hex(bundleBytes)
     }
   );
@@ -166,50 +154,10 @@ function verifyManifestArtifacts(manifest, expectedRoot, studyId, absolute) {
   }
   if (
     new Set(expected).size !== expected.length ||
-    JSON.stringify(expected) !== JSON.stringify([...expected].sort())
+    JSON.stringify(expected) !== JSON.stringify([...expected].sort((a, b) => a.localeCompare(b)))
   ) {
     throw new Error("calibration artifact manifest paths must be unique and sorted");
   }
-}
-
-function parseOptions(args) {
-  const allowed = new Set([
-    "--study-id",
-    "--detector",
-    "--candidate-commit",
-    "--bundle-source"
-  ]);
-  const values = new Map();
-  for (let index = 0; index < args.length; index += 2) {
-    const name = args[index];
-    const value = args[index + 1];
-    if (
-      !allowed.has(name) ||
-      !value ||
-      value.startsWith("--") ||
-      values.has(name)
-    ) {
-      throw new Error(`Invalid calibration finalization argument ${name ?? "(missing)"}`);
-    }
-    values.set(name, value);
-  }
-  for (const name of allowed) {
-    if (!values.has(name)) throw new Error(`Missing required argument ${name}`);
-  }
-  if (
-    !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(values.get("--study-id")) ||
-    !/^[a-z0-9][a-z0-9-]{0,99}$/.test(values.get("--detector")) ||
-    !/^[0-9a-f]{40}$/.test(values.get("--candidate-commit")) ||
-    !path.isAbsolute(values.get("--bundle-source"))
-  ) {
-    throw new Error("calibration finalization arguments are malformed");
-  }
-  return {
-    studyId: values.get("--study-id"),
-    detector: values.get("--detector"),
-    candidateCommit: values.get("--candidate-commit"),
-    bundleSource: values.get("--bundle-source")
-  };
 }
 
 function repositoryFile(rootDir, relative) {
@@ -218,18 +166,4 @@ function repositoryFile(rootDir, relative) {
     throw new Error("calibration finalization path escapes the repository");
   }
   return resolved;
-}
-
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const options = parseOptions(process.argv.slice(2));
-  const producerCommit = execFileSync("git", ["rev-parse", "HEAD^"], {
-    cwd: rootDir,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"]
-  }).trim();
-  const entry = finalizeCalibrationStudy({ rootDir, ...options, producerCommit });
-  console.log(
-    `Finalized ${options.studyId} with attested receipt ${entry.runtimeReceiptSha256}.`
-  );
 }

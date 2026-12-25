@@ -247,8 +247,8 @@ Built and verified:
   fail-closed layering (`lib/detector-calibration.ts`).
 - The prediction seam for every detector, including `cname-uncloaking`, with
   all three recall ceilings censoring correctly from `dns-cname-chain@6`
-  (`detectorPredictionFromRun` in `scripts/calibration-study-lib.mjs`, also
-  called by `scripts/calibration-study-acquire.mjs`).
+  (`detectorPredictionFromRun` in `scripts/calibration-study-lib.mjs`).
+  The v3 acquisition driver has been retired.
 - Independent recomputation of every prediction by the binding verifier
   (`calibrationPredictionFromReportRun` in `lib/measurement-candidate-binding.ts`).
 - The independent reference instrument and its guard tests

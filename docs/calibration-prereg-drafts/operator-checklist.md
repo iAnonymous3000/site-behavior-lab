@@ -14,10 +14,9 @@ owners and the current gaps attached.
 
 ## Before anything else
 
-- [x] CODE: assemble custody wiring is implemented in
-      `scripts/calibration-study-assemble.mjs` and
-      `scripts/calibration-assemble-custody-lib.mjs`, with refusal paths covered
-      by `scripts/calibration-assemble-custody-lib.test.mjs`.
+- [ ] A new study requires a reviewed custody path. The v3 assembly
+      command is retired. Historical checks remain in
+      `scripts/calibration-assemble-custody-lib.test.mjs`.
 - [x] CODE: the deterministic `calibration:frame` producer from
       frame-construction.md is implemented (`scripts/calibration-frame.mjs`,
       npm script `calibration:frame`) and emits the canonical case inputs and
