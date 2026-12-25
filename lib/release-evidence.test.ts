@@ -2219,6 +2219,26 @@ test("the validator bounds the handoff attempt to this run and no later than thi
   }
 });
 
+test("the signer requires exact release, source and deployment fields and the approved date", { skip: hostToolchainSkip }, async t => {
+  const controller = releaseValidatorController(await source(".github/workflows/release.yml"));
+  const context = await attestContext(t);
+  const original = await readFile(context.receiptPath, "utf8");
+  const good = runValidator(controller, context);
+  assert.equal(good.status, 0, good.stderr);
+  for (const field of ["date", "no date", "release", "source", "deployment", "missing deployment time"]) {
+    const receipt = JSON.parse(original);
+    const deployment = receipt.artifacts[0].deployment;
+    if (field === "date") receipt.release.releaseDate = "1999-02-04";
+    else if (field === "no date") delete receipt.release.releaseDate;
+    else if (field === "missing deployment time") delete deployment.revisionCommittedAt;
+    else (field === "deployment" ? deployment : receipt[field]).extra = "unchecked";
+    await writeFile(context.receiptPath, JSON.stringify(receipt, null, 2) + "\n");
+    const result = runValidator(controller, context);
+    assert.equal(result.status, 1, field);
+    assert.match(result.stderr, /unexpected key set|release date/, field);
+  }
+});
+
 test("the validator compares commit instants, not their spelling", { skip: hostToolchainSkip }, async (t) => {
   // The regression that made every release impossible: the receipt normalizes
   // the committer date with milliseconds and the API renders it without, so a

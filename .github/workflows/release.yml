@@ -52,6 +52,7 @@ jobs:
     name: Build and verify the release receipt without release authority
     if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: read
@@ -648,6 +649,14 @@ jobs:
           fi
 
       - name: Install Chromium
+        id: install_chromium
+        continue-on-error: true
+        timeout-minutes: 10
+        run: npx playwright install --with-deps chromium
+
+      - name: Retry Chromium installation once
+        if: steps.install_chromium.outcome == 'failure'
+        timeout-minutes: 10
         run: npx playwright install --with-deps chromium
 
       - name: Exercise the production export without rebuilding it
@@ -753,6 +762,7 @@ jobs:
     name: Validate and attest the isolated release receipt
     needs: [prepare, production]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -1036,6 +1046,14 @@ jobs:
               "The receipt schema, evidence kind, or snapshotted release-governance binding is invalid."
             );
           }
+          exactKeys(receipt.release, [
+            "status", "version", "tag", "releaseDate", "stablePublicApi", "npmPublication",
+            "requiredNode", "requiredNpm", "repository", "tagExists", "evidencesReleaseCommit"
+          ], "receipt release");
+          exactKeys(receipt.source, ["repository", "commit", "tree", "requiredNode", "requiredNpm"], "receipt source");
+          exactKeys(receipt.artifacts?.[0]?.deployment, [
+            "schemaVersion", "deployment", "revisionCommittedAt"
+          ], "receipt deployment");
           const expectedRepository = `https://github.com/${process.env.GITHUB_REPOSITORY}`;
           if (
             receipt.source?.repository !== expectedRepository ||
@@ -1094,6 +1112,9 @@ jobs:
             policy?.npmPublication !== "disabled"
           ) {
             fail("The exact release policy does not permit this tag.");
+          }
+          if (receipt.release.releaseDate !== policy.releaseDate) {
+            fail("The receipt release date differs from the release policy.");
           }
           const packageManifest = JSON.parse(content("package.json").toString("utf8"));
           const packageLock = JSON.parse(content("package-lock.json").toString("utf8"));
@@ -1373,6 +1394,7 @@ jobs:
       - prepare
       - attest
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     # The repository half of release authorization. `environment` is what lets
     # the external protection rule (reviewers, wait timer, branch restriction)
     # apply to the one job that can write a tag; naming it here is a

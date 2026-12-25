@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authenticateCi, candidateFromBinding } from "./verify-release-sources.mjs";
+import { authenticateCi, candidateFromBinding, requestedRelease } from "./verify-release-sources.mjs";
 import { v1CiBundleFixture } from "../lib/v1-ci-bundle-fixture.ts";
 import { REPOSITORY } from "./production-ci-lib.mjs";
 import { sha256 } from "./published-container-lib.mjs";
@@ -9,6 +9,17 @@ import { V1_BINDING_PATH, V1_FORMAL_VERIFICATION_BUNDLE_PATH as bundle,
 import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+
+test("release source validation normalizes the original dispatch inputs and rejects different revisions", () => {
+  const sha = "a".repeat(40);
+  const env = { RELEASE_SHA: sha, REQUESTED_SHA: sha + " ", REQUESTED_VERSION: "\t1.0.1\n" };
+  assert.equal(requestedRelease(env), "1.0.1");
+  assert.equal(requestedRelease({ ...env, REQUESTED_VERSION: " 0.1.0-beta " }), "0.1.0-beta");
+  for (const change of [{ REQUESTED_SHA: "b".repeat(40) }, { REQUESTED_VERSION: "1.0.1x" },
+    { REQUESTED_SHA: "" }, { REQUESTED_VERSION: "" }]) {
+    assert.throws(() => requestedRelease({ ...env, ...change }));
+  }
+});
 
 const commit = "a".repeat(40);
 const release = "b".repeat(40);

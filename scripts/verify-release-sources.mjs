@@ -87,20 +87,28 @@ function checkDeployment({ commit, tree, runId, runAttempt }) {
   return { manifest, image: result.image, worker: result.workerBundleSha256 };
 }
 
+// Match prepare and attest while keeping the dispatch inputs independent
+// of all prepare outputs. The selected SHA must still match exactly.
+export function requestedRelease(env) {
+  const commit = (env.REQUESTED_SHA ?? "").replace(/\s/g, "");
+  const version = (env.REQUESTED_VERSION ?? "").replace(/\s/g, "");
+  assert.match(commit, fullSha);
+  assert.equal(commit, env.RELEASE_SHA);
+  if (!v1ReleaseTarget(version)) assert.match(version, /^0\.\d+\.\d+(-[-0-9A-Za-z.]+)?$/);
+  return version;
+}
+
 function main(env) {
   assert.equal(env.GITHUB_REPOSITORY, REPOSITORY);
   const release = env.RELEASE_SHA;
   const runId = env.CI_RUN_ID;
-  assert.match(release, fullSha);
-  assert.equal(env.REQUESTED_SHA, release);
+  const version = requestedRelease(env);
   assert.match(runId, positive);
-  if (v1ReleaseTarget(env.REQUESTED_VERSION)) {
+  if (v1ReleaseTarget(version)) {
     console.log("Checking the source selected by the external binding digest");
-    const candidate = candidateFromBinding(release, env.BINDING_DIGEST, env.REQUESTED_VERSION);
+    const candidate = candidateFromBinding(release, env.BINDING_DIGEST, version);
     git("merge-base", "--is-ancestor", candidate.commit, release);
     checkDeployment(candidate);
-  } else {
-    assert.match(env.REQUESTED_VERSION, /^0\.\d+\.\d+(-[-0-9A-Za-z.]+)?$/);
   }
   const { manifest, image, worker } = checkDeployment({ commit: release, runId });
   console.log("Confirming the current production revision");

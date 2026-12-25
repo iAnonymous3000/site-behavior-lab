@@ -35,7 +35,7 @@ function workflowJobs(name, run) {
   }));
 }
 
-function fixture() {
+function fixture(ciAttempt = 1) {
   const config = Buffer.from("{}");
   const deployment = { deployment: commit };
   const schema = { type: "object" };
@@ -87,7 +87,12 @@ function fixture() {
     }
     return { result, jobs, listing, upload };
   }
-  const ci = run(10, "ci");
+  const ci = run(10, "ci", "push", ciAttempt);
+  const ciInvocation = invocation.replace("/30/attempts/1", `/10/attempts/${ciAttempt}`);
+  if (ciAttempt > 1) {
+    ci.upload(`tested-worker-${commit}`, { "container-worker.js": Buffer.from("earlier") });
+    ci.upload(`exact-sha-static-evidence-${commit}`, { [STATIC_EVIDENCE]: Buffer.from("{}") });
+  }
   ci.upload(`exact-sha-static-evidence-${commit}`, { [STATIC_EVIDENCE]: staticManifest });
   ci.upload(`exact-sha-published-container-evidence-${commit}`, { [PUBLISHED_EVIDENCE]: containerManifest });
   ci.upload(`tested-worker-${commit}`, { "container-worker.js": worker });
@@ -107,7 +112,7 @@ function fixture() {
     openAccess: true, turnstile: { configuration: "verified", challengeSolved: false },
     quota: { readiness: "ready", consumed: false }, monitorBypassUsed: false, scanSubmitted: false
   } };
-  const proof = { invocation, pagesInvocation: invocation.replace("/30/", "/20/"), workerInvocation: invocation.replace("/30/", "/10/"), step: health.jobs[0].steps.find((item) => item.name.startsWith("Confirm production")) };
+  const proof = { invocation, pagesInvocation: invocation.replace("/30/", "/20/"), workerInvocation: ciInvocation, step: health.jobs[0].steps.find((item) => item.name.startsWith("Confirm production")) };
   function verify() {
     pages.upload(`production-pages-readback-${commit}-1`, { "production-pages-readback.json": bytes(pagesRecord) });
     container.upload(`production-container-readback-${commit}-1`, { [DEPLOYMENT_RECORD_FILE]: bytes(record) });
@@ -135,8 +140,8 @@ function fixture() {
           [DEPLOYMENT_RECORD_FILE, [bytes(record), proof.invocation]],
           ["production-pages-readback.json", [bytes(pagesRecord), proof.pagesInvocation]],
           ["container-worker.js", [worker, proof.workerInvocation]],
-          [PUBLISHED_EVIDENCE, [containerManifest, invocation.replace("/30/", "/10/")]],
-          [STATIC_EVIDENCE, [staticManifest, invocation.replace("/30/", "/10/")]]
+          [PUBLISHED_EVIDENCE, [containerManifest, ciInvocation]],
+          [STATIC_EVIDENCE, [staticManifest, ciInvocation]]
         ]).get(name);
         assert.deepEqual(body, payload);
         return [{ verificationResult: { statement: {
@@ -158,6 +163,23 @@ test("a syntactically shaped but impossible observation time is a reported probl
 
 test("the last automated deployment dispatch and its successful retry qualify the exact revision", () => {
   assert.deepEqual(fixture().verify(), { commit, ciRun: 10, image, workerBundleSha256, pages: 20, container: 30, health: 50, attempt: 2 });
+});
+
+test("a rerun uses the latest CI artifacts in either list order, only with current signatures", () => {
+  for (const reverse of [true, false]) {
+    const f = fixture(2);
+    if (reverse) f.ci.listing.artifacts.reverse();
+    assert.equal(f.verify().workerBundleSha256, workerBundleSha256);
+  }
+  const old = fixture(2);
+  old.proof.workerInvocation = invocation.replace("/30/", "/10/");
+  assert.throws(old.verify, /attestation/);
+  const expired = fixture(2);
+  expired.ci.listing.artifacts.at(-1).expired = true;
+  assert.throws(expired.verify, /expired/);
+  const duplicate = fixture(2);
+  duplicate.ci.listing.artifacts[0].id = duplicate.ci.listing.artifacts.at(-1).id;
+  assert.throws(duplicate.verify, /Ambiguous/);
 });
 
 for (const [scenario, mutate, reason] of [

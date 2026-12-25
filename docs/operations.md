@@ -94,6 +94,12 @@ live revisions and health. Never rebuild Pages during deployment or mix
 attempts. A bound release can require a [new candidate](../RELEASE.md)
 when the export expires.
 
+Before cutting a release after a new CI run on the deployed commit, choose
+**Re-run all jobs** on both original **push** deployment runs and wait for
+the resulting production health checks. Verify that both deployment records
+name the selected CI run. A manual deployment dispatch cannot replace the
+push evidence required for a release.
+
 **Deployment settings.** Verify `SITE_BEHAVIOR_LAB_PREBUILT_PAGES_DEPLOY=1`
 and `SITE_BEHAVIOR_LAB_PREBUILT_CONTAINER_DEPLOY=1`. Keep Cloudflare's own
 automatic production builds off so each surface has one deployment writer.

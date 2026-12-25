@@ -116,7 +116,17 @@ function artifacts(api, run) {
 }
 
 function download(api, run, entries, name, files) {
-  const entry = one(entries.filter((item) => item.name === name), name);
+  const matches = entries.filter(item => item.name === name);
+  // A full CI rerun reuses the artifact names. Choose one candidate and
+  // require its bytes to verify against this attempt. Never fall back to
+  // older bytes. Deployment and health artifacts already name an attempt.
+  if (run.head_branch === "main" && matches.length > 1) {
+    const ids = matches.map(item => item.id);
+    check(matches.length <= run.run_attempt && ids.every(id) && new Set(ids).size === ids.length,
+      `Ambiguous CI artifacts for ${name}`);
+    matches.sort((a, b) => b.id - a.id);
+  }
+  const entry = run.head_branch === "main" && matches.length ? matches[0] : one(matches, name);
   check(id(entry.id) && entry.expired === false && id(entry.size_in_bytes) && entry.size_in_bytes <= LIMIT &&
     entry.workflow_run?.id === run.id && entry.workflow_run.head_sha === run.head_sha &&
     entry.workflow_run.head_branch === run.head_branch, `Invalid or expired artifact ${name}`);
