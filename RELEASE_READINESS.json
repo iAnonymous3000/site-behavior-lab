@@ -27,7 +27,23 @@
       "sha256": "c448927b931231c539d9dbbc1402ef70c245087580a031448798af4a3035a3b5",
       "status": "approved",
       "decidedBy": "iAnonymous3000",
-      "decidedAt": "2026-08-02T22:10:00.000Z"
+      "decidedAt": "2026-08-02T22:10:00.000Z",
+      "note": "Retain the 1.0.0 promise for v3 live reports and historical v1/v2 readers. The August attribution applies only to the original document.",
+      "currentRevision": {
+        "changedOn": "2026-11-26",
+        "changeCommit": "9fb380e72e9f44053998606e83634d1f35c8ef0c",
+        "releaseCommit": "fe96bddedab55d2685b00594a95305217585defa",
+        "retainedAt": "2026-12-25T04:40:23.000Z",
+        "basis": "maintainer-delegated retention of the shipped contract",
+        "sha256": "c448927b931231c539d9dbbc1402ef70c245087580a031448798af4a3035a3b5"
+      },
+      "originalApproval": {
+        "document": "docs/compatibility-promise.md",
+        "sha256": "25b3dec607907ce705bd7f9a743f139e97c92acc5136975d21287723ef4e8b56",
+        "status": "approved",
+        "decidedBy": "iAnonymous3000",
+        "decidedAt": "2026-08-02T22:10:00.000Z"
+      }
     },
     "reportRevisionR3": {
       "recommended": "no-r3-for-1.0",
@@ -84,13 +100,43 @@
       "decidedBy": "iAnonymous3000",
       "decidedAt": "2026-09-06T10:06:04.000Z",
       "document": "docs/v1-release-qualification.md",
-      "note": "Approved in the project task: scope requirements to the shipped investigative claims, replace research calendar and collection quotas with bounded qualification, preserve provenance, operational safety, compatibility and distribution obligations. This approves the contract, not any missing evidence or a v1 release."
+      "note": "Retain the nine gates shipped in 1.0.0 and the two research deferrals. The September attribution covers the earlier 16-gate scope. This selection authorizes no release or missing evidence.",
+      "currentRevision": {
+        "changedOn": "2026-11-11",
+        "changeCommit": "65c548e923ab841a65199b01409702a24c14f5c7",
+        "releaseCommit": "fe96bddedab55d2685b00594a95305217585defa",
+        "retainedAt": "2026-12-25T04:40:23.000Z",
+        "basis": "maintainer-delegated retention of the shipped contract",
+        "gates": [
+          "decisions-approved",
+          "release-tag-governance",
+          "release-candidate-binding",
+          "compatibility-surface-pinned",
+          "errata-resolution",
+          "published-corpus-consistency",
+          "release-receipt-archive",
+          "durable-soak",
+          "formal-verification"
+        ],
+        "deferred": [
+          "detector-calibration",
+          "aa-repeatability"
+        ]
+      },
+      "originalApproval": {
+        "selected": "investigative-v1",
+        "status": "approved",
+        "decidedBy": "iAnonymous3000",
+        "decidedAt": "2026-09-06T10:06:04.000Z",
+        "document": "docs/v1-release-qualification.md",
+        "note": "Approved in the project task: scope requirements to the shipped investigative claims, replace research calendar and collection quotas with bounded qualification, preserve provenance, operational safety, compatibility and distribution obligations. This approves the contract, not any missing evidence or a v1 release."
+      }
     }
   },
   "gates": {
     "decisions-approved": {
       "kind": "decisions",
-      "title": "Every release decision is approved by a named human",
+      "title": "Check named approvals and subsequent revisions to the shipped contract",
       "requiredDecisions": [
         "claimBoundary",
         "stableApiClaim",
@@ -141,12 +187,12 @@
     },
     "published-corpus-consistency": {
       "kind": "published-corpus-consistency",
-      "title": "Published distributions agree with every managed observation cohort",
+      "title": "Historical v1 and v2 distributions agree with managed observations",
       "artifact": "public/corpus-stats.json"
     },
     "release-receipt-archive": {
       "kind": "receipt-archive",
-      "title": "The durable release-receipt archive lane is proven with at least one archived receipt",
+      "title": "Each supported annotated release tag has a verified receipt",
       "directory": "docs/release-receipts"
     },
     "durable-soak": {

@@ -1,9 +1,27 @@
 # V1 release qualification
 
-Approved in the project task on 2026-09-06. V1 lets a user investigate a visit,
-inspect the recorded evidence, and share conclusions that remain within that
-evidence. This approval changes the requirements; it does not approve a release
-or certify evidence that has not been collected.
+V1 lets a user investigate a visit, inspect the recorded evidence and
+share conclusions that stay within that evidence.
+
+### Decision history
+
+The named approvals in `RELEASE_READINESS.json` date the original decisions.
+The August 2 compatibility promise is preserved at `6b094bef`. The September 6
+investigative scope at `bb032ca2` had 16 gates. On November 11 the maintainer
+narrowed the scope to nine gates and two research deferrals (`65c548e9`).
+The November 26 compatibility update (`9fb380e7`) made v3 the live default
+and kept the historical v1/v2 readers. Both changes shipped in 1.0.0.
+
+On December 25, 2026, the maintainer delegated the choice of how to retain
+these decisions. We kept the shipped contract because the current readers
+still need those compatibility guarantees and the release checks still cover
+the same claims. The manifest separates each original approval from the
+later revision. Readiness checks the decision history against the original
+commits and the shipped source (`fe96bdde`). The scope is identified by the
+gates and deferrals, so an editorial change to this guide cannot redefine it.
+
+This maintenance decision records no new personal review of the revised text,
+authorizes no release and certifies no uncollected evidence.
 
 `RELEASE_READINESS.json` selects `investigative-v1`. Its complete gate set is
 enforced: deleting a gate or changing its kind is a refusal. It has nine

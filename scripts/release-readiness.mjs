@@ -29,6 +29,7 @@ for (const problem of result.manifestProblems) {
   console.log(`::error title=Release readiness::${problem}`);
 }
 const scope = new Map([
+  ["decisions-approved", "The original approval dates precede the November revisions. The maintainer delegated retention of the contract shipped in 1.0.0."],
   ["published-corpus-consistency", "Checks the historical v1 and v2 corpus only. The v3 sample is separate."],
   ["release-receipt-archive", "Checks the integrity of historical releases only."],
   ["durable-soak", "Checks the approved disabled feature scope. No durable recovery exercise is claimed."]

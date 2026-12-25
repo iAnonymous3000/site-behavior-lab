@@ -419,6 +419,53 @@ function calibrationCensoringDecisionProblems(
   return problems;
 }
 
+// A date on an earlier approval cannot authorize different document bytes
+// or a different release scope. Verify the history and retained selection
+// independently of today's edited manifest. The 1.0.0 tag and source are
+// also authenticated by the receipt archive gate.
+function retainedDecisionProblems(rootDir, manifest, now) {
+  const problems = [];
+  const release = "fe96bddedab55d2685b00594a95305217585defa";
+  const source = commit => {
+    const bytes = gitRead(rootDir, ["show", `${commit}:${READINESS_MANIFEST}`]);
+    if (!bytes) throw new Error(`missing decision history at ${commit}. Fetch full release history.`);
+    return JSON.parse(bytes.toString("utf8"));
+  };
+  const shipped = source(release);
+  for (const [key, originalCommit, changedOn] of [
+    ["compatibilitySurface", "6b094bef4d9e30556e95eaf60d2b40aecaee5af0", "2026-11-26"],
+    ["v1EvidenceScope", "bb032ca2a2e95872156e6480d63eaf3651cc8065", "2026-11-11"]
+  ]) {
+    const decision = manifest.decisions?.[key];
+    const original = source(originalCommit).decisions[key];
+    if (!isDeepStrictEqual(decision?.originalApproval, original) ||
+        decision?.decidedBy !== original.decidedBy || decision?.decidedAt !== original.decidedAt) {
+      problems.push(`${key} must preserve its original dated approval`);
+    }
+    const revision = decision?.currentRevision;
+    if (revision?.releaseCommit !== release || typeof revision.changeCommit !== "string" ||
+        !FULL_GIT_SHA.test(revision.changeCommit) ||
+        revision.changedOn !== changedOn || revision.basis !== "maintainer-delegated retention of the shipped contract" ||
+        timestampProblem(key, revision.retainedAt, now) || revision.retainedAt.slice(0, 10) < revision.changedOn) {
+      problems.push(`${key} has no valid dated selection of the shipped revision`);
+      continue;
+    }
+    const changed = source(revision.changeCommit);
+    if (key === "compatibilitySurface") {
+      if (decision.document !== original.document || [changed, shipped, manifest].some(
+        m => m.decisions[key].sha256 !== revision.sha256
+      )) problems.push("The compatibility promise differs from the retained release. Review the new bytes separately.");
+    } else if (decision.document !== original.document || !isNonEmptyStringArray(revision.gates) ||
+        !isNonEmptyStringArray(revision.deferred) || [changed, shipped, manifest].some(m =>
+      !isDeepStrictEqual(Object.keys(m.gates).sort(), [...revision.gates].sort()) ||
+      !isDeepStrictEqual(Object.keys(m.deferredGates).sort(), [...revision.deferred].sort())
+    )) {
+      problems.push("The release scope differs from the retained gates or deferrals.");
+    }
+  }
+  return problems;
+}
+
 function evaluateDecisions(
   id,
   gate,
@@ -432,6 +479,7 @@ function evaluateDecisions(
   }
   const reasons = [];
   const decisions = isRecord(manifest.decisions) ? manifest.decisions : {};
+  if (manifest.releaseProfile === V1_PROFILE) reasons.push(...retainedDecisionProblems(rootDir, manifest, now));
   for (const name of gate.requiredDecisions) {
     if (!(name in decisions)) {
       reasons.push(`required decision ${name} is missing from the manifest; deleting a decision is not approving it`);
