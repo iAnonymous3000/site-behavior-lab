@@ -121,13 +121,12 @@ The PR records final CI timings and complete validation results.
 
 ### Compiler and dependency caches (2026-09-05)
 
-Pages and Workers build caching are enabled in Cloudflare. The Pages wrapper
-retains only Webpack, SWC, TypeScript incremental state, and Next's `.rscinfo`
-compiler identity in an isolated namespace under the provider's `.next/cache`.
-Next still owns its normal key expiry and rotation. Generated reports, fetch
-data, schemas, manifests, deployment receipts, and rendered pages are rebuilt.
-CI uses a GitHub-scoped Docker layer cache with exact commit/proof build inputs;
-the full container checks, smoke tests, and fresh security scans remain required.
+The September experiment below used Cloudflare's compiler cache. The current
+Pages build starts with a fresh compiler directory. Its CI job has no consumer
+for that cache, and local warm builds showed no overall saving. The npm
+dependency cache and the GitHub-scoped Docker layer cache remain separate.
+Reports, schemas, manifests, deployment receipts and rendered pages are rebuilt.
+Container checks, smoke tests and fresh security scans remain required.
 
 Local full exports on Node 24.14.1 with the 887-report corpus took 303.45 seconds
 cold, then 317.99 and 304.32 seconds warm. Webpack compilation fell from 10.7

@@ -3,11 +3,13 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
   copyFile,
+  cp,
   lstat,
   mkdir,
   readFile,
   readdir,
   readlink,
+  rename,
   rm,
   symlink,
   writeFile
@@ -17,7 +19,6 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDeploymentReceipt, resolveExactStaticDeploymentCommit } from "./static-deployment-provenance.mjs";
-import { attachPagesCompilerCache } from "./pages-compiler-cache.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const workDir = path.join(rootDir, ".next-pages-work");
@@ -44,13 +45,11 @@ const skippedNames = new Set([
 
 const serverOnlyAppDirs = [
   path.join(rootDir, "app", "api"),
-  // The printable rendering is container-only. Prerendering it for every
-  // committed report would render the full evidence eagerly 574 times and
-  // inline each report's payload into the RSC flight stream on top of the
-  // markup. That cost is unmeasured, and an estimate is worthless because a
-  // printComplete page is not comparable to the summary page the current
-  // export measures. It would now be caught rather than silently published:
-  // scripts/smoke-static-site.mjs bounds the whole export against a declared
+  // The printable rendering is container-only. Prerendering it would render
+  // the full evidence once per committed report and inline each report's
+  // payload into the RSC flight stream on top of the markup. Measure that
+  // cost separately from the summary pages. The static smoke checks the
+  // size of the whole export against a declared
   // ceiling. Moving it onto Pages means deleting this entry, adding the route
   // to runtimeReportRouteFiles below, updating lib/print-route-contract.test.ts
   // in the same change, and reading the gate's own number from one real build.
@@ -89,27 +88,44 @@ function shouldCopy(sourcePath) {
   return !serverOnlyAppDirs.some((serverDir) => isInside(sourcePath, serverDir));
 }
 
-async function copyTree(sourcePath, destinationPath) {
+async function copyTrackedEntry(sourcePath, destinationPath) {
   if (!shouldCopy(sourcePath)) return;
-
   const stats = await lstat(sourcePath);
-  if (stats.isDirectory()) {
-    await mkdir(destinationPath, { recursive: true });
-    const entries = await readdir(sourcePath);
-    for (const entry of entries) {
-      await copyTree(path.join(sourcePath, entry), path.join(destinationPath, entry));
-    }
-    return;
-  }
-
+  await mkdir(path.dirname(destinationPath), { recursive: true });
   if (stats.isSymbolicLink()) {
     await symlink(await readlink(sourcePath), destinationPath);
-    return;
-  }
-
-  if (stats.isFile()) {
-    await mkdir(path.dirname(destinationPath), { recursive: true });
+  } else if (stats.isFile()) {
     await copyFile(sourcePath, destinationPath);
+  } else {
+    throw new Error("Expected a tracked file or link in the static build inputs");
+  }
+}
+
+// Only the inputs are filtered. A generated directory named build or dist
+// is just as much a part of the published tree as any other asset.
+export async function publishStaticExport(source, destination, keepWorkdir) {
+  if (keepWorkdir) {
+    await cp(source, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  } else {
+    await rename(source, destination);
+  }
+  await writeFile(path.join(destination, ".nojekyll"), "");
+}
+
+const regenerated = new Set(["reports/index.json", "corpus-stats.json"]);
+
+export async function assertPublicAssets(publicDir, exportDir) {
+  for (const entry of await readdir(publicDir, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const relative = path.relative(publicDir, file).split(path.sep).join("/");
+    const exported = path.join(exportDir, relative);
+    if (!entry.isFile() || !(await lstat(exported)).isFile()) {
+      throw new Error(`Expected a regular public asset at ${relative}`);
+    }
+    if (!regenerated.has(relative) && !(await readFile(file)).equals(await readFile(exported))) {
+      throw new Error(`Public asset changed in the export: ${relative}`);
+    }
   }
 }
 
@@ -128,13 +144,13 @@ async function copyTrackedTree(sourceRoot, destinationRoot) {
     if (!isInside(sourcePath, sourceRoot)) {
       throw new Error(`Git returned an unsafe tracked path: ${relativePath}`);
     }
-    await copyTree(sourcePath, path.resolve(destinationRoot, relativePath));
+    await copyTrackedEntry(sourcePath, path.resolve(destinationRoot, relativePath));
   }
 }
 
 async function prepareStaticReportRouteMode(destinationRoot, reportIds) {
   // Runtime shares are expiry-bound and must be request-rendered. Pages has no
-  // runtime store: its isolated, exact-HEAD worktree alone converts these three
+  // runtime store: its isolated, exact-HEAD worktree alone converts these
   // copied routes to static generation for the committed public corpus. The
   // runtime source intentionally lacks generateStaticParams so Next cannot
   // classify an expiry-bound route as SSG.
@@ -214,7 +230,6 @@ async function main() {
   await rm(outDir, { recursive: true, force: true });
   await copyTrackedTree(rootDir, workDir);
   await symlink(nodeModulesDir, path.join(workDir, "node_modules"), "dir");
-  await attachPagesCompilerCache(rootDir, workDir);
 
   const nextBin = path.join(workDir, "node_modules", ".bin", process.platform === "win32" ? "next.cmd" : "next");
 
@@ -261,7 +276,7 @@ async function main() {
   });
 
   // Audit the isolated corpus once for route discovery, using the freshly
-  // compiled managed reader. All three routes receive these same validated
+  // compiled managed reader. These routes receive these same validated
   // IDs instead of each re-reading and sanitizing the entire corpus inside
   // Next's page-data workers. Per-report rendering still uses the managed
   // reader; no admissions, report objects, or results survive this build.
@@ -311,17 +326,16 @@ async function main() {
     }
   });
 
-  await copyTree(workOutDir, outDir);
-  await writeFile(path.join(outDir, ".nojekyll"), "");
-
-  if (process.env.KEEP_GITHUB_PAGES_WORKDIR !== "1") {
+  const keepWorkdir = process.env.KEEP_GITHUB_PAGES_WORKDIR === "1";
+  await publishStaticExport(workOutDir, outDir, keepWorkdir);
+  if (!keepWorkdir) {
     await rm(workDir, { recursive: true, force: true });
   }
 
   console.log("GitHub Pages artifact written to out/.");
 }
 
-main().catch((error) => {
+if (import.meta.main) main().catch((error) => {
   console.error(error instanceof Error ? error.message : error);
   process.exit(1);
 });

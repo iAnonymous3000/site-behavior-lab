@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { validatePagesReceipt, verifyPagesArtifact, assertPagesProject,
   assertPagesDeployment, waitForPagesDeployment } from "./published-pages-lib.mjs";
 import { buildDeploymentReceipt } from "./static-deployment-provenance.mjs";
+import { assertPublicAssets, publishStaticExport } from "./build-github-pages.mjs";
 import { STATIC_EXPORT_MAX_BYTES, STATIC_EXPORT_MAX_FILES, STATIC_EXPORT_MAX_FILE_BYTES,
   measureStaticExport, reportPageHtmlSizes, staticExportBoundViolation } from "./static-export-bounds.mjs";
 
@@ -343,3 +344,35 @@ else if(args[0]==='api') {
     if(mode==="missing") assert.match(result.stderr,/CI run 123.*one-day export.*full main CI/);
   }
 });
+
+for (const keep of [false, true]) {
+  test(`export retains all output paths and verifies public bytes (keep workdir: ${keep})`, async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), "sbl-pages-export-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = path.join(root, "work");
+    const out = path.join(root, "out");
+    const assets = path.join(root, "public");
+    for (const base of [source, assets]) {
+      await mkdir(path.join(base, "build/dist/coverage"), { recursive: true });
+      await mkdir(path.join(base, "reports"));
+      await writeFile(path.join(base, "build/dist/coverage/index.json"), "unchanged");
+      await writeFile(path.join(base, "reports/index.json"), base === source ? "new" : "old");
+      await writeFile(path.join(base, "corpus-stats.json"), base === source ? "new" : "old");
+    }
+    await writeFile(path.join(source, "dist.html"), "generated");
+    await publishStaticExport(source, out, keep);
+    if (keep) assert.equal(await readFile(path.join(source, "dist.html"), "utf8"), "generated");
+    else await assert.rejects(readFile(path.join(source, "dist.html")), { code: "ENOENT" });
+    assert.equal(await readFile(path.join(out, ".nojekyll"), "utf8"), "");
+    assert.equal(await readFile(path.join(out, "dist.html"), "utf8"), "generated");
+    await assertPublicAssets(assets, out);
+    const asset = path.join(out, "build/dist/coverage/index.json");
+    await writeFile(asset, "changed!!");
+    await assert.rejects(assertPublicAssets(assets, out), /Public asset changed/);
+    await rm(asset);
+    await assert.rejects(assertPublicAssets(assets, out), { code: "ENOENT" });
+    await writeFile(asset, "unchanged");
+    await rm(path.join(out, "reports/index.json"));
+    await assert.rejects(assertPublicAssets(assets, out), { code: "ENOENT" });
+  });
+}

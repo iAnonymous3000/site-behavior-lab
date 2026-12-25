@@ -162,7 +162,7 @@ test("test:unit runs every compiled lib test exactly once, through the lanes, be
   }
 });
 
-test("every stage of test:unit that runs tests bounds each test at TEST_TIMEOUT_MS", () => {
+test("every stage of test:unit that runs tests bounds each test at TEST_TIMEOUT_MS", async (t) => {
   const launcher = readFileSync(path.join(root, "scripts", "run-schema-cli.mjs"), "utf8");
   let lanes = 0;
   let guarded = 0;
@@ -198,6 +198,30 @@ test("every stage of test:unit that runs tests bounds each test at TEST_TIMEOUT_
               .join("/")
           : script;
       if (!/\.test\.m?js$/.test(target)) continue;
+      if (script === "scripts/run-schema-cli.mjs") {
+        // Observe the launcher's actual choice of runner and suite. A caller
+        // cannot swap in an extra file, and a failed stage must fail the job.
+        const dir = await mkdtemp(path.join(os.tmpdir(), "sbl-schema-stage-"));
+        t.after(() => rm(dir, { recursive: true, force: true }));
+        await mkdir(path.join(dir, "scripts"));
+        await writeFile(path.join(dir, script), launcher);
+        const freeze = "scripts/measurement-freeze-retention-lib.mjs";
+        await writeFile(path.join(dir, freeze), await readFile(path.join(root, freeze)));
+        await writeFile(path.join(dir, "scripts/guarded-test-stage.mjs"),
+          "console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 7;");
+        const run = (...extra) => spawnSync(process.execPath, [script, name, ...extra], {
+          cwd: dir, encoding: "utf8", timeout: FIXTURE_TIMEOUT_MS,
+          env: { ...process.env, SITE_BEHAVIOR_LAB_SCHEMA_DIST_READY: "1" }
+        });
+        const launched = run();
+        assert.equal(launched.status, 7, launched.stderr);
+        assert.deepEqual(JSON.parse(launched.stdout), [name, target]);
+        const refused = run("another-suite.test.mjs");
+        assert.equal(refused.status, 1);
+        assert.equal(refused.stdout, "");
+        guarded += 1;
+        continue;
+      }
       // A suite run as a plain script gets none of the flags. That is safe only
       // while every test in it is synchronous: only an asynchronous test can
       // wait forever on a promise.
@@ -235,7 +259,7 @@ test("every suite a test:unit stage names runs through a lane, and every committ
       assert.doesNotMatch(args[args.indexOf(script) + 1], /\.m?js$/, `${step}\nmust name its stage before its suites`);
     }
   }
-  assert.deepEqual(bare, ["scripts/pages-compiler-cache.test.mjs scripts/unit-test-lanes.test.mjs"]);
+  assert.deepEqual(bare, ["scripts/unit-test-lanes.test.mjs"]);
 });
 
 test("the single-process stage fails on an unexpanded glob or missing file and runs real suites in one process", async (t) => {

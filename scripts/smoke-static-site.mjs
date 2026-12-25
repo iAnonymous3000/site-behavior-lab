@@ -25,6 +25,7 @@ import {
 } from "./http-response.mjs";
 import { NAMED_FINDING_LIMITS, NEW_FINDING_LIMITS, wholeLimitHoldsString } from "../lib/finding-limits.ts";
 import { resolveExactStaticDeploymentCommit } from "./static-deployment-provenance.mjs";
+import { assertPublicAssets } from "./build-github-pages.mjs";
 import { STATIC_EXPORT_MAX_BYTES, measureStaticExport, reportPageHtmlSizes, staticExportBoundViolation } from "./static-export-bounds.mjs";
 import { reportCorrectionSuppressesIndexing, reportSubjectCorrectionEvents } from "./static-report-corrections.mjs";
 
@@ -308,6 +309,7 @@ async function fetchResource(url, init, label, read) {
 
 async function main() {
   await assertStaticExportSize();
+  await assertPublicAssets(path.join(rootDir, "public"), outDir);
   const manifest = await readManifest();
   // Read both exported inventories independently of the links under test.
   const publishedRows = JSON.parse(await readFile(path.join(outDir, "v3", "corpus-snapshot.json"), "utf8")).items

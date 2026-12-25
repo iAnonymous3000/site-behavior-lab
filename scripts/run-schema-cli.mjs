@@ -136,4 +136,14 @@ if (process.env.SITE_BEHAVIOR_LAB_SCHEMA_DIST_READY !== "1") {
   compileOrExit([path.join(rootDir, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.schema.json"]);
 }
 
-runOrExit([path.join(rootDir, ...relative), ...forwarded]);
+// Schema-backed test suites need the same watchdog and complete-result
+// check as all other producer suites. Only run the suite named in TARGETS.
+if (/\.test\.m?js$/.test(relative.at(-1))) {
+  if (forwarded.length) {
+    console.error("A schema test target takes no additional files or flags.");
+    process.exit(1);
+  }
+  runOrExit(["scripts/guarded-test-stage.mjs", target, relative.join("/")]);
+} else {
+  runOrExit([path.join(rootDir, ...relative), ...forwarded]);
+}
