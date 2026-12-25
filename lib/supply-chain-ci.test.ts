@@ -395,6 +395,13 @@ test("RustSec audit uses an exact tool and a per-run fresh advisory database", (
   assert.match(step, /exit "\$audit_status"/);
 });
 
+test("a bound candidate installs the locked host compiler before the image build proof", () => {
+  const step = imageSourceJob.split("      - name: Resolve exact container build inputs\n")[1]?.split("\n      - name:")[0];
+  assert.ok(step);
+  assert.match(step, /set -euo pipefail/);
+  assert.match(step, /if \[\[ -f research\/measurement-candidate-binding\.json \]\]; then\s+npm ci --ignore-scripts --include=dev --no-audit --no-fund\s+fi\s+proof=\$\(node scripts\/measurement-candidate-build-proof\.mjs\)/);
+});
+
 test("both container build jobs use the reviewed Buildx and BuildKit image", () => {
   const image = "moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c";
   for (const job of [imageSourceJob, dockerJob]) {

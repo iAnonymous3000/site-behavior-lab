@@ -63,6 +63,7 @@ test("the remediation Worker authorizes, previews and verifies a legacy rewrite 
     report.conditions.requestedUrl = report.conditions.finalUrl = "https://example.com/account/redaction-test?token=private-canary";
     const original = JSON.stringify(report);
     const initial = await bucket.put(key, original);
+    assert.ok(initial, "the initial report must be stored before exercising remediation");
     const apply = (value: string) => worker.dispatchFetch("https://test.invalid/apply", {
       method: "POST", headers: { authorization: "Bearer " + value }
     });

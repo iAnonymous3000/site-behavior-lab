@@ -755,6 +755,11 @@ jobs:
           set -euo pipefail
           commit=$(git rev-parse HEAD)
           test "$commit" = "$GITHUB_SHA"
+          # A bound candidate compiles and verifies the proof on this runner,
+          # before any Docker build can supply the project's dependencies.
+          if [[ -f research/measurement-candidate-binding.json ]]; then
+            npm ci --ignore-scripts --include=dev --no-audit --no-fund
+          fi
           proof=$(node scripts/measurement-candidate-build-proof.mjs)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "proof=$proof" >> "$GITHUB_OUTPUT"
