@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import {
-  existsSync,
   lstatSync,
   readFileSync,
   writeFileSync
@@ -91,6 +90,13 @@ function normalizeDraft(value, candidateCommit, accountId, zoneId) {
   requireValue(isRecord(value), "target-manifest draft must be an object");
   assertStagingTeardownProjectionNfc(value, "staging teardown target-manifest draft");
   requireValue(isRecord(value.cloudflare), "target-manifest draft.cloudflare must be an object");
+  for (const [field, observed, expected] of [
+    ["stagingSourceCommit", value.stagingSourceCommit, candidateCommit],
+    ["accountId", value.cloudflare.accountId, accountId],
+    ["zoneId", value.cloudflare.zoneId, zoneId]
+  ]) {
+    requireValue(observed == null || observed === expected, `target-manifest draft ${field} disagrees with the requested identity`);
+  }
   value.schemaVersion = STAGING_TEARDOWN_TARGET_MANIFEST_SCHEMA_VERSION;
   value.artifactKind = STAGING_TEARDOWN_TARGET_MANIFEST_KIND;
   value.stagingSourceCommit = candidateCommit;
@@ -111,9 +117,14 @@ function normalizeDraft(value, candidateCommit, accountId, zoneId) {
   return validateStagingTeardownTargetManifest(value, candidateCommit);
 }
 
-function writeNew(outputPath, manifest) {
+function newOutputPath(outputPath) {
   const resolved = assertMode0700OutputParent(outputPath);
-  requireValue(!existsSync(resolved), "target-manifest output must not already exist");
+  requireValue(!lstatSync(resolved, { throwIfNoEntry: false }), "target-manifest output must not already exist");
+  return resolved;
+}
+
+function writeNew(outputPath, manifest) {
+  const resolved = newOutputPath(outputPath);
   const bytes = serializeCanonicalEvidence(manifest);
   requireValue(Buffer.byteLength(bytes, "utf8") <= MAX_BYTES, `sealed target manifest exceeds ${MAX_BYTES} bytes`);
   writeFileSync(resolved, bytes, { flag: "wx", mode: 0o600 });
@@ -136,6 +147,14 @@ function common(input) {
 }
 
 async function capture(input, values) {
+  // Resolve and check before reading credentials. Recheck at the exclusive
+  // write as the capture can take several minutes.
+  let output;
+  try {
+    output = newOutputPath(input["--output"]);
+  } catch {
+    throw new OutputPreflightError("Target capture needs a new file in a private mode-0700 directory.");
+  }
   const credentials = stagingTeardownTargetCaptureCredentialsFromEnvironment(
     process.env,
     { readSecretFile: readMode0600SecretFile }
@@ -149,7 +168,7 @@ async function capture(input, values) {
       credentials,
       persistRaw
     }),
-    writeOutput: (captured) => writeNew(input["--output"], captured.manifest)
+    writeOutput: (captured) => writeNew(output, captured.manifest)
   });
 }
 
@@ -205,10 +224,12 @@ async function main() {
   throw new Error(usage());
 }
 
+class OutputPreflightError extends Error {}
+
 const requestedMode = process.argv[2];
 main().catch((error) => {
   console.error(
-    requestedMode === "--capture"
+    requestedMode === "--capture" && !(error instanceof OutputPreflightError)
       ? "staging teardown target capture failed"
       : error instanceof Error ? error.message : String(error)
   );

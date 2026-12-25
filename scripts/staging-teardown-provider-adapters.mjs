@@ -2233,7 +2233,8 @@ export function createCloudflareStagingTeardownAdapter({
 
     const normalizedSettings = normalizedVersionSettings(
       versionSettings,
-      `${logicalName} version settings`
+      `${logicalName} version settings`,
+      manifest.stagingSourceCommit
     );
     exactIdentity(
       projectionSha256(normalizedSettings),

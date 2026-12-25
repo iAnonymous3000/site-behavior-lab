@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -13,6 +14,8 @@ import {
 } from "./staging-teardown-provider-adapter.mjs";
 import {
   buildStagingTeardownEvidence,
+  stagingTeardownInventoryDigest,
+  validateStagingTeardownEvidence,
   STAGING_RESOURCE_CONTRACT
 } from "./staging-teardown-evidence-lib.mjs";
 import { serializeCanonicalEvidence } from "./operator-evidence-common.mjs";
@@ -103,6 +106,13 @@ test("the exact twelve-resource ceremony inventories before mutation and proves 
   assert.equal(receipt.stagingSourceCommit, COMMIT);
   assert.equal(receipt.session.id, SESSION_ID);
   assert.equal(receipt.targetManifestSha256, TARGET_MANIFEST_SHA256);
+  const raw = structuredClone(receipt);
+  raw.inventory.before[0].externalIds = ["raw-provider-id"];
+  raw.inventory.actions[0].externalIds = ["raw-provider-id"];
+  raw.teardownInventoryDigest = stagingTeardownInventoryDigest(raw.session, raw.inventory);
+  const verdict = validateStagingTeardownEvidence(raw);
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.problems.join(" "), /sorted SHA-256 references/);
 
   for (const invalid of [undefined, "0".repeat(63), "G".repeat(64)]) {
     const candidate = { ...transcript };
@@ -303,4 +313,18 @@ test("public failure summaries report only trusted phase, contract name and comp
     progress.update("private-phase", "private-resource", "private-count");
     assert.doesNotMatch(progress.failure(), /private-(?:phase|resource|count|provider)/);
   }
+});
+
+test("the local teardown command can preview the plan but cannot mint a receipt", () => {
+  const script = path.resolve("scripts/capture-staging-teardown.mjs");
+  const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", env: {} });
+  const preview = run("--dry-run");
+  assert.equal(preview.status, 0);
+  const plan = JSON.parse(preview.stdout);
+  assert.equal(plan.destructive, false);
+  assert.equal(plan.operations.length, STAGING_RESOURCE_CONTRACT.length);
+  const capture = run("--capture", "unused.json", "--output", "unused-output.json");
+  assert.equal(capture.status, 1);
+  assert.match(capture.stderr, /staging-teardown-evidence.yml/);
+  assert.equal(capture.stdout, "");
 });

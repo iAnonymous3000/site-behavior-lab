@@ -14,7 +14,7 @@ export const STAGING_TEARDOWN_EVIDENCE_KIND =
 export const STAGING_TEARDOWN_EVIDENCE_SCHEMA_VERSION = 2;
 export const STAGING_TEARDOWN_EVIDENCE_PATH =
   "research/ops-evidence/staging-teardown.json";
-export const STAGING_TEARDOWN_TRANSCRIPT_MAX_BYTES = 8 * 1024 * 1024;
+const STAGING_TEARDOWN_TRANSCRIPT_MAX_BYTES = 8 * 1024 * 1024;
 
 export const STAGING_RESOURCE_CONTRACT = Object.freeze([
   Object.freeze({
@@ -206,13 +206,13 @@ function resourceMap(resources, label, problems, sessionId) {
       if (
         resource.externalIds.some(
           (entry, entryIndex) =>
-            !boundedString(entry, { maximum: 512, pattern: OPAQUE }) ||
+            !boundedString(entry, { maximum: 71, pattern: SHA256_REF }) ||
             entry !== sorted[entryIndex]
         ) ||
         new Set(resource.externalIds).size !== resource.externalIds.length
       ) {
         problems.push(
-          `${entryLabel}.externalIds must be unique, sorted, non-secret opaque identifiers`
+          `${entryLabel}.externalIds must be unique, sorted SHA-256 references`
         );
       }
       if (resource.state === "present" && resource.externalIds.length === 0) {

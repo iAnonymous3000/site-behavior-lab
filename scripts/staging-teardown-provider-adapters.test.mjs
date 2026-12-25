@@ -361,7 +361,8 @@ function fixtureWorkerBindings(worker, index) {
             name: "SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN"
           }
         ]
-      : [])
+      : []),
+    { type: "plain_text", name: "SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT", text: COMMIT }
   ];
 }
 
@@ -7437,4 +7438,27 @@ test("final inventory requires a complete fresh list, bounded retries and valid 
     return Response.json({}, { status: 503 });
   }), /HTTP 503|retry limit/);
   assert.equal(transient, 17);
+});
+
+test("both capture and the removal preflight require the deployed build binding", async () => {
+  for (const fault of ["missing", "duplicate", "stale", "secret"]) {
+    const target = targetManifest();
+    const provider = fixtureProvider(target);
+    const worker = target.cloudflare.workers[0];
+    const bindings = provider.state.workerVersionSettings.get(worker.scriptName).bindings;
+    const build = bindings.find(({ name }) => name === "SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT");
+    assert.equal(build.text, COMMIT);
+    if (fault === "missing") bindings.splice(bindings.indexOf(build), 1);
+    if (fault === "duplicate") bindings.push({ ...build });
+    if (fault === "stale") build.text = "b".repeat(40);
+    if (fault === "secret") {
+      build.type = "secret_text";
+      delete build.text;
+    }
+    const error = /unique bounded binding|exact staging source commit/;
+    await assert.rejects(captureFixtureTarget(target, provider), error);
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    await assert.rejects(adapter.observe(worker.logicalName, { phase: "before" }), error);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
 });

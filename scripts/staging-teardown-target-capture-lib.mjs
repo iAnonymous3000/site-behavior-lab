@@ -628,7 +628,8 @@ async function captureWorkers({ clients, rawName, manifest }) {
       versionSettingsSha256: stagingTeardownProjectionSha256(
         normalizeStagingTeardownWorkerVersionSettings(
           settings,
-          `${logicalName} Worker version settings`
+          `${logicalName} Worker version settings`,
+          manifest.stagingSourceCommit
         )
       ),
       scriptSettingsSha256: stagingTeardownProjectionSha256(scriptSettings),

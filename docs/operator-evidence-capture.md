@@ -37,7 +37,7 @@ The command parses the exact bytes, re-computes every policy or inventory
 digest, and rejects unknown fields. Container licensing also re-opens the bound
 candidate inventory and review ledger and re-runs their semantic validators.
 
-For WAF, log-retention, egress, and staging teardown, these local producers
+For WAF, log-retention and egress, these local producers
 establish deterministic receipt semantics but are not, by themselves, trusted
 release provenance. A gate that reads one must also verify a dedicated GitHub-hosted
 capture job that obtained the private provider bytes through scoped secrets,
@@ -379,10 +379,9 @@ The controlled-r2 runner registration is deliberately not a staging teardown
 resource. It remains available for freeze activation and both controlled corpus
 cycles, then follows the per-cycle runner-destruction receipt lifecycle.
 
-The local receipt producer remains data-only: it never loads provider code,
-never reads credentials, never performs network operations, and never deletes
-resources. The
-hosted ceremony uses the reviewed provider kind
+Local use is limited to a preview. Only the hosted
+`staging-teardown-evidence.yml` workflow produces teardown evidence.
+The hosted ceremony uses the reviewed provider kind
 `cloudflare-github-exact-v1`. It combines two bounded direct API clients:
 Cloudflare owns the first eleven logical resources and GitHub owns only the
 exact repository runner registration. It does not invoke Wrangler because
@@ -400,14 +399,9 @@ completion timestamp, and an `evidenceArtifact`. Each artifact has exactly
 `kind`, `sessionId`, and `bytes`: inventory uses
 `provider-inventory-response`, completed actions use
 `provider-removal-response`, and the session id must equal the transcript
-session. Supply only sanitized provider response bytes; never include
-credentials, tokens, request headers, or account-private payloads.
-
-```bash
-npm run ops:evidence:staging-teardown -- \
-  --capture <sanitized-staging-teardown-transcript.json> \
-  --output research/ops-evidence/staging-teardown.json
-```
+session. The internal transcript excludes credentials, tokens, request
+headers and account-private payloads. Each external ID in the resulting
+receipt must be a SHA-256 reference.
 
 The transcript carries `stagingSourceCommit`, `recordedAt`, the five fixed
 session timestamps, and `{before, actions, after}` inventory arrays. The
@@ -1100,8 +1094,15 @@ response directory itself at mode `0700`, writes each exact decoded response-
 body byte sequence once as a strictly indexed mode-`0600` file, and destroys
 that entire directory before
 the captured manifest writer becomes reachable. A capture refusal writes no
-manifest and reports only a generic error; provider bytes and credential
-values never enter stdout, argv, shell history, a safe artifact, or Git.
+manifest. The output preflight checks for a new file in a private mode-`0700`
+directory before credential reads. Provider errors remain generic.
+
+For each present Worker, capture and the hosted preflight require exactly one
+plain-text `SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT` binding in the current
+version settings matching the staged commit. Sealing refuses to change a
+draft's commit, account or zone. During recovery with both Workers gone,
+the commit remains an operator assertion. Reconcile it against the original
+deployment records before approving cleanup.
 
 Provision six pairwise-distinct read credentials. The command accepts each
 secret only in its named environment variable or, preferably, through the

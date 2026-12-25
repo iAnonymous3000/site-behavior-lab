@@ -490,12 +490,20 @@ export function normalizeStagingTeardownWorkerBindings(bindings, label) {
   ));
 }
 
-export function normalizeStagingTeardownWorkerVersionSettings(settings, label) {
+export function normalizeStagingTeardownWorkerVersionSettings(settings, label, stagingSourceCommit) {
   requireValue(isRecord(settings), `${label} must be an object`);
   const normalized = canonicalStagingTeardownProjection(settings, label);
   normalized.bindings = normalizeStagingTeardownWorkerBindings(
     settings.bindings === undefined ? [] : settings.bindings,
     `${label}.bindings`
+  );
+  // Binding names are unique above. Only the current Worker settings
+  // identify the live build. Older versions may have a different commit.
+  const build = normalized.bindings.find(({ name }) => name === "SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT");
+  requireValue(
+    build?.type === "plain_text" && typeof build.text === "string" &&
+      build.text === stagingSourceCommit,
+    `${label} must declare the exact staging source commit`
   );
   return normalized;
 }

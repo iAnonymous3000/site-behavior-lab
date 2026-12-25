@@ -466,3 +466,42 @@ test("capture CLI failures are generic and never print environment credential va
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("seal cannot relabel a draft and capture preflights its destination before credentials", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "staging-target-identity-"));
+  try {
+    const input = path.join(directory, "draft.json");
+    const output = path.join(directory, "new.json");
+    const privateDirectory = path.join(directory, "raw");
+    const run = (mode, ...args) => spawnSync(process.execPath, ["--no-warnings", SCRIPT, mode, ...common(), ...args],
+      { encoding: "utf8", env: {}, timeout: 30000 });
+    for (const field of ["accountId", "zoneId", "stagingSourceCommit"]) {
+      const draft = stagingTeardownTargetManifestTemplate({
+        stagingSourceCommit: COMMIT, accountId: ACCOUNT, zoneId: ZONE
+      });
+      if (field === "stagingSourceCommit") draft[field] = "d".repeat(40);
+      else draft.cloudflare[field] = "d".repeat(32);
+      writeFileSync(input, serializeCanonicalEvidence(draft), { mode: 0o600 });
+      const result = run("--seal", "--input", input, "--output", output);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, new RegExp(field + " disagrees"));
+      assert.equal(existsSync(output), false);
+    }
+    const original = readFileSync(input);
+    const dangling = path.join(directory, "dangling");
+    symlinkSync(output, dangling);
+    const open = path.join(directory, "open");
+    mkdirSync(open);
+    chmodSync(open, 0o755);
+    for (const destination of [input, dangling, path.join(open, "file")]) {
+      const result = run("--capture", "--private-dir", privateDirectory, "--output", destination);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /new file in a private mode-0700 directory/);
+      assert.equal(existsSync(privateDirectory), false);
+    }
+    assert.deepEqual(readFileSync(input), original);
+    assert.equal(existsSync(output), false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
