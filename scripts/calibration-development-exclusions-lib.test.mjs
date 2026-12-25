@@ -31,6 +31,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(moduleDir, "..");
 const BUILD_CLI = path.join(moduleDir, "calibration-candidate-universe-build.mjs");
 const REPEATED_EXAMPLES = "research/v3-fieldwork/examples-2026-12-17.json";
+const STATIC_V3_FIXTURE = "scripts/fixtures/smoke-v3-example.json";
 const JOURNEYS = [
   "docs/experiments/reference/mozilla.json",
   "docs/experiments/reference/mozilla-notices.json",
@@ -84,6 +85,7 @@ function derivedProbes() {
     // A seed refresh replaces the set, so the probe follows it.
     v3Seed: v3SeedDomains(),
     repeatedExamples: catalogDomains(REPEATED_EXAMPLES),
+    staticReport: ["example.com"],
     journeys: ["mozilla.org"],
     // The hosts the hourly production synthetic scans, read from the real
     // constant rather than by the library's own literal parser.
@@ -291,6 +293,14 @@ test("raw calibration captures stay out of the distribution and build context", 
   assert.equal(files.length, 0, "raw study evidence must be kept outside the public tree");
 });
 
+test("the synthetic online smoke study uses only the reserved example origin", () => {
+  const record = JSON.parse(readFileSync(path.join(repoRoot, "scripts/fixtures/smoke-online-complete.json"), "utf8"));
+  assert.equal(record.intent.origin, "https://example.org");
+  assert.equal(record.origin, record.intent.origin);
+  const origins = JSON.stringify(record).match(/https?:\/\/[^"\\/\s]+/gi);
+  assert.deepEqual([...new Set(origins)], [record.origin]);
+});
+
 test("every entry under the scoped roots is read or classified, and no classification is stale", () => {
   const files = scopedFiles();
   assert.ok(files.length > 1000, "the scope walk found the corpus");
@@ -340,6 +350,7 @@ const SURFACE_PROBES = {
   "public/reports/index.json": "index-row.example",
   "public/v3/reports": "v3-seed-subject.example",
   [REPEATED_EXAMPLES]: "former-v3-subject.example",
+  [STATIC_V3_FIXTURE]: "static-request.example",
   [JOURNEYS[0]]: "journey-controls.example",
   [JOURNEYS[1]]: "journey-notices.example",
   [JOURNEYS[2]]: "journey-withdrawal.example",
@@ -426,6 +437,10 @@ function syntheticTree() {
       policy: { url: "https://v3-policy-host.example/privacy" }
     },
     comparisonArms: [{ finalUrl: "https://v3-arm-landing.example/" }]
+  });
+  w(STATIC_V3_FIXTURE, {
+    row: { canonicalDomain: "static-index.example" },
+    report: { targetUrl: `https://${p[STATIC_V3_FIXTURE]}/`, comparisonArms: [{ finalUrl: "https://static-arm.example/" }] }
   });
   w("test-fixtures/v3/20261219-ffffffffffffffffffffffffffffffff.json", {
     schemaVersion: 3,
@@ -517,6 +532,7 @@ test("every declared surface contributes its own domain, by the shape that surfa
     assert.deepEqual(surfaces.find(surface => surface.path === REPEATED_EXAMPLES),
       { path: REPEATED_EXAMPLES, records: 2, domains: 2 });
     for (const subject of [
+      "static-index.example", "static-arm.example",
       "v2-comparison.example",
       "v2-single.example",
       "news.v2-single.example",
@@ -574,6 +590,11 @@ test("this study's own pilot artifacts never feed the exclusion set", () => {
 
 test("the derivation fails closed: a missing, unparseable, or reshaped surface refuses", () => {
   const cases = [
+    {
+      name: "static index cannot stand in for a missing report",
+      mutate: rootDir => writeTreeFile(rootDir, STATIC_V3_FIXTURE, { row: { canonicalDomain: "row.example" } }),
+      refusal: /smoke-v3-example\.json report names no domain/
+    },
     {
       name: "journey without its subject",
       mutate: (rootDir) => writeTreeFile(rootDir, JOURNEYS[0], { schema: "sbl-journey/1", profiles: [{}] }),

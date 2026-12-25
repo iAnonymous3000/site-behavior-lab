@@ -195,6 +195,8 @@ function jsonEntries(relativePath, key, fields) {
   };
 }
 
+const STATIC_V3_FIXTURE = "scripts/fixtures/smoke-v3-example.json";
+
 /**
  * Every repository surface that records a visit by this project's scanner or
  * studies. Paths are exact: each must exist, and the test suite pins that.
@@ -217,6 +219,19 @@ export const DEVELOPMENT_EXCLUSION_SURFACES = Object.freeze([
   // Real scanner reports kept as test fixtures (two are no longer published).
   reportDirectory("test-fixtures/reports"),
   reportDirectory("test-fixtures/v3"),
+  // The static test keeps a real report and its index row even after
+  // the public sample rotates. Each must still name its own subject.
+  {
+    path: STATIC_V3_FIXTURE,
+    kind: "json-entries",
+    items(rootDir) {
+      const sample = readJson(rootDir, STATIC_V3_FIXTURE);
+      return ["row", "report"].map(key => ({
+        where: `${STATIC_V3_FIXTURE} ${key}`,
+        values: reportSubjectValues(sample?.[key])
+      }));
+    }
+  },
   // The featured gallery catalog, including entries deferred by
   // scanAvailability: a deferral means the scanner visited and was refused.
   jsonEntries("public/featured-sites.json", "sites", ["domain", "url"]),
@@ -389,6 +404,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "test-fixtures/report-read-edge-runtime.test.ts": "runtime test; synthetic hosts",
   "test-fixtures/scan-admission-path-runtime.test.ts": "runtime test; synthetic hosts",
   "test-fixtures/miniflare.ts": "offline Worker test configuration with no recorded visits",
+  "scripts/fixtures/smoke-online-complete.json": "synthetic online journey on the reserved example.org",
   "scripts/fixtures/smoke-single-report.json": "synthetic report of the reserved example.com",
   "lib/__fixtures__/legacy-visit-checks.json": "synthetic inspection and scroll cases retained for historical reader tests",
   "scripts/fixtures/smoke-single-report-rescan.json": "synthetic report of the reserved example.com",
