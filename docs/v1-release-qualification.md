@@ -102,7 +102,7 @@ platform boundary as well.
   reads no WAF receipt and no operator attestation of one, and a 1.0 evidence
   carrier that binds either is refused. The scanner's own admission limits
   are in code and held by its tests. The provider rule is a separate control.
-  Check its current scope against `POST /api/v3/scan`. Evidence about the
+  Check its current scope against `POST /api/v3/scan` and `POST /api/v3/investigate`. Evidence about the
   retired submission and admission routes cannot establish coverage for v3.
   `.github/workflows/waf-ceiling-evidence.yml` was kept as an operations
   check, dispatched by hand, and was then removed with the other evidence
@@ -116,9 +116,10 @@ suites hold, each claim over a stated domain. The gate requires evidence that
 those suites ran at the candidate.
 
 - **The required suites.** The gate's `requiredSuites` in
-  `RELEASE_READINESS.json` names 13 active test files covering the trust
-  kernel, IP safety, historical readers, report consistency, v3 comparison
-  evidence and the investigation workspace. Each file has minimum counts
+  `RELEASE_READINESS.json` names the files listed in the
+  [formal verification register](formal-verification.md), including the trust
+  kernel, historical and v3 evidence, online investigations and the
+  private workspace. Each file has minimum counts
   for passing tests and recorded catches. `minimumVariants` counts catches.
   Nine v1/v2 live producer suites retired with `/api/scan`.
   `scripts/v1-release-contract.mjs` pins the same list. Removing the gate,

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { spawnSyncBounded } from "./bounded-spawn";
 import { NODE_SCANNER_METHODOLOGY_VERSION } from "./legacy-methodology";
 
 const root = process.cwd();
@@ -1122,4 +1123,36 @@ test("the seam setting test runs only in the investigation workflow, as the boun
   assert.ok(jobNames.length > 0, "the investigation workflow's job names could not be read");
   const required = (JSON.parse(source(".github/required-ci-jobs.json")) as { jobs: string[] }).jobs;
   for (const name of jobNames) assert.ok(!required.includes(name), `${name} is now a required check: re-check docs/runtime-boundaries.md`);
+});
+
+test("teardown readback fails on any remaining name without querying the provider", () => {
+  const guide = source("docs/operator-evidence-capture.md");
+  const start = guide.indexOf("require_absent() {");
+  const end = guide.indexOf("unset remaining_secret_names", start);
+  assert.ok(start > 0 && end > start);
+  const check = guide.slice(start, end);
+  assert.doesNotMatch(check, /\bgh\b/);
+  for (const [secrets, variables, code] of [
+    ["", "", 0], ["TEST_ALPHA_EXTRA", "SOME_TEST_BETA", 0],
+    ["OTHER\nTEST_ALPHA\nKEEP", "", 1], ["", "TEST_BETA", 1], ["LAST", "OTHER", 1]
+  ] as const) {
+    const result = spawnSyncBounded("bash", ["--noprofile", "--norc", "-c",
+      "set -euo pipefail\nteardown_secret_names=(TEST_ALPHA LAST)\nteardown_variable_names=(TEST_BETA)\n" +
+      check + "\necho verified"], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, remaining_secret_names: secrets, remaining_variable_names: variables }
+    });
+    assert.equal(result.status, code, result.stderr);
+    assert.equal(result.stdout.includes("verified"), code === 0);
+    if (code) assert.match(result.stderr, /Still present/);
+  }
+});
+
+test("provider guides identify the hosted WAF capture as retired", () => {
+  for (const file of ["operator-evidence-capture", "deploy-cloudflare-containers", "go-live-public-scanner"]) {
+    const guide = source("docs/" + file + ".md");
+    assert.doesNotMatch(guide, /hosted WAF capture[\s\S]{0,24}remains/);
+    assert.match(guide, /2bffb6d1` removed the hosted WAF capture/);
+    assert.match(guide, /provider-review\.md#recheck-after-a-provider-change/);
+  }
 });

@@ -626,9 +626,10 @@ repository dispatch; GitHub cron delivery can be delayed.
 Keep these as four separate operator receipts; neither `/api/health` nor the
 active scan/write/read/render synthetic can attest them:
 
-Use the create-only canonical producers in
-[`operator-evidence-capture.md`](operator-evidence-capture.md) for the WAF,
-log-retention, egress, and staging-teardown evidence.
+Use the [provider recheck](provider-review.md#recheck-after-a-provider-change)
+for the effective WAF rule. The historical WAF producer checks retired
+routes. See the [evidence guide](operator-evidence-capture.md) for
+log-retention, egress and staging-teardown evidence.
 Where a release contract asks for a human attestation, it binds their
 digests; it does not replace the underlying receipts.
 
@@ -665,9 +666,8 @@ dashboard timestamps `2026-07-22 18:23` through `2026-07-29 11:25`; a separate
 through `2026-07-29 11:42`, all with report identifiers redacted. The required
 delete canary receipt is recorded below. These point-in-time receipts are not
 committed as canonical evidence; re-capture them before relying on them.
-Release 1.0 does not read the WAF ceiling back: the `waf-ceilings` release
-gate was removed on 2026-11-11, and the hosted WAF capture remains as an
-operations check. The
+Release 1.0 removed the `waf-ceilings` gate on 2026-11-11. Commit
+`2bffb6d1` removed the hosted WAF capture. The
 `log-retention` release gate was removed the same day: release 1.0 does not re-verify log
 retention, and the configured retention window is what exists. The independent
 egress backstop remains operator work, and its `egress-backstop` release gate was

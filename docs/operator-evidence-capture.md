@@ -46,9 +46,9 @@ containing a caller-supplied digest is not evidence, and private provider
 exports must never be copied into a public PR archive. Until the
 provider-specific hosted capture exists for one of those evidence classes,
 that release gate remains red even when a locally generated receipt validates.
-Release 1.0 has no such gate left for WAF: its `waf-ceilings` gate was removed
-on 2026-11-11, and the hosted WAF capture below remains as an operations
-check and for the research programme's contract.
+Release 1.0 removed its `waf-ceilings` gate on 2026-11-11. Commit
+`2bffb6d1` removed the hosted WAF capture. Check the active routes with
+the [provider review](provider-review.md#recheck-after-a-provider-change).
 
 No hosted capture exists for log retention or for the egress backstop, so
 neither gate can pass as written. Both were removed from the 1.0 contract on
@@ -72,7 +72,7 @@ is evidence for the research programme's contract only.
 
 > **Historical procedure.** The capture below targets the retired submission and
 > admission routes. The hosted capture workflow was removed. For the current
-> service, compare the enabled rule with the Worker route for `POST /api/v3/scan`.
+> service, check both `POST /api/v3/scan` and `POST /api/v3/investigate`.
 > A historical receipt or an application quota cannot establish an active
 > provider limit on that route.
 
@@ -85,9 +85,9 @@ effective deployment changes, recapture even when the earlier receipt is still
 under 30 days old. The same schedule applies to the log-retention readback
 under a contract that has that gate.
 
-For release evidence, use the dedicated `WAF Ceiling Evidence` workflow on the
-exact protected-main candidate that `/api/health` reports as deployed. Configure
-the `release-evidence` environment with two distinct least-privilege secrets:
+The former `WAF Ceiling Evidence` workflow (removed in commit `2bffb6d1`)
+targeted the protected-main candidate reported by `/api/health`. The
+`release-evidence` environment used two distinct least-privilege secrets.
 `WAF_RULES_API_TOKEN` has **Zone WAF Read** for only the production zone, while
 `WAF_ANALYTICS_API_TOKEN` has **Zone Analytics Read** restricted to only that zone. Configure the non-secret repository variable
 `CLOUDFLARE_ZONE_ID`. The workflow refuses a
@@ -671,8 +671,8 @@ resource absent, retire the ceremony's authority before doing unrelated work:
    `STAGING_TEARDOWN_PROVIDER_KIND`,
    `STAGING_TEARDOWN_TARGETS_SHA256`, `STAGING_TEARDOWN_CF_ZONE_ID`, and
    `STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID`. Keep the shared
-   `CLOUDFLARE_ACCOUNT_ID` variable because the lifecycle and durable-restart
-   evidence lanes also consume it.
+   `CLOUDFLARE_ACCOUNT_ID` variable for the next staging teardown. The
+   lifecycle and durable-restart workflows were removed in `2bffb6d1`.
 3. Disable the dedicated runner-administration App key and uninstall or disable
    that repository-only App installation when it has no other approved use.
    The job's installation tokens were already revoked by the capture code;
@@ -716,11 +716,21 @@ remaining_secret_names="$(
 remaining_variable_names="$(
   gh variable list --env release-evidence --json name --jq '.[].name'
 )"
+require_absent() {
+  local name="$1" remaining
+  while IFS= read -r remaining; do
+    if [[ "$remaining" == "$name" ]]; then
+      printf 'Still present: %s\n' "$name" >&2
+      return 1
+    fi
+  done <<<"$2"
+  return 0
+}
 for name in "${teardown_secret_names[@]}"; do
-  ! grep -Fqx "$name" <<<"$remaining_secret_names"
+  require_absent "$name" "$remaining_secret_names" || exit 1
 done
 for name in "${teardown_variable_names[@]}"; do
-  ! grep -Fqx "$name" <<<"$remaining_variable_names"
+  require_absent "$name" "$remaining_variable_names" || exit 1
 done
 unset remaining_secret_names remaining_variable_names \
   teardown_secret_names teardown_variable_names

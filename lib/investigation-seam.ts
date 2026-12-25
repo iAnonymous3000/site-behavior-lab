@@ -14,9 +14,9 @@ import { sha256Hex } from "./sha256";
  * makes into one visit. A caller sets it as one field of the visit options,
  * and the scanner then calls the caller's hooks at fixed points of that visit.
  *
- * Nothing public sets it. The scan API refuses visit options that carry it,
- * and a test refuses any module outside this file and the scanner that names
- * it (lib/runtime-boundaries.test.ts). A visit that did not set it runs the
+ * The retired scan API no longer calls this scanner. A test refuses any
+ * module outside this file and the scanner that names the option
+ * (lib/runtime-boundaries.test.ts). A visit that did not set it runs the
  * statements it always ran: every use of the seam in the scanner sits inside
  * a condition on its presence.
  *
@@ -26,8 +26,8 @@ import { sha256Hex } from "./sha256";
  * The mark is carried two ways. By identity: the envelope the visit returns,
  * its result and its measurement are remembered. In band: the result and the
  * measurement each carry one key, SEAM_VISIT_MARKER, which a
- * structured clone, a JSON copy and an object spread all keep. The scan API,
- * both runtime report builders, the report saver, the shadow store, the v1
+ * structured clone, a JSON copy and an object spread all keep. The
+ * runtime report builders, the report saver, the v1
  * redactor and the v1 public projector refuse a value that carries either
  * (refuseSeamVisit); the transport reader and the stored-report reader
  * decline one as they decline anything that is not a report. Where on a

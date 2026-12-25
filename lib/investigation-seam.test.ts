@@ -480,7 +480,7 @@ test("options that carry the seam's field are refused, whether the key is their 
 });
 
 // The places a seam visit is refused: both runtime builders,
-// the report store and the shadow store.
+// the report store, public projector, redactor and readers.
 
 test("both runtime builders refuse a seam visit and every copy of one", () => {
   const { envelope } = seamEnvelope();

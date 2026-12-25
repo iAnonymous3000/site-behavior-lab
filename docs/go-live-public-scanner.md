@@ -1059,7 +1059,8 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
   point-in-time receipts are not committed as canonical evidence;
   re-capture them before relying on them. Release 1.0 does not read the WAF
   ceiling back: the `waf-ceilings` release gate was removed on 2026-11-11,
-  and the hosted WAF capture remains as an operations check. The
+  and commit `2bffb6d1` removed the hosted WAF capture. Use the
+  [provider recheck](provider-review.md#recheck-after-a-provider-change). The
   `log-retention` release gate was removed the same day: release 1.0 does not
   re-verify log retention, and the configured retention window is what
   exists. The observed

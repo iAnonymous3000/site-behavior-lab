@@ -507,8 +507,8 @@ export type ScanSiteOptions = {
   /**
    * A private capture's connection into this visit: hooks the scanner calls
    * at fixed points, an init script, and a timeout of its own
-   * (lib/investigation-seam.ts). Nothing public sets it: the scan API refuses
-   * options that carry it, and a test refuses any other module that names it.
+   * (lib/investigation-seam.ts). No public route reaches this scanner.
+   * A test refuses any other module that names the option.
    * A visit that sets it is marked and is never published. Without it, the
    * visit runs the statements it always ran: every use below sits inside a
    * condition on its presence.
