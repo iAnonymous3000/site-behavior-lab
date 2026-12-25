@@ -250,3 +250,22 @@ test("a later clarification never lifts a correction, on the site or in the smok
     "a later clarification never lifts a correction"
   );
 });
+
+test("the reviewed privacy hubs cannot support an omission claim, including on redacted replacements", () => {
+  const ids = new Set<string>();
+  for (const name of readdirSync("public/reports")) {
+    if (!/^\d{8}-[a-f0-9]{32}\.json$/.test(name)) continue;
+    const id = name.slice(0, -5);
+    const correction = publishedReportCorrections(id);
+    if (!correction.subjectEvents.some(e => e.eventId === "SBL-CORR-2026-005")) continue;
+    ids.add(correction.privacyReplacementOf ?? id);
+    const read = readStoredScanReport(JSON.parse(readFileSync(`public/reports/${name}`, "utf8")));
+    assert.ok(read.ok);
+    const view = toReportView(read.stored);
+    const card = buildFindings(view, null).find(f => f.id === "privacy-policy");
+    assert.equal(card?.claim?.mode, "unavailable", id);
+    assert.match(card?.lead ?? "", /privacy hub.*SBL-CORR-2026-005/, id);
+    assert.equal(card?.lookCloser, undefined);
+  }
+  assert.deepEqual(ids, new Set(ledger.entries.find(e => e.eventId === "SBL-CORR-2026-005")!.reportIds));
+});

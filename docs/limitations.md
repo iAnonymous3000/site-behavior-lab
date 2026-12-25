@@ -746,6 +746,13 @@ signals for a different site.
 
 ### The privacy-policy cross-check
 
+A privacy link can lead to a hub that links onward to the policy. A
+company name missing from that hub tells us nothing about the policy.
+The reader withholds the cross-check for the reports identified in
+[SBL-CORR-2026-005](https://sitebehavior.org/corrections/policy-hub-reads/),
+including their redacted replacements. Stored text results alone cannot
+identify all such pages. Check the document the scanner actually read.
+
 An archived `honors-gpc` match records nearby signal and verb text.
 It can describe the signal or a conditional promise, and a shortened quote
 can omit the signal. It does not establish that the site honored a request.

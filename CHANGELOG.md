@@ -7,6 +7,12 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- The reader applies [SBL-CORR-2026-005](https://sitebehavior.org/corrections/policy-hub-reads/)
+  to all 52 archived reports in the clarification, including the two
+  replacement copies. It withdraws 24 unsupported company-name findings
+  and identifies the hub on 28 reports already missing a usable policy
+  check. No other card or stored report changed in this correction.
+
 - Archived reports now rank the top third parties in print by recorded request
   count. The order changes on 863 of 2,058 visits, including 243 where the
   previous selection left out a busiest host. Stored reports are unchanged.

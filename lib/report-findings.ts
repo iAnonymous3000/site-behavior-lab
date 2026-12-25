@@ -1109,6 +1109,9 @@ export function buildFindings(
   const shorterRead = policy && otherPolicy && policy.url === otherPolicy.url &&
     policy.policyTextLength * 2 < otherPolicy.policyTextLength;
   const policyFacts = facts.signals.policy;
+  // Use the reviewed report set, never a guess from a domain or URL.
+  // The ledger resolver also covers each redacted replacement.
+  const reviewedHub = correction.subjectEvents.some(event => event.eventId === "SBL-CORR-2026-005");
   if (policy && policyFacts.read === "shell-suspected") {
     findings.push(limited({
       id: "privacy-policy",
@@ -1144,8 +1147,9 @@ export function buildFindings(
       evidence: `Page recorded as the policy: ${displayPublicUrl(policy.url)} (the site root); no policy text compared.`,
       claim: findingClaim(facts, "privacy-policy", "unavailable")
     }, [WHOLE_FINDING_LIMITS.policySiteRoot]));
-  } else if (policy && (shorterRead || policyFacts.read === "code-possible")) {
+  } else if (policy && (reviewedHub || shorterRead || policyFacts.read === "code-possible")) {
     const observations = [
+      reviewedHub ? "The scanner read a privacy hub that linked to the policy. It did not read the policy itself. See SBL-CORR-2026-005." : "",
       shorterRead && otherPolicy
         ? `The other visit read ${plural(otherPolicy.policyTextLength, "character")} at the same displayed address. This shorter read may be incomplete.`
         : "",
@@ -1157,7 +1161,7 @@ export function buildFindings(
       title: "Privacy-policy cross-check not established",
       lead: observations.join(" "),
       detail: "Company mentions and policy statements recorded from that text are not used. Check the original document before drawing conclusions.",
-      evidence: `Policy at ${displayPublicUrl(policy.url)}. This visit read ${plural(policy.policyTextLength, "character")}.`,
+      evidence: `${reviewedHub ? "Privacy hub" : "Policy"} at ${displayPublicUrl(policy.url)}. This visit read ${plural(policy.policyTextLength, "character")}.`,
       claim: findingClaim(facts, "privacy-policy", "unavailable")
     }, [WHOLE_FINDING_LIMITS.policySiteRoot]));
   } else if (policy) {
