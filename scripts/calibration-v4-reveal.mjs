@@ -149,6 +149,25 @@ try {
   fail(`calibration:v4-reveal: ${error.message}`);
 }
 
+// After opening, a shared digest can indicate a shared capture even when
+// the votes agree. Warn privately without rewriting the authorized result.
+const byCase = new Map();
+for (const { labelerId, batch } of [...revealed.labelerBatches, revealed.tiebreakerBatch]) {
+  for (const { caseId, evidence } of batch.cases) {
+    if (!byCase.has(caseId)) byCase.set(caseId, new Map());
+    const byDigest = byCase.get(caseId);
+    if (!byDigest.has(evidence.sha256)) byDigest.set(evidence.sha256, []);
+    byDigest.get(evidence.sha256).push(labelerId);
+  }
+}
+for (const [caseId, byDigest] of byCase) {
+  for (const reviewers of byDigest.values()) {
+    if (reviewers.length > 1) {
+      console.warn("Review shared evidence before sizing " + JSON.stringify({ caseId, reviewers: reviewers.sort() }));
+    }
+  }
+}
+
 const resolved = buildV4ResolvedLabelsArtifact({
   frameTasks,
   labelerBatches: revealed.labelerBatches,

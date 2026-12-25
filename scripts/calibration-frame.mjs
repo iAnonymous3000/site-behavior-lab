@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { buildFrameArtifacts, drawFrame, sha256Hex, CALIBRATION_FRAME_DRAW_VERSION } from "./calibration-frame-lib.mjs";
 import { calibrationMeasurementCondition } from "./calibration-study-lib.mjs";
@@ -14,13 +14,12 @@ import { calibrationMeasurementCondition } from "./calibration-study-lib.mjs";
  *     --count <N> \
  *     --output-root /abs/case-input-root
  *
- * Deterministic, create-only, no network. The seed is the SHA-256 of the
- * committed preregistration bytes, so the frame cannot be drawn before the
- * preregistration is final and cannot be redrawn afterwards without changing
- * the preregistration that every other artifact is bound to.
+ * Deterministic for a fixed preregistration, candidate pool and count.
+ * The preregistration bytes determine the seed. The receipt records both
+ * input digests so reviewers can verify the inputs and reproduce the draw.
  *
  * Emits the exact `cases/<caseId>/{selection,condition}.json` bytes the
- * acquisition validator recomputes digests over, plus `frame-rows.json` with
+ * acquisition validator recomputes digests over, plus a sibling `frame-rows.json` with
  * the per-case digests to paste into the plan's `cases` array.
  *
  * It does NOT compute `referenceEvidenceDigest`: reference evidence is sealed
@@ -63,9 +62,18 @@ for (const key of ["device", "gpcEnabled", "consentMode", "interpretation"]) {
   }
 }
 
-const pool = JSON.parse(readFileSync(options.pool, "utf8"));
+const poolBytes = readFileSync(options.pool);
+const poolSha256 = sha256Hex(poolBytes);
+const pool = JSON.parse(poolBytes.toString("utf8"));
 const drawn = drawFrame(pool, seed, options.count);
 const artifacts = buildFrameArtifacts({ drawn, studyId, detector, measurementCondition });
+
+const root = path.resolve(options.outputRoot);
+const receiptPath = path.join(path.dirname(root), "frame-rows.json");
+if (root === receiptPath || existsSync(receiptPath)) fail("choose a fresh folder for the draw and frame-rows.json");
+mkdirSync(root, { recursive: true, mode: 0o700 });
+if (readdirSync(root).length) fail("the case input root must be empty");
+mkdirSync(path.join(root, "cases"), { mode: 0o700 });
 
 for (const artifact of artifacts) {
   const dir = path.join(options.outputRoot, "cases", artifact.caseId);
@@ -90,16 +98,17 @@ const receipt = {
   detector,
   seed,
   seedSource: path.basename(options.preregistration),
+  poolSha256,
   poolSize: pool.length,
   drawnCases: artifacts.length,
   rows
 };
-createOnly(path.join(options.outputRoot, "frame-rows.json"), `${JSON.stringify(receipt, null, 2)}\n`);
+createOnly(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
 
 console.log(
   `Drew ${artifacts.length} of ${pool.length} pool candidates for ${studyId} (${detector}).\n` +
     `Seed ${seed} = sha256(${path.basename(options.preregistration)}).\n` +
-    `Wrote cases/ and frame-rows.json under ${options.outputRoot}.\n\n` +
+    `Pool sha256 ${poolSha256}.\nWrote cases/ under ${root} and the receipt at ${receiptPath}.\n\n` +
     "Anyone can recheck the draw: key every pool url as sha256(seed + \"\\n\" + url),\n" +
     "sort ascending, take the first N. No PRNG is involved.\n\n" +
     "referenceEvidenceDigest is deliberately absent: reference evidence is sealed by\n" +
@@ -136,13 +145,10 @@ function parseOptions(argv) {
  */
 function createOnly(filePath, text) {
   try {
-    writeFileSync(filePath, text, { flag: "wx" });
+    writeFileSync(filePath, text, { flag: "wx", mode: 0o600 });
   } catch (error) {
     if (error?.code === "EEXIST") {
-      fail(
-        `${filePath} already exists. A drawn frame is never overwritten: draw into a clean ` +
-          "directory, and redraw only by changing the preregistration the seed comes from."
-      );
+      fail("A drawn frame is never overwritten. Verify the preregistration and pool digests.");
     }
     throw error;
   }

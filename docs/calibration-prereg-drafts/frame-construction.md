@@ -95,7 +95,9 @@ freezing, and then serialize identically. Do not hand-author case files.
 `npm run calibration:frame` takes the screened pool and the committed
 preregistration, seeds the draw with the SHA-256 of that preregistration's
 exact bytes, and emits every case's canonical `selection.json` and
-`condition.json` plus `frame-rows.json` carrying the per-case digests.
+`condition.json` under the case input root. A sibling `frame-rows.json`
+records the per-case digests and SHA-256 of the exact pool bytes. Use a
+fresh parent directory per draw. Verify both inputs and N when replaying.
 Deterministic, create-only, no network.
 
 **The draw is a sort, not a shuffle.** Each candidate is keyed by

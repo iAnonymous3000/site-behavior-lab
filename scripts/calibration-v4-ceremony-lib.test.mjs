@@ -2145,7 +2145,7 @@ test("both CLIs work by EXECUTION: build, check, seal, and refuse tampered tasks
             caseId: entry.caseId,
             value: caseIndex < presentCount ? "present" : caseIndex < 95 ? "absent" : "uncertain",
             evidence: {
-              sha256: sha(`${actor}:${entry.caseId}`),
+              sha256: sha(`${caseIndex === 0 || (caseIndex === 1 && actor !== "bob") ? "shared" : actor}:${entry.caseId}`),
               provenance: `har://${actor}/${entry.caseId}`
             }
           }))
@@ -2236,6 +2236,12 @@ test("both CLIs work by EXECUTION: build, check, seal, and refuse tampered tasks
   );
   assert.equal(reveal.status, 0, reveal.stderr);
   assert.match(reveal.stdout, /resolved 100 cases/);
+  const warnings = reveal.stderr.split("\n").filter(line => line.startsWith("Review shared evidence"));
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /pilot-0001.example.*github-alice.*github-bob.*github-carol/);
+  assert.match(warnings[1], /pilot-0002.example.*github-alice.*github-carol/);
+  assert.doesNotMatch(warnings[1], /github-bob/);
+  assert.doesNotMatch(reveal.stderr, /har:\/\/|[a-f0-9]{64}/);
   // Disagreements (cases 25..29: alice absent vs bob present) resolved by
   // carol with adjudication artifacts on disk.
   assert.ok(readdirSync(path.join(outDir, "adjudications")).length > 0);

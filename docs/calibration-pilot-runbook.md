@@ -488,6 +488,12 @@ the authorized commitmentSetSha256) plus per-case adjudication artifacts
 for tiebreaker-resolved disagreements. Commit them beside the
 authorization.
 
+Review any shared-evidence warning privately before sizing. The reveal
+compares evidence digests within each case, including the tiebreaker.
+Matching bytes warrant checking whether the reviewers collected their
+evidence independently. Different hashes alone cannot establish independence.
+Retain the authorized result and document the review separately.
+
 ## 7. Sizing and the feasibility gate
 
 ```bash

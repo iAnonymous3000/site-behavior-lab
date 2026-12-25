@@ -57,11 +57,15 @@ export function drawFrame(pool, seed, count) {
   const urls = new Set();
   const keyed = pool.map((entry) => {
     const url = typeof entry === "string" ? entry : entry?.url;
-    if (typeof url !== "string" || !url.startsWith("https://")) {
-      throw new Error(`pool entry is not an https url: ${JSON.stringify(entry)}`);
+    const parsed = typeof url === "string" && url.startsWith("https://") && URL.parse(url);
+    if (!parsed || parsed.username || parsed.password) {
+      throw new Error("pool entry is not an https url without credentials");
     }
-    if (urls.has(url)) throw new Error(`pool contains ${url} more than once`);
-    urls.add(url);
+    // A fragment is not sent on the wire. Keep the submitted spelling for
+    // the frozen draw key but compare the parsed target for uniqueness.
+    parsed.hash = "";
+    if (urls.has(parsed.href)) throw new Error("pool contains the same URL more than once");
+    urls.add(parsed.href);
     return { url, key: drawKey(seed, url) };
   });
   // Ties on a 256-bit key do not occur in practice; the url tiebreak keeps the

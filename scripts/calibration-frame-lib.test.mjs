@@ -26,7 +26,7 @@ function pool(n) {
   return Array.from({ length: n }, (_, i) => ({ url: `https://site${i}.example/` }));
 }
 
-test("the draw is reproducible from the seed alone, with no PRNG to agree on", () => {
+test("the draw is reproducible from the seed and pool, with no PRNG to agree on", () => {
   const a = drawFrame(pool(50), SEED, 10);
   const b = drawFrame(pool(50).reverse(), SEED, 10);
   // Pool ORDER must not matter: the frame is determined by the keys, so an
@@ -69,6 +69,8 @@ test("a duplicated pool url is refused rather than drawn twice", () => {
   // equal-probability draw and the study's independentUnits declaration.
   const entries = [...pool(5), { url: "https://site2.example/" }];
   assert.throws(() => drawFrame(entries, SEED, 3), /more than once/);
+  assert.throws(() => drawFrame(["https://SITE.example:443", "https://site.example/"], SEED, 1),
+    /more than once/);
 });
 
 test("the draw refuses a pool smaller than the frame instead of drawing short", () => {
@@ -145,42 +147,40 @@ test("drawKey binds the seed, so the same url keys differently per study", () =>
   assert.notEqual(drawKey(SEED, "https://a.example/"), drawKey("c".repeat(64), "https://a.example/"));
 });
 
-test("the frozen bytes this producer writes are accepted by the real acquisition validator", async () => {
+test("the frozen bytes this producer writes are accepted by the real acquisition validator", async (t) => {
   // The defect class this guards is one contract restated in two files: the
   // producer serializing one way and the acquisition validator recomputing
   // digests another. Both halves would pass their own tests and disagree only
   // during the one-shot ceremony. So this runs the actual consumer over the
   // actual produced bytes rather than asserting a shape twice.
-  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const os = await import("node:os");
   const nodePath = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
   const { validateCalibrationCaseInputs } = await import("./calibration-study-lib.mjs");
-
-  const root = mkdtempSync(nodePath.join(os.tmpdir(), "calibration-frame-"));
-  const artifacts = buildFrameArtifacts({
-    drawn: drawFrame(pool(20), SEED, 3),
-    studyId: "study-x",
-    detector: "cname-uncloaking",
-    measurementCondition: CONDITION
-  });
-  for (const artifact of artifacts) {
-    const dir = nodePath.join(root, "cases", artifact.caseId);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(nodePath.join(dir, "selection.json"), artifact.selectionText);
-    writeFileSync(nodePath.join(dir, "condition.json"), artifact.conditionText);
-  }
-
-  const frameById = new Map(
-    artifacts.map((artifact) => [
-      artifact.caseId,
-      {
-        caseId: artifact.caseId,
-        selectionDigest: artifact.selectionDigest,
-        conditionDigest: artifact.conditionDigest,
-        referenceEvidenceDigest: "0".repeat(64)
-      }
-    ])
-  );
+  const dir = mkdtempSync(nodePath.join(os.tmpdir(), "calibration-frame-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = nodePath.join(dir, "inputs");
+  const preregistration = nodePath.join(dir, "preregistration.json");
+  const screened = nodePath.join(dir, "pool.json");
+  const bytes = JSON.stringify(pool(20), null, 2) + "\n";
+  writeFileSync(preregistration, JSON.stringify({
+    studyId: "study-x", detector: "cname-uncloaking", design: { measurementCondition: CONDITION }
+  }));
+  writeFileSync(screened, bytes);
+  const draw = () => spawnSync(process.execPath, [
+    fileURLToPath(new URL("./calibration-frame.mjs", import.meta.url)),
+    "--preregistration", preregistration, "--pool", screened, "--count", "3", "--output-root", root
+  ], { encoding: "utf8" });
+  const result = draw();
+  assert.equal(result.status, 0, result.stderr);
+  const receiptPath = nodePath.join(dir, "frame-rows.json");
+  const receiptBytes = readFileSync(receiptPath, "utf8");
+  const receipt = JSON.parse(receiptBytes);
+  assert.equal(receipt.poolSha256, createHash("sha256").update(bytes).digest("hex"));
+  assert.ok(result.stdout.includes(receipt.poolSha256));
+  const frameById = new Map(receipt.rows.map(row => [row.caseId, row]));
   const cases = validateCalibrationCaseInputs({
     candidate: {
       studyId: "study-x",
@@ -191,5 +191,8 @@ test("the frozen bytes this producer writes are accepted by the real acquisition
     caseInputRoot: root
   });
   assert.equal(cases.length, 3);
+  writeFileSync(screened, bytes.trim());
+  assert.notEqual(draw().status, 0);
+  assert.equal(readFileSync(receiptPath, "utf8"), receiptBytes);
   assert.deepEqual(cases.map((c) => c.caseId), ["case-0001", "case-0002", "case-0003"]);
 });
