@@ -6,13 +6,7 @@ import { blankVisit } from "../lib/v3/online/record";
 import { seal } from "../lib/v3/online/evidence";
 import { investigationStream } from "../lib/v3/online/stream";
 import { makeCapture } from "../lib/v3/online/receipt";
-import { chargeAdmissionAttempt } from "../lib/admission-attempt-limit";
-import {
-  checkPublicIngress,
-  chargePublicScanRateLimit,
-  peekPublicScanRateLimit,
-  type PublicScanRateLimitCharge
-} from "../lib/public-scan-rate-limit-store";
+import type { PublicScanRateLimitCharge } from "../lib/public-scan-rate-limit-store";
 
 // Real public Worker routing and scan gate, with only the container-owning DO
 // replaced. The DO runs the real attempt and quota ledgers on its own SQLite
@@ -22,16 +16,12 @@ import {
 export class ScanAdmissionPathHarness extends DurableObject {
   private forwarded: Array<{ path: string; forwardedFor: string | null; realIp: string | null }> = [];
 
-  chargeAdmissionAttempt({ clientHash }: { clientHash: string }) {
-    return this.ctx.storage.transactionSync(() =>
-      chargeAdmissionAttempt(this.ctx.storage.sql, clientHash, Date.now())
-    );
+  chargeAdmissionAttempt(input: { clientHash: string }) {
+    return ScannerContainer.prototype.chargeAdmissionAttempt.call(this as unknown as ScannerContainer, input);
   }
 
   chargePublicScanRateLimit(input: PublicScanRateLimitCharge) {
-    return this.ctx.storage.transactionSync(() =>
-      chargePublicScanRateLimit(this.ctx.storage.sql, input, Date.now())
-    );
+    return ScannerContainer.prototype.chargePublicScanRateLimit.call(this as unknown as ScannerContainer, input);
   }
 
   // The ingress preflight's per-client charge and its non-consuming quota
@@ -61,14 +51,12 @@ export class ScanAdmissionPathHarness extends DurableObject {
       this.failIngress = false;
       throw new Error("Fixture ledger is unavailable");
     }
-    return checkPublicIngress(this.ctx.storage, input);
+    return ScannerContainer.prototype.publicIngressStatus.call(this as unknown as ScannerContainer, input);
   }
 
   peekPublicScanRateLimit(input: PublicScanRateLimitCharge) {
     this.peeks++;
-    return this.ctx.storage.transactionSync(() =>
-      peekPublicScanRateLimit(this.ctx.storage.sql, input, Date.now())
-    );
+    return ScannerContainer.prototype.peekPublicScanRateLimit.call(this as unknown as ScannerContainer, input);
   }
 
   investigationQuota(input: PublicScanRateLimitCharge, consume: boolean) {

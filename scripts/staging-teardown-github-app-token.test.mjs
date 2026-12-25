@@ -316,17 +316,15 @@ test("a 201 token is registered for revocation before missing or wrong Content-T
 });
 
 test("hosted capture revokes on success and failure, and cleanup failure is authoritative", async () => {
-  for (const operation of [
-    async () => "complete",
-    async () => { throw new Error("ceremony failed"); }
-  ]) {
+  for (const fails of [false, true]) {
     let revoked = 0;
     const provider = { async revoke() { revoked += 1; } };
-    try {
-      await withStagingTeardownGitHubTokenCleanup(provider, operation);
-    } catch (error) {
-      assert.match(error.message, /ceremony failed/);
-    }
+    const result = withStagingTeardownGitHubTokenCleanup(provider, async () => {
+      if (fails) throw new Error("ceremony failed");
+      return "complete";
+    });
+    if (fails) await assert.rejects(result, /ceremony failed/);
+    else assert.equal(await result, "complete");
     assert.equal(revoked, 1);
   }
 

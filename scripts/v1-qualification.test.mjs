@@ -46,6 +46,10 @@ test("self-consistent GPC claims cannot replace server and realm evidence", () =
     { arm, path: "/realm", realmGpc: arm === "variant" ? "true" : "false", secGpc: arm === "variant" ? "1" : null }
   ]);
   assert.deepEqual(referenceProblems("gpc-intervention", report, oracle), []);
+  const wrongHeader = oracle.map(e => e.arm === "variant" ? { ...e, secGpc: null } : e);
+  assert.ok(referenceProblems("gpc-intervention", report, wrongHeader).includes("variant: server-observed Sec-GPC disagrees with treatment"));
+  const wrongCondition = { ...report, variant: { ...report.variant, conditions: { ...report.variant.conditions, gpc: false } } };
+  assert.ok(referenceProblems("gpc-intervention", wrongCondition, oracle).includes("variant: recorded GPC condition contradicts the oracle"));
   for (const realmGpc of ["undefined", "true", null]) {
     const contradictory = [...oracle, { arm: "baseline", path: "/realm", realmGpc, secGpc: null }];
     assert.ok(referenceProblems("gpc-intervention", report, contradictory).some((p) => p.includes("realm GPC")));
@@ -63,6 +67,9 @@ test("blocking needs an actual prevented request and a surviving positive contro
   const oracle = [...events("baseline", "blocker-intervention"), ...events("variant", "blocker-intervention"),
     { arm: "baseline", host: "analytics.example.org", path: "/ads/banner.js" }];
   assert.deepEqual(referenceProblems("blocker-intervention", report, oracle), []);
+  const wrongCount = structuredClone(report);
+  wrongCount.variant.verificationFacts.shields.requestsActuallyBlocked = 0;
+  assert.ok(referenceProblems("blocker-intervention", wrongCount, oracle).includes("variant: actual block count contradicts the controlled delivery"));
   oracle.push({ arm: "variant", host: "analytics.example.org", path: "/ads/banner.js" });
   assert.ok(referenceProblems("blocker-intervention", report, oracle).some((p) => p.includes("delivery")));
   assert.ok(referenceProblems("blocker-intervention", report, oracle.filter((e) => e.path !== "/control.js")).some((p) => p.includes("positive control")));
@@ -74,6 +81,8 @@ test("consent must have actual opposed choices and verified arms", () => {
     { arm: "baseline", path: "/realm", choice: "accepted" }, { arm: "variant", path: "/realm", choice: "rejected" },
     { arm: "baseline", path: "/choice", choice: "accepted" }, { arm: "variant", path: "/choice", choice: "rejected" }];
   assert.deepEqual(referenceProblems("consent-intervention", report, oracle), []);
+  const wrongAxis = { ...report, experiment: { ...report.experiment, axis: "gpc" } };
+  assert.ok(referenceProblems("consent-intervention", wrongAxis, oracle).includes("incorrect comparison axis"));
   assert.ok(referenceProblems("consent-intervention", report, oracle.filter((event) => event.path !== "/realm")).some((p) => p.includes("after reload")));
   oracle.at(-1).choice = "accepted";
   assert.ok(referenceProblems("consent-intervention", report, oracle).some((p) => p.includes("contradictory")));

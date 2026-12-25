@@ -43,16 +43,36 @@ test("stderr naming a non-loopback host stops; loopback does not", () => {
 function viaProxy(proxyPort, url) {
   return new Promise((r) => { const q = http.request({ host: "127.0.0.1", port: proxyPort, path: url, method: "GET" }, (s) => { s.resume(); s.on("end", () => r(s.statusCode)); }); q.on("error", () => r("error")); q.end(); });
 }
-test("the guard forwards the listed origins and refuses the rest, calling onRefusal", async () => {
+test("the guard forwards the listed origins and refuses the rest, calling onRefusal", async (t) => {
   const up = http.createServer((q, s) => s.end("ok")); await new Promise((r) => up.listen(0, "127.0.0.1", r));
   const cdp = http.createServer((q, s) => s.end("{}")); await new Promise((r) => cdp.listen(0, "127.0.0.1", r));
   const refusals = [];
   const g = await startGuardProxy({ port: 0, allowedOrigins: [`http://127.0.0.1:${up.address().port}`, `http://127.0.0.1:${cdp.address().port}`], logPath: `${tmp()}/g.jsonl`, onRefusal: (x) => refusals.push(x) });
+  t.after(() => { g.close(); up.close(); cdp.close(); });
   const p = g.address().port;
   assert.equal(await viaProxy(p, `http://127.0.0.1:${up.address().port}/x`), 200);
   assert.equal(await viaProxy(p, `http://127.0.0.1:${cdp.address().port}/json/version`), 200);
   assert.equal(refusals.length, 0);
   assert.equal(await viaProxy(p, "http://192.0.2.1/probe"), 403);
   assert.equal(refusals.length, 1);
-  g.close(); up.close(); cdp.close();
+  for (const method of ["CONNECT", "UPGRADE"]) {
+    await new Promise((resolve, reject) => {
+      const target = `127.0.0.1:${up.address().port}`;
+      const request = http.request({ host: "127.0.0.1", port: p, agent: false,
+        ...(method === "CONNECT" ? { method, path: target }
+          : { path: "/", headers: { Connection: "Upgrade", Upgrade: "websocket" } })
+      });
+      request.on("connect", (response, socket) => {
+        socket.destroy();
+        if (response.statusCode === 403) resolve();
+        else reject(new Error("expected CONNECT refusal"));
+      });
+      request.on("error", error => method === "UPGRADE" && error.code === "ECONNRESET" ? resolve() : reject(error));
+      request.on("response", response => { response.resume(); reject(new Error("unexpected normal response")); });
+      request.on("upgrade", (_response, socket) => { socket.destroy(); reject(new Error("unexpected upgrade")); });
+      request.setTimeout(2000, () => request.destroy(new Error("guard timeout")));
+      request.end();
+    });
+  }
+  assert.deepEqual(refusals.slice(1).map(r => r.method), ["CONNECT", "UPGRADE"]);
 });

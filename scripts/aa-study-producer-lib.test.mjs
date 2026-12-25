@@ -245,6 +245,11 @@ test("artifact inspection rejects symlink substitution and digest tampering", ()
   withTemp((root) => {
     const output = path.join(root, "artifact");
     writeAaArtifact(output, artifactFixture());
+    const study = path.join(output, "preregistration.json");
+    const before = readFileSync(study);
+    writeFileSync(study, Buffer.concat([before, Buffer.from("\n")]));
+    assert.throws(() => inspectAaArtifact(output), /bytes do not match the manifest/);
+    writeFileSync(study, before);
     const ledger = path.join(output, "attempt-ledger.json");
     rmSync(ledger);
     symlinkSync(path.join(output, "evaluation.json"), ledger);
@@ -467,9 +472,9 @@ test("the acquisition script scans in process in a deterministic arm order insid
   assert.match(acquisition, /executePreparedScan/);
   assert.match(acquisition, /drawComparisonFirstArm:\s*\(\)\s*=>\s*\n?\s*aaComparisonFirstArm\(repetition\)/);
   assert.doesNotMatch(acquisition, /\bfetch\s*\(|\blisten\s*\(|Math\.random|randomBytes/);
+  const start = acquisition.indexOf("const collectionStartedAt");
   assert.ok(
-    acquisition.indexOf("const collectionStartedAt") <
-      acquisition.indexOf("for (const site of sites)"),
+    start >= 0 && start < acquisition.indexOf("for (const site of sites)"),
     "the real collection window must start before the first target visit"
   );
   assert.match(archiveScript, /ensure-gh-attestation-verifier\.mjs/);
