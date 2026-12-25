@@ -439,6 +439,10 @@ jobs:
         if: startsWith(matrix.leg, 'serial-')
         run: npx playwright install --with-deps chromium
 
+      - name: Verify the published report commands with Bash, jq and Python
+        if: matrix.leg == 'parallel'
+        run: node scripts/check-report-guide.mjs
+
       - name: Unit tests
         run: npm run test:unit:leg -- ${{ matrix.leg }}
 

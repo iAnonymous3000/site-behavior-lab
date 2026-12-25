@@ -44,6 +44,10 @@ build. The build requires a public origin. The unit suite recreates
 `.unit-test-dist/`, so run it separately from another test build
 in the same checkout.
 
+For changes to the [reader verification guide](docs/verify-a-report.md),
+run `node scripts/check-report-guide.mjs` with Bash, jq and Python 3 on
+your path. CI runs these offline examples on the Ubuntu host.
+
 For changes to static publication, run the following in the same environment
 after committing the reviewed inputs. The export requires a clean Git
 revision to identify the exact source.
