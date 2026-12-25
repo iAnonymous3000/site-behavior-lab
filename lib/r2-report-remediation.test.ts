@@ -672,141 +672,45 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.4
   // so the remediation Worker's dry run (which runs this planner) must count
   // each as an issue, and the reader must refuse it rather than serve bytes
   // the current sanitizer would change. The controls stay readable.
-  const retired = SUPERSEDED_R2_NORMALIZATIONS["node-playwright"].find((normalization) =>
-    normalization.includes(
-      "public-string-policy-v3:cb7064a154022024d8ffa25c110de6feff64f2b0ecbd375b14a24ff17105059d+tldts@7.4.10+"
-    )
-  );
-  assert.notEqual(retired, undefined);
-  const tuple = NODE_R2_PRODUCER_TUPLES.find(
-    (candidate) => candidate.normalizationVersion === retired && candidate.adblockIdentity === null
-  );
-  assert.notEqual(tuple, undefined);
-
-  function storedWith(substitute: (run: ScanRunV2R2) => void) {
-    const report = makePublicSingleReportV2R2();
-    const run = report.run;
-    run.privacy.redactionVersion = REDACTION_VERSION;
-    run.toolchain.normalizationVersion = retired!;
-    run.provenance.methodologyVersion = tuple!.methodologyVersion;
-    run.provenance.detectorRegistry = { ...tuple!.detectorRegistry };
-    run.toolchain.trackerCatalog = { ...tuple!.trackerCatalog };
-    run.toolchain.adblock = null;
-    for (const id of Object.keys(run.detectors) as Array<keyof typeof run.detectors>) {
-      run.detectors[id] = { ...run.detectors[id], version: tuple!.detectorVersions[id] };
-    }
-    run.evidence.requests.push({
-      id: 2,
-      url: "https://cdn.tracker-example.com/app.js",
-      domain: "cdn.tracker-example.com",
-      method: "GET",
-      resourceType: "script",
-      status: 200,
-      thirdParty: true,
-      tracker: null,
-      startedAtMs: 20,
-      phaseId: 0
-    });
-    run.fingerprints = buildFingerprints({
-      conditions: run.conditions,
-      provenance: run.provenance,
-      toolchain: run.toolchain,
-      detectors: run.detectors
-    });
-    // Sanitize under the current engine first, then substitute the bytes the
-    // 7.4.10 engine published, so the substituted field is the only difference.
-    const stored = redactPublicScanReportV2R2(report);
-    if (stored.reportType !== "single") throw new Error("fixture invariant");
-    substitute(stored.run);
-    const sidecar = buildProvenanceEntry({
-      reportId: REPORT_ID,
-      publicReport: stored,
-      writtenAt: CLOCK.createdAt,
-      createdAt: CLOCK.createdAt,
-      expiresAt: CLOCK.expiresAt
-    });
-    return { reportContents: JSON.stringify(stored), sidecarContents: JSON.stringify(sidecar) };
-  }
-
-  for (const [domain, readable] of [
-    // A direct child of a wildcard-added zone is now a suffix.
-    ["{label}.eth.limo", false],
-    ["{label}.cursorusercontent.com", false],
-    // adaptable.app is no longer a suffix, so its label is generalized.
-    ["myapp.adaptable.app", false],
-    // An exact host that was a registrable domain and is now a suffix.
-    ["cloud.run", false],
-    ["eastus-01.azurewebsites.net", false],
-    // Controls: as REQUEST hosts, deeper and allowlisted hosts in the same
-    // zones are unchanged, including an app host below an added Azure region
-    // rule. A stored registrable domain for the same host can still fail
-    // (subject rows below).
-    ["{label}.{label}.eth.limo", true],
-    ["api.cloud.run", true],
-    ["api.adaptable.app", true],
-    ["{label}.eastus-01.azurewebsites.net", true],
-    ["cdn.tracker-example.com", true]
-  ] as const) {
-    const { reportContents, sidecarContents } = storedWith((run) => {
-      const request = run.evidence.requests.find((entry) => entry.id === 2);
-      if (!request) throw new Error("fixture invariant");
-      request.url = `https://${domain}/{seg}`;
-      request.domain = domain;
-    });
-    assertStoredOutcome(domain, reportContents, sidecarContents, readable);
-  }
-
-  // A registrable domain the report STORES is recomputed on read too: the
-  // scanned site's subject keys. A site below an exact added rule keeps a
-  // fixed-point host string ("{label}.eastus-01.azurewebsites.net") but the
-  // registrable domain 7.4.10 stored for it is now a suffix, so the report
-  // fails even though the same host as a request host (above) stays readable.
-  // The sanitizer throws unsafe-subject-identity: the reader reports that as
-  // redaction-not-idempotent and the planner as unsupported-report-schema.
-  for (const [origin, registrableDomain, readable] of [
-    ["https://{label}.eastus-01.azurewebsites.net", "eastus-01.azurewebsites.net", false],
-    ["https://{label}.cloud.run", "cloud.run", false],
-    // Control: substituting an unchanged site through the same path reads.
-    ["https://{label}.contoso-apps.com", "contoso-apps.com", true]
-  ] as const) {
-    const { reportContents, sidecarContents } = storedWith((run) => {
-      run.subject.requested = { ...run.subject.requested, origin, registrableDomain };
-      run.subject.observed = { ...run.subject.observed, origin, registrableDomain };
-    });
-    assertStoredOutcome(`subject ${registrableDomain}`, reportContents, sidecarContents, readable, {
-      issue: "unsupported-report-schema",
-      detail: "unsafe-subject-identity"
-    });
-  }
-
-  function assertStoredOutcome(
-    label: string,
-    reportContents: string,
-    sidecarContents: string,
-    readable: boolean,
-    planRefusal: { issue: string; detail?: string } = { issue: "redaction-not-idempotent" }
-  ) {
-    const read = readManagedReport({ reportId: REPORT_ID, reportContents, sidecarContents, retention: CLOCK });
-    const plan = planR2ReportRemediation({
-      reportId: REPORT_ID,
-      reportContents,
-      sidecarContents,
-      retentionSource: METADATA_SOURCE,
-      writtenAt: WRITTEN_AT,
-      now: WRITTEN_AT
-    });
-    if (readable) {
-      assert.equal(read.ok, true, label);
-      assert.equal(plan.ok && plan.action, "current", label);
-    } else {
-      assert.deepEqual(read.ok ? "ok" : read.reason, "redaction-not-idempotent", label);
-      assert.deepEqual(
-        plan.ok ? plan.action : { issue: plan.issue, ...(plan.detail ? { detail: plan.detail } : {}) },
-        planRefusal,
-        label
-      );
-    }
-  }
+  checkStoredSuffixReports({
+    version: "7.4.10",
+    policy: "public-string-policy-v3:cb7064a154022024d8ffa25c110de6feff64f2b0ecbd375b14a24ff17105059d",
+    producer: "node-v11-detectors-v9-active-no-adblock",
+    listsProducer: "node-v11-detectors-v9-active-lists-2026-09-21",
+    requests: [
+      // A direct child of a wildcard-added zone is now a suffix.
+      ["{label}.eth.limo", false],
+      ["{label}.cursorusercontent.com", false],
+      // adaptable.app is no longer a suffix, so its label is generalized.
+      ["myapp.adaptable.app", false],
+      // An exact host that was a registrable domain and is now a suffix.
+      ["cloud.run", false],
+      ["eastus-01.azurewebsites.net", false],
+      // Controls: as REQUEST hosts, deeper and allowlisted hosts in the same
+      // zones are unchanged, including an app host below an added Azure region
+      // rule. A stored registrable domain for the same host can still fail
+      // (subject rows below).
+      ["{label}.{label}.eth.limo", true],
+      ["api.cloud.run", true],
+      ["api.adaptable.app", true],
+      ["{label}.eastus-01.azurewebsites.net", true],
+      ["cdn.tracker-example.com", true]
+    ],
+    // A registrable domain the report STORES is recomputed on read too: the
+    // scanned site's subject keys. A site below an exact added rule keeps a
+    // fixed-point host string ("{label}.eastus-01.azurewebsites.net") but the
+    // registrable domain 7.4.10 stored for it is now a suffix, so the report
+    // fails even though the same host as a request host (above) stays readable.
+    // The sanitizer throws unsafe-subject-identity: the reader reports that as
+    // redaction-not-idempotent and the planner as unsupported-report-schema.
+    subjects: [
+      ["https://{label}.eastus-01.azurewebsites.net", "eastus-01.azurewebsites.net", false],
+      ["https://{label}.cloud.run", "cloud.run", false],
+      // Control: substituting an unchanged site through the same path reads.
+      ["https://{label}.contoso-apps.com", "contoso-apps.com", true]
+    ],
+    trackers: []
+  });
 });
 
 test("the planner and reader refuse a stored report holding a host the tldts@7.4.16 refresh moved", () => {
@@ -818,261 +722,95 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.4
   // so the remediation Worker's dry run (which runs this planner) must count
   // each as an issue, and the reader must refuse it rather than serve bytes
   // the current sanitizer would change. The controls stay readable.
-  const retired = SUPERSEDED_R2_NORMALIZATIONS["node-playwright"].find((normalization) =>
-    normalization.includes(
-      "public-string-policy-v4:344fdfdf1404e1c1a6b287c18dfd098107da18bd3b6143b7c76d2db056391563+tldts@7.4.13+"
-    )
-  );
-  assert.notEqual(retired, undefined);
-  const tuple = NODE_R2_PRODUCER_TUPLES.find(
-    (candidate) => candidate.normalizationVersion === retired && candidate.adblockIdentity === null
-  );
-  assert.equal(tuple?.id, "node-v16-detectors-v12-active-no-adblock");
-
-  function storedWith(
-    substitute: (run: ScanRunV2R2) => void,
-    options: { producer?: (typeof NODE_R2_PRODUCER_TUPLES)[number]; raw?: (run: ScanRunV2R2) => void } = {}
-  ) {
-    const producer = options.producer ?? tuple!;
-    const report = makePublicSingleReportV2R2();
-    const run = report.run;
-    run.privacy.redactionVersion = REDACTION_VERSION;
-    run.toolchain.normalizationVersion = retired!;
-    run.provenance.methodologyVersion = producer.methodologyVersion;
-    run.provenance.detectorRegistry = { ...producer.detectorRegistry };
-    run.toolchain.trackerCatalog = { ...producer.trackerCatalog };
-    run.toolchain.adblock = producer.adblockIdentity === null ? null : { ...producer.adblockIdentity };
-    for (const id of Object.keys(run.detectors) as Array<keyof typeof run.detectors>) {
-      run.detectors[id] = { ...run.detectors[id], version: producer.detectorVersions[id] };
-    }
-    run.evidence.requests.push({
-      id: 2,
-      url: "https://cdn.tracker-example.com/app.js",
-      domain: "cdn.tracker-example.com",
-      method: "GET",
-      resourceType: "script",
-      status: 200,
-      thirdParty: true,
-      tracker: null,
-      startedAtMs: 20,
-      phaseId: 0
-    });
-    // A row's raw evidence in producer shape, sanitized under the current
-    // engine below with everything else.
-    options.raw?.(run);
-    run.fingerprints = buildFingerprints({
-      conditions: run.conditions,
-      provenance: run.provenance,
-      toolchain: run.toolchain,
-      detectors: run.detectors
-    });
-    // Sanitize under the current engine first, then substitute the bytes the
-    // 7.4.13 engine published, so the substituted field is the only difference.
-    const stored = redactPublicScanReportV2R2(report);
-    if (stored.reportType !== "single") throw new Error("fixture invariant");
-    substitute(stored.run);
-    const sidecar = buildProvenanceEntry({
-      reportId: REPORT_ID,
-      publicReport: stored,
-      writtenAt: CLOCK.createdAt,
-      createdAt: CLOCK.createdAt,
-      expiresAt: CLOCK.expiresAt
-    });
-    return { reportContents: JSON.stringify(stored), sidecarContents: JSON.stringify(sidecar) };
-  }
-
-  for (const [domain, readable] of [
-    // A direct child of the wildcard-added *.compute.herokuapp.com zone is now
-    // a suffix, whether its label was generalized or allowlisted.
-    ["{label}.compute.herokuapp.com", false],
-    ["api.compute.herokuapp.com", false],
-    // alpha-myqnapcloud.com is no longer a suffix, so its label is generalized.
-    ["myapp.alpha-myqnapcloud.com", false],
-    // An exact host that was a registrable domain and is now a suffix.
-    ["surge.sh", false],
-    ["glideos.app", false],
-    // The Heroku zone's apex was a control here until tldts@7.5.4, which adds
-    // compute.herokuapp.com as an exact rule: the apex is now a suffix too.
-    ["compute.herokuapp.com", false],
-    // Controls: as REQUEST hosts, the Heroku zone's grandchild, an
-    // allowlisted label under the removed rule, a site host below an exact
-    // added rule (its stored registrable domain still fails: subject rows
-    // below) and a Databricks app host, which the older engine already
-    // generalized below databricksapps.com, are unchanged.
-    ["{label}.{label}.compute.herokuapp.com", true],
-    ["api.alpha-myqnapcloud.com", true],
-    ["{label}.surge.sh", true],
-    ["{label}.{label}.databricksapps.com", true],
-    ["cdn.tracker-example.com", true]
-  ] as const) {
-    const { reportContents, sidecarContents } = storedWith((run) => {
-      const request = run.evidence.requests.find((entry) => entry.id === 2);
-      if (!request) throw new Error("fixture invariant");
-      request.url = `https://${domain}/{seg}`;
-      request.domain = domain;
-    });
-    assertStoredOutcome(domain, reportContents, sidecarContents, readable);
-  }
-
-  // A registrable domain the report STORES is recomputed on read too: the
-  // scanned site's subject keys. A site below an exact added rule keeps a
-  // fixed-point host string ("{label}.surge.sh") but the registrable domain
-  // 7.4.13 stored for it is now a suffix, and a site whose registrable domain
-  // the older engine kept whole under a removed rule now generalizes, so the
-  // report fails even though the same host as a request host stays readable.
-  // The subject's stored origin is re-redacted as a URL too, so a site whose
-  // origin host is now a suffix fails with its stored domain intact. The
-  // sanitizer throws unsafe-subject-identity: the reader reports that as
-  // redaction-not-idempotent and the planner as unsupported-report-schema.
-  for (const [origin, registrableDomain, readable] of [
-    ["https://{label}.surge.sh", "surge.sh", false],
-    ["https://{label}.glideos.app", "glideos.app", false],
-    ["https://myapp.alpha-myqnapcloud.com", "myapp.alpha-myqnapcloud.com", false],
-    // A site at a direct child of *.compute.herokuapp.com stored
-    // compute.herokuapp.com, which stays fixed, but its origin host is now a
-    // suffix with no public host boundary, so the subject fails all the same.
-    ["https://{label}.compute.herokuapp.com", "compute.herokuapp.com", false],
-    ["https://api.compute.herokuapp.com", "compute.herokuapp.com", false],
-    // The Heroku zone's apex and a site deeper than a direct child kept both
-    // stored positions until tldts@7.5.4 added compute.herokuapp.com as an
-    // exact rule: the stored registrable domain of each is now a suffix.
-    ["https://compute.herokuapp.com", "compute.herokuapp.com", false],
-    ["https://{label}.{label}.compute.herokuapp.com", "compute.herokuapp.com", false],
-    // Controls: a scanned site keeps the allowlist exception under the removed
-    // rule, and substituting an unchanged site through the same path reads.
-    ["https://api.alpha-myqnapcloud.com", "api.alpha-myqnapcloud.com", true],
-    ["https://{label}.contoso-apps.com", "contoso-apps.com", true]
-  ] as const) {
-    const { reportContents, sidecarContents } = storedWith((run) => {
-      run.subject.requested = { ...run.subject.requested, origin, registrableDomain };
-      run.subject.observed = { ...run.subject.observed, origin, registrableDomain };
-    });
-    assertStoredOutcome(`subject ${registrableDomain}`, reportContents, sidecarContents, readable, {
-      issue: "unsupported-report-schema",
-      detail: "unsafe-subject-identity"
-    });
-  }
-
-  // The domain and entity of a Shields-list match are recomputed on read from
-  // the stored host it was matched on, in both positions that store one: a
-  // request's tracker from the request's domain (redactRequest) and a CNAME
-  // cloak's tracker from the cloak's cname. These are the bytes 7.4.13
-  // published for each; under 7.4.16 the recomputed registrable domain
-  // differs, so a request's match publishes as null (the reader and the
-  // planner report redaction-not-idempotent) and a cloak's match throws (the
-  // planner reports unsupported-report-schema, sanitizer-rejected-evidence).
-  // The producer emits a Shields-list match only with the engine loaded, so
-  // these rows carry the closed lists row's identity.
-  const listsTuple = NODE_R2_PRODUCER_TUPLES.find(
-    (candidate) => candidate.normalizationVersion === retired && candidate.adblockIdentity !== null
-  );
-  assert.equal(listsTuple?.id, "node-v16-detectors-v12-active-lists-2026-09-28");
-  const shieldsMatch = (domain: string) => ({
-    domain,
-    entity: domain,
-    category: "tracking (Brave Shields list)",
-    confidence: "shields-list" as const
+  checkStoredSuffixReports({
+    version: "7.4.13",
+    policy: "public-string-policy-v4:344fdfdf1404e1c1a6b287c18dfd098107da18bd3b6143b7c76d2db056391563",
+    producer: "node-v16-detectors-v12-active-no-adblock",
+    listsProducer: "node-v16-detectors-v12-active-lists-2026-09-28",
+    requests: [
+      // A direct child of the wildcard-added *.compute.herokuapp.com zone is now
+      // a suffix, whether its label was generalized or allowlisted.
+      ["{label}.compute.herokuapp.com", false],
+      ["api.compute.herokuapp.com", false],
+      // alpha-myqnapcloud.com is no longer a suffix, so its label is generalized.
+      ["myapp.alpha-myqnapcloud.com", false],
+      // An exact host that was a registrable domain and is now a suffix.
+      ["surge.sh", false],
+      ["glideos.app", false],
+      // The Heroku zone's apex was a control here until tldts@7.5.4, which adds
+      // compute.herokuapp.com as an exact rule: the apex is now a suffix too.
+      ["compute.herokuapp.com", false],
+      // Controls: as REQUEST hosts, the Heroku zone's grandchild, an
+      // allowlisted label under the removed rule, a site host below an exact
+      // added rule (its stored registrable domain still fails: subject rows
+      // below) and a Databricks app host, which the older engine already
+      // generalized below databricksapps.com, are unchanged.
+      ["{label}.{label}.compute.herokuapp.com", true],
+      ["api.alpha-myqnapcloud.com", true],
+      ["{label}.surge.sh", true],
+      ["{label}.{label}.databricksapps.com", true],
+      ["cdn.tracker-example.com", true]
+    ],
+    // A registrable domain the report STORES is recomputed on read too: the
+    // scanned site's subject keys. A site below an exact added rule keeps a
+    // fixed-point host string ("{label}.surge.sh") but the registrable domain
+    // 7.4.13 stored for it is now a suffix, and a site whose registrable domain
+    // the older engine kept whole under a removed rule now generalizes, so the
+    // report fails even though the same host as a request host stays readable.
+    // The subject's stored origin is re-redacted as a URL too, so a site whose
+    // origin host is now a suffix fails with its stored domain intact. The
+    // sanitizer throws unsafe-subject-identity: the reader reports that as
+    // redaction-not-idempotent and the planner as unsupported-report-schema.
+    subjects: [
+      ["https://{label}.surge.sh", "surge.sh", false],
+      ["https://{label}.glideos.app", "glideos.app", false],
+      ["https://myapp.alpha-myqnapcloud.com", "myapp.alpha-myqnapcloud.com", false],
+      // A site at a direct child of *.compute.herokuapp.com stored
+      // compute.herokuapp.com, which stays fixed, but its origin host is now a
+      // suffix with no public host boundary, so the subject fails all the same.
+      ["https://{label}.compute.herokuapp.com", "compute.herokuapp.com", false],
+      ["https://api.compute.herokuapp.com", "compute.herokuapp.com", false],
+      // The Heroku zone's apex and a site deeper than a direct child kept both
+      // stored positions until tldts@7.5.4 added compute.herokuapp.com as an
+      // exact rule: the stored registrable domain of each is now a suffix.
+      ["https://compute.herokuapp.com", "compute.herokuapp.com", false],
+      ["https://{label}.{label}.compute.herokuapp.com", "compute.herokuapp.com", false],
+      // Controls: a scanned site keeps the allowlist exception under the removed
+      // rule, and substituting an unchanged site through the same path reads.
+      ["https://api.alpha-myqnapcloud.com", "api.alpha-myqnapcloud.com", true],
+      ["https://{label}.contoso-apps.com", "contoso-apps.com", true]
+    ],
+    // The domain and entity of a Shields-list match are recomputed on read from
+    // the stored host it was matched on, in both positions that store one: a
+    // request's tracker from the request's domain (redactRequest) and a CNAME
+    // cloak's tracker from the cloak's cname. These are the bytes 7.4.13
+    // published for each; under 7.4.16 the recomputed registrable domain
+    // differs, so a request's match publishes as null (the reader and the
+    // planner report redaction-not-idempotent) and a cloak's match throws (the
+    // planner reports unsupported-report-schema, sanitizer-rejected-evidence).
+    // The producer emits a Shields-list match only with the engine loaded, so
+    // these rows carry the closed lists row's identity.
+    trackers: [
+      // Below an exact added rule the host string stays fixed but the stored
+      // rule now recomputes to the host's own registrable domain.
+      ["{label}.surge.sh", "surge.sh", false],
+      // Under a removed rule every stored domain recomputes to the bare apex,
+      // allowlisted or not: the request-host allowlist exception does not hold
+      // for a stored tracker domain.
+      ["api.alpha-myqnapcloud.com", "api.alpha-myqnapcloud.com", false],
+      // Deeper than a direct child of *.compute.herokuapp.com the host string
+      // stays fixed but compute.herokuapp.com is no longer its registrable
+      // domain.
+      ["{label}.{label}.compute.herokuapp.com", "compute.herokuapp.com", false],
+      // The Heroku zone's apex kept its stored domain until tldts@7.5.4 added
+      // compute.herokuapp.com as an exact rule.
+      ["compute.herokuapp.com", "compute.herokuapp.com", false],
+      // Controls: a Databricks app host and an unchanged tracker host keep
+      // their stored domain.
+      ["{label}.{label}.{label}.databricksapps.com", "databricksapps.com", true],
+      ["cdn.tracker-example.com", "tracker-example.com", true]
+    ]
   });
-  for (const [host, trackerDomain, readable] of [
-    // Below an exact added rule the host string stays fixed but the stored
-    // rule now recomputes to the host's own registrable domain.
-    ["{label}.surge.sh", "surge.sh", false],
-    // Under a removed rule every stored domain recomputes to the bare apex,
-    // allowlisted or not: the request-host allowlist exception does not hold
-    // for a stored tracker domain.
-    ["api.alpha-myqnapcloud.com", "api.alpha-myqnapcloud.com", false],
-    // Deeper than a direct child of *.compute.herokuapp.com the host string
-    // stays fixed but compute.herokuapp.com is no longer its registrable
-    // domain.
-    ["{label}.{label}.compute.herokuapp.com", "compute.herokuapp.com", false],
-    // The Heroku zone's apex kept its stored domain until tldts@7.5.4 added
-    // compute.herokuapp.com as an exact rule.
-    ["compute.herokuapp.com", "compute.herokuapp.com", false],
-    // Controls: a Databricks app host and an unchanged tracker host keep
-    // their stored domain.
-    ["{label}.{label}.{label}.databricksapps.com", "databricksapps.com", true],
-    ["cdn.tracker-example.com", "tracker-example.com", true]
-  ] as const) {
-    const request = storedWith(
-      (run) => {
-        const entry = run.evidence.requests.find((candidate) => candidate.id === 2);
-        if (!entry) throw new Error("fixture invariant");
-        entry.url = `https://${host}/{seg}`;
-        entry.domain = host;
-        entry.tracker = shieldsMatch(trackerDomain);
-      },
-      {
-        producer: listsTuple!,
-        raw: (run) => {
-          const entry = run.evidence.requests.find((candidate) => candidate.id === 2);
-          if (!entry) throw new Error("fixture invariant");
-          entry.tracker = shieldsMatch("tracker-example.com");
-        }
-      }
-    );
-    assertStoredOutcome(`request tracker ${host}`, request.reportContents, request.sidecarContents, readable);
-    const cloak = storedWith(
-      (run) => {
-        const entry = run.evidence.cnameCloaks[0];
-        if (!entry) throw new Error("fixture invariant");
-        entry.cname = host;
-        entry.tracker = { ...entry.tracker, domain: trackerDomain, entity: trackerDomain };
-      },
-      {
-        producer: listsTuple!,
-        raw: (run) => {
-          run.evidence.requests.push({
-            id: 3,
-            url: "https://metrics.example.com/collect",
-            domain: "metrics.example.com",
-            method: "GET",
-            resourceType: "script",
-            status: 200,
-            thirdParty: false,
-            tracker: null,
-            startedAtMs: 30,
-            phaseId: 0
-          });
-          run.evidence.cnameCloaks = [
-            { host: "metrics.example.com", cname: "cdn.tracker-example.com", tracker: shieldsMatch("tracker-example.com") }
-          ];
-        }
-      }
-    );
-    assertStoredOutcome(`cloak tracker ${host}`, cloak.reportContents, cloak.sidecarContents, readable, {
-      issue: "unsupported-report-schema",
-      detail: "sanitizer-rejected-evidence"
-    });
-  }
-
-  function assertStoredOutcome(
-    label: string,
-    reportContents: string,
-    sidecarContents: string,
-    readable: boolean,
-    planRefusal: { issue: string; detail?: string } = { issue: "redaction-not-idempotent" }
-  ) {
-    const read = readManagedReport({ reportId: REPORT_ID, reportContents, sidecarContents, retention: CLOCK });
-    const plan = planR2ReportRemediation({
-      reportId: REPORT_ID,
-      reportContents,
-      sidecarContents,
-      retentionSource: METADATA_SOURCE,
-      writtenAt: WRITTEN_AT,
-      now: WRITTEN_AT
-    });
-    if (readable) {
-      assert.equal(read.ok, true, label);
-      assert.equal(plan.ok && plan.action, "current", label);
-    } else {
-      assert.deepEqual(read.ok ? "ok" : read.reason, "redaction-not-idempotent", label);
-      assert.deepEqual(
-        plan.ok ? plan.action : { issue: plan.issue, ...(plan.detail ? { detail: plan.detail } : {}) },
-        planRefusal,
-        label
-      );
-    }
-  }
 });
 
 test("the planner and reader refuse a stored report holding a host the tldts@7.5.4 refresh moved", () => {
@@ -1087,6 +825,7 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.5
   // controls read under both engines.
   checkStoredSuffixReports({
     version: "7.4.16",
+    policy: "public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1",
     producer: "node-v34-detectors-v27-active-no-adblock",
     listsProducer: "node-v34-detectors-v27-active-lists-2026-11-16",
     requests: [
@@ -1147,6 +886,7 @@ test("stored tldts@7.5.4 hosts and domain keys are checked independently after t
   // request host and a subject, yet lose its Shields match in either position.
   checkStoredSuffixReports({
     version: "7.5.4",
+    policy: "public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1",
     producer: "node-v35-toolchain-2027-01-active-no-adblock",
     listsProducer: "node-v35-toolchain-2027-01-active-lists-2026-12-12",
     requests: [
@@ -1181,6 +921,7 @@ test("stored tldts@7.5.4 hosts and domain keys are checked independently after t
 
 function checkStoredSuffixReports(cases: {
   version: string;
+  policy: string;
   producer: string;
   listsProducer: string;
   requests: Array<[host: string, readable: boolean]>;
@@ -1189,7 +930,7 @@ function checkStoredSuffixReports(cases: {
 }) {
   const retired = SUPERSEDED_R2_NORMALIZATIONS["node-playwright"].find((normalization) =>
     normalization.includes(
-      `public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@${cases.version}+`
+      `${cases.policy}+tldts@${cases.version}+`
     )
   );
   assert.notEqual(retired, undefined);

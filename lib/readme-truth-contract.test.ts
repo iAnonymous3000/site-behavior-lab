@@ -28,6 +28,10 @@ import {
 } from "./scan-limits";
 import { NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION } from "./scan-report-v2-r2-producer-contract";
 import { MAX_RECORDED_REQUESTS } from "./scan-runtime";
+import { MAX_SCAN_DURATION_MS } from "./scan-deadlines";
+import { V3_SINGLE_SCAN_DEADLINE_MS, V3_COMPARISON_SCAN_DEADLINE_MS } from "./v3/scan-deadlines";
+import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
+import { MAX_V3_REQUESTS } from "./v3/scanner/cdp-network";
 import { INVESTIGATION_COST, INVESTIGATION_LIMITS } from "./v3/online/protocol";
 
 const root = process.cwd();
@@ -377,6 +381,7 @@ function readmeLimitsTable(): Map<string, string> {
   for (const line of readmeLimitsSection().split("\n")) {
     const cells = /^\|([^|]+)\|([^|]+)\|$/.exec(line.trim());
     if (!cells || /^-+$/.test(cells[1].trim()) || cells[1].trim() === "Bound") continue;
+    assert.ok(!rows.has(cells[1].trim()), `duplicate README limit ${cells[1]}`);
     rows.set(cells[1].trim(), cells[2].trim());
   }
   return rows;
@@ -387,13 +392,30 @@ test("the README limits table carries the bounds the Node scanner enforces", () 
   const value = (label: RegExp): string => {
     const found = [...rows].filter(([bound]) => label.test(bound));
     assert.equal(found.length, 1, `the README limits table must have exactly one row matching ${label}`);
+    rows.delete(found[0][0]);
     return found[0][1];
   };
   const count = (n: number) => n.toLocaleString("en-US");
   const mebibytes = (bytes: number) => `${bytes / (1024 * 1024)} MiB`;
   const seconds = (ms: number) => `${ms / 1_000} s`;
 
-  assert.ok(value(/^Recorded requests, per visit$/).startsWith(count(MAX_RECORDED_REQUESTS)));
+  const legacy = readFileSync(path.join(root, "lib/scanner.ts"), "utf8");
+  const current = readFileSync(path.join(root, "lib/v3/scanner/run-arm.ts"), "utf8");
+  assert.match(legacy, /const NAVIGATION_TIMEOUT_MS = 30_000;/);
+  assert.match(current, /const navTimeoutMs = options\.navigationTimeoutMs \?\? 20_000;/);
+  assert.equal(MAX_SCAN_DURATION_MS, V3_ARM_DEADLINE_MS);
+  assert.equal(
+    value(/^Scan duration, per visit$/),
+    `${seconds(V3_ARM_DEADLINE_MS)} (navigation 20 s in a v3 visit, 30 s in the historical v1/v2 scanner)`
+  );
+  assert.equal(
+    value(/^Whole v3 scan, including any browser retry$/),
+    `${seconds(V3_SINGLE_SCAN_DEADLINE_MS)} without comparisons, ${seconds(V3_COMPARISON_SCAN_DEADLINE_MS)} with comparisons`
+  );
+  assert.equal(
+    value(/^Recorded requests, per visit$/),
+    `${count(MAX_RECORDED_REQUESTS)} in the historical v1/v2 scanner; ${count(MAX_V3_REQUESTS)} in a v3 visit`
+  );
   assert.equal(
     value(/^Proxy transactions \/ unique targets, per v3 scan \(per visit in the historical v1\/v2 scanner\)$/),
     `${count(DEFAULT_PUBLIC_SCAN_PROXY_TRANSACTION_LIMIT)} / ${count(DEFAULT_PUBLIC_SCAN_PROXY_UNIQUE_TARGET_LIMIT)}`
@@ -436,6 +458,7 @@ test("the README limits table carries the bounds the Node scanner enforces", () 
     value(/^Scan tokens, per client per minute$/).startsWith(`${RATE_LIMIT_MAX};`),
     `the Node scanner admits ${RATE_LIMIT_MAX} scan tokens per client per minute, and the table must say so`
   );
+  assert.deepEqual([...rows.keys()], [], "every limit in the README needs a check");
 });
 
 test("the README says the Node scanner's per-client limits are shared until proxy trust is on", () => {
@@ -459,23 +482,7 @@ test("the README says the Node scanner's per-client limits are shared until prox
   );
 });
 
-/**
- * Mutation coverage: the guards above must fail on the sentences that actually
- * shipped, not merely pass on the corrected ones.
- */
-test("the README guards reject the sentences that were wrong", () => {
-  const shipped = "These point-in-time receipts close the WAF and historical log-query follow-ups for this release.";
-  assert.match(shipped, /close the WAF and historical log-query follow-ups/);
-
-  const overstated =
-    "blind spots are published on the\n[catalog page](https://sitebehavior.org/catalog/) with the test that keeps each\nclaim honest.";
-  assert.match(
-    overstated,
-    /blind spots are published on the\s*\[catalog page\]\([^)]*\) with the test that keeps each\s*claim honest/
-  );
-
-  assert.doesNotMatch("npm run calibration:archive", /`npm run ([a-z0-9:_-]+)`/, "unbackticked text is not a claim");
-
+test("the methodology guard detects omitted components in the old limitations text", () => {
   // The enumeration docs/limitations.md shipped with: nine components, two of
   // them abbreviated, and no active-probe or auxiliary-context-block.
   const shippedLimitations =
