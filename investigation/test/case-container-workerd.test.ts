@@ -291,14 +291,16 @@ test("7. the exit of a run destroys and records that run only; an earlier run's 
 });
 
 test("8. the runner's own cleanup event ends its container: the stop, the destroy, the destroy record", { timeout: 180_000 }, async () => {
-  const { caseId, token } = await withToken();
-  await b1Finished(caseId, token);
-  assert.equal((await recordsOf(caseId)).runner?.destroyed_at_ms ?? null, null);
-  assert.equal((await write(caseId, token, "cleanup-confirmed", { slot: "B1" })).answer.ok, true);
-  assert.deepEqual((await namesOf(caseId)).slice(-1), ["destroy"]);
-  const { runner } = await recordsOf(caseId);
-  assert.notEqual(runner?.stopped_at_ms, null);
-  assert.notEqual(runner?.destroyed_at_ms, null);
+  for (const cleanup of ["cleanup-confirmed", "cleanup-unconfirmed"] as const) {
+    const { caseId, token } = await withToken();
+    await b1Finished(caseId, token);
+    assert.equal((await recordsOf(caseId)).runner?.destroyed_at_ms ?? null, null);
+    assert.equal((await write(caseId, token, cleanup, { slot: "B1" })).answer.ok, true);
+    assert.deepEqual((await namesOf(caseId)).slice(-1), ["destroy"]);
+    const { runner } = await recordsOf(caseId);
+    assert.notEqual(runner?.stopped_at_ms, null);
+    assert.notEqual(runner?.destroyed_at_ms, null);
+  }
 });
 
 test("9. only the destroy record lets the owner record a slot's environment as destroyed; a stop alone does not", { timeout: 180_000 }, async () => {
@@ -454,19 +456,30 @@ test("15. never two runs at once: a live earlier run is destroyed and recorded b
   }
 });
 
-test("a refused replacement never displaces cleanup, and an unwatched exit is recovered on wake", async (t) => {
-  for (const restart of [false, true]) {
+test("replacement, wake and a monitor firing during destroy preserve the current run", async (t) => {
+  for (const scenario of ["refused", "restart", "overlap"]) {
     const db = new DatabaseSync(":memory:");
     t.after(() => db.close());
-    let refused = true, destroys = 0;
+    let refused = scenario === "refused", destroys = 0;
+    let finishFirst = () => {};
+    const firstMonitor = new Promise<void>(resolve => { finishFirst = resolve; });
+    let first = true;
     const container = {
       running: false,
       start() { this.running = true; },
       async interceptOutboundHttp() {},
-      monitor: () => new Promise<void>(() => {}),
+      monitor() {
+        if (!first) return new Promise<void>(() => {});
+        first = false;
+        return firstMonitor;
+      },
       async destroy() {
         if (refused) throw new Error("refused");
         destroys++;
+        if (scenario === "overlap" && destroys === 1) {
+          finishFirst();
+          await new Promise(resolve => setImmediate(resolve));
+        }
         this.running = false;
       }
     };
@@ -488,7 +501,11 @@ test("a refused replacement never displaces cleanup, and an unwatched exit is re
     runs = wake();
     const start = (slot: "B1" | "B2") => runs.launch({ caseId: "c".repeat(32), attemptId: slot === "B1" ? "a".repeat(32) : "b".repeat(32), slot });
     assert.deepEqual(await Promise.all([start("B1"), start("B1")]), ["launched", "already-started"]);
-    if (restart) {
+    if (scenario === "overlap") {
+      assert.equal(await start("B2"), "launched");
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(stopped.includes("B1"));
+    } else if (scenario === "restart") {
       container.running = false;
       refused = false;
       runs = wake();
@@ -502,14 +519,14 @@ test("a refused replacement never displaces cleanup, and an unwatched exit is re
       await Promise.all([runs.destroy("B1"), runs.destroy("B1")]);
     }
     assert.deepEqual(destroyed, ["B1"]);
-    assert.deepEqual(runs.liveSlots(), []);
-    assert.equal(container.running, false);
+    assert.deepEqual(runs.liveSlots(), scenario === "overlap" ? ["B2"] : []);
+    assert.equal(container.running, scenario === "overlap");
     assert.equal(destroys, 1);
   }
 });
 
 test("16. the owner's ending commands stop the live run of each attempt they end", { timeout: 180_000 }, async () => {
-  for (const pathname of ["/reconcile", "/attempts/B1/deadline", "/cancel"]) {
+  for (const pathname of ["/deadline", "/reconcile", "/attempts/B1/deadline", "/cancel"]) {
     const caseId = await startedCase();
     assert.equal((await command(caseId, pathname)).status, 303, pathname);
     assert.deepEqual((await namesOf(caseId)).slice(-1), ["destroy"], pathname);

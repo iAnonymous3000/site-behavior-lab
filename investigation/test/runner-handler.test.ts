@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { InvestigationCase, InvestigationRunnerHandler } from "../../cloudflare/investigation-worker";
+import type { HostStorage } from "../core/case-host-stores";
+import { VIEWER_ENV } from "./viewer-fixture";
 import path from "node:path";
 import { test } from "node:test";
 import ts from "@typescript/typescript6";
@@ -129,19 +133,67 @@ test("the handler holds an object to its declared length: past the cap it is ref
   assert.deepEqual(await sent(16), { status: 200, answer: { ok: true, head: "h", seq: 1 }, pulled: 16, calls: 1 });
 });
 
-test("the handler keeps nothing between requests: no binding at its top level is reassigned or holds a collection", () => {
-  const source = read("investigation/core/runner-handler.ts");
+test("the production case flags due marks and resumes monitoring its container on wake", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const storage: HostStorage & { setAlarm(): void; deleteAlarm(): void } = {
+    sql: { exec(query, ...values) {
+      const rows = db.prepare(query).all(...values);
+      return { rowsWritten: 0, toArray: () => rows };
+    } },
+    transactionSync: fn => fn(), setAlarm() {}, deleteAlarm() {}
+  };
+  const env = { ...VIEWER_ENV, INVESTIGATION_OBJECTS: { head() {}, get() {}, put() {} } };
+  let watched = 0;
+  const state = {
+    id: { name: CASE }, storage, exports: { InvestigationRunnerHandler: () => ({}) },
+    container: { running: true, start() {}, destroy() {}, interceptOutboundHttp() {},
+      monitor() { watched++; return new Promise<void>(() => {}); } }
+  } as unknown as DurableObjectState;
+  const active = new InvestigationCase(state, env);
+  db.exec("INSERT INTO due_marks VALUES ('case-deadline', '', 1, NULL)");
+  await active.alarm();
+  assert.equal(typeof db.prepare("SELECT flagged_at_ms FROM due_marks").get()?.flagged_at_ms, "number");
+  db.prepare("INSERT INTO runner_runs (slot, attempt_id, ordinal, started_at_ms) VALUES ('B1', ?, 1, 1)").run(ATTEMPT);
+  new InvestigationCase(state, env);
+  assert.equal(watched, 1);
+});
+
+test("the production runner entry forwards exactly its registered props", async () => {
+  const cases = recordingCases();
+  const request = () => body(JSON.stringify({ call: "runner-token", caseId: CASE, attemptId: ATTEMPT }));
+  const send = (props: typeof PROPS) => InvestigationRunnerHandler.fetch(request(), cases.env, { props } as unknown as ExecutionContext);
+  assert.equal((await send(PROPS)).status, 200);
+  assert.notEqual((await send({ ...PROPS, attemptId: "b".repeat(32) })).status, 200);
+  assert.equal(cases.sent.length, 1);
+  assert.equal(cases.sent[0].name, CASE);
+});
+
+function mutableBindings(source: string) {
   const file = ts.createSourceFile("runner-handler.ts", source, ts.ScriptTarget.Latest);
   const kept: string[] = [];
   for (const statement of file.statements) {
     if (!ts.isVariableStatement(statement)) continue;
-    if ((statement.declarationList.flags & ts.NodeFlags.Const) === 0) kept.push(statement.getText(file).slice(0, 60));
     for (const declaration of statement.declarationList.declarations) {
-      const initial = declaration.initializer?.getText(file) ?? "";
-      if (/^new (Map|Set|WeakMap|Array)\b|^\[\]$/.test(initial)) kept.push(declaration.name.getText(file));
+      const value = declaration.initializer;
+      if ((statement.declarationList.flags & ts.NodeFlags.Const) !== 0 && value && (
+        ts.isStringLiteral(value) || ts.isNumericLiteral(value) || ts.isRegularExpressionLiteral(value) ||
+        ts.isArrowFunction(value) || (ts.isCallExpression(value) && value.expression.getText(file) === "Object.freeze") ||
+        (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.AsteriskToken &&
+          ts.isNumericLiteral(value.left) && ts.isNumericLiteral(value.right))
+      )) continue;
+      kept.push(declaration.name.getText(file));
     }
   }
-  assert.deepEqual(kept, []);
+  return kept;
+}
+
+test("the handler's top-level bindings are constants, functions and frozen tables", () => {
+  assert.deepEqual(mutableBindings(read("investigation/core/runner-handler.ts")), []);
+  for (const init of ["{}", "Object.create(null)", "[] as string[]", "Array.from([])", "new Map()"]) {
+    assert.deepEqual(mutableBindings(`const kept = ${init};`), ["kept"]);
+  }
+  assert.deepEqual(mutableBindings("let kept = 1;"), ["kept"]);
 });
 
 test("the handler's address is one the scanner's own proxy refuses for a page by its shape, before any lookup", () => {
@@ -167,7 +219,7 @@ test("no route of the front Worker reaches the handler: only a case object's sta
   }
   // In core, only the case object and its container's module build or take the binding.
   const handlerFor = ["case-host.ts", "case-container.ts"];
-  for (const file of ["case-host.ts", "case-container.ts", "case-service.ts", "case-runner.ts", "case-supervision.ts", "viewer-routes.ts"]) {
+  for (const file of readdirSync(path.join(ROOT, "investigation/core")).filter(name => name.endsWith(".ts"))) {
     assert.equal(/handlerFor/.test(read(`investigation/core/${file}`)), handlerFor.includes(file), file);
   }
 });

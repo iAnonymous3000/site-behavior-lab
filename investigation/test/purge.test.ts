@@ -10,6 +10,7 @@ import type { OwnerActor } from "../core/actor";
 import { canonicalBytes, parseCanonical } from "../core/canonical-json";
 import { createLog, putEvidence } from "../core/case-log";
 import * as machine from "../core/case-machine";
+import { recoverPurgeInventory } from "../core/purge-recovery";
 import { retentionOf, step, type MachineEvent, type MachineState } from "../core/case-machine";
 import { openCase } from "../core/case-store";
 import * as production from "../core/purge";
@@ -130,7 +131,7 @@ const checkWalk = (module: PurgeModule, depth: number, closed = true): number =>
 };
 
 test("every order of purge events to depth 7, against a plain map", () => {
-  // Eight tried at each node. Past the manifest a path moves only to a state it is not in, so the fan is what that leaves.
+  // Past the manifest a path moves only to a state it is not in, so the fan is what that leaves.
   assert.equal(checkWalk(production, 7), PURGE_WALK_PAIRS);
 });
 
@@ -442,6 +443,25 @@ function snapshotOf(trial: ReturnType<typeof disposablePurgeCase>): PurgeSnapsho
     entries: new Map(trial.stores.entries.objects), objects: new Map(trial.stores.evidence.objects)
   };
 }
+
+test("journal recovery itself checks the actor, time and exact receipt before trusting an inventory", async () => {
+  const owner = await verifiedOwnerActor();
+  const trial = await closedFixture(owner);
+  assert.equal((await trial.purge(owner, purgeTime)).ok, true);
+  const saved = snapshotOf(trial);
+  const recover = (actor: OwnerActor, time: number, receipt = saved.receipt) =>
+    recoverPurgeInventory(trial.stores, CASE_A, actor, time, receipt, sha256OfBytes(receipt), saved.objects.keys());
+  assert.equal((await recover(owner, purgeTime)).ok, true);
+  for (const actor of [actorsFor(owner)("B1"), { ...owner }]) {
+    assert.deepEqual(await recover(actor as OwnerActor, purgeTime), { ok: false, reason: "owner-only" });
+  }
+  assert.deepEqual(await recover(owner, owner.exp * 1000), { ok: false, reason: "owner-time" });
+  assert.deepEqual(await recover(owner, purgeTime - 1), { ok: false, reason: "time-went-backward" });
+  const receipt = parseCanonical(saved.receipt) as { named: string[] };
+  for (const changed of [{ ...receipt, extra: true }, { ...receipt, orphans: [receipt.named[0]] }]) {
+    assert.deepEqual(await recover(owner, purgeTime, canonicalBytes(changed)!), { ok: false, reason: "bad-receipt" });
+  }
+});
 
 test("each lost delete response recovers in a fresh process with only the anchored receipt and copied stores", async () => {
   const owner = await verifiedOwnerActor();

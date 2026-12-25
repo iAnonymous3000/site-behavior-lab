@@ -206,7 +206,7 @@ test("1: an output with an unknown or missing field is refused, not read loosely
   }
 });
 
-/** A 6.8.0 failure object for each outcome: five recorded in S4, two made here where none was recorded. */
+/** A 6.8.0 failure object for each outcome, using S4 where it recorded one. */
 function failureFor(outcome: string): unknown {
   const s4 = (name: string): unknown => JSON.parse(readFileSync(path.join(RECORDED, "rea-6.8.0", name), "utf8"));
   const made = (code: string) => ({ category: "internal", code, details: { operation: "observe_web_execution" }, message: "made by the test", remediation: {}, retryable: false });

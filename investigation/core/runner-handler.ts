@@ -39,7 +39,10 @@ export const RUNNER_DIGEST_HEADER = "x-runner-digest";
 export const RUNNER_CALL_CAPS: Readonly<Record<string, number>> = Object.freeze({ "runner-token": 1024, runner: MAX_ENTRY_BYTES, "runner-object": MAX_EVIDENCE_BYTES });
 
 /** The fields of each JSON call, and no others: the object's own lists. */
-const JSON_CALL_FIELDS: Readonly<Record<string, readonly string[]>> = { "runner-token": ["attemptId", "call", "caseId"], runner: ["call", "caseId", "event", "token", "viewedHead"] };
+const JSON_CALL_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  "runner-token": Object.freeze(["attemptId", "call", "caseId"]),
+  runner: Object.freeze(["call", "caseId", "event", "token", "viewedHead"])
+});
 
 /** The largest answer of the object's the handler hands back. Every answer of a runner call is a few hundred bytes. */
 const ANSWER_CAP = 64 * 1024;
@@ -113,7 +116,11 @@ export async function readBounded(request: Request, cap: number, exact: boolean)
   return held.slice(0, filled);
 }
 
-const BOUND_REFUSALS: Readonly<Record<string, [number, string]>> = { "too-large": [413, "body-too-large"], "length-required": [411, "length-required"], "length-mismatch": [400, "body-length-mismatch"] };
+const BOUND_REFUSALS: Readonly<Record<string, readonly [number, string]>> = Object.freeze({
+  "too-large": Object.freeze([413, "body-too-large"] as const),
+  "length-required": Object.freeze([411, "length-required"] as const),
+  "length-mismatch": Object.freeze([400, "body-length-mismatch"] as const)
+});
 
 /** The slot an event of the runner's names: inside the row for a row, in its data otherwise. */
 function slotNamedBy(event: unknown): unknown {
