@@ -505,7 +505,7 @@ export function SiteBehaviorApp({
 
       <section aria-label="Results" id="report" ref={reportRegionRef} tabIndex={-1}>
         {liveV3Result && activeV3Permalink && !loaded && !loading && (
-          <LiveReportActions key={liveV3Result.reportId} result={liveV3Result} href={activeV3Permalink} />
+          <LiveReportActions key={`save-${liveV3Result.reportId}`} result={liveV3Result} href={activeV3Permalink} />
         )}
         {(activeV3Report || loaded) && !loading && (
           <div className="homepage-discovery-actions">

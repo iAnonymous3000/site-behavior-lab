@@ -3546,6 +3546,19 @@ async function readExampleFixture() {
   return JSON.parse(await readFile(new URL("./fixtures/smoke-v3-example.json", import.meta.url), "utf8"));
 }
 
+// Both the viewer and save panel change with the report. The old panel
+// must leave the DOM, including its confirmation and copy state.
+async function assertCurrentSavePanel(page, receipt) {
+  const actions = page.getByRole("region", { name: "Save this report" });
+  const expected = liveScanApiBase + receipt.sharePath;
+  await actions.locator(`a[href="${expected}"]`).waitFor({ timeout: 10_000 });
+  if (await actions.count() !== 1 ||
+      await actions.getByRole("link", { name: "Open permalink" }).getAttribute("href") !== expected ||
+      await actions.getByRole("checkbox").isChecked()) {
+    fail("replacing a live report retained the previous save panel, link or confirmation");
+  }
+}
+
 async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
   const { report: fixtureReport } = await readExampleFixture();
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -3701,6 +3714,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     await page.getByRole("button", { name: "Back to library" }).click();
     await page.locator(".empty-state").waitFor({ state: "visible" });
     await page.locator("#report:focus").waitFor();
+    if (await actions.count()) fail("Back to library retained live save controls");
     if (await page.getByRole("link", { name: "Your last unlisted report" }).getAttribute("href") !== permalinkHref) {
       fail("leaving a live report discarded the unlisted link");
     }
@@ -3719,6 +3733,9 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     if (sentBodies.length !== 2 || sentBodies[1].gpcEnabled !== false || sentBodies[1].comparisons[0] !== "gpc") {
       fail(`homepage GPC v3 scan sent unexpected body: ${JSON.stringify(sentBodies[1])}`);
     }
+    await assertCurrentSavePanel(page, latestReceipt);
+    if (!await exitWarning()) fail("copying the first result suppressed the next report's exit warning");
+    pass("Scan removes old save controls and warns for the replacement report");
 
     // Keep a comparison in flight while the visitor edits their next scan.
     // The progress title belongs to the request, not the current form state.
@@ -4020,6 +4037,7 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
   const releaseScan = new Promise((resolve) => { releaseScanResolve = resolve; });
   let recordPostScanQueries = false;
   const postScanCorpusQueries = [];
+  let latestReceipt;
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.route(`${liveScanApiBase}/**`, async (route) => {
@@ -4071,11 +4089,12 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
     if (request.method() === "POST" && url.pathname === "/api/v3/scan") {
       scanStartedResolve();
       await releaseScan;
+      latestReceipt = smokeReceipt(fixtureReport, request.postDataJSON());
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         headers: cors,
-        body: JSON.stringify(smokeReceipt(fixtureReport, request.postDataJSON()))
+        body: JSON.stringify(latestReceipt)
       });
     }
     return route.abort();
@@ -4140,6 +4159,21 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
       fail(`unlisted scan reloaded the public corpus: ${JSON.stringify(postScanCorpusQueries)}`);
     }
     pass("mounted CorpusExplorerV3 preserves Filter B rows and total when a scan started under Filter A finishes");
+
+    // Exercise a replacement while both the first viewer and its actions are mounted.
+    await page.locator('[data-report-v3="true"]').waitFor({ timeout: 15_000 });
+    await assertCurrentSavePanel(page, latestReceipt);
+    await page.getByRole("region", { name: "Save this report" }).getByRole("checkbox").check();
+    const firstId = latestReceipt.reportId;
+    await page.getByRole("button", { name: "Plan visit", exact: true }).click();
+    await Promise.all([
+      page.waitForResponse(response => response.request().method() === "POST" &&
+        response.url() === `${liveScanApiBase}/api/v3/scan`),
+      page.getByRole("button", { name: "Start 3 visits", exact: true }).click()
+    ]);
+    if (latestReceipt.reportId === firstId) fail("comparison fixture reused the first report");
+    await assertCurrentSavePanel(page, latestReceipt);
+    pass("Compare replaces the first report's link and save confirmation");
   } finally {
     await context.close();
   }

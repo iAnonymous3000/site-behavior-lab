@@ -510,7 +510,7 @@ export function CorpusExplorerV3({
       {liveResult && (
         <div ref={resultPanel} role="region" aria-label="Scan result" tabIndex={-1}>
           <LiveReportActions
-            key={liveResult.reportId} result={liveResult}
+            key={`save-${liveResult.reportId}`} result={liveResult}
             href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)}
             previous={Boolean(scanning || scanError || notice)}
           />
