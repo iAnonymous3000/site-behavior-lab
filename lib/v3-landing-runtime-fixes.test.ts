@@ -19,7 +19,7 @@ import * as urlSafety from "./url-safety";
 import { intent as fixtureIntent } from "./v3-online-fixtures";
 import { investigate as runInvestigation } from "./v3/online/run";
 import * as exitCheck from "./v3/online/check-exit";
-import { durableFixtureSql } from "./v3-sqlite-fixtures";
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import {
   assertPublicScanRateLimitCharge,
   chargePublicScanRateLimit,

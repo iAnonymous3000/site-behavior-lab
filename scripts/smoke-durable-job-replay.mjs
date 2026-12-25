@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
-// Operator-only live canary for durable scan-job replay/reconciliation.
+// Historical replay canary. POST /api/scan is retired (410), so this cannot
+// pass on the current scanner. Retained for the durable release procedure
+// and local fixture tests. Do not use it to check current public scans.
 //
 // This script deliberately refuses to submit anything unless a gated deployment
 // advertises an explicit staging identity and staging-only fault-injection

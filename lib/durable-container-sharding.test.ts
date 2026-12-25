@@ -1,3 +1,4 @@
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -274,28 +275,7 @@ test("execution capacity scales with enabled shards while claimDurableScanJobs c
   const key = await importDurableScanJobEncryptionKey(Buffer.alloc(32, 7).toString("base64url"));
   const database = new DatabaseSync(":memory:");
   try {
-    const sql: DurableScanJobStoreSql = {
-      exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-        query: string,
-        ...bindings: Array<ArrayBuffer | string | number | null>
-      ) {
-        const statement = database.prepare(query);
-        const values = bindings.map((v) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v));
-        const rawRows = /^\s*SELECT|^\s*PRAGMA/i.test(query) ? (statement.all(...values) as Record<string, unknown>[]) : [];
-        if (!/^\s*SELECT|^\s*PRAGMA/i.test(query)) statement.run(...values);
-        const rows = rawRows.map((row) => {
-          const converted: Record<string, unknown> = {};
-          for (const [key, val] of Object.entries(row)) {
-            converted[key] =
-              val instanceof Uint8Array
-                ? val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength)
-                : val;
-          }
-          return converted as T;
-        });
-        return { toArray: () => rows };
-      }
-    };
+    const sql: DurableScanJobStoreSql = durableFixtureSql(database);
     const now = 1_750_000_000_000;
     // Enqueue 4 jobs targeting shard 0, 2 targeting shard 1, and 2 targeting shard 2.
     const shardIds = [0, 3, 6, 9, 1, 4, 2, 5];
@@ -344,22 +324,7 @@ function idFor(value: number): string {
 function withDatabase(callback: (database: DatabaseSync, sql: DurableScanJobStoreSql) => void): void {
   const database = new DatabaseSync(":memory:");
   try {
-    const sql: DurableScanJobStoreSql = {
-      exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-        query: string,
-        ...bindings: Array<ArrayBuffer | string | number | null>
-      ) {
-        const statement = database.prepare(query);
-        const sqliteBindings = bindings.map((binding) =>
-          binding instanceof ArrayBuffer ? new Uint8Array(binding) : binding
-        );
-        if (/^\s*(SELECT|PRAGMA)/i.test(query)) {
-          return { toArray: () => statement.all(...sqliteBindings) as T[] };
-        }
-        statement.run(...sqliteBindings);
-        return { toArray: () => [] };
-      }
-    };
+    const sql: DurableScanJobStoreSql = durableFixtureSql(database);
     callback(database, sql);
   } finally {
     database.close();

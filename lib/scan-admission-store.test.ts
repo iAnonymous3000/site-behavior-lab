@@ -1,3 +1,4 @@
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -401,21 +402,25 @@ function transaction<T>(database: DatabaseSync, operation: () => T): T {
 function withDatabase(callback: (database: DatabaseSync, sql: DurableScanJobStoreSql) => void): void {
   const database = new DatabaseSync(":memory:");
   try {
-    callback(database, {
-      exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-        query: string,
-        ...bindings: Array<ArrayBuffer | string | number | null>
-      ) {
-        const statement = database.prepare(query);
-        const sqliteBindings = bindings.map((binding) =>
-          binding instanceof ArrayBuffer ? new Uint8Array(binding) : binding
-        );
-        const rows = /^\s*(SELECT|PRAGMA)\b/i.test(query) ? (statement.all(...sqliteBindings) as T[]) : [];
-        if (rows.length === 0 && !/^\s*(SELECT|PRAGMA)\b/i.test(query)) statement.run(...sqliteBindings);
-        return { toArray: () => rows };
-      }
-    });
+    callback(database, durableFixtureSql(database));
   } finally {
     database.close();
   }
 }
+
+test("the SQL fixture returns independent ArrayBuffers for binary columns", () => {
+  withDatabase((_database, sql) => {
+    sql.exec("CREATE TABLE samples (data BLOB, label TEXT)");
+    const bytes = Uint8Array.of(0, 255, 1);
+    const [inserted] = sql.exec<{ data: ArrayBuffer }>(
+      "INSERT INTO samples VALUES (?, NULL) RETURNING data", bytes.buffer
+    ).toArray();
+    assert.ok(inserted.data instanceof ArrayBuffer);
+    bytes.fill(9);
+    assert.deepEqual(new Uint8Array(inserted.data), Uint8Array.of(0, 255, 1));
+    new Uint8Array(inserted.data).fill(8);
+    const rows = sql.exec("SELECT * FROM samples").toArray();
+    assert.deepEqual(rows, [{ data: Uint8Array.of(0, 255, 1).buffer, label: null }]);
+    assert.equal(sql.exec("PRAGMA table_info(samples)").toArray().length, 2);
+  });
+});

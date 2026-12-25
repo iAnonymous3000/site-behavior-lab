@@ -1,3 +1,4 @@
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -189,36 +190,9 @@ async function withDatabase(
 ): Promise<void> {
   const database = new DatabaseSync(":memory:");
   try {
-    const sql: DurableScanJobStoreSql = {
-      exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-        query: string,
-        ...bindings: Array<ArrayBuffer | string | number | null>
-      ) {
-        const statement = database.prepare(query);
-        const sqliteBindings = bindings.map((binding) =>
-          binding instanceof ArrayBuffer ? new Uint8Array(binding) : binding
-        );
-        const isRead = /^\s*(SELECT|PRAGMA)\b/i.test(query);
-        const rows = isRead
-          ? statement.all(...sqliteBindings).map((row) => normalizeSqliteRow(row) as T)
-          : [];
-        if (!isRead) statement.run(...sqliteBindings);
-        return { toArray: () => rows };
-      }
-    };
+    const sql: DurableScanJobStoreSql = durableFixtureSql(database);
     await callback(database, sql);
   } finally {
     database.close();
   }
-}
-
-function normalizeSqliteRow(row: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(row).map(([key, value]) => [
-      key,
-      value instanceof Uint8Array
-        ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
-        : value
-    ])
-  );
 }

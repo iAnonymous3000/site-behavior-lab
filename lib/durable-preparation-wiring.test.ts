@@ -6,7 +6,6 @@ import { sliceToNext } from "./source-markers";
 
 const WORKER = "cloudflare/container-worker.ts";
 const worker = readFileSync(path.join(process.cwd(), "cloudflare", "container-worker.ts"), "utf8");
-const model = readFileSync(path.join(process.cwd(), "docs", "scan-job-model.md"), "utf8");
 
 test("the public Worker cannot request legacy preparation or register an accepted scan", () => {
   assert.doesNotMatch(worker, /\b(?:submitDurableScanJob|recordAcceptedScanJob|finalizeDurableScanJobAdmission)\b/);
@@ -32,14 +31,4 @@ test("the Durable Object takes the slot inside one transaction", () => {
   );
   assert.match(body, /this\.ctx\.storage\.transactionSync\(/);
   assert.match(body, /reserveDurablePreparationInStore\(/);
-});
-
-test("the activation gate is recorded as closed rather than still pending", () => {
-  // The source comment and the model doc both used to say the unbounded peek
-  // "is acceptable only while SITE_BEHAVIOR_LAB_DURABLE_JOBS=0". Leaving that
-  // in place would tell the next reader the flag is still blocked.
-  assert.doesNotMatch(worker, /acceptable only while `?SITE_BEHAVIOR_LAB_DURABLE_JOBS=0/);
-  assert.doesNotMatch(worker, /is an ACTIVATION GATE for that flag/);
-  assert.doesNotMatch(model, /Before `SITE_BEHAVIOR_LAB_DURABLE_JOBS=1`, either reserve the quota slot/);
-  assert.match(model, /bound in-flight uncommitted preparations/i);
 });

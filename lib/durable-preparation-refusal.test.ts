@@ -1,3 +1,4 @@
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -159,21 +160,7 @@ function withDatabase(callback: (sql: DurableScanJobStoreSql, database: Database
   const database = new DatabaseSync(":memory:");
   try {
     callback(
-      {
-        exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-          query: string,
-          ...bindings: Array<ArrayBuffer | string | number | null>
-        ) {
-          const statement = database.prepare(query);
-          const sqliteBindings = bindings.map((binding) =>
-            binding instanceof ArrayBuffer ? new Uint8Array(binding) : binding
-          );
-          const isRead = /^\s*(SELECT|PRAGMA)\b/i.test(query);
-          const rows = isRead ? (statement.all(...sqliteBindings) as T[]) : [];
-          if (!isRead) statement.run(...sqliteBindings);
-          return { toArray: () => rows };
-        }
-      },
+      durableFixtureSql(database),
       database
     );
   } finally {

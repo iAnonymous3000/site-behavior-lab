@@ -1,3 +1,4 @@
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { investigateQuota, undoBusyInvestigation } from "./v3/online/budget";
 import { INVESTIGATION_LIMITS } from "./v3/online/protocol";
@@ -678,23 +679,7 @@ function withDatabase(callback: (database: DatabaseSync, sql: DurableScanJobStor
   let deferred = false;
   const database = new DatabaseSync(":memory:");
   try {
-    const sql: DurableScanJobStoreSql = {
-      exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-        query: string,
-        ...bindings: Array<ArrayBuffer | string | number | null>
-      ) {
-        const statement = database.prepare(query);
-        const sqliteBindings = bindings.map((binding) =>
-          binding instanceof ArrayBuffer ? new Uint8Array(binding) : binding
-        );
-        const isRead = /^\s*(SELECT|PRAGMA)\b/i.test(query);
-        const rows = isRead
-          ? statement.all(...sqliteBindings).map((row) => normalizeSqliteRow(row) as T)
-          : [];
-        if (!isRead) statement.run(...sqliteBindings);
-        return { toArray: () => rows };
-      }
-    };
+    const sql: DurableScanJobStoreSql = durableFixtureSql(database);
     const result = callback(database, sql);
     if (result) {
       deferred = true;
@@ -703,17 +688,6 @@ function withDatabase(callback: (database: DatabaseSync, sql: DurableScanJobStor
   } finally {
     if (!deferred) database.close();
   }
-}
-
-function normalizeSqliteRow(row: Record<string, unknown>): Record<string, ArrayBuffer | string | number | null> {
-  return Object.fromEntries(
-    Object.entries(row).map(([key, value]) => [
-      key,
-      value instanceof Uint8Array
-        ? Uint8Array.from(value).buffer
-        : (value as string | number | null)
-    ])
-  );
 }
 
 test("investigation quota is a rolling per-client and worldwide ceiling on top of the shared scan ledger", () => {

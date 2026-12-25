@@ -126,7 +126,7 @@ test("the scripts suites that guard a fixed fault run in a stage test:unit reach
 const STAGES_RUN_BY_HAND: Readonly<Record<string, string>> = {
   "test:smoke:scanner": "visits a running scanner at BASE_URL",
   "test:smoke:scanner-fidelity": "posts to a running scanner at BASE_URL",
-  "test:smoke:durable-job-replay": "needs a deployed durable-jobs topology",
+  "test:smoke:durable-job-replay": "historical durable-job replay requires the retired submission route",
   "test:smoke:encrypted-watches": "needs a deployed encrypted-watch topology"
 };
 

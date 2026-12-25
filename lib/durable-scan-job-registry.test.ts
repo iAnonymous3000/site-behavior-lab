@@ -1,3 +1,4 @@
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -288,20 +289,7 @@ function idFor(index: number): string {
 function withDatabase(callback: (database: DatabaseSync, sql: DurableScanJobSql) => void): void {
   const database = new DatabaseSync(":memory:");
   try {
-    callback(database, {
-      exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-        query: string,
-        ...bindings: Array<ArrayBuffer | string | number | null>
-      ) {
-        const statement = database.prepare(query);
-        const sqliteBindings = bindings.map((binding) =>
-          binding instanceof ArrayBuffer ? new Uint8Array(binding) : binding
-        );
-        const rows = /^\s*(SELECT|PRAGMA)\b/i.test(query) ? (statement.all(...sqliteBindings) as T[]) : [];
-        if (rows.length === 0 && !/^\s*(SELECT|PRAGMA)\b/i.test(query)) statement.run(...sqliteBindings);
-        return { toArray: () => rows };
-      }
-    });
+    callback(database, durableFixtureSql(database));
   } finally {
     database.close();
   }

@@ -12,7 +12,7 @@ import {
   chargeAdmissionAttempt,
   isAdmissionAttempt
 } from "./admission-attempt-limit";
-import { durableFixtureSql } from "./v3-sqlite-fixtures";
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import { scanTokenCost } from "./edge-scan-gate";
 import { parsePublicReportReadPath, refusePublicReportRouteMethod } from "./report-read-edge";
 import {

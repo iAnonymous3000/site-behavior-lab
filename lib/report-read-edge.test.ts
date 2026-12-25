@@ -1,3 +1,4 @@
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -312,20 +313,7 @@ const NOW = 60_001;
 /** The limiter store's SQL surface over an in-memory database, standing in for the Durable Object's SQLite. */
 function openStore(): { database: DatabaseSync; sql: DurableScanJobStoreSql } {
   const database = new DatabaseSync(":memory:");
-  const sql: DurableScanJobStoreSql = {
-    exec<T extends Record<string, ArrayBuffer | string | number | null>>(
-      query: string,
-      ...bindings: Array<ArrayBuffer | string | number | null>
-    ) {
-      const statement = database.prepare(query);
-      // The limiter binds only text and integers.
-      const values = bindings as Array<string | number | null>;
-      const isRead = /^\s*SELECT\b/i.test(query);
-      const rows = isRead ? (statement.all(...values) as T[]) : [];
-      if (!isRead) statement.run(...values);
-      return { toArray: () => rows };
-    }
-  };
+  const sql: DurableScanJobStoreSql = durableFixtureSql(database);
   return { database, sql };
 }
 

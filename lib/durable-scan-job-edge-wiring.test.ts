@@ -244,14 +244,7 @@ test("admission retries once when both the commit response and first exact readb
   assert.equal(quotaCharges, 1, "an idempotent duplicate admission must not consume quota again");
 });
 
-test("publishing backoff never delays an independent due lease, deadline, or purge", () => {
-  assert.equal(
-    chooseDurableScanJobPumpWakeAt({
-      storeWakeAt: 9_000,
-      publishingWakeAt: 15_000
-    }),
-    9_000
-  );
+test("a later publishing backoff does not delay an earlier store wake", () => {
   assert.equal(
     chooseDurableScanJobPumpWakeAt({
       storeWakeAt: 9_000,

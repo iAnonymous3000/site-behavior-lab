@@ -111,10 +111,14 @@ has R2, public-r2, internal-token, and coordinator readiness; only the front
 Worker may upgrade that to `checks.durableJobs.readiness: "ready"` after it also
 verifies the encryption key and Durable Object side.
 
-### Required live replay canaries
+### Historical replay canaries
 
-Run both canaries against a temporary **access-token-gated staging deployment**,
-not the open Turnstile production front door. A safe staging-only fault hook must
+The current scanner returns 410 on `POST /api/scan`. The command below cannot
+complete against it. Keep this procedure with the durable activation
+requirements and past receipts. Do not run it as a check of the v3 scanner.
+
+The original procedure used a temporary **access-token-gated staging deployment**,
+separate from the public scanner. A safe staging-only fault hook must
 advertise this health extension:
 
 ```json

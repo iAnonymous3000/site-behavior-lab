@@ -1,3 +1,4 @@
+import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -20,16 +21,9 @@ import { publicClientHash } from "./edge-scan-gate";
 function database() {
   const db = new DatabaseSync(":memory:");
   let creates = 0;
-  const sql: DurableScanJobStoreSql = {
-    exec<T extends Record<string, ArrayBuffer | string | number | null>>(query: string, ...bindings: Array<ArrayBuffer | string | number | null>) {
-      if (/^\s*CREATE\b/.test(query)) creates += 1;
-      const statement = db.prepare(query);
-      const values = bindings.map((v) => v instanceof ArrayBuffer ? new Uint8Array(v) : v);
-      const rows = /^\s*SELECT/.test(query) ? statement.all(...values) as T[] : [];
-      if (!/^\s*SELECT/.test(query)) statement.run(...values);
-      return { toArray: () => rows };
-    }
-  };
+  const sql: DurableScanJobStoreSql = durableFixtureSql(db, query => {
+    if (/^\s*CREATE\b/.test(query)) creates += 1;
+  });
   // The Durable Object's transactionSync: synchronous, and a throw rolls back.
   const transactionSync = <T>(operation: () => T): T => {
     db.exec("BEGIN");
