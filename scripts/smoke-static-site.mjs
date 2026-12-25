@@ -419,7 +419,13 @@ async function main() {
       pass("the scan form shows permission, sharing, run choices and visit interactions without JavaScript");
       // Until health answers, no comparison is offered or refused
       // (lib/run-mode-copy.ts): the server render is that state.
-      await expectText(homePage.locator(".run-mode-descriptions .run-mode-checking"), "Checking which comparisons this scanner offers.");
+      await expectText(homePage.locator(".scan-address noscript"), "Visits need JavaScript");
+      const offlineProfiles = homePage.getByRole("link", { name: "Browse historical profiles" });
+      if (!await offlineProfiles.isVisible() || !((await offlineProfiles.getAttribute("href")) ?? "").endsWith("/directory/#historical-profiles") ||
+          await homePage.locator(".run-mode-checking").isVisible() || await homePage.locator("#url").isEnabled() ||
+          await homePage.locator('.scan-panel button[type="submit"]').isEnabled()) {
+        fail("without scripts the form must explain how to read archived profiles and prevent a dead submission");
+      }
       if ((await homePage.locator(".run-mode-unavailable").count()) !== 0) {
         fail("the first paint says a comparison is unavailable before the scanner's health answered");
       }

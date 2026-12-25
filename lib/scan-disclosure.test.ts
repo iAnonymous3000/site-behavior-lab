@@ -73,7 +73,7 @@ test("the homepage renders the disclosure on the server, under the URL field", (
 test("the operator status line sits under More options, and a failure stays in view with its retry", () => {
   const controls = source("app/_components/scan-controls.tsx");
   const options = controls.slice(controls.indexOf('<details className="options-disclosure">'));
-  assert.match(options, /\{!scannerStatusError && <p className="scanner-status-note">\{scannerStatus\}<\/p>\}/);
+  assert.match(options, /\{ready && !scannerStatusError && <p className="scanner-status-note">\{scannerStatus\}<\/p>\}/);
   const health = controls.slice(controls.indexOf('<div className="scanner-health-row">'), controls.indexOf('<details className="options-disclosure">'));
   // Always mounted, so a failure arriving later is announced.
   assert.match(health, /role="status"\s+aria-live="polite"\s*>\s*\{scannerStatusError \? scannerStatus : ""\}/);

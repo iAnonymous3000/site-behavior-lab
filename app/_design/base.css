@@ -538,8 +538,7 @@ body:has(.da) .skip-link:focus {
 
 /* Keep the archived links and disclosure available without a running client. */
 @media (scripting: none) {
-  .da.da [data-needs-script],
-  .da.da .scan-panel > :is(.scan-address, .run-mode-row, .scan-followups) {
+  .da.da [data-needs-script] {
     display: none !important;
   }
 }

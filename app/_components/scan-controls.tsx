@@ -158,6 +158,8 @@ export function ScanControls({
   // scan. Routing it up to the shell let a challenge error tear down the
   // progress UI of a scan that was still running.
   const [turnstileError, setTurnstileError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => { setReady(true); }, []);
   const [retrying, setRetrying] = useState(false);
   const retryButton = useRef<HTMLButtonElement>(null);
   const address = useRef<HTMLInputElement>(null);
@@ -175,16 +177,17 @@ export function ScanControls({
       if (leadsWithReport && knownHref) window.location.assign(knownHref);
       else onPlan();
     }}>
-      <noscript>
-        <p>Planning a visit requires JavaScript. <a href={staticAssetPath("/directory/#historical-profiles")}>Browse historical profiles</a> without it.</p>
-      </noscript>
       <div className="scan-address">
+        <noscript>
+          <p className="scan-share-line">Visits need JavaScript. <a href={staticAssetPath("/directory/#historical-profiles")}>Browse historical profiles</a> without it.</p>
+        </noscript>
         <label className="url-label" htmlFor="url">
           Public URL
         </label>
         <div className="url-row">
           <input
             id="url"
+            disabled={!ready}
             ref={address}
             inputMode="url"
             autoComplete="url"
@@ -209,7 +212,7 @@ export function ScanControls({
           <button
             className={`primary-button${loading ? " is-loading" : ""}`}
             type="submit"
-            disabled={loading}
+            disabled={!ready || loading}
             aria-describedby={knownSite ? "scan-share-line known-evidence-difference" : "scan-share-line"}
           >
             {loading && <Loader2 className="spin" size={18} aria-hidden="true" />}
@@ -265,7 +268,7 @@ export function ScanControls({
       {/* The comparison modes are the differentiator, so they stay visible. Burying
           them in the disclosure also hid the reason a mode was unavailable. */}
       <div className="run-mode-row">
-        <fieldset className="control-group run-mode-group">
+        <fieldset disabled={!ready} className="control-group run-mode-group">
           <legend>Run</legend>
           <div className="segmented-control run-mode-control" role="group" aria-label="Run mode">
             <button
@@ -325,7 +328,7 @@ export function ScanControls({
             <p className={shieldsDescription.shown ? "run-mode-unavailable" : "visually-hidden"} id="run-mode-shields-description">
               {shieldsDescription.text}
             </p>
-            {awaitingScannerHealth && <p className="run-mode-checking">{RUN_MODE_CHECKING_NOTE}</p>}
+            {awaitingScannerHealth && <p data-needs-script="" className="run-mode-checking">{RUN_MODE_CHECKING_NOTE}</p>}
           </div>
         </fieldset>
         <p className="run-mode-hint" aria-live="polite">{RUN_MODE_TITLES[mode]}{
@@ -363,9 +366,9 @@ export function ScanControls({
             <span>More options{form.activeInputProbe ? " · Typing on" : " · Typing off"}</span>
           </summary>
           <p className="run-mode-hint">{runModeHint(mode)}</p>
-          {!scannerStatusError && <p className="scanner-status-note">{scannerStatus}</p>}
+          {ready && !scannerStatusError && <p className="scanner-status-note">{scannerStatus}</p>}
           <div className="controls-grid">
-            <fieldset className="control-group">
+            <fieldset disabled={!ready} className="control-group">
               <legend>Device</legend>
               <div className="segmented-control" role="group" aria-label="Device">
                 <button
@@ -387,7 +390,7 @@ export function ScanControls({
               </div>
             </fieldset>
 
-            <fieldset className="control-group">
+            <fieldset disabled={!ready} className="control-group">
               <legend>Locale profile</legend>
               <div className="segmented-control" role="group" aria-label="Locale profile">
                 {REGION_OPTIONS.map((option) => (
@@ -404,7 +407,7 @@ export function ScanControls({
               </div>
             </fieldset>
 
-            <fieldset className="control-group">
+            <fieldset disabled={!ready} className="control-group">
               <legend>Privacy Signal</legend>
               {gpcComparisonEnabled && form.compareGpc ? (
                 <div className="readonly-control">Off + On</div>
@@ -428,7 +431,7 @@ export function ScanControls({
             </fieldset>
 
             {shieldsComparisonEnabled && form.compareShields && (
-              <fieldset className="control-group">
+              <fieldset disabled={!ready} className="control-group">
                 <legend>Blocker strength</legend>
                 <div className="segmented-control" role="group" aria-label="Blocker strength">
                   <button
@@ -451,7 +454,7 @@ export function ScanControls({
               </fieldset>
             )}
 
-            <fieldset className="control-group">
+            <fieldset disabled={!ready} className="control-group">
               <legend>Typing test</legend>
               <label className="switch-row">
                 <input type="checkbox" checked={form.activeInputProbe} aria-describedby="typing-help"
@@ -472,7 +475,7 @@ export function ScanControls({
             onConfirm={onConfirm} onBack={onBack}
           >
             {scannerRequiresAccessKey && (
-              <fieldset className="control-group access-group">
+              <fieldset disabled={!ready} className="control-group access-group">
                 <legend>Access</legend>
                 <label className="access-control">
                   <input
@@ -528,7 +531,7 @@ export function ScanControls({
           <div className="scan-examples" role="group" aria-label="Example sites">
             <span>Try</span>
             {examples.map((example) => (
-              <button key={example.url} type="button" onClick={() => onPickExample(example.url)}>
+              <button disabled={!ready} key={example.url} type="button" onClick={() => onPickExample(example.url)}>
                 {example.url}
                 <small>{example.hint}</small>
               </button>
