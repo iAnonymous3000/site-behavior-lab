@@ -55,6 +55,9 @@ function require_(condition, message) {
 // deleting both the frame and its carrier must not make the study disappear.
 export function hasPilotFrame({ rootDir, studyDir }) {
   const has = (name) => existsSync(path.join(rootDir, studyDir, name));
+  if (has(PILOT_PUBLIC_KEY_FILE)) {
+    calibrationLabelPublicKeyIdentity(readFileSync(path.join(rootDir, studyDir, PILOT_PUBLIC_KEY_FILE), "utf8"));
+  }
   if (!has(PILOT_FRAME_FILE)) {
     require_(!has(PILOT_CARRIER_FILE), `records a carrier but holds no ${PILOT_FRAME_FILE}`);
     if (studyDir.endsWith("-prevalence-pilot")) {
@@ -65,7 +68,7 @@ export function hasPilotFrame({ rootDir, studyDir }) {
     return false;
   }
   require_(has(PILOT_CARRIER_FILE), `holds a committed frame with no ${PILOT_CARRIER_FILE}`);
-  for (const name of [PILOT_SET_FILE, PILOT_UNIVERSE_FILE, PILOT_TASKS_DIR]) {
+  for (const name of [PILOT_SET_FILE, PILOT_UNIVERSE_FILE, PILOT_PUBLIC_KEY_FILE, PILOT_TASKS_DIR]) {
     require_(has(name), `holds a committed frame with no ${name}`);
   }
   return true;
@@ -161,6 +164,7 @@ export function verifyPilotCarrier({ rootDir, studyDir, upstreamRef = "origin/ma
     );
     inputs[name] = atCarrier;
   }
+  const carrierKeyId = calibrationLabelPublicKeyIdentity(inputs[PILOT_PUBLIC_KEY_FILE]).keyId;
   // The universe provenance binds the pilot set by digest at the carrier too.
   const provenance = JSON.parse(inputs[PILOT_UNIVERSE_FILE]);
   require_(
@@ -302,8 +306,7 @@ export function verifyPilotCarrier({ rootDir, studyDir, upstreamRef = "origin/ma
     // replacement key handed out after the freeze would have satisfied every
     // other check in this chain.
     require_(
-      authorization.labelSealingKey.keyId ===
-        calibrationLabelPublicKeyIdentity(inputs[PILOT_PUBLIC_KEY_FILE]).keyId,
+      authorization.labelSealingKey.keyId === carrierKeyId,
       `${PILOT_AUTHORIZATION_FILE} was closed under a key that is not the committed ${PILOT_PUBLIC_KEY_FILE}`
     );
     chain.authorization = { sha256: sha256Hex(bytes), commitmentSetSha256: authorization.commitmentSetSha256 };

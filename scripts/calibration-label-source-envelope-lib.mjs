@@ -45,11 +45,17 @@ export function calibrationLabelPublicKeyIdentity(publicKeyPem) {
       "calibration label sealing RSA key must be at least 2048 bits"
     );
   }
+  const canonicalPem = key.export({ type: "spki", format: "pem" }).toString();
+  // createPublicKey also accepts private key material. Check the complete
+  // public file before deriving or publishing its identity.
+  if (publicKeyPem !== canonicalPem) {
+    throw new Error("expected only the canonical SPKI public key PEM");
+  }
   const publicKeyDer = key.export({ type: "spki", format: "der" });
   return {
     algorithm: CALIBRATION_LABEL_SEALING_ALGORITHM,
     keyId: sha256Hex(publicKeyDer),
-    publicKeyPem: key.export({ type: "spki", format: "pem" }).toString()
+    publicKeyPem: canonicalPem
   };
 }
 

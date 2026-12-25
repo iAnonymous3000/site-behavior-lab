@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   calibrationLabelPublicKeyIdentity,
@@ -41,6 +41,17 @@ import {
   validateV4LabelBatch
 } from "./calibration-v4-labels-lib.mjs";
 
+const fixtureRoots = new Set();
+function temporaryRoot(prefix) {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  fixtureRoots.add(root);
+  return root;
+}
+afterEach(() => {
+  for (const root of fixtureRoots) removeFixtureTree(root);
+  fixtureRoots.clear();
+});
+
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const requireFromHere = createRequire(import.meta.url);
 
@@ -54,6 +65,12 @@ const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 20
 const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
 const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 const keyId = calibrationLabelPublicKeyIdentity(publicKeyPem).keyId;
+
+test("a public key file can contain only its canonical public PEM", () => {
+  for (const pem of [privateKeyPem, publicKeyPem + privateKeyPem, privateKeyPem + publicKeyPem, publicKeyPem + "extra"]) {
+    assert.throws(() => calibrationLabelPublicKeyIdentity(pem), /SPKI public key PEM/);
+  }
+});
 
 const PROTOCOL_BYTES = "# fixture labeling protocol\n";
 const PROTOCOL_SHA = createHash("sha256").update(PROTOCOL_BYTES).digest("hex");
@@ -1051,7 +1068,7 @@ async function governedWorld(status, { dist = true } = {}) {
   const { buildCalibrationPolicyAssignmentsArtifact } = await import(
     "./calibration-policy-artifact-lib.mjs"
   );
-  const root = mkdtempSync(path.join(tmpdir(), "v4-governed-"));
+  const root = temporaryRoot("v4-governed-");
   const scriptsDir = path.join(root, "scripts");
   mkdirSync(scriptsDir, { recursive: true });
   for (const file of readdirSync(moduleDir)) {
@@ -1668,7 +1685,7 @@ test("the gate refuses artifact-vs-approval divergence and stale frames, at the 
     trackerDefinition: FIXTURE_PINS.trackerDefinition,
     publicSuffixDefinition: FIXTURE_PINS.publicSuffixDefinition
   });
-  const root = mkdtempSync(path.join(tmpdir(), "v4-gate-divergence-"));
+  const root = temporaryRoot("v4-gate-divergence-");
   const artifactDir = path.join(root, "research", "measurement-candidate");
   mkdirSync(artifactDir, { recursive: true });
   const artifactPath = path.join(artifactDir, "calibration-censoring-policy-assignments.json");
@@ -1815,7 +1832,7 @@ test("the binding's assignments verifier refuses a proposition whose digest disa
     trackerDefinition: FIXTURE_PINS.trackerDefinition,
     publicSuffixDefinition: FIXTURE_PINS.publicSuffixDefinition
   });
-  const root = mkdtempSync(path.join(tmpdir(), "v4-assignments-verify-"));
+  const root = temporaryRoot("v4-assignments-verify-");
   const artifactPath = path.join(root, "research", "measurement-candidate");
   mkdirSync(artifactPath, { recursive: true });
   const write = (value) => {
@@ -1966,7 +1983,7 @@ test("the governance gate refuses pending decisions and held detectors by EXECUT
 
 test("both CLIs work by EXECUTION: build, check, seal, and refuse tampered tasks", async () => {
   const world = await governedWorld("approved");
-  const root = mkdtempSync(path.join(tmpdir(), "v4-ceremony-"));
+  const root = temporaryRoot("v4-ceremony-");
   const casesPath = path.join(root, "cases.json");
   writeFileSync(
     casesPath,
@@ -2085,7 +2102,7 @@ test("both CLIs work by EXECUTION: build, check, seal, and refuse tampered tasks
   // FULL PILOT PIPELINE BY EXECUTION: a 100-case pilot frame, three padded
   // sealed batches, close, reveal (env key), and sizing, all through the
   // real CLIs.
-  const pilotRoot = mkdtempSync(path.join(tmpdir(), "v4-pilot-smoke-"));
+  const pilotRoot = temporaryRoot("v4-pilot-smoke-");
   const pilotStudy = `${STUDY}-prevalence-pilot`;
   writeFileSync(
     path.join(pilotRoot, "cases.json"),
@@ -2432,9 +2449,8 @@ test("both CLIs work by EXECUTION: build, check, seal, and refuse tampered tasks
   assert.match(failedSeal.stderr, /task bytes do not match/);
 });
 
-test("the v4 commitment producer mints an authenticated record, by EXECUTION, and refuses every forgery", async (t) => {
+test("the v4 commitment producer mints an authenticated record, by EXECUTION, and refuses every forgery", async () => {
   const world = await governedWorld("approved");
-  t.after(() => removeFixtureTree(world.root));
   const studyId = `${STUDY}-prevalence-pilot`;
   const studyDir = path.join(world.root, "calibration", studyId);
   mkdirSync(studyDir, { recursive: true });
@@ -2524,6 +2540,7 @@ test("the v4 commitment producer mints an authenticated record, by EXECUTION, an
   const sourceCommit = inSource(["rev-parse", "HEAD"]).trim();
 
   const hostedEnv = (over = {}) => ({
+    GITHUB_REF: "refs/heads/main",
     GITHUB_ACTOR: "alice",
     GITHUB_TRIGGERING_ACTOR: "alice",
     GITHUB_REPOSITORY: "iAnonymous3000/site-behavior-lab",
@@ -2564,6 +2581,11 @@ test("the v4 commitment producer mints an authenticated record, by EXECUTION, an
   assert.notEqual(delegated.status, 0);
   assert.match(delegated.stderr, /dispatch actor and triggering actor must be identical/);
 
+  for (const ref of ["refs/heads/other", ""]) {
+    const otherBranch = mint({ GITHUB_REF: ref }, { tag: "wrongref" });
+    assert.notEqual(otherBranch.status, 0);
+    assert.match(otherBranch.stderr, /GITHUB_REF/);
+  }
   // Someone else's envelope: the envelope names alice, the dispatcher is bob.
   const wrongActor = mint({ GITHUB_ACTOR: "bob", GITHUB_TRIGGERING_ACTOR: "bob" }, { tag: "wrongactor" });
   assert.notEqual(wrongActor.status, 0);

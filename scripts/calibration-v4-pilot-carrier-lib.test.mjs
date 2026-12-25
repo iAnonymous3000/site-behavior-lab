@@ -293,7 +293,7 @@ test("the repository gate refuses incomplete freezes even if the frame and carri
   // checked chain.
   assert.match(clean.stdout, /no chain artifacts committed yet/);
 
-  for (const name of ["pilot-carrier.txt", "pilot-set.json", "universe-provenance.json", "tasks"]) {
+  for (const name of ["pilot-carrier.txt", "pilot-set.json", "universe-provenance.json", "label-sealing-public-key.pem", "tasks"]) {
     const original = path.join(world.root, STUDY_DIR, name);
     renameSync(original, `${original}.aside`);
     const orphaned = runGate();

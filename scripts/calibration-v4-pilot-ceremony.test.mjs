@@ -232,7 +232,7 @@ test("the whole pilot ceremony runs by EXECUTION, from sealed batches to a sized
         "--output-dir", outputDir
       ],
       {
-        GITHUB_ACTOR: reviewer.actor,
+        GITHUB_REF: "refs/heads/main", GITHUB_ACTOR: reviewer.actor,
         GITHUB_TRIGGERING_ACTOR: reviewer.actor,
         GITHUB_REPOSITORY: REPOSITORY,
         GITHUB_RUN_ID: String(reviewer.runId),
@@ -260,7 +260,7 @@ test("the whole pilot ceremony runs by EXECUTION, from sealed batches to a sized
           "--output-dir", path.join(world.root, "commitment-untracked")
         ],
         {
-          GITHUB_ACTOR: reviewer.actor,
+          GITHUB_REF: "refs/heads/main", GITHUB_ACTOR: reviewer.actor,
           GITHUB_TRIGGERING_ACTOR: reviewer.actor,
           GITHUB_REPOSITORY: REPOSITORY,
           GITHUB_RUN_ID: "5999",

@@ -143,6 +143,15 @@ openssl pkey -in /secure/offline/pilot-label-reveal-private.pem -pubout \
   -out calibration/cname-uncloaking-2026-10-prevalence-pilot/label-sealing-public-key.pem
 ```
 
+Before staging the file, compare its complete contents with the public
+export. Stop on any discrepancy and keep the private key off the checkout.
+
+```bash
+set -euo pipefail
+PUB=calibration/cname-uncloaking-2026-10-prevalence-pilot/label-sealing-public-key.pem
+openssl pkey -in /secure/offline/pilot-label-reveal-private.pem -pubout | cmp -s - "$PUB"
+```
+
 Commit ONLY the public half. `.gitignore` ignores `*.pem` with a single
 exception for `calibration/*/label-sealing-public-key.pem`, so the public key
 commits normally and a stray private key in the same directory still cannot:

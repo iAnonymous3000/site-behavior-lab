@@ -94,6 +94,8 @@ if (!/^[a-z0-9][a-z0-9._/-]{0,499}\.json$/.test(sourcePath) || sourcePath.includ
 // ONE authenticated identity. The workflow checks this too; a producer that
 // trusted the workflow to have checked would be a producer that cannot be
 // tested on its own.
+const workflowRef = requiredEnv("GITHUB_REF");
+if (workflowRef !== "refs/heads/main") fail("GITHUB_REF must be refs/heads/main");
 const actor = requiredEnv("GITHUB_ACTOR").toLowerCase();
 const triggeringActor = requiredEnv("GITHUB_TRIGGERING_ACTOR").toLowerCase();
 if (actor !== triggeringActor) {
@@ -211,7 +213,7 @@ try {
     producer: {
       repository: requiredEnv("GITHUB_REPOSITORY"),
       workflowPath: CALIBRATION_V4_PILOT_LABEL_WORKFLOW_PATH,
-      workflowRef: "refs/heads/main",
+      workflowRef,
       runId: positiveIntegerEnv("GITHUB_RUN_ID"),
       runAttempt: positiveIntegerEnv("GITHUB_RUN_ATTEMPT"),
       headSha: requiredEnv("GITHUB_SHA").toLowerCase(),
