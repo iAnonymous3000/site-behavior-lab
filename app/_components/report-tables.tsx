@@ -10,7 +10,7 @@ import { detectionEvidenceForRun, detectionLabel, isSingleSignalWebglDetection, 
 import { isReviewedCookieName, isReviewedStorageKey } from "@/lib/public-name-policy";
 import { PRINT_ROW_CAPS } from "@/lib/print-row-caps";
 import { usePrintComplete } from "./print-mode";
-import { listOverflowCopy } from "@/lib/report-table-copy";
+import { listOverflowCopy, tableCoverage } from "@/lib/report-table-copy";
 import { CLAIM_ROWS_SHOWN } from "@/lib/claim-rows-link";
 import { buildDomainEvidenceTable, visitTimeScale } from "@/lib/domain-evidence-table";
 import {
@@ -191,7 +191,7 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
         <div className="table-wrap" role="region" aria-label="Domain evidence table" tabIndex={0}>
           <table className="a-ev">
             <caption className="visually-hidden">
-              Every domain this visit recorded, with its role, request count and catalog match.
+              {tableCoverage("domain", table.rows.length, table.matched)} Role, request count and catalog match by domain.
             </caption>
             <thead>
               <tr>
@@ -263,7 +263,7 @@ function DomainTable({ domains, facts }: { domains: DomainSummary[]; facts: RunF
               indication of what it holds, and `scope` is what lets a screen
               reader read a cell back with its column. */}
           <caption className="visually-hidden">
-            Every domain this visit recorded, with its role, request count and catalog match.
+            {tableCoverage("domain", shown.length, filtered.length)} Role, request count and catalog match by domain.
           </caption>
           <thead>
             {paperLimits.length > 0 && (
@@ -617,8 +617,7 @@ function RequestTable({
       >
         <table className={printComplete ? undefined : "a-ev a-log"}>
           <caption className="visually-hidden">
-            Every request row this visit retained, with its time, status, resource type, domain and
-            recorded provenance.
+            {tableCoverage("request", shown.length, filtered.length)} Request time, status, resource type, domain and recorded provenance.
           </caption>
           <RequestLogRows rows={shown} positions={positions} hasPhases={hasPhases} phaseLabels={phaseLabels}
             printVisit={printVisit} printComplete={printComplete} timeScale={timeScale}

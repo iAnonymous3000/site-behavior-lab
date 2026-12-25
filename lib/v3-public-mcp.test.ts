@@ -70,6 +70,9 @@ test("tools are read-only and refer to exactly the same dated evidence as the pu
   }
   assert.equal((await invoke("search", { query: "Does cdc.gov name Google Analytics?" })).results[0].id, "cdc-disclosure");
   assert.equal((await invoke("lookup", { domain: "www.cdc.gov" })).agency.root, "cdc.gov");
+  const { archive } = await invoke("lookup", { domain: "webmd.com" });
+  assert.equal(archive.count, 11);
+  assert.match(archive.limit, /count and latest date exclude corrected, superseded or withdrawn reports/);
 });
 
 test("a coverage gap never starts a visit or points to a similar site, and tool errors do not echo inputs", async () => {

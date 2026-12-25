@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { listOverflowCopy } from "./report-table-copy";
+import { listOverflowCopy, tableCoverage } from "./report-table-copy";
+
+test("evidence captions distinguish displayed rows from matching rows", () => {
+  assert.equal(tableCoverage("request", 80, 1000), "Showing the first 80 of 1,000 matching requests.");
+  assert.equal(tableCoverage("domain", 100, 105), "Showing the first 100 of 105 matching domains.");
+  assert.equal(tableCoverage("domain", 1, 1), "Showing 1 matching domain.");
+  assert.equal(tableCoverage("request", 0, 0), "Showing 0 matching requests.");
+});
 
 test("privacy-filtered overflow copy stays in-list while located lists name their destination", () => {
   assert.equal(listOverflowCopy(4, 4), null);

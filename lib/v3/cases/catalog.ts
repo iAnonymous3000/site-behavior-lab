@@ -3,7 +3,7 @@
  * Only records that passed the publishing checks can become documents. */
 import { proposal, proposalTool } from "./proposal";
 import { websiteOrigin } from "../online/protocol";
-import { history, lookup, manifestDigest, matchesDomain, publications, reviewEvents, reviewPath, sourceUrl, type Published } from "./library";
+import { archiveScope, history, lookup, manifestDigest, matchesDomain, publications, reviewEvents, reviewPath, sourceUrl, type Published } from "./library";
 import { cases, ledger, type EvidenceQuestion, type PublicCase } from "./questions";
 
 const base = "https://sitebehavior.org";
@@ -164,7 +164,7 @@ export function readPublicTool(name: string, args: Record<string, unknown>): Too
     baseline: report ? citation(report) : null,
     results: list.filter(x => matchesDomain(domain, x.domain)).map(asRef),
     archive: archive ? { date: archive.date, count: archive.count, url: base + archive.path + "/",
-      limit: "Earlier methods. Consult each report separately." } : null,
+      limit: "Earlier methods. Consult each report separately. " + archiveScope } : null,
     agency: federal ? { ...federal, limit: "Directory only. No permission or measurement is implied." } : null,
     ...(!report && { reason: gap, plan })
   } };

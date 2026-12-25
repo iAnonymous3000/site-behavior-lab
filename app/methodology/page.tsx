@@ -477,7 +477,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
-            that redirected the request, for aliases to known trackers. If a request carries the typing
+            that redirected the request, for aliases to known trackers. It checks at most 24 hosts
+            per visit, starting with the most HTTP requests. Hosts seen only over WebSockets
+            come last. The check is partial if any candidates remain unchecked.
+            If a request carries the typing
             test value to a subdomain whose alias check could not finish, the typing result is partial.
             From <code>sbl-v3.11.0</code>, the scanner also checks subdomains seen only in
             WebSocket traffic. A socket that exchanged messages adds no HTTP requests to the count.

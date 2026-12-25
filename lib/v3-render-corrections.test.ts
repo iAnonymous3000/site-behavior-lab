@@ -1033,7 +1033,7 @@ test("counts outside highlights are gated on load outcome and probe coverage acr
   assertPageMatchV3(partialViewHtml, /at least 5 cookies/);
   // Beacon KPI and Typing/CNAME/FP KPI must qualify partial counts with "at least"
   assertPageMatchV3(partialViewHtml, /at least 2<\/div><div class="kpiLabel">Analytics and ad platforms/);
-  for (const label of ["Typing test transmissions", "Tracking aliases", "Elevated fingerprinting signals"]) {
+  for (const label of ["Typing test transmissions", "Tracking aliases", "Elevated fingerprinting or replay signals"]) {
     assert.equal(kpiValueForLabelV3(partialViewHtml, label), "at least 1", label);
   }
 
@@ -1057,7 +1057,7 @@ test("counts outside highlights are gated on load outcome and probe coverage acr
     report: blockedReport
   });
   assertPageMatchV3(blockedViewHtml, /Not measured<\/div><div class="kpiLabel">Analytics and ad platforms/);
-  for (const label of ["Typing test transmissions", "Tracking aliases", "Elevated fingerprinting signals"]) {
+  for (const label of ["Typing test transmissions", "Tracking aliases", "Elevated fingerprinting or replay signals"]) {
     assert.equal(kpiValueForLabelV3(blockedViewHtml, label), "Not measured", label);
   }
   assertPageNoMatchV3(blockedViewHtml, />0 requests</);
@@ -1239,7 +1239,7 @@ test("shared CNAME tracking rule with exact www exclusion applies across summary
   assertPageMatchV3(viewHtml, /metrics\.shop\.example/);
   assertPageNoMatchV3(viewHtml, /consent\.shop\.example/);
   assert.equal(kpiValueForLabelV3(viewHtml, "Tracking aliases"), "2");
-  assert.equal(kpiValueForLabelV3(viewHtml, "Elevated fingerprinting signals"), "0");
+  assert.equal(kpiValueForLabelV3(viewHtml, "Elevated fingerprinting or replay signals"), "0");
 
   // 5. SARIF emits only the 2 tracking CNAME rows.
   const sarif = reportToSarifV3(report);
@@ -1995,7 +1995,7 @@ test("single bare WebGPU requestAdapter call is not treated as a high-severity f
   assertPageMatchV3(singleHtml, /Fingerprinting signals \(2\)/, "Privacy panel must count the 2 rows shown in its table");
   assertPageMatchV3(
     singleHtml,
-    />0<\/div><div class="kpiLabel">Elevated fingerprinting signals<\/div>/,
+    />0<\/div><div class="kpiLabel">Elevated fingerprinting or replay signals<\/div>/,
     "summary card must explicitly label Elevated FP and show 0 for telemetry-only entries"
   );
   assert.equal(
@@ -2020,7 +2020,7 @@ test("single bare WebGPU requestAdapter call is not treated as a high-severity f
     initialTab: "privacy-signals"
   });
   assertPageMatchV3(mixedFpHtml, /Fingerprinting signals \(3\)/, "Privacy panel must count all 3 rows rendered in the table");
-  assertPageMatchV3(mixedFpHtml, />1<\/div><div class="kpiLabel">Elevated fingerprinting signals<\/div>/);
+  assertPageMatchV3(mixedFpHtml, />1<\/div><div class="kpiLabel">Elevated fingerprinting or replay signals<\/div>/);
   assert.equal((mixedFpHtml.match(/<td>Elevated<\/td>/g) ?? []).length, 1);
   assert.equal((mixedFpHtml.match(/<td>Informational<\/td>/g) ?? []).length, 2);
 
@@ -5061,7 +5061,7 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
     );
     assert.equal(kpiValueForLabelV3(pageHtml, "Typing test transmissions"), "Withheld");
     assert.equal(kpiValueForLabelV3(pageHtml, "Tracking aliases"), "1");
-    assert.equal(kpiValueForLabelV3(pageHtml, "Elevated fingerprinting signals"), "Withheld");
+    assert.equal(kpiValueForLabelV3(pageHtml, "Elevated fingerprinting or replay signals"), "Withheld");
     assertPageMatchV3(pageHtml, /Fingerprinting signals \(Withheld\) · Typing test transmissions \(Withheld\)/);
     assertPageMatchV3(pageHtml, /Verification: withheld \(older or unrecognized scanner version\)/);
     assertPageMatchV3(pageHtml, /The typing test \(withheld\)/);
@@ -6513,7 +6513,7 @@ test("ReportViewV3 capitalizes Not tested in the typing KPI card and privacy-sig
   });
   assert.equal(kpiValueForLabelV3(html, "Typing test transmissions"), "Not tested");
   assert.equal(kpiValueForLabelV3(html, "Tracking aliases"), "0");
-  assert.equal(kpiValueForLabelV3(html, "Elevated fingerprinting signals"), "0");
+  assert.equal(kpiValueForLabelV3(html, "Elevated fingerprinting or replay signals"), "0");
   assertPageMatchV3(html, /Typing test transmissions \(Not tested\)/);
   assertPageNoMatchV3(html, /Typing test transmissions \(not tested\)/);
 });

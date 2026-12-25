@@ -20,6 +20,7 @@ export const publications: Published[] = index.items;
 export const manifestDigest = index.manifest;
 export const reviewEvents: Record<string, string[]> = index.reviewEvents;
 export const history = index.history;
+export const archiveScope = "The count and latest date exclude corrected, superseded or withdrawn reports. The site page also lists those reports.";
 export const federalCount = Object.keys(directory.roots).length;
 export const sourceUrl = (entry: Pick<Published, "id" | "revision">) =>
   entry.revision ? sourceAt(entry.revision, "public/v3/reports/" + entry.id + ".json")

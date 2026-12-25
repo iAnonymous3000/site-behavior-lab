@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { scanPrefillHref } from "@/lib/scan-prefill";
 import { websiteOrigin } from "@/lib/v3/online/protocol";
 import { cases, ledger } from "@/lib/v3/cases/questions";
-import { federalCount, history, lookup, publications, sourceUrl, type CaseRows, type Published } from "@/lib/v3/cases/library";
+import { archiveScope, federalCount, history, lookup, publications, sourceUrl, type CaseRows, type Published } from "@/lib/v3/cases/library";
 import { publishedReportLink } from "@/lib/v3/client-urls";
 import { LIVE_SCAN_API_BASE, STATIC_EXPORT, LIVE_SCAN_ENABLED } from "../client-runtime";
 import { ReviewCards } from "./review-card";
@@ -146,7 +146,7 @@ export function PublicLookup({ origin, base, rows }: { origin: string; base: str
     {archive && <div className={c.directory}>
       <strong>Historical evidence · {archive.domain}</strong>
       <p><a href={base + archive.path + "/"}>Browse {archive.count} archived {archive.count === 1 ? "visit" : "visits"}</a> · Latest {archive.date.slice(0, 10)} UTC.</p>
-      <p className={s.muted}>The archive uses earlier methods. Check individual visit limits before drawing conclusions about present behavior.</p>
+      <p className={s.muted}>{archiveScope} The archive uses earlier methods. Check individual visit limits before drawing conclusions about present behavior.</p>
     </div>}
     {!report && <article>
       <h2>What you can still check</h2>

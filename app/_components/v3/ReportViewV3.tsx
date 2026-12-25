@@ -758,8 +758,8 @@ export function ReportViewV3({
           <div className={styles.kpiValue}>
             {formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}
           </div>
-          <div className={styles.kpiLabel}>Elevated fingerprinting signals</div>
-          <div className={styles.kpiSub}>Types of browser activity that can help distinguish visitors.</div>
+          <div className={styles.kpiLabel}>Elevated fingerprinting or replay signals</div>
+          <div className={styles.kpiSub}>Activity that can distinguish browsers or monitor page changes for possible session replay.</div>
         </div>
       </section>
 

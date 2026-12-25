@@ -88,7 +88,7 @@ export default function AboutPage() {
           </li>
           <li>
           <strong>State the conditions.</strong> Current Node reports record the browser and scanner versions,
-          viewport, timezone, locale, privacy signals and tracker catalog used. Older reports may not contain
+          device type, timezone, locale, privacy signals and tracker catalog used. Older reports may not contain
           every version field; the viewer labels those fields as not recorded instead of filling them in later.
           </li>
           <li>
