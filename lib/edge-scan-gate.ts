@@ -161,9 +161,6 @@ export function scanTokenCost(payload: ComparisonModeFlags): ScanTokenCost {
   return comparisonModeCount(payload) > 0 || payload.check === SCROLL_CHECK_REQUEST_VALUE ? 2 : 1;
 }
 
-/** The one public sentence for a body naming more than one comparison axis. */
-export const MULTIPLE_COMPARISON_MODES_MESSAGE = "Choose one comparison mode.";
-
 export type PublicScanGateStatus = {
   authenticated: boolean;
   openAccess: boolean;

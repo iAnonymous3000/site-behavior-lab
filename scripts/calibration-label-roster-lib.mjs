@@ -1,6 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import {
   CALIBRATION_LABEL_SEALING_ALGORITHM,
   CALIBRATION_LABEL_WORKFLOW_PATH,
@@ -10,7 +8,6 @@ import {
   validateCalibrationLabelCommitment
 } from "./calibration-study-lib.mjs";
 import { calibrationCommitmentCiphertextSha256 } from "./calibration-label-source-envelope-lib.mjs";
-import { readCalibrationSingleJsonArtifact } from "./calibration-study-archive-lib.mjs";
 
 export const CALIBRATION_LABEL_ROSTER_AUTHORIZATION_KIND =
   "site-behavior-detector-calibration-label-roster-authorization";
@@ -801,142 +798,6 @@ export function validateCalibrationLabelRosterGithubMetadata(input) {
   };
 }
 
-export function fetchCalibrationLabelRosterRuns(
-  repository = REPOSITORY
-) {
-  if (repository !== REPOSITORY) {
-    throw new Error("calibration roster runs must come from the governed repository");
-  }
-  const pages = ghJson(
-    `repos/${repository}/actions/workflows/calibration-label-roster.yml/runs?branch=main&event=workflow_dispatch&per_page=100`,
-    ["--paginate", "--slurp"]
-  );
-  if (!Array.isArray(pages) || pages.length < 1) {
-    throw new Error("calibration roster run enumeration returned no pages");
-  }
-  const runs = [];
-  const ids = new Set();
-  for (const [index, page] of pages.entries()) {
-    requireRecord(page, `calibration roster run page[${index}]`);
-    if (!Array.isArray(page.workflow_runs)) {
-      throw new Error(
-        `calibration roster run page[${index}] is missing workflow_runs`
-      );
-    }
-    for (const run of page.workflow_runs) {
-      if (!Number.isSafeInteger(run?.id) || ids.has(run.id)) {
-        throw new Error("calibration roster run enumeration repeats an invalid run");
-      }
-      ids.add(run.id);
-      runs.push(run);
-    }
-  }
-  if (runs.length > 100_000) {
-    throw new Error("calibration roster run enumeration exceeds the review bound");
-  }
-  return runs;
-}
-
-export function fetchAuthenticatedCalibrationLabelRoster(input) {
-  if ((input.repository ?? REPOSITORY) !== REPOSITORY) {
-    throw new Error("calibration roster must come from the governed repository");
-  }
-  const repository = REPOSITORY;
-  const run =
-    input.run ??
-    ghJson(
-      `repos/${repository}/actions/runs/${positiveInteger(input.runId, "roster run id")}`
-    );
-  const artifactName = calibrationLabelRosterArtifactName(
-    input.studyId,
-    input.runId,
-    input.runAttempt
-  );
-  const artifacts = ghJson(
-    `repos/${repository}/actions/runs/${input.runId}/artifacts`,
-    ["-f", `name=${artifactName}`, "-f", "per_page=100"]
-  );
-  const metadata = validateCalibrationLabelRosterGithubMetadata({
-    ...input,
-    run,
-    artifacts
-  });
-  const runs = fetchCalibrationLabelRosterRuns(repository);
-  const selectionSnapshot = assertUniqueCalibrationLabelRosterRun({
-    runs,
-    studyId: input.studyId,
-    candidateCommit: input.candidateCommit,
-    carrierCommit: input.carrierCommit,
-    caseInputRootSha256: input.caseInputRootSha256,
-    selectedRunId: metadata.runId,
-    allowInProgress: input.allowInProgress === true
-  });
-
-  mkdirSync(input.scratchDir, { recursive: false, mode: 0o700 });
-  const archivePath = path.join(input.scratchDir, "roster.zip");
-  const archive = ghBytes(
-    `repos/${repository}/actions/artifacts/${metadata.artifactId}/zip`
-  );
-  writeFileSync(archivePath, archive, { flag: "wx", mode: 0o600 });
-  const parsed = readCalibrationSingleJsonArtifact({
-    archivePath,
-    archiveSha256: metadata.archiveSha256,
-    archiveBytes: metadata.archiveBytes,
-    memberName: "roster.json",
-    maximumBytes: 32 * 1024 * 1024,
-    label: "calibration label roster authorization"
-  });
-  const roster = validateCalibrationLabelRosterAuthorization(
-    parsed.value,
-    {
-      studyId: input.studyId,
-      detector: input.detector,
-      candidateCommit: input.candidateCommit,
-      carrierCommit: input.carrierCommit,
-      labelSealingKey: input.labelSealingKey,
-      producer: {
-        repository,
-        workflowPath: CALIBRATION_LABEL_ROSTER_WORKFLOW_PATH,
-        workflowRef: "refs/heads/main",
-        runId: metadata.runId,
-        runAttempt: metadata.runAttempt,
-        headSha: metadata.headSha,
-        actor: metadata.actor,
-        triggeringActor: metadata.triggeringActor
-      },
-      authorization: {
-        nonce: input.authorizationNonce,
-        acquisitionWorkflowPath: CALIBRATION_ACQUISITION_WORKFLOW_PATH,
-        authorizedRunAttempt: 1,
-        caseInputRootSha256: input.caseInputRootSha256
-      }
-    }
-  );
-  if (parsed.text !== canonicalPrettyJson(roster)) {
-    throw new Error("calibration roster authorization is not canonical JSON");
-  }
-  if (
-    roster.authenticatedCommitments.some(
-      (commitment) =>
-        Date.parse(commitment.createdAt) >=
-          Date.parse(metadata.runStartedAt) ||
-        Date.parse(commitment.createdAt) >=
-          Date.parse(metadata.artifactCreatedAt)
-    )
-  ) {
-    throw new Error(
-      "every authenticated label commitment must predate the roster run and artifact"
-    );
-  }
-  return {
-    metadata,
-    roster,
-    text: parsed.text,
-    sha256: sha256Hex(parsed.text),
-    selectionSnapshot
-  };
-}
-
 function commitmentSummaryArray(value, identity) {
   if (
     !Array.isArray(value) ||
@@ -1466,27 +1327,6 @@ function ghJson(endpoint, extraArguments = []) {
   } catch {
     throw new Error(`GitHub API returned malformed JSON for ${endpoint}`);
   }
-}
-
-function ghBytes(endpoint) {
-  return execFileSync(
-    "gh",
-    [
-      "api",
-      "--method",
-      "GET",
-      "-H",
-      "Accept: application/vnd.github+json",
-      "-H",
-      "X-GitHub-Api-Version: 2022-11-28",
-      endpoint
-    ],
-    {
-      encoding: "buffer",
-      maxBuffer: MAX_ROSTER_ARCHIVE_BYTES,
-      stdio: ["ignore", "pipe", "inherit"]
-    }
-  );
 }
 
 function artifactPath(value, label) {

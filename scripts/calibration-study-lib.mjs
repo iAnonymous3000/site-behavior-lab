@@ -70,12 +70,10 @@ export const CALIBRATION_RUNTIME_RECEIPT_KIND =
   "site-behavior-detector-calibration-runtime-receipt";
 export const CALIBRATION_LABELS_MANIFEST_KIND =
   "site-behavior-detector-calibration-labels-manifest";
-export const CALIBRATION_LABEL_COMMITMENT_KIND =
+const CALIBRATION_LABEL_COMMITMENT_KIND =
   "site-behavior-detector-calibration-label-commitment";
 export const CALIBRATION_LABEL_BATCH_SOURCE_KIND =
   "site-behavior-detector-calibration-label-batch-source";
-export const CALIBRATION_LABEL_SOURCES_KIND =
-  "site-behavior-detector-calibration-label-sources";
 export const CALIBRATION_LABEL_WORKFLOW_PATH =
   ".github/workflows/calibration-label-batch.yml";
 
@@ -831,51 +829,6 @@ export function assertCalibrationDecisionApproved(
     decidedBy: decision.decidedBy,
     decidedAt
   };
-}
-
-export function assertCalibrationWorkflowPreflight(input) {
-  const candidate = requireFullSha(input.candidateCommit, "candidate commit");
-  const carrier = requireFullSha(input.carrierCommit, "carrier commit");
-  const eventCommit = requireFullSha(input.eventCommit, "Actions head commit");
-  require(candidate === input.binding?.candidateCommit, "requested candidate does not match the verified measurement binding");
-  require(carrier === input.binding?.carrierCommit, "requested carrier does not match the verified measurement binding");
-  require(eventCommit === carrier, "Actions head must equal the verified evidence carrier");
-  require(
-    Array.isArray(input.binding?.acceptedProducerCommits) &&
-      input.binding.acceptedProducerCommits.includes(carrier),
-    "Actions head is not an accepted evidence producer commit"
-  );
-  require(
-    input.measurementFreeze === "1",
-    "SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE must be exactly 1"
-  );
-  if (input.phase === "acquisition") {
-    require(
-      input.runnerEnvironment === "self-hosted",
-      "calibration acquisition requires a controlled self-hosted runner"
-    );
-  } else {
-    require(
-      input.phase === "dispatch",
-      "calibration preflight phase must be dispatch or acquisition"
-    );
-  }
-  const runnerLabel = requireText(input.runnerLabel, "controlled runner label", 200);
-  require(
-    runnerLabel !== "ubuntu-latest" && runnerLabel !== "self-hosted",
-    "controlled runner label must be a dedicated custom label"
-  );
-  require(
-    input.egressIdentity === "controlled-self-hosted",
-    "calibration acquisition requires SCANNER_EGRESS=controlled-self-hosted"
-  );
-  const egressRegion = requireText(input.egressRegion, "controlled egress region", 200);
-  require(egressRegion.toLowerCase() !== "unknown", "controlled egress region cannot be unknown");
-  require(
-    input.egressAttested === "1",
-    "FEATURED_R2_EGRESS_ATTESTED must be exactly 1"
-  );
-  return { candidateCommit: candidate, carrierCommit: carrier, runnerLabel, egressRegion };
 }
 
 export function validateCalibrationCaseInputs(input) {

@@ -2,8 +2,6 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
-  CALIBRATION_LABEL_COMMITMENT_KIND,
-  CALIBRATION_LABEL_SOURCES_KIND,
   CALIBRATION_LABEL_WORKFLOW_PATH,
   canonicalPrettyJson,
   canonicalizeCalibrationValue,
@@ -25,98 +23,7 @@ const REPOSITORY = "iAnonymous3000/site-behavior-lab";
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const LOGIN = /^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}(?<!-)$/;
-const MAX_COMMITMENTS = 11;
 const LABEL_SET_DOMAIN = "site-behavior-calibration-label-set-v1";
-
-export function validateCalibrationLabelSources(value, candidate) {
-  requireRecord(value, "calibration label sources");
-  exactKeys(
-    value,
-    [
-      "schemaVersion",
-      "artifactKind",
-      "studyId",
-      "detector",
-      "candidateCommit",
-      "commitments"
-    ],
-    "calibration label sources"
-  );
-  if (
-    value.schemaVersion !== 2 ||
-    value.artifactKind !== CALIBRATION_LABEL_SOURCES_KIND ||
-    value.studyId !== candidate.studyId ||
-    value.detector !== candidate.detector ||
-    !FULL_SHA.test(value.candidateCommit) ||
-    !Array.isArray(value.commitments) ||
-    value.commitments.length < 3 ||
-    value.commitments.length > MAX_COMMITMENTS
-  ) {
-    throw new Error(
-      "calibration label sources identity or commitment count is invalid"
-    );
-  }
-  const commitments = [];
-  let prior = "";
-  const artifactIds = new Set();
-  for (const [index, raw] of value.commitments.entries()) {
-    const label = `calibration label sources commitments[${index}]`;
-    requireRecord(raw, label);
-    exactKeys(
-      raw,
-      ["role", "runId", "runAttempt", "artifactId", "archiveSha256"],
-      label
-    );
-    if (raw.role !== "labeler" && raw.role !== "tiebreaker") {
-      throw new Error(`${label}.role is invalid`);
-    }
-    const runId = positiveInteger(raw.runId, `${label}.runId`);
-    const runAttempt = positiveInteger(raw.runAttempt, `${label}.runAttempt`);
-    const artifactId = positiveInteger(raw.artifactId, `${label}.artifactId`);
-    const archiveSha256 = digest(raw.archiveSha256, `${label}.archiveSha256`);
-    if (runAttempt > 100 || artifactIds.has(artifactId)) {
-      throw new Error(`${label} repeats an artifact or exceeds the attempt bound`);
-    }
-    artifactIds.add(artifactId);
-    const key = `${raw.role === "labeler" ? "0" : "1"}:${String(runId).padStart(20, "0")}:${String(runAttempt).padStart(3, "0")}:${String(artifactId).padStart(20, "0")}`;
-    if (key.localeCompare(prior) <= 0) {
-      throw new Error(
-        "calibration label source commitments must be unique and canonically sorted"
-      );
-    }
-    prior = key;
-    commitments.push({
-      role: raw.role,
-      runId,
-      runAttempt,
-      artifactId,
-      archiveSha256
-    });
-  }
-  const labelers = commitments.filter(
-    (commitment) => commitment.role === "labeler"
-  );
-  const tiebreakers = commitments.filter(
-    (commitment) => commitment.role === "tiebreaker"
-  );
-  if (
-    labelers.length < 2 ||
-    labelers.length > 10 ||
-    tiebreakers.length !== 1
-  ) {
-    throw new Error(
-      "calibration label sources require 2 through 10 labelers and exactly one blind tiebreaker"
-    );
-  }
-  return {
-    schemaVersion: 2,
-    artifactKind: CALIBRATION_LABEL_SOURCES_KIND,
-    studyId: candidate.studyId,
-    detector: candidate.detector,
-    candidateCommit: value.candidateCommit,
-    commitments
-  };
-}
 
 export function validateCalibrationLabelCommitmentGithubMetadata(input) {
   const coordinate = input.coordinate;

@@ -38,16 +38,13 @@ const ROOTS = [
 // export is deleted; the test below fails on an entry that is no longer dead.
 const DEFERRED_FOR_MAINTAINER = new Set([
   "lib/fv-worker-model-replay.ts: A_DETACH_LEAVES_THE_HOLD_BOUND_RUNNING",
-  "lib/fv-worker-model-replay.ts: underReplayClock",
   "lib/fv-worker-model-replay.ts: aRealTimerSetAndCleared",
   "lib/fv-worker-model-replay.ts: DedicatedReplay",
-  "lib/fv-worker-model.ts: realCodeHearsStep",
   "lib/fv-worker-model.ts: wholeOutput",
   "lib/fv-worker-model.ts: inputAutomaton",
   "lib/fv-worker-model.ts: inputSequences",
   "lib/fv-worker-model.ts: countInputSequences",
   "lib/fv-worker-model.ts: inputCover",
-  "lib/fv-worker-model.ts: STREAM_WORLD_PREFIX",
   "lib/fv-worker-model.ts: DedicatedWorkerModel",
   "lib/measurement-candidate-binding.ts: MEASUREMENT_AA_PRODUCER_WORKFLOW",
   "scripts/archive-deployment-records.mjs: keptRecordProblems",
