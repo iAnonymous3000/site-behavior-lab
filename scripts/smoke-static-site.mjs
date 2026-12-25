@@ -637,6 +637,22 @@ async function main() {
         statusSnapshot.aggregateSiteDates.length !== statusSnapshot.siteCount) {
       fail("status snapshot does not describe this exact static artifact and its measured sites");
     }
+    // The exported and hydrated pages must show the same UTC minute, even
+    // when the browser and build machine have different locale conventions.
+    const stamp = new Date(statusSnapshot.latestAggregateEvidence).toISOString();
+    const archiveDate = `${stamp.slice(0, 10)} ${stamp.slice(11, 16)} UTC`;
+    const checkArchiveDate = async (view) => {
+      const displayed = await view.locator("#archive-status .status-value").innerText();
+      if (displayed !== archiveDate) fail(`archive time: expected ${archiveDate}, got ${displayed}`);
+    };
+    const staticStatus = await browser.newPage({ javaScriptEnabled: false });
+    try {
+      await installScannerFixture(staticStatus.context());
+      await staticStatus.goto(`${baseUrl}/status/`);
+      await checkArchiveDate(staticStatus);
+    } finally {
+      await staticStatus.close();
+    }
     // Playwright installs its clock for the entire context.
     const statusContext = await browser.newContext({ locale: "en-US" });
     await installScannerFixture(statusContext);
@@ -664,10 +680,7 @@ async function main() {
     await expectText(statusPage.locator('[aria-labelledby="archive-heading"]'), "This benchmark has no refresh schedule");
     await expectText(statusPage.locator('a[href="#v3-corpus-status"]'), "Published v3 scans");
     await expectText(archiveCard.locator(".state-archived"), "Archived");
-    const archiveDate = new Date(statusSnapshot.latestAggregateEvidence).toLocaleString("en-US", {
-      dateStyle: "medium", timeStyle: "short", timeZone: "UTC"
-    }) + " UTC";
-    await expectText(archiveCard.locator(".status-value"), archiveDate);
+    await checkArchiveDate(statusPage);
     if (/\d+ current, \d+ stale/i.test(await archiveCard.innerText())) fail("archive was given active freshness counts");
     await statusPage.route(statusSnapshotUrl, (route) => route.fulfill({ json: { ...statusSnapshot, latestAggregateEvidence: null } }));
     await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -682,7 +695,7 @@ async function main() {
     await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await v3Card.locator(".state-unknown").waitFor({ timeout: 10_000 });
     await expectText(archiveCard.locator(".status-badge"), "Unknown");
-    await expectText(archiveCard.locator(".status-value"), archiveDate);
+    await checkArchiveDate(statusPage);
     await expectText(v3Card, `0 current, 0 stale, ${v3Status.siteCount} unknown`);
     await expectText(v3Card, v3Status.manifestSha256.slice(0, 12));
     await statusPage.unroute(statusSnapshotUrl);
