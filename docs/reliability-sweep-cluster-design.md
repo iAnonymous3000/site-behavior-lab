@@ -10,6 +10,9 @@ designation again and names the live study; read it first.
 
 ## Restart (2026-10-02): the live study is cname-uncloaking-2026-10
 
+> **December 25, 2026 update.** Collection is stopped. The final status
+> entry in this section supersedes the October build instructions.
+
 Recorded by owner decision on 2026-10-02, before any restarted round exists
 and before any pilot label exists. Where this section and the rest of the
 document disagree, this section wins; everything it does not change stands.
@@ -360,6 +363,23 @@ under the definition above.
   definition, so the universe, the pilot set, the provenance, the seed, and
   every digest above are unchanged.
 
+**R3 evidence limit, December 25, 2026.** The exclusion calculation
+covers visits recorded in the repository. It does not read the August
+round artifact held outside it. The two committed universe records have
+identical source and category hashes. October removed seven cases. Of the
+100 October pilot sites, 97 belonged to the August pool. Of the 2,255
+October pool sites, 2,159 belonged to that pool. These counts follow from
+the two pilot sets, the exclusions and the declared disjoint partitions.
+Three sites occur in both pilots and one August pilot site was removed.
+
+Among the eight names in R3, outbrain.com, bbc.co.uk, foxbusiness.com,
+ap.org, inquirer.com and cbsnews.com were in the August pool. Membership
+does not establish which pages loaded. The August record gives only
+1,126 valid loads across 2,262 cases here. Before a restart, the owner
+needs to reconcile the external record and document whether the overlap
+is acceptable for the study or a new draw is necessary. No choice or
+new sample is recorded by this note.
+
 Every answer class, and how the restarted rounds handle it. A row is
 recorded only while the egress probe after the answer succeeds and the
 scan's clocks agree; any answer, a report included, stops the round
@@ -537,6 +557,16 @@ that commit with the server built fresh from it. The projection's output
 for every other visit is unchanged: the fix only orders the list, and a
 test now enumerates every subset of the six families.
 
+**Collection stopped, December 25, 2026 status.** The
+[October audit](audit-2026-10-17.md) records another attempt that stopped
+at case 1,364 on `7e761290`. Its `dns-cname-chain@5` could end at three
+lookups and treat an unfinished chain as complete. The
+[CNAME correction](calibration-cname-uncloaking-design.md) in `ac79ce96`
+introduced `@6`. No collection build is active. A restart needs the
+owner's new commit selection with the corrected measurement, a working
+collection route and a decision on R3 overlap. Do not assemble stopped
+attempts or continue the old round.
+
 ## Why two passes were not enough
 
 The adopted censoring decision sizes per-detector policies from a defensible
@@ -599,7 +629,7 @@ parameters, so a stranger can recompute every number.
 **Collect fails closed.** A round records a row only for a report; for
 the scanner's declared failure to measure the target, a site row
 (`target-unreachable`, `private-target`, `page-load-timeout`, and, under
-the 2026-10-03 owner rulings, `page-load-failed`, `host-lookup-timeout`,
+the 2026-10-03 owner rulings, `page-load-failed`, `page-is-download`, `host-lookup-timeout`,
 `public-suffix-target`, `generalized-tenant-target`,
 `address-fanout-target` and `unnameable-subject-target`); or for the
 scanner losing a measurement it made, a lost row

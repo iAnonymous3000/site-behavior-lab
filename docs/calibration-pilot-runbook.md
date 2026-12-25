@@ -4,6 +4,12 @@
 
 ## Restarted study (2026-10): this identity supersedes the 2026-08 one
 
+> **Collection stopped.** The October attempt on `7e761290` stopped at
+> case 1,364 and used an older CNAME measurement. The
+> [restart record](reliability-sweep-cluster-design.md) identifies the
+> missing build decision and the prior sample overlap. No replacement
+> collection build has been selected here.
+
 On 2026-10-02 the owner restarted the step-5 reliability sweep. The 2026-08
 universe admitted seven development-visited frame domains, because its
 builder never read several repository surfaces that record visits; commit
