@@ -19,6 +19,10 @@ from those inputs. The current reader separates a repeated event ID from a
 changed one, verifies the default before highlighting a signal difference,
 and reports readback on reopening separately from traffic.
 
+Version 2 checks the form media type when reading ad fields sent by page
+and frame requests. The recorder discards headers and field values. A
+missing field in a version 1 form submission may reflect the old recorder.
+
 Version 2 retains nonstandard HTTP statuses and explicitly recorded
 browser policy blocks. Failed resolution or restricted proxy coverage
 can withhold comparisons. A redirected non-document, non-GA4 row remains

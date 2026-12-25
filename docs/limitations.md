@@ -750,6 +750,14 @@ Snap, Pinterest, Meta and TikTok field variants were tested with controlled
 messages. These checks cannot establish which formats are in active use.
 A matching request format on an unrelated host cannot establish forwarding.
 
+From `sbl-v3.33.0`, unrecognized event or contact structures in TikTok,
+Snap and Adobe Web SDK messages limit field coverage. Older summaries
+cannot establish that the entire message was read. Readers keep positive
+fields and withhold a clean result. X purchase labels now require a positive
+decimal amount or quantity. Older reports cannot distinguish those inputs
+from other numeric spellings, so readers withhold that label. A matched
+request does not establish that anyone bought anything.
+
 At more than 256 unique consent signals for a platform and host, coverage
 becomes partial. The scanner retains the latest message for each distinct
 combination of consent states. This preserves competing states after the

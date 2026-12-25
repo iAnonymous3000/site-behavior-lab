@@ -445,7 +445,7 @@ for (const [platform, endpoint, fields, event, fallback] of pixelCases) {
     report.leadArm.beacons[0].events = [fallback, ...retained];
     const recorded = structuredClone(report);
     const view = toPublicScanReportV3(report, "display").leadArm.beacons[0];
-    assert.deepEqual(view.events, retained);
+    assert.deepEqual(view.events, platform === "X" ? [] : retained);
     assert.equal(view.requests, 1);
     assert.deepEqual(toPublicScanReportV3(report, "json").leadArm.beacons[0].events, [fallback, ...retained]);
     assert.deepEqual(report, recorded);
@@ -848,5 +848,73 @@ test("a bare Snap request and unsafe event names never invent a page visit", () 
     const [row] = summarizeBeaconEventsV3([hit(endpoint + "?event=" + encodeURIComponent("private@example.test"))]);
     assert.deepEqual(row.events, ["custom event"]);
     assert.doesNotMatch(JSON.stringify(row), /private/);
+  }
+});
+
+test("unreadable event and identity structures cannot earn a clean contact verdict", () => {
+  const tok = "https://analytics.tiktok.com/api/v2/pixel";
+  const snap = "https://tr.snapchat.com/p";
+  const sdk = adobeHost + "/ee/v2/collect";
+  const verdict = (url: string, body: unknown) => pixelVerdict({
+    ...mixpanel, url, method: "POST", contentType: "application/json", postData: JSON.stringify(body)
+  });
+  const opaque = (url: string, body: unknown) => {
+    const row = verdict(url, body);
+    assert.equal(row.complete, false);
+    assert.equal(row.decision, "insufficient-evidence");
+    assert.deepEqual(row.ids, []);
+  };
+  for (const body of [
+    {}, { foo: 1 }, { event: "Purchase", batch: {} }, { event: "Purchase", context: "opaque" },
+    { event: "Purchase", context: { user: ["value"] } },
+    { batch: [{ batch: [{ batch: [{ event: "Purchase" }] }] }] },
+    ...[[], "unknown", { email: 1 }, { email: {} }, { phone: [["value"]] }].map(user => ({ event: "Purchase", user }))
+  ]) opaque(tok, body);
+  for (const body of [{}, { other: 1 }, { ev: "PURCHASE", user: { email } }, { u_hem: {} }]) opaque(snap, body);
+  for (const item of [{}, { xdm: null }, { xdm: { identityMap: [] } },
+    { xdm: { identityMap: { email: "opaque" } } }, { xdm: { identityMap: { email: [{ id: 3 }] } } }]) {
+    opaque(sdk, { events: [item] });
+  }
+  assert.equal(verdict(sdk, { events: [] }).decision, "pass");
+  for (const row of [
+    verdict(tok, { batch: [{ event: "Purchase", user: { email } }, {}] }),
+    verdict(snap, { ev: "PURCHASE", u_hem: email, user: {} }),
+    verdict(sdk, { events: [adobeEvent(email), {}] })
+  ]) {
+    assert.deepEqual(row.ids, ["email"]);
+    assert.equal(row.complete, false);
+    assert.equal(row.decision, "policy-violation");
+  }
+});
+
+test("X order fields require the same positive decimal spelling in both generations", () => {
+  for (const key of ["tw_sale_amount", "tw_order_quantity"]) {
+    for (const raw of ["", "0", "0.00", "-1", "not-a-number", "Infinity", "0x10", "0b1", "1e9", "1", ".50", "49.99"]) {
+      const url = "https://analytics.twitter.com/i/adsct?" + new URLSearchParams({ [key]: raw });
+      const [row] = summarizeBeaconEventsV3([hit(url)]);
+      assert.deepEqual(row.events, ["1", ".50", "49.99"].includes(raw) ? ["Purchase"] : []);
+    }
+  }
+});
+
+test("older body summaries cannot clear contact checks", () => {
+  for (const [url, body] of [
+    ["https://analytics.tiktok.com/api/v2/pixel", { event: "Purchase" }],
+    ["https://tr.snapchat.com/p", { ev: "PURCHASE" }],
+    [adobeHost + "/ee/v2/collect", { events: [{ xdm: { eventType: "view" } }] }]
+  ] as const) {
+    const rows = summarizeBeaconEventsV3([{
+      ...mixpanel, url, contentType: "application/json", postData: JSON.stringify(body)
+    }]);
+    const report = visit(rows, coverage(rows).beacons, url);
+    const gate = () => evaluatePolicyGatesV3(report, null, ["beacon-pii"]).decisions[0].kind;
+    report.provenance.scannerVersion = "sbl-v3.33.0";
+    assert.equal(gate(), "pass");
+    report.provenance.scannerVersion = "sbl-v3.32.0";
+    assert.equal(gate(), "insufficient-evidence");
+    assert.equal(toPublicScanReportV3(report, "display").leadArm.beacons[0].complete, false);
+    assert.equal(rows[0].complete, true);
+    rows[0].identifierCategories = ["email"];
+    assert.equal(gate(), "policy-violation");
   }
 });

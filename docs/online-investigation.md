@@ -287,6 +287,11 @@ their page-label comparison and cannot establish a verified scanner region.
   combined limit. Their benefits category can include generic application IDs.
   Discovery accepts notice names with a short version or year suffix. It
   still skips account links, parameters and identifiers.
+- Version 7 uses the form media type for page and frame submissions, then
+  discards the headers and values. Both views recognize the same Google Ads
+  routes, including remarketing posts and conversion paths on DoubleClick
+  subdomains. Earlier versions can miss these requests or their fields.
+  A path match describes a request. It cannot confirm a sale or ad targeting.
 - A consent default limited to a region leaves the corresponding state
   unknown unless an explicit update establishes it. Earlier snapshots can
   reflect a region-specific command that did not apply to the visitor.

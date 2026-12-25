@@ -337,3 +337,25 @@ test("a stop during the second page retains the first response, with every unvis
   assert.equal(rest.length, 11);
   for (const row of rest) assert.deepEqual(row.gaps, ["closed"]);
 });
+
+test("journey form evidence needs an unambiguous content type and keeps no cleartext", () => {
+  const record = (headers?: Record<string,string>) => {
+    const aliases = new ProfileAliases();
+    const decoded: unknown[] = [];
+    const row = reduceRequest({
+      method: "POST", url: "https://ad.doubleclick.net/pagead/conversion/123/",
+      postData: "email=synthetic-private-value", hasPostData: true, headers
+    }, 1, 0, false, "example.org", aliases, settings().settings, null,
+      (_, format, fields, complete) => decoded.push([format, fields, complete]));
+    aliases.dispose();
+    assert.doesNotMatch(JSON.stringify({ row, decoded }), /synthetic-private-value|sensitive-header|urlencoded/);
+    return decoded;
+  };
+  const form = "application/x-www-form-urlencoded";
+  assert.deepEqual(record({ "Content-Type": form, Cookie: "sensitive-header" }), [["google-ads", ["email"], true]]);
+  const ambiguous: (Record<string, string> | undefined)[] = [undefined, { "content-type": "text/plain" },
+    { "CONTENT-TYPE": form, "content-type": "application/json" }];
+  for (const headers of ambiguous) {
+    assert.deepEqual(record(headers), [["google-ads", [], false]]);
+  }
+});

@@ -32,6 +32,7 @@ import { carriedRefusal, preferenceState, readPreference } from "./v3/online/con
 import { allowedLanding, chooseDocument, directoryNotice, localeLanding, publicPath, type Purpose } from "./v3/online/discovery";
 import { digest as studyDigest, openBundle, openDownload, readCase, seal } from "./v3/online/evidence";
 import { captureFlows, classifyFields, measurementRoute, routeOf } from "./v3/online/flows";
+import { decodeBeaconRequestV3 } from "./v3/probes/beacons";
 import { newReview, type Flow } from "./v3/online/review";
 import { captureInitiators } from "./v3/online/initiators";
 import { keyFingerprint, makeClaim } from "./v3/online/signature";
@@ -2436,7 +2437,7 @@ test("a positive diagnostic signal visit qualifies visitor advice without changi
   assert.ok(report.visitor!.refs.some(r => !!r.sample.diagnostic));
 });
 
-test("a stalled redirected frame cannot discard settled frame headers, requests or beacon positions", async () => {
+function traceFixture() {
   const context = new EventEmitter();
   const cdp = Object.assign(new EventEmitter(), {
     send: async (key: string) => key === "Performance.getMetrics" ? { metrics: [{ name: "Timestamp", value: 1 }] }
@@ -2444,6 +2445,57 @@ test("a stalled redirected frame cannot discard settled frame headers, requests 
   });
   const page = Object.assign(new EventEmitter(), { context: () => Object.assign(context, { newCDPSession: async () => cdp }),
     mainFrame: () => ({}), evaluate: async () => [] });
+  return { context, cdp, page };
+}
+
+test("Ads path recognition agrees between the flow list and the beacon decoder", () => {
+  for (const [url, method, route] of [
+    ["https://www.google.com/rmkt/collect/123/", "POST", "ads-remarketing"],
+    ["https://ad.doubleclick.net/pagead/conversion/123/", "GET", "ads-conversion"],
+    ["https://ad.doubleclick.net/pagead/1p-conversion/123", "POST", "ads-conversion"],
+    ["https://www.googleadservices.com/pagead/viewthroughconversion/123/", "GET", "ads-remarketing"],
+    ["https://www.google.com/pagead/1p-user-list/123/", "GET", "ads-remarketing"],
+    ["https://www.google.com/rmkt/collect/123/", "GET", "other"],
+    ["https://nondoubleclick.net/pagead/conversion/123/", "GET", "other"]
+  ] as const) {
+    const u = new URL(url);
+    assert.equal(routeOf(u.hostname, u.pathname, false, [], method), route);
+    const beacon = decodeBeaconRequestV3({ url, method, thirdParty: true, phase: "passive-load" });
+    assert.equal(beacon?.format === "google-ads", route !== "other", url);
+  }
+});
+
+test("page and frame recorders keep form categories and discard both raw headers and values", async () => {
+  const { context, cdp, page } = traceFixture();
+  const observed = blankVisit("entry", step("entry"), true).observed;
+  const aliases = new ProfileAliases();
+  const seen: unknown[] = [];
+  const recorder = await startTrace(page as unknown as import("playwright").Page, observed, "example.org", aliases,
+    null, null, gap => observed.gaps.push(gap), {
+      refusal: () => null, beacon: (_, format, categories, complete) => seen.push([format, categories, complete])
+    });
+  const url = "https://www.google.com/rmkt/collect/123/";
+  const postData = "email=private-value";
+  const form = "application/x-www-form-urlencoded; charset=UTF-8";
+  cdp.emit("Network.requestWillBeSent", {
+    requestId: "page", frameId: "top", timestamp: 2, type: "XHR",
+    request: { url, method: "POST", hasPostData: true, postData, headers: { "Content-Type": form, "X-Private": "sensitive-header" } }
+  });
+  const req = { serviceWorker: () => null, frame: () => ({ page: () => page }),
+    url: () => url, method: () => "POST", postDataBuffer: () => Buffer.from(postData),
+    timing: () => ({ startTime: Date.now() }), headers: () => ({ "content-type": form, "x-private": "sensitive-header" }),
+    redirectedFrom: () => null, redirectedTo: () => null, allHeaders: async () => ({}) };
+  context.emit("request", req);
+  context.emit("response", { request: () => req, status: () => 204, fromServiceWorker: () => false });
+  await recorder.finish();
+  aliases.dispose();
+  assert.deepEqual(seen, Array(2).fill(["google-ads", ["email"], true]));
+  assert.ok(!observed.gaps.includes("decoding"));
+  assert.doesNotMatch(JSON.stringify(observed), /private-value|sensitive-header|urlencoded/);
+});
+
+test("a stalled redirected frame cannot discard settled frame headers, requests or beacon positions", async () => {
+  const { context, page } = traceFixture();
   const v = blankVisit("entry", step("entry"), true);
   const o = v.observed, aliases = new ProfileAliases();
   const trace = await startTrace(page as unknown as import("playwright").Page, o, "example.org", aliases, null, null,
@@ -2454,7 +2506,7 @@ test("a stalled redirected frame cannot discard settled frame headers, requests 
     const startTime = Date.now();
     const req = { serviceWorker: () => null, frame: () => ({ page: () => page }),
       url: () => "https://example.net/g/collect?v=2&tid=G-TEST&en=page_view&cid=1.2",
-      postDataBuffer: () => null, method: () => "GET", timing: () => ({ startTime }),
+      postDataBuffer: () => null, headers: () => ({}), method: () => "GET", timing: () => ({ startTime }),
       redirectedFrom: () => stalled ? {} : null, redirectedTo: () => null,
       allHeaders: () => stalled ? new Promise(() => {}) : Promise.resolve({}) };
     context.emit("request", req);

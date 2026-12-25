@@ -15,6 +15,12 @@ const legacyPixelDefaults = new Map([
   ["pinterest-tag", "pagevisit"], ["bing-uet", "PageLoad"], ["reddit-pixel", "PageVisit"]
 ]);
 
+// Older summaries retain no body shape. Positive fields remain usable,
+// but we cannot establish that every event and identity was readable.
+const legacyPayloadFormats = new Set(["adobe-web-sdk", "snap-pixel", "tiktok-pixel"]);
+const legacyEvent = (format: string, name: string) =>
+  name === legacyPixelDefaults.get(format) || (format === "x-adsct" && name === "Purchase");
+
 type DocumentRow = {
   resourceType: string;
   status: number | null;
@@ -190,11 +196,12 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalo
   const policyGap = topic ? "policy-destination-unverified" :
     isPreV332ScannerVersionV3(version) && arm.policy && arm.policy.textLength < POLICY_SHELL_SUSPECT_MAX_CHARS
       ? "policy-coverage-unverified" : null;
+  const earlierDecoder = isPreV333ScannerVersionV3(version);
   const unread = (b: ScanArmV3["beacons"][number]) =>
-    b.complete && (b.format === "clarity-collect" || (old && b.format === "cloudflare-zaraz"));
+    b.complete && (b.format === "clarity-collect" || (old && b.format === "cloudflare-zaraz") ||
+      (earlierDecoder && legacyPayloadFormats.has(b.format)));
   // The old decoder could drop a Zaraz client object with no event. Its
   // request row can establish a possible blind spot, never a field or value.
-  const earlierDecoder = isPreV333ScannerVersionV3(version);
   const ungrouped = earlierDecoder && arm.probes.beacons.status === "complete" && arm.network.some(r => {
     if (r.method === "OPTIONS" || r.shields.blocked || r.fromServiceWorker) return false;
     const url = URL.parse(r.url);
@@ -208,10 +215,10 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalo
     b.format === "google-ads" && b.identifierCategories?.includes("email");
   // Earlier groups do not say which names were inferred from a bare
   // endpoint. Withhold those names without losing request or field evidence.
-  const inferred = (b: ScanArmV3["beacons"][number]) => earlierDecoder && b.events.some(e => e === legacyPixelDefaults.get(b.format));
+  const inferred = (b: ScanArmV3["beacons"][number]) => earlierDecoder && b.events.some(e => legacyEvent(b.format, e));
   if (!policyGap && !ungrouped && !arm.beacons.some(b => unread(b) || ambiguous(b) || inferred(b))) return arm;
   const beacons = arm.beacons.map(b => {
-    const row = inferred(b) ? { ...b, events: b.events.filter(e => e !== legacyPixelDefaults.get(b.format)) } : b;
+    const row = inferred(b) ? { ...b, events: b.events.filter(e => !legacyEvent(b.format, e)) } : b;
     if (ambiguous(row)) return { ...row, complete: false, identifierCategories: row.identifierCategories.filter(c => c !== "email") };
     return unread(row) ? { ...row, complete: false } : row;
   });

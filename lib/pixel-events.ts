@@ -313,14 +313,16 @@ function isXPixel(host: string, path: string): boolean {
   return (hostMatches(host, "analytics.twitter.com") || host === "t.co") && path.startsWith("/i/adsct");
 }
 
+export function positiveDecimal(value: string | null): boolean {
+  return value !== null && /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value.trim()) &&
+    Number.isFinite(Number(value)) && Number(value) > 0;
+}
+
 function decodeX(params: URLSearchParams): DecodedPixel {
   // The adsct endpoint is X's conversion/audience tag. Order-value parameters
   // mark a purchase; everything else is conversion/audience tracking. X's
   // browser pixel identifies via its own cookie (p_user_id), not user-supplied
   // PII, so no advanced-matching categories are claimed here.
-  const positiveDecimal = (value: string | null): boolean =>
-    value !== null && /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value.trim()) &&
-    Number.isFinite(Number(value)) && Number(value) > 0;
   const purchase = positiveDecimal(params.get("tw_sale_amount")) || positiveDecimal(params.get("tw_order_quantity"));
   return {
     platform: "X",

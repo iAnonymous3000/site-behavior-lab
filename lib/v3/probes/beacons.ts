@@ -37,10 +37,11 @@ import {
   TIKTOK_STANDARD_EVENTS,
   buildEventVocabulary,
   catalogEventName,
-  isSafeEventToken
+  isSafeEventToken,
+  positiveDecimal
 } from "../../pixel-events";
 import { populatedIdentifierField } from "../../identifier-field";
-import { googleCollectionRouteV3 } from "../google-beacon";
+import { googleAdsPathV3, googleCollectionRouteV3 } from "../google-beacon";
 import { GA4_STANDARD_EVENT_NAMES } from "../../analytics-event-vocabulary";
 import { scrollDepthPercent } from "../../analytics-events";
 import { parseStrictJson } from "../../strict-json";
@@ -319,18 +320,12 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
 
   // 3. Google Ads. The library conversion_async.js and an actual
   // viewthroughconversion request can both load as scripts.
-  const conversionPath =
-    (hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&
-    /^\/pagead\/(?:conversion|1p-conversion|viewthroughconversion)\/\d+\/?$/.test(pathLower);
-  // These routes identify the request pattern even when a label is present.
-  // Neither establishes a conversion or membership in an audience.
-  const remarketing = host === "www.google.com" && input.method === "POST" && /^\/rmkt\/collect\/\d+\/$/.test(path);
-  const userList = host === "www.google.com" && input.method === "GET" && /^\/pagead\/1p-user-list\/\d+\/$/.test(path);
-  if (conversionPath || remarketing || userList || collection === "ads") {
+  const adPath = googleAdsPathV3(host, path, input.method);
+  if (adPath || collection === "ads") {
     const { params: fields, complete } = pixelFields(params, input);
     const gcm = parseGoogleConsentMode(fields);
     const identifiers = googleAdsFields(fields);
-    const event = collection === "ads" ? "Collection request" : remarketing ? "Remarketing request" : userList ? "User list request"
+    const event = collection === "ads" ? "Collection request" : adPath === "remarketing" ? "Remarketing request" : adPath === "user-list" ? "User list request"
       : fields.get("label")?.trim() ? "Conversion" : null;
     return {
       platform: "Google Ads",
@@ -364,9 +359,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
   // 6. X (Twitter) Pixel
   if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && /^\/(?:1\/)?i\/adsct\/?$/.test(pathLower)) {
     const { params: fields, complete } = pixelFields(params, input);
-    const sale = Number(fields.get("tw_sale_amount") ?? "0");
-    const qty = Number(fields.get("tw_order_quantity") ?? "0");
-    const purchase = (Number.isFinite(sale) && sale > 0) || (Number.isFinite(qty) && qty > 0);
+    const purchase = positiveDecimal(fields.get("tw_sale_amount")) || positiveDecimal(fields.get("tw_order_quantity"));
     return {
       platform: "X",
       product: "X (Twitter) Pixel",
@@ -772,9 +765,10 @@ function decodeTikTok(
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
   const parsed = safeParseJson(postData);
+  let complete = parsed !== null;
 
   const inspectObj = (obj: unknown, depth = 0) => {
-    if (depth > 4 || !obj || typeof obj !== "object") return;
+    if (depth > 4 || !obj || typeof obj !== "object") { complete = false; return; }
     if (Array.isArray(obj)) {
       for (const item of obj) inspectObj(item, depth + 1);
       return;
@@ -787,12 +781,18 @@ function decodeTikTok(
     if (isTikTokHost || (rawName && (label !== CUSTOM_EVENT_LABEL || populatedString(rec.pixel_code)))) {
       if (rawName) events.push(label);
       const keys = isTikTokHost ? TIKTOK_PROFILE_KEYS : IDENTIFIER_KEY_MAP;
-      extractIdentifiersFromObject(rec.user, ids, keys);
-      if (isRecord(rec.context)) extractIdentifiersFromObject(rec.context.user, ids, keys);
+      if (!extractIdentifiersFromObject(rec.user, ids, keys)) complete = false;
+      if (rec.context !== undefined && (!isRecord(rec.context) ||
+          !extractIdentifiersFromObject(rec.context.user, ids, keys))) complete = false;
     }
-    for (const batchKey of ["batch", "events", "data", "messages"]) {
-      if (Array.isArray(rec[batchKey])) inspectObj(rec[batchKey], depth + 1);
+    let hasBatch = false;
+    for (const key of ["batch", "events", "data", "messages"]) {
+      if (rec[key] === undefined) continue;
+      if (!Array.isArray(rec[key])) { complete = false; continue; }
+      hasBatch = true;
+      inspectObj(rec[key], depth + 1);
     }
+    if (isTikTokHost && !rawName && !hasBatch) complete = false;
   };
   if (parsed !== null) inspectObj(parsed);
   if (!isTikTokHost && events.length === 0) return null;
@@ -808,7 +808,7 @@ function decodeTikTok(
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: parsed !== null
+    complete
   };
 }
 
@@ -874,8 +874,9 @@ function decodeAdobeWebSdk(
 
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
+  let complete = list !== null;
   for (const item of list ?? []) {
-    if (!isRecord(item) || !isRecord(item.xdm)) continue;
+    if (!isRecord(item) || !isRecord(item.xdm)) { complete = false; continue; }
     const { eventType, identityMap } = item.xdm;
     if (typeof eventType === "string" && eventType) {
       if (eventType.includes("pageViews")) events.push("page_view");
@@ -883,7 +884,7 @@ function decodeAdobeWebSdk(
       else if (eventType.includes("purchases")) events.push("purchase");
       else events.push(CUSTOM_EVENT_LABEL);
     }
-    extractAdobeIdentities(identityMap, ids);
+    if (!extractAdobeIdentities(identityMap, ids)) complete = false;
   }
   if (events.length === 0) events.push(endpoint);
 
@@ -898,7 +899,7 @@ function decodeAdobeWebSdk(
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: list !== null
+    complete
   };
 }
 
@@ -914,7 +915,13 @@ function decodeSnap(
   const rawEv = params.get("ev")?.trim() || params.get("event_type")?.trim() ||
     (isRecord(json) ? firstString(json, ["ev", "event_type"]) : null);
   const event = pixelEventName(rawEv, SNAP_EVENTS);
-  extractIdentifiersFromObject(json, ids, SNAP_PROFILE_KEYS);
+  const matched = Boolean(rawEv) || [...params.keys()].some(key => lookupIdentifierKey(key, SNAP_PROFILE_KEYS)) ||
+    (isRecord(json) && Object.keys(json).some(key => lookupIdentifierKey(key, SNAP_PROFILE_KEYS)));
+  const fieldsRead = !isRecord(json) || extractIdentifiersFromObject(json, ids, SNAP_PROFILE_KEYS);
+  // Snap has no supported nested contact container. A recognized event
+  // does not tell us what an opaque sibling contains.
+  const nested = isRecord(json) && Object.entries(json).some(([key, value]) =>
+    (isRecord(value) || Array.isArray(value)) && !lookupIdentifierKey(key, SNAP_PROFILE_KEYS));
   return {
     platform: "Snap",
     product: "Snap Pixel",
@@ -926,7 +933,7 @@ function decodeSnap(
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete
+    complete: complete && (!input.postData || matched) && fieldsRead && !nested
   };
 }
 
@@ -1311,26 +1318,39 @@ function populatedString(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function extractIdentifiersFromObject(obj: unknown, out: Set<IdentifierCategoryV3>, keys?: IdentifierKeys): void {
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
-  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+function extractIdentifiersFromObject(obj: unknown, out: Set<IdentifierCategoryV3>, keys?: IdentifierKeys): boolean {
+  if (obj === undefined) return true;
+  if (!isRecord(obj)) return false;
+  let complete = true;
+  for (const [key, value] of Object.entries(obj)) {
     const mapped = lookupIdentifierKey(key, keys);
-    if (mapped && (populatedIdentifierField(value) || (Array.isArray(value) && value.some(populatedIdentifierField)))) {
-      out.add(mapped);
-    }
+    if (!mapped) continue;
+    const values = Array.isArray(value) ? value : [value];
+    // A null entry is an explicitly empty slot in a list of contacts.
+    if (values.some(entry => typeof entry !== "string" && !(entry === null && Array.isArray(value)))) complete = false;
+    if (values.some(populatedIdentifierField)) out.add(mapped);
   }
+  return complete;
 }
 
 /** A namespace entry can contain only metadata, such as authenticatedState. */
-function extractAdobeIdentities(map: unknown, out: Set<IdentifierCategoryV3>): void {
-  if (!map || typeof map !== "object" || Array.isArray(map)) return;
-  for (const [key, entries] of Object.entries(map as Record<string, unknown>)) {
+function extractAdobeIdentities(map: unknown, out: Set<IdentifierCategoryV3>): boolean {
+  if (map === undefined) return true;
+  if (!isRecord(map)) return false;
+  let complete = true;
+  for (const [key, entries] of Object.entries(map)) {
+    if (!Array.isArray(entries)) { complete = false; continue; }
     const mapped = lookupIdentifierKey(key);
-    if (!mapped || !Array.isArray(entries)) continue;
-    if (entries.some(entry => entry && typeof entry === "object" && populatedString(entry.id))) {
-      out.add(mapped);
+    for (const entry of entries) {
+      if (entry === null) continue;
+      if (!isRecord(entry) || (entry.id != null && typeof entry.id !== "string")) {
+        complete = false;
+        continue;
+      }
+      if (mapped && populatedString(entry.id)) out.add(mapped);
     }
   }
+  return complete;
 }
 
 function looksLikeJson(body: string | null | undefined): boolean {

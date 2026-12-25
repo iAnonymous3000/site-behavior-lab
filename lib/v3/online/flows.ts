@@ -5,10 +5,11 @@ import { partyRegistrableDomain } from "../../domain-utils";
 import { parseStrictJson } from "../../strict-json";
 import { MAX_REQUESTS, reducedHost } from "../journey/evidence";
 import { FLOW_LIMIT, fields, type Field, type Flow, type Review, type Route } from "./review";
+import { googleAdsPathV3 } from "../google-beacon";
 
 /** Match the service route and resource together. A Google script host
  * alone does not establish a container load, conversion or ad delivery. */
-export function routeOf(host: string, path: string, script: boolean, ids: string[] = []): Route {
+export function routeOf(host: string, path: string, script: boolean, ids: string[] = [], method = "GET"): Route {
   if (script) {
     if (host === "www.googletagmanager.com" && path === "/gtag/js") {
       if (ids.length === 1 && /^AW-[1-9]\d{3,19}$/.test(ids[0])) return "google-ads-tag";
@@ -21,10 +22,8 @@ export function routeOf(host: string, path: string, script: boolean, ids: string
     if (host === "connect.facebook.net" && /^\/[a-zA-Z_-]{2,10}\/fbevents\.js$/.test(path)) return "meta-pixel";
     if (host === "snap.licdn.com" && path === "/li.lms-analytics/insight.min.js") return "linkedin-insight";
   }
-  if (["googleads.g.doubleclick.net", "www.googleadservices.com", "www.google.com"].includes(host)) {
-    if (/^\/pagead\/(?:1p-)?(?:viewthroughconversion|user-list)\/\d+\/?$/.test(path)) return "ads-remarketing";
-    if (/^\/pagead\/(?:1p-)?conversion\/\d+\/?$/.test(path)) return "ads-conversion";
-  }
+  const ads = googleAdsPathV3(host, path, method);
+  if (ads) return ads === "conversion" ? "ads-conversion" : "ads-remarketing";
   return "other";
 }
 
@@ -147,7 +146,7 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
       const domain = partyRegistrableDomain(u.hostname);
       if (!domain) { review.limited = true; return; }
       const route = ("contexts" in review && !script ? measurementRoute(u, method, postData) : null) ??
-        routeOf(u.hostname, u.pathname, script, u.searchParams.getAll("id"));
+        routeOf(u.hostname, u.pathname, script, u.searchParams.getAll("id"), method);
       const fields = classifyFields(u.searchParams, postData, page);
       if (fields.limited || (hasPostData && !postData)) review.incompleteFields = true;
       if (separateRoutes && !script && routePath.test(u.pathname) && route === "other" &&

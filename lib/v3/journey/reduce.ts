@@ -68,7 +68,7 @@ export function reduceHeaders(headers: Record<string,string>, settings: Settings
 
 export type Markers = { query: string; fragment: string };
 export type BeaconDetails = (position: number, format: string, categories: readonly string[], complete: boolean) => void;
-export type RawRequest = { url: string; method: string; postData?: string; hasPostData?: boolean };
+export type RawRequest = { url: string; method: string; postData?: string; hasPostData?: boolean; headers?: Record<string, string> };
 
 function address(host: string, first: string) {
   // Drop arbitrary subdomains. Only the site and a small set of known routes
@@ -94,8 +94,12 @@ export function reduceRequest(input: RawRequest, position: number, started: numb
   const incompleteBody = Boolean((input.hasPostData && postData === undefined) ||
     (postData && postData.length > MAX_BEACON_BODY_CHARS));
   const body = incompleteBody ? undefined : postData;
+  // Keep the media type in memory only. Ambiguous headers cannot establish
+  // a form body. This also handles CDP preserving the original field casing.
+  const media = Object.entries(input.headers ?? {}).filter(([name]) => name.toLowerCase() === "content-type");
+  const contentType = media.length === 1 ? media[0][1] : undefined;
   const beacon = document ? null : decodeBeaconRequestV3({
-    url, method, postData: body, incompleteBody, thirdParty: !sameSite, phase: "passive-load"
+    url, method, postData: body, contentType, incompleteBody, thirdParty: !sameSite, phase: "passive-load"
   }, onUnread);
   const kind = document ? "document"
     : host === "www.googletagmanager.com" && pathname === "/gtm.js" ? "tag-script"

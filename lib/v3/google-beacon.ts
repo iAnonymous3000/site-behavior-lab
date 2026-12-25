@@ -9,3 +9,15 @@ export function googleCollectionRouteV3(host: string, path: string): "unread" | 
   }
   return null;
 }
+
+/** The route identifies an Ads request. A conversion still needs payload evidence. */
+export function googleAdsPathV3(host: string, path: string, method?: string) {
+  if (host === "www.google.com") {
+    if (method === "POST" && /^\/rmkt\/collect\/\d+\/$/.test(path)) return "remarketing";
+    if (method === "GET" && /^\/pagead\/1p-user-list\/\d+\/$/.test(path)) return "user-list";
+  }
+  if (!/(?:^|\.)(?:googleadservices\.com|doubleclick\.net|google\.com)$/.test(host)) return null;
+  const match = /^\/pagead\/(conversion|1p-conversion|viewthroughconversion)\/\d+\/?$/i.exec(path);
+  if (!match) return null;
+  return match[1].toLowerCase() === "viewthroughconversion" ? "viewthrough" : "conversion";
+}

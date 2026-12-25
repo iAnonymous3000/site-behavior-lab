@@ -155,7 +155,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       if (additional?.flows?.secondary) {
         additional.flows.request(n, req, req.url(), req.method(), req.resourceType() === "script", started, payload, !!postData);
       }
-      const row = reduceRequest({url:req.url(), method:req.method(), postData:payload, hasPostData:!!postData},
+      const row = reduceRequest({url:req.url(), method:req.method(), postData:payload, headers:req.headers(), hasPostData:!!postData},
         n,started,false,first,aliases,settings,markers,additional?.beacon,() => gap("decoding"));
       if (!row) return;
       row.owner = worker ? "service-worker" : "frame";
