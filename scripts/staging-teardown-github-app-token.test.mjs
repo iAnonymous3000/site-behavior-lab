@@ -406,6 +406,7 @@ test("short-lived tokens, backward clocks, and excess refreshes are refused", as
   let clock = START;
   const responses = [];
   const oneRefresh = createStagingTeardownGitHubAppTokenProvider({
+    persistRaw: async () => undefined,
     clientId: CLIENT_ID,
     privateKey: keys.privateKey,
     administration: "write",
@@ -431,6 +432,7 @@ test("short-lived tokens, backward clocks, and excess refreshes are refused", as
 test("invalid keys and noncanonical repositories are rejected before HTTP", () => {
   assert.throws(
     () => createStagingTeardownGitHubAppTokenProvider({
+      persistRaw: async () => undefined,
       clientId: CLIENT_ID,
       privateKey: "not a private key"
     }),
@@ -439,6 +441,7 @@ test("invalid keys and noncanonical repositories are rejected before HTTP", () =
   const keys = keyPair();
   assert.throws(
     () => createStagingTeardownGitHubAppTokenProvider({
+      persistRaw: async () => undefined,
       clientId: CLIENT_ID,
       privateKey: keys.privateKey,
       repository: "iAnonymous3000/another-repository"
@@ -483,4 +486,10 @@ test("only the approved main checkout can use provider secrets and upload two sa
     "${{ runner.temp }}/staging-teardown-safe/receipt.json",
     "${{ runner.temp }}/staging-teardown-safe/sanitized-provider-manifest.json"
   ]);
+});
+
+test("the token provider requires an explicit private sink", () => {
+  assert.throws(() => createStagingTeardownGitHubAppTokenProvider({
+    clientId: CLIENT_ID, privateKey: keyPair().privateKey
+  }), /private raw sink/);
 });

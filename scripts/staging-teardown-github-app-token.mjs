@@ -174,7 +174,7 @@ export function createStagingTeardownGitHubAppTokenProvider({
   repository = STAGING_TEARDOWN_GITHUB_REPOSITORY,
   administration = "read",
   fetchImpl = globalThis.fetch,
-  persistRaw = async () => undefined,
+  persistRaw,
   now = () => new Date(),
   apiBaseUrl = "https://api.github.com",
   refreshMaxCount = STAGING_TEARDOWN_GITHUB_APP_TOKEN_REFRESH_MAX_COUNT,
@@ -417,7 +417,6 @@ export function createStagingTeardownGitHubAppTokenProvider({
   return Object.freeze({
     getToken,
     revoke,
-    refreshCount: () => refreshCount,
-    requestBudgetSnapshot: () => requestLedger.snapshot()
+    refreshCount: () => refreshCount
   });
 }

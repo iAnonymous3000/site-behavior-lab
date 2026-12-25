@@ -736,7 +736,7 @@ function exactCredentials() {
     cloudflareTokenAdminToken: TOKENS.admin,
     cloudflareDeployHooksToken: TOKENS.deployHooks,
     cloudflareObservationToken: TOKENS.observation,
-    githubRunnerAdminToken: TOKENS.github
+    githubRunnerAdminTokenProvider: async () => TOKENS.github
   };
 }
 
@@ -1717,12 +1717,14 @@ test("protected account and zone identities must match before any provider reque
     }),
     /must equal protected STAGING_TEARDOWN_CF_ZONE_ID/
   );
-  const dynamicCredentials = exactCredentials();
-  delete dynamicCredentials.githubRunnerAdminToken;
-  dynamicCredentials.githubRunnerAdminTokenProvider = async () => TOKENS.github;
+  assert.throws(() => createCompositeStagingTeardownProviderAdapter({
+    ...common,
+    trustedCloudflareAccountId: ACCOUNT,
+    trustedCloudflareZoneId: ZONE
+  }), /private raw sink/);
   assert.doesNotThrow(() => createCompositeStagingTeardownProviderAdapter({
     ...common,
-    credentials: dynamicCredentials,
+    persistRaw: async () => undefined,
     trustedCloudflareAccountId: ACCOUNT,
     trustedCloudflareZoneId: ZONE
   }));
@@ -1731,12 +1733,12 @@ test("protected account and zone identities must match before any provider reque
       ...common,
       credentials: {
         ...exactCredentials(),
-        githubRunnerAdminTokenProvider: async () => TOKENS.github
+        githubRunnerAdminToken: TOKENS.github
       },
       trustedCloudflareAccountId: ACCOUNT,
       trustedCloudflareZoneId: ZONE
     }),
-    /exactly one GitHub runner token or token provider/
+    /one GitHub runner token provider/
   );
   assert.equal(fetched, false);
 });
@@ -5968,7 +5970,7 @@ async function checkHostedCapture({ githubSha, runnerPresent, registration, expe
   const target = scannerOnlyTarget(runnerPresent);
   const provider = fixtureProvider(target, { compactComputePages: true });
   const credentials = exactCredentials();
-  delete credentials.githubRunnerAdminToken;
+  delete credentials.githubRunnerAdminTokenProvider;
   const targetManifestSha256 = sha256Bytes(serializeCanonicalEvidence(target));
   const start = Date.parse("2026-08-01T12:00:00.000Z");
   let tick = 0;

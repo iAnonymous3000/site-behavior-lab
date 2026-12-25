@@ -172,7 +172,8 @@ function parseJson(bytes, label) {
 /**
  * A deliberately small provider client. It accepts only child paths of one
  * pinned API origin, follows no redirects, limits both response size and total
- * requests, persists every raw response to the private sink before parsing,
+ * requests, submits every fully received response to the private sink before
+ * returning it (including malformed replies within the byte limit),
  * and never places a response body or credential in an error message.
  */
 export function createBoundedProviderClient({
@@ -182,7 +183,7 @@ export function createBoundedProviderClient({
   tokenProvider,
   allowedMethods = ["GET", "DELETE"],
   fetchImpl = globalThis.fetch,
-  persistRaw = async () => undefined,
+  persistRaw,
   timeoutMs = STAGING_TEARDOWN_PROVIDER_REQUEST_TIMEOUT_MS,
   requestLimit = STAGING_TEARDOWN_PROVIDER_REQUEST_MAX_COUNT,
   requestLedger

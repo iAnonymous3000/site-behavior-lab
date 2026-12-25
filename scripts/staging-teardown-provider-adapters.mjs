@@ -1016,18 +1016,11 @@ function requireCredentials(credentials) {
     "cloudflareDeployHooksToken",
     "cloudflareObservationToken"
   ];
-  const githubNames = [
-    "githubRunnerAdminToken",
-    "githubRunnerAdminTokenProvider"
-  ];
-  const presentGithubNames = githubNames.filter((name) =>
-    Object.hasOwn(credentials, name)
-  );
   requireValue(
-    presentGithubNames.length === 1 &&
+    Object.hasOwn(credentials, "githubRunnerAdminTokenProvider") &&
       Object.keys(credentials).length === cloudflareNames.length + 1 &&
       cloudflareNames.every((name) => Object.hasOwn(credentials, name)),
-    "staging teardown credentials must contain six Cloudflare tokens and exactly one GitHub runner token or token provider"
+    "staging teardown credentials require six Cloudflare tokens and one GitHub runner token provider"
   );
   for (const name of cloudflareNames) {
     const value = credentials[name];
@@ -1036,18 +1029,10 @@ function requireCredentials(credentials) {
       `${name} must be a bounded non-whitespace token`
     );
   }
-  if (presentGithubNames[0] === "githubRunnerAdminToken") {
-    const value = credentials.githubRunnerAdminToken;
-    requireValue(
-      typeof value === "string" && value.length >= 20 && value.length <= 4096 && !/\s/.test(value),
-      "githubRunnerAdminToken must be a bounded non-whitespace token"
-    );
-  } else {
-    requireValue(
-      typeof credentials.githubRunnerAdminTokenProvider === "function",
-      "githubRunnerAdminTokenProvider must be a function"
-    );
-  }
+  requireValue(
+    typeof credentials.githubRunnerAdminTokenProvider === "function",
+    "githubRunnerAdminTokenProvider must be a function"
+  );
   requireValue(
     new Set(cloudflareNames.map((name) => credentials[name])).size === cloudflareNames.length,
     "the six Cloudflare authorities must be distinct least-privilege tokens"
@@ -4793,9 +4778,7 @@ export function createGithubStagingTeardownAdapter({
   const client = createBoundedProviderClient({
     provider: "github",
     baseUrl: apiBaseUrl,
-    ...(credentials.githubRunnerAdminToken === undefined
-      ? { tokenProvider: credentials.githubRunnerAdminTokenProvider }
-      : { token: credentials.githubRunnerAdminToken }),
+    tokenProvider: credentials.githubRunnerAdminTokenProvider,
     fetchImpl,
     persistRaw,
     requestLimit: STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF.githubRunnerAdmin,
@@ -4963,7 +4946,7 @@ export function createCompositeStagingTeardownProviderAdapter({
   credentials,
   sessionId,
   fetchImpl = globalThis.fetch,
-  persistRaw = async () => undefined,
+  persistRaw,
   cloudflareApiBaseUrl,
   githubApiBaseUrl
 }) {

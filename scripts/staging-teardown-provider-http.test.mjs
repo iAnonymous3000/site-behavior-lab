@@ -184,6 +184,7 @@ test("the client pins origin, method, bearer, redirects, and request budget", as
   const calls = [];
   const bounded = createBoundedProviderClient({
     provider: "github",
+    persistRaw: async () => undefined,
     baseUrl: "https://api.example.test",
     token: "g".repeat(32),
     requestLimit: 1,
@@ -251,6 +252,7 @@ test("clients sharing one bearer authority cannot reset its cumulative request o
   });
   const options = {
     provider: "cloudflare",
+    persistRaw: async () => undefined,
     baseUrl: "https://provider.example.test",
     token: TOKEN,
     requestLimit: 2,
@@ -304,6 +306,7 @@ test("an explicitly enabled POST uses canonical JSON and refreshes auth for ever
   let tokenNumber = 0;
   const bounded = createBoundedProviderClient({
     provider: "github",
+    persistRaw: async () => undefined,
     baseUrl: "https://api.example.test",
     tokenProvider: async () => `ghs_dynamic_${++tokenNumber}_${"x".repeat(24)}`,
     allowedMethods: ["GET", "POST"],
@@ -348,6 +351,7 @@ test("dynamic-auth and method/body configuration fail closed without leaking cre
   assert.throws(
     () => createBoundedProviderClient({
       provider: "github",
+      persistRaw: async () => undefined,
       baseUrl: "https://api.example.test",
       token: "g".repeat(32),
       tokenProvider: async () => "h".repeat(32)
@@ -356,6 +360,7 @@ test("dynamic-auth and method/body configuration fail closed without leaking cre
   );
   const staticClient = createBoundedProviderClient({
     provider: "github",
+    persistRaw: async () => undefined,
     baseUrl: "https://api.example.test",
     token: "g".repeat(32)
   });
@@ -371,6 +376,7 @@ test("dynamic-auth and method/body configuration fail closed without leaking cre
   );
   const dynamic = createBoundedProviderClient({
     provider: "github",
+    persistRaw: async () => undefined,
     baseUrl: "https://api.example.test",
     tokenProvider: async () => {
       throw new Error("private-refresh-detail-never-print");
@@ -533,4 +539,12 @@ test("only successful staging Sippy reads accept JSON served as UTF-8 plain text
   for (const wire of ["not JSON", '{"success":true,"success":false}']) {
     await assert.rejects(request({ wire }));
   }
+});
+
+test("every provider client needs an explicit private sink", () => {
+  assert.throws(() => createBoundedProviderClient({
+    provider: "github",
+    baseUrl: "https://api.github.test",
+    token: "g".repeat(32)
+  }), /private raw sink/);
 });
