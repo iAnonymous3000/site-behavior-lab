@@ -1,3 +1,4 @@
+import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { isIPv4 } from "node:net";
 
@@ -13,9 +14,10 @@ export async function startSmokeR2Server({ bucket = "site-behavior-lab-smoke", h
     throw new Error("Docker R2 smoke endpoint requires one narrow IPv4 bind address.");
   }
   const objects = new Map();
+  const writes = new EventEmitter();
   const server = createServer(async (request, response) => {
     try {
-      await handleRequest({ request, response, bucket, objects });
+      await handleRequest({ request, response, bucket, objects, writes });
     } catch (error) {
       response.statusCode = error instanceof ObjectTooLargeError ? 413 : 500;
       response.setHeader("content-type", "application/xml");
@@ -39,6 +41,12 @@ export async function startSmokeR2Server({ bucket = "site-behavior-lab-smoke", h
   return Object.freeze({
     host: address.address,
     port: address.port,
+    async waitForObject(key, signal) {
+      signal.throwIfAborted();
+      // No await between looking up an earlier write and subscribing to the next.
+      if (!objects.has(key)) await once(writes, `put:${key}`, { signal });
+      return Buffer.from(objects.get(key).body);
+    },
     snapshot() {
       return [...objects.entries()].map(([key, object]) =>
         Object.freeze({ key, body: object.body.toString("utf8"), headers: Object.freeze({ ...object.headers }) })
@@ -48,7 +56,7 @@ export async function startSmokeR2Server({ bucket = "site-behavior-lab-smoke", h
   });
 }
 
-async function handleRequest({ request, response, bucket, objects }) {
+async function handleRequest({ request, response, bucket, objects, writes }) {
   const url = new URL(request.url || "/", "http://smoke.invalid");
   const bucketPath = `/${encodeURIComponent(bucket)}`;
   if (url.pathname === bucketPath && request.method === "GET" && url.searchParams.get("list-type") === "2") {
@@ -95,6 +103,7 @@ async function handleRequest({ request, response, bucket, objects }) {
       if (name.startsWith("x-amz-meta-") && typeof value === "string") headers[name] = value;
     }
     objects.set(key, { body, headers, lastModified: new Date().toISOString() });
+    writes.emit(`put:${key}`);
     response.statusCode = 200;
     response.setHeader("etag", `"smoke-${body.byteLength}"`);
     response.end();

@@ -36,10 +36,6 @@ const healthResponseMaxBytes = 256 * 1024;
 // file is still in its temporal dead zone at that point: the function
 // declaration hoists, the binding does not, and the smoke died on exactly that.
 const printableRouteMaxBytes = 8 * 1024 * 1024;
-const escapedPdfRendererVersionV3 = RegExp.escape(PDF_RENDERER_VERSION_V3);
-const versionedV3PdfKeyRe = new RegExp(
-  `^v3/pdfs/${escapedPdfRendererVersionV3}/[0-9]{8}-[0-9a-f]{16,64}-[0-9a-f]{64}\\.pdf$`
-);
 // The renderer's own ceiling, imported rather than restated: the route refuses
 // anything larger, so a response above it is a contract violation and not a big
 // report. lib/report-pdf-limits.ts exists so this file can have the number
@@ -648,21 +644,30 @@ async function assertV3RuntimeEndpoints(baseUrl, r2Fixture) {
     throw new Error(`v3 report PDF ${reportId} did not start with %PDF- magic bytes.`);
   }
 
-  if (r2Fixture) {
-    const r2Keys = r2Fixture.snapshot().map((o) => o.key);
-    const matchingCorpusPdfKey = r2Keys.find(
-      (key) => key.startsWith(`v3/pdfs/${PDF_RENDERER_VERSION_V3}/${reportId}-`) && versionedV3PdfKeyRe.test(key)
-    );
-    if (!matchingCorpusPdfKey) {
-      throw new Error(
-        `Seeded permanent corpus report PDF did not cache a digest-qualified PDF under v3/pdfs/${PDF_RENDERER_VERSION_V3}/${reportId}-*.pdf in R2.`
-      );
-    }
-  }
+  await assertSeededPdfCache(r2Fixture, reportId, pdfBytes);
 
   console.log(
     `Docker v3 runtime endpoints passed (${stats.stats.distinctSites} seeded sites, seeded JSON ${elapsedMs}ms, seeded PDF ${pdfBytes.byteLength} B).`
   );
+}
+
+export async function assertSeededPdfCache(r2Fixture, reportId, pdfBytes) {
+  // The cache key binds the stored report, which may differ from the public JSON.
+  const manifest = JSON.parse(readFileSync("public/v3/manifest.json", "utf8"));
+  const digest = manifest.reports.find((entry) => entry.reportId === reportId)?.reportDigest;
+  if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)) {
+    throw new Error("Expected a permanent report with a stored digest in the seed manifest.");
+  }
+  const key = `v3/pdfs/${PDF_RENDERER_VERSION_V3}/${reportId}-${digest}.pdf`;
+  // The renderer returns the download while its bounded R2 write is in flight.
+  const cached = await withHttpOperationDeadline(
+    { timeoutMs: 15_000, label: "Seeded report PDF cache write" },
+    (signal) => r2Fixture.waitForObject(key, signal)
+  );
+  if (!cached.equals(pdfBytes)) throw new Error("Cached PDF bytes differ from the download.");
+  if (r2Fixture.snapshot().some((object) => object.key.startsWith("v3/pdfs/") && object.key !== key)) {
+    throw new Error("Unexpected additional PDF cached during the R2 smoke.");
+  }
 }
 
 function assertPublicR2V3Bundles(objects) {
