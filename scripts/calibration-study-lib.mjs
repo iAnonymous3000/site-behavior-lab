@@ -2603,7 +2603,20 @@ export function addAssembledCalibrationToMeasurementBinding(
   return entry;
 }
 
-function validatePlan(value) {
+function population(text, label, detector) {
+  const value = requireText(text, label, 1_000);
+  if (detector === "pixel-events") {
+    require(/consent[- ]accepted/i.test(value) && /GPC[- ]disabled/i.test(value),
+      `${label} must name the consent-accepted, GPC-disabled target population`);
+  }
+  return value;
+}
+
+export function calibrationDrawPlan(value) {
+  return validatePlan(value, true);
+}
+
+function validatePlan(value, beforeDraw = false) {
   require(isRecord(value), "calibration plan must be an object");
   exactKeys(value, PLAN_KEYS, "calibration plan");
   require(value.schemaVersion === 2, "calibration plan schemaVersion must be 2");
@@ -2614,11 +2627,7 @@ function validatePlan(value) {
   const studyId = requireToken(value.studyId, "calibration plan studyId");
   const detector = requireDetector(value.detector, "calibration plan detector");
   const declaredAt = requireInstant(value.declaredAt, "calibration plan declaredAt");
-  const targetPopulation = requireText(
-    value.targetPopulation,
-    "calibration plan targetPopulation",
-    1_000
-  );
+  const targetPopulation = population(value.targetPopulation, "calibration plan targetPopulation", detector);
   const labelSealingKey = labelSealingKeyObject(
     value.labelSealingKey,
     studyId
@@ -2648,12 +2657,13 @@ function validatePlan(value) {
   ]) {
     require(typeof value.design[field] === "boolean", `calibration plan design.${field} must be boolean`);
   }
-  require(
-    Array.isArray(value.cases) &&
-      value.cases.length >= 1 &&
-      value.cases.length <= MAX_CASES,
-    `calibration plan cases must contain 1 through ${MAX_CASES} cases`
-  );
+  if (beforeDraw) {
+    require(value.design.sampling === "simple-random" && Array.isArray(value.cases) && value.cases.length === 0,
+      "calibration draw requires a simple-random plan with an empty cases array");
+  } else {
+    require(Array.isArray(value.cases) && value.cases.length >= 1 && value.cases.length <= MAX_CASES,
+      `calibration plan cases must contain 1 through ${MAX_CASES} cases`);
+  }
   const cases = [];
   let prior = "";
   const pairs = new Set();
@@ -2713,7 +2723,7 @@ function preRegistrationObject(value, studyId) {
     "calibration preregistration detector"
   );
   requireInstant(value.declaredAt, "calibration preregistration declaredAt");
-  requireText(value.targetPopulation, "calibration preregistration targetPopulation", 1_000);
+  population(value.targetPopulation, "calibration preregistration targetPopulation", detector);
   require(
     Number.isSafeInteger(value.plannedCases) &&
       value.plannedCases >= 1 &&
@@ -3537,7 +3547,7 @@ function requireText(value, label, maximum = MAX_TEXT) {
       value.length <= maximum &&
       value.trim() === value &&
       !/[\u0000-\u001f\u007f-\u009f]/.test(value),
-    `${label} must be bounded canonical text`
+    `${label} must be bounded canonical text (limit ${maximum}${typeof value === 'string' ? `, received ${value.length}` : ''})`
   );
   return value;
 }

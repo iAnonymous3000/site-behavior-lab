@@ -4,26 +4,14 @@ import { canonicalPrettyJson, sha256Hex } from "./calibration-study-lib.mjs";
 /**
  * Deterministic frame draw for a calibration study.
  *
- * `docs/calibration-prereg-drafts/frame-construction.md` names this as a build
- * item that did not exist: "a small `calibration:frame` producer that takes the
- * screened pool, the committed preregistration digest as seed, and emits the
- * drawn cases with their canonical selection and condition files".
- *
- * THE DRAW IS A SORT, NOT A SHUFFLE. Every candidate is keyed by
- * `sha256(seed || "\n" || url)` and the lowest N keys win. This is an
- * equal-probability draw with no replacement, and unlike a seeded Fisher-Yates
- * it needs no agreement about a PRNG: a reviewer can recompute one SHA-256 per
- * pool entry in any language, sort, and see the same frame. Reproducibility by
- * a stranger is the whole point of seeding the draw with the preregistration
- * digest, so the draw must not depend on an implementation detail of this file.
- *
- * The seed is the SHA-256 of the committed preregistration bytes. It therefore
- * cannot be known until the preregistration is final, and it cannot be changed
- * afterwards without changing the frame, which is what stops anyone from
- * redrawing until they like the sample.
+ * The seed is the SHA-256 of the committed plan with an empty cases
+ * array. The frame and final preregistration are outputs of later steps.
+ * For a fixed seed and pool, sort by sha256(seed + "\n" + url) and take
+ * the first N entries. Independent review of the frozen inputs is needed
+ * to establish that nobody selected those inputs after trying draws.
  */
 
-export const CALIBRATION_FRAME_DRAW_VERSION = "sha256-key-sort@1";
+export const CALIBRATION_FRAME_DRAW_VERSION = "sha256-key-sort@2";
 
 /** Case ids are opaque and non-identifying: nothing about the site leaks in. */
 export function caseIdForIndex(index) {

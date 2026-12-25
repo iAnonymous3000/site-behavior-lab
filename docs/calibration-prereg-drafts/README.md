@@ -9,11 +9,11 @@ approved censoring-policy assignments artifact
 (`referenceProtocol.sha256`) and required verbatim by the frame builder's
 `--protocol-file`; editing it after an approval invalidates every frame
 built under that approval until the artifact is regenerated and
-re-approved. Every draft plan carries deliberately invalid placeholder digests,
-so feeding one to `npm run calibration:scaffold` fails until the operator
-replaces them through the real keygen step. That is intentional. These files
-exist so the operator ceremonies start from reviewed, corpus-informed
-decisions instead of a blank page.
+re-approved. Every draft plan carries deliberately invalid placeholder digests.
+Use the [draw procedure](frame-construction.md#reproducing-the-draw) to freeze
+the plan with a real public key and an empty case list. Only a separate,
+completed plan with case digests can be scaffolded. Pixel studies must name
+the consent-accepted, GPC-disabled population at both steps.
 
 The authoritative contract is `docs/calibration-study-operations.md` plus the
 validators in `scripts/calibration-study-lib.mjs`. Where this directory and

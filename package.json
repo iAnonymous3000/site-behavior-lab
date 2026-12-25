@@ -69,7 +69,7 @@
     "test:v3:fieldwork": "node scripts/v3-fieldwork.mjs",
     "calibration:scaffold": "node scripts/run-schema-cli.mjs calibration-scaffold",
     "calibration:cname-reference": "node scripts/calibration-cname-reference.mjs",
-    "calibration:frame": "node scripts/calibration-frame.mjs",
+    "calibration:frame": "node scripts/run-schema-cli.mjs calibration-frame",
     "calibration:v4-frame-tasks": "node scripts/calibration-v4-frame-tasks.mjs",
     "calibration:v4-reviewer-batch": "node scripts/calibration-v4-reviewer-batch.mjs",
     "calibration:v4-pilot-carrier-check": "node scripts/calibration-v4-pilot-carrier-check.mjs",

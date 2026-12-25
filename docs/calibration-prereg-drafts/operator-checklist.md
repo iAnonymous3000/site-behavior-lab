@@ -43,9 +43,10 @@ owners and the current gaps attached.
        private key ONLY as `CALIBRATION_LABEL_REVEAL_PRIVATE_KEY` in the
        protected `calibration-label-reveal` environment. One keypair per
        study, never reused, destroyed after the proposal merges.
-2. [ ] CODE then OPERATOR: run the reliability sweep, build the pool, draw
-       the frame with the seeded tooling, fill the draft plan's sealing-key
-       digests and cases, and run `npm run calibration:scaffold` with the
+2. [ ] Freeze the screened pool and sample size. Fill the public-key digests
+       and commit the [draw plan](frame-construction.md#reproducing-the-draw)
+       with an empty case list. Draw once. Fill the cases in a separate copy
+       of the plan and run `npm run calibration:scaffold` with the
        finished plan. The scaffold refuses placeholder digests, existing
        frame or preregistration files, and a byte-different shared policy.
 3. [ ] OPERATOR: commit preregistration, frame, PEM, and every candidate

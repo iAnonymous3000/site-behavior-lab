@@ -24,6 +24,7 @@ const TARGETS = {
   "aggregate-v2-shadow": ["dist", "schema", "lib", "aggregate-v2-shadow-cli.js"],
   "brave-snapshot-adoption": ["dist", "schema", "lib", "brave-snapshot-adoption-cli.js"],
   "calibration-producer-test": ["scripts", "calibration-study-lib.test.mjs"],
+  "calibration-frame": ["scripts", "calibration-frame.mjs"],
   "calibration-scaffold": ["scripts", "calibration-study-scaffold.mjs"],
   "corpus-neutrality": ["dist", "schema", "lib", "corpus-neutrality-cli.js"],
   "corrections-ledger-history": ["dist", "schema", "lib", "corrections-ledger-history-cli.js"],

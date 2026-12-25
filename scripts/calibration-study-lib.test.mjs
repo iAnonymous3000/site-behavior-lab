@@ -53,6 +53,7 @@ import {
   calibrationMeasurementCondition,
   calibrationPolicyDispositionSha256,
   calibrationCandidateScaffold,
+  calibrationDrawPlan,
   canonicalPrettyJson,
   createCalibrationAcquisition,
   createCalibrationLabelCommitment,
@@ -1918,7 +1919,9 @@ function plan(
     studyId,
     detector,
     declaredAt: "2026-08-19T00:00:00.000Z",
-    targetPopulation: "The frozen fixture population.",
+    targetPopulation: detector === "pixel-events"
+      ? "The frozen consent-accepted, GPC-disabled fixture population."
+      : "The frozen fixture population.",
     labelSealingKey: {
       algorithm: CALIBRATION_LABEL_SEALING_ALGORITHM,
       keyId: LABEL_SEALING_KEY.keyId,
@@ -2302,5 +2305,28 @@ test("the governed-paths check admits every governed file a study assembly write
   assert.deepEqual(check([...governed, ...artifacts]), [], "the governed set with its artifacts was refused");
   for (const stray of [`${root}/notes.txt`, `${root}/artifacts/case-a/notes.txt`, `${root}/artifacts/case-a/deeper/label.json`, `${root}/artifacts/top.json`, "calibration/other/study.json", "calibration/s1xv2/study.json", "lib/scanner.ts"]) {
     assert.deepEqual(check([...governed, ...artifacts, stray]), [stray], `${stray}: the check does not name exactly the ungoverned path`);
+  }
+});
+
+test("each draft supports a frozen plan before drawing and a valid scaffold after drawing", () => {
+  const dir = "docs/calibration-prereg-drafts";
+  const drafts = readdirSync(dir).filter(name => /^plan-.*\.draft\.json$/.test(name));
+  assert.ok(drafts.includes("plan-cname-uncloaking.draft.json"));
+  for (const name of drafts) {
+    const draft = JSON.parse(readFileSync(path.join(dir, name), "utf8"));
+    const inputs = caseInputValues(draft.studyId, draft.detector, "https://fixture.example/");
+    const filled = plan(draft.studyId, draft.detector, inputs.selectionText, inputs.conditionText, inputs.referenceEvidenceText);
+    draft.labelSealingKey = filled.labelSealingKey;
+    const source = calibrationDrawPlan(draft);
+    const withCases = { ...source, cases: filled.cases };
+    const { preregistration } = calibrationCandidateScaffold(withCases);
+    assert.equal(preregistration.plannedCases, 1);
+    assert.equal(preregistration.design.selectionProtocol, draft.design.selectionProtocol);
+    if (draft.detector === "pixel-events") {
+      for (const population of ["Only consent-accepted.", "Only GPC-disabled."]) {
+        assert.throws(() => calibrationCandidateScaffold({ ...withCases, targetPopulation: population }),
+          /consent-accepted, GPC-disabled/);
+      }
+    }
   }
 });

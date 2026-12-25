@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { gitFixtureEnv, initFixtureRepo, runFixtureGit, removeFixtureTree } from "../lib/git-fixture.ts";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import {
@@ -153,31 +154,49 @@ test("the frozen bytes this producer writes are accepted by the real acquisition
   // digests another. Both halves would pass their own tests and disagree only
   // during the one-shot ceremony. So this runs the actual consumer over the
   // actual produced bytes rather than asserting a shape twice.
-  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+  const { mkdtempSync, readFileSync, mkdirSync, writeFileSync } = await import("node:fs");
   const os = await import("node:os");
   const nodePath = await import("node:path");
   const { spawnSync } = await import("node:child_process");
   const { fileURLToPath } = await import("node:url");
   const { validateCalibrationCaseInputs } = await import("./calibration-study-lib.mjs");
   const dir = mkdtempSync(nodePath.join(os.tmpdir(), "calibration-frame-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFixtureTree(dir));
   const root = nodePath.join(dir, "inputs");
-  const preregistration = nodePath.join(dir, "preregistration.json");
+  initFixtureRepo(dir);
+  const seedSource = "calibration/study-x/draw-plan.json";
+  const planFile = nodePath.join(dir, seedSource);
+  mkdirSync(nodePath.dirname(planFile), { recursive: true });
   const screened = nodePath.join(dir, "pool.json");
   const bytes = JSON.stringify(pool(20), null, 2) + "\n";
-  writeFileSync(preregistration, JSON.stringify({
-    studyId: "study-x", detector: "cname-uncloaking", design: { measurementCondition: CONDITION }
-  }));
+  const plan = JSON.parse(readFileSync("docs/calibration-prereg-drafts/plan-cname-uncloaking.draft.json", "utf8"));
+  plan.studyId = "study-x";
+  plan.labelSealingKey.keyId = "a".repeat(64);
+  plan.labelSealingKey.publicKeySha256 = "b".repeat(64);
+  plan.labelSealingKey.publicKeyPath = "calibration/study-x/label-sealing-public-key.pem";
+  const source = JSON.stringify(plan);
+  writeFileSync(planFile, source);
   writeFileSync(screened, bytes);
   const draw = () => spawnSync(process.execPath, [
     fileURLToPath(new URL("./calibration-frame.mjs", import.meta.url)),
-    "--preregistration", preregistration, "--pool", screened, "--count", "3", "--output-root", root
-  ], { encoding: "utf8" });
+    "--plan", seedSource, "--pool", screened, "--count", "3", "--output-root", root
+  ], { cwd: dir, env: gitFixtureEnv(), encoding: "utf8" });
+  assert.match(draw().stderr, /must already be committed/);
+  runFixtureGit(dir, ["add", seedSource]);
+  runFixtureGit(dir, ["commit", "-m", "freeze the empty draw plan"]);
+  writeFileSync(planFile, source + "\n");
+  assert.match(draw().stderr, /differs from the committed bytes/);
+  writeFileSync(planFile, JSON.stringify({ ...plan, cases: [{}] }));
+  assert.match(draw().stderr, /empty cases array/);
+  writeFileSync(planFile, source);
   const result = draw();
   assert.equal(result.status, 0, result.stderr);
   const receiptPath = nodePath.join(dir, "frame-rows.json");
   const receiptBytes = readFileSync(receiptPath, "utf8");
   const receipt = JSON.parse(receiptBytes);
+  assert.equal(receipt.seedSource, seedSource);
+  assert.equal(receipt.seed, createHash("sha256").update(source).digest("hex"));
+  assert.equal(receipt.drawVersion, "sha256-key-sort@2");
   assert.equal(receipt.poolSha256, createHash("sha256").update(bytes).digest("hex"));
   assert.ok(result.stdout.includes(receipt.poolSha256));
   const frameById = new Map(receipt.rows.map(row => [row.caseId, row]));

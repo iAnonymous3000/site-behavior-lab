@@ -1,22 +1,22 @@
 #!/usr/bin/env node
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { buildFrameArtifacts, drawFrame, sha256Hex, CALIBRATION_FRAME_DRAW_VERSION } from "./calibration-frame-lib.mjs";
-import { calibrationMeasurementCondition } from "./calibration-study-lib.mjs";
+import { calibrationDrawPlan, readJsonFile } from "./calibration-study-lib.mjs";
 
 /**
  * Draw and freeze a calibration frame.
  *
  *   npm run calibration:frame -- \
- *     --preregistration calibration/<studyId>/preregistration.json \
+ *     --plan calibration/<studyId>/draw-plan.json \
  *     --pool /abs/screened-pool.json \
  *     --count <N> \
  *     --output-root /abs/case-input-root
  *
- * Deterministic for a fixed preregistration, candidate pool and count.
- * The preregistration bytes determine the seed. The receipt records both
- * input digests so reviewers can verify the inputs and reproduce the draw.
+ * Start with the committed plan before any cases are drawn. The final
+ * preregistration contains the resulting frame digest and cannot be a seed.
  *
  * Emits the exact `cases/<caseId>/{selection,condition}.json` bytes the
  * acquisition validator recomputes digests over, plus a sibling `frame-rows.json` with
@@ -29,42 +29,22 @@ import { calibrationMeasurementCondition } from "./calibration-study-lib.mjs";
 
 const options = parseOptions(process.argv.slice(2));
 
-const preregistrationBytes = readFileSync(options.preregistration);
-const seed = sha256Hex(preregistrationBytes);
-const preregistration = JSON.parse(preregistrationBytes.toString("utf8"));
-
-const studyId = preregistration?.studyId;
-const detector = preregistration?.detector;
-const measurementCondition = preregistration?.design?.measurementCondition;
-if (typeof studyId !== "string" || typeof detector !== "string") {
-  fail("preregistration must carry studyId and detector");
+const plan = readJsonFile(options.plan, "calibration draw plan");
+const { studyId, detector, design: { measurementCondition } } = calibrationDrawPlan(plan.value);
+const seedSource = `calibration/${studyId}/draw-plan.json`;
+if (path.resolve(options.plan) !== path.resolve(seedSource)) fail("use " + seedSource + " from the repository root");
+let committed;
+try {
+  committed = execFileSync("git", ["cat-file", "blob", "HEAD:" + seedSource], {
+    stdio: ["ignore", "pipe", "ignore"], timeout: 10_000
+  });
+} catch {
+  fail("the draw plan must already be committed");
 }
-if (
-  !measurementCondition ||
-  typeof measurementCondition.device !== "string" ||
-  typeof measurementCondition.gpcEnabled !== "boolean" ||
-  typeof measurementCondition.consentMode !== "string"
-) {
-  fail("preregistration design.measurementCondition must carry device, gpcEnabled and consentMode");
-}
-// Fail here rather than at acquisition. The validator compares every case's
-// condition against the canonical detector arm INCLUDING its exact
-// interpretation text, so a preregistration carrying a paraphrase would emit a
-// whole frame of bytes that the one-shot ceremony then refuses.
-const canonicalCondition = calibrationMeasurementCondition(detector);
-for (const key of ["device", "gpcEnabled", "consentMode", "interpretation"]) {
-  if (measurementCondition[key] !== canonicalCondition[key]) {
-    fail(
-      `preregistration measurementCondition.${key} does not equal the canonical ${detector} arm.\n` +
-        `  expected: ${JSON.stringify(canonicalCondition[key])}\n` +
-        `  found:    ${JSON.stringify(measurementCondition[key])}`
-    );
-  }
-}
-
-const poolBytes = readFileSync(options.pool);
-const poolSha256 = sha256Hex(poolBytes);
-const pool = JSON.parse(poolBytes.toString("utf8"));
+if (!committed.equals(Buffer.from(plan.text))) fail("draw plan differs from the committed bytes");
+const seed = sha256Hex(committed);
+const { text: poolText, value: pool } = readJsonFile(options.pool, "screened pool");
+const poolSha256 = sha256Hex(poolText);
 const drawn = drawFrame(pool, seed, options.count);
 const artifacts = buildFrameArtifacts({ drawn, studyId, detector, measurementCondition });
 
@@ -97,7 +77,7 @@ const receipt = {
   studyId,
   detector,
   seed,
-  seedSource: path.basename(options.preregistration),
+  seedSource,
   poolSha256,
   poolSize: pool.length,
   drawnCases: artifacts.length,
@@ -107,7 +87,7 @@ createOnly(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
 
 console.log(
   `Drew ${artifacts.length} of ${pool.length} pool candidates for ${studyId} (${detector}).\n` +
-    `Seed ${seed} = sha256(${path.basename(options.preregistration)}).\n` +
+    `Seed ${seed} = sha256(${seedSource}).\n` +
     `Pool sha256 ${poolSha256}.\nWrote cases/ under ${root} and the receipt at ${receiptPath}.\n\n` +
     "Anyone can recheck the draw: key every pool url as sha256(seed + \"\\n\" + url),\n" +
     "sort ascending, take the first N. No PRNG is involved.\n\n" +
@@ -117,18 +97,21 @@ console.log(
 
 function parseOptions(argv) {
   const values = new Map();
+  const required = ["plan", "pool", "count", "output-root"];
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i];
-    if (!key?.startsWith("--")) fail(`unexpected argument ${key}`);
+    if (!key?.startsWith("--") || !required.includes(key.slice(2)) || values.has(key.slice(2))) {
+      fail("supply --plan, --pool, --count and --output-root exactly once");
+    }
     values.set(key.slice(2), argv[i + 1]);
   }
-  for (const key of ["preregistration", "pool", "count", "output-root"]) {
+  for (const key of required) {
     if (!values.get(key)) fail(`--${key} is required`);
   }
   const count = Number(values.get("count"));
   if (!Number.isSafeInteger(count) || count <= 0) fail("--count must be a positive integer");
   return {
-    preregistration: values.get("preregistration"),
+    plan: values.get("plan"),
     pool: values.get("pool"),
     count,
     outputRoot: values.get("output-root")
@@ -148,7 +131,7 @@ function createOnly(filePath, text) {
     writeFileSync(filePath, text, { flag: "wx", mode: 0o600 });
   } catch (error) {
     if (error?.code === "EEXIST") {
-      fail("A drawn frame is never overwritten. Verify the preregistration and pool digests.");
+      fail("A drawn frame is never overwritten. Verify the plan and pool digests.");
     }
     throw error;
   }

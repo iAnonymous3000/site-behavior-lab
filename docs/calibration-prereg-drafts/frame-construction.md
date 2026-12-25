@@ -50,9 +50,8 @@ docs/reliability-sweep-cluster-design.md. FAIL CONDITION: if the derived N excee
 eligible pool, the study is INFEASIBLE at that pool; the remedy is a larger
 universe and fresh sweep rounds over the enlarged set, never relaxing an
 exclusion, reusing pilot sites, or narrowing the claimed population to fit.
-Strata inform pool COMPOSITION only; the draw itself is simple random from
-the whole pool, seeded by the SHA-256 of the committed preregistration, so
-nobody chooses cases after seeing anything.
+Use strata to compose the pool. Draw from the full eligible pool with the
+seed fixed by the committed plan described below.
 
 Corpus receipts for likely-positive strata (from the 574 committed
 reports):
@@ -90,30 +89,33 @@ canonical pretty JSON (two-space indent, trailing newline). The frame
 tooling must confirm against the acquisition-side digest check before
 freezing, and then serialize identically. Do not hand-author case files.
 
-## The frame tooling (built)
+## Reproducing the draw
 
-`npm run calibration:frame` takes the screened pool and the committed
-preregistration, seeds the draw with the SHA-256 of that preregistration's
-exact bytes, and emits every case's canonical `selection.json` and
-`condition.json` under the case input root. A sibling `frame-rows.json`
-records the per-case digests and SHA-256 of the exact pool bytes. Use a
-fresh parent directory per draw. Verify both inputs and N when replaying.
-Deterministic, create-only, no network.
+For a reviewed design, complete the public key fields in the draft and
+commit `calibration/<studyId>/draw-plan.json` with `cases: []`. Before
+drawing, independently record that commit, the screened pool digest, N
+and its justification. Keep the pool private. A deterministic sample can
+be reproduced but cannot establish that the inputs were chosen impartially.
 
-**The draw is a sort, not a shuffle.** Each candidate is keyed by
-`sha256(seed + "\n" + url)` and the lowest N keys win. That is an
-equal-probability draw without replacement which needs no agreement about a
-PRNG: anyone can recompute one hash per pool entry in any language, sort, and
-get the same frame. Pool order cannot influence the sample, and a duplicated
-URL is refused rather than given two chances.
+From the repository root, use a fresh private output directory.
 
-Two refusals are deliberate. A second run into the same directory is rejected
-rather than overwriting a frozen frame, so redrawing requires changing the
-preregistration the seed comes from. And a preregistration whose
-`measurementCondition` differs from the canonical detector arm - including its
-exact `interpretation` text - is rejected up front, because the acquisition
-validator compares that text per case and would otherwise refuse a whole
-emitted frame after the one-shot ceremony had already started.
+```sh
+npm run calibration:frame -- \
+  --plan "calibration/$STUDY_ID/draw-plan.json" \
+  --pool "$PRIVATE_POOL" --count "$N" --output-root "$PRIVATE_DRAW/inputs"
+```
+
+The command checks the plan bytes against HEAD and validates the exact
+measurement condition. Its SHA-256 seed covers the complete draw plan.
+Sort the pool by ascending `sha256(seed + "\n" + url)` and take the first N
+distinct URLs. Duplicate URLs and existing output are refused. The
+`sha256-key-sort@2` receipt in `frame-rows.json` records the plan path, seed,
+pool digest, sizes and the digests of each `selection.json` and `condition.json`.
+
+Copy the plan into a separate working file and populate its cases from
+that receipt and the independently sealed evidence. Keep the committed
+draw plan unchanged. Run `calibration:scaffold` only on the completed copy.
+The resulting preregistration includes the frame digest and comes last.
 
 `referenceEvidenceDigest` is deliberately NOT produced here. Reference evidence
 is sealed independently by reviewers, and the hand that draws the frame must
