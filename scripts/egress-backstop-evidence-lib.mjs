@@ -465,7 +465,11 @@ export function validateEgressBackstopEvidence(value) {
   requireCommit(value.candidateCommit, "candidateCommit", problems);
   requireCommit(value.deploymentCommit, "deploymentCommit", problems);
   const capturedAt = requireCanonicalInstant(value.capturedAt, "capturedAt", problems);
-  problems.push(...policyProblems(value.networkPolicy));
+  const invalidPolicy = policyProblems(value.networkPolicy);
+  if (invalidPolicy.length) {
+    problems.push(...invalidPolicy);
+    return { ok: false, problems, bindings: null, receiptDigest: null };
+  }
   let expectedPolicyDigest = null;
   try {
     expectedPolicyDigest = networkPolicyDigest(value.networkPolicy);
@@ -548,19 +552,15 @@ function parseSourceArtifact(bytes, label, maximumBytes) {
 function redactEgressSources(networkPolicy, failureModeProbe) {
   const providerRef = egressIdentityRef("provider", networkPolicy.provider);
   const policyRef = egressIdentityRef("policy", networkPolicy.policyId);
-  const ruleRefs = new Map(
-    networkPolicy.blockedClasses.map((entry) => [
-      entry.ruleId,
-      egressIdentityRef(`rule-${entry.id}`, entry.ruleId)
-    ])
-  );
+  // A rule can cover several classes. Each class has its own reference
+  // domain and its own corresponding attempt in the validated order.
   const redactedPolicy = {
     ...networkPolicy,
     provider: providerRef,
     policyId: policyRef,
     blockedClasses: networkPolicy.blockedClasses.map((entry) => ({
       ...entry,
-      ruleId: ruleRefs.get(entry.ruleId)
+      ruleId: egressIdentityRef(`rule-${entry.id}`, entry.ruleId)
     })),
     collectionEgress: {
       labelRef: runnerLabelRef(networkPolicy.collectionEgress.label),
@@ -572,9 +572,9 @@ function redactEgressSources(networkPolicy, failureModeProbe) {
   };
   const redactedProbe = {
     ...failureModeProbe,
-    attempts: failureModeProbe.attempts.map((attempt) => ({
+    attempts: failureModeProbe.attempts.map((attempt, index) => ({
       ...attempt,
-      policyRuleId: ruleRefs.get(attempt.policyRuleId)
+      policyRuleId: redactedPolicy.blockedClasses[index].ruleId
     }))
   };
   return {
@@ -602,17 +602,12 @@ export function buildEgressBackstopEvidence({
   const sourcePolicyProblems = policyProblems(policySource.source, {
     redactedIdentities: false
   });
-  const sourceProbeProblems = failureProbeProblems(
-    probeSource.source,
-    policySource.source
-  );
-  if (sourcePolicyProblems.length > 0 || sourceProbeProblems.length > 0) {
-    throw new Error(
-      `Invalid egress source artifacts: ${[
-        ...sourcePolicyProblems,
-        ...sourceProbeProblems
-      ].join("; ")}`
-    );
+  if (sourcePolicyProblems.length) {
+    throw new Error(`Invalid egress source artifacts: ${sourcePolicyProblems.join("; ")}`);
+  }
+  const sourceProbeProblems = failureProbeProblems(probeSource.source, policySource.source);
+  if (sourceProbeProblems.length) {
+    throw new Error(`Invalid egress source artifacts: ${sourceProbeProblems.join("; ")}`);
   }
   const { networkPolicy, failureModeProbe } = redactEgressSources(
     policySource.source,

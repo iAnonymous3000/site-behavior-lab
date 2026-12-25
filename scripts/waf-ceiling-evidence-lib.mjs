@@ -421,6 +421,7 @@ export function validateWafProbeTranscript(value) {
     );
   }
   problems.push(...policyProblems(value.rulePolicy));
+  if (!isRecord(value.rulePolicy)) return { ok: false, problems, transcriptDigest: null };
   let expectedPolicyDigest = null;
   try {
     expectedPolicyDigest = wafRulesDigest(value.rulePolicy);
@@ -748,6 +749,9 @@ export function validateWafCeilingEvidence(value) {
   requireCommit(value.deploymentCommit, "deploymentCommit", problems);
   const capturedAt = requireCanonicalInstant(value.capturedAt, "capturedAt", problems);
   problems.push(...policyProblems(value.rulePolicy));
+  if (!isRecord(value.rulePolicy)) {
+    return { ok: false, problems, bindings: null, receiptDigest: null };
+  }
   let expectedPolicyDigest = null;
   try {
     expectedPolicyDigest = wafRulesDigest(value.rulePolicy);
@@ -1286,6 +1290,16 @@ export async function executeWafCeilingProbe({
   if (materialProblems.length > 0) {
     throw new Error(materialProblems.join("; "));
   }
+  // Validate both sets before any I/O. Headers errors may quote private values.
+  let preparedHeaders;
+  try {
+    preparedHeaders = {
+      GET: new Headers(requestMaterial.get.headers),
+      POST: new Headers(requestMaterial.post.headers)
+    };
+  } catch {
+    throw new Error("Private request material contains an invalid header name or value");
+  }
   const probes = [];
   for (const [routeIndex, route] of WAF_ROUTE_CONTRACT.entries()) {
     if (routeIndex > 0) {
@@ -1302,8 +1316,7 @@ export async function executeWafCeilingProbe({
     const startedAt = canonicalNow(now);
     const observations = [];
     for (let ordinal = 1; ordinal <= rulePolicy.requestLimit + 1; ordinal += 1) {
-      const material = route.method === "GET" ? requestMaterial.get : requestMaterial.post;
-      const headers = new Headers(material.headers);
+      const headers = new Headers(preparedHeaders[route.method]);
       if (route.method === "POST") {
         headers.set("content-type", "application/json");
       }

@@ -135,10 +135,10 @@ function policyProblems(policy) {
   }
   if (
     !Number.isSafeInteger(policy.maxEventsPerQuery) ||
-    policy.maxEventsPerQuery < 1 ||
+    policy.maxEventsPerQuery < 2 ||
     policy.maxEventsPerQuery > 1_000
   ) {
-    problems.push("log policy.maxEventsPerQuery must be an integer from 1 through 1000");
+    problems.push("log policy.maxEventsPerQuery must be an integer from 2 through 1000");
   }
   if (!Array.isArray(policy.queries) || policy.queries.length !== LOG_QUERY_CONTRACT.length) {
     problems.push("log policy.queries must contain the canonical health and reports queries");
@@ -181,10 +181,10 @@ function resultProblems(result, expectedQuery, policy) {
   if (
     !Number.isSafeInteger(result.matchCount) ||
     result.matchCount < 1 ||
-    result.matchCount > policy.maxEventsPerQuery
+    result.matchCount >= policy.maxEventsPerQuery
   ) {
     problems.push(
-      `${expectedQuery.id}.matchCount must be from 1 through maxEventsPerQuery`
+      `${expectedQuery.id}.matchCount must be positive and below maxEventsPerQuery`
     );
   }
   if (!Array.isArray(result.events) || result.events.length !== result.matchCount) {
@@ -348,7 +348,11 @@ export function validateLogRetentionEvidence(value) {
   requireCommit(value.candidateCommit, "candidateCommit", problems);
   requireCommit(value.deploymentCommit, "deploymentCommit", problems);
   const capturedAt = requireCanonicalInstant(value.capturedAt, "capturedAt", problems);
-  problems.push(...policyProblems(value.policy));
+  const invalidPolicy = policyProblems(value.policy);
+  if (invalidPolicy.length) {
+    problems.push(...invalidPolicy);
+    return { ok: false, problems, bindings: null, receiptDigest: null };
+  }
   let expectedPolicyDigest = null;
   try {
     expectedPolicyDigest = logPolicyDigest(value.policy);
@@ -451,20 +455,24 @@ export function validateLogRetentionEvidence(value) {
 
 function sanitizeResults(policy, rawResults) {
   if (!Array.isArray(rawResults)) throw new Error("rawResults must be an array");
+  for (const row of rawResults) {
+    if (!isRecord(row) || !LOG_QUERY_CONTRACT.some((query) => query.id === row.queryId)) {
+      throw new Error("Each log row must have a recognized queryId");
+    }
+  }
   return LOG_QUERY_CONTRACT.map((query) => {
     const matches = rawResults
-      .filter((entry) => isRecord(entry) && entry.queryId === query.id)
+      .filter((entry) => entry.queryId === query.id)
       .map((entry) => {
-        if (!isRecord(entry) || typeof entry.observedAt !== "string") {
+        if (typeof entry.observedAt !== "string") {
           throw new Error(`${query.id} raw result must contain observedAt`);
         }
         return { observedAt: entry.observedAt };
       })
       .sort((left, right) => left.observedAt.localeCompare(right.observedAt));
-    if (matches.length === 0 || matches.length > policy.maxEventsPerQuery) {
-      throw new Error(
-        `${query.id} raw results must contain 1-${policy.maxEventsPerQuery} events`
-      );
+    if (matches.length === 0) throw new Error(`${query.id} has no events`);
+    if (matches.length >= policy.maxEventsPerQuery) {
+      throw new Error(`${query.id} results may be truncated at maxEventsPerQuery`);
     }
     return {
       queryId: query.id,
@@ -590,6 +598,8 @@ export function buildLogRetentionEvidence({
         ? `sha256:${sha256Bytes(`${POLICY_ID_DOMAIN}${policy.policyId}`)}`
         : policy?.policyId
   };
+  const invalidPolicy = policyProblems(normalizedPolicy);
+  if (invalidPolicy.length) throw new Error(invalidPolicy.join("; "));
   const receipt = {
     schemaVersion: LOG_RETENTION_EVIDENCE_SCHEMA_VERSION,
     artifactKind: LOG_RETENTION_EVIDENCE_KIND,

@@ -282,13 +282,16 @@ private `providerQueryId`. Policy is exact and contains:
 - provider and private provider policy id;
 - configured retention of 1–30 days;
 - a canonical UTC query window no longer than that retention;
-- a maximum of 1–1000 results per query;
+- a provider limit of 2–1000 results per query;
 - ordered `health` (`/api/health`) and `reports` (`/reports/`) queries; and
 - the producer's fixed redaction contract.
 
-Each raw result needs only `queryId` and `observedAt`; provider-specific fields
-may be present in the private export. The producer groups and sorts the
-timestamps and discards every other raw field:
+Each raw result must have a `health` or `reports` query ID in `queryId` and a
+timestamp in `observedAt`. Unknown rows invalidate the export. Each query must
+have at least one event and fewer events than its limit. At the limit the
+export may be incomplete. Use a shorter window and export again. Counts cover
+the submitted export only. The producer groups and sorts timestamps and
+discards other row fields.
 
 ```bash
 npm run ops:evidence:log-retention -- \
