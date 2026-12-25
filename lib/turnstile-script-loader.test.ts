@@ -60,6 +60,7 @@ test("a failed Turnstile load stays retryable instead of deadlocking the remount
   // left behind by the failed attempt, whose events had already fired, so the
   // promise never settled: no widget, no error, only a page reload recovered.
   const second = load();
+  assert.equal(stub.present.length, 1, "the failed script must be removed before retry");
   let settled = false;
   void second.then(
     () => {

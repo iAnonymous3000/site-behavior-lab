@@ -163,6 +163,7 @@ test("under the container build's settings the dynamic v3 pages' social cards na
   const reportPage = loadTsxModule<PageMetadataModule<{ id: string }>>("app/v3/reports/[id]/page.tsx");
   const found = await reportPage.generateMetadata({ params: Promise.resolve({ id: report.reportId }) });
   assert.equal(found.alternates?.canonical, null);
+  assert.deepEqual(found.robots, { index: false, follow: false, noarchive: true });
   assert.equal(found.openGraph?.url, `https://scan.sitebehavior.org/v3/reports/${report.reportId}`);
   assert.equal(found.openGraph?.title, found.title);
   assert.equal(found.openGraph?.description, found.description);
@@ -186,6 +187,21 @@ test("under the container build's settings the dynamic v3 pages' social cards na
   assert.deepEqual(site.robots, { index: false, follow: false, noarchive: true });
   const badSite = await sitesPage.generateMetadata({ params: Promise.resolve({ domain: "not a domain" }) });
   assert.equal(badSite.alternates?.canonical, null);
+});
+
+test("runtime report URLs send noindex through the Next header rules", async t => {
+  const previous = process.env.SITE_BEHAVIOR_LAB_STATIC_EXPORT;
+  delete process.env.SITE_BEHAVIOR_LAB_STATIC_EXPORT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SITE_BEHAVIOR_LAB_STATIC_EXPORT;
+    else process.env.SITE_BEHAVIOR_LAB_STATIC_EXPORT = previous;
+  });
+  const config = (await import(path.join(root, "next.config.mjs"))).default;
+  const rules: Array<{ source: string; headers: Array<{ key: string; value: string }> }> = await config.headers();
+  for (const source of ["/reports/:path*", "/v3/reports/:path*"]) {
+    const headers = rules.find(rule => rule.source === source)?.headers;
+    assert.equal(headers?.find(h => h.key === "X-Robots-Tag")?.value, "noindex, follow, noarchive", source);
+  }
 });
 
 test("next.config.mjs preserves public v3 report and PDF Cache-Control while keeping other /api routes and error paths no-store", () => {

@@ -507,21 +507,16 @@ test("all machine-readable reports upload on failure before outcomes are enforce
   assert.match(steps, /if-no-files-found: error/);
   assert.match(steps, /retention-days: 90/);
   assert.match(steps, /- name: Enforce all supply-chain security gates\n\s+if: always\(\)/);
-  for (const outcome of [
-    "NPM_CI_OUTCOME",
-    "THIRD_PARTY_OUTCOME",
-    "WASM_STATIC_INTEGRITY_OUTCOME",
-    "NPM_AUDIT_OUTCOME",
-    "CARGO_AUDIT_OUTCOME",
-    "TRIVY_SCAN_OUTCOME",
-    "TRIVY_REPORT_OUTCOME",
-    "REPORT_UPLOAD_OUTCOME"
-  ]) {
-    assert.match(steps, new RegExp(`${outcome}: \\$\\{\\{ steps\\.`));
-    assert.match(steps, new RegExp(`\\$${outcome}`));
-  }
-  assert.match(steps, /if \[ "\$outcome" != "success" \]/);
-  assert.match(steps, /exit "\$failed"/);
+  assertEnforcement(supplyChainJob, "Enforce all supply-chain security gates", {
+    NPM_CI_OUTCOME: "supply_chain_npm_ci",
+    THIRD_PARTY_OUTCOME: "third_party_supply_chain",
+    WASM_STATIC_INTEGRITY_OUTCOME: "wasm_static_integrity",
+    NPM_AUDIT_OUTCOME: "npm_audit",
+    CARGO_AUDIT_OUTCOME: "cargo_audit",
+    TRIVY_SCAN_OUTCOME: "trivy_scan",
+    TRIVY_REPORT_OUTCOME: "trivy_report",
+    REPORT_UPLOAD_OUTCOME: "supply_chain_report_upload"
+  });
 });
 
 test("runner OS findings stop the Docker job before application compilation", () => {
@@ -695,14 +690,26 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
     CONTAINER_EVIDENCE_UPLOAD_OUTCOME: "container_evidence_upload",
     TRIVY_IMAGE_UPLOAD_OUTCOME: "trivy_image_report_upload"
   };
-  for (const [variable, step] of Object.entries(outcomes)) {
-    assert.match(
-      dockerJob,
-      new RegExp(`${variable}: \\\$\\{\\{ steps\\.${step}\\.outcome \\}\\}`)
-    );
-    assert.match(dockerJob, new RegExp(`\\$${variable}`));
-  }
+  assertEnforcement(dockerJob, "Enforce container security and package-evidence gates", outcomes);
 });
+
+function assertEnforcement(job: string, name: string, outcomes: Record<string, string>) {
+  const block = job.split("\n      - name: ").find(step => step.startsWith(name + "\n"));
+  assert.ok(block, name);
+  const bindings = Object.fromEntries([...block.matchAll(/^          (\w+_OUTCOME): \$\{\{ steps\.(\w+)\.outcome \}\}$/gm)]
+    .map(match => [match[1], match[2]]));
+  assert.deepEqual(bindings, outcomes);
+  for (const step of Object.values(outcomes)) assert.ok(job.includes(`\n        id: ${step}\n`), step);
+  const shell = block.split("        run: |\n")[1]?.replace(/^ {10}/gm, "");
+  assert.ok(shell?.startsWith("set -euo pipefail\n"), name);
+  const variables = Object.keys(outcomes);
+  for (const failed of [null, ...variables]) {
+    const env = Object.fromEntries(variables.map(key => [key, key === failed ? "failure" : "success"]));
+    const result = spawnSyncBounded("bash", ["--noprofile", "--norc", "-c", shell], { encoding: "utf8", env });
+    assert.equal(result.status, failed ? 1 : 0, `${name} (${failed ?? "success"}): ${result.stderr}`);
+    if (failed) assert.match(result.stdout, /finished with failure\./);
+  }
+}
 
 test("every CI Node job verifies the exact reviewed Node and npm runtime", () => {
   const setupCount = (workflow.match(/uses: actions\/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce/g) ?? []).length;

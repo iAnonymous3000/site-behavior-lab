@@ -7,6 +7,17 @@ const script = import(path.resolve("scripts/trivy-retry.mjs"));
 const now = Date.parse("2026-12-17T14:00:00Z");
 const key = "org.opencontainers.image.created";
 
+const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+const jobsSection = ci.slice(ci.indexOf("\njobs:\n"));
+const definitions = jobsSection.split(/^  (?=[\w-]+:\n)/m).slice(1).flatMap(block => {
+  const id = block.split(":", 1)[0];
+  const name = block.match(/^    name: (.+)$/m)?.[1];
+  assert.ok(name, `missing CI job name for ${id}`);
+  const downstream = /^      - docker$/m.test(block) && !/^    if:.*always\(\)/m.test(block);
+  const legs = block.match(/^        leg: \[([^\]]+)\]$/m)?.[1].split(", ");
+  return (legs ?? [""]).map(leg => ({ id, name: leg ? `${name} (${leg})` : name, downstream }));
+});
+
 function fixture() {
   const repository = { full_name: "iAnonymous3000/site-behavior-lab" };
   const env = { GITHUB_REPOSITORY: repository.full_name, GITHUB_REF: "refs/heads/main", GITHUB_SHA: "a".repeat(40) };
@@ -16,17 +27,19 @@ function fixture() {
     conclusion: "failure", created_at: "2026-12-17T08:00:00Z"
   };
   const proof = { name: "Confirm Ubuntu fix pending fresh Trivy data", status: "completed", conclusion: "success" };
-  const docker = {
-    run_id: run.id, run_attempt: 2, head_sha: run.head_sha, name: "Docker Runtime and Public R2 Smoke",
-    status: "completed", conclusion: "failure", completed_at: "2026-12-17T12:00:00Z", steps: [proof]
+  const listed = definitions.map(({ id, name, downstream }) => ({
+    run_id: run.id, run_attempt: run.run_attempt, head_sha: run.head_sha, name, status: "completed",
+    conclusion: id === "docker" ? "failure" : downstream ? "skipped" : "success",
+    completed_at: "2026-12-17T12:00:00Z", steps: id === "docker" ? [proof] : []
+  }));
+  const job = (id: string) => {
+    const index = definitions.findIndex(item => item.id === id);
+    assert.ok(index >= 0, `missing CI job ${id}`);
+    return listed[index];
   };
-  const other = { ...docker, name: "Supply-chain Security", conclusion: "success", steps: [] };
-  const jobs = { total_count: 7, jobs: [
-    docker, other, { ...other, name: "Typecheck, Unit Tests, Build" }, { ...other, name: "Chromium Smoke Test" },
-    { ...other, name: "Attest exact-SHA evidence manifests", conclusion: "skipped" },
-    { ...other, name: "Advance production to the tested SHA", conclusion: "skipped" },
-    { ...other, name: "Publish tested scanner image", conclusion: "skipped" }
-  ] };
+  const docker = job("docker");
+  const other = job("supply-chain");
+  const jobs = { total_count: listed.length, jobs: listed };
   const layer = {
     mediaType: "application/vnd.aquasec.trivy.db.layer.v1.tar+gzip", digest: "sha256:" + "b".repeat(64),
     size: 155583908, annotations: { "org.opencontainers.image.title": "db.tar.gz" }
@@ -48,7 +61,7 @@ function fixture() {
     assert.deepEqual(Object.keys(options.headers ?? {}), ["Accept"]);
     return Response.json(manifest);
   };
-  return { env, run, docker, proof, other, jobs, manifest, layer, get, request };
+  return { job, env, run, docker, proof, other, jobs, manifest, layer, get, request };
 }
 
 test("only the first two attempts can receive a retry after a fresh DB publication", async () => {
@@ -72,14 +85,17 @@ test("wrong revision, stale proof, incomplete or unrelated failures stop before 
     f => { f.run.head_sha = "b".repeat(40); },
     f => { f.run.event = "workflow_dispatch"; },
     f => { f.run.id = f.docker.run_id = -1; },
-    f => { f.run.run_attempt = f.docker.run_attempt = 3; },
+    f => {
+      f.run.run_attempt = 3;
+      for (const job of f.jobs.jobs) job.run_attempt = 3;
+    },
     f => { f.run.status = "in_progress"; },
     f => { f.run.conclusion = "success"; },
     f => { f.run.created_at = "2026-12-16T18:00:00Z"; },
     f => { f.jobs.total_count++; },
-    f => { f.jobs.jobs[4].name = "Unrelated check"; },
-    f => { f.jobs.jobs[6].conclusion = "failure"; },
-    f => { f.jobs.jobs[3].name = "Missing Chromium check"; },
+    f => { f.job("attest").name = "Unrelated check"; },
+    f => { f.job("publish").conclusion = "failure"; },
+    f => { f.job("smoke").name = "Missing Chromium check"; },
     f => { f.other.run_attempt = 1; },
     f => { f.other.conclusion = "skipped"; },
     f => { f.other.conclusion = "failure"; },
@@ -122,11 +138,9 @@ test("the mirror must identify one Trivy DB layer created after failure and no l
 });
 
 test("the real Docker downstream jobs can all be skipped on the eligible failure", async () => {
-  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
-  const names = ci.split(/^  [\w-]+:\n/gm).slice(1)
-    .filter(job => /^      - docker$/m.test(job) && !/^    if:.*always\(\)/m.test(job))
-    .map(job => job.match(/^    name: (.*)$/m)?.[1]).sort();
   const f = fixture();
-  assert.deepEqual(names, f.jobs.jobs.filter(j => j.conclusion === "skipped").map(j => j.name).sort());
+  assert.deepEqual(f.jobs.jobs.filter(j => j.conclusion === "skipped"), [
+    f.job("publish"), f.job("attest"), f.job("promote")
+  ]);
   assert.deepEqual(await (await script).selectRetry(f.env, f.get, f.request, now), { run_id: 123, attempt: 2 });
 });

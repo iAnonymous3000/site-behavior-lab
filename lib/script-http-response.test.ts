@@ -180,6 +180,7 @@ test("script response limit returns even when stream cancellation never settles"
 test("first-party operator and smoke scripts contain no direct unbounded response readers", async () => {
   const scriptsDir = path.join(process.cwd(), "scripts");
   const excluded = new Set([
+    "build-worker-bundle.mjs", // Reads the size-checked local multipart output of Wrangler.
     "verify-adblock-engine.mjs",
     "release-evidence.mjs"
   ]);
@@ -188,7 +189,7 @@ test("first-party operator and smoke scripts contain no direct unbounded respons
   const violations: string[] = [];
   for (const file of files) {
     const source = await readFile(path.join(scriptsDir, file), "utf8");
-    if (/\.(?:json|text|arrayBuffer)\(\)/.test(source)) violations.push(file);
+    if (/\.(?:json|text|arrayBuffer|blob|bytes|formData)\(\)/.test(source)) violations.push(file);
   }
   assert.deepEqual(violations, []);
 });
