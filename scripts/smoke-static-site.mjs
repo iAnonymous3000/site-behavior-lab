@@ -514,6 +514,18 @@ async function main() {
       fail("stable schema alias still serves historical r1");
     }
     pass("scan-report v2 schemas published (r1 + r2 revisioned files, stable alias on r2)");
+    const { response: v3Response, value: v3Schema } = await fetchJsonResource(
+      `${baseUrl}/schemas/scan-report.v3.schema.json`,
+      {},
+      "v3 report schema",
+      schemaResponseMaxBytes
+    );
+    if (!v3Response.ok || v3Schema.$id !== "https://sitebehavior.org/schemas/scan-report.v3.schema.json" ||
+        v3Schema.$ref !== "#/definitions/ScanReportV3" ||
+        v3Schema.definitions?.ScanReportV3?.properties?.schemaVersion?.const !== 3) {
+      fail("v3 report schema missing or wrong generation");
+    }
+    pass("v3 report schema published separately from historical v2");
 
     const { response: methodologyResponse, value: methodologyHtml } = await fetchTextResource(
       `${baseUrl}/methodology/`,

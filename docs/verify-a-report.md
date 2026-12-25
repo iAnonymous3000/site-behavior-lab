@@ -24,6 +24,12 @@ For a CLI scan, use the file written by `--save-report`.
 node bin/sbl.mjs verify sbl-report.v3.json
 ```
 
+The [v3 JSON Schema](../public/schemas/scan-report.v3.schema.json)
+describes the current producer's fields. The unversioned schema still
+describes v2 revision 2. Some older v3 examples include retired consent
+scores and click counts outside the current schema. Use the CLI to
+check a historical report against the rules for its scanner version.
+
 The [verifier](../lib/v3/cli/formatters.ts) checks the schema and comparison
 claims against the recorded visits. It reapplies redaction and checks that
 the canonical digest remains unchanged. This cannot rule out sensitive
@@ -45,6 +51,26 @@ including a v1 or v2 report passed to this v3 command. For a published
 historical report, use `npm run verify:report -- <report-id>`.
 Without a trusted reference, a successful check establishes internal
 consistency only. Live shares have no per-scan CI attestation.
+
+### Earlier v3 examples
+
+A file can match its published digest and still fail today's verification.
+An offline check of the last committed bytes of each of the 191 example
+paths through `2a9aecf5` with the verifier at `84532d2a` found:
+
+- Of 76 examples from `sbl-v3.0.0`, 16 passed. In 48, the service lists
+  included blocked requests. Recomputing those lists without blocked
+  requests reconciled the comparison in memory. In 12 more, capture was
+  incomplete. In 32 of the 60 rejected examples, reapplying redaction
+  also changed the report.
+- Of 115 later examples, 105 passed. In the other 10, reapplying redaction
+  changed redirect paths. This check alone cannot establish what the
+  paths contained or whether someone was identified.
+
+Keep the original private if redaction changes it. Treat a failed comparison
+as unsupported, even if an older scanner's counting rule explains it.
+For a separate file identity check, compare the raw SHA-256 with the
+manifest from the same commit. Do not edit the report to make it pass.
 
 ## Published v3 sample
 

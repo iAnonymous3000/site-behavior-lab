@@ -334,6 +334,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         <p>
           Each evidence family carries its own coverage status: complete, partial, unavailable, or skipped, with a
           reason. An empty table in a family that is not complete is not an observed zero.
+          The <a href="/schemas/scan-report.v3.schema.json">v3 JSON Schema</a> describes the structure
+          of current downloads. Verification also checks the evidence behind comparisons and reapplies redaction.
         </p>
         <ul>
           <li>

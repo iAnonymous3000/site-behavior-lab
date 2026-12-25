@@ -26,6 +26,7 @@ import { createGenerator } from "ts-json-schema-generator";
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const SCHEMA_ID = "https://sitebehavior.org/schemas/scan-report.v2.r1.schema.json";
+export const V3_SCHEMA_ID = "https://sitebehavior.org/schemas/scan-report.v3.schema.json";
 export const R2_SCHEMA_ID = "https://sitebehavior.org/schemas/scan-report.v2.r2.schema.json";
 export const DETECTOR_CALIBRATION_SCHEMA_ID =
   "https://sitebehavior.org/schemas/detector-calibration-study.v1.schema.json";
@@ -36,6 +37,7 @@ export const DETECTOR_CALIBRATION_V3_SCHEMA_ID =
 export const DETECTOR_CALIBRATION_V4_SCHEMA_ID =
   "https://sitebehavior.org/schemas/detector-calibration-study.v4.schema.json";
 const REVISIONED_PATH = path.join(rootDir, "public", "schemas", "scan-report.v2.r1.schema.json");
+const V3_PATH = path.join(rootDir, "public", "schemas", "scan-report.v3.schema.json");
 const R2_REVISIONED_PATH = path.join(rootDir, "public", "schemas", "scan-report.v2.r2.schema.json");
 const DETECTOR_CALIBRATION_PATH = path.join(
   rootDir,
@@ -120,6 +122,19 @@ export function generateScanReportV2R2Schema() {
   return { $id: R2_SCHEMA_ID, ...schema };
 }
 
+/** Structural contract for the current v3 producer. The verifier also
+ * checks relationships between fields, stored comparisons and redaction. */
+export function generateScanReportV3Schema() {
+  const schema = createGenerator({
+    path: path.join(rootDir, "lib", "v3", "schema.ts"),
+    type: "ScanReportV3",
+    skipTypeCheck: true,
+    additionalProperties: false,
+    topRef: true
+  }).createSchema("ScanReportV3");
+  return { $id: V3_SCHEMA_ID, ...schema };
+}
+
 export function generateDetectorCalibrationStudySchema() {
   const schema = createGenerator({
     path: path.join(rootDir, "lib", "detector-calibration.ts"),
@@ -169,6 +184,7 @@ function main() {
   // validator-artifact compile), so a rejected mutation leaves nothing behind.
   const schema = generateScanReportV2Schema();
   const serialized = `${JSON.stringify(schema, null, 2)}\n`;
+  const v3Serialized = `${JSON.stringify(generateScanReportV3Schema(), null, 2)}\n`;
   const r2Schema = generateScanReportV2R2Schema();
   const r2Serialized = `${JSON.stringify(r2Schema, null, 2)}\n`;
   const detectorCalibrationSchema = generateDetectorCalibrationStudySchema();
@@ -271,6 +287,7 @@ function main() {
   mkdirSync(path.dirname(REVISIONED_PATH), { recursive: true });
   writeFileSync(REVISIONED_PATH, serialized);
   writeFileSync(R2_REVISIONED_PATH, r2Serialized);
+  writeFileSync(V3_PATH, v3Serialized);
   writeFileSync(DETECTOR_CALIBRATION_PATH, detectorCalibrationSerialized);
   writeFileSync(
     DETECTOR_CALIBRATION_V2_PATH,
@@ -288,7 +305,7 @@ function main() {
   // does not mutate either revisioned file or rewrite historical reports.
   writeFileSync(ALIAS_PATH, r2Serialized);
   console.log(
-    `Schemas written: ${path.relative(rootDir, REVISIONED_PATH)}, ${path.relative(rootDir, R2_REVISIONED_PATH)}, ` +
+    `Schemas written: ${path.relative(rootDir, V3_PATH)}, ${path.relative(rootDir, REVISIONED_PATH)}, ${path.relative(rootDir, R2_REVISIONED_PATH)}, ` +
       `${path.relative(rootDir, DETECTOR_CALIBRATION_PATH)}, ${path.relative(rootDir, DETECTOR_CALIBRATION_V2_PATH)}, ` +
       `${path.relative(rootDir, DETECTOR_CALIBRATION_V3_PATH)}, ${path.relative(rootDir, DETECTOR_CALIBRATION_V4_PATH)} ` +
       `(+ stable alias on r2), validator artifact in dist/schema/.`

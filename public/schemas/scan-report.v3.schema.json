@@ -1,0 +1,2179 @@
+{
+  "$id": "https://sitebehavior.org/schemas/scan-report.v3.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$ref": "#/definitions/ScanReportV3",
+  "definitions": {
+    "ScanReportV3": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number",
+          "const": 3
+        },
+        "reportId": {
+          "type": "string"
+        },
+        "scannedAt": {
+          "type": "string"
+        },
+        "targetUrl": {
+          "type": "string"
+        },
+        "finalUrl": {
+          "type": "string"
+        },
+        "canonicalDomain": {
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/definitions/ReportProvenanceV3"
+        },
+        "leadArm": {
+          "$ref": "#/definitions/ScanArmV3"
+        },
+        "comparisonArms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ScanArmV3"
+          }
+        },
+        "comparisons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ComparisonDeltaV3"
+          }
+        },
+        "highlights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReportHighlightV3"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "reportId",
+        "scannedAt",
+        "targetUrl",
+        "finalUrl",
+        "canonicalDomain",
+        "provenance",
+        "leadArm",
+        "comparisonArms",
+        "comparisons",
+        "highlights"
+      ],
+      "additionalProperties": false
+    },
+    "ReportProvenanceV3": {
+      "type": "object",
+      "properties": {
+        "pageIdentityReduced": {
+          "type": "boolean",
+          "const": true,
+          "description": "The public route omitted part of the requested or final address."
+        },
+        "scenarioSha256": {
+          "type": "string",
+          "description": "Optional local scenario label commitment, independent of input-field selection."
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 3
+        },
+        "scannerVersion": {
+          "type": "string"
+        },
+        "buildCommit": {
+          "type": "string"
+        },
+        "engineVersions": {
+          "type": "object",
+          "properties": {
+            "chromium": {
+              "type": "string"
+            },
+            "playwright": {
+              "type": "string"
+            },
+            "adblockRust": {
+              "type": "string"
+            },
+            "filterListsDigest": {
+              "type": "string"
+            },
+            "entityCatalogDigest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "chromium",
+            "playwright",
+            "adblockRust",
+            "filterListsDigest",
+            "entityCatalogDigest"
+          ],
+          "additionalProperties": false
+        },
+        "egressRegion": {
+          "type": "string"
+        },
+        "locale": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "acquisition": {
+          "type": "string",
+          "enum": [
+            "live-api",
+            "cli",
+            "ci-corpus",
+            "watch"
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "scannerVersion",
+        "buildCommit",
+        "engineVersions",
+        "egressRegion",
+        "locale",
+        "timezone",
+        "acquisition"
+      ],
+      "additionalProperties": false
+    },
+    "ScanArmV3": {
+      "type": "object",
+      "properties": {
+        "armId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "conditions": {
+          "$ref": "#/definitions/ArmConditionsV3"
+        },
+        "gpcPageReadback": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Settled top-level page observation. Null means unavailable, omitted on older reports."
+        },
+        "gpcPageReadbackReason": {
+          "$ref": "#/definitions/GpcPageReadbackReasonV3",
+          "description": "Optional diagnostic for an unavailable reading."
+        },
+        "finalUrl": {
+          "type": "string"
+        },
+        "httpStatus": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "loadOutcome": {
+          "$ref": "#/definitions/LoadOutcomeV3"
+        },
+        "durationMs": {
+          "type": "number"
+        },
+        "phases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ScanPhaseRecordV3"
+          }
+        },
+        "probes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "adblockLists": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "network": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "websockets": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "serviceWorkers": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "cookies": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "storage": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "beacons": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "cname": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "fingerprinting": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "keystrokes": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "consent": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            },
+            "policy": {
+              "$ref": "#/definitions/ProbeCoverageV3"
+            }
+          },
+          "required": [
+            "beacons",
+            "cname",
+            "consent",
+            "cookies",
+            "fingerprinting",
+            "keystrokes",
+            "network",
+            "policy",
+            "serviceWorkers",
+            "storage",
+            "websockets"
+          ]
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NetworkRequestV3"
+          }
+        },
+        "websockets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WebSocketRecordV3"
+          }
+        },
+        "serviceWorkers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ServiceWorkerRecordV3"
+          }
+        },
+        "cookies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CookieRecordV3"
+          }
+        },
+        "storage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StorageRecordV3"
+          }
+        },
+        "beacons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BeaconEventSummaryV3"
+          }
+        },
+        "cnameCloaks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CnameCloakV3"
+          }
+        },
+        "fingerprinting": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FingerprintDetectionV3"
+          }
+        },
+        "keystrokes": {
+          "$ref": "#/definitions/KeystrokeSummaryV3"
+        },
+        "consent": {
+          "$ref": "#/definitions/ConsentSummaryV3"
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PolicySummaryV3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "$ref": "#/definitions/ArmSummaryV3"
+        }
+      },
+      "required": [
+        "armId",
+        "label",
+        "conditions",
+        "finalUrl",
+        "httpStatus",
+        "loadOutcome",
+        "durationMs",
+        "phases",
+        "probes",
+        "network",
+        "websockets",
+        "serviceWorkers",
+        "cookies",
+        "storage",
+        "beacons",
+        "cnameCloaks",
+        "fingerprinting",
+        "keystrokes",
+        "consent",
+        "policy",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "ArmConditionsV3": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "$ref": "#/definitions/ScanDeviceV3"
+        },
+        "gpcEnabled": {
+          "type": "boolean"
+        },
+        "shieldsMode": {
+          "$ref": "#/definitions/ShieldsModeV3"
+        },
+        "consentMode": {
+          "$ref": "#/definitions/ConsentModeV3"
+        },
+        "scrollCheck": {
+          "type": "boolean"
+        },
+        "activeInputProbe": {
+          "type": "boolean"
+        },
+        "policyCheck": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "device",
+        "gpcEnabled",
+        "shieldsMode",
+        "consentMode",
+        "scrollCheck",
+        "activeInputProbe",
+        "policyCheck"
+      ],
+      "additionalProperties": false
+    },
+    "ScanDeviceV3": {
+      "type": "string",
+      "enum": [
+        "desktop",
+        "mobile"
+      ]
+    },
+    "ShieldsModeV3": {
+      "type": "string",
+      "enum": [
+        "off",
+        "standard",
+        "aggressive"
+      ]
+    },
+    "ConsentModeV3": {
+      "type": "string",
+      "enum": [
+        "observe",
+        "accept-all",
+        "reject-all"
+      ]
+    },
+    "GpcPageReadbackReasonV3": {
+      "type": "string",
+      "enum": [
+        "read-timeout",
+        "evaluation-failed",
+        "missing-property",
+        "non-boolean",
+        "property-error",
+        "document-changed",
+        "document-unverified"
+      ]
+    },
+    "LoadOutcomeV3": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "bot-wall",
+        "consent-wall",
+        "http-error",
+        "navigation-error",
+        "timeout",
+        "unavailable",
+        "page-unverified"
+      ]
+    },
+    "ScanPhaseRecordV3": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/ScanPhaseName"
+        },
+        "startedAtMs": {
+          "type": "number"
+        },
+        "endedAtMs": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "partial",
+            "skipped",
+            "failed"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "scrollTimeoutAt": {
+          "$ref": "#/definitions/ScrollTimeoutPointV3",
+          "description": "Last wait observed by the scanner. This cannot establish what the renderer executed."
+        }
+      },
+      "required": [
+        "name",
+        "startedAtMs",
+        "endedAtMs",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "ScanPhaseName": {
+      "type": "string",
+      "enum": [
+        "passive-load",
+        "consent-choice",
+        "scroll-interaction",
+        "active-input",
+        "policy-check"
+      ]
+    },
+    "ScrollTimeoutPointV3": {
+      "type": "string",
+      "enum": [
+        "height",
+        "step-35",
+        "pause-35",
+        "step-70",
+        "pause-70",
+        "step-100",
+        "pause-100",
+        "final-ack"
+      ]
+    },
+    "ProbeCoverageV3": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/definitions/ProbeCoverageStatus"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "omittedCount": {
+          "type": "number"
+        },
+        "preconnectionFailures": {
+          "type": "number",
+          "description": "Network only. Excluded before contact. No failed URLs are retained."
+        },
+        "simulatedPreflights": {
+          "type": "number",
+          "description": "Display projection only. Original JSON retains the browser rows."
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "ProbeCoverageStatus": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial",
+        "unavailable",
+        "skipped"
+      ]
+    },
+    "NetworkRequestV3": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "number"
+        },
+        "phase": {
+          "$ref": "#/definitions/ScanPhaseName"
+        },
+        "url": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "registrableDomain": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "resourceType": {
+          "type": "string"
+        },
+        "status": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "thirdParty": {
+          "type": "boolean"
+        },
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "encodedBytes": {
+          "type": "number"
+        },
+        "startedAtMs": {
+          "type": "number",
+          "description": "Since arm start in v3.33+. Earlier visits used the CDP attachment clock."
+        },
+        "durationMs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "redirectChain": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "responseHeaders": {
+          "$ref": "#/definitions/AllowlistedResponseHeadersV3"
+        },
+        "requestHeaders": {
+          "$ref": "#/definitions/AllowlistedRequestHeadersV3"
+        },
+        "entity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntityAttributionV3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shields": {
+          "$ref": "#/definitions/ShieldsMatchV3"
+        },
+        "initiator": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestInitiatorV3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fromServiceWorker": {
+          "type": "boolean",
+          "description": "True when Chromium reported the response was fulfilled by a local Service Worker rather than directly over the network."
+        },
+        "preflightAnsweredLocally": {
+          "type": "boolean",
+          "const": true,
+          "description": "Historical display only. The original local status remains inspectable."
+        }
+      },
+      "required": [
+        "id",
+        "phase",
+        "url",
+        "domain",
+        "registrableDomain",
+        "method",
+        "resourceType",
+        "status",
+        "thirdParty",
+        "protocol",
+        "encodedBytes",
+        "startedAtMs",
+        "durationMs",
+        "redirectChain",
+        "responseHeaders",
+        "requestHeaders",
+        "entity",
+        "shields",
+        "initiator"
+      ],
+      "additionalProperties": false
+    },
+    "AllowlistedResponseHeadersV3": {
+      "type": "object",
+      "properties": {
+        "setCookieCount": {
+          "type": "number"
+        },
+        "blockedSetCookieCount": {
+          "type": "number",
+          "description": "Chromium explicitly rejected this many lines on a direct response."
+        },
+        "cacheControl": {
+          "type": "string"
+        },
+        "etagPresent": {
+          "type": "boolean"
+        },
+        "accessControlAllowOrigin": {
+          "type": "string"
+        },
+        "accessControlAllowCredentials": {
+          "type": "boolean"
+        },
+        "contentSecurityPolicyPresent": {
+          "type": "boolean"
+        },
+        "permissionsPolicyPresent": {
+          "type": "boolean"
+        },
+        "strictTransportSecurityPresent": {
+          "type": "boolean"
+        },
+        "referrerPolicy": {
+          "type": "string"
+        },
+        "clearSiteData": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AllowlistedRequestHeadersV3": {
+      "type": "object",
+      "properties": {
+        "secGpc": {
+          "type": "string"
+        },
+        "dnt": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "refererOrigin": {
+          "type": "string"
+        },
+        "secFetchSite": {
+          "type": "string"
+        },
+        "secFetchMode": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EntityAttributionV3": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "parentOrg": {
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/definitions/ServiceCategoryV3"
+        },
+        "region": {
+          "$ref": "#/definitions/EntityRegionV3"
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "curated",
+            "shields-list",
+            "cname-uncloaked",
+            "server-side-signature"
+          ]
+        },
+        "matchedDomain": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "entity",
+        "parentOrg",
+        "category",
+        "region",
+        "confidence",
+        "matchedDomain"
+      ],
+      "additionalProperties": false
+    },
+    "ServiceCategoryV3": {
+      "type": "string",
+      "enum": [
+        "advertising",
+        "analytics",
+        "session-replay",
+        "cdp",
+        "consent-platform",
+        "anti-bot",
+        "tag-manager",
+        "social-widget",
+        "cdn-infra",
+        "error-monitoring",
+        "marketing-automation",
+        "identity-broker",
+        "server-side-tagging",
+        "other"
+      ]
+    },
+    "EntityRegionV3": {
+      "type": "string",
+      "enum": [
+        "US",
+        "EU",
+        "UK",
+        "APAC",
+        "CN",
+        "RU",
+        "LATAM",
+        "GLOBAL"
+      ]
+    },
+    "ShieldsMatchV3": {
+      "type": "object",
+      "properties": {
+        "matched": {
+          "type": "boolean"
+        },
+        "shouldBlockStandard": {
+          "type": "boolean"
+        },
+        "shouldBlockAggressive": {
+          "type": "boolean"
+        },
+        "blocked": {
+          "type": "boolean",
+          "description": "Whether the request was actually blocked in this scan arm."
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "list": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exception": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "redirect": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rewrittenUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "important": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "matched",
+        "shouldBlockStandard",
+        "shouldBlockAggressive",
+        "blocked",
+        "rule",
+        "list",
+        "exception",
+        "redirect",
+        "rewrittenUrl",
+        "important"
+      ],
+      "additionalProperties": false
+    },
+    "RequestInitiatorV3": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "parser",
+            "script",
+            "preload",
+            "redirect",
+            "preflight",
+            "other"
+          ]
+        },
+        "scriptUrl": {
+          "type": "string"
+        },
+        "scriptDomain": {
+          "type": "string"
+        },
+        "callStack": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CallStackFrameV3"
+          }
+        },
+        "callStackTruncated": {
+          "type": "boolean",
+          "description": "Absent on earlier captures, including those cut off at ten frames."
+        },
+        "workerType": {
+          "type": "string",
+          "enum": [
+            "dedicated",
+            "shared",
+            "service"
+          ]
+        },
+        "frameId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "CallStackFrameV3": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "line": {
+          "type": "number"
+        },
+        "column": {
+          "type": "number"
+        },
+        "functionName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "domain"
+      ],
+      "additionalProperties": false
+    },
+    "WebSocketRecordV3": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "number"
+        },
+        "phase": {
+          "$ref": "#/definitions/ScanPhaseName"
+        },
+        "url": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "registrableDomain": {
+          "type": "string"
+        },
+        "thirdParty": {
+          "type": "boolean"
+        },
+        "handshakeConfirmed": {
+          "type": "boolean",
+          "const": true,
+          "description": "Chromium confirmed the upgrade even though no frames were observed."
+        },
+        "framesSent": {
+          "type": "number"
+        },
+        "framesReceived": {
+          "type": "number"
+        },
+        "bytesSent": {
+          "type": "number"
+        },
+        "bytesReceived": {
+          "type": "number"
+        },
+        "entity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntityAttributionV3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startedAtMs": {
+          "type": "number",
+          "description": "Socket notifications use arm-relative arrival time, including setup."
+        },
+        "closedAtMs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "phase",
+        "url",
+        "domain",
+        "registrableDomain",
+        "thirdParty",
+        "framesSent",
+        "framesReceived",
+        "bytesSent",
+        "bytesReceived",
+        "entity",
+        "startedAtMs",
+        "closedAtMs"
+      ],
+      "additionalProperties": false
+    },
+    "ServiceWorkerRecordV3": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "scriptUrl": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "interceptedRequests": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "scope",
+        "scriptUrl",
+        "domain",
+        "state",
+        "interceptedRequests"
+      ],
+      "additionalProperties": false
+    },
+    "CookieRecordV3": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "registrableDomain": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sameSite": {
+          "type": "string"
+        },
+        "secure": {
+          "type": "boolean"
+        },
+        "httpOnly": {
+          "type": "boolean"
+        },
+        "session": {
+          "type": "boolean"
+        },
+        "thirdParty": {
+          "type": "boolean"
+        },
+        "ttlDays": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Rounded lifetime in days (null for session cookies)."
+        },
+        "partitionKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CHIPS top-level site partition key when partitioned, null otherwise."
+        },
+        "setVia": {
+          "type": "string",
+          "enum": [
+            "http",
+            "js",
+            "unknown"
+          ]
+        },
+        "observations": {
+          "type": "object",
+          "properties": {
+            "responseId": {
+              "type": "number"
+            },
+            "scriptAttempt": {
+              "type": "boolean",
+              "const": true
+            },
+            "changedIn": {
+              "$ref": "#/definitions/ScanPhaseName"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Positive observations only. Matching a name and host does not identify the successful setter."
+        },
+        "phase": {
+          "$ref": "#/definitions/ScanPhaseName"
+        },
+        "entity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntityAttributionV3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "domain",
+        "registrableDomain",
+        "path",
+        "sameSite",
+        "secure",
+        "httpOnly",
+        "session",
+        "thirdParty",
+        "ttlDays",
+        "partitionKey",
+        "setVia",
+        "phase",
+        "entity"
+      ],
+      "additionalProperties": false
+    },
+    "StorageRecordV3": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "thirdParty": {
+          "type": "boolean"
+        },
+        "area": {
+          "$ref": "#/definitions/StorageAreaV3"
+        },
+        "keyOrStore": {
+          "type": "string"
+        },
+        "entryCount": {
+          "type": "number"
+        },
+        "valueBytes": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "UTF-8 bytes for measured values since v3.6. Names alone supply no size."
+        },
+        "phase": {
+          "$ref": "#/definitions/ScanPhaseName",
+          "description": "Observation phase. Database and cache names are sampled at the final read."
+        },
+        "entity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntityAttributionV3"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "origin",
+        "domain",
+        "thirdParty",
+        "area",
+        "keyOrStore",
+        "valueBytes",
+        "phase",
+        "entity"
+      ],
+      "additionalProperties": false
+    },
+    "StorageAreaV3": {
+      "type": "string",
+      "enum": [
+        "localStorage",
+        "sessionStorage",
+        "indexedDB",
+        "cacheStorage"
+      ]
+    },
+    "BeaconEventSummaryV3": {
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "endpointHost": {
+          "type": "string"
+        },
+        "firstPartyEndpoint": {
+          "type": "boolean"
+        },
+        "serverSideTagging": {
+          "type": "boolean"
+        },
+        "phases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ScanPhaseName"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scrollDepths": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "consentModeSignals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GoogleConsentModeSignalV3"
+          }
+        },
+        "identifierCategories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IdentifierCategoryV3"
+          }
+        },
+        "requests": {
+          "type": "number"
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "platform",
+        "product",
+        "format",
+        "endpointHost",
+        "firstPartyEndpoint",
+        "serverSideTagging",
+        "phases",
+        "events",
+        "scrollDepths",
+        "consentModeSignals",
+        "identifierCategories",
+        "requests",
+        "complete"
+      ],
+      "additionalProperties": false
+    },
+    "GoogleConsentModeSignalV3": {
+      "type": "object",
+      "properties": {
+        "gcs": {
+          "type": "string",
+          "description": "Raw `gcs` flag (e.g. \"G111\", \"G100\") when observed on GA4/Ads beacons."
+        },
+        "adStorage": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ],
+          "description": "Decoded ad_storage / analytics_storage summary from `gcs`/`gcd`."
+        },
+        "analyticsStorage": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ]
+        },
+        "adUserData": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ]
+        },
+        "adPersonalization": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ]
+        },
+        "phase": {
+          "$ref": "#/definitions/ScanPhaseName",
+          "description": "Visit phase in which the request carrying this consent signal was sent."
+        },
+        "startedAtMs": {
+          "type": "number",
+          "description": "Milliseconds from arm start when the request carrying this consent signal started."
+        }
+      },
+      "required": [
+        "adStorage",
+        "analyticsStorage"
+      ],
+      "additionalProperties": false
+    },
+    "IdentifierCategoryV3": {
+      "type": "string",
+      "enum": [
+        "email",
+        "phone",
+        "name",
+        "address",
+        "date_of_birth",
+        "gender",
+        "external_id"
+      ]
+    },
+    "CnameCloakV3": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "cnameChain": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "targetDomain": {
+          "type": "string"
+        },
+        "entity": {
+          "$ref": "#/definitions/EntityAttributionV3"
+        },
+        "shieldsMatched": {
+          "type": "boolean"
+        },
+        "requestCount": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "host",
+        "cnameChain",
+        "targetDomain",
+        "entity",
+        "shieldsMatched",
+        "requestCount"
+      ],
+      "additionalProperties": false
+    },
+    "FingerprintDetectionV3": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/FingerprintSignalKindV3"
+        },
+        "count": {
+          "type": "number"
+        },
+        "realms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FingerprintRealmV3"
+          }
+        },
+        "apis": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scriptDomains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "count",
+        "realms",
+        "apis",
+        "scriptDomains",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "FingerprintSignalKindV3": {
+      "type": "string",
+      "enum": [
+        "canvas",
+        "canvas-font",
+        "webgl",
+        "audio",
+        "webgpu",
+        "client-hints-high-entropy",
+        "dom-font-enumeration",
+        "mutation-observer-replay",
+        "webrtc",
+        "screen-hardware",
+        "document-cookie-writes"
+      ]
+    },
+    "FingerprintRealmV3": {
+      "type": "string",
+      "enum": [
+        "main",
+        "iframe",
+        "dedicated-worker",
+        "shared-worker",
+        "service-worker",
+        "unknown"
+      ]
+    },
+    "KeystrokeSummaryV3": {
+      "type": "object",
+      "properties": {
+        "discovery": {
+          "type": "object",
+          "properties": {
+            "limits": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/InputDiscoveryLimitV3"
+              }
+            },
+            "searchExcluded": {
+              "type": "number"
+            },
+            "excludedSearchSends": {
+              "type": "number"
+            },
+            "scenarioSha256": {
+              "type": "string",
+              "description": "Only an explicitly named local test. Never retain DOM text or field identifiers."
+            }
+          },
+          "required": [
+            "limits",
+            "searchExcluded"
+          ],
+          "additionalProperties": false,
+          "description": "Absent on older reports and when the discovery phase did not run."
+        },
+        "countingUnit": {
+          "type": "string",
+          "const": "request-or-frame",
+          "description": "Older reports grouped findings by host, transport, encoding and phase."
+        },
+        "fieldsTyped": {
+          "type": "number"
+        },
+        "iframeFieldsTyped": {
+          "type": "number"
+        },
+        "shadowDomFieldsTyped": {
+          "type": "number"
+        },
+        "fieldTypes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "leaks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/KeystrokeLeakV3"
+          }
+        }
+      },
+      "required": [
+        "fieldsTyped",
+        "iframeFieldsTyped",
+        "shadowDomFieldsTyped",
+        "fieldTypes",
+        "leaks"
+      ],
+      "additionalProperties": false
+    },
+    "InputDiscoveryLimitV3": {
+      "type": "string",
+      "enum": [
+        "input-element-limit",
+        "input-field-limit",
+        "input-frame-unchecked",
+        "input-field-changed",
+        "input-label-unresolved"
+      ]
+    },
+    "KeystrokeLeakV3": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "registrableDomain": {
+          "type": "string"
+        },
+        "thirdParty": {
+          "type": "boolean"
+        },
+        "cnameTarget": {
+          "type": "string"
+        },
+        "additionalMatches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/KeystrokeMatchV3"
+          },
+          "description": "Other representations in the same request, opening URL or outgoing WebSocket frame."
+        },
+        "phase": {
+          "$ref": "#/definitions/ScanPhaseName"
+        },
+        "transport": {
+          "$ref": "#/definitions/KeystrokeTransportV3"
+        },
+        "encoding": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "domain",
+        "encoding",
+        "phase",
+        "registrableDomain",
+        "thirdParty",
+        "transport"
+      ]
+    },
+    "KeystrokeMatchV3": {
+      "type": "object",
+      "properties": {
+        "transport": {
+          "$ref": "#/definitions/KeystrokeTransportV3"
+        },
+        "encoding": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transport",
+        "encoding"
+      ],
+      "additionalProperties": false
+    },
+    "KeystrokeTransportV3": {
+      "type": "string",
+      "enum": [
+        "http-url",
+        "http-body",
+        "http-body-gzip",
+        "websocket",
+        "websocket-url",
+        "beacon"
+      ]
+    },
+    "ConsentSummaryV3": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/definitions/ConsentModeV3"
+        },
+        "banner": {
+          "$ref": "#/definitions/ConsentBannerAuditV3"
+        },
+        "interaction": {
+          "type": "object",
+          "properties": {
+            "attempted": {
+              "type": "boolean"
+            },
+            "clicked": {
+              "type": "boolean"
+            },
+            "layer": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "enum": [
+                1,
+                2,
+                null
+              ]
+            },
+            "clickedAtMs": {
+              "type": "number"
+            },
+            "selector": {
+              "type": "string"
+            },
+            "matchedText": {
+              "type": "string"
+            },
+            "frameUrl": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "attempted",
+            "clicked",
+            "layer"
+          ],
+          "additionalProperties": false
+        },
+        "verification": {
+          "$ref": "#/definitions/ConsentVerificationV3"
+        }
+      },
+      "required": [
+        "mode",
+        "banner",
+        "interaction",
+        "verification"
+      ],
+      "additionalProperties": false
+    },
+    "ConsentBannerAuditV3": {
+      "type": "object",
+      "properties": {
+        "detected": {
+          "type": "boolean"
+        },
+        "cmp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hasFirstLayerAccept": {
+          "type": "boolean"
+        },
+        "hasFirstLayerReject": {
+          "type": "boolean"
+        },
+        "hasSettingsEntry": {
+          "type": "boolean"
+        },
+        "secondLayerRejectDetected": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "detected",
+        "cmp",
+        "hasFirstLayerAccept",
+        "hasFirstLayerReject",
+        "hasSettingsEntry"
+      ],
+      "additionalProperties": false
+    },
+    "ConsentVerificationV3": {
+      "type": "object",
+      "properties": {
+        "tcf": {
+          "type": "object",
+          "properties": {
+            "present": {
+              "type": "boolean"
+            },
+            "gdprApplies": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "eventStatus": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/definitions/ConsentSignalStateV3"
+            }
+          },
+          "required": [
+            "present",
+            "gdprApplies",
+            "eventStatus",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        "gpp": {
+          "type": "object",
+          "properties": {
+            "present": {
+              "type": "boolean"
+            },
+            "applicableSections": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "state": {
+              "$ref": "#/definitions/ConsentSignalStateV3"
+            }
+          },
+          "required": [
+            "present",
+            "applicableSections",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        "usp": {
+          "type": "object",
+          "properties": {
+            "present": {
+              "type": "boolean"
+            },
+            "optOutSale": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "present",
+            "optOutSale"
+          ],
+          "additionalProperties": false
+        },
+        "googleConsentMode": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GoogleConsentModeSignalV3"
+          }
+        },
+        "cmpCookies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "cmp": {
+                "type": "string"
+              },
+              "cookieName": {
+                "type": "string"
+              },
+              "state": {
+                "$ref": "#/definitions/ConsentSignalStateV3"
+              }
+            },
+            "required": [
+              "cmp",
+              "cookieName",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "consistency": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "contradicted",
+            "inconclusive",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tcf",
+        "gpp",
+        "usp",
+        "googleConsentMode",
+        "cmpCookies",
+        "consistency"
+      ],
+      "additionalProperties": false
+    },
+    "ConsentSignalStateV3": {
+      "type": "string",
+      "enum": [
+        "granted",
+        "denied",
+        "mixed",
+        "unknown",
+        "unavailable"
+      ]
+    },
+    "PolicySummaryV3": {
+      "type": "object",
+      "properties": {
+        "nameMatching": {
+          "type": "string",
+          "enum": [
+            "service-specific",
+            "service-specific-v2"
+          ],
+          "description": "Prior scans accepted shared brand names and retained at most 30 missing names."
+        },
+        "uncertainEntities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ambiguous words or incomplete historical alias coverage."
+        },
+        "url": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "textLength": {
+          "type": "number"
+        },
+        "fromIframe": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/definitions/PolicyClaimKindV3"
+              },
+              "quote": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "quote"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "mentionedEntities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unmentionedEntities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "url",
+        "language",
+        "textLength",
+        "fromIframe",
+        "claims",
+        "mentionedEntities",
+        "unmentionedEntities"
+      ],
+      "additionalProperties": false
+    },
+    "PolicyClaimKindV3": {
+      "type": "string",
+      "enum": [
+        "no-cookies",
+        "no-third-party-cookies",
+        "no-selling-or-sharing",
+        "honors-gpc"
+      ]
+    },
+    "ArmSummaryV3": {
+      "type": "object",
+      "properties": {
+        "totalRequests": {
+          "type": "number"
+        },
+        "thirdPartyRequests": {
+          "type": "number"
+        },
+        "thirdPartyDomains": {
+          "type": "number"
+        },
+        "trackingRequests": {
+          "type": "number"
+        },
+        "shieldsMatchedRequests": {
+          "type": "number"
+        },
+        "shieldsBlockedStandard": {
+          "type": "number"
+        },
+        "shieldsBlockedAggressive": {
+          "type": "number"
+        },
+        "distinctEntities": {
+          "type": "number"
+        },
+        "distinctParentOrgs": {
+          "type": "number"
+        },
+        "cookiesTotal": {
+          "type": "number"
+        },
+        "thirdPartyCookies": {
+          "type": "number"
+        },
+        "longLivedCookies": {
+          "type": "number"
+        },
+        "partitionedCookies": {
+          "type": "number"
+        },
+        "storageKeysTotal": {
+          "type": "number"
+        },
+        "websocketsTotal": {
+          "type": "number"
+        },
+        "serviceWorkersTotal": {
+          "type": "number"
+        },
+        "beaconPlatforms": {
+          "type": "number"
+        },
+        "serverSideTaggingEndpoints": {
+          "type": "number"
+        },
+        "cnameCloaksCount": {
+          "type": "number"
+        },
+        "fingerprintKindsCount": {
+          "type": "number"
+        },
+        "keystrokeLeaksCount": {
+          "type": "number"
+        },
+        "topEntities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "entity": {
+                "type": "string"
+              },
+              "parentOrg": {
+                "type": "string"
+              },
+              "category": {
+                "$ref": "#/definitions/ServiceCategoryV3"
+              },
+              "requests": {
+                "type": "number"
+              },
+              "domains": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "entity",
+              "parentOrg",
+              "category",
+              "requests",
+              "domains"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "totalRequests",
+        "thirdPartyRequests",
+        "thirdPartyDomains",
+        "trackingRequests",
+        "shieldsMatchedRequests",
+        "shieldsBlockedStandard",
+        "shieldsBlockedAggressive",
+        "distinctEntities",
+        "distinctParentOrgs",
+        "cookiesTotal",
+        "thirdPartyCookies",
+        "longLivedCookies",
+        "partitionedCookies",
+        "storageKeysTotal",
+        "websocketsTotal",
+        "serviceWorkersTotal",
+        "beaconPlatforms",
+        "serverSideTaggingEndpoints",
+        "cnameCloaksCount",
+        "fingerprintKindsCount",
+        "keystrokeLeaksCount",
+        "topEntities"
+      ],
+      "additionalProperties": false
+    },
+    "ComparisonDeltaV3": {
+      "type": "object",
+      "properties": {
+        "baselineArmId": {
+          "type": "string"
+        },
+        "variantArmId": {
+          "type": "string"
+        },
+        "axis": {
+          "$ref": "#/definitions/ComparisonAxisV3"
+        },
+        "requestsDelta": {
+          "type": "number"
+        },
+        "thirdPartyRequestsDelta": {
+          "type": "number"
+        },
+        "thirdPartyDomainsDelta": {
+          "type": "number"
+        },
+        "cookiesDelta": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "beaconsDelta": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "`null` when either arm lacked complete beacon capture."
+        },
+        "fingerprintKindsDelta": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "`null` when either arm lacked complete fingerprinting capture or fingerprinting was withheld."
+        },
+        "keystrokeLeaksDelta": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "`null` when either arm lacked a complete exercised typing test (`fieldsTyped > 0`) or typing was withheld."
+        },
+        "entitiesWithheld": {
+          "type": "boolean",
+          "const": true,
+          "description": "Incomplete alias discovery prevents a comparison of service names."
+        },
+        "entitiesRemoved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "entitiesAdded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "shieldsBlockedCount": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "baselineArmId",
+        "variantArmId",
+        "axis",
+        "requestsDelta",
+        "thirdPartyRequestsDelta",
+        "thirdPartyDomainsDelta",
+        "cookiesDelta",
+        "beaconsDelta",
+        "fingerprintKindsDelta",
+        "keystrokeLeaksDelta",
+        "entitiesRemoved",
+        "entitiesAdded",
+        "shieldsBlockedCount"
+      ],
+      "additionalProperties": false
+    },
+    "ComparisonAxisV3": {
+      "type": "string",
+      "enum": [
+        "shields-standard",
+        "shields-aggressive",
+        "gpc",
+        "consent-accept",
+        "consent-reject",
+        "temporal",
+        "custom"
+      ]
+    },
+    "ReportHighlightV3": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/ReportHighlightSeverityV3"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "keystrokes",
+            "fingerprinting",
+            "beacons",
+            "cname-cloaking",
+            "server-side-tagging",
+            "consent",
+            "cookies",
+            "third-parties",
+            "policy"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "category",
+        "title",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "ReportHighlightSeverityV3": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "info"
+      ]
+    }
+  }
+}

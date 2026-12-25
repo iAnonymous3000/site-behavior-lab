@@ -425,6 +425,9 @@ Worker handles ingress to the Node scanner. The historical
 Live visits use [ScanReport v3](../lib/v3/schema.ts). Use the
 [v3 verifier](../README.md#verify-a-report) for current reports.
 
+The [current v3 schema](https://sitebehavior.org/schemas/scan-report.v3.schema.json)
+describes the structure of new reports. Check comparisons, redaction and
+digests separately with the [v3 verifier](verify-a-report.md#live-or-local-v3).
 The [JSON Schema alias](https://sitebehavior.org/scan-report.schema.json)
 still describes historical v2 revision 2. Immutable
 [r1](https://sitebehavior.org/schemas/scan-report.v2.r1.schema.json)
