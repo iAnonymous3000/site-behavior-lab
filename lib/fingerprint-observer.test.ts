@@ -201,18 +201,27 @@ test("collectFingerprintObservationsWithCoverage keeps a canvas-bounded frame, r
     count: 1,
     evidence: { measureTextCalls: 58, maxDistinctFonts: 57, maxDistinctTextSamples: 1, maxTextLength: 13 }
   };
-  const frame = (snapshot: Record<string, unknown>) => ({ evaluate: async () => JSON.stringify(snapshot) });
+  const reads: number[] = [];
+  const sources: string[] = [];
+  const frame = (snapshot: Record<string, unknown>) => {
+    const index = reads.push(0) - 1;
+    return { evaluate: async () => { reads[index]++; return JSON.stringify(snapshot); } };
+  };
   const collection = await collectFingerprintObservationsWithCoverage([
     frame({ detections: [canvasDetection], events: { "canvas.measureText": 2762 }, canvasFontEvidenceBounded: true }),
     frame({ detections: [fontDetection], events: { "canvas.toDataURL": 1 }, canvasEvidenceBounded: true }),
-    // Bounded for two causes, counted once.
-    frame({ detections: [], events: { "canvas.measureText": 1 }, listenerAttributionLost: true, canvasFontEvidenceBounded: true }),
+    // Bounded for three causes, counted once.
+    frame({ detections: [], events: { "canvas.measureText": 1 }, listenerAttributionLost: true,
+      canvasEvidenceBounded: true, canvasFontEvidenceBounded: true }),
     frame({ detections: [], events: { "canvas.toDataURL": 1 }, canvasEvidenceBounded: false }),
     frame({ detections: [], events: { "canvas.toDataURL": 1 }, canvasFontEvidenceBounded: "true" }),
     // A bounded frame never carries the summary its flag withheld.
     frame({ detections: [fontDetection], events: { "canvas.measureText": 1 }, canvasFontEvidenceBounded: true }),
     frame({ detections: [canvasDetection], events: { "canvas.toDataURL": 1 }, canvasEvidenceBounded: true })
-  ]);
+  ], undefined, (kind, source, index) => sources.push(`${source} ${index} ${kind}`));
+
+  assert.deepEqual(reads, [1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(sources, ["frame 0 canvas-fingerprinting", "frame 1 canvas-font-fingerprinting"]);
 
   assert.deepEqual(collection, {
     observations: {
@@ -225,7 +234,7 @@ test("collectFingerprintObservationsWithCoverage keeps a canvas-bounded frame, r
     attemptedFrames: 7,
     readableFrames: 3,
     listenerAttributionLostFrames: 1,
-    canvasEvidenceBoundedFrames: 1,
+    canvasEvidenceBoundedFrames: 2,
     canvasFontEvidenceBoundedFrames: 2,
     summaryWithheldFrames: 3,
     attemptedWorkerRealms: 0,
