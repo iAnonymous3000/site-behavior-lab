@@ -99,6 +99,34 @@ function showAtCommit(rootDir, commit, repoPath, { allowMissing = false } = {}) 
   return out;
 }
 
+function normalizedStudyDir(studyDir) {
+  const dir = path.posix.normalize(studyDir).replace(/\/$/, "");
+  require_(/^calibration\/[a-z0-9][a-z0-9._-]*$/.test(dir), "use a repository-relative calibration study directory");
+  return dir;
+}
+
+export function requireCleanPilotFiles(rootDir, pathspec = ":(glob)calibration/*-prevalence-pilot/**") {
+  const changes = git(rootDir, [
+    "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--", pathspec
+  ]);
+  require_(!changes, "pilot files differ from HEAD or are untracked. Recheck from a clean checkout before judging the carrier");
+}
+
+export function checkCommittedPilot({ rootDir, studyDir, upstreamRef }) {
+  const dir = normalizedStudyDir(studyDir);
+  requireCleanPilotFiles(rootDir, dir);
+  const { cases, carrier, chain } = verifyPilotCarrier({ rootDir, studyDir: dir, upstreamRef });
+  const links = ["authorization", "resolvedLabels", "sizing"].filter(name => chain[name]);
+  const caveats = [];
+  if (chain.authorization) caveats.push("authenticating reviewers and checking envelopes requires the original records");
+  if (chain.resolvedLabels) caveats.push("only the reveal verifies that the votes came from the sealed batches");
+  if (chain.sizing) caveats.push("the sizing arithmetic and swept pool are not verified here");
+  return `${dir}: ${cases} cases re-derived from ${carrier}` +
+    (links.length ? `; chain bound: ${links.join(", ")}` : "; no chain artifacts committed yet") +
+    (chain.sizing ? `; recorded feasible: ${chain.sizing.feasible}` : "") +
+    (caveats.length ? `\n    NOT established here: ${caveats.join("; ")}` : "");
+}
+
 /**
  * Verify a pilot study directory against the carrier it names.
  *
@@ -106,6 +134,7 @@ function showAtCommit(rootDir, commit, repoPath, { allowMissing = false } = {}) 
  * the frame it is validating and K's bytes for every input).
  */
 export function verifyPilotCarrier({ rootDir, studyDir, upstreamRef = "origin/main" }) {
+  studyDir = normalizedStudyDir(studyDir);
   const dir = (name) => path.join(rootDir, studyDir, name);
   const repoPath = (name) => `${studyDir}/${name}`;
 
@@ -364,9 +393,7 @@ export function verifyPilotCarrier({ rootDir, studyDir, upstreamRef = "origin/ma
       `${PILOT_SIZING_FILE} is committed without the ${PILOT_RESOLVED_LABELS_FILE} it must have counted`
     );
     const sizing = JSON.parse(readFileSync(sizingPath, "utf8"));
-    // The KIND is checked and the schema version is not: a version bump is a
-    // fact about the producer, not about this frozen artifact, and pinning it
-    // here would red a required check against evidence nobody may rewrite.
+    // Keep historical sizing readable across later producer version changes.
     require_(
       isRecord(sizing) && sizing.artifactKind === V4_PILOT_SIZING_KIND,
       `${PILOT_SIZING_FILE} is not a ${V4_PILOT_SIZING_KIND}`
@@ -386,21 +413,9 @@ export function verifyPilotCarrier({ rootDir, studyDir, upstreamRef = "origin/ma
       sizing.resolvedLabelsSha256 === chain.resolvedLabels.sha256,
       `${PILOT_SIZING_FILE} counted resolved labels other than the committed ones`
     );
-    // WHAT THIS LINK DOES NOT DO, deliberately: it does not re-derive the
-    // sizing artifact. An earlier version did, and it pinned a FROZEN artifact
-    // to MOVING authorities: HEAD's producer, HEAD's schemaVersion constant,
-    // and HEAD's approved class floor. That is the opposite of the principle
-    // the frame link beside it follows, where the carrier's own producer is
-    // run precisely so a later refactor cannot invalidate frozen evidence. A
-    // floor re-pin or a producer bump would have turned a correctly produced
-    // artifact into a red required check on every unrelated pull request, and
-    // a red gate is expensive. Sizing is cheap to re-derive on demand and
-    // nothing is sealed to it, so its arithmetic is checked by re-running the
-    // sizing step, not by this gate.
-    //
-    // What IS checked here is binding, which does not move: the artifact
-    // names this frame, this carrier, and the exact resolved labels committed
-    // beside it.
+    // Bind the frozen result without recomputing it against a later class
+    // floor, producer or pool. Operators re-run the original sizing step.
+    require_(typeof sizing.feasibility?.feasible === "boolean", "pilot sizing needs a boolean feasible verdict");
     chain.sizing = {
       feasible: sizing.feasibility.feasible,
       counts: sizing.counts,

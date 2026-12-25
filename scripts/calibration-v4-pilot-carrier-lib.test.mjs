@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
@@ -292,6 +292,17 @@ test("the repository gate refuses incomplete freezes even if the frame and carri
   // A frame with no chain artifacts says so, rather than reading like a
   // checked chain.
   assert.match(clean.stdout, /no chain artifacts committed yet/);
+  const check = (...args) => spawnSync(process.execPath,
+    [path.join(world.root, "scripts", "calibration-v4-pilot-carrier-check.mjs"),
+      "--study-dir", "./calibration//fixture-prevalence-pilot/", "--upstream-ref", "upstream", ...args],
+    { encoding: "utf8", env: gitFixtureEnv() });
+  assert.equal(check().stdout, clean.stdout.split("\n")[0].replace("pilot carrier ok - ", "pilot carrier verified: ") + "\n");
+  for (const args of [["--study-dir", STUDY_DIR], ["--unknown", "other"], ["--upstream-ref"], ["--upstream-ref", ""]]) {
+    assert.match(check(...args).stderr, /usage:/);
+  }
+  write(world.root, `${STUDY_DIR}/uncommitted`, "extra");
+  for (const run of [check, runGate]) assert.match(run().stderr, /clean checkout/);
+  rmSync(path.join(world.root, STUDY_DIR, "uncommitted"));
 
   for (const name of ["pilot-carrier.txt", "pilot-set.json", "universe-provenance.json", "label-sealing-public-key.pem", "tasks"]) {
     const original = path.join(world.root, STUDY_DIR, name);
@@ -316,7 +327,7 @@ test("the repository gate refuses incomplete freezes even if the frame and carri
   assert.notEqual(missingFrame.status, 0);
   assert.match(missingFrame.stderr, /records a carrier but holds no frame-tasks\.json/);
   rmSync(path.join(world.root, STUDY_DIR, "pilot-carrier.txt"));
-  for (const name of ["tasks", "pilot-labeling-authorization.json", "resolved-labels.json", "pilot-sizing.json"]) {
+  for (const name of ["tasks", "pilot-labeling-authorization.json", "resolved-labels.json", "pilot-sizing.json", "pilot-reviews.json", "adjudications"]) {
     if (name !== "tasks") write(world.root, `${STUDY_DIR}/${name}`, "{}\n");
     const leftover = runGate();
     assert.notEqual(leftover.status, 0);
@@ -324,6 +335,9 @@ test("the repository gate refuses incomplete freezes even if the frame and carri
     rmSync(path.join(world.root, STUDY_DIR, name), { recursive: true });
   }
   // The input carrier legitimately exists before the frame freeze.
+  assert.match(runGate().stderr, /clean checkout/);
+  git(world.root, ["add", "-A"]);
+  git(world.root, ["commit", "-m", "fixture with only input files"]);
   const beforeFreeze = runGate();
   assert.equal(beforeFreeze.status, 0, beforeFreeze.stderr);
   assert.match(beforeFreeze.stdout, /no committed pilot frames/);
@@ -332,6 +346,8 @@ test("the repository gate refuses incomplete freezes even if the frame and carri
 test("the gate passes trivially when no pilot frame is committed", () => {
   const world = carrierWorld({ cases: 2 });
   rmSync(path.join(world.root, STUDY_DIR), { recursive: true, force: true });
+  git(world.root, ["add", "-A"]);
+  git(world.root, ["commit", "-m", "fixture without pilot"]);
   const run = spawnSync(
     process.execPath,
     [path.join(world.root, "scripts", "calibration-pilot-carrier-gate.mjs")],
@@ -388,7 +404,7 @@ test("the sealing PUBLIC key can be committed and the private half cannot", () =
 
 test("the committed evidence chain is verified, and each link must name the one before it", () => {
   // The close, reveal, and sizing artifacts each say the repository commit is
-  // their anchor. Until this, no CI step read any of them. Each binds the
+  // their anchor. The manual command checks that each link binds the
   // bytes of the step before it, so the chain is decidable from the committed
   // tree: frame -> authorization -> resolved labels -> sizing.
   // 100 cases: the sizing producer enforces the preregistered pilot minimum,
@@ -596,10 +612,22 @@ test("the committed evidence chain is verified, and each link must name the one 
   write(world.root, `${STUDY_DIR}/pilot-sizing.json`, sizingBuilt.text);
   const sized = verify(world);
   assert.deepEqual(sized.chain.sizing.counts, sizingBuilt.artifact.counts);
+  const infeasible = structuredClone(sizingBuilt.artifact);
+  infeasible.feasibility.feasible = false;
+  write(world.root, `${STUDY_DIR}/pilot-sizing.json`, canonicalPrettyJson(infeasible));
+  git(world.root, ["add", "-A"]);
+  git(world.root, ["commit", "-m", "fixture sizing"]);
+  // After close the operator's checkout includes the compiled canonical JSON module.
+  symlinkSync(path.join(repoRoot, "dist"), path.join(world.root, "dist"));
+  const gate = spawnSync(process.execPath, [path.join(world.root, "scripts", "calibration-pilot-carrier-gate.mjs")],
+    { encoding: "utf8", env: { ...gitFixtureEnv(), CALIBRATION_PILOT_UPSTREAM_REF: "upstream" } });
+  assert.equal(gate.status, 0, gate.stderr);
+  assert.match(gate.stdout, /recorded feasible: false/);
+  assert.match(gate.stdout, /sizing arithmetic and swept pool/);
 
   // The arithmetic is NOT re-derived here, by design: pinning a frozen
   // artifact to HEAD's producer, schema constant, and approved floor would
-  // red a required check against evidence nobody may rewrite. Re-running the
+  // invalidate evidence nobody may rewrite. Re-running the
   // sizing step is how its arithmetic is checked. What this gate checks is
   // binding, which does not move.
   const restatedFloor = computeV4PilotSizingArtifact({

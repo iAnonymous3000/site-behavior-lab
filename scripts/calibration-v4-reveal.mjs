@@ -78,7 +78,17 @@ if (
     `--authorization must end with calibration/${frameTasks.studyId}/pilot-labeling-authorization.json. This is a naming-convention check only; the ANCHOR is the repository commit of that file, which the ceremony runbook verifies against the checkout before any reveal.`
   );
 }
-const authorizationBytes = readFileSync(values.get("--authorization"), "utf8");
+function readJson(file, label) {
+  try {
+    const bytes = readFileSync(file, "utf8");
+    return { bytes, value: JSON.parse(bytes) };
+  } catch {
+    fail(`${label} is unreadable or not JSON`);
+  }
+}
+
+const { bytes: authorizationBytes, value: authorization } =
+  readJson(values.get("--authorization"), "pilot labeling authorization");
 const taskBytesByCaseId = new Map();
 for (const file of readdirSync(values.get("--tasks-dir"))) {
   if (!file.endsWith(".json")) fail(`${file} in the tasks directory is not a task file`);
@@ -89,8 +99,8 @@ for (const file of readdirSync(values.get("--tasks-dir"))) {
 }
 const commitments = [];
 for (const file of readdirSync(values.get("--commitments-dir")).sort()) {
-  if (!file.endsWith(".json")) fail(`${file} in the commitments directory is not a record file`);
-  commitments.push(JSON.parse(readFileSync(path.join(values.get("--commitments-dir"), file), "utf8")));
+  if (!file.endsWith(".json")) fail("the commitments directory contains a non-record file");
+  commitments.push(readJson(path.join(values.get("--commitments-dir"), file), "pilot commitment record").value);
 }
 
 const outDir = values.get("--out-dir");
@@ -105,8 +115,7 @@ for (const existing of ["resolved-labels.json", "adjudications", PILOT_REVIEWS_F
     );
   }
 }
-
-const authorizationKeyId = JSON.parse(authorizationBytes).labelSealingKey?.keyId ?? "";
+const authorizationKeyId = authorization?.labelSealingKey?.keyId ?? "";
 let revealed;
 try {
   revealed = revealAuthenticatedV4PilotLabelBatches({

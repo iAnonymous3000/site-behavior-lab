@@ -8,7 +8,7 @@
  *
  *   node scripts/calibration-v4-frame-tasks.mjs build \
  *     --study-id <id> --detector <id> --candidate-commit <40-hex> \
- *     --protocol-id <id> --cases <candidates.json> --output-root <dir>
+ *     --protocol-id <id> --protocol-file <path> --cases <candidates.json> --output-root <dir>
  *   node scripts/calibration-v4-frame-tasks.mjs check \
  *     --frame-tasks <frame-tasks.json> --tasks-dir <dir>
  */

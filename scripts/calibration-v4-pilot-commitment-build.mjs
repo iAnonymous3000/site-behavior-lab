@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Mint ONE authenticated ciphertext commitment for the v4 prevalence pilot.
- * This runs INSIDE the hosted workflow and nowhere else.
+ * The hosted producer was removed in 2bffb6d1. This contract remains
+ * executable in controlled fixtures. A local run cannot authenticate a dispatch.
  *
  * WHY A SEPARATE PRODUCER. The v3 builder demands a preregistration.json and
  * frame.json that a pilot carrier cannot have: a pilot has a frame-tasks

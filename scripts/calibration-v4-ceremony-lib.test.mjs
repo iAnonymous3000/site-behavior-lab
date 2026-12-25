@@ -1780,7 +1780,7 @@ test("the gate refuses artifact-vs-approval divergence and stale frames, at the 
   );
 });
 
-test("every pilot CLI refuses under a pending decision, by EXECUTION", async () => {
+test("sealing, close, reveal and sizing refuse a pending decision by execution", async () => {
   const approvedWorld = await governedWorld("approved");
   const pendingWorld = await governedWorld("pending-named-human-approval");
   const spawnIn = (world, args) =>
@@ -2244,17 +2244,25 @@ test("both CLIs work by EXECUTION: build, check, seal, and refuse tampered tasks
   assert.equal(JSON.parse(readFileSync(authPath, "utf8")).labelSealingKey.keyId, keyId);
 
   const outDir = path.join(pilotRoot, "revealed");
-  const reveal = run(
-    [
-      "scripts/calibration-v4-reveal.mjs",
-      "--frame-tasks", path.join(pilotFrameRoot, "frame-tasks.json"),
-      "--tasks-dir", path.join(pilotFrameRoot, "tasks"),
-      "--authorization", authPath,
-      "--commitments-dir", commitDir,
-      "--out-dir", outDir
-    ],
-    { CALIBRATION_LABEL_REVEAL_PRIVATE_KEY: privateKeyPem }
-  );
+  const revealArgs = [
+    "scripts/calibration-v4-reveal.mjs",
+    "--frame-tasks", path.join(pilotFrameRoot, "frame-tasks.json"),
+    "--tasks-dir", path.join(pilotFrameRoot, "tasks"),
+    "--authorization", authPath,
+    "--commitments-dir", commitDir,
+    "--out-dir", outDir
+  ];
+  for (const file of [authPath, path.join(commitDir, readdirSync(commitDir)[0])]) {
+    const bytes = readFileSync(file);
+    writeFileSync(file, "{private-synthetic");
+    const invalid = run(revealArgs);
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /unreadable or not JSON/);
+    assert.doesNotMatch(invalid.stderr, /private-synthetic|SyntaxError|at file:/);
+    assert.ok(!existsSync(outDir));
+    writeFileSync(file, bytes);
+  }
+  const reveal = run(revealArgs, { CALIBRATION_LABEL_REVEAL_PRIVATE_KEY: privateKeyPem });
   assert.equal(reveal.status, 0, reveal.stderr);
   assert.match(reveal.stdout, /resolved 100 cases/);
   const warnings = reveal.stderr.split("\n").filter(line => line.startsWith("Review shared evidence"));

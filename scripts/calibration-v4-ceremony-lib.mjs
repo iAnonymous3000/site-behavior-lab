@@ -525,8 +525,10 @@ export function deepValidateV4StudyIdentity(
 }
 
 /**
- * The governance gate every pilot entrypoint runs BEFORE doing anything: the
- * per-detector censoring-policy assignments must be EXPLICITLY approved by a
+ * Frame construction, batch production, sealing, commitment, close, reveal
+ * and sizing check the current approval. Fetch, frame verification and
+ * reference collection do not. Carrier reproduction uses its own checkout.
+ * Per-detector censoring-policy assignments must be explicitly approved by a
  * named human in RELEASE_READINESS.json, the committed artifact bytes must
  * match the approved digest, and the detector must be dispositioned
  * `proceed`. COMMITTED BYTES ONLY: this deliberately does not recompute the

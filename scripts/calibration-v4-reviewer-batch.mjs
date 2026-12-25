@@ -5,7 +5,7 @@
  * applies the protocol's value mapping, the reviewer's decisions file
  * overrides individual cases (with the unresolved-never-absent prohibition
  * enforced), and the output is the exact canonical plaintext the seal CLI
- * consumes. Governance-gated like every pilot entrypoint.
+ * consumes. This producer checks approval in its own checkout.
  *
  *   node scripts/calibration-v4-reviewer-batch.mjs \
  *     --worksheet <worksheet.json> --frame-tasks <frame-tasks.json> \

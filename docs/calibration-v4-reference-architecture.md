@@ -79,7 +79,7 @@ representation.
 |---|---|---|
 | study schema | `detector-calibration-study.v3.schema.json` (frozen) | `detector-calibration-study.v4.schema.json`, generated from `lib/detector-calibration-v4.ts`, sha-pinned |
 | case model | one `outcome` with a merged reference | side-separated `prediction` and `reference`, each `known` or `unknown` |
-| label batch | v1, binary value, frame-pinned shared evidence | v2, tri-state value, per-reviewer `{ sha256, provenance }` evidence, bound to the frame's study/detector/candidate/protocol |
+| label batch | v1, binary value, frame-pinned shared evidence | v3, fixed-length padding, tri-state value, per-reviewer `{ sha256, provenance }` evidence, bound to the frame's study/detector/candidate/protocol |
 | adjudication artifact | v1, binary, must equal the frozen fact | v2, tri-state, the tiebreaker's own value, with a strict validator; the value is also carried in the study-side adjudication record and bound to the side by the study validator |
 | labels manifest | v3 | v4, self-identifying kind, listing per-reviewer evidence digests, with a strict validator |
 | frame case binding | `referenceEvidenceDigest` (a truth value's evidence) | `referenceTask` (a task, not an answer), in a self-identifying, study-bound frame-tasks artifact |

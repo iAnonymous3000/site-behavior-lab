@@ -108,9 +108,11 @@ order, with what refuses if a step is skipped. Study identity:
   send. They are commit-pinned, not branch tips: fetching either project's
   HEAD produces different bytes and the instrument refuses them by digest.
 
-Every pilot CLI refuses unless RELEASE_READINESS.json carries the
-named-human approval of the policy artifact (landed 2026-08-25) and the
-frame matches the approved artifact's protocol digest and pins.
+Building a frame, producing or sealing a batch, creating commitments,
+closing, revealing and sizing each check the policy approval in that
+checkout's `RELEASE_READINESS.json`. The carrier commands check the approval
+at the carrier commit. The commitment fetch, `frame-tasks check` and
+`calibration:cname-reference` do not check current approval.
 
 ## 0. What each participant needs
 
@@ -125,10 +127,10 @@ workflow, from `gh` or the repository's Actions tab. The workflow does its
 own install on GitHub.
 
 **The operator, for steps 5 and 6, works from a development checkout**
-(`npm ci && npm run build:schema`): the close and the reveal recompute the
-commitment-set identity through the compiled canonical-JSON module, which is
-deliberate. Step 7's sizing does not need it, and neither step ever runs on a
-reviewer's machine.
+(`npm ci && npm run build:schema`). Close, reveal and both carrier commands
+after close recompute the commitment set identity through the compiled
+canonical JSON module. Step 7 sizing and carrier checks before close work
+without it.
 
 ## 1. One-use sealing keypair (operator)
 
@@ -228,6 +230,12 @@ and ciphertext commitments in the authorization. Checking the identities
 against the producer runs and the digests against the actual envelopes still
 requires the original records. Run the separate sizing check to verify the
 arithmetic and swept pool.
+
+Both carrier commands require a clean study directory. Check the committed
+revision again in a clean checkout if any local files differ, including
+untracked files. A dirty checkout says nothing about the carrier. When
+sizing exists, read the recorded feasibility verdict. A successful binding
+check can include an infeasible sizing outcome, which stops the study.
 
 If the gate goes red after F has merged, read WHICH refusal fired before
 doing anything, because the remedies are not interchangeable:
