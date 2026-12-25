@@ -151,6 +151,7 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   assert.equal(lock.packages[""].version, policy.version);
   assert.equal(manifest.packageManager, "npm@11.21.3");
   assert.deepEqual(manifest.engines, { node: "26.15.1", npm: "11.21.3" });
+  assert.equal(HOST_TOOLCHAIN_NODE, manifest.engines.node, "release evidence must run on the pinned host");
   assert.equal(lock.packages[""].packageManager, manifest.packageManager);
   assert.deepEqual(lock.packages[""].engines, manifest.engines);
   // CITATION.cff tracks the last version that actually EXISTS as a tagged,

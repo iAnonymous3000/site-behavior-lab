@@ -126,15 +126,18 @@ export function createFileSummaryRecorder() {
     // failures as passes. Neither can satisfy a strict evidence lane.
     if ((event.type === "test:fail" && event.data.details?.type === "suite") || (event.type === "test:pass" &&
         event.data.expectFailure !== undefined && event.data.expectFailure !== false)) {
-      invalidPasses.add(file);
+      if (typeof file === "string") invalidPasses.add(canonicalPath(file));
     }
     if (event.type === "test:pass" && (event.data.skip !== undefined || event.data.todo !== undefined) &&
         event.data.details?.type === "suite" && typeof file === "string") {
-      skippedSuites.set(file, (skippedSuites.get(file) ?? 0) + 1);
+      const id = canonicalPath(file);
+      skippedSuites.set(id, (skippedSuites.get(id) ?? 0) + 1);
     }
     // The run's cumulative summary names no file and vouches for none.
     if (event.type === "test:summary" && typeof file === "string") {
-      return `${JSON.stringify({ file, counts: event.data.counts, skippedSuites: skippedSuites.get(file) ?? 0, invalidPass: invalidPasses.has(file) })}\n`;
+      // Pass events use the real path. The summary can retain a symlink in argv.
+      const id = canonicalPath(file);
+      return `${JSON.stringify({ file, counts: event.data.counts, skippedSuites: skippedSuites.get(id) ?? 0, invalidPass: invalidPasses.has(id) })}\n`;
     }
   };
 }
@@ -169,15 +172,17 @@ export function filesWithoutSummary(files, summaryLog, root = process.cwd()) {
 }
 
 // A file can exit 0 and deliver its summary having tested nothing: an empty describe,
-// or only skipped or todo tests. A lane that asks for it fails on those too, and on any
-// skip or todo at all, since either one says a test here is not running.
-export function filesWithoutRealTests(files, summaryLog, root = process.cwd()) {
+// or only skipped or todo tests. Every file needs a real test. An ordinary
+// library suite may also have an explicit platform skip. Evidence and producer
+// stages require every case to run.
+export function filesWithoutRealTests(files, summaryLog, root = process.cwd(), requireAll = true) {
   const summaries = new Map(readSummaries(summaryLog).map((summary) => [canonicalPath(summary.file), summary]));
   return files.filter((file) => {
     const summary = summaries.get(canonicalPath(path.resolve(root, file)));
     if (summary === undefined) return false;
     const { counts: count, skippedSuites = 0 } = summary;
-    return summary.invalidPass || count.passed + count.failed === 0 || count.cancelled + count.skipped + count.todo + skippedSuites > 0;
+    return summary.invalidPass || !(count.passed + count.failed > 0) ||
+      count.cancelled > 0 || (requireAll && count.skipped + count.todo + skippedSuites > 0);
   });
 }
 
@@ -381,7 +386,7 @@ export async function runLane(files, concurrency, { requireRealTests = false, re
     const result = await run(process.execPath, laneArguments(files, concurrency, summaryLog, reporter));
     // A lane that never started has already failed and wrote no summaries.
     const unfinished = result.error ? [] : filesWithoutSummary(files, summaryLog);
-    const unreal = requireRealTests && !result.error ? filesWithoutRealTests(files, summaryLog) : [];
+    const unreal = result.error ? [] : filesWithoutRealTests(files, summaryLog, process.cwd(), requireRealTests);
     if (reporter) result.events = readRecords(summaryLog).filter((line) => line.kind !== undefined);
     return { ...result, ok: result.ok && unfinished.length === 0 && unreal.length === 0, unfinished, unreal };
   } finally {
@@ -518,7 +523,7 @@ async function main() {
 
 // Set the exit code rather than calling process.exit, so every byte of the
 // buffered alongside output reaches a piped stdout before the process ends.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main().then(
     (code) => {
       process.exitCode = code;

@@ -88,4 +88,4 @@ function main() {
   console.log(`Every required CI job passed (${required.length}): ${required.join(", ")}.`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (import.meta.main) main();

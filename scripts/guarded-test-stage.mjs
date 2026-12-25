@@ -14,9 +14,8 @@
 // leaves that file's summary behind. scripts/unit-test-lanes.mjs explains the
 // summary and the blocking stdout that keeps it.
 //
-// Unlike the investigation stage this one allows a skip: a suite here may skip
-// a case on a stated environment condition (a missing git history in the image
-// build, say).
+// Every producer suite must run real checks. Refuse even a partial skip,
+// a deferred test or an expected failure in these named stages.
 
 import { describeLane, PARALLEL_FILES, runLane, stopLanesOnSignal } from "./unit-test-lanes.mjs";
 
@@ -28,7 +27,7 @@ if (label === undefined || files.length === 0 || /\.m?js$/.test(label)) {
   process.exitCode = 1;
 } else {
   stopLanesOnSignal();
-  const result = await runLane(files, PARALLEL_FILES);
+  const result = await runLane(files, PARALLEL_FILES, { requireRealTests: true });
   console.log(describeLane(`${label} (${files.length} ${files.length === 1 ? "file" : "files"})`, result));
   process.exitCode = result.ok ? 0 : 1;
 }

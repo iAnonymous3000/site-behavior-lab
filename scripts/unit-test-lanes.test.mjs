@@ -103,7 +103,7 @@ function testUnitSteps() {
 // are deliberately broad: a false match costs a few seconds of serial time; a
 // miss exposes a timing assertion to parallel load.
 const SERIAL_ONLY_PATTERNS = [
-  ["launches Chromium or imports the scanner's shared browser", /chromium\.launch\(|getSharedBrowser\(|from "\.\/scanner"/],
+  ["launches Chromium or imports the scanner's shared browser", /chromium\.launch\(|getSharedBrowser\(|\bscanSiteV3\s*\(|from "\.\/scanner"/],
   ["measures wall-clock or CPU time", /performance\.now\(|cpuUsage\(|threadCpuUsage|resourceUsage\(|hrtime|Date\.now\(\)\s*-\s*[A-Za-z_(]/],
   ["waits on timers or settle watchdogs", /setTimeout\(|setInterval\(|timers\/promises|AbortSignal\.timeout\(|settleWithin|watchdog/],
   [
@@ -316,9 +316,59 @@ describe("nested", () => {
     await writeFile(file, `import { describe, test } from "node:test";\n${body};\n`);
     files.push(file);
   }
+  const link = path.join(directory, "linked");
+  await symlink(directory, link, "dir");
+  const names = files.map(file => path.join(link, path.basename(file)));
+  const guarded = run([path.join(root, "scripts", "guarded-test-stage.mjs"), "producer", ...names]);
+  assert.equal(guarded.status, 1, guarded.output);
+  for (const file of names) assert.ok(guarded.output.includes(file), guarded.output);
+
   const masked = stage(first, ...files);
   assert.equal(masked.status, 1, masked.output);
   assert.ok(masked.output.includes(`ran zero tests in ${files.join(", ")}`), masked.output);
+});
+
+test("single-process stage catches a failing file hook even when the test counts and exit code look good", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "sbl-stage-hook-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "case.test.mjs");
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  for (const hook of ["", "after(() => { throw Error('cleanup'); });", "after(async () => { throw Error('cleanup'); });"]) {
+    await writeFile(file, `import { after, test } from "node:test";
+      test("passes", () => {});
+      test.todo("later", () => {throw Error("later")});
+      ${hook}\n`);
+    const result = spawnSync(process.execPath, [path.join(root, "scripts/single-process-test-stage.mjs"), "hook", file], {
+      cwd: dir, encoding: "utf8", env, timeout: FIXTURE_TIMEOUT_MS
+    });
+    const output = result.stdout + result.stderr;
+    assert.equal(result.status, hook ? 1 : 0, output);
+    if (hook) assert.doesNotMatch(output, /single process\) passed/);
+  }
+});
+
+test("the promotion check and four test commands run from a linked checkout", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "sbl-stage-linked-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const link = path.join(dir, "checkout");
+  await symlink(root, link, "dir");
+  await writeFile(path.join(dir, "jobs.json"), JSON.stringify({ jobs: [], total_count: 0 }));
+  await writeFile(path.join(dir, "package.json"), JSON.stringify({ scripts: { check: "false" } }));
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  for (const [command, ...args] of [
+    ["verify-required-ci-jobs", "jobs.json"], ["unit-test-plan", "invalid"], ["check-without-unit"],
+    ["unit-test-lanes", "--invalid"], ["single-process-test-stage", "invalid", "missing.test.mjs"]
+  ]) {
+    const run = base => spawnSync(process.execPath, [path.join(base, "scripts", command + ".mjs"), ...args],
+      { cwd: dir, encoding: "utf8", timeout: FIXTURE_TIMEOUT_MS, env });
+    const direct = run(root);
+    const linked = run(link);
+    assert.equal(direct.status, 1, command + " " + direct.stderr);
+    assert.equal(linked.status, direct.status, command + " " + linked.stderr);
+    assert.ok(linked.stderr.trim().length > 0, command);
+  }
 });
 
 test("the guarded stage fails when one named suite is missing or stops early, though node --test exits 0", async (t) => {
@@ -526,6 +576,7 @@ async function runFixture(
     writeDist = "none",
     leak = [],
     cut = [],
+    hollow = "",
     serialLane = { "lib/s1.test.ts": "fixture serial test", "lib/s2.test.ts": "fixture serial test" },
     laneArgs = []
   } = {}
@@ -562,7 +613,8 @@ async function runFixture(
     `}\n`;
   const names = ["p1", "p2", "p3", "s1", "s2"];
   for (const name of names) {
-    await writeFile(path.join(dir, ".unit-test-dist", "lib", `${name}.test.js`), body(name));
+    const text = name === hollow ? 'require("node:test").skip("no real check", () => {});' : body(name);
+    await writeFile(path.join(dir, ".unit-test-dist", "lib", `${name}.test.js`), text);
   }
   await writeFile(
     path.join(dir, "side.js"),
@@ -828,6 +880,7 @@ test("the stage's rule on real tests reads each file's counts", async (t) => {
   const files = [...summaries.map(([name]) => `${name}.test.js`), "absent.test.js"];
   // A failing file has already failed its lane, and one with no summary is named by filesWithoutSummary.
   assert.deepEqual(filesWithoutRealTests(files, log, dir), ["empty.test.js", "skip.test.js", "todo.test.js", "mixed.test.js"]);
+  assert.deepEqual(filesWithoutRealTests(files, log, dir, false), ["empty.test.js", "skip.test.js", "todo.test.js"]);
 });
 
 test("a signal to the investigation stage reaches node --test, and the stage exits by it", async (t) => {
@@ -1154,4 +1207,12 @@ test("each serial shard prints the files it runs, so a split run's logs name eve
     ["3/4", ".unit-test-dist/lib/a.test.js"],
     ["3/4", ".unit-test-dist/lib/b.test.js"]
   ]);
+});
+
+test("a file with only skipped tests stops both ordinary library lanes", async t => {
+  for (const hollow of ["p1", "s2"]) {
+    const { status, output } = await runFixture(t, { hollow });
+    assert.equal(status, 1, output);
+    assert.ok(output.split("\n").some(line => line.includes("ran no real test") && line.includes(hollow + ".test.js")), output);
+  }
 });

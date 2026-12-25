@@ -13,7 +13,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { runLane } from "./unit-test-lanes.mjs";
 import { LANES_COMMAND, testUnitParts } from "./unit-test-plan.mjs";
 
@@ -56,7 +55,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

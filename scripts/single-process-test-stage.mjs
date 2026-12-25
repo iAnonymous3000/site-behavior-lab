@@ -10,7 +10,6 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { TEST_BOUND_FLAGS } from "./unit-test-lanes.mjs";
 
 const GLOB_META = /[*?[]/;
@@ -29,7 +28,11 @@ function canonicalPath(file) {
 // actual passing test in each file, even if other files ran hundreds.
 export default async function* singleProcessSummaryReporter(source) {
   const testedFiles = new Set();
+  let failures = 0;
   for await (const event of source) {
+    // A file-level after hook can fail without changing counts.failed or
+    // the child exit status under --test-isolation=none.
+    if (event.type === "test:fail" && event.data?.todo === undefined) failures++;
     if (
       event.type === "test:pass" &&
       event.data?.details?.type === "test" &&
@@ -43,6 +46,7 @@ export default async function* singleProcessSummaryReporter(source) {
     if (event.type === "test:summary" && event.data?.file === undefined) {
       yield `${JSON.stringify({
         files: [...testedFiles],
+        failures,
         counts: event.data.counts
       })}\n`;
     }
@@ -133,8 +137,8 @@ export async function runSingleProcessStage(label, files, root = process.cwd()) 
     }
     const passed = Number(summary.counts?.passed ?? 0);
     const failed = Number(summary.counts?.failed ?? 0);
-    if (passed === 0 || failed > 0) {
-      console.error(`${label}: unexpected test summary counts (passed=${passed}, failed=${failed})`);
+    if (passed === 0 || failed > 0 || summary.failures !== 0) {
+      console.error(`${label}: unexpected test summary counts (passed=${passed}, failed=${failed}, failure events=${summary.failures})`);
       return { ok: false, code: 1 };
     }
     console.log(`${label} (${files.length} ${files.length === 1 ? "file" : "files"}, single process) passed.`);
@@ -146,7 +150,7 @@ export async function runSingleProcessStage(label, files, root = process.cwd()) 
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const [label, ...files] = process.argv.slice(2);
   const result = await runSingleProcessStage(label, files);
   process.exitCode = result.ok ? 0 : 1;

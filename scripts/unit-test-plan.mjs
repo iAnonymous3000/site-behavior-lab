@@ -25,7 +25,6 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 // Measured on four green main runs on 2026-11-15: with four shards the
 // slowest takes about 490 s on a runner, close to the parallel and tail
@@ -108,7 +107,7 @@ async function main() {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main().then(
     (code) => {
       process.exitCode = code;
