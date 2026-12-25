@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -741,6 +742,21 @@ test("a literal corpus read fails when its report is gone, unpinned or removed f
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("each frozen report has exactly the bytes recorded by the transparency log", () => {
+  const directory = path.join("test-fixtures", "reports");
+  const { entries } = JSON.parse(readFileSync("public/transparency-log.json", "utf8")) as {
+    entries: { reportId: string; reportWireSha256: string }[];
+  };
+  const published = new Map(entries.map(entry => [entry.reportId, entry.reportWireSha256]));
+  const names = readdirSync(directory).filter(name => /^\d{8}-[0-9a-f]{32}\.json$/.test(name));
+  assert.ok(names.length > 0);
+  for (const name of names) {
+    const id = name.slice(0, -5);
+    const digest = createHash("sha256").update(readFileSync(path.join(directory, name))).digest("hex");
+    assert.equal(digest, published.get(id), name);
   }
 });
 

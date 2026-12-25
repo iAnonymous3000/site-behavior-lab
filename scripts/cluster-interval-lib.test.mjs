@@ -12,6 +12,26 @@ import {
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
+test("thousands of singleton clusters recover the binomial interval", () => {
+  // Half succeed. Each resampled total therefore has distribution Binomial(2000, 1/2).
+  // Compute its exact quantiles independently of both the seed and the sampler.
+  const n = 2000;
+  const denominator = 2n ** BigInt(n);
+  let mass = 1n, cumulative = 0n;
+  const quantiles = [];
+  for (let k = 0; k <= n && quantiles.length < 2; k++) {
+    cumulative += mass;
+    if (40n * cumulative >= (quantiles.length === 0 ? 1n : 39n) * denominator) quantiles.push(k);
+    mass = mass * BigInt(n - k) / BigInt(k + 1);
+  }
+  assert.deepEqual(quantiles, [956, 1044]);
+  const items = Array.from({ length: n }, (_, id) => id);
+  const { lo, hi } = clusterInterval(items, id => id < n / 2, id => id);
+  // Allow a few observations of Monte Carlo noise at the 4,000-draw default.
+  assert.ok(Math.abs(lo * n - quantiles[0]) <= 4, String(lo));
+  assert.ok(Math.abs(hi * n - quantiles[1]) <= 4, String(hi));
+});
+
 test("fewer than three clusters is a refusal, never a wider interval", () => {
   const twoClusters = [
     { cluster: "a", ok: true },

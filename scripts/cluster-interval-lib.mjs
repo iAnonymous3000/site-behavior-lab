@@ -1,11 +1,6 @@
 /**
- * The cluster-bootstrap interval: the repository's ONE cluster-aware
- * uncertainty method, extracted verbatim from
- * research/calibration-censoring/analyze-corpus-censoring.mjs so the
- * reliability sweep's loss bound and the committed censoring analysis cannot
- * drift apart. The research artifact's byte-exact reproduction
- * (test:calibration-censoring-artifact) is the proof the extraction changed
- * nothing.
+ * The reliability sweep and the censoring analysis use the same bootstrap.
+ * Reproduce the committed findings with test:calibration-censoring-artifact.
  *
  * Method: resample CLUSTERS with replacement (never items), recompute the
  * rate per resample, report the 2.5% and 97.5% percentiles. Deterministic by
@@ -33,7 +28,9 @@ export function clusterInterval(items, predicate, keyOf, iterations = CLUSTER_BO
     return { lo: null, hi: null, clusters: pool.length };
   }
   let seed = CLUSTER_BOOTSTRAP_SEED;
-  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  // Exact low 31 bits, even when the intermediate product would exceed
+  // Number's integer precision. Divide by the modulus so 1 is unreachable.
+  const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x80000000);
   const rates = [];
   for (let i = 0; i < iterations; i++) {
     let k = 0, n = 0;
