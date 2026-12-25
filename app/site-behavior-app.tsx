@@ -11,6 +11,7 @@ import { VisitWait } from "./_components/visit-wait";
 import { LiveReportActions } from "./_components/v3/LiveReportActions";
 import { SiteChrome } from "./_components/site-chrome";
 import { ScanRecoveryBanner } from "./_components/scan-recovery-banner";
+import { useBrowserReady } from "./_hooks/use-browser-ready";
 import { useScanRuntime } from "./_hooks/use-scan-runtime";
 import {
   LIVE_SCAN_API_BASE,
@@ -609,6 +610,7 @@ function StaticPublicPanel({
   /** Surfaces picker-side rejections (e.g. the size cap) that never reach the upload handler. */
   onUploadError: (message: string) => void;
 }) {
+  const ready = useBrowserReady();
   return (
     <section className="scan-panel public-mode-panel" aria-labelledby="public-mode-title">
       <div className="public-mode-copy">
@@ -623,9 +625,11 @@ function StaticPublicPanel({
         <a className="primary-button" href="#report">
           Browse reports
         </a>
-        <ReportUploadButton onUploadReport={onUploadReport} onError={onUploadError}>
-          Open report file
-        </ReportUploadButton>
+        {ready ? (
+          <ReportUploadButton onUploadReport={onUploadReport} onError={onUploadError}>
+            Open report file
+          </ReportUploadButton>
+        ) : <p>Opening files requires JavaScript.</p>}
       </div>
     </section>
   );
@@ -708,6 +712,7 @@ function EmptyState({
     corpusHighlights && corpusHighlights.attemptedSiteCount > 0 ? corpusHighlights : null;
   const archiveToolsRef = useRef<HTMLElement | null>(null);
   const archiveRequested = archive !== null;
+  const ready = useBrowserReady();
 
   useEffect(() => {
     if (archiveRequested) archiveToolsRef.current?.focus();
@@ -763,19 +768,26 @@ function EmptyState({
       <details className="homepage-tools-disclosure" open={toolsOpen} onToggle={event => onToolsOpen(event.currentTarget.open)}>
         <summary id="report-tools">Open report files, PageGraph captures, or comparison tools</summary>
         <div className="homepage-tools">
-          <div className="static-action-row">
-            <ReportUploadButton onUploadReport={onUploadReport} onError={onUploadError}>
-              Open report file
-            </ReportUploadButton>
-            <PageGraphR2UploadButton onUploadPair={onUploadPageGraph} onError={onUploadError}>
-              Open GraphML + meta.json
-            </PageGraphR2UploadButton>
-            {staticExport && !archiveRequested && (
-              <button className="secondary-button" type="button" onClick={onLoadArchive}>
-                Load saved-report tools
-              </button>
-            )}
-          </div>
+          {ready ? (
+            <div className="static-action-row">
+              <ReportUploadButton onUploadReport={onUploadReport} onError={onUploadError}>
+                Open report file
+              </ReportUploadButton>
+              <PageGraphR2UploadButton onUploadPair={onUploadPageGraph} onError={onUploadError}>
+                Open GraphML + meta.json
+              </PageGraphR2UploadButton>
+              {staticExport && !archiveRequested && (
+                <button className="secondary-button" type="button" onClick={onLoadArchive}>
+                  Load saved-report tools
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="homepage-tools-note">
+              Opening files and comparing reports require JavaScript. You can still{" "}
+              <a href={staticAssetPath("/directory/")}>browse saved visits</a>.
+            </p>
+          )}
           <p className="homepage-tools-note">
             PageGraph imports require a <code>.graphml</code> file and its matching <code>.meta.json</code> sidecar.
             Browser imports allow up to {BROWSER_V3_SCAN_RESPONSE_MAX_BYTES / 1024 ** 2} MiB for v3 report JSON,

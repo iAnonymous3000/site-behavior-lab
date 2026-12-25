@@ -1,20 +1,15 @@
 "use client";
 
-import { useSyncExternalStore, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useBrowserReady } from "../_hooks/use-browser-ready";
 import s from "./investigate.module.css";
-
-// A form mounted again after a result is already interactive. Disabling
-// it for one effect cycle would drop focus on Clear and start over.
-const subscribe = () => () => {};
-const onClient = () => true;
-const onServer = () => false;
 
 // Keep native links and disclosure panels readable if a client chunk never
 // arrives. Only enable the controls once their handlers are attached.
 export function BrowserControls({ base, label, children }: {
   base: string; label: string; children: ReactNode;
 }) {
-  const ready = useSyncExternalStore(subscribe, onClient, onServer);
+  const ready = useBrowserReady();
   return <>
     {!ready && (
       <div className={s.notice}>

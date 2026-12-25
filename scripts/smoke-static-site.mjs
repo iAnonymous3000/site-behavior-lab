@@ -399,6 +399,8 @@ async function main() {
       if ((await homePage.locator(".run-mode-unavailable").count()) !== 0) {
         fail("the first paint says a comparison is unavailable before the scanner's health answered");
       }
+      await openHomepageTools(homePage);
+      await assertFileToolsFallback(homePage);
       for (const name of ["GPC diff", "Blocker comparison (Brave Shields)"]) {
         if (await homePage.getByRole("button", { name, exact: true }).isEnabled()) {
           fail(`${name} is offered before the scanner's health answered`);
@@ -1376,8 +1378,7 @@ async function main() {
     // exercise the request-log filters: the fixture has 2 third-party requests, one a
     // known service (an xhr, not a script), so third-party=2, known-service=1, and
     // known-service+script=0.
-    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
-    await openHomepageTools(page);
+    await openFileToolsBeforeScripts(page, baseUrl);
     const reportUploadLabel = page.locator("label.file-button", { hasText: "Open report file" }).first();
     const reportUploadInput = reportUploadLabel.locator('input[type="file"]');
     async function importFreshReport(file) {
@@ -2771,6 +2772,43 @@ async function openHomepageTools(page) {
   if (!(await disclosure.evaluate((element) => element.open))) {
     await disclosure.locator("summary").click();
   }
+}
+
+async function assertFileToolsFallback(page) {
+  const tools = page.locator("details.homepage-tools-disclosure[open]");
+  const directory = tools.getByRole("link", { name: "browse saved visits" });
+  if (await page.locator('input[type="file"]:enabled').count() || await tools.locator("button:enabled").count() ||
+      !await tools.getByText(/require JavaScript/).isVisible() || !await directory.isVisible() ||
+      await directory.getAttribute("href") !== `${basePath}/directory/`) {
+    fail("a file chosen before the reader is ready is ignored. Offer the directory until the controls work");
+  }
+}
+
+async function openFileToolsBeforeScripts(page, baseUrl) {
+  const scripts = "**/_next/**/*.js*";
+  const gate = Promise.withResolvers();
+  const hold = async route => {
+    await gate.promise;
+    await route.fallback();
+  };
+  await page.route(scripts, hold);
+  try {
+    await page.goto(`${baseUrl}/`, { waitUntil: "commit" });
+    await page.locator("#report-tools").press("Enter");
+    await assertFileToolsFallback(page);
+    gate.resolve();
+    await page.waitForLoadState("load");
+  } finally {
+    gate.resolve();
+    await page.unroute(scripts, hold);
+  }
+  const tools = page.locator("details.homepage-tools-disclosure[open]");
+  await tools.locator("label.file-button").first().waitFor();
+  if (await tools.locator('input[type="file"]:enabled').count() !== 2 ||
+      !await tools.getByRole("button", { name: "Load saved-report tools" }).isEnabled()) {
+    fail("the open file tools must become usable without closing and reopening the panel");
+  }
+  pass("file tools offer the directory until scripts run and accept input in the same open panel");
 }
 
 async function loadStaticArchive(page) {
