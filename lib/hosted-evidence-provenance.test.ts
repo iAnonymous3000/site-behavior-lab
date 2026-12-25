@@ -900,12 +900,7 @@ test("production health evidence requires the public comparison and both deep R2
           "production-health",
           shallow
         ),
-      new RegExp(
-        `must execute one successful completed step named ${skippedName.replace(
-          /[.*+?^${}()|[\]\\]/g,
-          "\\$&"
-        )}`
-      )
+      new RegExp(`must execute one successful completed step named ${RegExp.escape(skippedName)}`)
     );
   }
 });
