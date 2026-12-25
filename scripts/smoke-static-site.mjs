@@ -4058,17 +4058,26 @@ async function assertHostLinkOpensCountedRows(context, baseUrl, manifest) {
       const step = `report ${report.id}: the host link for ${chosen.host} in the ${chosen.arm} visit`;
       if (!Number.isSafeInteger(chosen.count)) fail(`${step} has no readable count beside it`);
       await page.locator(".domain-request-deltas .change-row a").nth(chosen.index).click();
-      await waitForEvidenceState(page, { open: true, query: chosen.host, arm: chosen.arm === "variant" ? 1 : 0 },
+      const shown = chosen.host === "{invalid-host}" ? "host withheld" : chosen.host.replaceAll("{label}", "*");
+      if (chosen.shown !== shown) fail(`${step} has a different public label on the comparison`);
+      if (chosen.count !== visits[chosen.arm].filter(row => row.domain === chosen.host).length) {
+        fail(`${step} does not count the exact host in the recorded visit`);
+      }
+      await waitForEvidenceState(page, { open: true, query: shown, arm: chosen.arm === "variant" ? 1 : 0 },
         `${step} did not open that visit's request log`);
 
       const opened = await page.locator("details#request-evidence").evaluate((log) => ({
         rows: log.querySelectorAll("tr[data-request-row]").length,
+        hosts: [...log.querySelectorAll('tr[data-request-row] td[data-label="Domain"]')].map(cell => cell.textContent),
         badge: log.querySelector(".count-badge").textContent
       }));
       const total = visits[chosen.arm].length;
       // The screen draws at most 80 rows, so the badge carries the count past
       // that. Another host's row exists, so the count is never the whole log.
       const badge = `${chosen.count} of ${total} recorded`;
+      if (opened.hosts.length !== opened.rows || opened.hosts.some(host => host !== shown)) {
+        fail(`${step} opened rows for a different host`);
+      }
       if (opened.rows !== Math.min(chosen.count, 80) || opened.badge !== badge) {
         fail(`${step} opened ${opened.rows} rows ("${opened.badge}"), but its count is ${chosen.count}`);
       }
