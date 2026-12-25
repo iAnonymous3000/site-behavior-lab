@@ -152,6 +152,34 @@ test("an observer record of a shape this does not know is incompatible, and so i
   assert.deepEqual(garbled.attempts[0], { attempt: "A01", kinds: { "attempt-identity": { status: "incompatible", reason: "unknown-shape: folder 1/harness.json: not JSON" } } });
 });
 
+test("damaged trial files leave a refusal at the affected kind and file", async () => {
+  const visit = (over: Record<string, unknown>) => harness("alpha.test", [{ frames: [], over }]);
+  const logged = (log: Record<string, unknown>) => raw([{ url: TOP, log: { records: [], stacks: [], ...log } }]);
+  const cases: [string, Uint8Array | null, string, string][] = [
+    ["harness.json", json({}), "attempt-identity", "label, startedAt or visits"],
+    ["harness.json", visit({ frames: null }), "attempt-identity", "visits"],
+    ["harness.json", visit({ status: -1 }), "attempt-identity", "visits.status"],
+    ["harness.json", visit({ finalUrl: 1 }), "attempt-identity", "visits.finalUrl"],
+    ["harness.json", visit({ readAtMs: -1 }), "attempt-identity", "visits.readAtMs"],
+    ["harness.json", visit({ frames: [{}] }), "attempt-identity", "visits.frames"],
+    ["harness.json", visit({ frames: [{ url: TOP, parentUrl: null, observerSnapshot: {} }] }), "attempt-identity", "visits.frames.observerSnapshot"],
+    ["harness-raw.json", null, "window", "the file"],
+    ["harness-raw.json", json({}), "window", "rawReads"],
+    ["harness-raw.json", json({ rawReads: [{}] }), "window", "rawReads.url"],
+    ["harness-raw.json", logged({ stacks: [0] }), "window", "rawReads.log"],
+    ["harness-raw.json", logged({ installedAt: -1 }), "window", "rawReads.log.installedAt"],
+    ["harness-raw.json", logged({ droppedRecords: -1 }), "window", "rawReads.log.droppedRecords"],
+    ["harness-raw.json", logged({ records: [{}] }), "window", "rawReads.log.records"],
+    ["rea-main-03-scripts/manifest.json", json({}), "script-inventory", "scripts"]
+  ];
+  for (const [file, bytes, name, place] of cases) {
+    assert.deepEqual(await kind({ [`out/alpha.test/${file}`]: bytes }, 0, name), {
+      status: bytes === null ? "missing" : "incompatible",
+      reason: `${bytes === null ? "missing-file" : "unknown-shape"}: folder 1/${file}: ${place}`
+    }, place);
+  }
+});
+
 test("a harness record or folder the listing met as a link is an attempt refused for it, never dropped", async () => {
   const linked: production.Listing = { files: FILES.filter((path) => !path.startsWith("out/beta.test/")), links: ["out/beta.test", ...LISTING.links] };
   const survey = await production.surveyTrialRun(linked, files());
@@ -257,7 +285,9 @@ test("a visit missing what a kind needs reads missing, kind by kind", async () =
   assert.equal((await kind({ "out/alpha.test/harness-raw.json": raw([{ url: TOP, lost: true, log: { installedAt: null, records: [], stacks: [STACK] } }]) }, 0, "window"))?.status, "missing");
   assert.equal((await kind({ "out/alpha.test/harness-raw.json": raw([{ url: TOP, lost: true }, { url: CHILD, log: null }]) }, 0, "listener-registrations"))?.status, "missing");
   assert.equal((await kind({ "out/alpha.test/harness-raw.json": raw([{ url: TOP, lost: true, observer: null, log: null }]) }, 0, "listener-registrations"))?.status, "missing");
-  assert.equal((await kind({ "out/alpha.test/harness-raw.json": raw([{ url: TOP, lost: true, observer: null, log: null }]) }, 0, "observer-outcome"))?.status, "missing");
+  for (const name of ["observer-outcome", "window", "call-frames"]) {
+    assert.equal((await kind({ "out/alpha.test/harness-raw.json": raw([{ url: TOP, lost: true, observer: null, log: null }]) }, 0, name))?.status, "missing");
+  }
   for (const stacks of [["Error\n    at wrapped (<anonymous>:1:1)"], ["Error\n    at deep (https://www.alpha.test/app.js)"]]) {
     assert.equal((await kind({ "out/alpha.test/harness-raw.json": raw([{ url: TOP, lost: true, log: { installedAt: 1, records: [{ type: "scroll", target: "window" }], stacks } }]) }, 0, "call-frames"))?.status, "missing", stacks[0]);
   }

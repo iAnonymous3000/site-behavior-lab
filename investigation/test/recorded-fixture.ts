@@ -131,7 +131,7 @@ export const LAMP_COVERAGE = [
   { name: "gl", is_block_coverage: true, ranges: [range(glStart, glEnd, 0)] }
 ];
 
-const observeFile = (extra: Partial<Readonly<{ provider: Readonly<{ id: string; version: string }>; lampSha: string; endReason: string }>> = {}) =>
+const observeFile = (extra: Partial<Readonly<{ provider: Readonly<{ id: string; version: string }>; lampSha: string; coverage: typeof LAMP_COVERAGE; endReason: string }>> = {}) =>
   json(
     envelope(
       "rea.observe-web-execution",
@@ -142,7 +142,7 @@ const observeFile = (extra: Partial<Readonly<{ provider: Readonly<{ id: string; 
           { id: "32", url: WICK_URL, text: WICK_TEXT },
           { id: "33", url: `${THIRD}/kit/held.js`, text: null }
         ],
-        [{ id: "31", functions: LAMP_COVERAGE }],
+        [{ id: "31", functions: extra.coverage ?? LAMP_COVERAGE }],
         [
           { request_id: "1", url: COLLECT_URL, method: "POST", callsites: [{ url: `${LAMP_URL}?v=${QUERY_CANARY}` }], causal_attribution: "unknown" },
           { request_id: "2", url: `${PAGE}/style.css`, method: "GET", callsites: [], causal_attribution: "unknown" }

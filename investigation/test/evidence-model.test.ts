@@ -569,6 +569,9 @@ const checkInstrument = (module: Module) => {
   holds(INSTRUMENT, module.addRow(said, row("row-elsewhere", "I1", "inspect"), "capturing").ok, () => "another attempt");
   // A no_record row from it is what it should have.
   holds(INSTRUMENT, module.addRow(said, row("row-inspect", "B1", "inspect", "no_record"), "capturing").ok, () => "a no_record row");
+  const emptyRow = module.addRow(production.EMPTY_RECORD, row("row-inspect", "B1", "inspect", "no_record"), "capturing");
+  holds(INSTRUMENT, emptyRow.ok, () => emptyRow);
+  if (emptyRow.ok) apply(module, INSTRUMENT, emptyRow.record, missing, runner, B1_RUNNING);
 
   const withRow = module.addRow(production.EMPTY_RECORD, row("row-inspect", "B1", "inspect"), "capturing");
   holds(INSTRUMENT, withRow.ok, () => withRow);

@@ -164,6 +164,46 @@ test("rows keep states and counts as the capture gave them: missing coverage is 
   assert.equal(readImportedRow(c, missing).reading, "unknown");
 });
 
+test("source objects bind request, attributed call and joined range rows to their own evidence", async () => {
+  const { run } = await okRun();
+  const digests = new Set(run.objects.map(({ digest }) => digest));
+  for (const entry of run.rows) {
+    if (entry.digest !== null) assert.ok(digests.has(entry.digest), entry.id);
+    if (entry.topic === "calls-in-executed-ranges") {
+      for (const digest of entry.joined) assert.ok(digests.has(digest), entry.id);
+    }
+  }
+  const observe = sha(observeFile());
+  const witness = sha(witnessFile());
+  const script = { origin: PAGE, pathDigest: sha(new URL(LAMP_URL).pathname), textDigest: null };
+  const limits = ["block-granularity-not-guaranteed", "artifact-identity-unavailable", "metadata-budgets"];
+  const present = { attempt: "A05", state: "present", observation: null };
+  assert.deepEqual(row(run.rows, "E-A05-req-collect"), {
+    ...present, id: "E-A05-req-collect", topic: "request", instrument: "rea-coverage", limits,
+    window: { clock: "wall", startMs: 1749283750000, endMs: 1749283779000 }, digest: observe,
+    request: { method: "POST", origin: PAGE, pathDigest: sha("/collect") }, callsite: script, causalAttribution: "unknown"
+  });
+  const calls = { ...present, api: "canvas.measureText", script, calls: 2 };
+  assert.deepEqual(row(run.rows, "E-A05-logger-lamp-canvas.measureText"), {
+    ...calls, id: "E-A05-logger-lamp-canvas.measureText", topic: "attributed-calls", instrument: "logger",
+    window: { clock: "page", startMs: 1700, endMs: 1800 }, limits: [], digest: witness
+  });
+  assert.deepEqual(row(run.rows, "E-A05-link-lamp-canvas.measureText"), {
+    ...calls, id: "E-A05-link-lamp-canvas.measureText", topic: "calls-in-executed-ranges", instrument: "logger+rea-coverage",
+    window: { clock: null, note: "the same attempt only" }, limits, digest: null, inside: 2,
+    ranges: [[0, 102, 1]], joined: [witness, observe]
+  });
+});
+
+test("a nested block changes only the execution count of anchors inside it", async () => {
+  for (const count of [1, 0]) {
+    const coverage = structuredClone(LAMP_COVERAGE);
+    coverage[1].ranges[1].count = count;
+    const { run } = await okRun(production, plan(), runFiles({ "runs/cover-1/observe.json": observeFile({ coverage }) }));
+    assert.deepEqual(MEASURE_OFFSETS.map((offset) => row(run.rows, `E-A04-cov-lamp-canvas-font-${offset}`).observation?.count), [2, count]);
+  }
+});
+
 const NO_TEXT = "no URL path, query, request method, date comment or script text from a capture reaches what the adapter makes";
 
 const checkNoText = (made: unknown) => {

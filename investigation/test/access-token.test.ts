@@ -359,7 +359,53 @@ test("a set that can no longer be refreshed is not trusted past its time, and re
   assert.equal((await verifyAccessToken(token, POLICY, keySet, () => now)).ok, true);
 });
 
-test("an outage costs one fetch per interval, however many requests arrive", async () => {
+test("an unknown signing key waits a full interval while other keys remain trusted", async () => {
+  const certs = certsFor(signing);
+  let now = NOW_MS;
+  const keySet = new AccessKeySet(ISSUER, certs.fetcher, () => now);
+  for (const [offset, calls] of [[0, 1], [1_000, 1], [29_999, 1], [30_000, 2]]) {
+    now = NOW_MS + offset;
+    assert.equal(await keySet.keyFor("not-in-the-set"), "unknown-key");
+    assert.equal(certs.calls(), calls, String(offset));
+  }
+});
+
+test("outage retries back off to the 30 second limit, then stay there", async () => {
+  const certs = certsFor(signing);
+  certs.respond(() => new Response(null, { status: 503 }));
+  let now = NOW_MS;
+  const keySet = new AccessKeySet(ISSUER, certs.fetcher, () => now);
+  for (const [index, second] of [0, 1, 3, 7, 15, 31, 61, 91].entries()) {
+    if (second > 0) {
+      now = NOW_MS + second * 1000 - 1;
+      assert.equal(await keySet.keyFor("new"), "keys-unavailable");
+      assert.equal(certs.calls(), index);
+    }
+    now = NOW_MS + second * 1000;
+    assert.equal(await keySet.keyFor("new"), "keys-unavailable");
+    assert.equal(certs.calls(), index + 1);
+  }
+});
+
+test("a delayed failed lookup cannot move the next refresh after a newer success", async () => {
+  const older = deferred();
+  let now = NOW_MS;
+  let calls = 0;
+  const keySet = new AccessKeySet(ISSUER, async () => ++calls === 1 ? older.promise : certsResponse(signing), () => now);
+  const first = keySet.keyFor("absent");
+  assert.equal(await keySet.keyFor("absent"), "unknown-key");
+  now += 1_000;
+  older.resolve(new Response(null, { status: 503 }));
+  await first;
+  now = NOW_MS + 29_999;
+  await keySet.keyFor("absent");
+  assert.equal(calls, 2);
+  now += 1;
+  await keySet.keyFor("absent");
+  assert.equal(calls, 3);
+});
+
+test("a burst of requests at one instant shares the outage cooldown", async () => {
   const certs = certsFor(signing);
   certs.respond(() => Promise.reject(new Error("offline")));
   let now = NOW_MS;
