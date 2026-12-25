@@ -128,7 +128,7 @@ export async function renderReportPdf(
   if (!REPORT_ID_PATTERN.test(id)) {
     throw new ReportPdfUnavailableError("Not a report id.", 400);
   }
-  const release = reservePdfRender();
+  const release = await reservePdfRender(signal);
   const renderTimeoutMs = renderTimeoutMsForTests ?? RENDER_TIMEOUT_MS;
   let closePage: (() => void) | undefined;
   try {

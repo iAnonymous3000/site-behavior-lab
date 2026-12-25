@@ -122,7 +122,8 @@ the first unsuccessful PDF read. Neither resubmits a scan to fix a PDF.
 | `read-quota` | The Worker could not charge the read. Check the quota store. A metered refusal returns 429. |
 | `container-forward` | The Worker could not obtain a response from the container. Check forwarding errors and deployment times. |
 | `report-load` | The service could not load a verified report. Check the report store and publication state. |
-| `renderer` | Check renderer availability, capacity and startup. A cached success does not exercise a new render. |
+| `renderer-busy` | The local PDF slot was occupied and the waiting place was taken or the five-second wait expired. Check overlapping historical and v3 exports. |
+| `renderer` | Check browser availability, startup and render deadlines. Older builds also used this stage for a busy slot. A cached success does not exercise a new render. |
 | `unclassified` | No recognized stage arrived. Check provider status and deployment events. Leave the cause open without matching evidence. |
 
 The monitor accepts only known values of `x-sbl-pdf-failure-stage`.
@@ -130,6 +131,13 @@ Record the job, attempt, UTC time, status, time to headers and stage.
 Keep unlisted IDs, URLs, raw headers and response bodies out of logs and
 issues. Preserve the failed attempt even when a later check passes. A
 concurrent deployment alone cannot identify the failed operation.
+
+Historical and v3 exports share one local Chromium render slot. One
+additional export can wait up to five seconds. A longer wait or a further
+request receives an uncached 503 with a ten-second retry delay. Readers
+of the same in-flight v3 export share its result. Printable HTML stays
+available without a render slot. These limits apply before the monitor
+receives an HTTP response. The monitor still fails on the first 503.
 
 ## Check a publication alert
 

@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import type { ReactElement } from "react";
-import { ReportPdfUnavailableError } from "./local-pdf-browser";
+import { ReportPdfBusyError, ReportPdfUnavailableError } from "./report-pdf-unavailable";
 import { PublicFacingError } from "./public-errors";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxElement } from "./v3-test-render";
@@ -565,7 +565,7 @@ test("the v3 PDF endpoint returns a bounded retry for renderer overload and time
   const item = report(1);
   const params = { params: Promise.resolve({ id: item.reportId }) };
   const errors = [
-    new ReportPdfUnavailableError("The report renderer is busy. Print the page from your browser, or retry shortly."),
+    new ReportPdfBusyError(),
     new ReportPdfUnavailableError("The PDF renderer could not start in time."),
     new ReportPdfUnavailableError("unrelated failure with private diagnostic", 500),
     new Error("unrelated failure with private diagnostic")
@@ -587,7 +587,7 @@ test("the v3 PDF endpoint returns a bounded retry for renderer overload and time
     const response = await route.GET(new Request("https://example.test/api/v3/reports/" + item.reportId + "/pdf"), params);
     assert.equal(response.status, index < 2 ? 503 : 500);
     assert.equal(response.headers.get("retry-after"), index < 2 ? "10" : null);
-    assert.equal(response.headers.get("x-sbl-pdf-failure-stage"), index < 2 ? "renderer" : null);
+    assert.equal(response.headers.get("x-sbl-pdf-failure-stage"), ["renderer-busy", "renderer", null, null][index]);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.doesNotMatch(await response.text(), /private diagnostic/);
   }

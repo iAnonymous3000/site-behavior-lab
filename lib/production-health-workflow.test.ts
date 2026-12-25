@@ -1368,7 +1368,7 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
       `${label} timeout while reading body (headers 51ms), elapsed ${limit}ms, limit ${limit}ms`);
   }
   expectFailure({ request: 3, mode: "http" }, "report JSON returned HTTP 503 after 51ms");
-  for (const stage of ["read-quota", "container-forward", "report-load", "renderer"]) {
+  for (const stage of ["read-quota", "container-forward", "report-load", "renderer", "renderer-busy"]) {
     expectFailure({ request: 4, mode: "http", stage }, `report PDF returned HTTP 503 after 51ms (stage=${stage})`);
   }
   for (const stage of [undefined, "renderer, report-load", "private-canary " + reportId]) {

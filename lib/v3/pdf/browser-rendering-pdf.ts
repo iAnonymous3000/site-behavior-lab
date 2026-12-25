@@ -577,7 +577,11 @@ export async function renderHtmlToPdfLocallyV3(
   const deadline = AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
   if (signal.aborted) throw localPdfRenderAbortError(signal);
-  const release = reservePdfRender();
+  // A cancelled waiter has no browser to discard. The active reader still owns it.
+  const release = await reservePdfRender(signal).catch(error => {
+    if (signal.aborted) throw localPdfRenderAbortError(signal);
+    throw error;
+  });
   let context: import("playwright").BrowserContext | null = null;
   try {
     const browser = await browserForRendering(signal);

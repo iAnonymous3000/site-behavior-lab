@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { pdfFailureHeaders } from "@/lib/report-pdf-limits";
-import { ReportPdfUnavailableError } from "@/lib/report-pdf-unavailable";
+import { ReportPdfBusyError, ReportPdfUnavailableError } from "@/lib/report-pdf-unavailable";
 import { toPublicError } from "@/lib/public-errors";
 import {
   assertReportPdfRateLimit,
@@ -136,7 +136,7 @@ async function handleReportPdfV3(
         {
           status: 503,
           headers: {
-            ...pdfFailureHeaders("renderer"),
+            ...pdfFailureHeaders(error instanceof ReportPdfBusyError ? "renderer-busy" : "renderer"),
             "cache-control": "no-store", "retry-after": "10", "x-content-type-options": "nosniff"
           }
         }

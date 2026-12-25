@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium, errors } from "playwright";
-import { ReportPdfUnavailableError } from "./report-pdf-unavailable";
+import { ReportPdfBusyError, ReportPdfUnavailableError } from "./report-pdf-unavailable";
 import { REPORT_PDF_MAX_BYTES } from "./report-pdf-limits";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "./report-resource-limits";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -134,7 +134,13 @@ test("a stalled PDF setup or render frees its slot, retires the launch and close
     nextLaunch = () => step("launch", browser);
     const pending = renderHtmlToPdfLocallyV3("fixture", { signal: controller.signal });
     await entered.promise;
-    await assert.rejects(renderHtmlToPdfLocallyV3("overlap"), /busy/);
+    const queued = new AbortController();
+    const waiting = renderHtmlToPdfLocallyV3("waiting", { signal: queued.signal });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await assert.rejects(renderHtmlToPdfLocallyV3("overlap"), ReportPdfBusyError);
+    queued.abort(new DOMException("deadline", "TimeoutError"));
+    await assert.rejects(waiting, { message: "Local PDF render timed out." });
+    assert.equal(closed.length, 0, "a waiter must not close the active browser or page");
     controller.abort(new DOMException("deadline", "TimeoutError"));
     await assert.rejects(pending, ReportPdfUnavailableError);
     // The very next request can start even while the abandoned operation is pending.

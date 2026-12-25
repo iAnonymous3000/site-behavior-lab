@@ -6,3 +6,10 @@ export class ReportPdfUnavailableError extends Error {
     this.name = "ReportPdfUnavailableError";
   }
 }
+
+/** Only a refused reservation can establish contention for the render slot. */
+export class ReportPdfBusyError extends ReportPdfUnavailableError {
+  constructor() {
+    super("The report renderer is busy. Print the page from your browser, or retry shortly.");
+  }
+}

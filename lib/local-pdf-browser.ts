@@ -4,11 +4,14 @@ import { BROWSER_LAUNCH_TIMEOUT_MS, launchWithinCapacity } from "./chromium-capa
 import { chromiumSandboxEnabled } from "./chromium-sandbox";
 import { MAX_CONCURRENT_REPORT_PDF_RENDERS } from "./scan-limits";
 import { PublicScanError } from "./public-errors";
-import { ReportPdfUnavailableError } from "./report-pdf-unavailable";
+import { ReportPdfBusyError, ReportPdfUnavailableError } from "./report-pdf-unavailable";
 export { ReportPdfUnavailableError } from "./report-pdf-unavailable";
 import { waitForScanOperationV3 } from "./v3/scanner/wait-for-operation";
 
 const IDLE_SHUTDOWN_MS = 60_000;
+// A cold archive export took about three seconds in the container. Let one
+// overlapping reader wait for a normal print, never for a full render timeout.
+const PDF_SLOT_WAIT_MS = 5_000;
 
 /**
  * The only browser surface the render path uses.
@@ -50,6 +53,7 @@ type PdfPool = {
   launchedBrowser: RenderBrowser | null;
   idleTimer: NodeJS.Timeout | null;
   active: number;
+  waiting?: () => void;
   retiring?: Set<RenderBrowser>;
 };
 
@@ -78,12 +82,33 @@ export function memoizedRenderBrowserForTests(): RenderBrowser | null {
 
 /** Both routes reserve the same slot. Only the browser process is reused.
  * Each legacy page owns its context. v3 uses an offline JS-disabled context. */
-export function reservePdfRender(): () => void {
-  if (pool.active >= MAX_CONCURRENT_REPORT_PDF_RENDERS) {
-    throw new ReportPdfUnavailableError(
-      "The report renderer is busy. Print the page from your browser, or retry shortly.", 503
-    );
-  }
+export async function reservePdfRender(signal?: AbortSignal): Promise<() => void> {
+  signal?.throwIfAborted();
+  if (pool.active < MAX_CONCURRENT_REPORT_PDF_RENDERS) return takeSlot();
+  if (pool.waiting) throw new ReportPdfBusyError();
+
+  return new Promise((resolve, reject) => {
+    const deadline = performance.now() + PDF_SLOT_WAIT_MS;
+    const settle = () => {
+      if (pool.waiting !== settle) return;
+      pool.waiting = undefined;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", settle);
+      if (signal?.aborted) reject(signal.reason);
+      else if (pool.active >= MAX_CONCURRENT_REPORT_PDF_RENDERS || performance.now() >= deadline) {
+        reject(new ReportPdfBusyError());
+      } else {
+        // Claim synchronously so a later caller cannot overtake this reader.
+        resolve(takeSlot());
+      }
+    };
+    const timer = setTimeout(settle, PDF_SLOT_WAIT_MS);
+    pool.waiting = settle;
+    signal?.addEventListener("abort", settle, { once: true });
+  });
+}
+
+function takeSlot(): () => void {
   pool.active++;
   if (pool.idleTimer) clearTimeout(pool.idleTimer);
   pool.idleTimer = null;
@@ -96,6 +121,7 @@ export function reservePdfRender(): () => void {
       for (const old of pool.retiring) void old.close().catch(() => {});
       pool.retiring.clear();
     }
+    pool.waiting?.();
     if (pool.active === 0 && pool.launchPromise) {
       pool.idleTimer = setTimeout(() => {
         pool.idleTimer = null;

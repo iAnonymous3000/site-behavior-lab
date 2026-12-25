@@ -5,6 +5,7 @@ import { chromium, type Browser } from "playwright";
 import { launchWithinCapacity } from "./chromium-capacity";
 import { browserForRendering, discardPdfBrowser, memoizedRenderBrowserForTests, reservePdfRender } from "./local-pdf-browser";
 import { renderReportPdf } from "./report-pdf";
+import { ReportPdfBusyError } from "./report-pdf-unavailable";
 import { renderHtmlToPdfLocallyV3 } from "./v3/pdf/browser-rendering-pdf";
 import { getV3RuntimeContext, resetV3RuntimeContextForTests } from "./v3/runtime/store-context";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -41,13 +42,16 @@ test("independent server chunks share browser reservations until failure or disc
 });
 
 test("PDF routes and repeated evaluations share one slot and the same per-client ceilings", async () => {
-  const release = reservePdfRender();
+  const release = await reservePdfRender();
+  const other = reload<typeof import("./local-pdf-browser")>("./local-pdf-browser");
+  const next = other.reservePdfRender();
   try {
-    await assert.rejects(renderReportPdf("20260101-" + "a".repeat(32)), /busy/);
-    await assert.rejects(renderHtmlToPdfLocallyV3("fixture"), /busy/);
-    assert.throws(reload<typeof import("./local-pdf-browser")>("./local-pdf-browser").reservePdfRender, /busy/);
+    await assert.rejects(renderReportPdf("20260101-" + "a".repeat(32)), ReportPdfBusyError);
+    await assert.rejects(renderHtmlToPdfLocallyV3("fixture"), ReportPdfBusyError);
+    await assert.rejects(other.reservePdfRender(), ReportPdfBusyError);
   } finally {
     release();
+    (await next)();
   }
   const a = reload<typeof import("./scan-limits")>("./scan-limits");
   const b = reload<typeof a>("./scan-limits");
@@ -57,6 +61,58 @@ test("PDF routes and repeated evaluations share one slot and the same per-client
   assert.throws(() => b.assertReportReadRateLimit("one"), { status: 429 });
   b.assertReportReadRateLimit("two");
   b.resetScanLimitStateForTests();
+});
+
+test("a PDF release hands off once, ahead of a later reader in another server chunk", async () => {
+  const other = reload<typeof import("./local-pdf-browser")>("./local-pdf-browser");
+  const first = await reservePdfRender();
+  const second = other.reservePdfRender();
+  first();
+  const third = reservePdfRender();
+  first();
+  const releaseSecond = await second;
+  try {
+    await assert.rejects(other.reservePdfRender(), ReportPdfBusyError);
+  } finally {
+    releaseSecond();
+    (await third)();
+  }
+});
+
+test("a PDF waiter times out in five seconds and cannot take a subsequent release", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = await reservePdfRender();
+  const expired = reservePdfRender();
+  t.mock.timers.tick(4_999);
+  await assert.rejects(reservePdfRender(), ReportPdfBusyError);
+  t.mock.timers.tick(1);
+  await assert.rejects(expired, ReportPdfBusyError);
+  const replacement = reservePdfRender();
+  first();
+  (await replacement)();
+
+  // A slow event loop can deliver a release before the overdue timer fires.
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const active = await reservePdfRender();
+  const late = reservePdfRender();
+  now = 5_001;
+  active();
+  await assert.rejects(late, ReportPdfBusyError);
+  (await reservePdfRender())();
+});
+
+test("aborted PDF waiters give up their place without freeing or taking the active render", async () => {
+  const first = await reservePdfRender();
+  const abort = new AbortController();
+  const waiting = reservePdfRender(abort.signal);
+  abort.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  await assert.rejects(reservePdfRender(abort.signal), { name: "AbortError" });
+  const replacement = reservePdfRender();
+  await assert.rejects(reservePdfRender(), ReportPdfBusyError);
+  first();
+  (await replacement)();
 });
 
 test("independently loaded route modules open one index and one maintenance owner", async t => {
@@ -98,7 +154,7 @@ test("only an idle PDF browser can yield a slot and its replacement must wait fo
     await close();
   });
   t.mock.method(chromium, "launch", async () => pdf.browser);
-  const release = reservePdfRender();
+  const release = await reservePdfRender();
   t.after(async () => {
     release();
     permit.resolve();
