@@ -39,9 +39,9 @@ evidence carrying a `${detector}-presence` boolean fact, and the machinery
 forces every final label to equal that fact from both directions:
 
 - A blind tiebreaker's value must match the frozen presence fact or reveal
-  throws (`scripts/calibration-study-lib.mjs:1091-1095`).
+  throws in `validateCalibrationLabelSource` in `scripts/calibration-study-lib.mjs`.
 - A unanimous labeler value that disagrees with the frozen fact throws at
-  assembly (`scripts/calibration-label-sources-lib.mjs:505-511`).
+  assembly in `assembleAuthenticatedCalibrationLabels` in `scripts/calibration-label-sources-lib.mjs`.
 
 Labels therefore verify a scanner-derived truth value; they never inform. The
 step-3 decision's independent references (reviewer-owned capture, reviewer

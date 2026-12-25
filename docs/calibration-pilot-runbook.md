@@ -132,6 +132,10 @@ reviewer's machine.
 
 ## 1. One-use sealing keypair (operator)
 
+Keep key custody separate from review. Anyone who generates or holds the
+private key is ineligible to label or break ties. Record the custodian and
+reviewers in the private session log before distributing tasks.
+
 ```bash
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
   -out /secure/offline/pilot-label-reveal-private.pem
@@ -206,6 +210,8 @@ derives from its carrier, and that each later artifact NAMES the one before
 it: the authorization names this frame, this carrier, and the committed
 sealing key; the resolved labels name that authorization's commitment set and
 exactly the frame's cases; the sizing names those labels. It does not prove
+that key custody and review were separate. No tool checks that separation.
+It also cannot establish that
 the label VALUES came out of the sealed envelopes, because no ciphertext is
 committed and the reveal is where that is established. It does not re-run the
 close's commitment custody, which needs the reviewer records rather than the
@@ -252,6 +258,9 @@ trailing newline; run the carrier check from step 2 before requesting
 review.
 
 ## 4. Reviewer dispatch (two labelers, one blind tiebreaker)
+
+Verify both labelers and the blind tiebreaker have never generated or held
+the reveal key. Stop on overlap and restart with independent reviewers.
 
 Precondition: the restarted round 1's feasibility band is already recorded
 on main in docs/reliability-sweep-cluster-design.md ("Restart
@@ -326,10 +335,10 @@ npm run calibration:v4-seal-label-batch -- \
   --input batch.json --output sealed-envelope.json
 ```
 
-The tiebreaker does the same with `--role tiebreaker`, blind to the
-labelers' batches (everything they see is sealed). Worksheets, HARs, and
-decisions files stay PRIVATE reviewer evidence until reveal; only sealed
-envelopes travel.
+The tiebreaker follows the same procedure with `--role tiebreaker`.
+Each reviewer sees their own worksheet, evidence and answers. Keep other
+reviewers' answers hidden. Share only the sealed envelopes. Keep worksheets,
+HARs and decision files private after reveal as well.
 
 ### Commit the sealed envelope (each reviewer, on GitHub)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-
+// Historical v3 fixture only. The production workflow was removed in 2bffb6d1.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";

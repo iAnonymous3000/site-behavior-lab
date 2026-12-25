@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-// The paths an assembled calibration study may add or change: its eight
-// governed JSON files and one JSON file per case and role under artifacts/.
-// The prepare job of .github/workflows/calibration-study.yml checks its
-// working tree with this before it commits the study, and the propose job
-// checks the prepared commit's diff with it, so the two cannot disagree.
+// Historical v3 path contract. The prepare and proposal jobs were removed
+// in 2bffb6d1. This offline check does not authorize a new evidence carrier.
 //
 //   <paths, one per line> | calibration-governed-paths.mjs <study id>
 //

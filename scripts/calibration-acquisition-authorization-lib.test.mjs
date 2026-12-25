@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import {
   mkdtempSync,
@@ -1026,10 +1028,11 @@ test("end-to-end file verifier authenticates files before checking both live set
 });
 
 test("canonical CLI exposes exactly the measurement-binding live-verifier flags", () => {
-  const source = readFileSync(
-    new URL("./calibration-acquisition-authorization.mjs", import.meta.url),
-    "utf8"
-  );
+  const script = fileURLToPath(new URL("./calibration-acquisition-authorization.mjs", import.meta.url));
+  const cli = spawnSync(process.execPath, [script, "--verify-live"], { env: {}, encoding: "utf8", timeout: 10000 });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /missing calibration authorization arguments:/);
+  const source = readFileSync(script, "utf8");
   for (const flag of [
     "--verify-live",
     "--repository",

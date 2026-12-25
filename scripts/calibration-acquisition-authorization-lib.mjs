@@ -130,7 +130,7 @@ const STABLE_RUN_KEYS = [
   "actor",
   "createdAt"
 ];
-const ROSTER_SELECTION_DIGEST_DOMAIN =
+export const ROSTER_SELECTION_DIGEST_DOMAIN =
   "site-behavior-calibration-label-roster-selection-v1";
 const ROSTER_SELECTION_KEYS = [
   "schemaVersion",

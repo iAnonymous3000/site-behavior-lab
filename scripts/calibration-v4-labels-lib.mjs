@@ -2,16 +2,11 @@
  * v4 label wire shapes and the tri-state merge
  * (docs/calibration-v4-reference-architecture.md).
  *
- * WHAT IS DELIBERATELY ABSENT FROM EVERY SIGNATURE HERE: the frozen frame's
- * evidence, and any `${detector}-presence` fact. The v3 reveal path required
- * the tiebreaker to match a frozen presence fact
- * (calibration-study-lib.mjs:1091-1095) and refused unanimous labels that
- * disagreed with it (calibration-label-sources-lib.mjs:505-511), which made
- * labels a verification of the scanner rather than information about the
- * site. The v4 merge takes labels and a tiebreaker and NOTHING else; there is
- * no argument through which a scanner-derived truth value could re-enter.
- *
- * The v3 modules are untouched and keep validating historical artifacts.
+ * In v3, validateCalibrationLabelSource required a tiebreaker to match
+ * the frozen presence fact. assembleAuthenticatedCalibrationLabels also
+ * rejected unanimous disagreement with that fact. The v4 merge takes
+ * independent labels and a tiebreaker. No scanner-derived presence fact
+ * enters the merge. The v3 reader remains for historical artifacts.
  */
 
 import { sha256Hex } from "./scanner-fidelity-study-lib.mjs";

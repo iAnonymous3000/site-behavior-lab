@@ -1,5 +1,6 @@
 import {
   canonicalCalibrationAcquisitionText,
+  requireEligibleCalibrationAcquisitionAttemptLedger,
   buildCalibrationLabelRosterSelectionLedger
 } from "./calibration-acquisition-authorization-lib.mjs";
 import { sha256Hex } from "./calibration-study-lib.mjs";
@@ -11,8 +12,8 @@ import { sha256Hex } from "./calibration-study-lib.mjs";
  * custody failure can never cost a sealed envelope its secrecy.
  *
  * Inputs are injected so the binding rules are testable offline:
- * `fetchRoster` performs the authenticated roster re-fetch (live: the
- * roster-lib fetcher over the GitHub API) and `fetchAttemptLedger` builds the
+ * `fetchRoster` supplies the authenticated roster from the archive
+ * and `fetchAttemptLedger` builds the
  * acquisition-attempt ledger from the Actions run history. Neither result is
  * trusted as given; every identity the pre-acquisition authorization pinned
  * is re-checked here against what the fetchers returned, so a substituted
@@ -23,6 +24,7 @@ export async function acquireAssemblyCustody({
   studyId,
   authorization,
   acquisitionSnapshotText,
+  acquisitionRunId,
   carrierCommit,
   fetchRoster,
   fetchAttemptLedger
@@ -89,6 +91,14 @@ export async function acquireAssemblyCustody({
   }
   if (attemptLedger.sha256 !== sha256Hex(attemptLedger.text)) {
     throw new Error("acquisition attempt ledger digest does not match its canonical bytes");
+  }
+
+  const { selectedAttempt, ledgerSha256 } = requireEligibleCalibrationAcquisitionAttemptLedger(
+    attemptLedger.ledger, authorization
+  );
+  if (ledgerSha256 !== attemptLedger.sha256 || selectedAttempt.runId !== acquisitionRunId ||
+      selectedAttempt.headSha !== carrierCommit || authorization.studyId !== studyId) {
+    throw new Error("eligible ledger does not bind the archived bytes and exact acquisition run");
   }
 
   const studyDir = `calibration/${studyId}`;

@@ -2998,6 +2998,11 @@ RUN test "$(node --version)" = "v${calibrationNodeVersion}"
         recordedFrom: labelsManifest.recordedFrom,
         recordedThrough: labelsManifest.recordedThrough
       },
+      custody: {
+        labelRosterAuthorization: { path: labelRosterAuthorizationPath, sha256: studyValue.labelRosterAuthorizationSha256 },
+        rosterSelectionLedger: { path: rosterSelectionLedgerPath, sha256: studyValue.rosterSelectionLedgerSha256 },
+        acquisitionAttemptLedger: { path: acquisitionAttemptLedgerPath, sha256: studyValue.acquisitionAttemptLedgerSha256 }
+      },
       inputs: {
         preregistrationSha256: sha256File(
           path.join(root, ...preregistrationPath.split("/"))
@@ -4156,11 +4161,14 @@ function rewriteCandidate(
     readFileSync(labelsManifestPath, "utf8")
   ) as {
     source: { commit: string; tree: string };
+    roster: { candidateCommit: string; carrierCommit: string };
     authenticatedCommitments: Array<{ headSha: string }>;
     commitmentSetSha256: string;
   };
   labelsManifest.source.commit = candidateCommit;
   labelsManifest.source.tree = candidateTree;
+  labelsManifest.roster.candidateCommit = candidateCommit;
+  labelsManifest.roster.carrierCommit = candidateCommit;
   for (const commitment of labelsManifest.authenticatedCommitments) {
     commitment.headSha = candidateCommit;
   }
@@ -4848,6 +4856,14 @@ function createCalibrationLabelsManifest(
       sha256: coordinateAbsolute !== null
         ? sha256File(coordinateAbsolute)
         : digest("label-coordinate-manifest")
+    },
+    roster: {
+      authorizationPath: `calibration/${studyValue.studyId}/label-roster-authorization.json`,
+      authorizationSha256: studyValue.labelRosterAuthorizationSha256,
+      selectionLedgerPath: `calibration/${studyValue.studyId}/roster-selection-ledger.json`,
+      selectionLedgerSha256: studyValue.rosterSelectionLedgerSha256,
+      candidateCommit: sourceCommit,
+      carrierCommit: sourceCommit
     },
     labelSealingKey,
     authenticatedCommitments,

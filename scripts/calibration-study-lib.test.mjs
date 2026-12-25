@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyCalibrationCustody } from "../lib/calibration-custody.ts";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import {
@@ -30,10 +31,6 @@ import {
   openCalibrationLabelSourceEnvelope,
   sealCalibrationLabelSourceEnvelope
 } from "./calibration-label-source-envelope-lib.mjs";
-import {
-  validateCalibrationProposalPulls,
-  validateCalibrationProposalRuns
-} from "./calibration-proposal-readback.mjs";
 import {
   buildCalibrationAcquisitionAuthorizationIdentity
 } from "./calibration-acquisition-authorization-lib.mjs";
@@ -820,6 +817,23 @@ test("acquisition contains no labels; assembly accepts exact separate labels and
     }
   );
   assert.equal(entry.studySha256, sha256Hex(assembled.studyText));
+  const checkCustody = (study, custody, roster) => verifyCalibrationCustody(
+    entry, study, custody, roster, CANDIDATE, CARRIER
+  );
+  const { custody } = assembled.runtimeReceipt;
+  const { roster } = labels.manifest;
+  checkCustody(assembled.study, custody, roster);
+  for (const name of Object.keys(custody)) {
+    assert.throws(() => checkCustody({ ...assembled.study, [name + "Sha256"]: "0".repeat(64) }, custody, roster), /study custody/);
+    for (const field of ["path", "sha256"]) {
+      const changed = structuredClone(custody);
+      changed[name][field] = "0".repeat(64);
+      assert.throws(() => checkCustody(assembled.study, changed, roster), /receipt custody/);
+    }
+  }
+  for (const field of Object.keys(roster)) {
+    assert.throws(() => checkCustody(assembled.study, custody, { ...roster, [field]: "changed" }), /manifest roster/);
+  }
   assert.deepEqual(
     JSON.parse(
       readFileSync(
@@ -1370,6 +1384,22 @@ test("hosted ciphertext commitments require distinct actors, reject replay, and 
     ["github-reviewer-a", "github-reviewer-b"]
   );
   assert.equal(labels.cases.get("case-a").value, "present");
+  const differentLocale = assembleAuthenticatedCalibrationLabels({
+    candidate: fixture.candidate,
+    candidateCommit: CANDIDATE,
+    commitments: [
+      authenticatedLabelCommitment(fixture, "bob-r", 301, "2026-08-19T23:40:00.000Z", "present"),
+      authenticatedLabelCommitment(fixture, "aaron-r", 302, "2026-08-19T23:41:00.000Z", "present"),
+      tiebreaker
+    ],
+    privateKeyPem: LABEL_REVEAL_KEYS.privateKey,
+    acquisitionRunStartedAt: "2026-08-19T23:59:00.000Z",
+    acquisitionJobStartedAt: "2026-08-20T00:00:00.000Z",
+    retainedCaseIds: ["case-a"],
+    source: labels.source
+  });
+  assert.deepEqual(differentLocale.cases.get("case-a").label.value.labels.map(row => row.labelerId),
+    ["github-aaron-r", "github-bob-r"]);
   assert.equal(labels.cases.get("case-a").adjudication, null);
   const thirdPrimary = authenticatedLabelCommitment(
     fixture,
@@ -1597,7 +1627,7 @@ test("public retained reference evidence rejects URL, token, and arbitrary-strin
   );
 });
 
-test("server metadata authenticates label actors and exact proposal OIDs", () => {
+test("server metadata authenticates label actors", () => {
   const coordinate = {
     role: "labeler",
     runId: 301,
@@ -1656,58 +1686,6 @@ test("server metadata authenticates label actors and exact proposal OIDs", () =>
         artifacts
       }),
     /non-delegated/
-  );
-
-  const branch = "automation/calibration-fixture-pixel-events-123-1";
-  const pull = {
-    number: 77,
-    state: "open",
-    html_url: "https://github.com/iAnonymous3000/site-behavior-lab/pull/77",
-    user: { login: "github-actions[bot]" },
-    base: {
-      ref: "main",
-      repo: { full_name: "iAnonymous3000/site-behavior-lab" }
-    },
-    head: {
-      ref: branch,
-      sha: CARRIER,
-      repo: { full_name: "iAnonymous3000/site-behavior-lab" }
-    }
-  };
-  assert.equal(
-    validateCalibrationProposalPulls([pull], branch, CARRIER).number,
-    77
-  );
-  assert.throws(
-    () =>
-      validateCalibrationProposalPulls(
-        [{ ...pull, head: { ...pull.head, sha: CANDIDATE } }],
-        branch,
-        CARRIER
-      ),
-    /exact in-repository branch OID/
-  );
-  assert.equal(
-    validateCalibrationProposalRuns(
-      {
-        total_count: 1,
-        workflow_runs: [
-          {
-            id: 88,
-            event: "workflow_dispatch",
-            path: ".github/workflows/ci.yml",
-            head_branch: branch,
-            head_sha: CARRIER,
-            repository: {
-              full_name: "iAnonymous3000/site-behavior-lab"
-            }
-          }
-        ]
-      },
-      branch,
-      CARRIER
-    ).length,
-    1
   );
 });
 

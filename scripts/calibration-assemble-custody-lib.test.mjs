@@ -7,7 +7,7 @@ import {
   calibrationLabelRosterRunName,
   calibrationLabelRosterRunSelectionSnapshot
 } from "./calibration-label-roster-lib.mjs";
-import { canonicalCalibrationAcquisitionText } from "./calibration-acquisition-authorization-lib.mjs";
+import { buildCalibrationAcquisitionAttemptLedger, canonicalCalibrationAcquisitionText } from "./calibration-acquisition-authorization-lib.mjs";
 import { sha256Hex } from "./calibration-study-lib.mjs";
 
 const STUDY_ID = "pixel-events-2026-08";
@@ -113,9 +113,22 @@ function authorizationFor(fetched) {
   };
 }
 
-function attemptLedgerFixture() {
-  const text = '{\n  "fixture": "attempt-ledger"\n}\n';
-  return { ledger: { fixture: "attempt-ledger" }, text, sha256: sha256Hex(text) };
+function attemptLedgerFixture(authorization, changes = [{}]) {
+  const ledger = buildCalibrationAcquisitionAttemptLedger({
+    authorization,
+    attempts: changes.map(change => ({
+      runId: 51001, runAttempt: 1, workflowId: 61001, runNumber: 71,
+      repository: "iAnonymous3000/site-behavior-lab",
+      workflowPath: authorization.acquisitionWorkflowPath,
+      displayTitle: authorization.runName, event: "workflow_dispatch",
+      headBranch: "main", headSha: CARRIER, actor: "maintainer", triggeringActor: "maintainer",
+      status: "completed", conclusion: "success",
+      createdAt: "2026-08-19T01:03:00.000Z", runStartedAt: "2026-08-19T01:03:01.000Z",
+      updatedAt: "2026-08-19T01:04:00.000Z", ...change
+    }))
+  });
+  const text = canonicalCalibrationAcquisitionText(ledger);
+  return { ledger, text, sha256: sha256Hex(text) };
 }
 
 async function acquire(overrides = {}) {
@@ -128,9 +141,10 @@ async function acquire(overrides = {}) {
       overrides.acquisitionSnapshotText ??
       canonicalCalibrationAcquisitionText(fetched.selectionSnapshot),
     carrierCommit: CARRIER,
+    acquisitionRunId: 51001,
     fetchRoster: async () => fetched,
     fetchAttemptLedger: async () =>
-      overrides.attemptLedger ?? attemptLedgerFixture()
+      overrides.attemptLedger ?? attemptLedgerFixture(authorization)
   });
 }
 
@@ -188,4 +202,15 @@ test("an attempt ledger whose digest disagrees with its bytes refuses", async ()
     () => acquire({ attemptLedger: { ledger: {}, text: "{}\n", sha256: "0".repeat(64) } }),
     /digest does not match its canonical bytes/
   );
+});
+
+test("a digest alone cannot admit a failed, cloned, unrelated or substituted acquisition", async () => {
+  const auth = authorizationFor(fetchedRosterFixture());
+  for (const changes of [[{ conclusion: "failure" }], [{}, { runId: 51002, runNumber: 72 }]]) {
+    await assert.rejects(acquire({ attemptLedger: attemptLedgerFixture(auth, changes) }), /ineligible/);
+  }
+  const different = attemptLedgerFixture(auth, [{ runId: 51002 }]);
+  await assert.rejects(acquire({ attemptLedger: different }), /exact acquisition run/);
+  different.ledger = attemptLedgerFixture(auth).ledger;
+  await assert.rejects(acquire({ attemptLedger: different }), /archived bytes/);
 });

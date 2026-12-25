@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { canonicalCalibrationAcquisitionText, validateCalibrationLabelRosterSelectionSnapshot } from "./calibration-acquisition-authorization-lib.mjs";
 import {
   CALIBRATION_LABEL_SEALING_ALGORITHM,
   canonicalPrettyJson,
@@ -24,8 +25,7 @@ import {
   createCalibrationLabelRosterAuthorization,
   validateCalibrationLabelRosterAuthorization,
   validateCalibrationLabelRosterGithubMetadata,
-  validateCalibrationLabelRosterRunSelectionSnapshot,
-  waitForTerminalCalibrationLabelRosterRun
+  fetchCalibrationLabelRosterRuns
 } from "./calibration-label-roster-lib.mjs";
 
 const STUDY = "calibration-roster-test";
@@ -427,16 +427,9 @@ test("terminal selection is canonical and any competing or rerun identity invali
     selection.artifactKind,
     CALIBRATION_LABEL_ROSTER_SELECTION_KIND
   );
-  assert.deepEqual(
-    validateCalibrationLabelRosterRunSelectionSnapshot(selection, {
-      studyId: STUDY,
-      candidateCommit: CANDIDATE,
-      carrierCommit: CARRIER,
-      caseInputRootSha256: CASE_INPUT_ROOT_SHA256,
-      selectedRunId: 201
-    }),
-    selection
-  );
+  assert.deepEqual(validateCalibrationLabelRosterSelectionSnapshot(selection), selection);
+  const stored = JSON.parse(canonicalCalibrationAcquisitionText(selection));
+  assert.deepEqual(validateCalibrationLabelRosterSelectionSnapshot(stored), selection);
 
   assert.throws(
     () =>
@@ -473,43 +466,24 @@ test("terminal selection is canonical and any competing or rerun identity invali
 
 });
 
-test("terminal poll accepts only the same attempt-1 candidate-bound successful parent", async () => {
-  const observations = [
-    rawRosterRun({
-      status: "in_progress",
-      conclusion: null,
-      updated_at: "2026-08-01T02:00:40.000Z"
-    }),
-    rawRosterRun()
-  ];
-  let index = 0;
-  const terminal = await waitForTerminalCalibrationLabelRosterRun({
-    runId: 201,
-    studyId: STUDY,
-    candidateCommit: CANDIDATE,
-    carrierCommit: CARRIER,
-    caseInputRootSha256: CASE_INPUT_ROOT_SHA256,
-    timeoutMs: 1_000,
-    pollIntervalMs: 250,
-    fetchRun: async () => observations[index++],
-    wait: async () => {}
+test("roster history requires complete pages with stable totals and distinct IDs", () => {
+  const repo = "iAnonymous3000/site-behavior-lab";
+  const page = (start, length, total_count) => ({
+    total_count, workflow_runs: Array.from({ length }, (_, i) => ({ id: start + i }))
   });
-  assert.equal(terminal.conclusion, "success");
-  await assert.rejects(
-    waitForTerminalCalibrationLabelRosterRun({
-      runId: 201,
-      studyId: STUDY,
-      candidateCommit: CANDIDATE,
-      carrierCommit: CARRIER,
-      caseInputRootSha256: CASE_INPUT_ROOT_SHA256,
-      timeoutMs: 1_000,
-      pollIntervalMs: 250,
-      fetchRun: async () =>
-        rawRosterRun({ status: "completed", conclusion: "failure" }),
-      wait: async () => {}
-    }),
-    /completed as failure/
-  );
+  function list(...pages) {
+    let calls = 0;
+    return fetchCalibrationLabelRosterRuns(repo, endpoint => {
+      assert.ok(endpoint.endsWith("&page=" + (++calls)));
+      return pages[calls - 1];
+    });
+  }
+  const first = page(1, 100, 101);
+  assert.deepEqual(list(page(1, 0, 0)), []);
+  assert.equal(list(first, page(101, 1, 101)).length, 101);
+  for (const invalid of [
+    [page(1, 1, 2)], [page(1, 2, 1)], [page(1, 1, undefined)],
+    [first, page(101, 1, 102)], [first, page(101, 0, 101)], [first, page(1, 1, 101)],
+    [page(1, 100, 1000)]
+  ]) assert.throws(() => list(...invalid), /listing/);
 });
-
-// The calibration-label-roster.yml workflow was removed in 2bffb6d1; its contract assertions went with it.

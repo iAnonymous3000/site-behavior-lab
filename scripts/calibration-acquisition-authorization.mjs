@@ -48,7 +48,7 @@ const result = await verifyCalibrationCeremonyFilesLive({
     options.values.get("--acquisition-attempt-ledger-sha256"),
   validateRosterAuthorization:
     validateCalibrationLabelRosterAuthorization,
-  fetchRosterRuns: fetchCalibrationLabelRosterRuns,
+  fetchRosterRuns: repository => fetchCalibrationLabelRosterRuns(repository, githubJson),
   buildRosterSelectionSnapshot:
     calibrationLabelRosterRunSelectionSnapshot,
   fetchRosterRun: ({ repository, runId }) =>

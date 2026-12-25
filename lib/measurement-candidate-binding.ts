@@ -18,6 +18,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import packageManifest from "../package.json";
 import braveListManifest from "./adblock-wasm/brave-default-filters.meta.json";
+import { verifyCalibrationCustody } from "./calibration-custody";
 import { canonicalJson } from "./canonical-json";
 import { evaluateDetectorCausalInputs } from "./detector-causal-inputs";
 import {
@@ -2355,7 +2356,7 @@ function parseBindingFiles(
       artifactManifestAbsolute,
       enumeratedPaths
     );
-    verifyCalibrationLabelsManifest(
+    const roster = verifyCalibrationLabelsManifest(
       rootDir,
       label,
       studyId,
@@ -2364,6 +2365,9 @@ function parseBindingFiles(
       calibrationCandidate.labelSealingKey,
       artifacts,
       enumeratedPaths
+    );
+    verifyCalibrationCustody(
+      study, studyJson, receipt.custody, roster, candidateCommit, runtimeReceiptIdentity.runHeadCommit
     );
     addEnumeratedPath(enumeratedPaths, studyPath, "added", studySha256);
     addEnumeratedPath(
@@ -2914,6 +2918,7 @@ function verifyCalibrationRuntimeReceipt(
       "acquisition",
       "artifact",
       "labels",
+      "custody",
       "inputs",
       "outputs",
       "runtime",
@@ -4515,7 +4520,7 @@ function verifyCalibrationLabelsManifest(
       sha256: string;
     }
   >
-): void {
+): unknown {
   const absolute = regularFileInside(
     rootDir,
     identity.manifestPath,
@@ -4539,6 +4544,7 @@ function verifyCalibrationLabelsManifest(
       "studyId",
       "detector",
       "source",
+      "roster",
       "labelSealingKey",
       "authenticatedCommitments",
       "commitmentSetSha256",
@@ -4897,6 +4903,7 @@ function verifyCalibrationLabelsManifest(
     "added",
     identity.manifestSha256
   );
+  return manifest.roster;
 }
 
 function expectedCalibrationArtifacts(
@@ -5548,7 +5555,7 @@ function verifyCalibrationRetainedArtifactBindings(
         );
         requireValue(
           /^github-(?!-)(?!.*--)[a-z0-9-]{1,39}(?<!-)$/.test(labelerId) &&
-            labelerId.localeCompare(priorLabelerId) > 0,
+            labelerId > priorLabelerId,
           `${caseLabel} retained labeler ids must be distinct sorted authenticated GitHub identities`
         );
         priorLabelerId = labelerId;

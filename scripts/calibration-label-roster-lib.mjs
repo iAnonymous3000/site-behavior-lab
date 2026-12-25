@@ -1,4 +1,11 @@
-import { execFileSync } from "node:child_process";
+// Historical verification only. Workflow production ended in 2bffb6d1.
+import {
+  CALIBRATION_ACQUISITION_MAX_QUERY_RUNS,
+  CALIBRATION_ACQUISITION_WORKFLOW_PATH,
+  CALIBRATION_LABEL_ROSTER_SELECTION_KIND,
+  CALIBRATION_LABEL_ROSTER_WORKFLOW_PATH,
+  ROSTER_SELECTION_DIGEST_DOMAIN
+} from "./calibration-acquisition-authorization-lib.mjs";
 import {
   CALIBRATION_LABEL_SEALING_ALGORITHM,
   CALIBRATION_LABEL_WORKFLOW_PATH,
@@ -11,18 +18,15 @@ import { calibrationCommitmentCiphertextSha256 } from "./calibration-label-sourc
 
 export const CALIBRATION_LABEL_ROSTER_AUTHORIZATION_KIND =
   "site-behavior-detector-calibration-label-roster-authorization";
-export const CALIBRATION_LABEL_ROSTER_WORKFLOW_PATH =
-  ".github/workflows/calibration-label-roster.yml";
-export const CALIBRATION_ACQUISITION_WORKFLOW_PATH =
-  ".github/workflows/calibration-study.yml";
-export const CALIBRATION_LABEL_ROSTER_SELECTION_KIND =
-  "site-behavior-detector-calibration-label-roster-selection";
+export {
+  CALIBRATION_LABEL_ROSTER_WORKFLOW_PATH,
+  CALIBRATION_ACQUISITION_WORKFLOW_PATH,
+  CALIBRATION_LABEL_ROSTER_SELECTION_KIND
+};
 
 const REPOSITORY = "iAnonymous3000/site-behavior-lab";
 const CASE_INPUT_ROOT_DIGEST_DOMAIN =
   "site-behavior-calibration-case-input-root-v1";
-const ROSTER_SELECTION_DIGEST_DOMAIN =
-  "site-behavior-calibration-label-roster-selection-v1";
 const RUN_NAME_PREFIX = "calibration-label-roster:";
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -422,19 +426,8 @@ export function calibrationLabelRosterRunSelectionSnapshot(input) {
       "the unique roster run head must equal the evidence-only carrier"
     );
   }
-  const allowedInProgress =
-    input.allowInProgress === true &&
-    selectedRun.status === "in_progress" &&
-    selectedRun.conclusion === null;
-  if (
-    selectedRun.runAttempt !== 1 ||
-    (selectedRun.status !== "completed" && !allowedInProgress) ||
-    (selectedRun.status === "completed" &&
-      selectedRun.conclusion !== "success")
-  ) {
-    throw new Error(
-      "the unique roster authorization must be attempt 1 and successful, or its dispatch parent must still be in progress"
-    );
+  if (selectedRun.runAttempt !== 1 || selectedRun.status !== "completed" || selectedRun.conclusion !== "success") {
+    throw new Error("the unique roster authorization must be attempt 1 and successful");
   }
   const snapshotCore = {
     schemaVersion: 1,
@@ -456,218 +449,30 @@ export function assertUniqueCalibrationLabelRosterRun(input) {
   return calibrationLabelRosterRunSelectionSnapshot(input);
 }
 
-export function validateCalibrationLabelRosterRunSelectionSnapshot(
-  value,
-  expected = {}
-) {
-  exactKeys(
-    value,
-    [
-      "schemaVersion",
-      "artifactKind",
-      "identity",
-      "selectedRun",
-      "runs",
-      "snapshotSha256"
-    ],
-    "calibration label roster selection snapshot"
-  );
-  if (
-    value.schemaVersion !== 1 ||
-    value.artifactKind !== CALIBRATION_LABEL_ROSTER_SELECTION_KIND
-  ) {
-    throw new Error("calibration label roster selection identity is invalid");
-  }
-  exactKeys(
-    value.identity,
-    [
-      "studyId",
-      "candidateCommit",
-      "carrierCommit",
-      "caseInputRootSha256",
-      "runName"
-    ],
-    "calibration label roster selection identity"
-  );
-  const identity = {
-    studyId: token(
-      value.identity.studyId,
-      "roster selection identity studyId"
-    ),
-    candidateCommit: fullSha(
-      value.identity.candidateCommit,
-      "roster selection identity candidateCommit"
-    ),
-    carrierCommit: fullSha(
-      value.identity.carrierCommit,
-      "roster selection identity carrierCommit"
-    ),
-    caseInputRootSha256: digest(
-      value.identity.caseInputRootSha256,
-      "roster selection identity caseInputRootSha256"
-    ),
-    runName: boundedText(
-      value.identity.runName,
-      "roster selection identity runName",
-      300
-    )
-  };
-  if (identity.runName !== calibrationLabelRosterRunName(identity)) {
-    throw new Error("roster selection runName is not its deterministic identity");
-  }
-  if (!Array.isArray(value.runs) || value.runs.length !== 1) {
-    throw new Error(
-      "roster selection must preserve exactly one same-identity server run"
-    );
-  }
-  const runs = value.runs.map((run, index) =>
-    rosterRunSummaryObject(run, `roster selection runs[${index}]`)
-  );
-  const selectedRun = rosterRunSummaryObject(
-    value.selectedRun,
-    "roster selection selectedRun"
-  );
-  if (
-    canonicalizeCalibrationValue(selectedRun) !==
-      canonicalizeCalibrationValue(runs[0]) ||
-    selectedRun.displayTitle !== identity.runName ||
-    selectedRun.headSha !== identity.carrierCommit ||
-    selectedRun.runAttempt !== 1 ||
-    selectedRun.workflowPath !== CALIBRATION_LABEL_ROSTER_WORKFLOW_PATH
-  ) {
-    throw new Error(
-      "roster selection selectedRun must equal the sole attempt-1 identity run"
-    );
-  }
-  const allowsInProgress =
-    expected.allowInProgress === true &&
-    selectedRun.status === "in_progress" &&
-    selectedRun.conclusion === null;
-  if (
-    !allowsInProgress &&
-    (selectedRun.status !== "completed" ||
-      selectedRun.conclusion !== "success")
-  ) {
-    throw new Error(
-      "archived roster selection requires a terminal successful roster run"
-    );
-  }
-  const core = {
-    schemaVersion: 1,
-    artifactKind: CALIBRATION_LABEL_ROSTER_SELECTION_KIND,
-    identity,
-    selectedRun,
-    runs
-  };
-  const snapshotSha256 = digest(
-    value.snapshotSha256,
-    "roster selection snapshotSha256"
-  );
-  const calculated = sha256Hex(
-    `${ROSTER_SELECTION_DIGEST_DOMAIN}\u0000` +
-      canonicalizeCalibrationValue(core)
-  );
-  if (snapshotSha256 !== calculated) {
-    throw new Error("roster selection snapshot digest is invalid");
-  }
-  for (const field of [
-    "studyId",
-    "candidateCommit",
-    "carrierCommit",
-    "caseInputRootSha256"
-  ]) {
-    if (
-      expected[field] !== undefined &&
-      identity[field] !== expected[field]
-    ) {
-      throw new Error(
-        `roster selection ${field} does not match the expected identity`
-      );
+// A partial listing could make a second roster run disappear. Use the
+// same bound as acquisition and never accept a truncated or changing count.
+export function fetchCalibrationLabelRosterRuns(repository, readPage) {
+  if (repository !== REPOSITORY) throw new Error("unexpected calibration roster repository");
+  const endpoint = `repos/${repository}/actions/workflows/calibration-label-roster.yml/runs?branch=main&event=workflow_dispatch&per_page=100`;
+  const runs = [];
+  const ids = new Set();
+  let total;
+  for (let page = 1; ; page++) {
+    const response = readPage(`${endpoint}&page=${page}`, "calibration roster runs");
+    if (page === 1) total = response?.total_count;
+    if (!Number.isSafeInteger(total) || total < 0 || total > CALIBRATION_ACQUISITION_MAX_QUERY_RUNS ||
+        response?.total_count !== total || !Array.isArray(response.workflow_runs) ||
+        response.workflow_runs.length !== Math.min(100, total - runs.length)) {
+      throw new Error("calibration roster run listing is incomplete or changed total_count");
     }
-  }
-  if (
-    expected.selectedRunId !== undefined &&
-    selectedRun.runId !== expected.selectedRunId
-  ) {
-    throw new Error(
-      "roster selection selectedRun does not match the expected run id"
-    );
-  }
-  return { ...core, snapshotSha256 };
-}
-
-// REMOVED: verifyLiveCalibrationLabelRosterRunSelection and its
-// compareCalibrationLabelRosterRunSelectionSnapshots helper. Nothing could
-// enter that path -- the only tracked reference to the composer was its own
-// declaration -- and the live-drift check it performed is independently
-// implemented and actually wired as compareCalibrationLabelRosterSelectionLedgers
-// in calibration-acquisition-authorization-lib.mjs. Two implementations of one
-// check, one of them unreachable, is the shape this repo has already removed
-// twice; see the NOTE in lib/durable-scan-job-store.ts on why a contract that
-// looks authoritative while pinning nothing is left as a trap otherwise.
-
-export async function waitForTerminalCalibrationLabelRosterRun(input) {
-  const runId = positiveInteger(input.runId, "roster run id");
-  const timeoutMs = boundedMilliseconds(
-    input.timeoutMs ?? 10 * 60 * 1000,
-    "roster terminal poll timeout",
-    1_000,
-    30 * 60 * 1000
-  );
-  const pollIntervalMs = boundedMilliseconds(
-    input.pollIntervalMs ?? 2_000,
-    "roster terminal poll interval",
-    250,
-    30_000
-  );
-  const fetchRun =
-    input.fetchRun ??
-    (() => ghJson(`repos/${REPOSITORY}/actions/runs/${runId}`));
-  const wait =
-    input.wait ??
-    ((milliseconds) =>
-      new Promise((resolve) => setTimeout(resolve, milliseconds)));
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const run = await fetchRun(runId);
-    const summary = normalizedRosterRunSummary(
-      run,
-      "polled calibration roster run"
-    );
-    if (
-      summary.runId !== runId ||
-      summary.displayTitle !==
-        calibrationLabelRosterRunName({
-          studyId: input.studyId,
-          candidateCommit: input.candidateCommit,
-          caseInputRootSha256: input.caseInputRootSha256
-        }) ||
-      summary.runAttempt !== 1 ||
-      summary.headSha !== input.carrierCommit
-    ) {
-      throw new Error(
-        "polled roster run does not match the attempt-1 authorization identity"
-      );
-    }
-    if (summary.status === "completed") {
-      if (summary.conclusion !== "success") {
-        throw new Error(
-          `roster authorization completed as ${summary.conclusion}`
-        );
+    for (const run of response.workflow_runs) {
+      if (!Number.isSafeInteger(run?.id) || run.id < 1 || ids.has(run.id)) {
+        throw new Error("calibration roster run listing contains an invalid or duplicate ID");
       }
-      return run;
+      ids.add(run.id);
+      runs.push(run);
     }
-    if (
-      !["queued", "in_progress", "pending", "requested", "waiting"].includes(
-        summary.status
-      )
-    ) {
-      throw new Error(`roster authorization has unexpected ${summary.status} status`);
-    }
-    if (Date.now() + pollIntervalMs > deadline) {
-      throw new Error("timed out waiting for roster authorization to succeed");
-    }
-    await wait(pollIntervalMs);
+    if (runs.length === total) return runs;
   }
 }
 
@@ -699,10 +504,6 @@ export function validateCalibrationLabelRosterGithubMetadata(input) {
     "roster run started_at"
   );
   const runUpdatedAt = instant(run.updated_at, "roster run updated_at");
-  const isInProgress =
-    input.allowInProgress === true &&
-    run.status === "in_progress" &&
-    run.conclusion === null;
   if (
     run.id !== runId ||
     run.run_attempt !== runAttempt ||
@@ -715,8 +516,7 @@ export function validateCalibrationLabelRosterGithubMetadata(input) {
     run.repository?.full_name !== REPOSITORY ||
     run.display_title !== runName ||
     actor !== triggeringActor ||
-    (!isInProgress &&
-      (run.status !== "completed" || run.conclusion !== "success")) ||
+    run.status !== "completed" || run.conclusion !== "success" ||
     Date.parse(runUpdatedAt) < Date.parse(runStartedAt)
   ) {
     throw new Error(
@@ -769,8 +569,7 @@ export function validateCalibrationLabelRosterGithubMetadata(input) {
     normalizedDigest(artifact.digest, "roster server artifact digest") !==
       archiveSha256 ||
     Date.parse(artifactCreatedAt) < Date.parse(runStartedAt) ||
-    (!isInProgress &&
-      Date.parse(artifactCreatedAt) > Date.parse(runUpdatedAt)) ||
+    Date.parse(artifactCreatedAt) > Date.parse(runUpdatedAt) ||
     Date.parse(artifactExpiresAt) <= Date.parse(artifactCreatedAt)
   ) {
     throw new Error(
@@ -788,7 +587,7 @@ export function validateCalibrationLabelRosterGithubMetadata(input) {
     runConclusion: run.conclusion,
     runStartedAt,
     runUpdatedAt,
-    runCompletedAt: isInProgress ? null : runUpdatedAt,
+    runCompletedAt: runUpdatedAt,
     artifactId,
     artifactName,
     archiveSha256,
@@ -1195,77 +994,6 @@ function normalizedRosterRunSummary(value, label) {
   return summary;
 }
 
-function rosterRunSummaryObject(value, label) {
-  exactKeys(
-    value,
-    [
-      "runId",
-      "runAttempt",
-      "status",
-      "conclusion",
-      "event",
-      "workflowPath",
-      "headBranch",
-      "headSha",
-      "actor",
-      "triggeringActor",
-      "createdAt",
-      "runStartedAt",
-      "updatedAt",
-      "displayTitle"
-    ],
-    label
-  );
-  const summary = {
-    runId: positiveInteger(value.runId, `${label}.runId`),
-    runAttempt: boundedRunAttempt(
-      value.runAttempt,
-      `${label}.runAttempt`
-    ),
-    status: boundedText(value.status, `${label}.status`, 50),
-    conclusion:
-      value.conclusion === null
-        ? null
-        : boundedText(value.conclusion, `${label}.conclusion`, 50),
-    event: boundedText(value.event, `${label}.event`, 100),
-    workflowPath: boundedText(
-      value.workflowPath,
-      `${label}.workflowPath`,
-      300
-    ),
-    headBranch: boundedText(
-      value.headBranch,
-      `${label}.headBranch`,
-      300
-    ),
-    headSha: fullSha(value.headSha, `${label}.headSha`),
-    actor: githubLogin(value.actor, `${label}.actor`),
-    triggeringActor: githubLogin(
-      value.triggeringActor,
-      `${label}.triggeringActor`
-    ),
-    createdAt: instant(value.createdAt, `${label}.createdAt`),
-    runStartedAt: instant(value.runStartedAt, `${label}.runStartedAt`),
-    updatedAt: instant(value.updatedAt, `${label}.updatedAt`),
-    displayTitle: boundedText(
-      value.displayTitle,
-      `${label}.displayTitle`,
-      300
-    )
-  };
-  if (
-    summary.event !== "workflow_dispatch" ||
-    summary.workflowPath !== CALIBRATION_LABEL_ROSTER_WORKFLOW_PATH ||
-    summary.headBranch !== "main" ||
-    summary.actor !== summary.triggeringActor ||
-    Date.parse(summary.runStartedAt) < Date.parse(summary.createdAt) ||
-    Date.parse(summary.updatedAt) < Date.parse(summary.runStartedAt)
-  ) {
-    throw new Error(`${label} is not one valid governed roster run summary`);
-  }
-  return summary;
-}
-
 function compareExpected(value, expected) {
   for (const field of [
     "studyId",
@@ -1300,33 +1028,6 @@ function sortableCoordinate(value) {
     `${String(value.runAttempt).padStart(3, "0")}:` +
     `${String(value.artifactId).padStart(20, "0")}`
   );
-}
-
-function ghJson(endpoint, extraArguments = []) {
-  const output = execFileSync(
-    "gh",
-    [
-      "api",
-      "--method",
-      "GET",
-      "-H",
-      "Accept: application/vnd.github+json",
-      "-H",
-      "X-GitHub-Api-Version: 2022-11-28",
-      ...extraArguments,
-      endpoint
-    ],
-    {
-      encoding: "utf8",
-      maxBuffer: 128 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "inherit"]
-    }
-  );
-  try {
-    return JSON.parse(output);
-  } catch {
-    throw new Error(`GitHub API returned malformed JSON for ${endpoint}`);
-  }
 }
 
 function artifactPath(value, label) {
@@ -1449,17 +1150,6 @@ function boundedText(value, label, maximum) {
     value.includes("\u0000")
   ) {
     throw new Error(`${label} must be bounded text`);
-  }
-  return value;
-}
-
-function boundedMilliseconds(value, label, minimum, maximum) {
-  if (
-    !Number.isSafeInteger(value) ||
-    value < minimum ||
-    value > maximum
-  ) {
-    throw new Error(`${label} must be between ${minimum} and ${maximum}`);
   }
   return value;
 }

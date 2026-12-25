@@ -481,7 +481,8 @@ export function assembleAuthenticatedCalibrationLabels(input) {
         `${caseId} labelers and blind tiebreaker did not receive byte-identical reference evidence`
       );
     }
-    entries.sort((left, right) => left.actor.localeCompare(right.actor));
+    // GitHub logins are normalized ASCII. The signed label order must be locale-independent.
+    entries.sort((left, right) => left.actor < right.actor ? -1 : left.actor > right.actor ? 1 : 0);
     const labelSetSha256 = calibrationLabelSetSha256(
       caseId,
       entries.map(({ actor, value, recordedAt }) => ({

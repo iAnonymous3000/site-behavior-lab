@@ -312,30 +312,10 @@ fail closed.
 
 ## Independent labels
 
-Create the protected `calibration-label-reveal` environment, require the
-intended human reviewers for deployment, and store the study's private key only
-as `CALIBRATION_LABEL_REVEAL_PRIVATE_KEY`. The public key is already
-candidate-resident; the label commitment workflow has no environment, private
-key, or label plaintext.
-
-Each reviewer prepares one canonical closed-whitelist source JSON and seals it
-locally with their own normalized GitHub login and the candidate public key:
-
-```bash
-npm run calibration:seal-label-source -- \
-  --study-id <study> \
-  --detector <detector> \
-  --role labeler \
-  --actor <github-login> \
-  --candidate-commit <C> \
-  --public-key /absolute/path/to/label-sealing-public-key.pem \
-  --input /absolute/private/source.json \
-  --output /absolute/repo/path/source.enc.json
-```
-
-Repeat with `--role tiebreaker` for exactly one additional independent actor.
-The tiebreaker labels the same full frozen frame without seeing the labelers'
-answers or predictions. It is not created after a disagreement.
+The label workflow was removed in `2bffb6d1`. Its v3 sealer and proposal
+readback commands have been retired. Only the [pilot procedure](calibration-pilot-runbook.md)
+describes current review requirements. The following describes archived
+records and the original tiebreaker role.
 
 The source shape deliberately has no free-text or URL fields. Each case's
 reference evidence uses a unique random 256-bit `blindingNonce`, an opaque
@@ -512,9 +492,11 @@ verification recomputes predictions and `analysis.json`, enforces policy
 adequacy, validates chronology from policy/freeze through hosted labels,
 the server-bound roster and acquisition job, archival, assembly, and evidence
 introduction, and verifies the receipt's GitHub attestation against the
-workflow's main-branch producer commit. The study, receipt, labels manifest,
-and measurement binding cross-bind the roster authorization, roster-selection
-ledger, and complete acquisition-attempt ledger by path and SHA-256.
+workflow's main-branch producer commit. The receipt and binding pin all three
+custody files by path and SHA-256. The study repeats their digests. The labels
+manifest pins the roster authorization and selection ledger and identifies
+the candidate and carrier. The acquisition attempt ledger belongs to the
+later acquisition.
 
 Release-readiness verification repeats the live roster and acquisition
 enumeration instead of trusting only the archived snapshot. A later competing
