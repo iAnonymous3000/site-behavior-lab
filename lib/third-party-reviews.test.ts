@@ -42,71 +42,31 @@ const INVENTORY = {
   ]
 };
 
-test("sync creates unreviewed rows for third-party items only and preserves reviews verbatim", async () => {
-  const { syncReviewLedger } = await reviewsLib();
-  const first = syncReviewLedger(INVENTORY, null);
-  assert.deepEqual(
-    first.ledger.reviews.map((row: { key: string }) => row.key).sort(),
-    [
-      "cargo:adblock@0.13.2",
-      "downloaded-tool:github-cli@2.107.0",
-      "filter-list:https://lists.example/a.txt@sha256:" + "a".repeat(64),
-      "npm:dev-tool@2.0.0",
-      "npm:left-pad@1.0.0"
-    ]
-  );
-  assert.equal(first.ledger.reviews.every((row: { status: string }) => row.status === "unreviewed"), true);
-  assert.equal(
-    first.ledger.reviews.find((row: { key: string }) => row.key === "npm:dev-tool@2.0.0")?.runtime,
-    false
-  );
-  assert.deepEqual(
-    first.ledger.reviews.find(
-      (row: { key: string }) => row.key === "downloaded-tool:github-cli@2.107.0"
-    ),
-    {
-      key: "downloaded-tool:github-cli@2.107.0",
-      ecosystem: "downloaded-tool",
-      name: "GitHub CLI",
-      version: "2.107.0",
-      runtime: false,
-      status: "unreviewed",
-      declaredLicense: "MIT",
-      determinedLicense: null,
-      obligations: [],
-      reviewer: null,
-      reviewedAt: null,
-      notes: null,
-      redistributed: false,
-      usage: "build-only",
-      sourceUrl: "https://github.com/cli/cli/releases/tag/v2.107.0"
-    }
-  );
+// Keep the old ledger format as test input. Only its reader survives.
+function reviewFixture(items: ReturnType<ScriptExports["inventoryItemKeys"]>) {
+  return {
+    schemaVersion: 1,
+    artifactKind: "site-behavior-third-party-review-ledger",
+    reviews: items.map((item: Record<string, unknown>) => ({
+      ...item, status: "unreviewed", determinedLicense: null, obligations: [],
+      reviewer: null, reviewedAt: null, notes: null
+    }))
+  };
+}
 
-  // A human review survives a resync; a version bump creates a NEW row.
-  const reviewed = structuredClone(first.ledger);
-  const target = reviewed.reviews.find((row: { key: string }) => row.key === "cargo:adblock@0.13.2");
-  Object.assign(target, {
-    status: "reviewed",
-    reviewer: "iAnonymous3000",
-    reviewedAt: "2026-08-01",
-    determinedLicense: "MPL-2.0",
-    obligations: ["source-availability"]
-  });
-  const bumped = structuredClone(INVENTORY);
-  bumped.cargo[0] = { ...bumped.cargo[0], version: "0.14.0" };
-  const resynced = syncReviewLedger(bumped, reviewed);
-  assert.deepEqual(resynced.added, ["cargo:adblock@0.14.0"]);
-  assert.deepEqual(resynced.removed, ["cargo:adblock@0.13.2"]);
-  assert.equal(
-    resynced.ledger.reviews.find((row: { key: string }) => row.key === "cargo:adblock@0.14.0")?.status,
-    "unreviewed"
-  );
+test("the historical ledger covers four sections and excludes workspace crates and later inventory additions", async () => {
+  const { inventoryItemKeys } = await reviewsLib();
+  const items = inventoryItemKeys({ ...INVENTORY, designFonts: [{}], runnerNpm: [{}], runnerTools: [{}] });
+  assert.deepEqual(items.map((row: { key: string }) => row.key).sort(), [
+    "cargo:adblock@0.13.2", "downloaded-tool:github-cli@2.107.0",
+    "filter-list:https://lists.example/a.txt@sha256:" + "a".repeat(64),
+    "npm:dev-tool@2.0.0", "npm:left-pad@1.0.0"
+  ]);
 });
 
 test("check fails on drift and on incomplete reviewed rows, and summarizes coverage", async () => {
-  const { syncReviewLedger, checkReviewLedger } = await reviewsLib();
-  const { ledger } = syncReviewLedger(INVENTORY, null);
+  const { inventoryItemKeys, checkReviewLedger } = await reviewsLib();
+  const ledger = reviewFixture(inventoryItemKeys(INVENTORY));
   const clean = checkReviewLedger(INVENTORY, ledger);
   assert.equal(clean.ok, true, clean.problems.join("; "));
   assert.deepEqual(clean.summary.npm, { total: 2, reviewed: 0, unreviewedRuntime: 1 });
@@ -125,8 +85,8 @@ test("check fails on drift and on incomplete reviewed rows, and summarizes cover
 });
 
 test("reviewed rows require canonical substantive metadata", async () => {
-  const { syncReviewLedger, checkReviewLedger } = await reviewsLib();
-  const { ledger } = syncReviewLedger(INVENTORY, null);
+  const { inventoryItemKeys, checkReviewLedger } = await reviewsLib();
+  const ledger = reviewFixture(inventoryItemKeys(INVENTORY));
   const reviewed = structuredClone(ledger);
   const row = reviewed.reviews.find((candidate: { key: string }) => candidate.key === "npm:left-pad@1.0.0");
   Object.assign(row, {
@@ -177,8 +137,8 @@ test("reviewed rows require canonical substantive metadata", async () => {
 });
 
 test("review ledger rejects malformed and duplicate rows without throwing", async () => {
-  const { syncReviewLedger, checkReviewLedger } = await reviewsLib();
-  const { ledger } = syncReviewLedger(INVENTORY, null);
+  const { inventoryItemKeys, checkReviewLedger } = await reviewsLib();
+  const ledger = reviewFixture(inventoryItemKeys(INVENTORY));
 
   const malformed = structuredClone(ledger);
   malformed.reviews.push(null);
@@ -190,10 +150,10 @@ test("review ledger rejects malformed and duplicate rows without throwing", asyn
 });
 
 test("review ledger binds both artifact schemas and every copied inventory identity field", async () => {
-  const { syncReviewLedger, checkReviewLedger } = await reviewsLib();
-  const { ledger } = syncReviewLedger(INVENTORY, null);
+  const { inventoryItemKeys, checkReviewLedger } = await reviewsLib();
+  const ledger = reviewFixture(inventoryItemKeys(INVENTORY));
 
-  const wrongLedgerSchema = structuredClone(ledger);
+  const wrongLedgerSchema: Partial<typeof ledger> = structuredClone(ledger);
   delete wrongLedgerSchema.schemaVersion;
   assert.match(
     checkReviewLedger(INVENTORY, wrongLedgerSchema).problems.join(" "),
@@ -225,8 +185,8 @@ test("review ledger binds both artifact schemas and every copied inventory ident
 });
 
 test("a hand-edited runtime flag is drift, not opinion", async () => {
-  const { syncReviewLedger, checkReviewLedger } = await reviewsLib();
-  const { ledger } = syncReviewLedger(INVENTORY, null);
+  const { inventoryItemKeys, checkReviewLedger } = await reviewsLib();
+  const ledger = reviewFixture(inventoryItemKeys(INVENTORY));
   const doctored = structuredClone(ledger);
   const runtimeRow = doctored.reviews.find((row: { key: string }) => row.key === "npm:left-pad@1.0.0");
   runtimeRow.runtime = false;
@@ -238,48 +198,9 @@ test("a hand-edited runtime flag is drift, not opinion", async () => {
   );
 });
 
-test("sync carries an inventory identity change into unreviewed rows and leaves reviewed rows to the check", async () => {
-  const { syncReviewLedger, checkReviewLedger } = await reviewsLib();
-  const { ledger } = syncReviewLedger(INVENTORY, null);
-  // A dev-only package becomes runtime with no version change, as
-  // @types/react did when lucide-react 1.59 declared it an optional peer.
-  const promoted = structuredClone(INVENTORY);
-  promoted.npm[1] = { ...promoted.npm[1], developmentOnly: false };
-  const annotated = structuredClone(ledger);
-  annotated.reviews.find((row: { key: string }) => row.key === "npm:dev-tool@2.0.0").notes = "license text located";
-  assert.equal(checkReviewLedger(promoted, annotated).ok, false, "the stale flag is drift before a resync");
-
-  const resynced = syncReviewLedger(promoted, annotated);
-  assert.deepEqual([resynced.added, resynced.removed], [[], []]);
-  const row = resynced.ledger.reviews.find((candidate: { key: string }) => candidate.key === "npm:dev-tool@2.0.0");
-  assert.equal(row.runtime, true);
-  assert.equal(row.status, "unreviewed");
-  assert.equal(row.notes, "license text located", "what a person wrote on an unreviewed row survives");
-  assert.equal(checkReviewLedger(promoted, resynced.ledger).ok, true, "--sync is the remedy the check names");
-
-  // A reviewed row is preserved verbatim, so the change sends it back for
-  // review instead of silently rewriting what a person signed off on.
-  const reviewed = structuredClone(ledger);
-  Object.assign(
-    reviewed.reviews.find((candidate: { key: string }) => candidate.key === "npm:dev-tool@2.0.0"),
-    { status: "reviewed", reviewer: "iAnonymous3000", reviewedAt: "2026-08-01", determinedLicense: "ISC", obligations: [] }
-  );
-  const kept = syncReviewLedger(promoted, reviewed);
-  assert.equal(
-    kept.ledger.reviews.find((candidate: { key: string }) => candidate.key === "npm:dev-tool@2.0.0").runtime,
-    false
-  );
-  assert.equal(
-    checkReviewLedger(promoted, kept.ledger).problems.some((problem: string) =>
-      /npm:dev-tool@2\.0\.0 declares runtime=false but the inventory says true/.test(problem)
-    ),
-    true
-  );
-});
-
 test("downloaded build-tool scope and redistribution posture are inventory truth", async () => {
-  const { syncReviewLedger, checkReviewLedger } = await reviewsLib();
-  const { ledger } = syncReviewLedger(INVENTORY, null);
+  const { inventoryItemKeys, checkReviewLedger } = await reviewsLib();
+  const ledger = reviewFixture(inventoryItemKeys(INVENTORY));
   for (const [field, value] of [
     ["redistributed", true],
     ["usage", "runtime"],

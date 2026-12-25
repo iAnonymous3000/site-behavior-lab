@@ -101,7 +101,14 @@ Keep the prior recording and its inputs together.
 `THIRD_PARTY_INVENTORY.json` is generated deterministically from
 `package-lock.json`, the Cargo locks and manifests of both Rust workspaces
 (adblock-wasm and trust-kernel, including the kernel and Wasm crates),
-the pinned 31-list metadata and `scripts/github-cli-build-tool-manifest.json`.
+the pinned 31-list metadata, `scripts/github-cli-build-tool-manifest.json`,
+the design-font manifest and font and license files, and the S4 recorder's
+`package-lock-6.8.0.json` and `node-runtime.json`.
+The S5 scanner fixture has no separate inventory rows. The
+[investigation tests](../investigation/test/runner-boundaries.test.ts) and
+[image build](../investigation/runner/s5/steps/check-and-transpile.cjs) require
+exactly six packages. Each version, registry URL and integrity hash must match
+its root lock entry, including the TypeScript alias `@typescript/old`.
 Shared crates are counted once when their source, version and checksum agree.
 For npm aliases the inventory uses the package's name and retains the
 installation path from the lockfile.
@@ -153,13 +160,13 @@ license header. Release 1.0 makes no claim that redistribution terms,
 attribution or source requirements have been reviewed.
 
 Until 2026-11-11 the repository carried `THIRD_PARTY_REVIEWS.json`, a ledger
-with one row per inventory item for a human determination, and a 1.0 release
-gate that required every runtime row to be reviewed. No row was ever
+covering npm, third-party Cargo packages, filter lists and downloaded tools,
+and a 1.0 release gate that required every runtime row to be reviewed. No row was ever
 reviewed. The gate and the ledger were removed together, because a gate whose
 only evidence is one maintainer's sign-off adds no independent assurance.
-Of the 240 npm entries, 75 can ship with a production install. The rest are
-marked development-only in `package-lock.json`, including pdf.js, its optional
-canvas packages and undici. Host checks and private calibration still depend
+75 of the 240 npm entries are not marked development-only in `package-lock.json`.
+The development dependencies include pdf.js, its optional canvas packages
+and undici. Host checks and private calibration still depend
 on the reviewed versions. The S5 fixture has its own undici dependency.
 
 ## Exact container OS-package inventory

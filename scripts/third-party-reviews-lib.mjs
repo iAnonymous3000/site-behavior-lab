@@ -7,17 +7,10 @@
 // module stays for one caller: release readiness still judges a gate of kind
 // review-ledger when a manifest of the earlier research profile declares
 // one, and it does that with checkReviewLedger.
-//
-// What the rules are:
-//
-// - one row per inventory item, keyed by ecosystem + name + version (a bump
-//   is a NEW row, so every version change re-enters review);
-// - syncReviewLedger creates rows as "unreviewed", and a human promotes one
-//   to "reviewed" by adding reviewer, date, license determination, and
-//   obligations;
-// - checkReviewLedger fails when the ledger and inventory drift, and reports
-//   review completeness without judging it. The readiness gate adds the bar
-//   of zero unreviewed runtime items.
+// Historical ledgers cover npm, third-party Cargo packages, filter lists
+// and downloaded tools. They do not cover designFonts, runnerNpm or
+// runnerTools. Each version has its own key. The reader checks drift and
+// summarizes missing reviews within that scope.
 export const REVIEWS_ARTIFACT_KIND = "site-behavior-third-party-review-ledger";
 export const REVIEWS_SCHEMA_VERSION = 1;
 export const INVENTORY_ARTIFACT_KIND = "deterministic-third-party-inventory-and-notice-evidence";
@@ -154,81 +147,6 @@ export function inventoryItemKeys(inventory) {
     });
   }
   return keys;
-}
-
-function emptyRow(item) {
-  const row = {
-    key: item.key,
-    ecosystem: item.ecosystem,
-    name: item.name,
-    version: item.version,
-    runtime: item.runtime,
-    status: "unreviewed",
-    declaredLicense: item.declaredLicense,
-    determinedLicense: null,
-    obligations: [],
-    reviewer: null,
-    reviewedAt: null,
-    notes: null
-  };
-  for (const field of ["redistributed", "usage", "sourceUrl"]) {
-    if (Object.hasOwn(item, field)) row[field] = item[field];
-  }
-  return row;
-}
-
-const COPIED_IDENTITY_FIELDS = ["ecosystem", "name", "version", "runtime", "declaredLicense"];
-const OPTIONAL_COPIED_IDENTITY_FIELDS = ["redistributed", "usage", "sourceUrl"];
-
-/**
- * An unreviewed row records no human judgment yet, so the fields it copies from
- * the inventory follow the inventory, and anything a person wrote on it stays.
- * Without this an inventory change that keeps the key had no remedy: the check
- * reported the drift and told the operator to run --sync, which preserved the
- * stale row. lucide-react 1.59 declared @types/react an optional peer, npm
- * stopped marking @types/react and csstype dev-only, and both rows kept
- * runtime=false.
- */
-function refreshUnreviewedRow(row, item) {
-  const fresh = emptyRow(item);
-  const refreshed = { ...row };
-  for (const field of COPIED_IDENTITY_FIELDS) refreshed[field] = fresh[field];
-  for (const field of OPTIONAL_COPIED_IDENTITY_FIELDS) {
-    if (Object.hasOwn(fresh, field)) refreshed[field] = fresh[field];
-    else delete refreshed[field];
-  }
-  return refreshed;
-}
-
-/**
- * Bring the ledger in line with the inventory. Reviewed rows are preserved
- * verbatim, so an inventory change under one still fails the check and sends it
- * back for review; unreviewed rows take the inventory's copied identity fields.
- */
-export function syncReviewLedger(inventory, ledger) {
-  const existing = new Map(
-    (isRecord(ledger) && Array.isArray(ledger.reviews) ? ledger.reviews : []).map((row) => [row.key, row])
-  );
-  const items = inventoryItemKeys(inventory);
-  const itemKeys = new Set(items.map((item) => item.key));
-  const reviews = items.map((item) => {
-    const row = existing.get(item.key);
-    if (!row) return emptyRow(item);
-    return row.status === "unreviewed" ? refreshUnreviewedRow(row, item) : row;
-  });
-  const removed = [...existing.keys()].filter((key) => !itemKeys.has(key));
-  const added = items.filter((item) => !existing.has(item.key)).map((item) => item.key);
-  return {
-    ledger: {
-      schemaVersion: REVIEWS_SCHEMA_VERSION,
-      artifactKind: REVIEWS_ARTIFACT_KIND,
-      notice:
-        "Rows are created unreviewed by syncReviewLedger. A human review fills reviewer, reviewedAt, determinedLicense, and obligations, and sets status to reviewed. A version bump is a new row and re-enters review.",
-      reviews
-    },
-    added,
-    removed
-  };
 }
 
 /** Drift and integrity check; review completeness is summarized, never gated here. */
