@@ -90,10 +90,10 @@ export const cases: PublicCase[] = [
       {
         id: "medicare-dnt", question: "Did Medicare load ad tools despite Do Not Track?",
         answer: "This comparison did not test Do Not Track. The policy question is still open.",
-        observation: "The baseline classified a Google Ads remarketing pattern. Request 137 to googleads.g.doubleclick.net returned HTTP 200. The two comparison visits used simulated blocking and Global Privacy Control.",
+        observation: "The baseline recorded a Google Ads request. Its scanner could supply the label “Remarketing” when no event was named. Request 137 to googleads.g.doubleclick.net returned HTTP 200. The two comparison visits used simulated blocking and Global Privacy Control.",
         passage: { source: cmsPolicy, title: "Medicare · Privacy policy", location: "Do Not Track",
           text: "If “Do Not Track” is set before a device visits Medicare.gov, third-party conversion tracking and retargeting tools won’t load on the website." },
-        limit: "The policy review and recording are a day apart. Global Privacy Control and Do Not Track are different signals. A request pattern cannot establish how a script ran.",
+        limit: "The policy review and recording are a day apart. Global Privacy Control and Do Not Track are different signals. The request does not establish retargeting or how a script ran.",
         next: "With permission, confirm DNT on the first navigation and in the browser. Require a default visit where the same tool responds. Reverse order, repeat and examine event delivery separately.",
         rows: ["/leadArm/beacons/4", "/leadArm/network/136", "/comparisonArms/0/conditions", "/comparisonArms/1/conditions"]
       }, {

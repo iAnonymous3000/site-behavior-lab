@@ -230,6 +230,11 @@ can reflect reuse across frames. Earlier positive transfers still count.
   Reddit checks read explicitly URL-encoded forms. An undecoded body
   leaves the result partial even when the URL supplies an event or a
   contact field. Older scanners could report complete coverage in this case.
+  Before `sbl-v3.33.0`, those seven checks could assign an event to a bare
+  request. Earlier reports cannot distinguish a default from an explicit
+  event with the same label. Current views omit those labels and retain
+  requests and separate field evidence. The recorded JSON is unchanged.
+  Comparing event names across that boundary can suggest a false change.
   From `sbl-v3.31.0`, the scanner checks supported contact fields within
   nested Zaraz JSON. A contact field in a client object does not establish
   an event. An unreadable POST body on the collection path leaves coverage

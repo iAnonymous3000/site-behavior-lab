@@ -9,6 +9,12 @@ import { extractAllArmEntitiesWithOwnershipV3, summarizeArmEntitiesV3, visitFirs
 import { countThirdPartyTrackingRequestsV3, recomputeContactedNetworkCountsV3, recordedShieldsCountsV3 } from "./visit-evidence";
 import { proxyInterruptionV3, hasSimulatedPreflightsV3, isPreV37ScannerVersionV3, isPreV321ScannerVersionV3, isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, isPreV329ScannerVersionV3, isPreV333ScannerVersionV3, isTrackingServiceCategoryV3, type ScanArmV3 } from "./schema";
 
+const legacyPixelDefaults = new Map([
+  ["google-ads", "Remarketing"], ["x-adsct", "Conversion tracking"],
+  ["linkedin-insight", "PageView"], ["snap-pixel", "PAGE_VIEW"],
+  ["pinterest-tag", "pagevisit"], ["bing-uet", "PageLoad"], ["reddit-pixel", "PageVisit"]
+]);
+
 type DocumentRow = {
   resourceType: string;
   status: number | null;
@@ -200,10 +206,15 @@ export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalo
   // as email, so its contents cannot be recovered from the group.
   const ambiguous = (b: ScanArmV3["beacons"][number]) => earlierDecoder &&
     b.format === "google-ads" && b.identifierCategories?.includes("email");
-  if (!policyGap && !ungrouped && !arm.beacons.some(b => unread(b) || ambiguous(b))) return arm;
-  const beacons = arm.beacons.map(b => ambiguous(b)
-    ? { ...b, complete: false, identifierCategories: b.identifierCategories.filter(c => c !== "email") }
-    : unread(b) ? { ...b, complete: false } : b);
+  // Earlier groups do not say which names were inferred from a bare
+  // endpoint. Withhold those names without losing request or field evidence.
+  const inferred = (b: ScanArmV3["beacons"][number]) => earlierDecoder && b.events.some(e => e === legacyPixelDefaults.get(b.format));
+  if (!policyGap && !ungrouped && !arm.beacons.some(b => unread(b) || ambiguous(b) || inferred(b))) return arm;
+  const beacons = arm.beacons.map(b => {
+    const row = inferred(b) ? { ...b, events: b.events.filter(e => e !== legacyPixelDefaults.get(b.format)) } : b;
+    if (ambiguous(row)) return { ...row, complete: false, identifierCategories: row.identifierCategories.filter(c => c !== "email") };
+    return unread(row) ? { ...row, complete: false } : row;
+  });
   const coverage = resolveBeaconCoverageV3(arm.probes.beacons, beacons);
   return {
     ...arm, beacons,

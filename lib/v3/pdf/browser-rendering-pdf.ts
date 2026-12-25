@@ -213,7 +213,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
       const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
       const endpointMode = beaconEndpointModeLabelV3(b);
       const empty = b.complete ? "none" : "Not fully read";
-      return `<tr><td>${esc(beaconDisplayNamesV3(b).platform)}</td><td>${esc(b.endpointHost)}</td><td>${esc(endpointMode)}</td><td>${esc(b.events.join(", ") || empty)}</td><td>${esc(contactIds.join(", ") || empty)}</td></tr>`;
+      return `<tr><td>${esc(beaconDisplayNamesV3(b).platform)}</td><td>${esc(b.endpointHost)}</td><td>${esc(endpointMode)}</td><td>${esc(b.events.join(", ") || (b.complete ? "No event identified" : empty))}</td><td>${esc(contactIds.join(", ") || empty)}</td></tr>`;
     })
     .join("");
 

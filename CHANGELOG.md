@@ -62,7 +62,9 @@ API, and a release tag never declares one.
   or a catalog match. No published v3 seed met the old ping exclusion.
 - Beacon checks distinguish Google Ads field types and empty envelopes,
   flag unread collection paths, ignore common placeholders and recognize
-  more pixel fields. Off-domain formats are labeled as patterns. Excess
+  more pixel fields. Bare pixel requests no longer supply default events.
+  Readers withhold ambiguous older labels without changing recorded JSON.
+  Off-domain formats are labeled as patterns. Excess
   consent messages make coverage partial while retaining conflicting votes.
   Compare these measurements within the same scanner version.
 - Blank or unverified pages, crashes and skipped checks have distinct limits.

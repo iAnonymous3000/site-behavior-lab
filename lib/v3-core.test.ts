@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { partyKey } from "./domain-utils";
 import { scanTokenCost } from "./edge-scan-gate";
 import { scannerEgressRegion } from "./scanner-egress";
-import { makeSyntheticArmV3 } from "./v3-test-fixtures";
+import { makeCompleteProbesV3, makeSyntheticArmV3 } from "./v3-test-fixtures";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { distinctV3ComparisonAxes } from "./v3/comparison-limits";
 import {
@@ -210,15 +210,15 @@ test("X, LinkedIn and Reddit require the beacon path on the service host", () =>
   const decode = (url: string) => decodeBeaconRequestV3({ url, thirdParty: true, phase: "passive-load" });
   for (const [url, format, event] of [
     ["https://analytics.twitter.com/i/adsct?tw_order_quantity=1", "x-adsct", "Purchase"],
-    ["https://t.co/i/adsct/?txn_id=abc", "x-adsct", "Conversion tracking"],
+    ["https://t.co/i/adsct/?txn_id=abc", "x-adsct", ""],
     ["https://px.ads.linkedin.com/collect/?pid=123&conversionId=456", "linkedin-insight", "Conversion"],
-    ["https://px.ads.linkedin.com/collect?pid=123", "linkedin-insight", "PageView"],
+    ["https://px.ads.linkedin.com/collect?pid=123", "linkedin-insight", ""],
     ["https://alb.reddit.com/rp.gif?event=Purchase", "reddit-pixel", "Purchase"],
     ["https://events.redditmedia.com/api/v2/events/?event=Lead", "reddit-pixel", "Lead"]
   ]) {
     const decoded = decode(url);
     assert.equal(decoded?.format, format, url);
-    assert.deepEqual(decoded?.events, [event], url);
+    assert.deepEqual(decoded?.events, event ? [event] : [], url);
   }
   for (const url of [
     "https://analytics.twitter.com/i/adsct-help.html",
@@ -910,7 +910,11 @@ test("capped or unavailable cookie probes withhold numeric cookiesDelta across b
 
   // Truncated policy must also not emit an unmentioned-entity highlight even if unmentionedEntities was populated.
   const highlights = buildReportHighlightsV3(baseline, "shop.example");
-  assert.equal(highlights.some((h) => h.id === "policy-unmentioned"), false);
+  const hasOmission = (truncated: boolean) => buildReportHighlightsV3({
+    ...baseline, probes: makeCompleteProbesV3(), policy: { ...baseline.policy!, truncated }
+  }, "shop.example").some(h => h.id === "policy-unmentioned-entities");
+  assert.equal(hasOmission(false), true);
+  assert.equal(hasOmission(true), false);
 
   const report: ScanReportV3 = {
     schemaVersion: 3,

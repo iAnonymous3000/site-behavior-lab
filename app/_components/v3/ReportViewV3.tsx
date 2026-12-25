@@ -1410,7 +1410,7 @@ export function ReportViewV3({
                           })()}
                         </td>
                         <td className={styles.mono}>
-                          {b.events.join(", ") || empty}
+                          {b.events.join(", ") || (b.complete ? "No event identified" : empty)}
                           {b.scrollDepths.length > 0 ? ` (scroll: ${b.scrollDepths.join("%, ")}%)` : ""}
                         </td>
                         <td className={styles.mono}>

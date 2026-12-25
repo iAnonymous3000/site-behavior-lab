@@ -556,17 +556,22 @@ const METHODOLOGY_FACTS: {
     { statement: /\bsession-replay scripts use, WebRTC\b/, file: REFERENCE_OBSERVER, text: '"webrtc.RTCPeerConnection.createOffer"', label: "WebRTC hook" },
     { statement: /\bscript writes to\s*(?:\{" "\}\s*)?<code>document\.cookie<\/code>/, file: FINGERPRINT_FILE, text: 'Object.defineProperty(Document.prototype, "cookie", {', label: "document.cookie hook" },
     // The beacon protocols decoded only at their own service's hosts.
+    // These anchors identify the hosts. v3-core and v3-beacon-decoding
+    // exercise endpoint boundaries and unrelated lookalike hosts.
     ...[
-      'if (hostMatches(host, "clarity.ms") && matchesEndpoint(pathLower, "/collect")) {',
-      'if (hostMatches(host, "mixpanel.com") && (matchesEndpoint(pathLower, "/track") || matchesEndpoint(pathLower, "/engage"))) {',
-      'if (hostMatches(host, "bat.bing.com") && /^\\/action\\/\\d+\\/?$/.test(pathLower)) {',
-      'if (hostMatches(host, "ct.pinterest.com") && matchesEndpoint(pathLower, "/v3")) {',
-      'if (hostMatches(host, "tr.snapchat.com") && (pathLower === "/p" || pathLower.startsWith("/p/") || pathLower.startsWith("/cm/"))) {',
-      'if (hostMatches(host, "linkedin.com") && matchesEndpoint(pathLower, "/collect")) {',
-      'if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && /^\\/(?:1\\/)?i\\/adsct\\/?$/.test(pathLower)) {',
-      '(hostMatches(host, "alb.reddit.com") && matchesEndpoint(pathLower, "/rp.gif")) ||',
-      '(hostMatches(host, "events.redditmedia.com") && /\\/events\\/?$/.test(pathLower))',
-      '(hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&'
+      'hostMatches(host, "clarity.ms")',
+      'hostMatches(host, "mixpanel.com")',
+      'hostMatches(host, "bat.bing.com")',
+      'hostMatches(host, "ct.pinterest.com")',
+      'hostMatches(host, "tr.snapchat.com")',
+      'hostMatches(host, "linkedin.com")',
+      'hostMatches(host, "analytics.twitter.com")',
+      'hostMatches(host, "alb.reddit.com")',
+      'hostMatches(host, "events.redditmedia.com")',
+      'hostMatches(host, "googleadservices.com")',
+      'hostMatches(host, "doubleclick.net")',
+      'hostMatches(host, "google.com")',
+      'host === "t.co"'
     ].map((text) => ({
       statement: /\bThe other nine are recognized only\s+at their own service&apos;s hosts\b/,
       file: BEACONS_FILE,

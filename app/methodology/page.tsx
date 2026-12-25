@@ -451,6 +451,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             The report keeps standard event names, generalizes custom ones,
             and records whether an identifier field such as email or phone carried a value. It never stores the
             value. A label such as Purchase does not verify a purchase or a successful delivery.
+            From <code>sbl-v3.33.0</code>, a bare pixel request no longer supplies a default
+            page view, conversion tracking or remarketing event. The display withholds
+            ambiguous older labels. The recorded JSON keeps the original names.
             From <code>sbl-v3.11.0</code>, the scanner reads Mixpanel form fields in any order.
             If a recognized message could not be decoded, the scanner can still report contact
             fields it found, but it cannot rule out others or establish that a field is new.

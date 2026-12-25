@@ -400,7 +400,7 @@ test("Google Ads scripts can deliver a conversion beacon or just load the librar
     script("https://www.googleadservices.com.example/pagead/conversion/123/"),
     script("https://googleads.g.doubleclick.net/pagead/viewthroughconversion/971225648/")
   ]);
-  assert.deepEqual(rows.map(r => [r.endpointHost, r.events]), [["googleads.g.doubleclick.net", ["Remarketing"]]]);
+  assert.deepEqual(rows.map(r => [r.endpointHost, r.events]), [["googleads.g.doubleclick.net", []]]);
   for (const url of [base + "conversion/123?label=Lead", "https://www.google.com/pagead/1p-conversion/123/?label=Lead"]) {
     const [row] = summarizeBeaconEventsV3([{ ...script(url), method: "POST" }]);
     assert.deepEqual(row.events, ["Conversion"]);
@@ -432,6 +432,25 @@ function pixelVerdict(input: BeaconInputV3) {
 }
 
 for (const [platform, endpoint, fields, event, fallback] of pixelCases) {
+  test(`${platform} only reports supported events and withholds ambiguous historical defaults`, () => {
+    const rows = summarizeBeaconEventsV3([hit(endpoint)]);
+    assert.equal(rows[0].requests, 1);
+    assert.deepEqual(rows[0].events, []);
+    const explicit = summarizeBeaconEventsV3([hit(endpoint + "?" + fields)]);
+    assert.deepEqual(explicit[0].events, [event]);
+    const report = visit(explicit, coverage(explicit).beacons, endpoint);
+    assert.deepEqual(toPublicScanReportV3(report, "display").leadArm.beacons[0].events, [event]);
+    report.provenance.scannerVersion = "sbl-v3.32.0";
+    const retained = fallback === event ? [] : [event];
+    report.leadArm.beacons[0].events = [fallback, ...retained];
+    const recorded = structuredClone(report);
+    const view = toPublicScanReportV3(report, "display").leadArm.beacons[0];
+    assert.deepEqual(view.events, retained);
+    assert.equal(view.requests, 1);
+    assert.deepEqual(toPublicScanReportV3(report, "json").leadArm.beacons[0].events, [fallback, ...retained]);
+    assert.deepEqual(report, recorded);
+  });
+
   test(`${platform} keeps URL evidence when a pixel body cannot be read`, () => {
     const input = { ...mixpanel, url: endpoint, contentType: "application/octet-stream", postData: "email=" + email };
     const partial = { complete: false, ids: [], decision: "insufficient-evidence" };
@@ -442,7 +461,7 @@ for (const [platform, endpoint, fields, event, fallback] of pixelCases) {
       events: [event], complete: false, ids: ["email"], decision: "policy-violation"
     });
     assert.deepEqual(pixelVerdict({ ...input, method: "GET", postData: null }), {
-      events: [fallback], complete: true, ids: [], decision: "pass"
+      events: [], complete: true, ids: [], decision: "pass"
     });
   });
 
@@ -819,5 +838,15 @@ test("vendor-specific wire fields expose only categories, and empty placeholders
     const [row] = summarizeBeaconEventsV3([hit("https://www.facebook.com/tr/?id=123&ev=PageView&ud[em]=" + empty)]);
     assert.deepEqual(row.identifierCategories, []);
     checkContacts(tiktok, { event: "Purchase", context: { user: { email: [empty] } } }, []);
+  }
+});
+
+test("a bare Snap request and unsafe event names never invent a page visit", () => {
+  const [snap] = summarizeBeaconEventsV3([hit("https://tr.snapchat.com/cm/")]);
+  assert.deepEqual(snap.events, []);
+  for (const endpoint of ["https://ct.pinterest.com/v3/", "https://alb.reddit.com/rp.gif"]) {
+    const [row] = summarizeBeaconEventsV3([hit(endpoint + "?event=" + encodeURIComponent("private@example.test"))]);
+    assert.deepEqual(row.events, ["custom event"]);
+    assert.doesNotMatch(JSON.stringify(row), /private/);
   }
 });

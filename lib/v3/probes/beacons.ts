@@ -264,11 +264,11 @@ function pixelFields(query: URLSearchParams, input: BeaconInputV3) {
   return { params, complete: true };
 }
 
-// Preserve the conventional label for a bodyless pixel URL. When a body
-// exists, a missing event field alone cannot establish a page view or sale.
-function pixelEvents(label: string | null, fallback: string, input: BeaconInputV3): string[] {
-  if (label) return [label];
-  return input.postData || input.incompleteBody ? [] : [fallback];
+// A recognized endpoint identifies a request, not the event that caused it.
+function pixelEventName(value: string | undefined | null, vocabulary: Map<string, string>): string | null {
+  const name = value?.trim();
+  if (!name) return null;
+  return isSafeEventToken(name) ? catalogEventName(name, vocabulary) : CUSTOM_EVENT_LABEL;
 }
 
 function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeacon | null {
@@ -339,7 +339,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: pixelEvents(event, "Remarketing", input),
+      events: event ? [event] : [],
       scrollDepths: [],
       consentModeSignals: gcm ? [gcm] : [],
       identifierCategories: identifiers.categories,
@@ -374,7 +374,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: pixelEvents(purchase ? "Purchase" : null, "Conversion tracking", input),
+      events: purchase ? ["Purchase"] : [],
       scrollDepths: [],
       consentModeSignals: [],
       identifierCategories: extractIdentifiersFromParams(fields, PROFILE_KEYS),
@@ -409,7 +409,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: pixelEvents(conv ? "Conversion" : null, "PageView", input),
+      events: conv ? ["Conversion"] : [],
       scrollDepths: [],
       consentModeSignals: [],
       identifierCategories: extractIdentifiersFromParams(fields),
@@ -440,7 +440,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: pixelEvents(evt ? normalized : null, "PageLoad", input),
+      events: evt ? [normalized] : [],
       scrollDepths: [],
       consentModeSignals: gcm ? [gcm] : [],
       identifierCategories: extractIdentifiersFromParams(fields),
@@ -454,8 +454,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
     (hostMatches(host, "events.redditmedia.com") && /\/events\/?$/.test(pathLower))
   ) {
     const { params: fields, complete } = pixelFields(params, input);
-    const rawEvent = fields.get("event") ?? "";
-    const event = rawEvent && isSafeEventToken(rawEvent) ? catalogEventName(rawEvent, REDDIT_EVENTS) : null;
+    const event = pixelEventName(fields.get("event"), REDDIT_EVENTS);
     return {
       platform: "Reddit",
       product: "Reddit Pixel",
@@ -463,7 +462,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: pixelEvents(event, "PageVisit", input),
+      events: event ? [event] : [],
       scrollDepths: [],
       consentModeSignals: [],
       identifierCategories: extractIdentifiersFromParams(fields),
@@ -914,7 +913,7 @@ function decodeSnap(
   const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(params, SNAP_PROFILE_KEYS));
   const rawEv = params.get("ev")?.trim() || params.get("event_type")?.trim() ||
     (isRecord(json) ? firstString(json, ["ev", "event_type"]) : null);
-  const event = !rawEv ? null : isSafeEventToken(rawEv) ? catalogEventName(rawEv, SNAP_EVENTS) : CUSTOM_EVENT_LABEL;
+  const event = pixelEventName(rawEv, SNAP_EVENTS);
   extractIdentifiersFromObject(json, ids, SNAP_PROFILE_KEYS);
   return {
     platform: "Snap",
@@ -923,7 +922,7 @@ function decodeSnap(
     endpointHost: host,
     firstPartyEndpoint,
     serverSideTagging: false,
-    events: pixelEvents(event, "PAGE_VIEW", input),
+    events: event ? [event] : [],
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
@@ -933,8 +932,7 @@ function decodeSnap(
 
 function decodePinterest(host: string, query: URLSearchParams, input: BeaconInputV3, firstPartyEndpoint: boolean): DecodedBeacon {
   const { params, complete } = pixelFields(query, input);
-  const rawEv = params.get("event") ?? "";
-  const event = rawEv && isSafeEventToken(rawEv) ? catalogEventName(rawEv, PINTEREST_EVENTS) : null;
+  const event = pixelEventName(params.get("event"), PINTEREST_EVENTS);
   const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(params));
   if (params.getAll("pd[em]").some(populatedIdentifierField)) ids.add("email");
   let fieldsRead = complete;
@@ -950,7 +948,7 @@ function decodePinterest(host: string, query: URLSearchParams, input: BeaconInpu
     endpointHost: host,
     firstPartyEndpoint,
     serverSideTagging: false,
-    events: pixelEvents(event, "pagevisit", input),
+    events: event ? [event] : [],
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],

@@ -59,6 +59,7 @@ import {
   legacyPdfBlobKeyV3,
   loadReportV3,
   pdfBlobKeyV3,
+  PDF_RENDERER_VERSION_V3,
   R2_BLOB_JSON_MAX_BYTES,
   readSharedSeedWatermarkV3,
   reportBlobKeyV3,
@@ -1874,53 +1875,28 @@ test("hardening: S3 R2 blob store drains 404 XML fast without awaiting body.canc
   }
 });
 
-test("pruneExpiredReports deletes the PDF under every renderer version ever used and the legacy key", async () => {
+for (const listing of [true, false]) test(`expired PDF cleanup covers all versions and the legacy key (listing: ${listing})`, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-prune-pdfs-"));
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
   try {
     const blobStore = createFsBlobStoreV3(dir);
+    if (!listing) delete blobStore.listKeys;
     const expiring = makeReport({
       reportId: "20261110-dddddddddddddddddddddddddddddddd",
       canonicalDomain: "transient.example",
       scannedAt: "2026-11-10T10:00:00.000Z"
     });
     const r2Key = await saveReportV3(blobStore, expiring);
-    // Spelled out rather than read from the version list, so this test does not
-    // share a mistake with the code it checks.
-    const pdfKeys = [
-      `v3/pdfs/v2/${expiring.reportId}.pdf`,
-      `v3/pdfs/v3/${expiring.reportId}.pdf`,
-      `v3/pdfs/v4/${expiring.reportId}.pdf`,
-      `v3/pdfs/v5/${expiring.reportId}.pdf`,
-      `v3/pdfs/v6/${expiring.reportId}.pdf`,
-      `v3/pdfs/v7/${expiring.reportId}.pdf`,
-      `v3/pdfs/v8/${expiring.reportId}.pdf`,
-      `v3/pdfs/v9/${expiring.reportId}.pdf`,
-      `v3/pdfs/v10/${expiring.reportId}.pdf`,
-      `v3/pdfs/v11/${expiring.reportId}.pdf`,
-      `v3/pdfs/v12/${expiring.reportId}.pdf`,
-      `v3/pdfs/v13/${expiring.reportId}.pdf`,
-      `v3/pdfs/v14/${expiring.reportId}.pdf`,
-      `v3/pdfs/v15/${expiring.reportId}.pdf`,
-      `v3/pdfs/v16/${expiring.reportId}.pdf`,
-      `v3/pdfs/v17/${expiring.reportId}.pdf`,
-      `v3/pdfs/v18/${expiring.reportId}.pdf`,
-      `v3/pdfs/v19/${expiring.reportId}.pdf`,
-      `v3/pdfs/v7/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v8/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v9/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v10/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v11/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v12/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v13/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v14/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v15/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v16/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v17/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v18/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/v19/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
-      `v3/pdfs/${expiring.reportId}.pdf`
-    ];
+    // Derive the expected sequence independently of the cleanup list.
+    const current = Number(PDF_RENDERER_VERSION_V3.slice(1));
+    assert.ok(Number.isSafeInteger(current) && current >= 19);
+    const pdfKeys = [`v3/pdfs/${expiring.reportId}.pdf`];
+    const digest = reportV3Digest(expiring);
+    for (let version = 2; version <= current; version++) {
+      const stem = `v3/pdfs/v${version}/${expiring.reportId}`;
+      pdfKeys.push(stem + ".pdf");
+      if (version >= 7) pdfKeys.push(stem + "-" + digest + ".pdf");
+    }
     for (const key of pdfKeys) {
       await blobStore.putBinary(key, new Uint8Array(Buffer.from("%PDF-1.7\n")), "application/pdf");
     }
