@@ -32,6 +32,7 @@ jobs:
   seed-v3-corpus:
     name: Scan curated websites into redacted v3 seed bundle
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     permissions:
       contents: read
     outputs:
@@ -98,6 +99,7 @@ jobs:
     name: Validate and propose public/v3 corpus update
     needs: seed-v3-corpus
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
       pull-requests: write
@@ -159,4 +161,4 @@ jobs:
             --base "$BASE_BRANCH" \
             --head "$PROPOSAL_BRANCH" \
             --title "Refresh v3 public seed corpus" \
-            --body "Automated refresh of redacted v3 seed reports, corpus snapshot and public evidence index. $(cat "$RUNNER_TEMP/seed-summary.txt")"
+            --body "Automated refresh of redacted v3 seed reports, corpus snapshot and public evidence index. This proposal supersedes older open corpus refreshes. Review the proposed changes and approve the pull_request CI run if required. $(cat "$RUNNER_TEMP/seed-summary.txt")"

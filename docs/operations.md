@@ -51,6 +51,10 @@ can advance `production` to that exact commit after the
 [five required jobs](../.github/required-ci-jobs.json) succeed. The
 [fallback workflow](../.github/workflows/promote-production.yml) independently
 rechecks those jobs. Both paths serialize promotions and require a fast-forward.
+Only eligible jobs enter the shared [promotion queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+It holds up to 100 pending jobs. A full queue can reject additional jobs.
+Both paths validate the five job names in a single attempt before minting
+a token. A cancelled run does not trigger the fallback.
 `Deploy Tested Pages` and `Deploy Tested Container` verify the signed
 artifacts before deploying. Check the live receipts and completed health
 steps for the promoted SHA. See [live release proof](../RELEASE.md#live-release-proof).
@@ -473,6 +477,7 @@ Check actual delivery in [Actions](https://github.com/iAnonymous3000/site-behavi
 | Workflow | Schedule | Output |
 |---|---|---|
 | [Production Health](../.github/workflows/production-health.yml) | Hourly at :07, :22, :37 and :52 | Posture checks and a deeper check at :07. Only issue updates have write permission. |
+| [Retry CI after a Trivy database update](../.github/workflows/retry-container-security.yml) | Hourly at :23 | Can rerun the latest failed main push up to twice under the [database lag checks](supply-chain-assurance.md). |
 | [Seed v3 Corpus](../.github/workflows/seed-v3-corpus.yml) | Monday 04:17 | Up to 28 curated homepages. A changed public snapshot goes to a review PR. |
 | [Update Brave Shields Lists](../.github/workflows/update-brave-lists.yml) | Monday 06:17 | List refresh proposal and a separate toolchain drift check |
 

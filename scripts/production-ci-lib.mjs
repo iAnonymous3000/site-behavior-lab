@@ -38,13 +38,17 @@ export function resolveProductionCi(env = process.env) {
     return null;
   }
   const runs = api(`repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${commit}&branch=main&per_page=100`).workflow_runs;
+  const required = requiredCiJobs(), rejected = [];
   let selected;
   for (const candidate of runs ?? []) {
     if (!validMainRun(candidate, commit)) continue;
     const jobs = JSON.parse(run("gh", ["api", "--paginate", "--slurp",
       `repos/${REPOSITORY}/actions/runs/${candidate.id}/attempts/${candidate.run_attempt}/jobs?per_page=100`]));
-    if (unmetRequiredJobs(jobs, requiredCiJobs()).length === 0) { selected = candidate; break; }
+    const unmet = unmetRequiredJobs(jobs, required);
+    if (unmet.length === 0) { selected = candidate; break; }
+    rejected.push(`run ${candidate.id} attempt ${candidate.run_attempt}: ${unmet.join("; ")}`);
   }
-  assert.ok(selected, "No main CI run has passed every required gate for this production revision");
+  assert.ok(selected, ["No main CI run has passed every required gate for this production revision",
+    ...rejected].join("\n"));
   return { commit, runId: selected.id };
 }

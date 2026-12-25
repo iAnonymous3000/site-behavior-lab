@@ -300,7 +300,24 @@ function missingInvestigationEventTriggers(yaml: string, requiredFiles: readonly
   return missing;
 }
 
+const INVESTIGATION_SHARED_INPUTS = [
+  "package.json",
+  "tsconfig.json",
+  "test-fixtures/miniflare.ts",
+  "tools/adblock-wasm/reproducibility-contract.json",
+  "scripts/guarded-test-stage.mjs",
+  "scripts/unit-test-lanes.mjs",
+  "scripts/unit-test-serial-lane.json",
+  "scripts/tla-tools-lib.mjs",
+  "lib/finite-check.ts",
+  "lib/bounded-spawn.ts",
+  "lib/seeded-property.ts",
+  "lib/url-safety.ts",
+  "lib/investigation-seam-setting.test.ts"
+] as const;
+
 const INVESTIGATION_SEAM_TRIGGER_FILES = [
+  ...INVESTIGATION_SHARED_INPUTS,
   "Dockerfile",
   "package-lock.json",
   "lib/scanner.ts",
@@ -410,6 +427,7 @@ test("investigation workflow trigger check catches a missing or negated path on 
     "    paths:",
     "      - Dockerfile",
     "      - package-lock.json",
+    ...INVESTIGATION_SHARED_INPUTS.map((file) => "      - " + file),
     "      - 'lib/scanner.ts' # single-quoted",
     "      - lib/frame-reads.ts",
     '      - "lib/seam-visit-mark.ts"',
@@ -419,6 +437,7 @@ test("investigation workflow trigger check catches a missing or negated path on 
     "    paths:",
     "      - Dockerfile",
     "      - package-lock.json",
+    ...INVESTIGATION_SHARED_INPUTS.map((file) => "      - " + file),
     "      - lib/scanner.ts",
     "      - 'lib/seam-visit-mark.ts'",
     "      - cloudflare/investigation-*",

@@ -263,7 +263,11 @@ if(args[0]==='attestation') { if(process.env.FAIL_SIGNATURE==='1')process.exit(1
 else if(args[0]==='api') {
  const endpoint=args.at(-1),commit=process.env.GITHUB_SHA;
  if(endpoint.includes('/git/ref/')) console.log(JSON.stringify({object:{sha:commit}}));
- else if(endpoint.includes('/attempts/')) console.log(JSON.stringify([{jobs:JSON.parse(fs.readFileSync(path.join(base,'.github/required-ci-jobs.json'))).jobs.map(name=>({name,conclusion:'success'}))}]));
+ else if(endpoint.includes('/attempts/')) {
+   const jobs=JSON.parse(fs.readFileSync(path.join(base,'.github/required-ci-jobs.json'))).jobs.map(name=>({name,conclusion:'success'}));
+   const extra=process.env.DUPLICATE_GATE==='1'?[{name:'Docker Runtime and Public R2 Smoke',conclusion:null}]:[];
+   console.log(JSON.stringify([{jobs},{jobs:extra}]));
+ }
  else console.log(JSON.stringify({workflow_runs:[{id:123,run_attempt:1,repository:{full_name:process.env.GITHUB_REPOSITORY},head_repository:{full_name:process.env.GITHUB_REPOSITORY},head_sha:commit,head_branch:'main',path:'.github/workflows/ci.yml',event:'push'}]}));
 } else if(args[0]==='run' && args[1]==='download') {
  const dir=args[args.indexOf('--dir')+1],name=args[args.indexOf('--name')+1];fs.mkdirSync(dir,{recursive:true});
@@ -288,7 +292,7 @@ else if(args[0]==='api') {
   a.files = Object.keys(localContents).sort().map(file => ({path:file,bytes:Buffer.byteLength(localContents[file]),sha256:digest(localContents[file])}));
   a.bytes = a.files.reduce((sum,f)=>sum+f.bytes,0); a.manifestSha256=digest(JSON.stringify(a.files));
   await writeFile(path.join(root, "ignored/receipt.json"), JSON.stringify(r));
-  for (const mode of ["signature", "missing", "bytes", "valid"]) {
+  for (const mode of ["duplicate", "signature", "missing", "bytes", "valid"]) {
     await writeFile(path.join(root, "ignored/calls"), "");
     const result = spawnSync(process.execPath, ["scripts/deploy-pages.mjs"], { cwd: root, encoding: "utf8", env: {
       ...gitFixtureEnv(), PATH: `${path.join(root,"ignored")}${path.delimiter}${process.env.PATH}`,
@@ -296,12 +300,18 @@ else if(args[0]==='api') {
       FIXTURE_ROOT:root, GITHUB_REPOSITORY:"iAnonymous3000/site-behavior-lab", GITHUB_REF:"refs/heads/production",
       GITHUB_EVENT_NAME:"push", GITHUB_SHA:localCommit, RUNNER_TEMP:path.join(root,"ignored"),
       GITHUB_OUTPUT:path.join(root,"ignored/output"), CLOUDFLARE_API_TOKEN:"fixture-only",
+      DUPLICATE_GATE:mode==="duplicate"?"1":"",
       MISSING_EXPORT:mode==="missing"?"1":"",
       FAIL_SIGNATURE:mode==="signature"?"1":"", SUBSTITUTE:mode==="bytes"?"1":"",
       SITE_BEHAVIOR_LAB_BUILD_COMMIT:"", CF_PAGES_COMMIT_SHA:""
     }});
     assert.notEqual(result.status,0);
     const calls=await readFile(path.join(root,"ignored/calls"),"utf8");
+    if (mode === "duplicate") {
+      assert.match(result.stderr, /run 123 attempt 1: Docker Runtime and Public R2 Smoke: expected exactly one job, found 2/);
+      assert.doesNotMatch(calls, /attestation|download/);
+      continue;
+    }
     assert.match(calls,/attestation/, result.stderr);
     if(mode==="signature") assert.doesNotMatch(calls,/"--name","tested-pages-/);
     if(mode==="valid") assert.match(result.stderr,/PROVIDER_BOUNDARY_REACHED/);

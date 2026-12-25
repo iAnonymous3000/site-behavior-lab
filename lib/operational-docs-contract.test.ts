@@ -590,7 +590,7 @@ test("operator commands and topology names target explicit Wrangler configs", ()
   assert.doesNotMatch(packageJson, /"cf:(deploy|dev|kv:create)"/);
 });
 
-test("release runbook matches the current Wrangler and three-gate CI contract", () => {
+test("release runbook matches the current Wrangler and five-gate CI contract", () => {
   const goLive = source("docs/go-live-public-scanner.md");
   const packageLock = JSON.parse(source("package-lock.json")) as {
     packages?: Record<string, { version?: string }>;

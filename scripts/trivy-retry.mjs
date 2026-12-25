@@ -7,7 +7,7 @@ import { requiredCiJobs, unmetRequiredJobs } from "./verify-required-ci-jobs.mjs
 
 const dockerJob = "Docker Runtime and Public R2 Smoke";
 const attest = "Attest exact-SHA evidence manifests";
-const downstream = [attest, "Advance production to the tested SHA"];
+const downstream = ["Publish tested scanner image", attest, "Advance production to the tested SHA"];
 const proof = "Confirm Ubuntu fix pending fresh Trivy data";
 const manifestType = "application/vnd.oci.image.manifest.v1+json";
 const mirror = "https://mirror.gcr.io/v2/aquasec/trivy-db/manifests/2";

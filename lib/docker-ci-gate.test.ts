@@ -21,7 +21,7 @@ test("promotion fallback can repair a failed direct promotion but rechecks every
 
   assert.match(workflow, /workflow_run\.conclusion == 'success' \|\| github\.event\.workflow_run\.conclusion == 'failure'/);
   assert.match(workflow, /actions: read/);
-  assert.match(workflow, /actions\/runs\/\$\{CI_RUN_ID\}\/jobs\?per_page=100/);
+  assert.match(workflow, /CI_RUN_ATTEMPT: \$\{\{ github\.event\.workflow_run\.run_attempt \}\}/);
   assert.match(workflow, /node scripts\/verify-required-ci-jobs\.mjs "\$RUNNER_TEMP\/ci-jobs\.json"/);
 });
 
@@ -64,7 +64,10 @@ test("both promotion paths reserve production writes for one dedicated App throu
   }
 
   assert.match(direct, /permissions:\n\s+contents: read/);
-  assert.doesNotMatch(direct, /^\s+contents: write$|\$\{\{ github\.token \}\}/m);
+  assert.doesNotMatch(direct, /^\s+contents: write$/m);
+  assert.equal(direct.match(/\$\{\{ github\.token \}\}/g)?.length, 1);
+  assert.match(direct, /Confirm every CI test gate passed\n\s+env:\n\s+GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.doesNotMatch(direct.slice(requireIndex(direct, "- name: Mint promotion App token")), /\$\{\{ github\.token \}\}/);
   assert.match(fallback, /permissions:\n\s+contents: read\n(?:\s+#[^\n]*\n)*\s+actions: read/);
   assert.doesNotMatch(fallback, /^\s+contents: write$/m);
   assert.doesNotMatch(fallbackPush, /\$\{\{ github\.token \}\}/);
@@ -118,4 +121,27 @@ test("Docker smoke proves filesystem and public v3/R2 bundles plus historical pr
   assert.match(deployedSmoke, /failed on every candidate target/);
   assert.doesNotMatch(deployedSmoke, /SMOKE_SHIELDS_URL=https:\/\/sitebehavior\.org/);
   assert.doesNotMatch(deployedSmoke, /SMOKE_SHIELDS_URL=https:\/\/example\.com/);
+});
+
+test("only eligible promotion jobs queue, and both verify a single attempt before minting", () => {
+  const read = (file: string) => readFileSync(path.join(root, ".github", "workflows", file + ".yml"), "utf8");
+  const fallback = read("promote-production");
+  assert.doesNotMatch(fallback, /^concurrency:/m);
+  assert.match(fallback, /workflow_run:\n    branches: \[main\]/);
+  assert.doesNotMatch(fallback, /conclusion == 'cancelled'/);
+  const direct = read("ci");
+  for (const source of [direct, fallback]) {
+    const job = source.slice(requireIndex(source, "\n  promote:"));
+    assert.match(job, /^    timeout-minutes: 10$/m);
+    assert.match(job, /    concurrency:\n      group: promote-production\n      cancel-in-progress: false\n      queue: max/);
+    const beforeMint = job.slice(0, requireIndex(job, "actions/create-github-app-token@"));
+    assert.match(source === direct ? beforeMint : fallback.slice(0, fallback.indexOf("\njobs:")), /actions: read/);
+    assert.match(beforeMint, /actions\/runs\/\$\{CI_RUN_ID\}\/attempts\/\$\{CI_RUN_ATTEMPT\}\/jobs\?per_page=100/);
+    assert.match(beforeMint, /node scripts\/verify-required-ci-jobs\.mjs/);
+  }
+  const seed = read("seed-v3-corpus");
+  for (const name of ["seed-v3-corpus", "propose-update"]) {
+    const job = seed.slice(requireIndex(seed, "\n  " + name + ":") + 1).split(/\n  [\w-]+:/)[0];
+    assert.match(job, /^    timeout-minutes: [1-9]\d?0$/m);
+  }
 });

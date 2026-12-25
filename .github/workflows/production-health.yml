@@ -103,6 +103,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
+          package-manager-cache: false
 
       - name: Verify exact Node and npm runtime
         run: |
@@ -226,11 +227,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEALTH_URL: https://scan.sitebehavior.org/api/health
           PAGES_DEPLOYMENT_URL: https://sitebehavior.org/deployment.json
-          # A promoted commit is not deployed instantly: Cloudflare Pages and
-          # Workers Builds each run their own build. Within this budget, an
-          # older but already-promoted revision is a rollout in progress, not a
-          # production failure. Past it, the deploy is genuinely stuck and the
-          # monitor must say so.
+          # The two workflows deploy the attested exports independently.
+          # Allow time for both to finish, then alert if either is stuck.
           ROLLOUT_BUDGET_MINUTES: ${{ vars.PRODUCTION_ROLLOUT_BUDGET_MINUTES || '45' }}
         run: |
           set -euo pipefail
@@ -348,9 +346,8 @@ jobs:
               break
             fi
             if [[ "$attempt" == 6 ]]; then
-              # An in-flight rollout is provable, not assumed. Pages and the
-              # scanner are independent Cloudflare builds, so they routinely
-              # cross over one at a time; each live revision must therefore be
+              # Pages and the scanner deploy independently and can finish
+              # at different times. Each live revision must therefore be
               # the promoted head or a proven ANCESTOR of it. An unknown,
               # forked, or hand-rolled-back revision is not an ancestor and
               # still fails immediately.

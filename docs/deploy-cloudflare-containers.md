@@ -173,7 +173,12 @@ promotion with the new workflow. The project, domain and production branch
 remain unchanged. Require both workflow readback and deep Production Health.
 
 The transfer artifact expires after one day; signed manifests and rollout
-receipts remain for 90 days. To redeploy the tested export:
+receipts remain for 90 days. If a gate is missing, duplicated or failed,
+check the reported CI run and attempt. Choose **Re-run all jobs** on the
+original main CI run and verify that each required job succeeded exactly
+once in the new attempt before retrying either deployment.
+
+To redeploy the tested export:
 
 1. Within one day of the main CI run, rerun the failed `Deploy Tested Pages`
    run, or dispatch `deploy-pages.yml` with `--ref production`. Do not dispatch

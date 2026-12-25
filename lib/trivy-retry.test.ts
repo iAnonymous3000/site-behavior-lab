@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -20,10 +21,11 @@ function fixture() {
     status: "completed", conclusion: "failure", completed_at: "2026-12-17T12:00:00Z", steps: [proof]
   };
   const other = { ...docker, name: "Supply-chain Security", conclusion: "success", steps: [] };
-  const jobs = { total_count: 6, jobs: [
+  const jobs = { total_count: 7, jobs: [
     docker, other, { ...other, name: "Typecheck, Unit Tests, Build" }, { ...other, name: "Chromium Smoke Test" },
     { ...other, name: "Attest exact-SHA evidence manifests", conclusion: "skipped" },
-    { ...other, name: "Advance production to the tested SHA", conclusion: "skipped" }
+    { ...other, name: "Advance production to the tested SHA", conclusion: "skipped" },
+    { ...other, name: "Publish tested scanner image", conclusion: "skipped" }
   ] };
   const layer = {
     mediaType: "application/vnd.aquasec.trivy.db.layer.v1.tar+gzip", digest: "sha256:" + "b".repeat(64),
@@ -76,6 +78,7 @@ test("wrong revision, stale proof, incomplete or unrelated failures stop before 
     f => { f.run.created_at = "2026-12-16T18:00:00Z"; },
     f => { f.jobs.total_count++; },
     f => { f.jobs.jobs[4].name = "Unrelated check"; },
+    f => { f.jobs.jobs[6].conclusion = "failure"; },
     f => { f.jobs.jobs[3].name = "Missing Chromium check"; },
     f => { f.other.run_attempt = 1; },
     f => { f.other.conclusion = "skipped"; },
@@ -116,4 +119,14 @@ test("the mirror must identify one Trivy DB layer created after failure and no l
   for (const response of [new Response(null, { status: 503 }), new Response(" ".repeat(65537))]) {
     assert.equal(await selectRetry(f.env, f.get, async () => response, now), null);
   }
+});
+
+test("the real Docker downstream jobs can all be skipped on the eligible failure", async () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  const names = ci.split(/^  [\w-]+:\n/gm).slice(1)
+    .filter(job => /^      - docker$/m.test(job) && !/^    if:.*always\(\)/m.test(job))
+    .map(job => job.match(/^    name: (.*)$/m)?.[1]).sort();
+  const f = fixture();
+  assert.deepEqual(names, f.jobs.jobs.filter(j => j.conclusion === "skipped").map(j => j.name).sort());
+  assert.deepEqual(await (await script).selectRetry(f.env, f.get, f.request, now), { run_id: 123, attempt: 2 });
 });

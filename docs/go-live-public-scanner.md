@@ -961,7 +961,8 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
 
 7. **Point the public site at the scanner.** The reference site uses the
    `pages` job of [CI](../.github/workflows/ci.yml). The promotion workflow
-   ships the tested export. Pages dashboard changes cannot rewrite it.
+   [Deploy Tested Pages](../.github/workflows/deploy-pages.yml) ships
+   that export. Pages dashboard changes cannot rewrite it.
    Set these variables in the build that creates your site's artifact.
 
    - `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE` = the scanner origin
@@ -1173,20 +1174,19 @@ and public ingress posture.
 
 Production deploys track the **`production`** branch, never `main`. After all
 five promotion gates (`supply-chain`, `app`, `smoke`, `docker`, and `attest`)
-pass, CI fast-forwards `production` to the exact SHA it tested;
-`.github/workflows/promote-production.yml` is an idempotent fallback for
-ordinary push/user-dispatched runs. It may also retry when all five gates
-passed but CI's direct promotion failed, after reading the completed run and
-requiring each named job conclusion to be `success`. Both paths share one serialized promotion
-group and the same safeguards: no force pushes, no out-of-order rewind, and a
-hard failure when the tested SHA is no longer reachable from `main`. CI owns
-the direct path because runs dispatched by repo-writing workflows with
-`GITHUB_TOKEN` do not reliably cascade into a third `workflow_run`.
+pass, CI can fast-forward `production` to the exact SHA it tested.
+The fallback can retry after direct promotion fails. Both paths
+serialize updates, verify all five jobs in one attempt and reject
+a tested SHA that is no longer reachable from `main`. Neither path
+can rewind the branch.
 
 Production pushes trigger [Deploy Tested Pages](../.github/workflows/deploy-pages.yml)
 and [Deploy Tested Container](../.github/workflows/deploy-container.yml).
-Keep automatic provider builds disabled so a second build cannot replace
-the attested artifacts. Retain the settings recorded on 2026-09-05.
+Keep automatic provider production builds disabled on both projects.
+Set the Pages production branch to `production`. Check the
+[deployment settings](operations.md) against the
+[tested image procedure](deploy-cloudflare-containers.md#production-deployment-from-the-tested-image).
+Retain the settings recorded on 2026-09-05.
 Scanner non-production builds are disabled, Pages automatic preview
 deployments are disabled and existing preview deployments remain
 Access-protected. Recheck those settings when changing providers or branches.
