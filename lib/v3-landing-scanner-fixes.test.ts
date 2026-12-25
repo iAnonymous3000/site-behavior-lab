@@ -1322,7 +1322,16 @@ test("the corpus index counts no typing test result from a report before sbl-v3.
     return html.slice(start, html.indexOf("</p>", start));
   };
   assert.equal((await renderSiteLine(legacyRow)).includes("typing test transmission"), false);
-  assert.equal((await renderSiteLine(currentRow)).includes("2 typing test transmission(s)"), true);
+  // This index row lacks typing coverage. A positive count survives as
+  // a lower bound. Only a complete visit supports an exact count.
+  assert.match(await renderSiteLine(currentRow), / · at least 2 typing test transmissions(?: ·|$)/);
+  const complete = { ...currentRow, keystrokeProbeStatus: "complete" as const };
+  assert.match(await renderSiteLine(complete), / · 2 typing test transmissions(?: ·|$)/);
+  assert.match(await renderSiteLine({ ...complete, keystrokeLeaksCount: 1 }), / · 1 typing test transmission(?: ·|$)/);
+  assert.match(await renderSiteLine({ ...complete, networkProbeStatus: "partial" }), / · at least 2 typing test transmissions(?: ·|$)/);
+  for (const keystrokeProbeStatus of ["skipped", "unavailable"] as const) {
+    assert.doesNotMatch(await renderSiteLine({ ...currentRow, keystrokeProbeStatus }), /typing test transmission/);
+  }
   const snapshotFiltered = filterStaticCorpusSnapshotV3(
     { schemaVersion: 1 as const, generatedAt: "2026-12-04T00:00:00.000Z", stats: undefined as never, items: [legacyRow, currentRow] },
     { q: "", entity: "", parentOrg: "", sort: "newest", hasKeystrokes: true, hasCname: false, hasSgtm: false, hasFp: false }

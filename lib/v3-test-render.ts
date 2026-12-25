@@ -104,7 +104,8 @@ function loadAbsoluteModule(
     if (specifier === "next/link") {
       return {
         __esModule: true,
-        default: (props: { href: string; children?: React.ReactNode; [key: string]: unknown }) =>
+        // Next consumes prefetch before rendering the underlying anchor.
+        default: ({ prefetch: _prefetch, ...props }: { href: string; children?: React.ReactNode; [key: string]: unknown }) =>
           React.createElement("a", props, props.children)
       };
     }

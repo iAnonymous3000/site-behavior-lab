@@ -174,6 +174,29 @@ function findElementPropsByComponentName(node: unknown, targetName: string): Rec
   return null;
 }
 
+// Exercise the actual server-to-client boundary. The page sends compact
+// props to Permalink, which reconstructs the report for ReportViewV3.
+function readPermalinkReport(tree: unknown) {
+  const props = findElementPropsByComponentName(tree, "Permalink");
+  assert.ok(props?.report, "the report page must send its report to Permalink");
+  const serializedProps = JSON.stringify(props);
+  const reports: ScanReportV3[] = [];
+  const { Permalink } = loadTsxModule<{ Permalink: React.ComponentType<Record<string, unknown>> }>(
+    "app/v3/reports/[id]/permalink.tsx",
+    {
+      "@/app/_components/v3/ReportViewV3": {
+        ReportViewV3: ({ report }: { report: ScanReportV3 }) => {
+          reports.push(report);
+          return null;
+        }
+      }
+    }
+  );
+  renderTsxElement(React.createElement(Permalink, JSON.parse(serializedProps)));
+  assert.equal(reports.length, 1, "Permalink must supply one reconstructed report to the viewer");
+  return { serializedProps, report: reports[0] };
+}
+
 test("public JSON route, report page props, and PDF HTML drop legacy dark-pattern scores, flags, and stored highlight titles", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-public-view-"));
   const prevDataDir = process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR;
@@ -238,9 +261,8 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
     default: (ctx: { params: Promise<{ id: string }> }) => Promise<unknown>;
   }>("app/v3/reports/[id]/page.tsx");
   const pageTree = await pageMod.default({ params: Promise.resolve({ id: legacy.reportId }) });
-  const viewProps = findElementPropsByComponentName(pageTree, "ReportViewV3");
-  assert.ok(viewProps && viewProps.report, "expected V3ReportPage to pass a report prop to ReportViewV3");
-  const serializedProps = JSON.stringify(viewProps.report);
+  const { serializedProps, report: displayed } = readPermalinkReport(pageTree);
+  assert.deepEqual(displayed, parsedJson, "the viewer must receive the same sanitized evidence as the JSON route");
   assertPageNoMatchV3(
     serializedProps,
     /darkPatternScore|darkPatternFlags|darkPatternScoreDelta|clicksToAccept|clicksToReject|preselected-categories/
@@ -362,10 +384,7 @@ test("the report routes, page and watch diff serve a report with no index row un
 
   // 3. Report page.
   const freshTree = await pageMod.default(params(fresh.reportId));
-  assert.equal(
-    (findElementPropsByComponentName(freshTree, "ReportViewV3")?.report as ScanReportV3 | undefined)?.reportId,
-    fresh.reportId
-  );
+  assert.equal(readPermalinkReport(freshTree).report.reportId, fresh.reportId);
   await assert.rejects(pageMod.default(params(stale.reportId)), isNotFound);
   await assert.rejects(pageMod.default(params(expiredRow.reportId)), isNotFound);
 
