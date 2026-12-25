@@ -47,7 +47,7 @@ export function makeCompleteProbesV3(
 }
 
 export function makeSyntheticArmV3(overrides: Partial<ScanArmV3> = {}): ScanArmV3 {
-  const base: ScanArmV3 = {
+  const base: Omit<ScanArmV3, "summary"> = {
     armId: "baseline",
     label: "Baseline visit",
     conditions: {
@@ -211,40 +211,10 @@ export function makeSyntheticArmV3(overrides: Partial<ScanArmV3> = {}): ScanArmV
         consistency: "unavailable"
       }
     },
-    policy: null,
-    summary: buildArmSummaryV3({
-      network: [],
-      websockets: [],
-      serviceWorkers: [],
-      cookies: [],
-      storage: [],
-      beacons: [],
-      cnameCloaks: [],
-      fingerprinting: [],
-      keystrokes: { fieldsTyped: 1, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: ["email"], leaks: [] },
-      consent: {
-        mode: "observe",
-        banner: {
-          detected: true,
-          cmp: "OneTrust",
-          hasFirstLayerAccept: true,
-          hasFirstLayerReject: false,
-          hasSettingsEntry: true
-        },
-        interaction: { attempted: false, clicked: false, layer: null },
-        verification: {
-          tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" },
-          gpp: { present: false, applicableSections: [], state: "unavailable" },
-          usp: { present: false, optOutSale: null },
-          googleConsentMode: [],
-          cmpCookies: [],
-          consistency: "unavailable"
-        }
-      }
-    })
+    policy: null
   };
 
-  const merged: ScanArmV3 = {
+  const merged = {
     ...base,
     ...overrides,
     conditions: { ...base.conditions, ...(overrides.conditions ?? {}) },
@@ -253,21 +223,7 @@ export function makeSyntheticArmV3(overrides: Partial<ScanArmV3> = {}): ScanArmV
     consent: overrides.consent ?? base.consent
   };
 
-  if (!overrides.summary) {
-    merged.summary = buildArmSummaryV3({
-      network: merged.network,
-      websockets: merged.websockets,
-      serviceWorkers: merged.serviceWorkers,
-      cookies: merged.cookies,
-      storage: merged.storage,
-      beacons: merged.beacons,
-      cnameCloaks: merged.cnameCloaks,
-      fingerprinting: merged.fingerprinting,
-      keystrokes: merged.keystrokes,
-      consent: merged.consent
-    });
-  }
-  return merged;
+  return { ...merged, summary: overrides.summary ?? buildArmSummaryV3(merged) };
 }
 
 /** Build the observations used by the storage and CLI fixtures before calculating their totals. */
