@@ -548,6 +548,64 @@ export function directoryShieldsThirdPartyChange(view: ReportView): number | nul
     : null;
 }
 
+export function directoryEntryForView(
+  id: string,
+  schemaVersion: DirectoryEntry["schemaVersion"],
+  view: ReportView,
+  catalog: CatalogEntry[]
+): DirectoryEntry {
+  const run = displayRunView(view);
+  const successfulRuns = view.runs.filter(runLoadedSuccessfully);
+  const presentation = directoryReportPresentationForView(view);
+  const { id: category, label: categoryLabel } = categoryFor(run.domain, catalog);
+  // The observed signed third-party change of an ELIGIBLE Shields pair
+  // (blocking visit minus unblocked baseline; negative = fewer with
+  // blocking). A request-count delta is a raw-counts family claim (RFC 4.4),
+  // so it needs that family's gate on top of pair validity. This is a
+  // paired-visit difference, never a "blocked" count, and an increased pair
+  // stays signed: clamping it to zero would misreport an observed increase
+  // as "no change" in every aggregate built from this field.
+  const shieldsThirdPartyChange = directoryShieldsThirdPartyChange(view);
+
+  return {
+    id,
+    ...presentation,
+    // Identity comes from the run itself, whose requested URL still carries
+    // a `{label}` marker; the presentation's `domain` has already dropped it.
+    siteKey: corpusSiteKeyForRun(run) || null,
+    shieldsThirdPartyChange,
+    category,
+    categoryLabel,
+    // Recorded by both supported wire generations; malformed timestamps are
+    // ignored by temporal pairing rather than silently treated as current.
+    scannedAt: view.scannedAt ?? "",
+    reportType: view.reportType,
+    device: run.conditions.viewport.isMobile ? "mobile" : "desktop",
+    gpcEnabled: run.conditions.gpcEnabled,
+    consentMode: run.conditions.consentMode,
+    consentClicks: consentClicksForView(view),
+    status: run.status,
+    runOutcome: run.quality.outcome,
+    // Coverage spans the primary pair: a comparison still covered its
+    // catalogued site when one primary arm failed but the other loaded. Sets
+    // in the count summarizer keep a two-arm report from counting it twice.
+    reportHasSuccessfulLoad: successfulRuns.length > 0,
+    reportHasRequestCappedLoad: successfulRuns.some(runHitRequestRecordingCap),
+    ...entryEvidenceCompleteness(run),
+    capped: runHitRequestRecordingCap(run),
+    requestedUrl: run.conditions.requestedUrl,
+    finalUrl: run.conditions.finalUrl,
+    schemaVersion,
+    schemaRevision: view.revision,
+    schemaOrigin: view.origin,
+    limited: view.limited,
+    ...corpusExportMetadataForView(view),
+    ...(view.comparison
+      ? { comparisonType: view.comparison.axis ?? (view.comparison.temporalPair ? ("temporal" as const) : ("custom" as const)) }
+      : {})
+  };
+}
+
 async function loadDirectoryEntries(catalog: CatalogEntry[]): Promise<LoadedDirectoryEntry[]> {
   // The corpus audit already strict-parsed, sanitizer-checked, and
   // digest-verified every committed bundle, so reuse what it read instead of
@@ -567,58 +625,10 @@ async function loadDirectoryEntries(catalog: CatalogEntry[]): Promise<LoadedDire
     // Lead with the baseline (off / unprotected) run for GPC/Shields so the directory
     // lists and ranks what each site actually did, not the protected residual.
     const run = displayRunView(view);
-    const successfulRuns = view.runs.filter(runLoadedSuccessfully);
     // Keep reserved/test domains out of the public directory, mirroring the gallery
     // manifest exclusion (a reserved-domain report is reachable by permalink only).
     if (isReservedReportDomain(run.domain)) continue;
-    const presentation = directoryReportPresentationForView(view);
-    const { id: category, label: categoryLabel } = categoryFor(run.domain, catalog);
-    // The observed signed third-party change of an ELIGIBLE Shields pair
-    // (blocking visit minus unblocked baseline; negative = fewer with
-    // blocking). A request-count delta is a raw-counts family claim (RFC 4.4),
-    // so it needs that family's gate on top of pair validity. This is a
-    // paired-visit difference, never a "blocked" count, and an increased pair
-    // stays signed: clamping it to zero would misreport an observed increase
-    // as "no change" in every aggregate built from this field.
-    const shieldsThirdPartyChange = directoryShieldsThirdPartyChange(view);
-
-    const entry: DirectoryEntry = {
-      id,
-      ...presentation,
-      // Identity comes from the run itself, whose requested URL still carries
-      // a `{label}` marker; the presentation's `domain` has already dropped it.
-      siteKey: corpusSiteKeyForRun(run) || null,
-      shieldsThirdPartyChange,
-      category,
-      categoryLabel,
-      // Recorded by both supported wire generations; malformed timestamps are
-      // ignored by temporal pairing rather than silently treated as current.
-      scannedAt: view.scannedAt ?? "",
-      reportType: view.reportType,
-      device: run.conditions.viewport.isMobile ? "mobile" : "desktop",
-      gpcEnabled: run.conditions.gpcEnabled,
-      consentMode: run.conditions.consentMode,
-      consentClicks: consentClicksForView(view),
-      status: run.status,
-      runOutcome: run.quality.outcome,
-      // Coverage spans the primary pair: a comparison still covered its
-      // catalogued site when one primary arm failed but the other loaded. Sets
-      // in the count summarizer keep a two-arm report from counting it twice.
-      reportHasSuccessfulLoad: successfulRuns.length > 0,
-      reportHasRequestCappedLoad: successfulRuns.some(runHitRequestRecordingCap),
-      ...entryEvidenceCompleteness(run),
-      capped: runHitRequestRecordingCap(run),
-      requestedUrl: run.conditions.requestedUrl,
-      finalUrl: run.conditions.finalUrl,
-      schemaVersion: stored.schemaVersion,
-      schemaRevision: view.revision,
-      schemaOrigin: view.origin,
-      limited: view.limited,
-      ...corpusExportMetadataForView(view),
-      ...(view.comparison
-        ? { comparisonType: view.comparison.axis ?? (view.comparison.temporalPair ? ("temporal" as const) : ("custom" as const)) }
-        : {})
-    };
+    const entry = directoryEntryForView(id, stored.schemaVersion, view, catalog);
     const comparisonHistoryKey = comparisonHistoryPairingKey({
       domain: entry.domain,
       reportType: entry.reportType,

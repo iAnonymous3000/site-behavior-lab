@@ -4,13 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { committedReportCreatedAt } from "./committed-report-created-at";
 import { buildCorpusExportRows } from "./corpus-export";
-import { corpusSiteKeyForRun } from "./corpus-site-domain";
-import {
-  corpusExportMetadataForView,
-  directoryShieldsThirdPartyChange,
-  entryEligibleForCorpusRollups,
-  type DirectoryEntry
-} from "./corpus-overview";
+import { directoryEntryForView, entryEligibleForCorpusRollups } from "./corpus-overview";
 import { readManagedReport } from "./managed-report-reader";
 import {
   buildPageGraphScanReportV2R2,
@@ -24,7 +18,6 @@ import {
   activeReportProducerCapabilities,
   producerCapability
 } from "./report-producers";
-import { trackingServiceRequests } from "./report-insights";
 import { loadedReportFromStored, type LoadedReport } from "./scan-report-view";
 import { readStoredScanReport, type StoredScanReport } from "./scan-report-reader";
 import {
@@ -36,20 +29,14 @@ import { toPublicScanReportR2 } from "./scan-report-v2-r2-projection";
 import type { PublicScanReportV2R2 } from "./scan-report-v2-r2";
 import { makeScanRunV2R2 } from "./scan-report-v2-r2-fixtures";
 import {
-  comparisonArmViews,
   displayRunView,
-  familyCensoredOnRun,
   familyUnsupportedOnRun,
-  runHitRequestRecordingCap,
   type ReportView
 } from "./scan-report-views";
 import { runQualitySummary } from "./scan-report-censorship";
 import { sha256BytesHex } from "./sha256";
 import { createLoadedTemporalComparison } from "./temporal-report-comparison";
-import {
-  comparisonHistoryCohortForStoredReport,
-  consentClicksForView
-} from "./temporal-report-identity";
+import { comparisonHistoryCohortForStoredReport } from "./temporal-report-identity";
 
 const BUILD_COMMIT = "a".repeat(40);
 // The retired featured workflow supplied this exact producer environment.
@@ -151,61 +138,6 @@ function managedArtifact(report: PublicScanReportV2R2, reportId: string): Manage
     stored: managed.stored,
     loaded: loadedReportFromStored(managed.stored),
     publicDigest: managed.provenance.publicDigest
-  };
-}
-
-function directoryEntry(artifact: ManagedArtifact): DirectoryEntry {
-  const view = artifact.loaded.view;
-  const run = displayRunView(view);
-  const headline = buildReportHeadline(view);
-  const successfulRuns = view.runs.filter(
-    (candidate) =>
-      candidate.quality.outcome === "complete" &&
-      typeof candidate.status === "number" &&
-      candidate.status < 400
-  );
-  const arms = comparisonArmViews(view);
-  return {
-    id: artifact.reportId,
-    domain: headline.domain,
-    siteKey: corpusSiteKeyForRun(run) || null,
-    tone: headline.tone,
-    headline: headline.headline,
-    thirdPartyRequests: run.counts.thirdPartyRequests,
-    cataloguedServiceRequests: run.counts.knownTrackerRequests,
-    trackerRequests: trackingServiceRequests(run.evidence),
-    thirdPartyCookies: run.counts.thirdPartyCookies,
-    // Derived through the loader's own gate, never restated here: this is the
-    // rule that decides whether a Shields delta may reach the homepage
-    // medians, the category rollups, and the researcher export.
-    shieldsThirdPartyChange: directoryShieldsThirdPartyChange(view),
-    category: "contract-matrix",
-    categoryLabel: "Contract matrix",
-    scannedAt: view.scannedAt ?? "",
-    reportType: view.reportType,
-    device: run.conditions.viewport.isMobile ? "mobile" : "desktop",
-    gpcEnabled: run.conditions.gpcEnabled,
-    consentMode: run.conditions.consentMode,
-    consentClicks: consentClicksForView(view),
-    status: run.status,
-    runOutcome: run.quality.outcome,
-    reportHasSuccessfulLoad: successfulRuns.length > 0,
-    reportHasRequestCappedLoad: successfulRuns.some(runHitRequestRecordingCap),
-    requestEvidenceComplete: !familyCensoredOnRun(run, "requests"),
-    cookieEvidenceComplete: !familyCensoredOnRun(run, "cookies"),
-    capped: runHitRequestRecordingCap(run),
-    requestedUrl: run.conditions.requestedUrl,
-    finalUrl: run.conditions.finalUrl,
-    schemaVersion: artifact.stored.schemaVersion,
-    schemaRevision: view.revision,
-    schemaOrigin: view.origin,
-    limited: view.limited,
-    ...corpusExportMetadataForView(view),
-    ...(arms && view.comparison
-      ? {
-          comparisonType: view.comparison.axis ?? (view.comparison.temporalPair ? "temporal" : "custom")
-        }
-      : {})
   };
 }
 
@@ -317,7 +249,14 @@ test("every active r2 producer lane survives managed reading, rendering, provena
     );
     assert.notEqual(historyCohort, null, `${lane.name} must identify a supported request-history cohort`);
 
-    const entry = directoryEntry(artifact);
+    const entry = directoryEntryForView(artifact.reportId, artifact.stored.schemaVersion, artifact.loaded.view, [
+      { domain: run.domain, id: "contract-matrix", label: "Contract matrix" }
+    ]);
+    assert.equal(entry.id, artifact.reportId);
+    assert.equal(entry.category, "contract-matrix");
+    assert.equal(entry.schemaVersion, 2);
+    assert.equal(entry.schemaRevision, 2);
+    assert.equal(entry.thirdPartyRequests, run.counts.thirdPartyRequests);
     assert.equal(entry.producer, lane.observer, lane.name);
     assert.equal(entry.acquisition, lane.acquisition, lane.name);
     assert.equal(entryEligibleForCorpusRollups(entry), lane.corpusEligible, lane.name);
