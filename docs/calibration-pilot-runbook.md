@@ -269,6 +269,11 @@ review.
 
 ## 4. Reviewer dispatch (two labelers, one blind tiebreaker)
 
+Before dispatch, confirm each reviewer agrees to publish their GitHub login,
+votes, capture digests and digests of provenance text for every case. This
+includes the blind tiebreaker's unused votes. Keep the captures, worksheet,
+personal details and source notes private. Stop if anyone declines.
+
 Verify both labelers and the blind tiebreaker have never generated or held
 the reveal key. Stop on overlap and restart with independent reviewers.
 
@@ -501,11 +506,24 @@ authorization was closed under, checked by deriving its identity rather
 than by trusting the artifact's own claim. Point `--out-dir` at an empty
 directory: reveal writes are create-only, and a directory holding a
 previous reveal is refused before the key is read rather than after every
-envelope is open. Output:
-resolved-labels.json (a pure projection of the assembly bridge, carrying
-the authorized commitmentSetSha256) plus per-case adjudication artifacts
-for tiebreaker-resolved disagreements. Commit them beside the
-authorization.
+envelope is open. Inspect and commit the following files beside the
+authorization. Keep the fetched records, key, raw captures and worksheets
+out of Git.
+
+- `pilot-reviews.json` contains primary labels and their manifest rows,
+  the blind tiebreaker's votes, and each reviewer's evidence digest.
+  Provenance is stored as `sha256:` followed by the digest of the original
+  UTF-8 text, without an added newline. Manifest label digests cover the
+  public label bytes. A reviewer can check the commitments against their
+  private copy.
+- `adjudications/<caseId>.json` records each disagreement.
+- `resolved-labels.json` carries the authorized commitment set digest
+  and resolved cases. It is written last.
+
+Record the printed review and resolution digests separately. The carrier
+check replays the votes against the authorized roster and verifies the
+adjudication files. A successful replay establishes consistency. Only the
+original reveal can check that these votes came from the sealed envelopes.
 
 Review any shared-evidence warning privately before sizing. The reveal
 compares evidence digests within each case, including the tiebreaker.
@@ -553,6 +571,13 @@ with `derivedN: null` and the reason, rather than raised as an error: the
 one outcome that stops the study is the outcome it most needs on file.
 
 ## 8. Key destruction (operator, after the resolved artifacts are committed)
+
+Before retiring the key, check out the committed evidence in a clean tree.
+Compare both committed file digests to the recorded reveal output. Run the
+carrier check from step 2 and require the authorization and resolved labels
+in its output. Stop on missing evidence, a mismatch or an unresolved
+reviewer discrepancy. Retain the private material under its agreed policy
+until any discrepancy is resolved.
 
 ```bash
 shred -u /secure/offline/pilot-label-reveal-private.pem 2>/dev/null || \

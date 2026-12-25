@@ -29,6 +29,8 @@ import path from "node:path";
 const pathJoin = path.join;
 import {
   V4_PILOT_SIZING_KIND,
+  PILOT_REVIEWS_FILE,
+  verifyPilotReviewOutput,
   parseV4FrameTasksBytes,
   validateV4PilotLabelingAuthorization,
   validateV4ResolvedLabelsArtifact
@@ -61,7 +63,7 @@ export function hasPilotFrame({ rootDir, studyDir }) {
   if (!has(PILOT_FRAME_FILE)) {
     require_(!has(PILOT_CARRIER_FILE), `records a carrier but holds no ${PILOT_FRAME_FILE}`);
     if (studyDir.endsWith("-prevalence-pilot")) {
-      for (const name of [PILOT_TASKS_DIR, PILOT_AUTHORIZATION_FILE, PILOT_RESOLVED_LABELS_FILE, PILOT_SIZING_FILE]) {
+      for (const name of [PILOT_TASKS_DIR, PILOT_AUTHORIZATION_FILE, PILOT_RESOLVED_LABELS_FILE, PILOT_SIZING_FILE, PILOT_REVIEWS_FILE, "adjudications"]) {
         require_(!has(name), `holds ${name} without ${PILOT_FRAME_FILE}`);
       }
     }
@@ -278,18 +280,15 @@ export function verifyPilotCarrier({ rootDir, studyDir, upstreamRef = "origin/ma
     JSON.stringify(onDisk) === JSON.stringify(expected),
     `the tasks directory does not match the frame's cases: ${JSON.stringify(onDisk.filter((name) => !expected.includes(name)))} unnamed`
   );
-  // 7. THE COMMITTED EVIDENCE CHAIN, when it exists. The close, reveal, and
-  //    sizing artifacts each say their anchor is the repository commit "via
-  //    PR and CI", and until now no CI step read any of them. Each is bound to
-  //    the bytes of the step before it, so the chain is checkable from the
-  //    committed tree alone: frame -> authorization -> resolved labels ->
-  //    sizing. Absent artifacts are simply steps not yet taken.
+  // The offline gate checks the committed artifacts in order, from frame to
+  // authorization, individual reviews, adjudications, resolution and sizing.
+  let authorization;
   const chain = { authorization: null, resolvedLabels: null, sizing: null };
   const frameDigest = sha256Hex(frameBytes);
   const authorizationPath = path.join(rootDir, studyDir, PILOT_AUTHORIZATION_FILE);
   if (existsSync(authorizationPath)) {
     const bytes = readFileSync(authorizationPath, "utf8");
-    const authorization = validateV4PilotLabelingAuthorization(JSON.parse(bytes));
+    authorization = validateV4PilotLabelingAuthorization(JSON.parse(bytes));
     require_(
       authorization.frameTasksSha256 === frameDigest,
       `${PILOT_AUTHORIZATION_FILE} binds frame ${authorization.frameTasksSha256}, not the committed frame ${frameDigest}`
@@ -341,7 +340,22 @@ export function verifyPilotCarrier({ rootDir, studyDir, upstreamRef = "origin/ma
         JSON.stringify(frameTasks.cases.map((frameCase) => frameCase.caseId)),
       `${PILOT_RESOLVED_LABELS_FILE} does not resolve exactly the frame's cases, in the frame's order`
     );
-    chain.resolvedLabels = { sha256: sha256Hex(bytes), cases: resolved.cases };
+    const reviewsPath = path.join(rootDir, studyDir, PILOT_REVIEWS_FILE);
+    require_(existsSync(reviewsPath), `missing ${PILOT_REVIEWS_FILE} for resolved labels`);
+    const reviews = readFileSync(reviewsPath, "utf8");
+    verifyPilotReviewOutput({ frameTasks, authorization, reviews, resolvedBytes: bytes });
+    const dir = path.join(rootDir, studyDir, "adjudications");
+    const cited = resolved.cases.filter(entry => entry.adjudicationSha256 !== null);
+    const files = existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : [];
+    require_(files.length === cited.length && files.every(file => file.isFile()),
+      "adjudications must contain exactly the cited case files");
+    for (const entry of cited) {
+      const name = `${entry.caseId}.json`;
+      require_(files.some(file => file.name === name) &&
+        sha256Hex(readFileSync(path.join(dir, name))) === entry.adjudicationSha256,
+        `missing or altered adjudication for ${entry.caseId}`);
+    }
+    chain.resolvedLabels = { sha256: sha256Hex(bytes), reviewsSha256: sha256Hex(reviews), cases: resolved.cases };
   }
   const sizingPath = path.join(rootDir, studyDir, PILOT_SIZING_FILE);
   if (existsSync(sizingPath)) {
@@ -394,6 +408,12 @@ export function verifyPilotCarrier({ rootDir, studyDir, upstreamRef = "origin/ma
       arithmeticVerifiedHere: false,
       poolVerifiedHere: false
     };
+  }
+
+  if (!chain.resolvedLabels) {
+    for (const file of [PILOT_REVIEWS_FILE, "adjudications"]) {
+      require_(!existsSync(path.join(rootDir, studyDir, file)), `${file} without ${PILOT_RESOLVED_LABELS_FILE}`);
+    }
   }
 
   return {

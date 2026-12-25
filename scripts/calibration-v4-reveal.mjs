@@ -10,9 +10,9 @@
  * fetcher at close time and are read in lexicographic filename order, the
  * same order the close froze.
  *
- * Output: the resolved-labels artifact (a pure projection of the
- * assembly bridge) plus one adjudication artifact per tiebreaker-resolved
- * case, all create-only.
+ * Output includes public review records, adjudications for all disagreements
+ * and the resolved labels, created last so an interruption cannot leave a
+ * ready-to-size result with missing review evidence.
  *
  *   CALIBRATION_LABEL_REVEAL_PRIVATE_KEY=... \
  *   node scripts/calibration-v4-reveal.mjs \
@@ -27,7 +27,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { calibrationLabelPublicKeyIdentity } from "./calibration-label-source-envelope-lib.mjs";
 import {
-  buildV4ResolvedLabelsArtifact,
+  PILOT_REVIEWS_FILE,
+  buildPilotReviewOutput,
   parseV4FrameTasksBytes,
   requireApprovedCensoringPolicyAssignments,
   requireFrameMatchesApprovedArtifact,
@@ -35,7 +36,7 @@ import {
 } from "./calibration-v4-ceremony-lib.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-import { canonicalPrettyJson } from "./calibration-study-lib.mjs";
+import { canonicalPrettyJson, sha256Hex } from "./calibration-study-lib.mjs";
 
 const USAGE =
   "usage: calibration-v4-reveal.mjs --frame-tasks <frame-tasks.json> --tasks-dir <dir> --authorization <pilot-labeling-authorization.json> --commitments-dir <dir> --out-dir <dir>";
@@ -97,7 +98,7 @@ const outDir = values.get("--out-dir");
 // write below fail. Discovering that after the key has been read and every
 // envelope opened costs the plaintext its secrecy for nothing, and invites a
 // retry that starts by reading the key again.
-for (const existing of ["resolved-labels.json", "adjudications"]) {
+for (const existing of ["resolved-labels.json", "adjudications", PILOT_REVIEWS_FILE]) {
   if (existsSync(path.join(outDir, existing))) {
     fail(
       `--out-dir already contains ${existing}; reveal writes are create-only. Point --out-dir at an empty directory rather than deleting a previous reveal's evidence.`
@@ -168,14 +169,14 @@ for (const [caseId, byDigest] of byCase) {
   }
 }
 
-const resolved = buildV4ResolvedLabelsArtifact({
+const resolved = buildPilotReviewOutput({
   frameTasks,
   labelerBatches: revealed.labelerBatches,
   tiebreakerBatch: revealed.tiebreakerBatch,
   commitmentSetSha256: revealed.commitmentSetSha256
 });
 mkdirSync(outDir, { recursive: true, mode: 0o700 });
-writeFileSync(path.join(outDir, "resolved-labels.json"), resolved.text, {
+writeFileSync(path.join(outDir, PILOT_REVIEWS_FILE), resolved.reviews, {
   flag: "wx",
   mode: 0o600
 });
@@ -192,6 +193,7 @@ for (const [caseId, entry] of resolved.bridgeCases) {
   );
   adjudications += 1;
 }
+writeFileSync(path.join(outDir, "resolved-labels.json"), resolved.text, { flag: "wx", mode: 0o600 });
 console.log(
-  `revealed ${revealed.labelerBatches.length} labeler batches plus the tiebreaker; resolved ${resolved.artifact.cases.length} cases (${adjudications} tiebreaker adjudications); resolved-labels sha256 ${resolved.sha256}`
+  `revealed ${revealed.labelerBatches.length} labeler batches plus the tiebreaker; resolved ${resolved.artifact.cases.length} cases (${adjudications} tiebreaker adjudications); resolved-labels sha256 ${resolved.sha256}; reviews sha256 ${sha256Hex(resolved.reviews)}`
 );

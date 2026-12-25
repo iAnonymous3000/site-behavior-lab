@@ -425,6 +425,24 @@ if ((match = /actions\\/runs\\/(\\d+)$/.exec(endpoint))) {
   assert.match(reveal.stdout, new RegExp(`resolved ${CASES} cases`));
   const resolved = JSON.parse(readFileSync(path.join(revealDir, "resolved-labels.json"), "utf8"));
   assert.equal(resolved.cases.length, CASES);
+  const reviewsText = readFileSync(path.join(revealDir, "pilot-reviews.json"), "utf8");
+  assert.ok(!reviewsText.includes("ceremony@"), "free-text provenance must stay private");
+  const reviews = JSON.parse(reviewsText);
+  assert.equal(reviews.resolvedLabelsSha256, sha(canonicalPrettyJson(resolved)));
+  assert.equal(reviews.cases.length, CASES);
+  assert.equal(readdirSync(path.join(revealDir, "adjudications")).length, 5);
+  for (const [i, row] of reviews.cases.entries()) {
+    const votes = [...row.labels, row.tiebreaker];
+    assert.equal(votes.length, 3);
+    for (const [j, { actor, present }] of reviewers.slice(0, 3).entries()) {
+      const vote = votes[j];
+      assert.equal(vote.labelerId, `github-${actor}`);
+      assert.equal(vote.value, i < present ? "present" : "absent");
+      assert.equal(vote.evidence.sha256, sha(`capture:${actor}:${caseIds[i]}`));
+      assert.equal(vote.evidence.provenance, `sha256:${sha("ceremony@" + actor)}`);
+      if (j < 2) assert.equal(row.manifest.labels[j].labelSha256, sha(canonicalPrettyJson(vote)));
+    }
+  }
 
   const sizing = run(world, [
     "calibration-v4-pilot-sizing.mjs",

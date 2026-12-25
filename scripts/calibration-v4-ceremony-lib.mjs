@@ -922,6 +922,78 @@ export function buildV4ResolvedLabelsArtifact({
   return { artifact, text, sha256: sha256Hex(text), bridgeCases };
 }
 
+// Keep individual votes and capture digests after key destruction. Provenance is
+// free text, so publish only its digest. Rebuild the manifest over these exact
+// public labels. The encrypted inputs and original capture bytes stay private.
+export const PILOT_REVIEWS_FILE = "pilot-reviews.json";
+
+export function buildPilotReviewOutput({ frameTasks, labelerBatches, tiebreakerBatch, commitmentSetSha256 }) {
+  const protect = ({ labelerId, batch }) => ({
+    labelerId,
+    batch: padV4LabelBatch({
+      ...batch,
+      cases: batch.cases.map(({ caseId, value, evidence }) => ({
+        caseId, value,
+        evidence: { sha256: evidence.sha256, provenance: `sha256:${sha256Hex(evidence.provenance)}` }
+      }))
+    }, frameTasks)
+  });
+  return renderPilotReviews({
+    frameTasks, commitmentSetSha256,
+    labelerBatches: labelerBatches.map(protect), tiebreakerBatch: protect(tiebreakerBatch)
+  });
+}
+
+function renderPilotReviews(input) {
+  const resolved = buildV4ResolvedLabelsArtifact(input);
+  const { tiebreakerBatch } = input;
+  const reviews = canonicalPrettyJson({
+    schemaVersion: 1,
+    artifactKind: "site-behavior-calibration-pilot-reviews",
+    resolvedLabelsSha256: resolved.sha256,
+    cases: Array.from(resolved.bridgeCases.values(), ({ artifacts }, i) => ({
+      manifest: artifacts.manifestRow,
+      labels: artifacts.labels.map(label => label.artifact),
+      tiebreaker: { labelerId: tiebreakerBatch.labelerId, ...tiebreakerBatch.batch.cases[i] }
+    }))
+  });
+  return { ...resolved, reviews };
+}
+
+// Replay resolution using the authorized reviewers, in the original order.
+// Equality checks every public label, manifest digest, tie and resolved value.
+// Authentication of the sealed source itself still belongs to the reveal.
+export function verifyPilotReviewOutput({ frameTasks, authorization, reviews, resolvedBytes }) {
+  const rows = JSON.parse(reviews)?.cases;
+  require(Array.isArray(rows) && rows.length === frameTasks.cases.length, "pilot reviews must cover the frame");
+  const { authenticatedCommitments, commitmentSetSha256, frameTasksSha256 } = authorization;
+  const batchFor = ({ actor, role }, index) => ({
+    labelerId: `github-${actor}`,
+    batch: padV4LabelBatch({
+      schemaVersion: V4_LABEL_BATCH_SCHEMA_VERSION,
+      artifactKind: V4_LABEL_BATCH_KIND,
+      role,
+      studyId: frameTasks.studyId,
+      detector: frameTasks.detector,
+      candidateCommit: frameTasks.candidateCommit,
+      referenceProtocolId: frameTasks.referenceProtocolId,
+      frameTasksSha256,
+      cases: rows.map(row => {
+        const vote = role === "labeler" ? row?.labels?.[index] : row?.tiebreaker;
+        require(/^sha256:[a-f0-9]{64}$/.test(vote?.evidence?.provenance ?? ""), "pilot review needs a provenance digest");
+        return { caseId: vote.caseId, value: vote.value, evidence: vote.evidence };
+      })
+    }, frameTasks)
+  });
+  const rebuilt = renderPilotReviews({
+    frameTasks, commitmentSetSha256,
+    labelerBatches: authenticatedCommitments.filter(entry => entry.role === "labeler").map(batchFor),
+    tiebreakerBatch: batchFor(authenticatedCommitments.find(entry => entry.role === "tiebreaker"))
+  });
+  require(rebuilt.reviews === reviews && rebuilt.text === resolvedBytes,
+    "pilot reviews disagree with the authorized roster, manifest or resolved labels");
+}
+
 export function validateV4ResolvedLabelsArtifact(value) {
   require(isRecord(value), "resolved labels artifact must be a record");
   const keys = [

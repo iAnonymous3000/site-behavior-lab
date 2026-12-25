@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildV4FrameTasksArtifact,
   buildV4PilotLabelingAuthorization,
-  buildV4ResolvedLabelsArtifact,
+  buildPilotReviewOutput,
   computeV4PilotSizingArtifact,
   sealV4LabelBatch
 } from "./calibration-v4-ceremony-lib.mjs";
@@ -426,7 +426,7 @@ test("the committed evidence chain is verified, and each link must name the one 
         // all-absent boundary.
         cases: world.candidates.map((entry, index) => ({
           caseId: entry.caseId,
-          value: index < 25 ? "present" : "absent",
+          value: index < (actor === "bob" ? 30 : 25) ? "present" : "absent",
           evidence: { sha256: sha(`capture:${actor}:${entry.caseId}`), provenance: `fixture@${actor}` }
         }))
       },
@@ -528,7 +528,7 @@ test("the committed evidence chain is verified, and each link must name the one 
     batch: made[actor].batch
   }));
   const tiebreakerBatch = { labelerId: "github-carol", batch: made.carol.batch };
-  const resolvedBuilt = buildV4ResolvedLabelsArtifact({
+  const resolvedBuilt = buildPilotReviewOutput({
     frameTasks,
     labelerBatches,
     tiebreakerBatch,
@@ -536,6 +536,28 @@ test("the committed evidence chain is verified, and each link must name the one 
   });
   const resolved = resolvedBuilt.artifact;
   write(world.root, `${STUDY_DIR}/resolved-labels.json`, resolvedBuilt.text);
+  assert.throws(() => verify(world), /missing pilot-reviews/);
+  const reviewsPath = `${STUDY_DIR}/pilot-reviews.json`;
+  write(world.root, reviewsPath, resolvedBuilt.reviews);
+  assert.throws(() => verify(world), /adjudications must contain/);
+  let cited = 0;
+  for (const [caseId, { artifacts }] of resolvedBuilt.bridgeCases) {
+    if (!artifacts.adjudication) continue;
+    const file = `${STUDY_DIR}/adjudications/${caseId}.json`;
+    const bytes = canonicalPrettyJson(artifacts.adjudication.artifact);
+    write(world.root, file, bytes);
+    if (++cited === 5) {
+      write(world.root, file, bytes + "\n");
+      assert.throws(() => verify(world), /altered adjudication/);
+      write(world.root, file, bytes);
+    }
+  }
+  assert.equal(cited, 5);
+  const bad = JSON.parse(resolvedBuilt.reviews);
+  bad.cases[0].labels[0].evidence.sha256 = sha("another capture");
+  write(world.root, reviewsPath, canonicalPrettyJson(bad));
+  assert.throws(() => verify(world), /pilot reviews disagree/);
+  write(world.root, reviewsPath, resolvedBuilt.reviews);
   const withLabels = verify(world);
   assert.equal(withLabels.chain.resolvedLabels.sha256, sha(resolvedBuilt.text));
 
