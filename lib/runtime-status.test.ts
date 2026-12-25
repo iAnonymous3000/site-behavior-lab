@@ -613,7 +613,8 @@ test("runtimeStatus exposes Node-only durable-job readiness without claiming edg
 
   const shortCountSurvival = await runtimeStatus(loadedAdblock);
   assert.equal(shortCountSurvival.status, "degraded");
-  assert.equal(shortCountSurvival.scansAvailable, false);
+  assert.equal(shortCountSurvival.scansAvailable, true);
+  assert.equal(shortCountSurvival.checks.v3Readiness, "ready");
   assert.equal(
     shortCountSurvival.checks.durableJobs.reasons?.some(
       (reason) => reason.includes(REPORT_MIN_SURVIVAL_MS_ENV) && reason.includes("4500000")
@@ -625,7 +626,8 @@ test("runtimeStatus exposes Node-only durable-job readiness without claiming edg
   process.env[REPORT_MAX_AGE_DAYS_ENV] = "0.01";
   const shortAgeSurvival = await runtimeStatus(loadedAdblock);
   assert.equal(shortAgeSurvival.status, "degraded");
-  assert.equal(shortAgeSurvival.scansAvailable, false);
+  assert.equal(shortAgeSurvival.scansAvailable, true);
+  assert.equal(shortAgeSurvival.checks.v3Readiness, "ready");
   assert.equal(
     shortAgeSurvival.checks.durableJobs.reasons?.some((reason) => reason.includes(REPORT_MAX_AGE_DAYS_ENV)),
     true
@@ -719,7 +721,8 @@ test("runtimeStatus fails durable-job readiness closed when requested prerequisi
   const status = await runtimeStatus(loadedAdblock);
 
   assert.equal(status.status, "degraded");
-  assert.equal(status.scansAvailable, false);
+  assert.equal(status.scansAvailable, true);
+  assert.equal(status.checks.v3Readiness, "ready");
   assert.equal(status.checks.durableJobs.requested, true);
   assert.equal(status.checks.durableJobs.enabled, false);
   assert.equal(status.checks.durableJobs.readiness, "misconfigured");
@@ -735,7 +738,8 @@ test("runtimeStatus reports an invalid durable-job flag as misconfigured, not en
 
   const status = await runtimeStatus(loadedAdblock);
 
-  assert.equal(status.scansAvailable, false);
+  assert.equal(status.scansAvailable, true);
+  assert.equal(status.checks.v3Readiness, "ready");
   assert.deepEqual(status.checks.durableJobs, {
     requested: true,
     enabled: false,

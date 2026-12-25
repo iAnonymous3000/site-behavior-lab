@@ -633,7 +633,6 @@ test("Worker health performs the edge key upgrade and fail-closed downgrade", as
     2,
     "both the durable encryption key and coordinator token must reject synthetic-monitor reuse"
   );
-  assert.match(source, /health\.scansAvailable = false/);
   assert.match(source, /readiness: "misconfigured"/);
   assert.match(source, /enabled in the Node scanner but disabled at the edge/);
   assert.doesNotMatch(

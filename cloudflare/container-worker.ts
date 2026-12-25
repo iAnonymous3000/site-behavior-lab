@@ -4005,7 +4005,6 @@ async function patchHealthResponse(response: Response, env: Env, signal?: AbortS
       }
       if (durableJobs.check.readiness === "misconfigured") {
         health.status = "degraded";
-        health.scansAvailable = false;
         health.warnings = [
           ...(Array.isArray(health.warnings) ? health.warnings : []),
           ...durableJobs.reasons

@@ -294,7 +294,8 @@ export async function runtimeStatus(
     warnings.push("Brave Shields classification is unavailable; tracker labels use the curated catalog only.");
   }
 
-  const scansAvailable = kernelAvailable && durableJobs.check.readiness !== "misconfigured" && canSave;
+  // The retired queue can still warn operators. Live v3 never uses it.
+  const scansAvailable = kernelAvailable && canSave;
   const v3Degraded = configurationWarnings.length > 0 || !adblock.active || v3Maintenance.seedHydration === "incomplete" ||
     v3Maintenance.cleanup.consecutiveFailures >= 2 || v3Maintenance.cleanup.lastDelete === "failed";
   if (v3Maintenance.cleanup.lastDelete === "failed") {

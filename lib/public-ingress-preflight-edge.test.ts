@@ -156,6 +156,21 @@ test("the production Worker refuses a client past the ingress preflight ceiling 
     assert.equal(replaced.scansAvailable, true);
     assert.equal(replaced.checks.v3Readiness, "ready");
 
+    const retired = await mf!.dispatchFetch("https://scanner.invalid/api/health", {
+      headers: { "cf-connecting-ip": "203.0.113.26", "x-harness-scan-config": "retired-jobs" }
+    });
+    const warning = await retired.json() as {
+      status: string; scansAvailable: boolean;
+      checks: { durableJobs: { readiness: string; retired: boolean }; v3Readiness: string };
+      warnings: string[];
+    };
+    assert.equal(warning.status, "degraded");
+    assert.equal(warning.checks.durableJobs.retired, true);
+    assert.equal(warning.checks.durableJobs.readiness, "misconfigured");
+    assert.ok(warning.warnings.some(message => message.includes("Durable scan jobs")));
+    assert.equal(warning.scansAvailable, true);
+    assert.equal(warning.checks.v3Readiness, "ready");
+
     const health = async (index: number) => mf!.dispatchFetch(
       "https://scanner.invalid/" + (index % 2 ? "%61pi/health/" : "api/health"),
       { method: index % 2 ? "HEAD" : "GET", headers: { "cf-connecting-ip": "203.0.113.23" } }
