@@ -4401,12 +4401,16 @@ export function createCloudflareStagingTeardownAdapter({
       // expected component immediately before the first destructive request.
       const freshDns = await dnsObservation(target, logicalName, "remove-check");
       const scanner = target.hostname === STAGING_SCANNER_HOST;
-      if (scanner) {
-        requireValue(
-          serializeCanonicalEvidence(freshDns.externalIds) === serializeCanonicalEvidence(externalIds),
-          "scanner ingress changed since the reviewed inventory"
-        );
-      }
+      // A pack already retiring at review may complete independently. Every
+      // other reviewed component must still be present before the first write.
+      const alreadyRetiring = target.certificatePack?.status === "pending_deletion";
+      const expectedIds = alreadyRetiring && !freshDns.components.certificatePresent
+        ? externalIds.filter((id) => id !== `certificate-pack:${target.certificatePackId}`)
+        : externalIds;
+      requireValue(
+        serializeCanonicalEvidence(freshDns.externalIds) === serializeCanonicalEvidence(expectedIds),
+        `${scanner ? "scanner" : "watch"} ingress changed since the reviewed inventory`
+      );
       if (freshDns.components.route !== null) {
         // The read-only account inventory and the zone writer must agree.
         // On an ambiguous response stop for a fresh capture, never retry a DELETE.
@@ -4550,19 +4554,18 @@ export function createCloudflareStagingTeardownAdapter({
           acceptedStatuses: [200, 404]
         });
         let certificateDeleted = certificateBeforeDelete.status === 404;
+        requireValue(
+          !certificateDeleted || domainRemovedByThisSession || alreadyRetiring,
+          `${logicalName} dedicated certificate disappeared before deletion`
+        );
         let certificatePending = false;
         if (certificateBeforeDelete.status === 200) {
-          const certificate = target.certificatePack?.status === "pending_deletion"
-            ? terminalCertificateFacts(
-                responseResult(certificateBeforeDelete, `${logicalName} dedicated certificate pre-delete check`),
-                target,
-                logicalName
-              )
-            : certificateFacts(
-                responseResult(certificateBeforeDelete, `${logicalName} dedicated certificate pre-delete check`),
-                target,
-                logicalName
-              );
+          const pack = responseResult(certificateBeforeDelete, `${logicalName} dedicated certificate pre-delete check`);
+          const retiringAfterDetach = domainRemovedByThisSession &&
+            (pack?.status === "pending_deletion" || pack?.status === "deleted");
+          const certificate = alreadyRetiring || retiringAfterDetach
+            ? terminalCertificateFacts(pack, target, logicalName)
+            : certificateFacts(pack, target, logicalName);
           certificateDeleted = certificate.status === "deleted";
           certificatePending = certificate.status === "pending_deletion";
           if (!certificateDeleted && !certificatePending) {

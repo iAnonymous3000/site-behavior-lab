@@ -7263,3 +7263,48 @@ test("an unrecognized wildcard cannot prove a staging bucket free of other write
     assert.ok(provider.calls.every(({ method }) => method === "GET"));
   }
 });
+
+test("watch ingress cannot take credit for a missing component before its first deletion", async () => {
+  for (const missing of ["domain", "record", "pack", "all"]) {
+    const target = targetManifest();
+    const watch = target.cloudflare.dns[1];
+    const provider = fixtureProvider(target);
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    const before = await adapter.observe(watch.logicalName, { phase: "before" });
+    if (missing === "domain" || missing === "all") provider.state.domains.delete(watch.workerDomainId);
+    if (missing === "record" || missing === "all") provider.state.dnsRecords.delete(watch.dnsRecords[0].id);
+    if (missing === "pack" || missing === "all") provider.state.certificates.delete(watch.certificatePackId);
+    await assert.rejects(adapter.remove(watch.logicalName, before.externalIds), /ingress changed/);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
+test("only an observed domain detach can account for a newly retiring watch pack", async () => {
+  for (const status of ["pending_deletion", "deleted", "missing", "wrong-host"]) {
+    const target = targetManifest();
+    const watch = target.cloudflare.dns[1];
+    const provider = fixtureProvider(target, { cascadeDns: true, certificatePollsBeforeDeleted: 1 });
+    const adapter = cloudflareFixtureAdapter(target, {
+      fetch: async (input, init) => {
+        const response = await provider.fetch(input, init);
+        if (init.method === "DELETE" && new URL(input).pathname.endsWith("/domains/" + watch.workerDomainId)) {
+          const pack = provider.state.certificates.get(watch.certificatePackId);
+          if (status === "missing") provider.state.certificates.delete(watch.certificatePackId);
+          else if (status === "wrong-host") {
+            pack.status = "deleted";
+            pack.hosts = ["another.example.test"];
+          } else pack.status = status;
+        }
+        return response;
+      }
+    });
+    const before = await adapter.observe(watch.logicalName, { phase: "before" });
+    const removal = adapter.remove(watch.logicalName, before.externalIds);
+    if (status === "wrong-host") await assert.rejects(removal, /hosts|hostname/);
+    else {
+      await removal;
+      assert.equal((await adapter.observe(watch.logicalName, { phase: "after" })).state, "absent");
+    }
+    assert.equal(provider.calls.filter(({ method }) => method === "DELETE").length, 1);
+  }
+});

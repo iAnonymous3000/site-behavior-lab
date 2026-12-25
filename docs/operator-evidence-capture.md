@@ -1211,7 +1211,9 @@ Storage Bucket Item Write`; account and wildcard resource selectors are
 refused.
 
 Only the watch target can include a custom domain. It must pin its generated
-Advanced Certificate pack because detaching the domain leaves that pack. A
+Advanced Certificate pack. Detaching the domain can remove the pack, start
+its removal or leave it in place. Verify the exact pack after detaching and
+never send another delete for a pack already being removed. A
 certificate pack may be named only when it is type `advanced`, its exact host
 set is the single corresponding staging hostname, every nested certificate has
 that same exact host set, and its explicit projection hashes to
@@ -1248,7 +1250,10 @@ and dedicated certificate pack. After a detach, fresh capture sets
 A pack already in `pending_deletion` remains a recoverable present
 component. The runtime verifies its captured projection and resumes bounded
 convergence without a second DELETE. A terminal `deleted` pack is absent from a
-new capture.
+new capture. All reviewed hostname components must still be present before
+the first mutation, except a pack that was already pending deletion at
+review. For that pack the receipt records completion of an existing removal,
+which may involve no new delete request.
 
 Keep capture, seal, verification, protected-environment upload, and local
 destruction inside the disposable subshell below. The sealed JSON reaches
