@@ -187,7 +187,9 @@ test("the PDF route is an API route, so the static export drops it with the rest
   );
   const contents = source(route);
   assert.match(contents, /export const runtime = "nodejs"/, "rendering needs the Node runtime, not the edge");
-  assert.match(contents, /assertReportReadRateLimit/, "rendering costs a browser tab and must be rate limited");
+  const charge = contents.indexOf("assertReportReadRateLimit(clientKey);");
+  const read = contents.indexOf("readStoredReportForId(id)");
+  assert.ok(charge >= 0 && charge < read, "limit PDF requests before reading the report");
   assert.match(
     contents,
     /x-robots-tag/,

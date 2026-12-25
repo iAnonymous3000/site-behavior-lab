@@ -78,11 +78,11 @@ test("constantTimeEqual compares by value", async () => {
 test("assertTurnstileToken requires a token and honors the siteverify result", async () => {
   await assert.rejects(
     () => assertTurnstileToken({ secret: "k", token: "", fetchImpl: okFetch(true) }),
-    (error: unknown) => error instanceof EdgeScanGateError && error.status === 400
+    (error: unknown) => error instanceof EdgeScanGateError && error.status === 400 && error.failureCause === "challenge-required"
   );
   await assert.rejects(
     () => assertTurnstileToken({ secret: "k", token: "t", fetchImpl: okFetch(false) }),
-    (error: unknown) => error instanceof EdgeScanGateError && error.status === 403
+    (error: unknown) => error instanceof EdgeScanGateError && error.status === 403 && error.failureCause === "challenge-required"
   );
   await assert.doesNotReject(() => assertTurnstileToken({ secret: "k", token: "t", fetchImpl: okFetch(true) }));
 });

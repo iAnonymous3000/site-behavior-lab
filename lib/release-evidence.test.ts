@@ -835,7 +835,7 @@ async function makeFixture(
       path.join(root, "docs", "release-receipts", receipt.version, "release-receipt.json"),
       `${JSON.stringify({
         version: receipt.version,
-        releaseDate: receipt.date,
+        release: { releaseDate: receipt.date },
         artifacts: []
       })}\n`
     );

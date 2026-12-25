@@ -22,7 +22,7 @@ test("reader-facing report surfaces format canonical redaction tokens", () => {
   const insights = source("lib/report-insights.ts");
   const csv = source("lib/csv-export.ts");
 
-  assert.match(requestTable, /displayPublicUrl\(request\.url\)/);
+  assert.match(requestTable, /data-label="URL">\s*\{displayPublicUrl\(request\.url\)\}\s*<\/td>/);
   assert.doesNotMatch(requestTable, />\{request\.url\}</);
   assert.match(header, /displayPublicUrl\(run\.conditions\.finalUrl\)/);
   assert.doesNotMatch(header, />\{run\.conditions\.finalUrl\}</);

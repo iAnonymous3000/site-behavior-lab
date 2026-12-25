@@ -53,6 +53,15 @@ test("the R2 delete canary fails closed when deletion cannot be proven", async (
   assert.deepEqual(bucket.operations.map((entry) => entry.action), ["put", "get", "delete"]);
 });
 
+test("a successful delete response does not prove removal when a head check still finds the canary", async () => {
+  const bucket = memoryBucket({ silentDelete: true });
+  await assert.rejects(
+    runR2DeleteCanary(bucket.api, { now: () => FIXED_NOW, randomUUID: () => FIXED_UUID }),
+    /still existed after deletion/
+  );
+  assert.equal(bucket.objects.size, 1);
+  assert.deepEqual(bucket.operations.map(entry => entry.action), ["put", "get", "delete", "head"]);
+});
 test("callers cannot redirect the R2 delete canary into a report prefix", async () => {
   const bucket = memoryBucket();
 
@@ -79,7 +88,7 @@ test("an invalid random identifier is rejected before R2 is touched", async () =
   assert.deepEqual(bucket.operations, []);
 });
 
-function memoryBucket(options: { corruptReadback?: boolean; failDelete?: boolean } = {}) {
+function memoryBucket(options: { corruptReadback?: boolean; failDelete?: boolean; silentDelete?: boolean } = {}) {
   const objects = new Map<string, string>();
   const operations: Array<{ action: "put" | "get" | "delete" | "head"; key: string }> = [];
   const api: R2DeleteCanaryBucket = {
@@ -99,7 +108,7 @@ function memoryBucket(options: { corruptReadback?: boolean; failDelete?: boolean
     async delete(key) {
       operations.push({ action: "delete", key });
       if (options.failDelete) throw new Error("delete failed");
-      objects.delete(key);
+      if (!options.silentDelete) objects.delete(key);
     },
     async head(key) {
       operations.push({ action: "head", key });

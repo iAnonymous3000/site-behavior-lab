@@ -83,7 +83,7 @@ const FIXTURE_BODY = `<body>
         <h3 class="visually-hidden print-text-equivalent" id="mapheading">Relationships shown in the attribution map</h3>
         <ol class="visually-hidden print-text-equivalent" id="maplist"><li>3 requests to example.test</li></ol>
       </section>
-      <p class="print-only" id="armprint">Evidence below is from the baseline visit.</p>
+      <p class="print-only" id="filterprint">This request log is filtered.</p>
       <div class="evidence-bar" id="evidencebar"><div class="arm-switcher" id="armswitcher"><span>Evidence shown:</span><button class="arm-option">Baseline</button></div></div>
       <div class="evidence-receipt-links" id="receiptlinks"><a href="#">Open report JSON</a></div>
       <a href="#">Source<span class="visually-hidden" id="newtab"> (opens in a new tab)</span></a>
@@ -155,7 +155,7 @@ const PROBED_IDS = [
   "live",
   "footerlinks",
   "caveat",
-  "armprint",
+  "filterprint",
   "evidencebar",
   "armswitcher",
   "printfooter"
@@ -227,7 +227,7 @@ test("evidence and its qualifications survive onto paper", () => {
 
   // Every table below the switcher shows one arm. Paper cannot switch, so it
   // has to say which arm it is showing and that the other is absent.
-  assert.equal(visible.armprint, true, "a printed comparison must name the arm it shows");
+  assert.equal(visible.filterprint, true, "paper must retain print-only warnings");
 });
 
 test("controls and screen-reader scaffolding stay off paper", () => {
@@ -249,7 +249,7 @@ test("controls and screen-reader scaffolding stay off paper", () => {
   assert.equal(visible.chevron, false, "a disclosure chevron is decoration");
   assert.equal(visible.receiptlinks, false, "link buttons carry no text on paper");
   assert.equal(visible.footerlinks, false, "footer navigation is not evidence");
-  assert.equal(visible.armswitcher, false, "the arm switcher is a control; its print-only replacement carries the fact");
+  assert.equal(visible.armswitcher, false, "the visit switcher is a screen control");
   assert.equal(visible.evidencebar, false, "the sticky wrapper must not cover evidence in browser print");
   // The attribution map's interactive layer. Its relationship list, which is
   // marked print-text-equivalent, is what carries those relationships onto
@@ -333,16 +333,21 @@ test("the fixture exercises every report-page class the print block hides", () =
 test("printing resolves the ink palette whatever theme the reader is in", async () => {
   const page = await browser.newPage();
   try {
+    const fixture = `<!doctype html><html><head>${ROUTE_SHEETS.map(css => `<style>${css}</style>`).join("")}</head>
+      ${FIXTURE_BODY.replace("app-shell report-page-shell", "da app-shell report-page-shell")}</html>`;
     for (const colorScheme of ["light", "dark"] as const) {
       for (const dataTheme of [null, "dark", "light"] as const) {
         await page.emulateMedia({ media: "print", colorScheme });
-        await page.setContent(FIXTURE, { waitUntil: "load" });
+        await page.setContent(fixture, { waitUntil: "load" });
         const resolved = await page.evaluate((theme) => {
           if (theme) document.documentElement.dataset.theme = theme;
           else delete document.documentElement.dataset.theme;
           const style = getComputedStyle(document.documentElement);
           const read = (name: string) => style.getPropertyValue(name).trim();
           return {
+            paper: read("--a-paper"),
+            ink: read("--a-carbon"),
+            muted: read("--a-slate"),
             text: read("--text"),
             surface: read("--surface"),
             accentStrong: read("--accent-strong"),
@@ -352,6 +357,9 @@ test("printing resolves the ink palette whatever theme the reader is in", async 
         }, dataTheme);
         const where = `colorScheme=${colorScheme} data-theme=${dataTheme ?? "unset"}`;
 
+        assert.equal(resolved.paper, "#fff", `report paper (${where})`);
+        assert.equal(resolved.ink, "#000", `report ink (${where})`);
+        assert.equal(resolved.muted, "#333", `report secondary text (${where})`);
         assert.equal(resolved.text, "#000000", `body text must print as ink (${where})`);
         assert.equal(resolved.surface, "#ffffff", `surfaces must print as paper (${where})`);
 

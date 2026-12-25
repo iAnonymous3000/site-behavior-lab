@@ -1519,6 +1519,7 @@ async function main() {
     await page.waitForSelector(".visit-phase-evidence", { timeout: 10_000 });
     await assertNoHorizontalOverflow(page, "static mobile r2 report");
     await assertMinimumTargetSize(page.locator(".arm-option"), 44, "static mobile evidence switcher");
+    await assertPrintedComparisonVisit(page);
     await assertMinimumTargetSize(
       page.locator(".report-actions .secondary-button"),
       44,
@@ -2638,6 +2639,32 @@ async function expectText(locator, expected) {
     const excerpt = text && text.length > 1_000 ? `${text.slice(0, 500)} ... ${text.slice(-500)}` : (text ?? "");
     fail(`expected text "${expected}" was not found in ${JSON.stringify(excerpt)}`);
   }
+}
+
+async function assertPrintedComparisonVisit(page) {
+  const options = page.locator(".arm-switcher .arm-option");
+  if (await options.count() !== 2) fail("expected two visits in the expanded comparison");
+  const original = page.locator('.arm-switcher .arm-option[aria-pressed="true"]');
+  const previous = await original.innerText();
+  for (const arm of ["baseline", "variant"]) {
+    const option = options.nth(arm === "baseline" ? 0 : 1);
+    const name = (await option.textContent()).trim();
+    await option.click();
+    const notice = page.locator(`[data-evidence-arm="${arm}"] > [data-printed-visit="${arm}"]`);
+    await notice.waitFor({ state: "attached", timeout: 5000 });
+    if (await notice.isVisible()) fail("print-only visit label leaked onto the screen");
+    await page.emulateMedia({ media: "print" });
+    try {
+      await notice.waitFor({ state: "visible", timeout: 5000 });
+      await expectText(notice, `The tables below show the ${name} visit.`);
+      await expectText(notice, "The other visit’s tables are omitted");
+      if (await page.locator(".arm-switcher").isVisible()) fail("printed visit switcher should be hidden");
+    } finally {
+      await page.emulateMedia({ media: "screen" });
+    }
+  }
+  await options.filter({ hasText: previous }).click();
+  pass("browser printing names the selected comparison visit and discloses the omitted tables");
 }
 
 async function assertReportGeometry(page, label) {

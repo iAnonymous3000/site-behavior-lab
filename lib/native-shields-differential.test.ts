@@ -302,6 +302,8 @@ test("the status rule is one function, so builder and validator cannot disagree"
     { unparsableNetworkRecords: 1 },
     { unparsableNativeEvents: 1 },
     { droppedNativeEvents: 1 },
+    { droppedNetworkRequestRecords: 1 },
+    { proxyBlockedTargets: 1 },
     { proxyResourceLimitHit: true },
     { navigationCompleted: false },
     { engineLoaded: false }

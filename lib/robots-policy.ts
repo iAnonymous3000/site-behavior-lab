@@ -7,12 +7,12 @@ export function buildRobotsPolicy(staticExport: boolean, baseUrl: string) {
     };
   }
 
-  // Reports stay crawlable only so their page-level noindex policy can be
-  // read. The longer allow rule wins over the ordinary-route disallow.
+  // Both generations of share links must let a crawler read their page-level
+  // noindex. The longer allow rules win over the ordinary-route disallow.
   return {
     rules: {
       userAgent: "*",
-      allow: "/reports/",
+      allow: ["/reports/", "/v3/reports/"],
       disallow: "/"
     }
   };

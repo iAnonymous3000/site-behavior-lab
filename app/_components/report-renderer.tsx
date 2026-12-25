@@ -729,6 +729,11 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
 
   return (
     <section className={printComplete ? "print-visit" : undefined} data-evidence-arm={arm ?? "single"}>
+      {arm && !printComplete && (
+        <p className="print-only" data-printed-visit={arm}>
+          {`The tables below show the ${armDisplayLabel(reportView, arm)} visit. The other visit’s tables are omitted from this printout.`}
+        </p>
+      )}
       {printComplete && <header className="print-visit-heading">
         <h2>{arm ? armDisplayLabel(reportView, arm) : "Recorded visit"}: evidence</h2>
         <p>{displayedRun.startedAt ?? "Visit time not recorded"} · {runQualitySummary(displayedRun)}</p>
