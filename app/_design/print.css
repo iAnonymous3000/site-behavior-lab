@@ -9,8 +9,15 @@
  * drawn as a background prints only with print-color-adjust: exact.
  */
 
-/* Screen: paper's own pieces stay off the screen of a homepage result. */
 @media screen {
+  /* This navigation sits directly in the report's grid. The outer gutters
+     used by the main site can be wider than the report's margins. */
+  .da.printable-report .report-section-nav {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+
+  /* Keep paper-only rows off the screen of a homepage result. */
   .da .print-table-limits,
   .da .print-table-limit-row {
     display: none;

@@ -217,7 +217,7 @@ async function apiChecks() {
     gpcEnabled: true,
     consentMode: "observe"
   });
-  if (privateTarget.ok || !privateTarget.error.includes("Local and private")) {
+  if (privateTarget.ok || privateTarget.cause !== "private-target" || !privateTarget.error.includes("Local and private")) {
     fail("private localhost target was not blocked");
   }
   pass("API blocks localhost/private targets");
@@ -438,13 +438,25 @@ async function uiChecks(target) {
     assert.ok(printed.includes(`${savedV3Json.comparisons.length}of1comparisonavailable`), "PDF and JSON disagree on coverage");
     pass("v3 saved report JSON and PDF agree on identity, GPC conditions and comparison availability");
 
-    // Return to the homepage to verify private-target refusal UX.
+    // A literal private address must stop at the field. The API check above
+    // exercises the independent server refusal without going through the form.
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    await page.fill("#url", "http://127.0.0.1:3000");
-    await confirmPlan(page, 1);
-    await page.waitForSelector(".error-banner", { timeout: 10_000 });
-    await expectText(page.locator(".error-banner"), "The scanner only visits public web pages");
-    pass("UI shows private-target error");
+    const privateUrl = "http://127.0.0.1:3000";
+    let privateSubmissions = 0;
+    const countSubmissions = (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v3/scan") privateSubmissions++;
+    };
+    page.on("request", countSubmissions);
+    await page.fill("#url", privateUrl);
+    await page.getByRole("button", { name: "Plan visit", exact: true }).click();
+    await expectText(page.locator('#url-error[role="alert"]'), "Enter a valid public URL");
+    const field = page.locator('#url:focus[aria-invalid="true"][aria-describedby~="url-error"]');
+    await field.waitFor({ timeout: 10_000 });
+    assert.equal(await field.inputValue(), privateUrl);
+    assert.equal(await page.locator("#visit-heading, .error-banner").count(), 0);
+    page.off("request", countSubmissions);
+    assert.equal(privateSubmissions, 0, "form submitted a private address");
+    pass("UI rejects a private address in the field before review or submission");
 
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(baseUrl, { waitUntil: "networkidle" });
@@ -459,7 +471,7 @@ async function uiChecks(target) {
     if (reportOverflow) fail("mobile v3 report has page-level horizontal overflow");
     pass("mobile v3 report layout fits viewport");
 
-    // Historical archive printable permalink still renders with zero mobile overflow.
+    // Wide evidence can scroll within a region, never off the side of the page.
     const historicalIndex = JSON.parse(
       readFileSync(path.join(process.cwd(), "public", "reports", "index.json"), "utf8")
     );
@@ -467,7 +479,15 @@ async function uiChecks(target) {
     if (!historicalId) fail("historical report index has no entries");
     await page.goto(`${baseUrl}/reports/${historicalId}/print/`, { waitUntil: "networkidle" });
     await page.waitForFunction(() => document.documentElement.dataset.reportPrintReady === "true", null, { timeout: 30_000 });
-    if (await hasHorizontalOverflow(page)) fail("mobile historical printable report has page-level horizontal overflow");
+    for (const width of [390, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      if (await hasHorizontalOverflow(page)) fail(`historical printable report overflows at ${width}px`);
+      const clipped = await page.locator(".causal-graph-scroll").evaluateAll(maps =>
+        maps.some(map => map.scrollWidth > map.clientWidth &&
+          (map.tabIndex < 0 || !["auto", "scroll"].includes(getComputedStyle(map).overflowX)))
+      );
+      assert.equal(clipped, false, "wide attribution map must be reachable by keyboard");
+    }
     const sections = await page.locator(".print-visit").evaluateAll(visits => visits.map(visit => ({
       visitHeadings: visit.querySelectorAll("h2").length,
       titles: [...visit.querySelectorAll("h3")].map(heading => heading.textContent?.trim())
@@ -477,7 +497,7 @@ async function uiChecks(target) {
       visitHeadings !== 1 || !titles.includes("Domain evidence") || !titles.includes("Request log"))) {
       fail("printable evidence headings do not nest under each visit");
     }
-    pass("mobile historical printable report fits viewport and groups evidence by visit");
+    pass("historical printable report fits phone and tablet screens and groups evidence by visit");
   } finally {
     await browser.close();
   }

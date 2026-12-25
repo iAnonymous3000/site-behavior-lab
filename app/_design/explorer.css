@@ -764,13 +764,12 @@
   position: relative;
 }
 
-.da.da.da .report-grid .table-wrap {
+.da.da.da .report-grid :is(.table-wrap, .causal-graph-scroll) {
   overflow-x: auto;
 }
 
-/* The scroller is a tab stop: its focus is a ring drawn as a shadow, so the
-   rows it clips do not clip the ring. */
-.da.da.da .report-grid .table-wrap:focus-visible {
+/* Keep the focus ring outside the scrolling contents. */
+.da.da.da .report-grid :is(.table-wrap, .causal-graph-scroll):focus-visible {
   outline: 3px solid transparent;
   box-shadow: 0 0 0 3px var(--a-focus);
 }
