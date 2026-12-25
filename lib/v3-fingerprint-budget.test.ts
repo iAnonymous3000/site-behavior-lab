@@ -533,6 +533,22 @@ test("frame removal and replacement limit final observations even when remaining
     if (change === "main") await page.reload();
     assert.equal(lost(), change !== "hash", change);
     assert.equal(lostChildren(), change !== "hash", change);
+    if (change === "remove") {
+      // A frame may arrive after one loss but before the next phase.
+      // Its identity must survive the checkpoint and a later reload.
+      const next = page.waitForEvent("framenavigated", frame => frame.url().endsWith("/frame"));
+      await page.evaluate(() => {
+        const fresh = document.createElement("iframe");
+        fresh.src = "/frame";
+        document.body.append(fresh);
+      });
+      const fresh = await next;
+      assert.equal(lost("next-phase"), true);
+      assert.equal(lost(), false);
+      await fresh.goto("https://fixture.example/frame");
+      assert.equal(lost(), true);
+      assert.equal(lostChildren(), true, "an independent visit-wide observer keeps its original loss");
+    }
     await page.close();
   }
 });

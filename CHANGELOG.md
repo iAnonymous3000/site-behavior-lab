@@ -87,6 +87,8 @@ API, and a release tag never declares one.
   fingerprint and pixel coverage. It retains observations across document
   replacement, marks gaps in short policy pages, tests policy PDF content
   and discloses input attempts even if a field rejected the test value.
+  A frame lost before consent limits the passive phase. A document that
+  disappears during the interaction limits the later phase independently.
   The previous producer identities and warning text remain readable.
 
 - PDF renderer v26 identifies reject controls found in settings. The

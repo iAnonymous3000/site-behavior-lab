@@ -40,12 +40,14 @@ export async function readFrameBatch<F, T>(
  * lifetime of the visit's page, including out-of-process child frames. v3
  * uses the more precise CDP loader count for the top document. A changed
  * child path may also be a history update, so this only limits coverage.
+ * Passing "next-phase" consumes the loss at an observation boundary.
+ * Keep frame identities across it so a later reload still registers.
  */
-export function watchFrameLoss(page: Page, includeMain: boolean): () => boolean {
+export function watchFrameLoss(page: Page, includeMain: boolean): (boundary?: "next-phase") => boolean {
   const seen = new WeakMap<Frame, string>();
   let lost = false;
   page.on("framenavigated", frame => {
-    if (lost || (!includeMain && frame === page.mainFrame())) return;
+    if (!includeMain && frame === page.mainFrame()) return;
     const current = frame.url();
     const previous = seen.get(frame);
     if (previous && (previous === current || previous.split("#", 1)[0] !== current.split("#", 1)[0])) lost = true;
@@ -54,5 +56,9 @@ export function watchFrameLoss(page: Page, includeMain: boolean): () => boolean 
   page.on("framedetached", frame => {
     if (seen.has(frame) || (!lost && frame !== page.mainFrame() && frame.url())) lost = true;
   });
-  return () => lost;
+  return boundary => {
+    const prior = lost;
+    if (boundary === "next-phase") lost = false;
+    return prior;
+  };
 }

@@ -2091,6 +2091,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     let consentPhaseId: number | null = null;
     const documentBeforeChoice = latestDocument;
     let passiveWorkerEvidence = false;
+    let passiveDocumentLost = false;
     if (payload.consentMode !== "observe" && !pageSubjectInvalid) {
       // Snapshot the passive-load boundary before any scripted interaction.
       // These reads are internal only; the legacy final snapshot and wire stay
@@ -2185,6 +2186,20 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
           }
         }
         if (MAX_SCAN_DURATION_MS - (Date.now() - started) >= CONSENT_CLICK_MIN_BUDGET_MS) {
+          // The snapshot can read every surviving frame even though another
+          // document left before the click. Keep that loss on the passive
+          // phase and retain the snapshot for later deltas. An incomplete
+          // read has already marked the boundary above.
+          passiveDocumentLost = lostDocument("next-phase");
+          if (passiveDocumentLost && passiveObserverComplete) {
+            measurementKernel.recordCaptureLoss({
+              family: "fingerprinting",
+              phaseId: passivePhaseId,
+              kind: "dropped",
+              count: 1,
+              detail: "fingerprint-observer"
+            });
+          }
           consentPhaseId = measurementKernel.beginPhase("consent-interaction");
           if (verificationEnabled) {
             await recordBannerMoment("before-interaction", consentPhaseId);
@@ -2600,7 +2615,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     // summary was withheld, that warning would be false, so a line per cause
     // says what was lost (a frame can carry two); v1 readers censor all of
     // them alike.
-    if (brokenContinuity || fingerprintFrameCoverage !== "complete") {
+    if (passiveDocumentLost || brokenContinuity || fingerprintFrameCoverage !== "complete") {
       warnings.add(FINGERPRINT_OBSERVER_CAPTURE_LOSS_WARNING);
     } else {
       if (fingerprintListenerAttributionLost) warnings.add(FINGERPRINT_LISTENER_ATTRIBUTION_LOSS_WARNING);
@@ -2628,6 +2643,7 @@ async function scanSiteWithMeasurementOnLeasedBrowser(
     }
     const fingerprintCoverageIncomplete =
       fingerprintFrameCoverage === "partial" ||
+      passiveDocumentLost ||
       brokenContinuity ||
       fingerprintSummaryWithheld ||
       fingerprintWorkerRealmsLost ||

@@ -3408,106 +3408,101 @@ test("scanSite marks fingerprint coverage partial when a poisoned main frame is 
   }
 });
 
-test("passive fingerprint loss remains causal when the consent snapshot is later and complete", { timeout: 30_000 }, async () => {
-  const upstream = createServer((request, response) => {
-    const host = request.headers.host?.split(":")[0] ?? "";
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    if (host === "clean-fingerprint-phase.test") {
-      response.end("<!doctype html><title>clean fingerprint frame</title>");
-      return;
-    }
-    const consented = (request.headers.cookie ?? "").includes(
-      "cmp-choice=granted"
-    );
-    response.end(
-      consented
-        ? "<!doctype html><title>clean post-consent snapshot</title><p>Thanks</p>"
-        : `<!doctype html><title>passive fingerprint loss</title>
-          <div id="onetrust-banner-sdk">
-            <button id="onetrust-accept-btn-handler"
-              onclick="document.cookie='cmp-choice=granted; path=/'; location.reload();">
-              Accept all
-            </button>
-          </div>
-          <iframe src="http://clean-fingerprint-phase.test/frame"></iframe>
-          <script>
-            // A canvas flood: since fingerprint-observer@7 the passive read
-            // withholds the main frame's canvas summary, which leaves the
-            // boundary as incomplete as the unreadable frame it once was.
-            for (let index = 0; index <= 256; index += 1) {
-              const canvas = document.createElement("canvas");
-              canvas.getContext("2d").fillText("abcdefghij", 0, 16);
-            }
-          </script>`
-    );
-  });
-  await new Promise<void>((resolve, reject) => {
-    upstream.once("error", reject);
-    upstream.listen(0, "127.0.0.1", resolve);
-  });
-  const address = upstream.address();
-  assert.ok(address && typeof address === "object");
-
-  try {
-    const { measurement: staged } = await scanSiteWithMeasurement(
-      {
-        url: "http://fingerprint-phase.test/",
-        device: "desktop",
-        gpcEnabled: false,
-        consentMode: "accept-all"
-      },
-      {
-        publicUrlAlreadyVerified: true,
-        verifyPublicUrl: async () => undefined,
-        resolvePublicHost: async () => [
-          { address: "93.184.216.34", family: 4 }
-        ],
-        connectProxyUpstreamForTests: () =>
-          connect(address.port, "127.0.0.1"),
-        resolveCnameChain: async () => []
+// A readable document at the end of a phase cannot account for a frame
+// that left during it. Exercise each side separately and together. A
+// reload after a bounded passive read creates a second, independent gap.
+for (const { name, passive, click, expected } of [
+  { name: "no document loss", passive: "keep", click: "stay", expected: [] },
+  { name: "passive frame removed", passive: "remove", click: "stay", expected: ["passive"] },
+  { name: "consent frame removed", passive: "keep", click: "remove", expected: ["consent"] },
+  { name: "both frames removed", passive: "remove", click: "remove", expected: ["passive", "consent"] },
+  { name: "passive canvas limit then reload", passive: "bounded", click: "reload", expected: ["passive", "consent"] }
+] as const) {
+  test(`fingerprint observer loss stays with its phase: ${name}`, { timeout: 30_000 }, async () => {
+    const action = click === "reload" ? "location.reload();"
+      : click === "remove" ? "document.getElementById('second').remove();" : "";
+    const upstream = createServer((request, response) => {
+      const host = request.headers.host?.split(":")[0] ?? "";
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      if (host === "clean-fingerprint-phase.test") {
+        response.end("<!doctype html><title>clean fingerprint frame</title>");
+        return;
       }
-    );
-
-    const consentPhase = staged.measurement.phases.find(
-      (phase) => phase.kind === "consent-interaction"
-    );
-    assert.ok(consentPhase);
-    assert.deepEqual(
-      staged.measurement.detectors["fingerprint-heuristics"],
-      {
-        version: "fingerprint-observer@16",
-        status: "partial",
-        reason: "scan-failed",
-        phaseId: consentPhase.phaseId
-      }
-    );
-    const fingerprintLosses =
-      staged.measurement.qualityFacts.captureLoss.filter(
-        (loss) =>
-          loss.family === "fingerprinting" &&
-          loss.detail === "fingerprint-observer"
+      const consented = (request.headers.cookie ?? "").includes(
+        "cmp-choice=granted"
       );
-    assert.equal(
-      fingerprintLosses.some(
-        (loss) =>
-          loss.phaseId === 0 &&
-          loss.kind === "dropped" &&
-          loss.count >= 1
-      ),
-      true
-    );
-    assert.equal(
-      fingerprintLosses.some(
-        (loss) => loss.phaseId === consentPhase.phaseId
-      ),
-      false,
-      "the real causal loss belongs to the earlier passive boundary"
-    );
-  } finally {
-    await closeSharedBrowserForTests();
-    await new Promise<void>((resolve) => upstream.close(() => resolve()));
-  }
-});
+      response.end(
+        consented
+          ? "<!doctype html><title>clean post-consent snapshot</title><p>Thanks</p>"
+          : `<!doctype html><title>passive fingerprint loss</title>
+            <div id="onetrust-banner-sdk">
+              <button id="onetrust-accept-btn-handler"
+                onclick="document.cookie='cmp-choice=granted; path=/'; this.parentNode.remove(); ${action}">
+                Accept all
+              </button>
+            </div>
+            ${passive === "remove" ? '<iframe src="http://clean-fingerprint-phase.test/first" onload="this.remove()"></iframe>' : ""}
+            <iframe id="second" src="http://clean-fingerprint-phase.test/frame"></iframe>
+            <script>
+              if (${passive === "bounded"}) {
+                for (let index = 0; index <= 256; index += 1) {
+                  const canvas = document.createElement("canvas");
+                  canvas.getContext("2d").fillText("abcdefghij", 0, 16);
+                }
+              }
+            </script>`
+      );
+    });
+    await new Promise<void>((resolve, reject) => {
+      upstream.once("error", reject);
+      upstream.listen(0, "127.0.0.1", resolve);
+    });
+    const address = upstream.address();
+    assert.ok(address && typeof address === "object");
+
+    try {
+      const { result, measurement: staged } = await scanSiteWithMeasurement(
+        {
+          url: "http://fingerprint-phase.test/",
+          device: "desktop",
+          gpcEnabled: false,
+          consentMode: "accept-all"
+        },
+        {
+          publicUrlAlreadyVerified: true,
+          verifyPublicUrl: async () => undefined,
+          resolvePublicHost: async () => [
+            { address: "93.184.216.34", family: 4 }
+          ],
+          connectProxyUpstreamForTests: () =>
+            connect(address.port, "127.0.0.1"),
+          resolveCnameChain: async () => []
+        }
+      );
+
+      const consentPhase = staged.measurement.phases.find(
+        (phase) => phase.kind === "consent-interaction"
+      );
+      assert.ok(consentPhase);
+      assert.equal(staged.consent?.controlActivated, true);
+      assert.equal(result.warnings.includes(FINGERPRINT_OBSERVER_CAPTURE_LOSS_WARNING), expected.length > 0);
+      const losses = staged.measurement.qualityFacts.captureLoss
+        .filter(loss => loss.family === "fingerprinting" && loss.detail === "fingerprint-observer")
+        .map(({ phaseId, kind, count }) => ({ phaseId, kind, count }));
+      assert.deepEqual(losses, expected.map(phase => ({
+        phaseId: phase === "passive" ? 0 : consentPhase.phaseId, kind: "dropped", count: 1
+      })));
+      assert.deepEqual(staged.measurement.detectors["fingerprint-heuristics"], {
+        version: "fingerprint-observer@16",
+        ...(expected.length ? { status: "partial", reason: "scan-failed" } : { status: "complete" }),
+        phaseId: consentPhase.phaseId
+      });
+    } finally {
+      await closeSharedBrowserForTests();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+}
 
 test("a fingerprint observer that read no frame at all records the same capture loss", { timeout: 20_000 }, async () => {
   // "failed" coverage (readableFrames === 0) is the strongest reason to hedge,
