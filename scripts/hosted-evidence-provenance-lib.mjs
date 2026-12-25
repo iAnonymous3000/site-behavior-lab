@@ -1947,13 +1947,13 @@ function validateLifecycleSubject(subject, subjectBytes, context, evidence) {
   );
   requireValue(
     subject.kind === "site-behavior-r2-lifecycle-readback" &&
-      subject.receiptVersion === 2 &&
+      [2, 3].includes(subject.receiptVersion) &&
       subject.ok === true &&
       isRecord(subject.sourceArtifact) &&
       typeof subject.sourceArtifact.data === "string" &&
       readback.context.headSha === health.context.headSha &&
       liveHealth.deployment === health.context.headSha,
-    "lifecycle subject is not a complete reopenable v2 readback receipt"
+    "lifecycle subject is not a complete reopenable v2 or v3 readback receipt"
   );
 }
 

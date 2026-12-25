@@ -199,12 +199,19 @@ mutable copy already exists, a corrected cache copy can remain under
 `v3/reports/` while older readers finish. A finite deadline always wins.
 Readers verify the report ID and digest at either location.
 
-Before relying on a bucket, run `node scripts/r2-lifecycle-readback.mjs`
-with read access. The exit status covers both the original receipt policy
-and the v3 rules. The v3 checks require separate backstops of at least
-eight days for `v3/reports/` and `v3/pdfs/`. They reject deletion rules
-touching `v3/corpus/`, `v3/meta/` or `v3/retention/`. An archived legacy
-receipt alone cannot establish these conditions.
+For the bucket named `site-behavior-lab-reports` only, run
+`npm run ops:r2-lifecycle` with [read access](deploy-cloudflare-containers.md).
+The account comes from the environment. Setting another bucket name makes
+the command refuse. For a different bucket, run
+[`npx wrangler r2 bucket lifecycle list <bucket>`](https://developers.cloudflare.com/workers/wrangler/commands/r2/#r2-bucket-lifecycle-list)
+with your bucket name and compare each rule manually.
+
+Require one enabled age-based deletion rule of at least eight days for
+each of `reports/`, `v3/reports/` and `v3/pdfs/`. Reject any other
+enabled deletion rule overlapping those prefixes, including child and
+bucket-wide rules. Reject deletion rules touching `v3/corpus/`, `v3/meta/`
+or `v3/retention/`. The command exit status and version 3 receipts cover
+both policies. Older receipts alone cannot establish these conditions.
 
 Inventory older operator-published objects against their authoritative
 index before their original backstop. For records outside the active

@@ -10,14 +10,13 @@ import {
   buildR2LifecycleReadbackReceipt,
   PRODUCTION_R2_BUCKET,
   R2_LIFECYCLE_SOURCE_MAX_BYTES,
-  serializeR2LifecycleReadbackReceipt,
-  validateV3LifecycleRules
+  serializeR2LifecycleReadbackReceipt
 } from "./r2-lifecycle-lib.mjs";
 import {
   readResponseBytesWithinLimit,
   withHttpOperationDeadline
 } from "./http-response.mjs";
-import { writeExclusiveAtomic } from "./operator-evidence-common.mjs";
+import { serializeCanonicalEvidence, writeExclusiveAtomic } from "./operator-evidence-common.mjs";
 
 const OPERATION_TIMEOUT_MS = 30_000;
 const args = process.argv.slice(2);
@@ -25,7 +24,7 @@ const fromWrangler = args[0] === "--from-wrangler";
 if (fromWrangler) args.shift();
 if (args.length > 1 || args.some((arg) => arg.startsWith("--"))) {
   throw new Error(
-    "Usage: node scripts/r2-lifecycle-readback.mjs [--from-wrangler] [new-receipt.json]"
+    "Usage: npm run ops:r2-lifecycle -- [--from-wrangler] [new-receipt.json]"
   );
 }
 
@@ -97,6 +96,12 @@ async function captureApiBytes() {
       "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required (or use --from-wrangler)"
     );
   }
+  let headers;
+  try {
+    headers = new Headers({ authorization: `Bearer ${token}` });
+  } catch {
+    throw new Error("CLOUDFLARE_API_TOKEN contains an invalid header value");
+  }
   return withHttpOperationDeadline(
     {
       timeoutMs: OPERATION_TIMEOUT_MS,
@@ -110,7 +115,7 @@ async function captureApiBytes() {
           PRODUCTION_R2_BUCKET
         )}/lifecycle`,
         {
-          headers: { authorization: `Bearer ${token}` },
+          headers,
           redirect: "error",
           signal
         }
@@ -129,6 +134,9 @@ async function captureApiBytes() {
   );
 }
 
+// Resolve the canonicalizer before making a provider request even when
+// the script is launched directly without its normal schema launcher.
+serializeCanonicalEvidence({});
 const sourceBytes = fromWrangler
   ? await captureWranglerBytes()
   : await captureApiBytes();
@@ -145,7 +153,7 @@ if (outputPath) {
     outputPath,
     serializeR2LifecycleReadbackReceipt(receipt)
   );
-  console.log(`Receipt written to ${outputPath}`);
+  console.log(`Receipt written to ${outputPath}. Version ${receipt.receiptVersion} covers legacy and v3 rules. Overall result ${receipt.ok ? "PASS" : "FAIL"}.`);
 }
 
 console.log(`bucket: ${PRODUCTION_R2_BUCKET}`);
@@ -156,11 +164,10 @@ for (const rule of receipt.observedReportsDeletionRules) {
     )} days`
   );
 }
-const current = validateV3LifecycleRules(receipt.rules);
-if (receipt.ok && current.ok) {
+if (receipt.ok) {
   console.log("Lifecycle rules match the documented legacy and v3 retention policies.");
 } else {
-  for (const violation of [...receipt.violations, ...current.violations]) {
+  for (const violation of receipt.violations) {
     console.log(`VIOLATION ${violation}`);
   }
   process.exitCode = 1;

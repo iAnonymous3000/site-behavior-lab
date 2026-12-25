@@ -765,36 +765,42 @@ from amplifying signed R2 work, concurrent checks share one process-local probe;
 successful retention state is reused for at most 30 seconds and failed state for
 at most five seconds. `retentionCheckedAt` and `retentionCheckMaxAgeMs` disclose
 that freshness. Publication never uses this cache and always preflights retention
-directly. Configure an independent R2
-lifecycle backstop one whole day beyond the ordinary seven-day application TTL;
-it is disaster cleanup, not evidence that application deletion works:
+directly. Configure an independent [R2 lifecycle backstop](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
+for each of `reports/`, `v3/reports/` and `v3/pdfs/`. Each prefix needs
+exactly one enabled age-based deletion rule at eight days or later. No
+other enabled deletion rule may overlap it, including child, ancestor or
+bucket-wide rules. Keep `v3/corpus/`, `v3/meta/` and `v3/retention/` free
+of deletion rules. The extra day gives the application time to delete
+expiring bundles and provenance together. Provider rules cannot demonstrate
+that application deletion works.
+
+Inspect the current rules first. Obtain approval for each mutation. Add
+only missing rules for the intended bucket, resolve overlaps and read the
+rules back. Never shorten the backstop to the seven-day application TTL.
+
+The read-only command below checks the bucket `site-behavior-lab-reports`
+in the configured account. Set `CLOUDFLARE_API_TOKEN` with read access and
+`CLOUDFLARE_ACCOUNT_ID` in the environment. After installing the locked
+dependencies, run from the project root and choose a new private output path.
 
 ```bash
-npx wrangler r2 bucket lifecycle list site-behavior-lab-reports
-npx wrangler r2 bucket lifecycle add site-behavior-lab-reports \
-  reports-retention-backstop-8d reports/ --expire-days 8
-npx wrangler r2 bucket lifecycle list site-behavior-lab-reports
+npm run ops:r2-lifecycle -- new-receipt.json
 ```
 
-This lifecycle mutation is an action-time production gate: inspect the current
-rules, obtain approval, add only an equivalent missing `reports/` rule, and read
-it back before release. Never shorten it to the application TTL, because the
-platform rule must not race the app's provenance-aware bundle deletion.
+Omit the filename for a console check. The launcher builds the canonical
+serializer first. The API reader bounds response size and time, refuses
+redirects and writes exclusively to a new path. Use `--from-wrangler`
+before the filename only for a local Wrangler session. The CLI renders
+dates at day precision. Prefer the API for the original rules.
 
-The readback is scripted: `node scripts/r2-lifecycle-readback.mjs
-[new-receipt.json]` (with `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` set)
-reads the bucket's rules through the API and fails unless exactly one enabled
-`reports/` deletion backstop exists at eight days or later, with no second
-rule whose ancestor, child, exact, or bucket-wide scope intersects it. The
-command enforces a whole-operation network deadline, refuses redirects, and
-publishes only to a new symlink-safe path. Its version-2 receipt embeds the
-bounded exact provider response bytes and re-derives the rules, verdict, and
-receipt digest from those bytes. The observed 7-day/8-day conflict is exactly
-what it detects. Production health only sees the app-level TTL through
-`/api/health`, so run the readback and keep its receipt whenever lifecycle
-rules are touched. This is an operations check. Release 1.0 has no lifecycle
-gate and reads no lifecycle receipt (removed 2026-11-11).
+Version 3 receipts embed the exact source bytes and bind `ok` and
+`violations` to the combined policy. `observedReportsDeletionRules`
+describes the legacy prefix. Version 2 receipts judge only `reports/`.
+Recheck all prefixes before relying on an older result. The command can
+save a failing receipt and exits nonzero on a violation. Check the exit
+status. Production health reports the application TTL only. Keep a new
+receipt after every change. Release 1.0 removed the lifecycle gate on
+November 11, 2026.
 
 The hosted readback described next cannot run today:
 `.github/workflows/r2-lifecycle-evidence.yml` was removed in commit `2bffb6d1`

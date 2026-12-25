@@ -57,6 +57,7 @@
     "release:readiness": "node scripts/run-schema-cli.mjs release-readiness --report",
     "release:readiness:check": "node scripts/run-schema-cli.mjs release-readiness --check",
     "durable:replay-parent-preflight": "node scripts/durable-replay-parent-preflight.mjs",
+    "ops:r2-lifecycle": "node scripts/run-schema-cli.mjs r2-lifecycle-readback",
     "runner:expected-environment": "node scripts/run-schema-cli.mjs runner-expected-environment",
     "staging:teardown-targets": "node scripts/run-schema-cli.mjs staging-teardown-targets",
     "durable:transition-receipt": "node scripts/durable-transition-receipt.mjs",

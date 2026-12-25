@@ -3431,7 +3431,7 @@ function evaluateLifecycleReceipt(
     );
   } else if (receipt.ok !== true) {
     reasons.push(
-      "the authenticated lifecycle source does not satisfy the production reports/ backstop policy"
+      "the authenticated lifecycle source does not satisfy the required lifecycle policy"
     );
   } else {
     reasons.push(...validateV3LifecycleRules(receipt.rules).violations);

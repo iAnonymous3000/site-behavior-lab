@@ -81,9 +81,10 @@ test("the release governance selection check reaches its verifier through the sc
   // and falls back to any older tree, so `npm run
   // release:governance:verify-selection` must build it first. The flag skips
   // only the compile here; the target must still resolve to the verifier and
-  // surface its own usage refusal and exit code. Three sibling operator
+  // surface its own usage refusal and exit code. Sibling operator
   // commands reach the same lazy canonicalizers, so they build first too.
   for (const [name, target] of [
+    ["ops:r2-lifecycle", "r2-lifecycle-readback"],
     ["release:governance:verify-selection", "release-governance-verify-selection"],
     ["release:attestation-scaffold", "release-attestation-scaffold"],
     ["runner:expected-environment", "runner-expected-environment"],

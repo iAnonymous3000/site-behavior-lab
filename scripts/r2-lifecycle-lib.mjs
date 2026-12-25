@@ -1,8 +1,5 @@
-// Validation and canonical receipt production for the production R2 lifecycle
-// readback. The standing backstop must be one exact reports/ deletion rule at
-// eight days or later. Any second enabled deletion rule whose key-space
-// intersects reports/ is a conflict, including bucket-wide, ancestor, and
-// child prefixes.
+// Current production receipts bind all three backstops and the protected
+// prefixes. Verify earlier receipts against the scope their version recorded.
 
 import {
   canonicalEvidenceDigest,
@@ -18,7 +15,7 @@ export const MINIMUM_BACKSTOP_DAYS = 8;
 export const PRODUCTION_R2_BUCKET = "site-behavior-lab-reports";
 export const R2_LIFECYCLE_RECEIPT_KIND =
   "site-behavior-r2-lifecycle-readback";
-export const R2_LIFECYCLE_RECEIPT_VERSION = 2;
+export const R2_LIFECYCLE_RECEIPT_VERSION = 3;
 export const R2_LIFECYCLE_SOURCE_MAX_BYTES = 1024 * 1024;
 
 const SECONDS_PER_DAY = 86_400;
@@ -170,66 +167,75 @@ function validateBackstop(rules, scope) {
   return { ok: violations.length === 0, violations, observed };
 }
 
-/**
- * Parse wrangler's fixed rule blocks. Unknown action wording fails closed.
- */
+// Parse the four fields printed by the pinned Wrangler. Outside a rule,
+// ignore banners. Never silently invent the enabled state or a prefix.
 export function rulesFromWranglerText(text) {
-  if (typeof text !== "string") {
-    throw new Error("wrangler lifecycle output must be text");
-  }
+  if (typeof text !== "string") throw new Error("wrangler lifecycle output must be text");
   const rules = [];
-  let current = null;
+  let row;
+  function finish() {
+    if (!row) return;
+    if (!/^(Yes|No)$/.test(row.enabled) || !row.prefix || !row.action) {
+      throw new Error("Incomplete Wrangler lifecycle rule");
+    }
+    const rule = {
+      id: row.name,
+      enabled: row.enabled === "Yes",
+      conditions: { prefix: row.prefix === "(all prefixes)" ? "" : row.prefix }
+    };
+    if (row.action !== "(none)") {
+      for (const action of row.action.split(", ")) addWranglerAction(rule, action);
+    }
+    rules.push(rule);
+  }
   for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    const name = line.match(/^name:\s+(.+)$/);
-    if (name) {
-      current = {
-        id: name[1].trim(),
-        enabled: false,
-        conditions: { prefix: "" }
-      };
-      rules.push(current);
-      continue;
-    }
-    if (!current) continue;
-    const enabled = line.match(/^enabled:\s+(Yes|No)$/);
-    if (enabled) current.enabled = enabled[1] === "Yes";
-    const prefix = line.match(/^prefix:\s+(.+)$/);
-    if (prefix) {
-      current.conditions.prefix =
-        prefix[1].trim() === "(all prefixes)" ? "" : prefix[1].trim();
-    }
-    const action = line.match(/^action:\s+(.+)$/);
-    if (action) {
-      const expire = action[1].match(/^Expire objects after (\d+) days?$/);
-      const abort = action[1].match(
-        /^Abort incomplete multipart uploads after (\d+) days?$/
-      );
-      if (expire) {
-        current.deleteObjectsTransition = {
-          condition: {
-            type: "Age",
-            maxAge: Number(expire[1]) * SECONDS_PER_DAY
-          }
-        };
-      } else if (abort) {
-        current.abortMultipartUploadsTransition = {
-          condition: {
-            type: "Age",
-            maxAge: Number(abort[1]) * SECONDS_PER_DAY
-          }
-        };
-      } else {
-        throw new Error(
-          `Unrecognized wrangler lifecycle action wording: ${action[1]}`
-        );
-      }
+    const field = /^(name|enabled|prefix|action):\s*(.*)$/.exec(raw.trim());
+    if (!field) continue;
+    const [, key, value] = field;
+    if (!value) throw new Error(`Empty Wrangler lifecycle ${key}`);
+    if (key === "name") {
+      finish();
+      row = { name: value };
+    } else {
+      if (!row || Object.hasOwn(row, key)) throw new Error(`Unexpected Wrangler lifecycle ${key}`);
+      row[key] = value;
     }
   }
-  if (rules.length === 0) {
-    throw new Error("No lifecycle rules found in wrangler output.");
-  }
+  finish();
+  if (!rules.length) throw new Error("No lifecycle rules found in wrangler output.");
   return rules;
+}
+
+function addWranglerAction(rule, text) {
+  const matched = /^(Expire objects|Abort incomplete multipart uploads|Transition to Infrequent Access) (?:after (\d+(?:\.\d+)?) days?|on (\d{4}-\d{2}-\d{2}))$/.exec(text);
+  if (!matched) throw new Error("Unrecognized wrangler lifecycle action wording");
+  const [, action, days, date] = matched;
+  let condition;
+  if (date) {
+    if (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+      throw new Error("Invalid Wrangler lifecycle date");
+    }
+    condition = { type: "Date", date };
+  } else {
+    const maxAge = Number(days) * SECONDS_PER_DAY;
+    if (!Number.isSafeInteger(maxAge)) throw new Error("Invalid Wrangler lifecycle age");
+    condition = { type: "Age", maxAge };
+  }
+  if (action === "Transition to Infrequent Access") {
+    (rule.storageClassTransitions ??= []).push({ condition, storageClass: "InfrequentAccess" });
+    return;
+  }
+  const key = action === "Expire objects" ? "deleteObjectsTransition" : "abortMultipartUploadsTransition";
+  if (Object.hasOwn(rule, key)) throw new Error("Duplicate Wrangler lifecycle action");
+  rule[key] = { condition };
+}
+
+// Version 2 covered only reports/. Never reinterpret its signed bytes.
+function lifecycleVerdict(rules, version) {
+  const legacy = validateReportsLifecycleRules(rules);
+  if (version === 2) return legacy;
+  const current = validateV3LifecycleRules(rules);
+  return { observed: legacy.observed, violations: [...legacy.violations, ...current.violations], ok: legacy.ok && current.ok };
 }
 
 function sourceBytesFromArtifact(sourceArtifact, source, problems) {
@@ -327,10 +333,8 @@ export function validateR2LifecycleReadbackReceipt(value) {
   if (value.kind !== R2_LIFECYCLE_RECEIPT_KIND) {
     problems.push(`kind must be exactly ${R2_LIFECYCLE_RECEIPT_KIND}`);
   }
-  if (value.receiptVersion !== R2_LIFECYCLE_RECEIPT_VERSION) {
-    problems.push(
-      `receiptVersion must be exactly ${R2_LIFECYCLE_RECEIPT_VERSION}`
-    );
+  if (![2, R2_LIFECYCLE_RECEIPT_VERSION].includes(value.receiptVersion)) {
+    problems.push("receiptVersion must be 2 or 3");
   }
   if (value.bucket !== PRODUCTION_R2_BUCKET) {
     problems.push(`bucket must be exactly ${PRODUCTION_R2_BUCKET}`);
@@ -371,7 +375,7 @@ export function validateR2LifecycleReadbackReceipt(value) {
     problems.push("rules must exactly match the authenticated source bytes");
   }
 
-  const verdict = validateReportsLifecycleRules(value.rules);
+  const verdict = lifecycleVerdict(value.rules, value.receiptVersion);
   if (
     serializeCanonicalEvidence(value.observedReportsDeletionRules) !==
     serializeCanonicalEvidence(verdict.observed)
@@ -448,7 +452,7 @@ export function buildR2LifecycleReadbackReceipt({
     );
   }
   const rules = rulesFromSourceBytes(source, bytes);
-  const verdict = validateReportsLifecycleRules(rules);
+  const verdict = lifecycleVerdict(rules, R2_LIFECYCLE_RECEIPT_VERSION);
   const receipt = {
     kind: R2_LIFECYCLE_RECEIPT_KIND,
     receiptVersion: R2_LIFECYCLE_RECEIPT_VERSION,

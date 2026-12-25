@@ -50,9 +50,10 @@ const TARGETS = {
   // and the runner-receipt one (scripts/scanner-fidelity-study-lib.mjs) load
   // dist/schema/lib/canonical-json.js lazily and fall back to whatever tree
   // exists. The release-attestation-scaffold,
-  // release-governance-verify-selection, runner-expected-environment and
+  // r2-lifecycle-readback, release-governance-verify-selection, runner-expected-environment and
   // staging-teardown-targets commands reach one of them, so they build it from
   // this checkout rather than trust an older build.
+  "r2-lifecycle-readback": ["scripts", "r2-lifecycle-readback.mjs"],
   "release-attestation-scaffold": ["scripts", "release-attestation-scaffold.mjs"],
   "release-governance-verify-selection": [
     "scripts",
@@ -123,7 +124,7 @@ function runOrExit(args) {
 function compileOrExit(args) {
   try {
     // The capture process needs the operator credentials. The compiler does not.
-    const env = target === "release-tag-governance-capture"
+    const env = ["release-tag-governance-capture", "r2-lifecycle-readback"].includes(target)
       ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TMPDIR: process.env.TMPDIR }
       : process.env;
     execFileSync(process.execPath, args, { cwd: rootDir, env, stdio: "inherit" });
