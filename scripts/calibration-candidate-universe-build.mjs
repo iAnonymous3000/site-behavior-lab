@@ -73,7 +73,7 @@ if (outputs.some(file => lstatSync(file, { throwIfNoEntry: false }))) {
   throw new Error("Candidate output already exists, choose unused output paths");
 }
 
-const { domains: exclusions, surfaces } = deriveDevelopmentExclusions({ rootDir });
+const { domains: exclusions, surfaces } = deriveDevelopmentExclusions({ rootDir, studyId });
 const { candidateSetBytes, pilotSetBytes, provenance } = buildCandidateUniverse({
   studyId,
   base: {

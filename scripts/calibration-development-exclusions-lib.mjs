@@ -36,11 +36,8 @@
  *    its registrable domain with and without the PSL private section, via
  *    the same tldts the scanner's registrableDomain uses. Leading redaction
  *    placeholders are dropped first.
- * 3. NEVER THIS STUDY'S OWN ARTIFACTS. A pilot set or provenance under
- *    calibration/cname-uncloaking-* is the frame itself, not development.
- *    Reading it would make a rebuild exclude its own pilot, so the rebuild
- *    that proves determinism would fail. No surface below is a glob over
- *    calibration/.
+ * 3. Rebuilding a study must never exclude its own pilot. A different
+ *    study's labeled pilot is prior exposure, even when sizing failed.
  *
  * NOT_DEVELOPMENT_VISIT_RECORDS classifies every other entry under the
  * scoped roots with the reason it is not read; the test suite requires that
@@ -375,7 +372,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "research/v3-fieldwork/coverage.ts": "analysis code over public/v3/reports, which is read",
   "research/v3-fieldwork/run.ts": "visit scheduler and loopback fixtures, no embedded field sites or observations",
   "research/v3-fieldwork/tsconfig.json": "compiler settings for the fieldwork tools",
-  "calibration/cname-uncloaking-*": "this study's own frame artifacts: reading them would make a rebuild exclude its own pilot",
+  "calibration/cname-uncloaking-*": "other labeled pilot sets are read dynamically, own and unlabelled inputs do not count",
   "calibration/pixel-events-pilot-2026-07-28/REPORT.md": "prose over frame.json, which is read",
   "calibration/pixel-events-pilot-2026-07-28/analysis.json": "rates; no site",
   "calibration/pixel-events-pilot-2026-07-28/assemble-study.mjs": "assembly code",
@@ -415,16 +412,39 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
  */
 export const CLASSIFIED_WHEN_PRESENT = Object.freeze([V1_BINDING_PATH]);
 
+function priorPilotSurfaces(rootDir, studyId) {
+  const dir = path.join(rootDir, "calibration");
+  const surfaces = [];
+  for (const name of readdirSync(dir).sort()) {
+    if (name === `${studyId}-prevalence-pilot` || !/^cname-uncloaking-.+-prevalence-pilot$/.test(name)) continue;
+    if (!["pilot-labeling-authorization.json", "resolved-labels.json", "pilot-reviews.json"]
+      .some(file => existsSync(path.join(dir, name, file)))) continue;
+    const relative = `calibration/${name}/pilot-set.json`;
+    surfaces.push({
+      path: relative,
+      items(root) {
+        const pilot = readJson(root, relative);
+        if (pilot?.studyId !== name) fail(`${relative} studyId does not match its pilot directory`);
+        return arrayAt(pilot, "candidates", relative).map((candidate, index) => ({
+          where: `${relative} candidates[${index}]`,
+          values: [candidate?.url]
+        }));
+      }
+    });
+  }
+  return surfaces;
+}
+
 /**
  * Derive the exclusion set from the tree at rootDir. Returns the sorted
  * domains and, per surface, how many records it held and how many domains
  * it contributed, so the build can print what it read.
  */
-export function deriveDevelopmentExclusions({ rootDir }) {
+export function deriveDevelopmentExclusions({ rootDir, studyId }) {
   if (typeof rootDir !== "string" || rootDir.length === 0) fail("rootDir is required");
   const domains = new Set();
   const surfaces = [];
-  for (const surface of DEVELOPMENT_EXCLUSION_SURFACES) {
+  for (const surface of [...DEVELOPMENT_EXCLUSION_SURFACES, ...priorPilotSurfaces(rootDir, studyId)]) {
     if (!existsSync(path.join(rootDir, surface.path))) {
       fail(`${surface.path} does not exist; a declared surface that vanished must be removed by a reviewed change, never skipped`);
     }

@@ -132,6 +132,12 @@ after close recompute the commitment set identity through the compiled
 canonical JSON module. Step 7 sizing and carrier checks before close work
 without it.
 
+When preparing a new study, build the universe from a checkout containing
+earlier pilot records. Confirm the exclusion summary includes each previous
+CNAME pilot with a labeling authorization, review record or resolved labels.
+This includes infeasible studies. An exact rebuild uses its original study
+ID and revision so it cannot exclude itself.
+
 ## 1. One-use sealing keypair (operator)
 
 Keep key custody separate from review. Anyone who generates or holds the
@@ -335,14 +341,12 @@ npm run calibration:cname-reference -- \
 # you want to check, and record per-case decisions in decisions.json as
 # [{"caseId": "...", "value": "present|absent|uncertain"}].
 #
-# ABSENT is the one value with a precondition, straight from the protocol
-# ("Label ABSENT only when every candidate was resolved and no chain
-# matched that list"): a case with an unresolved candidate, or one whose
-# own chains matched the pinned list, cannot be labeled absent and the
-# producer refuses by name. Downgrade to uncertain instead. If you believe
-# a recorded match is itself wrong, that is a defect in the capture or the
-# pinned definition, not a label: say so to the operator and re-run the
-# instrument, rather than overriding the evidence in your own batch.
+# A positive label needs a matching link recorded in a chain. Absence
+# requires complete coverage with every candidate resolved and no match.
+# Use uncertain if the evidence is incomplete or disputed. A fresh DNS
+# lookup may differ by location or time. The A query can show later links
+# missing from a CNAME query. Preserve the original worksheet. A new match
+# needs its own recorded worksheet before you can label it present.
 npm run calibration:v4-reviewer-batch -- \
   --worksheet worksheet.json \
   --frame-tasks calibration/cname-uncloaking-2026-10-prevalence-pilot/frame-tasks.json \

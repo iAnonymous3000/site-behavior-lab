@@ -553,7 +553,20 @@ test("this study's own pilot artifacts never feed the exclusion set", () => {
     writeTreeFile(rootDir, "calibration/cname-uncloaking-2026-10-prevalence-pilot/universe-provenance.json", {
       excludedDomains: ["own-provenance.example"]
     });
-    assert.deepEqual(deriveDevelopmentExclusions({ rootDir }), baseline, "a rebuild would exclude its own pilot");
+    assert.deepEqual(deriveDevelopmentExclusions({ rootDir }), baseline, "no labeling evidence yet");
+    const studyId = "cname-uncloaking-2026-10";
+    const studyDir = `calibration/${studyId}-prevalence-pilot`;
+    for (const file of ["pilot-labeling-authorization.json", "resolved-labels.json", "pilot-reviews.json"]) {
+      writeTreeFile(rootDir, `${studyDir}/${file}`, {});
+      assert.deepEqual(deriveDevelopmentExclusions({ rootDir, studyId }), baseline, "rebuild must retain own pilot");
+      const next = deriveDevelopmentExclusions({ rootDir, studyId: "cname-uncloaking-next" });
+      assert.ok(next.domains.includes("own-pilot.example"));
+      assert.equal(next.surfaces.at(-1).path, `${studyDir}/pilot-set.json`);
+      rmSync(path.join(rootDir, studyDir, file));
+    }
+    writeTreeFile(rootDir, `${studyDir}/resolved-labels.json`, {});
+    rmSync(path.join(rootDir, studyDir, "pilot-set.json"));
+    assert.throws(() => deriveDevelopmentExclusions({ rootDir, studyId: "next" }), /pilot-set.json does not exist/);
   } finally {
     rmSync(rootDir, { recursive: true, force: true });
   }

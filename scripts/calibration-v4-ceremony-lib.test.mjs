@@ -1237,6 +1237,25 @@ test("the reviewer-batch producer maps the protocol, binds everything, and refus
     /may not be labeled absent[\s\S]*matched chain/
   );
 
+  for (const caseId of ["pilot-beta.example", "pilot-gamma.example"]) {
+    assert.throws(() => produce(bytes, { decisions: [{ caseId, value: "present" }] }),
+      /without a recorded matching chain/);
+  }
+  for (const damage of [
+    row => row.resolutions.pop(),
+    row => row.hostsExamined.push("another.example"),
+    row => { row.resolutions[0].host = "other.example"; },
+    row => { row.resolutions[0].matchedExternalSuffix = "tracker.example"; }
+  ]) {
+    const worksheet = JSON.parse(bytes);
+    damage(worksheet.cases[1]);
+    assert.throws(() => produce(canonicalPrettyJson(worksheet)), /per examined host|recorded chain/);
+  }
+  const hidden = JSON.parse(bytes);
+  hidden.cases[0].resolutions[0].matchedExternalSuffix = null;
+  hidden.cases[0].proposedLabel = "absent";
+  assert.throws(() => produce(canonicalPrettyJson(hidden)), /recorded chain/);
+
   // THE SUMMARY IS NOT EVIDENCE. Editing one well-formed field, exactly the
   // route a forger would take, used to yield a determined ABSENT for a case
   // whose own resolutions record a matched tracker chain: the ABSENT

@@ -31,7 +31,8 @@
 import {
   ALIAS_LIST_SHA256,
   CNAME_REFERENCE_TOOL_VERSION,
-  CNAME_REFERENCE_WORKSHEET_KIND
+  CNAME_REFERENCE_WORKSHEET_KIND,
+  matchExternalTracker
 } from "./calibration-cname-reference-lib.mjs";
 import {
   CALIBRATION_LABEL_SEALING_ALGORITHM,
@@ -1316,6 +1317,14 @@ export function buildV4ReviewerBatchFromWorksheet({
       Array.isArray(resolutions),
       `${frameCase.caseId} worksheet case carries no resolutions array`
     );
+    require(
+      Array.isArray(entry.hostsExamined) &&
+        entry.hostsExamined.length === resolutions.length &&
+        new Set(entry.hostsExamined).size === resolutions.length &&
+        entry.hostsExamined.every((host, i) =>
+          typeof host === "string" && host.length > 0 && host === resolutions[i]?.host),
+      `${frameCase.caseId} worksheet needs one resolution per examined host in order`
+    );
     for (const [index, resolution] of resolutions.entries()) {
       require(
         isRecord(resolution),
@@ -1324,6 +1333,13 @@ export function buildV4ReviewerBatchFromWorksheet({
       require(
         resolution.matchedExternalSuffix === null || typeof resolution.matchedExternalSuffix === "string",
         `${frameCase.caseId} resolution ${index} has a malformed matchedExternalSuffix`
+      );
+      const { chain, matchedExternalSuffix: suffix, matchedChainLink: link } = resolution;
+      require(
+        Array.isArray(chain) && chain.every(name => typeof name === "string" && name.length > 0) &&
+          (suffix === null ? link === null :
+            suffix.length > 0 && chain.includes(link) && matchExternalTracker(link, new Set([suffix])) === suffix),
+        `${frameCase.caseId} worksheet match disagrees with the recorded chain`
       );
       require(
         resolution.resolutionFailureCode === null || typeof resolution.resolutionFailureCode === "string",
@@ -1370,7 +1386,7 @@ export function buildV4ReviewerBatchFromWorksheet({
         : determined
           ? "absent"
           : "uncertain";
-    let value = overrides.has(frameCase.caseId) ? overrides.get(frameCase.caseId) : mechanical;
+    const value = overrides.has(frameCase.caseId) ? overrides.get(frameCase.caseId) : mechanical;
     // The protocol: "Label ABSENT only when every candidate was resolved and
     // no chain matched that list." Absent is therefore permitted on exactly
     // one evidence state, whatever the reviewer decides; a reviewer who
@@ -1381,6 +1397,7 @@ export function buildV4ReviewerBatchFromWorksheet({
         entry.subjectLoaded,
         `${frameCase.caseId} may not be labeled present: this worksheet records that the capture never loaded the subject, so its chains are evidence about some other page`
       );
+      require(anyMatch, `${frameCase.caseId} may not be labeled present without a recorded matching chain. Update the worksheet or use uncertain`);
     }
     if (value === "absent") {
       require(

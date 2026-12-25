@@ -414,10 +414,9 @@ export async function buildCaseWorksheet(
       resolutionFailureCode: failureCode,
       matchedExternalSuffix: matched,
       matchedChainLink: matchedAt,
-      // The reproduction command is the point: it is what makes this a
-      // reference a stranger can check rather than an assertion they must
-      // accept.
-      verifyCommand: `dig +noall +answer @${resolverAddress} '${host}' CNAME`
+      // Ask for the address so a recursive resolver can include later
+      // aliases too. This is a fresh check, not the original observation.
+      verifyCommand: `dig +noall +answer @${resolverAddress} '${host}' A`
     });
   }
   return {

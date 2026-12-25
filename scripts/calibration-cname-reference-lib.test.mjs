@@ -189,7 +189,7 @@ test("a cloaked subdomain is proposed present, with the chain and a command to r
   assert.equal(worksheet.resolutions[0].matchedExternalSuffix, "omtrdc.net");
   assert.equal(
     worksheet.resolutions[0].verifyCommand,
-    "dig +noall +answer @9.9.9.9 'metrics.example.com' CNAME"
+    "dig +noall +answer @9.9.9.9 'metrics.example.com' A"
   );
 });
 
