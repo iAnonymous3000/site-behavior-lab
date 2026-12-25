@@ -40,7 +40,8 @@ npm run check
 ```
 
 This checks TypeScript, Cloudflare types, the unit suite and the production
-build. The build requires a public origin. The unit suite recreates
+build. The build requires a public origin. The unit suite uses `jq` for
+workflow checks and `unzip` for evidence packages. It recreates
 `.unit-test-dist/`, so run it separately from another test build
 in the same checkout.
 

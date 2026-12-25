@@ -170,7 +170,7 @@ test("Brave-list retry configuration is hard-capped at two retries", async () =>
 test("Brave-list fetch retries transport and response-body failures but remains bounded", async () => {
   const { fetchTextWithRetry } = await helpers;
   const waits: number[] = [];
-  let calls = 0;
+  let calls = 0, reads = 0;
   const fetcher = (async () => {
     calls += 1;
     if (calls === 1) throw new TypeError("fetch failed");
@@ -179,7 +179,16 @@ test("Brave-list fetch retries transport and response-body failures but remains 
         ok: true,
         status: 200,
         headers: new Headers(),
-        text: async () => { throw new Error("body stream reset"); }
+        body: {
+          getReader: () => ({
+            async read() {
+              if (++reads === 1) return { done: false, value: new TextEncoder().encode("partial") };
+              throw new Error("body stream reset");
+            },
+            async cancel() {},
+            releaseLock() {}
+          })
+        }
       } as unknown as Response;
     }
     throw new TypeError("still unavailable");
@@ -193,6 +202,7 @@ test("Brave-list fetch retries transport and response-body failures but remains 
     }),
     /still unavailable/
   );
+  assert.equal(reads, 2, "retry after the stream breaks midway through a response");
   assert.equal(calls, 3);
   assert.deepEqual(waits, [1_000, 2_000]);
 });

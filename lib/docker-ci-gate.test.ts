@@ -11,8 +11,12 @@ test("CI requires the deployable Docker image and public-v2/R2 smoke before prom
   const dockerJob = workflow.slice(requireIndex(workflow, "\n  docker:"), requireIndex(workflow, "\n  attest:"));
   const promoteJob = workflow.slice(requireIndex(workflow, "\n  promote:"));
 
-  assert.match(dockerJob, /npm run test:smoke:docker/);
-  assert.match(dockerJob, /DOCKER_SMOKE_PUBLIC_R2: "1"/);
+  const smoke = dockerJob.slice(requireIndex(dockerJob, "      - name: Smoke deployable Docker image"))
+    .split("\n      - ", 1)[0];
+  assert.match(smoke, /^        run: npm run test:smoke:docker$/m);
+  assert.match(smoke, /^          DOCKER_SMOKE_PUBLIC_R2: "1"$/m);
+  assert.match(smoke, /^          DOCKER_SMOKE_SKIP_BUILD: "1"$/m);
+  assert.doesNotMatch(smoke, /^\s*(?:if|continue-on-error):/m);
   assert.match(promoteJob, /needs:\n(?:\s+- [^\n]+\n)*\s+- docker\n/);
 });
 

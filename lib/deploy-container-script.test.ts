@@ -388,12 +388,27 @@ test("container deploy rejects config paths and unknown arguments", () => {
   assert.deepEqual(generatedConfigs(), []);
 });
 
-test("local container deployment rejects dirty provenance while CI pins an explicit commit", () => {
+test("container deployment refuses untracked inputs and a CI revision different from HEAD", () => {
+  const untracked = path.join(FIXTURE_ROOT, "unexpected-input.txt");
+  writeFileSync(calls, "");
+  writeFileSync(untracked, "fixture");
+  try {
+    const dirty = run([...scanner, ...secretArgs]);
+    assert.notEqual(dirty.status, 0);
+    assert.match(dirty.stderr, /requires a clean Git worktree/);
+  } finally {
+    rmSync(untracked);
+  }
+  const other = (COMMIT.startsWith("0") ? "1" : "0") + COMMIT.slice(1);
+  const mismatch = run([...scanner, "--check", ...secretArgs], other);
+  assert.notEqual(mismatch.status, 0);
+  assert.match(mismatch.stderr, /WORKERS_CI_COMMIT_SHA does not match the checked-out Git HEAD/);
+  assert.equal(readFileSync(calls, "utf8"), "");
+  assert.deepEqual(generatedConfigs(), []);
+});
+
+test("container deployment retains the candidate proof placeholder", () => {
   const source = readFileSync(SCRIPT, "utf8");
-  assert.match(source, /git", \["status", "--porcelain", "--untracked-files=all"\]/);
-  assert.match(source, /Container deployment provenance requires a clean Git worktree/);
-  assert.match(source, /workersCommit !== localCommit/);
-  assert.match(source, /resolveBuildCommit\(\{ requireClean: !check \}\)/);
   assert.match(source, /measurement-candidate-build-proof\.mjs/);
   assert.match(source, /MEASUREMENT_PROOF_PLACEHOLDER/);
 });

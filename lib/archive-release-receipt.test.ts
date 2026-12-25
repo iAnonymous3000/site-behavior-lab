@@ -34,11 +34,18 @@ const path = require("node:path");
 const args = process.argv.slice(2);
 const logFile = process.env.SHIM_GH_LOG;
 if (logFile) fs.appendFileSync(logFile, JSON.stringify(args) + "\\n");
+function filter(data) {
+  const index = args.indexOf("--jq");
+  if (index < 0 || !args[index + 1]) throw new Error("missing --jq filter");
+  const result = require("node:child_process").spawnSync("jq", ["-r", args[index + 1]], {
+    input: JSON.stringify(data), stdio: ["pipe", "inherit", "inherit"]
+  });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
 
 if (args[0] === "api") {
   const endpoint = args[1] || "";
-  const jqIndex = args.indexOf("--jq");
-  const jqExpr = jqIndex >= 0 ? args[jqIndex + 1] : "";
   if (endpoint.endsWith("/artifacts?per_page=100") && args.includes("--slurp") && args.includes("--paginate")) {
     const artifacts = JSON.parse(process.env.SHIM_ARTIFACTS_JSON);
     const total_count = artifacts.length;
@@ -49,22 +56,13 @@ if (args[0] === "api") {
     process.stdout.write(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "mock-" + endpoint.split("/").at(-2))));
     return;
   }
-  const run = JSON.parse(process.env.SHIM_RUN_JSON || "{}");
-  if (!jqExpr.includes('.conclusion != "success"') || !jqExpr.includes(".path")) {
-    console.error("unexpected run --jq expression");
-    process.exit(2);
-  }
-  if (run.conclusion !== "success") {
-    console.error("release run did not conclude successfully");
-    process.exit(1);
-  }
-  process.stdout.write(String(run.path || "") + "\\n");
-  process.exit(0);
+  filter(JSON.parse(process.env.SHIM_RUN_JSON));
 }
 
 if (args[0] === "pr" && args[1] === "list") {
-  console.log(process.env.SHIM_OPEN ?? "0");
-  process.exit(0);
+  const pulls = [{ isCrossRepository: true }];
+  if (process.env.SHIM_OPEN === "1") pulls.push({ isCrossRepository: false });
+  filter(pulls);
 }
 
 if (args[0] === "pr" && args[1] === "create") {
@@ -308,6 +306,7 @@ test("archive-release-receipt refuses failed runs, non-release workflows, ambigu
   });
   assert.notEqual(failedRun.download.status, 0);
   assert.equal(failedRun.archivedBytes, null);
+  assert.match(failedRun.download.stderr, /release run did not conclude successfully/);
 
   const wrongWorkflow = runArchiveWorkflow({
     runId: "222",

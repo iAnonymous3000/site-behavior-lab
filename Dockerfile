@@ -46,12 +46,12 @@ FROM playwright-base AS deps
 # sources only with bounded Acquire::Retries=3 and APT::Update::Error-Mode=any,
 # so transient snapshot 5xx answers retry cleanly while any still-failed index
 # fails the step. The https source both deps and runner read is Ubuntu's
-# snapshot of its archive at one fixed time, which also makes the unzip this
-# stage installs the same in every build.
+# snapshot of its archive at one fixed time. The test stage uses unzip for
+# evidence packages and jq to evaluate the archive workflow's filters.
 RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261221T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
   && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
-  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends unzip \
+  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends unzip jq \
   && ls /var/lib/apt/lists | grep -q '^snapshot\.ubuntu\.com_ubuntu_[0-9TZ]*_dists_noble-security_InRelease$' \
   && ! ls /var/lib/apt/lists | grep -v '^snapshot\.ubuntu\.com_' | grep -q 'ubuntu\.com' \
   && rm -rf /var/lib/apt/lists/*
