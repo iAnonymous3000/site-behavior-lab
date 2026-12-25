@@ -19,6 +19,16 @@ import {
 
 const sha = (seed) => seed.repeat(64).slice(0, 64);
 
+test("each independent input must be tri-state even when agreement would hide a bad vote", () => {
+  for (const bad of [0, 1, 2]) {
+    const votes = ["labeler-1", "labeler-2", "tiebreaker-1"].map((labelerId, index) => ({
+      labelerId, value: index === bad ? "maybe" : "absent"
+    }));
+    assert.throws(() => resolveV4ReferenceLabel({ labels: votes.slice(0, 2), tiebreaker: votes[2] }),
+      bad === 2 ? /tiebreaker value must be tri-state/ : /primary label value must be tri-state/);
+  }
+});
+
 test("the merge is unanimity-then-tiebreaker, and its signature admits no frozen fact", () => {
   // Unanimous ABSENT stands on its own authority. Under v3 this exact shape
   // threw unless it reproduced the scanner's frozen presence fact; there is
@@ -158,6 +168,10 @@ test("a v4 label batch is tri-state with per-reviewer evidence, bound to its fra
     ]
   }, FRAME);
   assert.equal(validateV4LabelBatch(batch, { frame: FRAME }), batch);
+  const unknown = structuredClone(batch);
+  unknown.cases[1].value = "maybe";
+  assert.throws(() => validateV4LabelBatch(padV4LabelBatch(unknown, FRAME), { frame: FRAME }),
+    /value must be present, absent, or uncertain/);
   // The padded length is the frame's one fixed target.
   assert.equal(
     Buffer.byteLength(`${JSON.stringify(batch, null, 2)}\n`),

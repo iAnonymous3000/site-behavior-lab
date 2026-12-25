@@ -197,13 +197,6 @@ export function tryDeriveFrameSizeFromPilotEnvelope(input) {
     : { sized: false, reason: derived.unsizable };
 }
 
-/**
- * The fail condition, as code: a derived N larger than the swept eligible
- * pool is infeasibility. The remedy is a larger universe and fresh sweep
- * rounds over the enlarged set; it is never a relaxed exclusion, a reused
- * pilot site, or a narrowed population, and this function offers no
- * parameter through which any of those could be expressed.
- */
 /** The one validation of a swept-pool count, shared by every consumer. */
 export function requireSweptEligiblePoolCount(sweptEligiblePool) {
   require(
@@ -213,6 +206,13 @@ export function requireSweptEligiblePoolCount(sweptEligiblePool) {
   return sweptEligiblePool;
 }
 
+/**
+ * The fail condition, as code: a derived N larger than the swept eligible
+ * pool is infeasibility. The remedy is a larger universe and fresh sweep
+ * rounds over the enlarged set; it is never a relaxed exclusion, a reused
+ * pilot site, or a narrowed population, and this function offers no
+ * parameter through which any of those could be expressed.
+ */
 export function assertFrameFeasible({ derivedN, sweptEligiblePool }) {
   require(
     Number.isSafeInteger(derivedN) && derivedN >= 1,

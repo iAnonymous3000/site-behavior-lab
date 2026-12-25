@@ -91,7 +91,7 @@ writeFileSync(values.get("--out"), text, { flag: "wx", mode: 0o600 });
 console.log(
   `pilot sizing: ${artifact.counts.present} present, ${artifact.counts.absent} absent, ${artifact.counts.uncertain} uncertain of ${artifact.counts.total}` +
     `${artifact.derivedN === null ? "" : `; interval [${artifact.interval95.lower.toFixed(4)}, ${artifact.interval95.upper.toFixed(4)}]; derived N ${artifact.derivedN}`}` +
-    `; pool ${artifact.feasibility.sweptEligiblePool} => ${artifact.feasibility.feasible ? "FEASIBLE" : "INFEASIBLE"}` +
+    `; pool ${artifact.feasibility.sweptEligiblePool} => ${artifact.feasibility.feasible ? "FEASIBLE for reference-class floors only (check prediction-side precision and cluster loss separately)" : "INFEASIBLE"}` +
     `; artifact sha256 ${sha256}`
 );
 if (!artifact.feasibility.feasible) {

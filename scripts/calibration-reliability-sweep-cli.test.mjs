@@ -114,6 +114,16 @@ test("receipt and bound run end to end through the real process over five rounds
   const receiptRun = run(["receipt", candidatesPath, ...roundPaths, receiptPath]);
   assert.equal(receiptRun.status, 0, receiptRun.stderr);
   assert.match(receiptRun.stdout, /receipt: 5 rounds, 2 candidates, 2 eligible/);
+  const original = readFileSync(roundPaths.at(-1));
+  const missingOutput = run(["receipt", candidatesPath, ...roundPaths]);
+  assert.notEqual(missingOutput.status, 0);
+  assert.match(missingOutput.stderr, /EEXIST/);
+  assert.deepEqual(readFileSync(roundPaths.at(-1)), original);
+  const closeRound = path.join(dir, "close.json");
+  writeFileSync(closeRound, readFileSync(roundPaths[1], "utf8").replaceAll(at[1], "2026-08-24T03:00:00.000Z"));
+  const close = run(["receipt", candidatesPath, roundPaths[0], closeRound, path.join(dir, "close-receipt.json")]);
+  assert.equal(close.status, 0, close.stderr);
+  assert.match(close.stdout, /2 candidates had two valid visits less than 48 hours apart/);
   const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
   assert.equal(receipt.diagnostics.allFamiliesCompleteBothPasses, 2);
 
@@ -376,6 +386,11 @@ test("collect records site outcomes as rows and completes the round", async () =
   await withFakeScanServer(handlers, async (baseUrl, requests, { probeLog }) => {
     const result = await collect(baseUrl, candidatesPath, outPath);
     assert.equal(result.status, 0, result.stderr);
+    const original = readFileSync(outPath);
+    const repeat = await collect(baseUrl, candidatesPath, outPath);
+    assert.notEqual(repeat.status, 0);
+    assert.match(repeat.stderr, /round output already exists/);
+    assert.deepEqual(readFileSync(outPath), original);
     assert.equal(requests.length, 14);
     // One probe before case 1 and one after every answer, each a HEAD.
     assert.deepEqual(probeLog, Array(15).fill("HEAD"));
@@ -459,6 +474,12 @@ const noLedger = () => {
 };
 
 const STOP_CASES = [
+  {
+    label: "the legacy endpoint on the current build",
+    handler: json(410, { ok: false, cause: "feature-unavailable", migration: "/api/v3/scan",
+      error: "The legacy v1/v2 scan endpoint has been retired. Submit scans to POST /api/v3/scan." }),
+    expect: [/HTTP status: +410/, /has been retired/, /server cause: +feature-unavailable/]
+  },
   {
     label: "our access gate",
     handler: refusal(401, "Scanner access key is required for this deployment.", "access-key-required"),

@@ -505,7 +505,9 @@ band of present counts whose zero-uncertain N fits under the restarted
 round 1's bare-load-valid count, recorded there before step 4
 (necessary-only, zero-uncertain boundary). The August figures are
 superseded and do not apply to this study. INFEASIBLE means a larger
-universe and fresh sweep rounds; never a relaxed rule.
+universe and fresh sweep rounds. Keep the same rule. FEASIBLE covers the
+reference-class floors only. Before choosing a frame size, also account
+for prediction-side precision and clustered losses.
 
 The gate is enforced, not merely printed: an INFEASIBLE determination
 writes its artifact and then exits non-zero, so no later step runs on it.

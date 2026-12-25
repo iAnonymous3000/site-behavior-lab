@@ -13,6 +13,8 @@
  * the pooled number understates every published interval.
  */
 
+import { wilsonInterval } from "./cluster-interval-lib.mjs";
+
 /** The four class denominators the policy floors apply to. */
 export const CLASS_DENOMINATORS = Object.freeze([
   "referencePresent",
@@ -101,29 +103,6 @@ export const WORST_CASE_COMPOSITION_MODES = Object.freeze([
 ]);
 
 /**
- * The four marginal denominators implied by an operating point.
- *
- * `predictedDetected` is NOT `referencePresent`: at recall r it is
- * `r*referencePresent + (1-specificity)*referenceAbsent`, which is why sizing a
- * frame so the reference class reaches 100 can still leave the detector's own
- * class short.
- */
-export function classDenominators({ usableCases, prevalence, recall, specificity }) {
-  requireUnit(prevalence, "prevalence");
-  requireUnit(recall, "recall");
-  requireUnit(specificity, "specificity");
-  const referencePresent = usableCases * prevalence;
-  const referenceAbsent = usableCases - referencePresent;
-  const predictedDetected = recall * referencePresent + (1 - specificity) * referenceAbsent;
-  return {
-    referencePresent: Math.round(referencePresent),
-    referenceAbsent: Math.round(referenceAbsent),
-    predictedDetected: Math.round(predictedDetected),
-    predictedNotDetected: Math.round(usableCases - predictedDetected)
-  };
-}
-
-/**
  * The seven rates the analyzer publishes, each with the 2x2 cells it is
  * computed from. Mirrors `detectorCalibrationRates` in lib/detector-calibration.ts.
  */
@@ -162,10 +141,8 @@ export const matrixTotal = (matrix) => matrix.tp + matrix.fn + matrix.tn + matri
 /**
  * The four class denominators, read straight off the conserved matrix.
  *
- * `classDenominators` recomputes them from fractional expectations and can
- * disagree with the matrix by one -- it reported referenceAbsent 100 where the
- * matrix held 99, so a floor passed on a class that was actually short. Floors
- * and intervals must come from the SAME cells.
+ * Floors and intervals must use these same cells. Rounding fractional
+ * expectations separately can put the floor one case too high.
  */
 export function denominatorsFromMatrix(matrix) {
   return {
@@ -174,14 +151,6 @@ export function denominatorsFromMatrix(matrix) {
     predictedDetected: matrix.tp + matrix.fp,
     predictedNotDetected: matrix.tn + matrix.fn
   };
-}
-
-export function wilsonInterval(k, n, z = 1.96) {
-  if (!Number.isFinite(n) || n <= 0) return { lo: 0, hi: 1 };
-  const p = k / n, d = 1 + (z * z) / n;
-  const centre = (p + (z * z) / (2 * n)) / d;
-  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
-  return { lo: Math.max(0, centre - half), hi: Math.min(1, centre + half) };
 }
 
 /**
@@ -219,15 +188,6 @@ export function extremalMatrices(matrix, { missingReferencePresent = 0, missingR
   return results;
 }
 
-/**
- * Outer Wilson envelope over every realizable assignment.
- *
- * NOT the assignment half-range plus a worst-case sampling half-width -- adding
- * those is neither a Wilson interval nor a bound on one, and it reported 17.3%
- * with precision binding where the true envelope is 13.9% with sensitivity
- * binding. Each assignment gets its own Wilson interval on its own denominator;
- * the envelope is the min lower bound and the max upper bound across all of them.
- */
 /**
  * Largest-remainder allocation across ALL THREE declared shares.
  *
@@ -304,6 +264,15 @@ export function worstComposition(matrix, missingCases, { allowUnknownReference =
   return worst;
 }
 
+/**
+ * Outer Wilson envelope over every realizable assignment.
+ *
+ * NOT the assignment half-range plus a worst-case sampling half-width -- adding
+ * those is neither a Wilson interval nor a bound on one, and it reported 17.3%
+ * with precision binding where the true envelope is 13.9% with sensitivity
+ * binding. Each assignment gets its own Wilson interval on its own denominator;
+ * the envelope is the min lower bound and the max upper bound across all of them.
+ */
 export function boundsOverAssignments(matrix, missing = {}) {
   const assignments = extremalMatrices(matrix, missing);
   const bounds = {};

@@ -514,13 +514,6 @@ export function candidateEligible(outcomes) {
 export const CALIBRATION_RELIABILITY_SWEEP_RECEIPT_KIND =
   "site-behavior-calibration-reliability-sweep";
 
-/**
- * Build the sweep receipt.
- *
- * `outcomes` must already be projections. The receipt records per-case load
- * outcome and the aggregate, and is re-checked field by field before it is
- * returned, so the published artifact provably carries no prediction.
- */
 const REQUIRED_IDENTITY_FIELDS = Object.freeze([
   "buildCommit",
   "runtime",

@@ -149,25 +149,26 @@ test("every soundness clause demands positive evidence and fails closed", () => 
   assert.equal(allEvidenceFamiliesComplete(sound), true);
 
   // Each clause independently sinks an otherwise-valid visit.
+  const { qualityFacts, quality } = soundReport().run;
   const cases = [
-    ["a 3xx-only status", { summary: { status: 500 } }],
+    ["a failed status", { summary: { status: 500 }, qualityFacts: { ...qualityFacts, status: 500 } }],
     [
       "unsettled navigation",
-      { qualityFacts: { navigationSettled: false, botWallTitleMatched: false, captureLoss: [] } }
+      { qualityFacts: { ...qualityFacts, navigationSettled: false } }
     ],
     [
       "an unverified page subject",
       {
         qualityFacts: {
-          navigationSettled: true,
-          botWallTitleMatched: false,
+          ...qualityFacts,
           captureLoss: [{ family: "requests", kind: "dropped", count: 1, detail: "page-subject-validity" }]
-        }
+        },
+        quality: { ...quality, byFamily: { ...quality.byFamily, requests: { outcome: "censored", reasons: ["page-subject-validity"] } } }
       }
     ],
     [
       "a bot wall recorded in qualityFacts",
-      { qualityFacts: { navigationSettled: true, botWallTitleMatched: true, captureLoss: [] } }
+      { qualityFacts: { ...qualityFacts, botWallTitleMatched: true } }
     ],
     [
       "a report with no qualityFacts at all",
@@ -175,7 +176,7 @@ test("every soundness clause demands positive evidence and fails closed", () => 
     ],
     [
       "an incomplete run",
-      { quality: { run: { outcome: "failed" }, byFamily: { requests: { outcome: "complete" } } } }
+      { quality: { ...quality, run: { outcome: "failed" } } }
     ]
   ];
   for (const [label, override] of cases) {

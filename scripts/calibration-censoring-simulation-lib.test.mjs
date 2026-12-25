@@ -7,7 +7,6 @@ import {
   RATE_CELLS,
   WORST_CASE_COMPOSITION_MODES,
   boundsOverAssignments,
-  classDenominators,
   confusionMatrix,
   extremalMatrices,
   allocateMissing,

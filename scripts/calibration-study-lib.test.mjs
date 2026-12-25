@@ -456,6 +456,14 @@ test("persisted detector predictions derive from report facts, never labels or s
       structuredClone(base),
       detector
     );
+    const failed = structuredClone(base);
+    failed.detectors[detector].status = "failed";
+    assert.deepEqual(detectorPredictionFromRun(failed, detector),
+      { outcome: "censored", reason: "eligibility-criteria-not-met" }, detector);
+    const partial = structuredClone(base);
+    partial.quality.run.outcome = "partial";
+    assert.deepEqual(detectorPredictionFromRun(partial, detector),
+      { outcome: "censored", reason: "capture-failed" }, detector);
     assert.deepEqual(absent, { outcome: "complete", value: "not-detected" }, detector);
     const presentRun = structuredClone(base);
     Object.assign(presentRun.evidence, positives[detector]);

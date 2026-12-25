@@ -3,6 +3,10 @@
  * Reliability-sweep driver: the caller the step-3 decision requires
  * (docs/calibration-censoring-policy-decision.md, step-4 item 4).
  *
+ * Collection stopped in 2026. /api/scan is retired in this tree. The
+ * historical window for the corrected CNAME observer starts at ac79ce96
+ * and ends before ac24536e. A new study requires a selected build and
+ * review of the collection protocol. Do not substitute the v3 endpoint.
  *   node scripts/calibration-reliability-sweep-run.mjs collect <round> \
  *     <candidates.json> <round-N-out.json>
  *   ... rounds are disjoint sessions at least 24h apart; rounds 1 and 2 are
@@ -70,7 +74,7 @@
  * committed beside the frame without the frame inheriting detector output.
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -92,7 +96,7 @@ import {
   summarizeSweepOutcomes,
   validatePassArtifact
 } from "./calibration-reliability-sweep-run-lib.mjs";
-import { serializeReliabilitySweepReceipt } from "./calibration-reliability-sweep-lib.mjs";
+import { bareLoadValid, SWEEP_MINIMUM_PASS_SEPARATION_MS, serializeReliabilitySweepReceipt } from "./calibration-reliability-sweep-lib.mjs";
 
 const BASE = process.env.SWEEP_BASE_URL?.trim() || "http://127.0.0.1:3000";
 const SCAN_TIMEOUT_MS = 180_000;
@@ -207,6 +211,7 @@ function stopRound({ index, total, caseId, pass, outPath, persisted, httpStatus,
 }
 
 async function collect(pass, candidatesPath, outPath) {
+  if (lstatSync(outPath, { throwIfNoEntry: false })) fail("round output already exists, choose an unused path");
   const bytes = readFileSync(candidatesPath, "utf8");
   const { studyId, candidates, candidateSetDigest } = parseCandidateSet(bytes);
   const identity = identityFromEnv();
@@ -353,7 +358,7 @@ async function collect(pass, candidatesPath, outPath) {
       identity,
       outcomes
     });
-    writeFileSync(outPath, `${JSON.stringify(artifact, null, 2)}\n`);
+    writeFileSync(outPath, `${JSON.stringify(artifact, null, 2)}\n`, { flag: outcomes.length === 1 ? "wx" : "w", mode: 0o600 });
   }
   const summary = summarizeSweepOutcomes(outcomes);
   console.log(
@@ -381,7 +386,11 @@ function receipt(candidatesPath, roundPaths, outPath) {
     candidateSetBytes,
     sweptAt: new Date().toISOString()
   });
-  writeFileSync(outPath, serializeReliabilitySweepReceipt(assembled));
+  writeFileSync(outPath, serializeReliabilitySweepReceipt(assembled), { flag: "wx", mode: 0o600 });
+  const tooClose = assembled.cases.filter(({ passes: [first, second] }) =>
+    bareLoadValid(first) && bareLoadValid(second) &&
+    Date.parse(second.observedAt) - Date.parse(first.observedAt) < SWEEP_MINIMUM_PASS_SEPARATION_MS);
+  if (tooClose.length) console.log(`${tooClose.length} candidates had two valid visits less than 48 hours apart and are ineligible.`);
   console.log(
     `receipt: ${rounds.length} rounds, ${assembled.observedCandidates} candidates, ${assembled.eligibleCandidates} eligible (${(100 * assembled.eligibleFraction).toFixed(1)}%)`
   );
@@ -394,12 +403,12 @@ function bound(candidatesPath, roundPaths, receiptPath, outPath) {
     roundEntries: roundPaths.map((roundPath) => ({ bytes: readFileSync(roundPath, "utf8") })),
     receiptBytes: readFileSync(receiptPath, "utf8")
   });
-  writeFileSync(outPath, `${JSON.stringify(artifact, null, 2)}\n`);
+  writeFileSync(outPath, `${JSON.stringify(artifact, null, 2)}\n`, { flag: "wx", mode: 0o600 });
   console.log(
     `loss bound over ${artifact.rounds} rounds: all-families-complete [${artifact.bounds.allFamiliesComplete.lo.toFixed(3)}, ${artifact.bounds.allFamiliesComplete.hi.toFixed(3)}]`
   );
   console.log(
-    "cluster-bootstrap percentiles; the frame producer sizes from this artifact and nothing else"
+    "Use this bound together with pilot sizing and prediction-side precision to choose the frame size. No command enforces that choice."
   );
   console.log(`written to ${outPath}`);
 }

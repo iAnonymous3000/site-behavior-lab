@@ -162,6 +162,14 @@ test("identity or condition drift between rounds refuses assembly as two sweeps"
     passArtifact(3, "2026-08-26T03:00:00.000Z")
   ];
   assertRoundsConsistent(rounds);
+  for (const [field, different, refusal] of [
+    ["studyId", "other-study", /rounds belong to different studies/],
+    ["candidateSetDigest", "d".repeat(64), /rounds swept different candidate sets/]
+  ]) {
+    const changed = structuredClone(rounds);
+    changed[1][field] = different;
+    assert.throws(() => assertRoundsConsistent(changed), refusal);
+  }
 
   // Drift on ANY later round is refused, not only round 2: the review of the
   // two-pass model demanded exactly this generalization.

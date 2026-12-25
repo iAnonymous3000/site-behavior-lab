@@ -159,6 +159,9 @@ AC power with the lid open. The driver now stops a round on any scan that
 spans a sleep ("Collect fails closed", below), so a sleep costs the whole
 round; detecting it does not make one harmless.
 
+This band covers the reference-class floors only. Prediction-side
+precision and cluster losses can require a larger sample.
+
 **The feasibility gate for the restarted study.** The rule is preregistered
 here; its number comes from restarted round 1. Let C be the bare-load-valid
 count of the complete restarted round 1: the `valid` count
@@ -195,7 +198,7 @@ and the printed band are recorded by a dated addition to this section,
 which lands on main before any reviewer is dispatched for the 2026-10
 pilot, and so before any pilot label exists. The band is NECESSARY only:
 uncertain labels narrow it through the envelope, round 2 sets the real
-ceiling, and the binding gate stays `assertFrameFeasible` against the
+ceiling, and `calibration:v4-pilot-sizing` checks N against the supplied
 receipt's rounds-1/2 eligible count. An empty band, or a resolved pilot
 outside it, stops the study, and the remedy is a larger universe and fresh
 sweep rounds over the enlarged set; never a relaxed exclusion, a reused
@@ -567,6 +570,10 @@ owner's new commit selection with the corrected measurement, a working
 collection route and a decision on R3 overlap. Do not assemble stopped
 attempts or continue the old round.
 
+On 2026-12-25 we confirmed that only historical revisions from `ac79ce96`
+inclusive to `ac24536e` exclusive had both the corrected CNAME observer and the
+legacy endpoint. This window does not authorize a new run.
+
 ## Why two passes were not enough
 
 The adopted censoring decision sizes per-detector policies from a defensible
@@ -611,9 +618,9 @@ requires was uncomputable by the repository's own standard.
   artifact. Identity or condition drift between rounds refuses assembly as
   two sweeps. A partial round is re-run, never assembled. There is no code
   path from insufficient clusters to any published number.
-- **The frame producer sizes from the bound artifact and nothing else**:
-  not from the receipt's descriptive counts, not from a console line, not
-  from any single round.
+- **Choosing a frame size is a manual review.** Use the bound artifact,
+  pilot sizing and the prediction-side precision requirement together.
+  The draw command does not check the supplied count against them.
 
 ## Collection procedure
 
@@ -727,9 +734,12 @@ named by a further dated addition before round 1 begins.
 
 ## Prevalence and sizing
 
-The withdrawn 0.50 base-rate assumption is not replaced by another
-assumption. Prevalence for the declared scope is estimated from the
-PRECOMMITTED DISJOINT PILOT, preregistered here in full:
+**Scope clarification (2026-12-25).** The pilot estimates prevalence on
+the unscreened frame. The main pool requires two bare-load-valid visits.
+If screening changes prevalence, the pilot interval need not describe
+that pool. The 0.99 sizing assurance assumes the same underlying rate
+in both populations. Keep that assumption visible when interpreting N.
+The disjoint pilot replaces the earlier 0.50 assumption.
 
 - **Partition, not prefix.** The universe builder
   (`scripts/calibration-candidate-universe-build.mjs`) fixes ONE sampling frame
@@ -805,11 +815,11 @@ PRECOMMITTED DISJOINT PILOT, preregistered here in full:
   stops and the universe is enlarged; never a relaxed exclusion, a reused
   pilot site, or a narrowed population.
 
-FAIL CONDITION (`assertFrameFeasible`): a derived N larger than the swept
-eligible pool is infeasibility, and the remedy is a larger universe plus
-fresh sweep rounds over the enlarged set, never a relaxed exclusion, a
-reused pilot site, or a population narrowed to fit. The function offers no
-parameter through which any of those could be expressed.
+The binding gate is `npm run calibration:v4-pilot-sizing`. A derived N
+above the swept eligible pool or an unsizable pilot produces an INFEASIBLE
+artifact and a failing exit status. Enlarge the universe and sweep it
+afresh. Keep the exclusions, pilot separation and population definition.
+`assertFrameFeasible` checks the same inequality in tests.
 
 ## What this design does not decide
 

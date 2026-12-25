@@ -383,19 +383,6 @@ export function summarizeSweepOutcomes(outcomes) {
 }
 
 /**
- * THE CLUSTER-AWARE LOSS BOUND (docs/reliability-sweep-cluster-design.md).
- * Cluster unit: the collection round. Method: the repository's one
- * cluster-bootstrap implementation, shared with the censoring analysis.
- *
- * FAIL-CLOSED, NEVER IID. Below the preregistered minimum of
- * SWEEP_BOUND_MINIMUM_ROUNDS usable rounds this THROWS. It does not return a
- * Wilson interval, a wider interval, or a partial artifact: a per-case
- * interval over clustered failures is an iid-only diagnostic, and emitting
- * one here is exactly the substitution the censoring analysis's own record
- * refuses. The remedy for too few clusters is more rounds, not a different
- * formula.
- */
-/**
  * Strict receipt validation by RECONSTRUCTION: the receipt's derived facts
  * (eligibility, counts, fractions, diagnostics) are recomputed from its own
  * cases and required equal, its identity/condition/digest bindings are
@@ -512,6 +499,18 @@ export function validateSweepReceipt(receipt, receiptBytes) {
 }
 
 /**
+ * THE CLUSTER-AWARE LOSS BOUND (docs/reliability-sweep-cluster-design.md).
+ * Cluster unit: the collection round. Method: the repository's one
+ * cluster-bootstrap implementation, shared with the censoring analysis.
+ *
+ * FAIL-CLOSED, NEVER IID. Below the preregistered minimum of
+ * SWEEP_BOUND_MINIMUM_ROUNDS usable rounds this THROWS. It does not return a
+ * Wilson interval, a wider interval, or a partial artifact: a per-case
+ * interval over clustered failures is an iid-only diagnostic, and emitting
+ * one here is exactly the substitution the censoring analysis's own record
+ * refuses. The remedy for too few clusters is more rounds, not a different
+ * formula.
+ *
  * SOURCE-BACKED: the bound never trusts a receipt alone. It takes the
  * candidate file and every round artifact, re-validates them, REASSEMBLES
  * the receipt through assembleReceiptFromRounds (which enforces identity,
