@@ -105,7 +105,7 @@ test("aggregation rejects wrong axes, builds, prior supporting pairs, shares, an
 test("aggregation rejects support that changes the subject or measurement environment", () => {
   const otherSubject = makeSupportingGpcPair("BA");
   for (const run of [otherSubject.baseline, otherSubject.variant]) {
-    run.subject.observed.origin = "https://other.example";
+    run.subject.observed.origin = "https://other.example.com";
   }
   assert.equal(readStoredScanReport(otherSubject).ok, true, "support pair is internally subject-consistent");
   assert.throws(

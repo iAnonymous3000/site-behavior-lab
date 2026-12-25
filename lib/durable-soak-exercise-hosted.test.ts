@@ -12,7 +12,6 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { initFixtureRepo, removeFixtureTree, runFixtureGit } from "./git-fixture";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ScriptExports = Record<string, any>;
 const nativeImport = new Function(
   "specifier",

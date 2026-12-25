@@ -47,8 +47,6 @@ const DEFERRED_FOR_MAINTAINER = new Set([
   "lib/fv-worker-model.ts: inputCover",
   "lib/fv-worker-model.ts: DedicatedWorkerModel",
   "lib/measurement-candidate-binding.ts: MEASUREMENT_AA_PRODUCER_WORKFLOW",
-  "scripts/durable-soak-ledger.mjs: DURABLE_SOAK_MAXIMUM_PROJECTED_REST_REQUESTS",
-  "scripts/durable-soak-ledger.mjs: DURABLE_SOAK_NON_COLLECTION_RESERVE_MINUTES",
   "scripts/staging-teardown-evidence-lib.mjs: STAGING_TEARDOWN_EVIDENCE_PATH",
   "scripts/tla-worker-hold-lib.mjs: labelCounts",
   "scripts/tla-worker-hold-lib.mjs: smallestSets"

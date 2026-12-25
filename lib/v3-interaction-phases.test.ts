@@ -23,7 +23,7 @@ function interaction(...frames: unknown[]) {
 test("a witnessed consent click is available to the deadline checkpoint during the post-click wait", async () => {
   const controls = {
     metrics: { detected: true, cmp: "OneTrust", hasFirstLayerAccept: true },
-    select: () => ({ point: { x: 1, y: 1 }, label: "Accept All" }),
+    select: () => ({ actionable: true, point: { x: 1, y: 1 }, label: "Accept All" }),
     activate: () => true
   };
   const { phase, records, deadline } = interaction({

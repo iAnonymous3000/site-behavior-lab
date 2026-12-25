@@ -79,7 +79,7 @@ test("all services count, even those outside the top 15 or tied at the cutoff", 
   const sample = arm.network[1];
   arm.network = Array.from({ length: 18 }, (_, id) => {
     const domain = `tracker${id}.example`;
-    return { ...sample, id, url: `https://${domain}/`, domain, registrableDomain: domain,
+    return { ...sample, id: id + 1, url: `https://${domain}/`, domain, registrableDomain: domain,
       entity: attributeDomainV3(domain, { shieldsMatched: true }) };
   });
   arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: "shop.example" });
