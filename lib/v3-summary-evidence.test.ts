@@ -79,11 +79,13 @@ test("a truncated policy cannot certify a disclosure change or complete coverage
     claims: [], mentionedEntities: ["Google Analytics"], unmentionedEntities: []
   };
   const after = structuredClone(before);
+  after.reportId = "20261218-11223344556677889900aabbccddeeff";
   after.scannedAt = "2026-12-18T12:00:00.000Z";
   after.leadArm.policy = { ...before.leadArm.policy, truncated: true, mentionedEntities: [], unmentionedEntities: ["Google Analytics"] };
   assert.match(validateReportEvidenceV3(after).join(" "), /policy\.truncated/);
   const diff = diffScanReportsV3(before, after);
   assert.equal(diff.comparability.families.policy.status, "insufficient-evidence");
+  assert.match(diff.comparability.families.policy.reasons.join(" "), /policy was truncated/);
   assert.ok(!diff.regressions.some(r => r.kind === "policy-disclosure-regression"));
 });
 
@@ -210,17 +212,18 @@ test("persistence and readback reject a contradictory modern report without rewr
   assert.equal(JSON.stringify(report), original);
 });
 
-const currentMinor = 33;
-for (let minor = 6; minor < currentMinor; minor++) {
-  const previous = `sbl-v3.${minor}.0`;
-  test(`a change in measurement rules cannot establish a site regression against ${previous}`, () => {
-    assert.equal(SCANNER_V3_VERSION, `sbl-v3.${currentMinor}.0`);
+test("a change in measurement rules cannot establish a site regression", () => {
+  const match = /^sbl-v3\.(\d+)\.\d+$/.exec(SCANNER_V3_VERSION);
+  assert.ok(match && Number(match[1]) > 6, SCANNER_V3_VERSION);
+  const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788", scannedAt: "2026-12-16T00:00:00.000Z" });
+  for (let minor = 6; minor < Number(match[1]); minor++) {
+    const previous = `sbl-v3.${minor}.0`;
     const older = makeSyntheticReportV3();
     older.provenance.scannerVersion = previous;
-    const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788", scannedAt: "2026-12-16T00:00:00.000Z" });
     const diff = diffScanReportsV3(older, current);
-    assert.equal(diff.comparability.status, "insufficient-evidence");
-    assert.deepEqual(diff.regressions, []);
-    assert.deepEqual(diff.improvements, []);
-  });
-}
+    assert.equal(diff.comparability.status, "insufficient-evidence", previous);
+    assert.match(diff.comparability.reasons.join(" "), /scanner version changed/, previous);
+    assert.deepEqual(diff.regressions, [], previous);
+    assert.deepEqual(diff.improvements, [], previous);
+  }
+});

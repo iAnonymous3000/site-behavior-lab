@@ -218,6 +218,33 @@ test("comparison schedule, action permissions, clocks, signal readback and packe
   }
 });
 
+test("an internally consistent hash cannot certify a refusal contradicted by the visit", () => {
+  const file = declineCase();
+  const profile = file.profiles.find(p => p.variant === "analytics-off")!;
+  const observed = profile.visits.find(v => v.observed.choice !== null)!.observed;
+  const open = () => {
+    const sha256 = createHash("sha256").update(canonicalJsonV3(file)).digest("hex");
+    return openBundle(JSON.stringify({ evidence: file, sha256 }));
+  };
+  assert.equal(observed.before!.analytics, null);
+  assert.equal(observed.after!.analytics, false);
+  const document = observed.requests.find(r => r.kind === "document")!;
+  assert.doesNotThrow(open);
+  observed.before!.analytics = false;
+  assert.throws(open);
+  observed.before!.analytics = null;
+  observed.after!.analytics = true;
+  assert.throws(open);
+  observed.after!.analytics = false;
+  document.status = 500;
+  assert.throws(open);
+  document.status = 200;
+  observed.bottom = false;
+  assert.throws(open);
+  observed.bottom = true;
+  assert.doesNotThrow(open);
+});
+
 test("the v3 interoperability vector preserves index ordering and decomposed text", () => {
   const input = JSON.parse(String.raw`{"z":"e\u0301","4294967295":true,"a":[{"10":1,"2":2}],"02":0,"4294967294":false,"10":"ten","2":"two"}`);
   const bytes = canonicalJsonV3(input);
@@ -1743,6 +1770,30 @@ test("signed geography separates comparable retests from regional contrasts and 
   second.startedAt = "2026-01-02T00:00:00.000Z";
   const compare = () => compareStudies(first, issued(second, pair).bundle);
   assert.equal(compare().axis, "time");
+  const blocked = (a: Case, b: Case, reason: string) => {
+    const result = compareStudies(issued(a, pair).bundle, issued(b, pair).bundle);
+    assert.equal(result.blocked, reason);
+    assert.equal(result.axis, "unknown");
+    assert.ok(result.paired.length && result.paired.every(p => p.result === "Comparison withheld" && p.reason === reason));
+  };
+  for (const [reason, change] of [
+    ["The second study must be later.", (c: Case) => { c.startedAt = initial.startedAt; }],
+    ["At least one study stopped early.", (c: Case) => { c.stop = "time"; c.profiles.pop(); }],
+    ["The authorized checks differ.", (c: Case) => { c.intent.choices = true; }],
+    ["Pages or controls differ.", (c: Case) => { c.discovery[0].path = "/info"; }],
+    ["Different state coverage between the scanner region checks.", (c: Case) => {
+      c.location!.before!.state = c.location!.after!.state = null;
+    }]
+  ] as const) {
+    const changed = structuredClone(second);
+    change(changed);
+    blocked(initial, changed, reason);
+  }
+  const outsideUS = (file: Case, country: string) => {
+    const point = { country, state: null };
+    return { ...file, location: { placement: country, before: point, after: point } };
+  };
+  blocked(outsideUS(initial, "GB"), outsideUS(second, "DE"), "A regional comparison needs at least one US study.");
   const point = { country: "US", state: "VA" };
   second.location = { placement: "US", before: point, after: point };
   assert.equal(compare().axis, "region");

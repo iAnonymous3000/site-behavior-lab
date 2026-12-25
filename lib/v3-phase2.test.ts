@@ -702,6 +702,30 @@ test("dispatchScanV3 supports pure-Cloudflare default + HMAC-signed regional wor
   );
 });
 
+test("an added canvas observation requires clean loads and matching visit settings", () => {
+  const previous = makeReport({
+    reportId: "20261120-00000000000000000000000000000001", canonicalDomain: "shop.example",
+    scannedAt: "2026-11-20T00:00:00.000Z", fingerprintKinds: []
+  });
+  const current = makeReport({
+    reportId: "20261121-00000000000000000000000000000002", canonicalDomain: "shop.example",
+    scannedAt: "2026-11-21T00:00:00.000Z", fingerprintKinds: ["canvas"]
+  });
+  assert.ok(diffScanReportsV3(previous, current).regressions.some(r => r.kind === "new-fingerprint-signal"));
+  for (const [reason, change] of [
+    [/both visits must load cleanly/, (arm: ScanReportV3["leadArm"]) => { arm.loadOutcome = "timeout"; }],
+    [/Global Privacy Control settings differ/, (arm: ScanReportV3["leadArm"]) => { arm.conditions.gpcEnabled = true; }],
+    [/Brave Shields settings differ/, (arm: ScanReportV3["leadArm"]) => { arm.conditions.shieldsMode = "standard"; }],
+    [/consent interaction settings differ/, (arm: ScanReportV3["leadArm"]) => { arm.conditions.consentMode = "reject-all"; }]
+  ] as const) {
+    const baseline = structuredClone(previous);
+    change(baseline.leadArm);
+    const diff = diffScanReportsV3(baseline, current);
+    assert.match(diff.comparability.reasons.join(" "), reason);
+    assert.deepEqual(diff.regressions, []);
+  }
+});
+
 test("diffScanReportsV3 identifies regressions and improvements accurately", () => {
   const prev = makeReport({
     reportId: "20261120-00000000000000000000000000000001",
