@@ -8,7 +8,7 @@ import {
   acquireInvestigationSlot, assertRateLimit, clientKeyFromRequest, MAX_BODY_BYTES, peekRateLimit
 } from "@/lib/scan-limits";
 import {
-  ADMISSION_HEADER, ADMISSION_VERSION, INVESTIGATION_COST, LEGACY_VERSION, parseInvestigation, SLOT_REFUSAL_HEADER
+  ADMISSION_BUILD_HEADER, ADMISSION_HEADER, ADMISSION_VERSION, INVESTIGATION_COST, LEGACY_VERSION, parseInvestigation, SLOT_REFUSAL_HEADER
 } from "@/lib/v3/online/protocol";
 import { logInvestigationFailure } from "@/lib/v3/online/failure";
 import { investigate } from "@/lib/v3/online/run";
@@ -39,13 +39,22 @@ export async function POST(request: Request) {
     const plan = parseInvestigation(raw);
     if (!plan.ok) throw new PublicScanError(plan.message, plan.status, plan.cause);
     const deployment = managed && plan.intent.version !== LEGACY_VERSION ? recordedBuildCommit() : undefined;
-    if (deployment === null) throw new PublicScanError("Scanner build information unavailable.", 503);
+    // A signed receipt binds both ends of this hop to the same build.
+    // Refuse before taking a slot, charging local quota or starting visits.
+    if (deployment === null || (deployment !== undefined && request.headers.get(ADMISSION_BUILD_HEADER) !== deployment)) {
+      const issue = toPublicError(new PublicScanError(
+        "The scanner cannot confirm a matching build. No visits ran. Try again later.", 503, undefined, 30
+      ));
+      const headers = publicErrorHeaders(issue);
+      headers[SLOT_REFUSAL_HEADER] = "build-mismatch";
+      return withScanCors(request, Response.json(publicErrorBody(issue), { status: issue.status, headers }));
+    }
     const client = clientKeyFromRequest(request);
     peekRateLimit(client, Date.now(), INVESTIGATION_COST);
     try {
       release = await acquireInvestigationSlot(request.signal);
     } catch (error) {
-      // Only this refusal proves no browser work began. Other failures,
+      // Only a definite slot refusal here proves no browser work began. Other failures,
       // including a lost response, must not authorize a quota reversal.
       if (!(error instanceof PublicScanError) || error.failureCause !== "scanner-busy") throw error;
       const issue = toPublicError(new PublicScanError(error.message, 503, "scanner-busy", 30));

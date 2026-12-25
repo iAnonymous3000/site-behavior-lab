@@ -20,6 +20,7 @@ export const hasReview = (version: string) => version === THIRD_VERSION || hasLo
 // The ingress marker versions edge admission, independently of the study.
 export const ADMISSION_VERSION = "sbl-online/1";
 export const ADMISSION_HEADER = "x-sbl-investigation-admitted";
+export const ADMISSION_BUILD_HEADER = "x-sbl-investigation-build";
 export const SLOT_REFUSAL_HEADER = "x-sbl-investigation-refused-before-start";
 export const VISIT_LIMIT = 52;
 // Without choices, at most seven discovery pages, two rounds of three

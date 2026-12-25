@@ -430,8 +430,12 @@ identifiers and marker values. Review downloads before sharing.
 | Retention | The additional allowance stores a client hash and admission time under a random internal row number. It stores no domain or study ID. Expired rows are pruned on the next check. The scanner’s Durable Object stores a dedicated signing key, with no case index or report copy for receipts. Normal service logs and other quotas still apply. |
 
 Starts include interrupted investigations. If the scanner confirms that
-it refused a start before work began because no slot was available, the
-edge reverses that admission and its shared scan cost in one transaction.
+it refused a start before work began, the edge reverses that admission
+and its shared scan cost in one transaction. This covers a busy slot and
+a signed study where the scanner cannot confirm the Worker's build.
+The Worker supplies its own revision on the internal hop. The scanner
+checks it before taking a slot. The receipt still checks both revisions
+when the study ends. Older containers may lack the first check.
 The separate attempt limit still applies. A lost confirmation, failed
 reversal or an ordinary service error can still consume the allowance.
 Retry guidance does not start another investigation automatically.

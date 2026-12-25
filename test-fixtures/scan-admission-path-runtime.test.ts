@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import worker, { ScannerContainer } from "../cloudflare/container-worker";
-import { ADMISSION_HEADER, INVESTIGATION_PATH, hasReview, LEGACY_VERSION, hasLocation, readIntent } from "../lib/v3/online/protocol";
+import { ADMISSION_BUILD_HEADER, ADMISSION_HEADER, INVESTIGATION_PATH, hasReview, LEGACY_VERSION, hasLocation, readIntent } from "../lib/v3/online/protocol";
 import { type Claim } from "../lib/v3/online/signature";
 import { blankVisit } from "../lib/v3/online/record";
 import { seal } from "../lib/v3/online/evidence";
@@ -123,6 +123,14 @@ export class ScanAdmissionPathHarness extends DurableObject {
         return Response.json({ ok: false, cause: "scanner-busy" }, { status: 503, headers });
       }
       if (intent.version !== LEGACY_VERSION) {
+        if (request.headers.get(ADMISSION_BUILD_HEADER) !== "1".repeat(40)) {
+          throw new Error("The Worker did not supply its build");
+        }
+        if (intent.origin === "https://rolling.example.org") {
+          return new Response(null, { status: 503, headers: {
+            "x-sbl-investigation-refused-before-start": "build-mismatch", "retry-after": "30"
+          } });
+        }
         // Simulate a container returning an internally consistent study
         // with the wrong scope. Only the edge has the original admission.
         this.studiesReturned++;
@@ -144,6 +152,7 @@ export class ScanAdmissionPathHarness extends DurableObject {
       return Response.json({
         path: route,
         marker: request.headers.get(ADMISSION_HEADER),
+        build: request.headers.get(ADMISSION_BUILD_HEADER),
         noSecrets: !request.headers.has("cf-turnstile-response") && !request.headers.has("cookie") &&
           !(await request.text()).includes("turnstileToken")
       });

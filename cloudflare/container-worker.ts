@@ -156,7 +156,7 @@ import { KEY_PATH, type Claim } from "../lib/v3/online/signature";
 import productionInvestigationKey from "../lib/v3/production-investigation-key.json";
 import { issueAtEnd, publicSigningKey, signStudy } from "./investigation-issuer";
 import {
-  ADMISSION_HEADER, ADMISSION_VERSION, SLOT_REFUSAL_HEADER, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, LEGACY_VERSION, parseInvestigation, type Intent
+  ADMISSION_BUILD_HEADER, ADMISSION_HEADER, ADMISSION_VERSION, SLOT_REFUSAL_HEADER, FORWARD_MS, INVESTIGATION_COST, INVESTIGATION_PATH, LEGACY_VERSION, parseInvestigation, type Intent
 } from "../lib/v3/online/protocol";
 import { parseHostedScanPlan } from "../lib/v3/hosted-scan-plan";
 import {
@@ -3692,9 +3692,13 @@ async function forwardToContainer(
   const headers = stripDurableScanJobInternalHeaders(request.headers);
   // Never trust a visitor's admission marker, even on fallback paths.
   headers.delete(ADMISSION_HEADER);
+  headers.delete(ADMISSION_BUILD_HEADER);
   headers.delete(SLOT_REFUSAL_HEADER);
   if (investigationAdmitted) {
     headers.set(ADMISSION_HEADER, ADMISSION_VERSION);
+    if (investigationAdmitted.scope && env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT) {
+      headers.set(ADMISSION_BUILD_HEADER, env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT);
+    }
     // The issuer appends one frame to the uncompressed stream. Do not
     // negotiate a client codec or a byte range on the internal hop.
     headers.set("accept-encoding", "identity");
@@ -3757,8 +3761,10 @@ async function forwardToContainer(
           if (response.headers.has(SLOT_REFUSAL_HEADER)) {
             // Never infer a reversal from a status, body, lost reply or
             // broken stream. Older scanners cannot provide this proof.
-            if (response.status === 503 && response.headers.get(SLOT_REFUSAL_HEADER) === "scanner-busy" &&
-                investigationAdmitted.charge) {
+            const refusal = response.headers.get(SLOT_REFUSAL_HEADER);
+            const beforeWork = refusal === "scanner-busy" ||
+              (refusal === "build-mismatch" && investigationAdmitted.scope !== null);
+            if (response.status === 503 && beforeWork && investigationAdmitted.charge) {
               try {
                 await getContainer(env.SCANNER).releaseBusyInvestigation(investigationAdmitted.charge);
               } catch (error) {

@@ -35,7 +35,7 @@ import {
 } from "./v3/comparison-limits";
 import { prepareV3FormScanUrl } from "./v3/client-urls";
 import { KEY_PATH, keyFingerprint } from "./v3/online/signature";
-import { readIntent, ONLINE_VERSION } from "./v3/online/protocol";
+import { readIntent, ONLINE_VERSION, signedVersions } from "./v3/online/protocol";
 import { readStream } from "./v3/online/client";
 import { openDownload } from "./v3/online/evidence";
 import { V3ShareCapacityError } from "./v3/share-retention";
@@ -403,7 +403,8 @@ test("production Worker routing, metering and investigation receipts", { timeout
       mf!.dispatchFetch("https://scanner.invalid"+route,{
         method:"POST", body:JSON.stringify(input),
         headers:{"content-type":"application/json","cf-connecting-ip":"203.0.113.92",
-          "x-sbl-investigation-admitted":"spoofed","cf-turnstile-response":"unused","cookie":"private=1",...extra}
+          "x-sbl-investigation-admitted":"spoofed","x-sbl-investigation-build":"2".repeat(40),
+          "cf-turnstile-response":"unused","cookie":"private=1",...extra}
       });
 
     await t.test("investigation preflights and refusals cost no challenge", async () => {
@@ -429,7 +430,7 @@ test("production Worker routing, metering and investigation receipts", { timeout
       const checks = siteverifyCalls.length;
       const visit = await investigate(intent,"/%61pi/v3/investigate/");
       assert.equal(visit.status,200);
-      assert.deepEqual(await visit.json(),{path:"/api/v3/investigate",marker:"sbl-online/1",noSecrets:true});
+      assert.deepEqual(await visit.json(),{path:"/api/v3/investigate",marker:"sbl-online/1",build:null,noSecrets:true});
       assert.equal(siteverifyCalls.length, checks + 1);
       const limited = await investigate(intent);
       assert.equal(limited.status,429);
@@ -483,10 +484,12 @@ test("production Worker routing, metering and investigation receipts", { timeout
       assert.equal(rejected.status, 405);
       assert.equal(rejected.headers.get("allow"), "GET, HEAD, OPTIONS");
       const fallback = await mf!.dispatchFetch("https://scanner.invalid/__harness/fallback", {
-        headers: { "x-sbl-investigation-admitted": "spoofed" }
+        headers: { "x-sbl-investigation-admitted": "spoofed", "x-sbl-investigation-build": "2".repeat(40) }
       });
       assert.equal(fallback.status, 200);
-      assert.equal((await fallback.json() as {marker:string|null}).marker,null);
+      const payload = await fallback.json() as { marker: string | null; build: string | null };
+      assert.equal(payload.marker, null);
+      assert.equal(payload.build, null);
     });
 
     const keyUrl = "https://scanner.invalid" + KEY_PATH;
@@ -519,6 +522,21 @@ test("production Worker routing, metering and investigation receipts", { timeout
       const state = await mf!.dispatchFetch("https://scanner.invalid/__harness/signing");
       return await state.json() as { claims: number; studies: number };
     };
+
+    await t.test("a scanner that refuses a different build restores the start without issuing a receipt", async () => {
+      const before = await signing();
+      const headers = { "cf-connecting-ip": "203.0.113.121" };
+      const mismatch = await investigate({ ...live, origin: "https://rolling.example.org", turnstileToken }, undefined, headers);
+      assert.equal(mismatch.status, 503);
+      assert.equal(mismatch.headers.get(marker), null);
+      assert.equal(mismatch.headers.get("retry-after"), "30");
+      await mismatch.arrayBuffer();
+      assert.deepEqual(await signing(), before);
+      const retry = await investigate({ ...live, turnstileToken }, undefined, headers);
+      assert.equal(retry.status, 200);
+      await retry.arrayBuffer();
+      assert.equal((await investigate({ ...live, turnstileToken }, undefined, headers)).status, 429);
+    });
 
     await t.test("a receipt binds the scope, evidence and running build", async () => {
       const before = await signing();
@@ -1813,6 +1831,55 @@ test("unexpected setup errors do not leak error names, codes or payloads", async
   assert.doesNotMatch(JSON.stringify([body, logs]), /private-|visit ran/i);
   assert.match(JSON.stringify(logs), /context/);
   assert.deepEqual(visits, []);
+});
+
+test("signed investigations check Worker and scanner builds before taking a slot or charging", async t => {
+  const previous = process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS;
+  process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS = "cloudflare-containers";
+  t.after(() => {
+    if (previous === undefined) delete process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS;
+    else process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS = previous;
+  });
+  const commit = "1".repeat(40);
+  let build: string | null = commit;
+  const calls: string[] = [];
+  const route = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/investigate/route.ts", {
+    "@/lib/access-control": { assertScanAccess() {} },
+    "@/lib/build-provenance": { recordedBuildCommit: () => build },
+    "@/lib/scan-limits": {
+      MAX_BODY_BYTES: 4096, clientKeyFromRequest: () => "local",
+      peekRateLimit: () => calls.push("peek"),
+      acquireInvestigationSlot: async () => { calls.push("slot"); return () => {}; },
+      assertRateLimit: () => calls.push("charge")
+    },
+    "@/lib/v3/online/run": { investigate() { throw new Error("unexpected visit"); } },
+    "@/lib/v3/online/stream": { investigationStream() { calls.push("stream"); return new Response(""); } }
+  });
+  const post = (version: string, revision?: string) => route.POST(new Request("https://scanner.invalid/api/v3/investigate", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json", "x-sbl-investigation-admitted": "sbl-online/1",
+      ...(revision ? { "x-sbl-investigation-build": revision } : {})
+    },
+    body: JSON.stringify({ ...fixtureIntent, version, repeat: false })
+  }));
+  for (const version of signedVersions) {
+    for (const revision of [undefined, "2".repeat(40), commit + ", " + commit]) {
+      const response = await post(version, revision);
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get("x-sbl-investigation-refused-before-start"), "build-mismatch");
+      assert.equal(response.headers.get("retry-after"), "30");
+      assert.doesNotMatch(await response.text(), /[0-9a-f]{40}/);
+      assert.deepEqual(calls, []);
+    }
+    assert.equal((await post(version, commit)).status, 200);
+    assert.deepEqual(calls.splice(0), ["peek", "slot", "charge", "stream"]);
+  }
+  build = null;
+  const unavailable = await post(ONLINE_VERSION, commit);
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get("x-sbl-investigation-refused-before-start"), "build-mismatch");
+  assert.deepEqual(calls, []);
 });
 
 test("the managed investigation route proves a slot refusal before consuming local tokens", async t => {
