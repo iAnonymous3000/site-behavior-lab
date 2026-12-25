@@ -456,7 +456,7 @@ test("the committed evidence chain is verified, and each link must name the one 
       },
       commitment: {
         role,
-        source: { commit: "f".repeat(40), path: `calibration-labels/${frameTasks.studyId}/sources.json`, actor },
+        source: { commit: "f".repeat(40), tree: "b".repeat(40), path: `calibration-labels/${frameTasks.studyId}/sources.json`, sha256: sha(actor) },
         keyId: keyIdFor,
         envelopeSha256: calibrationLabelCommitmentEnvelopeDigest(sealed.envelope),
         envelope: sealed.envelope
@@ -471,12 +471,8 @@ test("the committed evidence chain is verified, and each link must name the one 
   };
   const commitmentFor = (role, actor) => made[actor].record;
   const built = buildV4PilotLabelingAuthorization({
-    studyId: frameTasks.studyId,
-    detector: frameTasks.detector,
-    candidateCommit: world.carrier,
-    referenceProtocolId: frameTasks.referenceProtocolId,
+    frameTasks,
     keyId: sealingKeyId,
-    frameTasksSha256: sha(frameBytes),
     labelingClosedAt: "2026-08-25T00:00:00.000Z",
     commitments: [commitmentFor("labeler", "alice"), commitmentFor("labeler", "bob"), commitmentFor("tiebreaker", "carol")]
   });
@@ -509,12 +505,8 @@ test("the committed evidence chain is verified, and each link must name the one 
     .toString();
   const strangerKeyId = calibrationLabelPublicKeyIdentity(strangerKey).keyId;
   const strangerAuth = buildV4PilotLabelingAuthorization({
-    studyId: frameTasks.studyId,
-    detector: frameTasks.detector,
-    candidateCommit: world.carrier,
-    referenceProtocolId: frameTasks.referenceProtocolId,
+    frameTasks,
     keyId: strangerKeyId,
-    frameTasksSha256: sha(frameBytes),
     labelingClosedAt: "2026-08-25T00:00:00.000Z",
     commitments: [
       madeFor("labeler", "alice", strangerKey, strangerKeyId).record,

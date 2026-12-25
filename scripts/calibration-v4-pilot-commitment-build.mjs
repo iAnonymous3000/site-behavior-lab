@@ -37,11 +37,11 @@ import {
 } from "./calibration-study-lib.mjs";
 import {
   CALIBRATION_LABEL_SEALING_ALGORITHM,
-  CALIBRATION_LABEL_SOURCE_ENVELOPE_KIND,
   calibrationLabelPublicKeyIdentity
 } from "./calibration-label-source-envelope-lib.mjs";
 import {
   parseV4FrameTasksBytes,
+  validateV4CommitmentEnvelope,
   requireApprovedCensoringPolicyAssignments,
   requireFrameMatchesApprovedArtifact,
   verifyV4TaskBytes
@@ -192,17 +192,8 @@ const candidate = {
 
 let created;
 try {
-  const { validateCalibrationLabelSourceEnvelope } = await import("./calibration-label-source-envelope-lib.mjs");
-  const envelope = validateCalibrationLabelSourceEnvelope(envelopeValue, {
-    schemaVersion: 1,
-    artifactKind: CALIBRATION_LABEL_SOURCE_ENVELOPE_KIND,
-    studyId: frameTasks.studyId,
-    detector: frameTasks.detector,
-    role,
-    candidateCommit: carrier,
-    reviewerLogin: actor,
-    algorithm: CALIBRATION_LABEL_SEALING_ALGORITHM,
-    keyId: sealingKeyId
+  const envelope = validateV4CommitmentEnvelope(envelopeValue, {
+    frameTasks, role, reviewerLogin: actor, keyId: sealingKeyId
   });
   created = createCalibrationLabelCommitment({
     candidate,

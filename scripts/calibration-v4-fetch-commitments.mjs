@@ -49,7 +49,7 @@ import {
   calibrationLabelPublicKeyIdentity
 } from "./calibration-label-source-envelope-lib.mjs";
 import { fetchAuthenticatedCalibrationLabelCommitments } from "./calibration-label-sources-lib.mjs";
-import { parseV4FrameTasksBytes } from "./calibration-v4-ceremony-lib.mjs";
+import { parseV4FrameTasksBytes, validateV4CommitmentEnvelope } from "./calibration-v4-ceremony-lib.mjs";
 import { PILOT_CARRIER_FILE } from "./calibration-v4-pilot-carrier-lib.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -174,6 +174,13 @@ for (const record of records) {
   const actor = record.metadata.actor;
   if (fetchedActors.has(actor)) fail(`two authenticated commitments are from ${actor}; reviewers must be distinct`);
   fetchedActors.add(actor);
+  try {
+    validateV4CommitmentEnvelope(record.commitment.envelope, {
+      frameTasks, role: record.commitment.role, reviewerLogin: actor, keyId: sealingKeyId
+    });
+  } catch (error) {
+    fail(error.message);
+  }
 }
 mkdirSync(outDir, { recursive: true, mode: 0o700 });
 records.forEach((record, index) => {

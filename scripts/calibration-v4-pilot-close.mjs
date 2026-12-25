@@ -46,7 +46,6 @@ import {
 } from "./calibration-v4-ceremony-lib.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-import { sha256Hex } from "./calibration-study-lib.mjs";
 
 const USAGE =
   "usage: calibration-v4-pilot-close.mjs --frame-tasks <frame-tasks.json> --commitments-dir <dir> --public-key <pem> [--key-id <64-hex>] --out <authorization.json>";
@@ -99,12 +98,8 @@ for (const file of readdirSync(values.get("--commitments-dir")).sort()) {
 let closed;
 try {
   closed = buildV4PilotLabelingAuthorization({
-    studyId: frameTasks.studyId,
-    detector: frameTasks.detector,
-    candidateCommit: frameTasks.candidateCommit,
-    referenceProtocolId: frameTasks.referenceProtocolId,
+    frameTasks,
     keyId: derivedKeyId,
-    frameTasksSha256: sha256Hex(frameTasksBytes),
     labelingClosedAt: new Date().toISOString(),
     commitments
   });

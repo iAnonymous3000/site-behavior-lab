@@ -34,6 +34,8 @@ import {
   CNAME_REFERENCE_WORKSHEET_KIND
 } from "./calibration-cname-reference-lib.mjs";
 import {
+  CALIBRATION_LABEL_SEALING_ALGORITHM,
+  validateCalibrationLabelSourceEnvelope,
   buildCalibrationLabelEnvelopeIdentity,
   sealCalibrationLabelSourceEnvelope
 } from "./calibration-label-source-envelope-lib.mjs";
@@ -42,6 +44,7 @@ import {
   describeAuthenticatedCalibrationCommitments,
   openCalibrationCommitmentEnvelope,
   validateCalibrationCommitmentSetCustody,
+  validateCalibrationCommitmentSummaries,
   validateCalibrationRosterCustodyRecord
 } from "./calibration-label-sources-lib.mjs";
 import { readFileSync } from "node:fs";
@@ -61,10 +64,10 @@ import {
   V4_LABEL_BATCH_SCHEMA_VERSION,
   assembleV4ReferenceCases,
   padV4LabelBatch,
+  v4PaddedBatchByteLength,
   validateV4FrameTasks,
   validateV4LabelBatch
 } from "./calibration-v4-labels-lib.mjs";
-import { CALIBRATION_LABEL_SEALING_ALGORITHM } from "./calibration-label-source-envelope-lib.mjs";
 import {
   PREREGISTERED_SIZING_ASSURANCE,
   tryDeriveFrameSizeFromPilotEnvelope,
@@ -371,6 +374,37 @@ export function revealAuthenticatedV4LabelBatches({
     commitmentSetSha256,
     roster
   });
+  const { labelerBatches, tiebreakerBatch } = openV4Batches({
+    commitments, frameTasks, candidate, candidateCommit, readPrivateKey
+  });
+  return {
+    labelerBatches,
+    tiebreakerBatch,
+    authenticatedCommitments,
+    commitmentSetSha256
+  };
+}
+
+export function validateV4CommitmentEnvelope(value, { frameTasks, role, reviewerLogin, keyId }) {
+  const { studyId, detector, candidateCommit } = frameTasks;
+  const envelope = validateCalibrationLabelSourceEnvelope(value,
+    buildCalibrationLabelEnvelopeIdentity({ studyId, detector, candidateCommit, role, reviewerLogin, keyId })
+  );
+  require(
+    Buffer.byteLength(envelope.ciphertext, "base64") === v4PaddedBatchByteLength(frameTasks),
+    "sealed batch must have the padded ciphertext length for the committed frame"
+  );
+  return envelope;
+}
+
+function validateEntryEnvelope(entry, frameTasks, keyId) {
+  validateV4CommitmentEnvelope(entry.commitment.envelope, {
+    frameTasks, role: entry.commitment.role, reviewerLogin: entry.metadata.actor, keyId
+  });
+}
+
+function openV4Batches({ commitments, frameTasks, candidate, candidateCommit, readPrivateKey }) {
+  for (const entry of commitments) validateEntryEnvelope(entry, frameTasks, candidate.labelSealingKey.keyId);
   const privateKeyPem = readPrivateKey();
   const labelerBatches = [];
   let tiebreakerBatch = null;
@@ -392,12 +426,7 @@ export function revealAuthenticatedV4LabelBatches({
       labelerBatches.push(labeled);
     }
   }
-  return {
-    labelerBatches,
-    tiebreakerBatch,
-    authenticatedCommitments,
-    commitmentSetSha256
-  };
+  return { labelerBatches, tiebreakerBatch };
 }
 
 /**
@@ -618,24 +647,15 @@ function requirePilotStudyId(studyId, label) {
  * class).
  */
 export function buildV4PilotLabelingAuthorization({
-  studyId,
-  detector,
-  candidateCommit,
-  referenceProtocolId,
+  frameTasks,
   keyId,
-  frameTasksSha256,
   labelingClosedAt,
   commitments
 }) {
+  const { studyId, detector, candidateCommit, referenceProtocolId } = validateV4FrameTasks(frameTasks);
+  const frameTasksSha256 = sha256Hex(canonicalPrettyJson(frameTasks));
   requirePilotStudyId(studyId, "pilot labeling authorization");
-  require(typeof detector === "string" && detector.length > 0, "authorization needs a detector");
-  require(/^[0-9a-f]{40}$/.test(candidateCommit ?? ""), "authorization needs the candidate commit");
-  require(
-    typeof referenceProtocolId === "string" && referenceProtocolId.length > 0,
-    "authorization needs the referenceProtocolId"
-  );
   require(SHA256.test(keyId ?? ""), "authorization needs the sealing keyId");
-  require(SHA256.test(frameTasksSha256 ?? ""), "authorization needs the frameTasksSha256");
   requireInstant(labelingClosedAt, "labelingClosedAt");
   require(Array.isArray(commitments) && commitments.length > 0, "authorization needs commitments");
   // SHAPE BEFORE MEANING, and before every other check: the custody helper
@@ -666,9 +686,7 @@ export function buildV4PilotLabelingAuthorization({
     boundaryLabel: PILOT_BOUNDARY_LABEL
   });
   for (const entry of commitments) {
-    // The wrapper's fields are the record's CLAIMS; the envelope beside them
-    // is the evidence. A record can restate any keyId it likes, and the pilot
-    // path has no authenticated fetcher to have checked it earlier.
+    // Check the fetched bytes again at the point where the roster becomes final.
     const envelope = entry.commitment.envelope;
     require(
       entry.commitment.envelopeSha256 === calibrationLabelCommitmentEnvelopeDigest(envelope),
@@ -682,6 +700,7 @@ export function buildV4PilotLabelingAuthorization({
       entry.commitment.keyId === keyId,
       "every authorized commitment must be sealed under the authorization's own keyId; a mismatched key would defeat every reveal after the authorization is committed"
     );
+    validateEntryEnvelope(entry, frameTasks, keyId);
   }
   const { authenticatedCommitments, commitmentSetSha256 } =
     describeAuthenticatedCalibrationCommitments(commitments);
@@ -698,6 +717,7 @@ export function buildV4PilotLabelingAuthorization({
     authenticatedCommitments,
     commitmentSetSha256
   };
+  validateV4PilotLabelingAuthorization(authorization);
   const text = canonicalPrettyJson(authorization);
   return { authorization, text, sha256: sha256Hex(text) };
 }
@@ -754,6 +774,7 @@ export function validateV4PilotLabelingAuthorization(value) {
       "every authorized commitment must predate the labeling close"
     );
     require(SHA256.test(entry.ciphertextSha256 ?? ""), "authorized commitment needs ciphertextSha256");
+    require(entry.algorithm === CALIBRATION_LABEL_SEALING_ALGORITHM, "invalid commitment sealing algorithm");
     require(
       entry.keyId === value.labelSealingKey.keyId,
       "every authorized commitment must be sealed under the authorization's own keyId; a mismatched key would defeat every reveal after the authorization is committed"
@@ -764,6 +785,7 @@ export function validateV4PilotLabelingAuthorization(value) {
       sha256Hex(`${canonicalizeCalibrationValue(value.authenticatedCommitments)}`),
     "authorization commitmentSetSha256 does not match its own commitment set"
   );
+  validateCalibrationCommitmentSummaries(value.authenticatedCommitments);
   return value;
 }
 
@@ -843,27 +865,9 @@ export function revealAuthenticatedV4PilotLabelBatches({
     commitmentSetSha256,
     roster: authorization
   });
-  const privateKeyPem = readPrivateKey();
-  const labelerBatches = [];
-  let tiebreakerBatch = null;
-  for (const entry of commitments) {
-    const opened = openCalibrationCommitmentEnvelope(entry, {
-      privateKeyPem,
-      candidate,
-      candidateCommit
-    });
-    const batch = validateV4LabelBatch(opened.value, { frame: frameTasks });
-    require(
-      batch.role === entry.commitment.role,
-      `revealed batch role ${batch.role} does not match its authenticated commitment role ${entry.commitment.role}`
-    );
-    const labeled = { labelerId: `github-${entry.metadata.actor}`, batch };
-    if (batch.role === "tiebreaker") {
-      tiebreakerBatch = labeled;
-    } else {
-      labelerBatches.push(labeled);
-    }
-  }
+  const { labelerBatches, tiebreakerBatch } = openV4Batches({
+    commitments, frameTasks, candidate, candidateCommit, readPrivateKey
+  });
   return {
     labelerBatches,
     tiebreakerBatch,

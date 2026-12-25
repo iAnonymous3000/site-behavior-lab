@@ -17,6 +17,7 @@ import {
 } from "./calibration-label-sources-lib.mjs";
 import {
   canonicalPrettyJson,
+  canonicalizeCalibrationValue,
   sha256Hex
 } from "./calibration-study-lib.mjs";
 import {
@@ -157,7 +158,7 @@ function commitmentEntryFor(built, role, values, actor, createdAt) {
     },
     commitment: {
       role,
-      source: { commit: "f".repeat(40), path: `calibration-labels/${STUDY}/sources.json`, actor },
+      source: { commit: "f".repeat(40), tree: "b".repeat(40), path: `calibration-labels/${STUDY}/sources.json`, sha256: sha(actor) },
       keyId,
       envelopeSha256: sha256Hex(canonicalPrettyJson(sealed.envelope)),
       envelope: sealed.envelope
@@ -706,8 +707,9 @@ function pilotCommitmentFor(built, role, values, actor, createdAt) {
       role,
       source: {
         commit: "f".repeat(40),
+        tree: "b".repeat(40),
         path: `calibration-labels/${built.frameTasks.studyId}/sources.json`,
-        actor
+        sha256: sha(actor)
       },
       keyId,
       envelopeSha256: sha256Hex(canonicalPrettyJson(sealed.envelope)),
@@ -726,12 +728,8 @@ test("the pilot pipeline: close, reveal, resolve, and size from resolved labels 
     pilotCommitmentFor(built, "tiebreaker", ["present", "absent", "uncertain"], "carol", BEFORE)
   ];
   const closed = buildV4PilotLabelingAuthorization({
-    studyId: built.frameTasks.studyId,
-    detector: DETECTOR,
-    candidateCommit: CANDIDATE,
-    referenceProtocolId: PROTOCOL,
+    frameTasks: built.frameTasks,
     keyId,
-    frameTasksSha256: built.frameTasksSha256,
     labelingClosedAt: CLOSE,
     commitments
   });
@@ -861,24 +859,16 @@ test("pilot custody refusals: late commitments, substituted records, and free bo
   assert.throws(
     () =>
       buildV4PilotLabelingAuthorization({
-        studyId: built.frameTasks.studyId,
-        detector: DETECTOR,
-        candidateCommit: CANDIDATE,
-        referenceProtocolId: PROTOCOL,
+        frameTasks: built.frameTasks,
         keyId,
-        frameTasksSha256: built.frameTasksSha256,
         labelingClosedAt: CLOSE,
         commitments: [commitments[0], commitments[1], late]
       }),
     /must exist before the authorized labeling close/
   );
   const closed = buildV4PilotLabelingAuthorization({
-    studyId: built.frameTasks.studyId,
-    detector: DETECTOR,
-    candidateCommit: CANDIDATE,
-    referenceProtocolId: PROTOCOL,
+    frameTasks: built.frameTasks,
     keyId,
-    frameTasksSha256: built.frameTasksSha256,
     labelingClosedAt: CLOSE,
     commitments
   });
@@ -936,12 +926,8 @@ test("pilot custody refusals: late commitments, substituted records, and free bo
   assert.throws(
     () =>
       buildV4PilotLabelingAuthorization({
-        studyId: STUDY,
-        detector: DETECTOR,
-        candidateCommit: CANDIDATE,
-        referenceProtocolId: PROTOCOL,
+        frameTasks: { ...built.frameTasks, studyId: STUDY },
         keyId,
-        frameTasksSha256: built.frameTasksSha256,
         labelingClosedAt: CLOSE,
         commitments
       }),
@@ -953,12 +939,8 @@ test("pilot custody refusals: late commitments, substituted records, and free bo
   // reveal, with the authorization already committed.
   const closeWith = (entries) =>
     buildV4PilotLabelingAuthorization({
-      studyId: built.frameTasks.studyId,
-      detector: DETECTOR,
-      candidateCommit: CANDIDATE,
-      referenceProtocolId: PROTOCOL,
+      frameTasks: built.frameTasks,
       keyId,
-      frameTasksSha256: built.frameTasksSha256,
       labelingClosedAt: CLOSE,
       commitments: entries
     });
@@ -984,6 +966,32 @@ test("pilot custody refusals: late commitments, substituted records, and free bo
     () => closeWith([commitments[0], { metadata: {}, commitment: { role: "labeler" } }, commitments[2]]),
     /commitment record 2 carries no sealed envelope/
   );
+
+  // A correct outer digest cannot rescue a different dispatch or an unpadded batch.
+  for (const [field, replacement] of [
+    ["candidateCommit", "8".repeat(40)], ["role", "tiebreaker"],
+    ["reviewerLogin", "mallory"], ["studyId", "another-pilot"], ["ciphertext", "YQ=="]
+  ]) {
+    const records = structuredClone(commitments);
+    const { commitment } = records[1];
+    commitment.envelope[field] = replacement;
+    commitment.envelopeSha256 = sha256Hex(canonicalPrettyJson(commitment.envelope));
+    assert.throws(() => closeWith(records), /identity does not match|padded ciphertext length/, field);
+  }
+
+  // Even a recomputed summary digest cannot replace the required set of reviewers.
+  for (const alter of [
+    entries => entries.splice(1),
+    entries => { entries[2].role = "reviewer"; },
+    entries => { entries[1].actor = entries[0].actor.toUpperCase(); },
+    ...["source", "envelopeSha256", "ciphertextSha256"].map(field =>
+      entries => { entries[1][field] = entries[0][field]; })
+  ]) {
+    const changed = structuredClone(closed.authorization);
+    alter(changed.authenticatedCommitments);
+    changed.commitmentSetSha256 = sha256Hex(canonicalizeCalibrationValue(changed.authenticatedCommitments));
+    assert.throws(() => validateV4PilotLabelingAuthorization(changed), /2 through 10 distinct|unique source/);
+  }
 
   // A record whose self-reported envelope digest is not its envelope's.
   const forgedDigest = JSON.parse(JSON.stringify(commitments[1]));
@@ -1044,12 +1052,8 @@ test("pilot custody refusals: late commitments, substituted records, and free bo
   assert.throws(
     () =>
       buildV4PilotLabelingAuthorization({
-        studyId: built.frameTasks.studyId,
-        detector: DETECTOR,
-        candidateCommit: CANDIDATE,
-        referenceProtocolId: PROTOCOL,
+        frameTasks: built.frameTasks,
         keyId: sha("f"),
-        frameTasksSha256: built.frameTasksSha256,
         labelingClosedAt: CLOSE,
         commitments
       }),
@@ -2201,7 +2205,7 @@ test("both CLIs work by EXECUTION: build, check, seal, and refuse tampered tasks
           },
           commitment: {
             role,
-            source: { commit: "f".repeat(40), path: `calibration-labels/${pilotStudy}/sources.json`, actor },
+            source: { commit: "f".repeat(40), tree: "b".repeat(40), path: `calibration-labels/${pilotStudy}/sources.json`, sha256: sha(actor) },
             keyId,
             envelopeSha256: sha256Hex(canonicalPrettyJson(envelope)),
             envelope
@@ -2535,6 +2539,9 @@ test("the v4 commitment producer mints an authenticated record, by EXECUTION, an
     "--output", path.join(sourceRoot, "sealed.json")
   ]);
   assert.equal(seal.status, 0, seal.stderr);
+  const unpadded = JSON.parse(readFileSync(path.join(sourceRoot, "sealed.json"), "utf8"));
+  unpadded.ciphertext = "YQ==";
+  writeFileSync(path.join(sourceRoot, "short.json"), canonicalPrettyJson(unpadded));
   inSource(["add", "-A"]);
   inSource(["commit", "-m", "sealed envelope"]);
   const sourceCommit = inSource(["rev-parse", "HEAD"]).trim();
@@ -2594,6 +2601,10 @@ test("the v4 commitment producer mints an authenticated record, by EXECUTION, an
   // A tiebreaker dispatch cannot wrap a labeler's sealed envelope.
   const wrongRole = mint({}, { role: "tiebreaker", tag: "wrongrole" });
   assert.notEqual(wrongRole.status, 0);
+
+  const short = mint({}, { sourcePath: "short.json", tag: "short" });
+  assert.notEqual(short.status, 0);
+  assert.match(short.stderr, /padded ciphertext length/);
 
   // A carrier record that disagrees with the committed frame refuses.
   writeFileSync(path.join(studyDir, "pilot-carrier.txt"), `${"e".repeat(40)}\n`);

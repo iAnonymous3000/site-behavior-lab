@@ -222,11 +222,12 @@ exactly the frame's cases; the sizing names those labels. It does not prove
 that key custody and review were separate. No tool checks that separation.
 It also cannot establish that
 the label VALUES came out of the sealed envelopes, because no ciphertext is
-committed and the reveal is where that is established. It does not re-run the
-close's commitment custody, which needs the reviewer records rather than the
-summary the authorization carries. And it does not check the sizing
-arithmetic or the swept pool. The gate's own output says so on every run, and
-none of those gaps is closed by adding another digest.
+committed and the reveal is where that is established. The gate checks the
+reviewer counts, roles, distinct logins, chronology and unique source, envelope
+and ciphertext commitments in the authorization. Checking the identities
+against the producer runs and the digests against the actual envelopes still
+requires the original records. Run the separate sizing check to verify the
+arithmetic and swept pool.
 
 If the gate goes red after F has merged, read WHICH refusal fired before
 doing anything, because the remedies are not interchangeable:

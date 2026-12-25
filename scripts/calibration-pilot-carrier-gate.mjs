@@ -43,7 +43,7 @@ for (const name of studyDirs) {
       caveats.push("label VALUES are attested by the reveal, not re-checked here (no ciphertext is committed)");
     }
     if (chain.authorization) {
-      caveats.push("the close's own commitment custody cannot be re-run from committed bytes");
+      caveats.push("the original records are needed to authenticate each reviewer and check the envelope bytes");
     }
     if (chain.sizing) {
       caveats.push("the sizing arithmetic and its swept pool are not verified here");

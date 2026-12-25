@@ -1187,7 +1187,7 @@ function calibrationLabelProducer(
   return producer;
 }
 
-function calibrationLabelSourceProvenance(value, label) {
+export function calibrationLabelSourceProvenance(value, label) {
   require(isRecord(value), `${label} must be an object`);
   exactKeys(value, ["commit", "tree", "path", "sha256"], label);
   return {

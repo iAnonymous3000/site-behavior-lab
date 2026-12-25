@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   CALIBRATION_LABEL_WORKFLOW_PATH,
+  calibrationLabelSourceProvenance,
   canonicalPrettyJson,
   canonicalizeCalibrationValue,
   sha256Hex,
@@ -259,18 +260,32 @@ export function validateCalibrationCommitmentSetCustody({
   acquisitionJobStartedAt,
   boundaryLabel = "the authenticated acquisition run and job start"
 }) {
-  const labelCommitments = commitments.filter(
-    (entry) => entry.commitment.role === "labeler"
-  );
-  const tiebreakerCommitments = commitments.filter(
-    (entry) => entry.commitment.role === "tiebreaker"
-  );
-  const actors = commitments.map((entry) => entry.metadata.actor);
+  const entries = commitments.map(commitmentSummary);
+  validateCalibrationCommitmentSummaries(entries);
+  for (const entry of entries) {
+    const created = Date.parse(entry.createdAt);
+    if (!Number.isFinite(created) || !(created < Date.parse(acquisitionRunStartedAt)) ||
+        !(created < Date.parse(acquisitionJobStartedAt))) {
+      throw new Error(
+        `every label and blind-tiebreaker ciphertext commitment must exist before ${boundaryLabel}`
+      );
+    }
+  }
+  return {
+    labelCommitments: commitments.filter(entry => entry.commitment.role === "labeler"),
+    tiebreakerCommitments: commitments.filter(entry => entry.commitment.role === "tiebreaker")
+  };
+}
+
+// These properties can also be verified after the ciphertexts leave custody.
+export function validateCalibrationCommitmentSummaries(entries) {
+  const labelers = entries.filter(entry => entry.role === "labeler").length;
+  const tiebreakers = entries.filter(entry => entry.role === "tiebreaker").length;
+  const actors = entries.map(entry => githubLogin(entry.actor, "commitment actor"));
   if (
-    labelCommitments.length < 2 ||
-    labelCommitments.length > 10 ||
-    new Set(actors).size !== actors.length ||
-    tiebreakerCommitments.length !== 1
+    labelers < 2 || labelers > 10 || tiebreakers !== 1 ||
+    labelers + tiebreakers !== entries.length ||
+    new Set(actors).size !== actors.length
   ) {
     throw new Error(
       "calibration labels require 2 through 10 distinct authenticated labelers and exactly one distinct blind tiebreaker"
@@ -279,24 +294,11 @@ export function validateCalibrationCommitmentSetCustody({
   const sourceCommitments = new Set();
   const envelopeCommitments = new Set();
   const ciphertextCommitments = new Set();
-  for (const entry of commitments) {
-    if (
-      Date.parse(entry.metadata.artifactCreatedAt) >=
-        Date.parse(acquisitionRunStartedAt) ||
-      Date.parse(entry.metadata.artifactCreatedAt) >=
-        Date.parse(acquisitionJobStartedAt)
-    ) {
-      throw new Error(
-        `every label and blind-tiebreaker ciphertext commitment must exist before ${boundaryLabel}`
-      );
-    }
-    const sourceCommitment = canonicalizeCalibrationValue(
-      entry.commitment.source
-    );
-    const envelopeCommitment = entry.commitment.envelopeSha256;
-    const ciphertextCommitment = calibrationCommitmentCiphertextSha256(
-      entry.commitment.envelope
-    );
+  for (const entry of entries) {
+    const source = calibrationLabelSourceProvenance(entry.source, "commitment source");
+    const sourceCommitment = canonicalizeCalibrationValue(source);
+    const envelopeCommitment = digest(entry.envelopeSha256, "commitment envelope");
+    const ciphertextCommitment = digest(entry.ciphertextSha256, "commitment ciphertext");
     if (
       sourceCommitments.has(sourceCommitment) ||
       envelopeCommitments.has(envelopeCommitment) ||
@@ -310,10 +312,6 @@ export function validateCalibrationCommitmentSetCustody({
     envelopeCommitments.add(envelopeCommitment);
     ciphertextCommitments.add(ciphertextCommitment);
   }
-  return {
-    labelCommitments,
-    tiebreakerCommitments
-  };
 }
 
 /** Open ONE authenticated commitment's envelope against its expected identity. */
@@ -340,8 +338,8 @@ export function openCalibrationCommitmentEnvelope(entry, { privateKeyPem, candid
  * the real builder and reveals it through this path; any divergence fails
  * that suite, never a live ceremony.
  */
-export function describeAuthenticatedCalibrationCommitments(commitments) {
-  const authenticatedCommitments = commitments.map((entry) => ({
+function commitmentSummary(entry) {
+  return {
     role: entry.commitment.role,
     actor: entry.metadata.actor,
     runId: entry.metadata.runId,
@@ -356,7 +354,11 @@ export function describeAuthenticatedCalibrationCommitments(commitments) {
     keyId: entry.commitment.keyId,
     envelopeSha256: entry.commitment.envelopeSha256,
     ciphertextSha256: calibrationCommitmentCiphertextSha256(entry.commitment.envelope)
-  }));
+  };
+}
+
+export function describeAuthenticatedCalibrationCommitments(commitments) {
+  const authenticatedCommitments = commitments.map(commitmentSummary);
   const commitmentSetSha256 = sha256Hex(
     `${canonicalizeCalibrationValue(authenticatedCommitments)}`
   );
