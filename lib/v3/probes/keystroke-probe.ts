@@ -21,6 +21,7 @@ import type { InputDiscoveryLimitV3, KeystrokeLeakV3, KeystrokeMatchV3, Keystrok
 
 export const MAX_DECOMPRESSED_BODY_BYTES = 1024 * 1024;
 export const MAX_INSPECTED_CHARS = 128_000;
+export const MAX_TYPING_FIELD_CHECKS_V3 = 16_384;
 
 export type SentinelEncodingV3 = {
   encoding: string;
@@ -305,7 +306,7 @@ function structuredValues(
       if (typeof value === "string") values.push(value);
       else if (value && typeof value === "object") {
         if (!Array.isArray(value)) for (const key of Object.keys(value)) {
-          if (key.length >= 8 && mightMatch(key)) keys.push(key);
+          if (key.length >= 8) keys.push(key);
         }
         const children = Object.values(value);
         for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
@@ -375,6 +376,9 @@ export function detectFrameKeystrokeLeaksV3(
 ): KeystrokeLeakV3[] {
   const leaks: KeystrokeLeakV3[] = [];
   const matchers = frames.map(frame => ({ ...frame, matchEncoded: encodedCanaryMatcher(frame.encodings) }));
+  // One allowance for this visit, shared by all frames and transports.
+  // Count a field once even when several typed values must be checked.
+  let remaining = MAX_TYPING_FIELD_CHECKS_V3;
 
   // CDP supplies a distinct object for each send, including identical retries.
   for (const candidate of new Set(candidates)) {
@@ -420,14 +424,24 @@ export function detectFrameKeystrokeLeaksV3(
         // field boundaries cannot establish a complete Base64 envelope.
         surfaces.push({ transport, raw, field: "uncertain" });
       }
-      if ("keys" in structured) {
-        for (const key of structured.keys ?? []) surfaces.push({ transport, raw: key, field: "key" });
-      }
+      const enqueue = (values: readonly string[], field: "key" | "complete" | "uncertain") => {
+        // A literal, percent escape or encoded marker must occur intact
+        // in a decoded field. Screen together, then verify separately.
+        // Joining never creates evidence or proves a field boundary.
+        for (let i = 0; i < values.length; i += 64) {
+          const group = values.slice(i, i + 64);
+          if (group.length > 1 && !mightMatch(group.join("\n"))) continue;
+          for (const value of group) {
+            if (value.length < 8) continue;
+            if (!remaining) { incomplete = true; return; }
+            remaining--;
+            surfaces.push({ transport, raw: value, field });
+          }
+        }
+      };
+      if ("keys" in structured) enqueue(structured.keys ?? [], "key");
       // A later file or cutoff does not invalidate an earlier closed part.
-      const field = limited && !structured.multipart ? "uncertain" : "complete";
-      for (const value of structured.values) {
-        if (value.length >= 8) surfaces.push({ transport, raw: value, field });
-      }
+      enqueue(structured.values, limited && !structured.multipart ? "uncertain" : "complete");
     };
     if (candidate.isWebSocketFrame) {
       const decoded = candidate.isCdpBinaryFrame
@@ -484,6 +498,11 @@ export function detectFrameKeystrokeLeaksV3(
       });
       if (start >= 0) {
         for (const { decoded, atEnd } of parameterValues(raw, start)) {
+          // Only Base64 envelopes are checked here. Even the shortest
+          // possible marker needs more than eight encoded characters.
+          if (decoded.length < 8) continue;
+          if (!remaining) { incomplete = true; break; }
+          remaining--;
           for (const { matchEncoded, labels } of checks) {
             const encoding = matchEncoded?.envelope(decoded);
             if (!encoding) {

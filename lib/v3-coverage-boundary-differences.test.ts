@@ -409,6 +409,12 @@ const METHODOLOGY_FACTS: {
       label: "typing-test post-decompression search limit"
     },
     {
+      statement: /16,384 individual field checks/,
+      file: KEYSTROKE_FILE,
+      text: "export const MAX_TYPING_FIELD_CHECKS_V3 = 16_384;",
+      label: "typing-test field inspection budget across eligible messages"
+    },
+    {
       statement: /\bbodies stop being kept once a visit holds 12 MiB of them\b/,
       file: CDP_NETWORK_FILE,
       text: "const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;",

@@ -7,7 +7,7 @@ import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { MAX_TRANSIENT_BODY_CHARS } from "./v3/capture-limits";
 import { evaluatePolicyGatesV3 } from "./v3/cli/formatters";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
-import { MAX_INSPECTED_CHARS, type KeystrokePayloadCandidateV3 } from "./v3/probes/keystroke-probe";
+import { MAX_INSPECTED_CHARS, MAX_TYPING_FIELD_CHECKS_V3, type KeystrokePayloadCandidateV3 } from "./v3/probes/keystroke-probe";
 import { detectTypedTransmissionsV3 } from "./v3/scanner/typing-phase";
 
 const frame = { origin: "https://shop.example", canary: "sblcanary0123456789abcdef" };
@@ -344,4 +344,31 @@ test("URL exemptions record one excluded send, keep body matches and do not expo
   assert.deepEqual(discovery, { limits: [], searchExcluded: 0, excludedSearchSends: 2 });
   assert.deepEqual(arm.probes.keystrokes, { status: "partial", reason: "typing-search-send-excluded" });
   assert.doesNotMatch(JSON.stringify({ discovery, leaks }), /sblcanary|complete\/search/);
+});
+
+test("typing shares one field allowance across sends without turning a gap into a clean result", () => {
+  const count = 1024;
+  const forms = Array.from({ length: MAX_TYPING_FIELD_CHECKS_V3 / count }, () => ({
+    ...recipient, contentType: "application/x-www-form-urlencoded", body: "k=abcdefgh&".repeat(count)
+  }));
+  const echo = { ...recipient, isWebSocketFrame: true, body: JSON.stringify([frame.canary]) };
+  assert.equal(inspect(forms).coverage.status, "complete");
+  assert.deepEqual(inspect([...forms, echo]), { coverage: gap, recipients: [], gate: "insufficient-evidence" });
+  assert.equal(inspect([...forms, { ...echo, thirdParty: false }]).coverage.status, "complete");
+  assert.deepEqual(inspect([echo, ...forms]), {
+    coverage: gap, recipients: [recipient.domain], gate: "policy-violation"
+  });
+  assert.equal(inspect([echo]).coverage.status, "complete");
+});
+
+test("repeated typed values count once per send, including at the field limit", () => {
+  const size = 512;
+  const body = JSON.stringify(Array(size).fill(frame.canary));
+  const group = Array.from({ length: MAX_TYPING_FIELD_CHECKS_V3 / size }, (_, i) => i % 2
+    ? { ...recipient, isWebSocketFrame: true, body }
+    : { ...recipient, contentEncoding: "gzip", contentType: "application/json", body: gzipSync(body) });
+  const exact = inspect(group);
+  assert.equal(exact.coverage.status, "complete");
+  assert.equal(exact.recipients.length, group.length);
+  assert.deepEqual(inspect([...group, { ...group[0] }]), { ...exact, coverage: gap });
 });

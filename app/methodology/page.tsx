@@ -534,6 +534,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
             compressed, decompressed up to 1 MiB and searched up to 128,000 characters), and in outgoing
             WebSocket frames within the limits above. Request bodies stop being kept once a visit holds 12 MiB of them.
+            From <code>sbl-v3.33.0</code>, the typing test allows 16,384 individual field checks
+            across eligible messages. It can skip groups with no possible match. A field left
+            unchecked at the limit makes coverage partial. Confirmed matches remain visible.
             Chromium can omit a longer body. From <code>sbl-v3.6.0</code>, a known inspection gap in an
             eligible outgoing message during typing marks the test partial. A match in another message
             remains visible. From <code>sbl-v3.31.0</code>, a plain HTTP request carrying

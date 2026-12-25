@@ -228,7 +228,7 @@ function beaconCases(): Observation[] {
     ["google-library", null, "https://www.googleadservices.com/pagead/conversion.js"],
     ["google-async-library", null, "https://www.googleadservices.com/pagead/conversion_async.js"],
     ["google-conversion", "google-ads:Conversion", "https://www.googleadservices.com/pagead/conversion/123/?label=Lead"],
-    ["google-viewthrough", "google-ads:Remarketing", "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/"],
+    ["google-viewthrough", "google-ads", "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/"],
     ["google-remarketing", "google-ads:Remarketing request", "https://www.google.com/rmkt/collect/123/", undefined, undefined, "POST"],
     ["google-user-list", "google-ads:User list request", "https://www.google.com/pagead/1p-user-list/123/?label=demo"],
     ["google-remarketing-preflight", null, "https://www.google.com/rmkt/collect/123/", undefined, undefined, "OPTIONS"],
@@ -256,14 +256,16 @@ function beaconCases(): Observation[] {
       contentType: contentType ?? (!postData ? null : postData.startsWith("{") ? "application/json" : "application/x-www-form-urlencoded"),
       phase: "passive-load", thirdParty: new URL(url).hostname !== "shop.example"
     }]);
-    const labels = rows.flatMap((row) => row.events.map((name) => `${row.format}:${name}`));
+    // A complete endpoint match is a positive even without a named
+    // event. Keep its format distinct from a claimed event or purpose.
+    const labels = rows.flatMap(row => row.events.length
+      ? row.events.map(name => `${row.format}:${name}`)
+      : row.complete ? [row.format] : []);
     return {
       id, detector: "beacon", group,
       expected: unknown ? "unknown" : event ? "present" : "absent",
       ...(event ? { expectedLabel: event } : {}),
-      // An endpoint classification alone can trigger a policy violation.
-      // Count that false alarm even when there is no event name.
-      observed: labels.length || rows.some(row => row.complete) ? "present" : rows.length ? "unknown" : "absent",
+      observed: labels.length ? "present" : rows.length ? "unknown" : "absent",
       labels
     };
   }

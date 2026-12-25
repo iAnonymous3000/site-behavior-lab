@@ -402,6 +402,12 @@ can reflect reuse across frames. Earlier positive transfers still count.
   decompression limits. Earlier versions could miss these transmissions
   even when the typing test appeared complete. An HTTP body the
   scanner could not fully capture can also make beacon coverage partial.
+  From `sbl-v3.33.0` the typing test allows 16,384 individual checks of
+  decoded fields across eligible addresses, bodies and socket messages
+  per visit. The scanner can rule out a group of fields together, then
+  checks possible matches individually. Repeated values can consume the
+  allowance. A skipped check leaves coverage partial, even without a match.
+  Compare coverage before drawing conclusions about a change in traffic.
   Starting with `sbl-v3.7.0`, requests, typing evidence, WebSocket messages
   and beacons share one cutoff before DNS enrichment. A later response
   cannot confirm a dispatch that was uncertain at that cutoff.

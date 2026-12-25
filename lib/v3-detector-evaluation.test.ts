@@ -18,6 +18,7 @@ test("the current detectors recognize the labeled requests and reject their near
   assert.equal(new Set(report.cases.map((row) => row.id)).size, 149);
   assert.equal(report.cases.length, 149);
   assert.deepEqual(report.cases.find(row => row.id === "websocket-binary-gzip-sent")?.labels, ["websocket:plain-email"]);
+  assert.deepEqual(report.cases.find(row => row.id === "google-viewthrough")?.labels, ["google-ads"]);
   assert.equal(report.cases.find(row => row.id === "websocket-binary-gzip-other")?.incompleteInspection, false);
   assert.deepEqual(report.cases.find(row => row.id === "email-form-sent")?.labels, ["http-body:url-encoded-email"]);
   const covered = report.cases.filter((row) => row.group !== "limited");
@@ -90,7 +91,7 @@ test("fabricated positive responses create false alarms and cannot pass the even
   assert.equal(counts.falsePositive, 74);
   assert.equal(counts.trueNegative, 0);
   const wrongLabels = report.summaries.find((row) => row.detector === "beacon")?.wrongLabels;
-  assert.equal(wrongLabels?.length, 30, "29 ordinary events plus the fabricated label on an over-limit body");
+  assert.equal(wrongLabels?.length, 30, "29 ordinary signals plus the fabricated label on an over-limit body");
   assert.ok(wrongLabels?.includes("over-limit"));
 });
 
