@@ -545,7 +545,6 @@
       "gpcEnabled": "comparison",
       "requestEvidenceComplete": false,
       "historyKey": "v1:410684b5a52aeda21b3a5ba63c7a73ba0d5e6fab535d105e1e722fa17915efc6:metrics-metric-contract-v1-19bd5b62d1530480481080a1f208d2664e3769ac16300560a1f3df5894eb9680|www.amazon.com|shields|https://www.amazon.com|https://www.amazon.com",
-      "comparisonHistoryKey": "comparison-history-key-v1|v1-comparison-history:3723ba6f7c5f677d754142314e72acf0bc833906825412d80adc0ac6cba4f87b:metrics-metric-contract-v1-19bd5b62d1530480481080a1f208d2664e3769ac16300560a1f3df5894eb9680|www.amazon.com|shields|https://www.amazon.com|https://www.amazon.com",
       "metrics": {
         "totalRequests": 3,
         "thirdPartyRequests": 2,
@@ -10863,7 +10862,6 @@
       "gpcEnabled": "comparison",
       "requestEvidenceComplete": false,
       "historyKey": "v1:ef34dce3bce6e3f5e420408fd6b27138ce5eb28a8bdf0d1f7a493fd302c260f3:metrics-metric-contract-v1-19bd5b62d1530480481080a1f208d2664e3769ac16300560a1f3df5894eb9680|www.amazon.com|shields|https://www.amazon.com|https://www.amazon.com",
-      "comparisonHistoryKey": "comparison-history-key-v1|v1-comparison-history:c5cde0cbfee3844f0ef6053017832e23940ab8a434a347c1113d2f5fc334f837:metrics-metric-contract-v1-19bd5b62d1530480481080a1f208d2664e3769ac16300560a1f3df5894eb9680|www.amazon.com|shields|https://www.amazon.com|https://www.amazon.com",
       "metrics": {
         "totalRequests": 3,
         "thirdPartyRequests": 2,
@@ -27033,7 +27031,6 @@
       "device": "desktop",
       "gpcEnabled": "comparison",
       "requestEvidenceComplete": false,
-      "comparisonHistoryKey": "comparison-history-key-v1|v1-comparison-history:956fb92e0a5a9472302e67edfa80bca91b2a96414ef33c9f0682f3329197c885:metrics-metric-contract-v1-19bd5b62d1530480481080a1f208d2664e3769ac16300560a1f3df5894eb9680|www.ebay.com|shields|https://www.ebay.com|https://www.ebay.com/%7Bseg%7D/%7Bseg%7D",
       "metrics": {
         "totalRequests": 11,
         "thirdPartyRequests": 7,

@@ -143,7 +143,7 @@ export function comparisonEligibility(report: ComparisonScanResult): ComparisonE
         `The "${label}" visit showed a suspected challenge, robot check, or blocking consent interstitial, not a trustworthy normal page load.`
       );
     }
-    if (runHitPageSubjectUnverified(run) || archivedSubjectLimit(run)) {
+    if (comparisonSubjectUnverified(run)) {
       reasons.push(
         `The "${label}" visit could not verify that the rendered document was the requested page, so its evidence cannot support a comparison.`
       );
@@ -550,6 +550,11 @@ export function runHitSuspectedChallengeOrSoftBlock(run: ScanResult): boolean {
 /** V1's stable compatibility fact for an unavailable page-subject collector. */
 export function runHitPageSubjectUnverified(run: ScanResult): boolean {
   return run.warnings.includes(PAGE_SUBJECT_UNVERIFIED_WARNING);
+}
+
+/** Apply the same reader limits before suggesting a pair and after loading it. */
+export function comparisonSubjectUnverified(run: ScanResult): boolean {
+  return runHitPageSubjectUnverified(run) || archivedSubjectLimit(run) !== null;
 }
 
 export function runHitResponseByteCap(run: ScanResult): boolean {

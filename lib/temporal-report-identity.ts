@@ -2,7 +2,10 @@ import {
   legacyComparisonHistoryCohortFingerprint,
   legacyTemporalCohortFingerprint
 } from "./comparison-decision";
-import { runHitRouteGuardRequestsBlocked, runRequestEvidenceCapped } from "./comparison-eligibility";
+import {
+  comparisonSubjectUnverified, runHitRouteGuardRequestsBlocked,
+  runHitSuspectedChallengeOrSoftBlock, runRequestEvidenceCapped
+} from "./comparison-eligibility";
 import {
   METRIC_CONTRACT_DIGEST,
   METRIC_CONTRACT_VERSION
@@ -113,7 +116,9 @@ export function comparisonHistoryCohortForStoredReport(
 
   const sourceRun = legacyDisplayRun(stored, view);
   const status = sourceRun.summary.status;
-  if (typeof status !== "number" || status < 200 || status >= 400 || runRequestEvidenceCapped(sourceRun)) {
+  if (typeof status !== "number" || status < 200 || status >= 400 ||
+      runHitSuspectedChallengeOrSoftBlock(sourceRun) || comparisonSubjectUnverified(sourceRun) ||
+      runRequestEvidenceCapped(sourceRun)) {
     return null;
   }
   const cohort = legacyComparisonHistoryCohortFingerprint(sourceRun);
@@ -159,8 +164,9 @@ function knownR2HistoryDimension(value: string | undefined): value is string {
 /**
  * R2 can group a requested or final address by its public route shape.
  * The address remains non-navigable and does not prove page identity.
- * V1 history requires both URLs to be exact. Strict r2 retention uses
- * its own cohort and keeps generalized evidence eligible for retention.
+ * V1 suggestions require an exact requested URL. Strict v1 retention
+ * additionally requires an exact final URL. Strict r2 retention has a
+ * separate cohort and keeps generalized evidence eligible for retention.
  */
 function knownPublicHistorySubject(value: string): boolean {
   if (safeNavigableHttpUrl(value)) return true;
