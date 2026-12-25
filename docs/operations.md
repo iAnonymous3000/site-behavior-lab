@@ -309,9 +309,18 @@ build and test a static export, substitute your origins in this example.
 export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://example.org
 export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE=https://scan.example.org
 export SITE_BEHAVIOR_LAB_PAGES_BASE_PATH=/
+export STATIC_SMOKE_SCANNER_FIXTURE=1
 npm run build:pages
 npm run test:smoke:static
 ```
+
+The fixture serves local scanner responses and a test challenge. It checks
+the exported interface without submitting live visits or proving that the
+deployed service is reachable. For a self-host with a challenge, set your
+own public `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY` before building
+and testing. The production scanner always requires the challenge. Without
+a scan API, omit the fixture flag for a library-only build. The smoke lists
+which scanner checks it skips.
 
 The export in `out/` includes the static interface, committed v3 JSON and
 manifest, historical report pages and a `.nojekyll` marker. It omits server

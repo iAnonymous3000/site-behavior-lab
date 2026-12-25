@@ -51,9 +51,14 @@ your path. CI runs these offline examples on the Ubuntu host.
 
 For changes to static publication, run the following in the same environment
 after committing the reviewed inputs. The export requires a clean Git
-revision to identify the exact source.
+revision to identify the exact source. Set the scanner origin for both
+steps. The fixture intercepts requests to that origin and the challenge
+script. It exercises the scanner UI without launching live visits.
 
 ```sh
+export SITE_BEHAVIOR_LAB_PAGES_BASE_PATH=/
+export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE=https://scan.example.org
+export STATIC_SMOKE_SCANNER_FIXTURE=1
 npm run build:pages
 npm run test:smoke:static
 ```

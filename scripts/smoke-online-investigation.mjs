@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { canonicalJsonV3 } from "../lib/v3/canonical-json.ts";
+import { challengeRequired } from "./static-smoke-checks.mjs";
 
-// The permanent smoke case is an interrupted run. It must still yield a
-// useful artifact without inventing a single negative finding. The separate
-// receiver rehearsal can supply a real, complete, synthetic browser trace.
+// The static browser test exercises both a refused entry and a synthetic
+// two-page study. The separate loopback rehearsal also measures real visits.
 function stopped(intent) {
+  assert.equal(intent.version, "sbl-online/7");
   const visit = {
-    ...(intent.version !== "sbl-online/1" ? { detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
+    detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
       choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false,
-      ...(["sbl-online/3", "sbl-online/4", "sbl-online/5", "sbl-online/6", "sbl-online/7"].includes(intent.version) ? { review: { ...(["sbl-online/4", "sbl-online/5", "sbl-online/6", "sbl-online/7"].includes(intent.version) ? { contexts: null } : {}), linkedFrom: null, date: null, names: [], links: [], flows: [], limited: false, incompleteFields: false, writer: null } } : {}) } } : {}),
+      review: { contexts: null, linkedFrom: null, date: null, names: [], links: [], flows: [],
+        limited: false, incompleteFields: false, writer: null } },
     document: "entry", control: "none", preferenceControl: false, beforeChoice: null, afterChoice: null, readback: null, successMessage: false,
     before: null, after: null, recipients: [], incompleteNetwork: false, beacons: [], fingerprint: null, notice: null,
     incompleteLinks: false, attributionLinks: null, externalAttributionLinks: null,
@@ -22,7 +24,7 @@ function stopped(intent) {
     }
   };
   return {
-    ...(["sbl-online/4", "sbl-online/5", "sbl-online/6", "sbl-online/7"].includes(intent.version) ? { location: { placement: null, before: null, after: null } } : {}),
+    location: { placement: null, before: null, after: null },
     intent, origin: intent.origin, startedAt: "2026-12-01T00:00:00.000Z", chromium: "150.0.0.0", elapsed: 65,
     discovery: [{ path: "/", visit }], related: null, profiles: [], stop: "entry-unavailable"
   };
@@ -80,12 +82,12 @@ export async function watchWebStorage(page) {
   };
 }
 
-export async function checkOnline(browser, baseUrl, api, accessibility, evidence, capture) {
+export async function checkOnline(browser, baseUrl, api, accessibility, evidence) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
   const page = await context.newPage();
   const assertNoWrites = await watchWebStorage(page);
   const failures = [];
-  page.on("pageerror", e => failures.push(e.message));
+  page.on("pageerror", () => failures.push("uncaught script error"));
   page.setDefaultTimeout(12_000);
   let starts = 0, checks = 0, keyRequests = 0;
   const issuer = testIssuer(), other = testIssuer();
@@ -185,7 +187,6 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     await width();
     await page.getByText(/If the scanner revision changes/).waitFor();
     await accessibility(page, "online permissions");
-    await capture?.(page, "review");
     const permission = page.getByRole("checkbox", { name: /permission to test/ });
     const markers = page.getByRole("checkbox", { name: /random URL markers/ });
     const repeat = page.getByRole("checkbox", { name: /Prioritize repetition/ });
@@ -216,6 +217,7 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     const report = page.getByRole("article", { name: "Investigation report", exact: true });
     await report.waitFor();
     assert.equal(starts, 1);
+    if (challengeRequired(api)) assert.ok(checks > 0, "online investigation did not load its required browser challenge");
     if (!evidence) {
       await report.getByRole("paragraph").filter({ hasText: /No comparative finding is available/ }).waitFor();
       assert.equal(await page.getByRole("table").count(), 0);
@@ -227,7 +229,6 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
     assert.ok(await report.getByText(/Printed selection/).isVisible());
     assert.equal(await button("Save report").count(), 0);
     await page.emulateMedia({ media: "screen" });
-    await capture?.(page, "report");
     assert.equal(await button("Start a private case").count(), 0, "no private file controls on the bot-check page");
     assert.equal(await page.locator("input[type=file]").count(), 0);
     assert.ok(await warnsOnLeave());
@@ -306,7 +307,6 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
       await button(label).click();
       assert.equal(await page.evaluate(() => document.activeElement.id), id);
     }
-    await capture?.(page, "mobile");
     await page.getByRole("button", { name: /^Inspect (?:P|D)/ }).first().click();
     await page.getByRole("heading", { name: /Visit evidence ·/ }).waitFor();
     await page.waitForFunction(() => document.activeElement?.matches("h3") && /Visit evidence/.test(document.activeElement.textContent));

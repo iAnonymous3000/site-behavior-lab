@@ -81,11 +81,7 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     assert.match(await draft.innerText(), /existing records/);
     await checkWidth();
     await checkAccessibility(page, "case evidence and federal request");
-    const current = JSON.parse(await readFile("public/v3/manifest.json", "utf8"));
-    if (current.reports.some(row => row.reportId === "20261219-48409f498a79a5c9b2f1eb91688c86cc")) {
-      await page.getByText("Which outside hosts had successful responses?", { exact: true }).click();
-      await page.getByText(/Google Analytics domain · google-analytics\.com · Request 49 · initial load · HTTP 204/).first().waitFor();
-    }
+    const { items } = JSON.parse(await readFile("lib/v3/cases/publications.json", "utf8"));
     await page.setViewportSize({ width: 320, height: 740 });
     await checkWidth();
     assert.equal(await questionList.count(), 0);
@@ -95,28 +91,57 @@ export async function checkInvestigation(browser, baseUrl, report, checkAccessib
     await page.emulateMedia({ colorScheme: "light" });
     await checkAccessibility(page, "mobile question picker and federal request in light mode");
     await page.emulateMedia({ colorScheme: "dark" });
-    if (current.reports.some(row => row.reportId === "20261219-288d3c6905aa34c76cc717c3a49e0a2f")) {
-      await search.fill("bbc.com");
-      await search.press("Enter");
-      await page.getByText(/The planned scroll could not be verified/).waitFor();
-      assert.equal(await page.getByText(/Network capture was partial/).count(), 0);
-    }
     await search.fill("medicare.gov");
     await search.press("Enter");
     await page.getByText(/comparison did not test Do Not Track/).waitFor();
-    if (current.reports.some(row => row.reportId === "20261219-dbda4331497899cc9de96dee66309062")) {
-      await page.getByText(/Network capture was partial because one or more background workers/).waitFor();
-    }
     await questionPicker.selectOption("1");
     await page.getByText(/No. The network recording was partial/).waitFor();
     await checkWidth();
+    // Curated reviews above are frozen. The following baselines rotate. Read
+    // the signal and coverage fields, never a previous release's report IDs.
+    let analytics = 0, scroll = 0, partial = 0;
+    for (const row of items) {
+      const named = row.destinations.filter(d => d.label.startsWith("Google Analytics domain · "));
+      const unverifiedScroll = row.visitGaps.includes("scroll");
+      const partialCapture = row.networkStatus === "partial";
+      if (!named.length && !unverifiedScroll && !partialCapture) continue;
+      await search.fill(row.domain);
+      await search.press("Enter");
+      const heading = page.getByRole("heading", { name: "Public scan of " + row.domain, exact: true });
+      await heading.waitFor();
+      const article = page.getByRole("article").filter({ has: heading }).last();
+      if (unverifiedScroll) {
+        await article.getByText(/The planned scroll could not be verified/).waitFor();
+        if (row.networkStatus === "complete") assert.equal(await article.getByText(/Network capture was partial/).count(), 0);
+        scroll++;
+      }
+      if (partialCapture) {
+        assert.match(row.coverageNote, /Network capture was partial/);
+        await article.getByText(row.coverageNote, { exact: true }).waitFor();
+        partial++;
+      }
+      if (named.length) {
+        const question = row.questions.find(q => q.topic === "destinations");
+        const examples = question.examples.filter(e => named.some(d => d.pointer === e.pointer));
+        if (!examples.length) continue;
+        await article.getByText("Which outside hosts had successful responses?", { exact: true }).click();
+        for (const example of examples) {
+          assert.match(example.fact, /^Google Analytics domain · .+ · Request \d+ · .+ · HTTP 2\d\d$/);
+          await article.getByRole("listitem").filter({ hasText: example.fact + " · " + example.pointer }).waitFor();
+          analytics++;
+        }
+      }
+    }
+    for (const [label, count] of Object.entries({ analytics, scroll, partial })) {
+      console.log(count ? `PASS current investigation ${label} examples: ${count}` : `SKIP no current ${label} example`);
+    }
     await page.setViewportSize({ width: 1280, height: 920 });
     await search.fill("Mozilla.org");
     await button("Find evidence").click();
     await page.getByText("Verify the original file", {exact:true}).click();
     await open("Check saved copy", await readFile("docs/experiments/reference/mozilla.json"));
     await page.getByText("File matches the source used in this review.", {exact:true}).waitFor();
-    if (current.reports.some(row => row.canonicalDomain === "mozilla.org")) {
+    if (items.some(row => row.domain === "mozilla.org")) {
       await page.getByText(/Public scan of mozilla\.org/).waitFor();
     }
     assert.match(await page.getByRole("link",{name:"Inspect the Mozilla study"}).getAttribute("href"),/\/investigate\/mozilla\/$/);

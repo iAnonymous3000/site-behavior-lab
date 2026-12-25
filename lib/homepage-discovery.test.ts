@@ -234,3 +234,17 @@ test("a report for a public suffix cannot speak for independently registered sit
   for (const host of ["council.gov.uk", "a.b.gov.uk"]) assert.equal(matchingKnownSite(host, knownSites), null);
   assert.equal(matchingKnownSite("sub.example.net", knownSites)?.domain, "example.net");
 });
+
+test("a current-only suggestion resolves without a historical report after example rotation", () => {
+  const archive = buildHomepageDiscovery(config, [report(1)]);
+  const row = makeIndexedRowV3({ canonicalDomain: "new-site.com", finalUrl: "https://new-site.com/",
+    networkProbeStatus: "complete" });
+  const library = homeLibrary(archive, indexSeededV3Profiles([row]));
+  const site = matchingKnownSite("https://new-site.com/other", library.knownSites);
+  assert.ok(site && "canonicalDomain" in site);
+  assert.equal(site.latestReportId, row.reportId);
+  assert.equal(site.canonicalDomain, row.canonicalDomain);
+  assert.equal(site.archiveId, undefined);
+  assert.equal(site.archivedAt, undefined);
+  assert.deepEqual(library.sample, site);
+});

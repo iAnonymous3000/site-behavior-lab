@@ -16,7 +16,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright";
 import { canonicalJsonV3 } from "../lib/v3/canonical-json.ts";
 import { SCANNER_V3_VERSION } from "../lib/v3/scanner/version.ts";
-import { parse as parseDomain } from "tldts";
+import { siteProfileKey } from "../lib/site-profile.ts";
+import { annotationText, challengeRequired, correctionSummaries, staticHeaders, watchStaticContext } from "./static-smoke-checks.mjs";
 import {
   readResponseBytesWithinLimit,
   readResponseJsonWithinLimit,
@@ -36,7 +37,7 @@ const basePath = normalizeBasePath(
     ? inferredGithubPagesBasePath()
     : process.env.SITE_BEHAVIOR_LAB_PAGES_BASE_PATH
 );
-const liveScanApiBase = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE?.trim() || "";
+const liveScanApiBase = (process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE?.trim() || "").replace(/\/+$/, "");
 const openAccessScanner = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_OPEN_ACCESS === "1";
 const scannerFixture = process.env.STATIC_SMOKE_SCANNER_FIXTURE === "1" ? {
   ok: true, status: "ok", runtime: "static-smoke-fixture", scansAvailable: true,
@@ -50,20 +51,8 @@ const maxHomeHtmlBytes = 160 * 1024;
 const maxReportHtmlBytes = 200 * 1024;
 // Gzip sizes of the modern script tags named in the initial HTML.
 // This excludes dynamic imports and subsequent navigation requests.
-//
-// This deliberately EXCLUDES the `noModule` polyfill bundle. Next emits it for
-// browsers without ES-module support, and every browser the framework supports
-// skips it, so counting its ~39 KB gzip measured a payload no visitor fetches
-// and left the real number invisible behind it.
-// Preserve the adjusted budget. The obsolete bundle accounted for 39,520
-// gzip bytes of the original 204,800-byte allowance.
-//
-// Re-baselined for Next 16: 185,856 measured against the 164,516 Next 15
-// shipped, +21,340 gzip bytes (+13%) for the same application code. The cost is
-// the framework's routing and navigation overhaul plus React 19.2, not this
-// app's bundles; its lazy seams still defer and its page chunk shrank. The
-// number is stated rather than absorbed so the regression stays visible, and
-// the 4 KB of headroom keeps the gate binding.
+// Supported browsers skip Next's noModule polyfill bundle.
+// Next 16 measured 185,856 gzip bytes here, up from 164,516 with Next 15.
 const maxInitialJsGzipBytes = 190 * 1024;
 const staticFetchTimeoutMs = 10_000;
 const controlResponseMaxBytes = 64 * 1024;
@@ -233,30 +222,13 @@ async function scannerAdvertisesShields(apiBase) {
   if (scannerFixture) return scannerFixture.capabilities.shieldsComparison;
   try {
     const { response, value: health } = await fetchJsonResource(
-      `${apiBase.replace(/\/+$/, "")}/api/health`,
+      `${apiBase}/api/health`,
       { cache: "no-store" },
       "scanner health",
       controlResponseMaxBytes
     );
     if (!response.ok) return false;
     return health?.capabilities?.shieldsComparison === true;
-  } catch {
-    return false;
-  }
-}
-
-async function scannerAdvertisesScheduledRescans(apiBase) {
-  if (!apiBase) return false;
-  if (scannerFixture) return scannerFixture.capabilities.scheduledRescans;
-  try {
-    const { response, value: health } = await fetchJsonResource(
-      `${apiBase.replace(/\/+$/, "")}/api/health`,
-      { cache: "no-store" },
-      "scanner health",
-      controlResponseMaxBytes
-    );
-    if (!response.ok) return false;
-    return health?.capabilities?.scheduledRescans === true;
   } catch {
     return false;
   }
@@ -315,13 +287,14 @@ async function main() {
   const publishedRows = JSON.parse(await readFile(path.join(outDir, "v3", "corpus-snapshot.json"), "utf8")).items
     .sort((a, b) => b.scannedAt.localeCompare(a.scannedAt) || b.reportId.localeCompare(a.reportId));
   const publishedHref = (row) => liveScanApiBase
-    ? `${liveScanApiBase.replace(/\/+$/, "")}/v3/reports/${encodeURIComponent(row.reportId)}`
+    ? `${liveScanApiBase}/v3/reports/${encodeURIComponent(row.reportId)}`
     : `${basePath}/v3/reports/${encodeURIComponent(row.reportId)}.json`;
   await assertEveryReportHtmlBudget(manifest);
   const phaseReport = await findR2PhaseSmokeReport(manifest);
   const unorderedComparison = findUnorderedComparisonSmokeReport(manifest);
   const longestOgReport = await findLongestOgReport(manifest);
-  const server = createStaticServer();
+  const headers = staticHeaders(await readFile(path.join(outDir, "_headers"), "utf8"), liveScanApiBase);
+  const server = createStaticServer(headers);
   await listen(server);
   const address = server.address();
   if (!address || typeof address === "string") fail("static smoke server did not bind to a port");
@@ -329,23 +302,16 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${address.port}${basePath || ""}`;
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const assertHealthy = await watchStaticContext(context, baseUrl);
   await installScannerFixture(context);
   if (scannerFixture) {
     pass("static scanner UI uses test-only health; no live scan or Turnstile verification is performed");
+  } else {
+    console.log(liveScanApiBase
+      ? "SKIP fixture-only scan confirmation, cancellation, report roundtrip and corpus races (set STATIC_SMOKE_SCANNER_FIXTURE=1)"
+      : "SKIP scanner readiness, scan flows and online investigations (no scan API configured)");
   }
   const page = await context.newPage();
-  const failedStaticPrefetches = new Set();
-  page.on("response", (response) => {
-    try {
-      const pathname = new URL(response.url()).pathname;
-      if (response.status() >= 400 && pathname.endsWith(".txt")) {
-        failedStaticPrefetches.add(`${response.status()} ${pathname}`);
-      }
-    } catch {
-      // Ignore malformed browser diagnostics; route assertions still fail independently.
-    }
-  });
-
   try {
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
     await expectText(page.locator("h1"), "See what a site does.");
@@ -360,7 +326,10 @@ async function main() {
     await checkInvestigation(browser, baseUrl, JSON.parse(await readFile(inspectionFile, "utf8")), assertNoSeriousAxeViolations);
     pass("investigation opens, filters, compares, exports and clears files offline without sending or persisting evidence");
     if (liveScanApiBase) {
-      await checkOnline(browser,baseUrl,liveScanApiBase,assertNoSeriousAxeViolations);
+      await checkOnline(browser, baseUrl, liveScanApiBase, assertNoSeriousAxeViolations);
+      const completed = JSON.parse(await readFile(new URL("./fixtures/smoke-online-complete.json", import.meta.url), "utf8"));
+      await checkOnline(browser, baseUrl, liveScanApiBase, assertNoSeriousAxeViolations, completed);
+      pass("completed two-page studies filter visits and retain policy evidence through download and offline verification");
       pass("online investigations require permission, support cancellation and recheck downloaded evidence offline");
     }
     await checkPractice(browser,baseUrl,assertNoSeriousAxeViolations);
@@ -436,6 +405,9 @@ async function main() {
         }
       }
       await homeContext.close();
+      if ((await page.locator(".status-pill").textContent())?.trim() !== "Live") {
+        fail("Scanner health did not reach the page. Check the scanner origin and CORS, or use STATIC_SMOKE_SCANNER_FIXTURE=1.");
+      }
       // Once the test-only health answers with every comparison, the checking
       // line is gone and nothing reads as refused.
       if ((await page.locator(".run-mode-checking").count()) !== 0) fail("the run modes still say checking after health answered");
@@ -799,6 +771,7 @@ async function main() {
       );
     }
     const corrections = JSON.parse(await readFile(path.join(outDir, "corrections.json"), "utf8"));
+    const csvSummaries = correctionSummaries(corpusCsv);
     const correctedIds = new Set(corrections.entries.flatMap((event) => [...event.reportIds, ...(event.replacementReportIds ?? [])]));
     for (const id of correctedIds) {
       const row = corpus.reports.find((report) => report.id === id);
@@ -806,8 +779,8 @@ async function main() {
       // archived report. Any affected representative must carry its context,
       // a privacy replacement the events inherited from its original included.
       for (const event of reportSubjectCorrectionEvents(corrections, id)) {
-        if (row && (!row.correctionSummary?.includes(event.eventId) ||
-          !corpusCsv.includes(event.eventId))) {
+        if (row && (!row.correctionSummary?.includes(`${event.eventId}:`) ||
+          !csvSummaries.get(id)?.includes(`${event.eventId}:`))) {
           fail(`researcher exports omitted correction context ${event.eventId} for ${id}`);
         }
       }
@@ -1757,10 +1730,8 @@ async function main() {
     await narrowReceiptDetails.locator(".evidence-receipt-run").first().waitFor({ state: "visible" });
     await assertNoHorizontalOverflow(page, "open evidence receipt at 320px");
     pass("open evidence receipt fits a 320px viewport");
-    if (failedStaticPrefetches.size > 0) {
-      fail(`static navigation emitted failed RSC prefetches: ${[...failedStaticPrefetches].join(", ")}`);
-    }
-    pass("static navigation emits no failed RSC prefetches");
+    assertHealthy();
+    pass("static navigation completed without browser errors, blocked content or same-origin HTTP errors");
   } finally {
     await browser.close();
     await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
@@ -2281,39 +2252,8 @@ function assertTrailingSlashProfileLinks(html, label) {
   if (malformed) fail(`${label} emitted a site-profile link without a trailing slash: ${malformed}`);
 }
 
-/** Mirror lib/site-profile.ts without importing TypeScript into this ESM smoke. */
 function staticProfileKey(domain) {
-  const normalized = String(domain ?? "").trim().toLowerCase().replace(/\.+$/, "");
-  if (
-    !normalized ||
-    normalized.length > 253 ||
-    normalized === "unknown" ||
-    normalized.includes("/") ||
-    normalized.includes("\\")
-  ) return null;
-  const labels = normalized.split(".");
-  if (
-    labels.some(
-      (label) =>
-        label === "" ||
-        (label !== "{label}" && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
-    )
-  ) {
-    return null;
-  }
-  const markerSafeHostname = labels.map((label) => (label === "{label}" ? "redacted-label" : label)).join(".");
-  const parsed = parseDomain(markerSafeHostname, { allowPrivateDomains: true });
-  if (!parsed.isIcann && !parsed.isPrivate) return null;
-  if (parsed.domain) {
-    const profile = labels.slice(-parsed.domain.split(".").length).join(".");
-    if (profile.includes("{")) return null;
-    // The registrable label in www.gov.uk is "www", but both hostnames
-    // share the published gov.uk profile and its archive.
-    return profile.startsWith("www.") ? staticProfileKey(profile.slice(4)) ?? profile : profile;
-  }
-  return parsed.publicSuffix === markerSafeHostname && !normalized.includes("{")
-    ? normalized
-    : null;
+  return siteProfileKey(String(domain ?? ""));
 }
 
 function assertCanonicalAndSocialUrl(html, expectedUrl, label) {
@@ -2445,12 +2385,6 @@ async function compactVisitOrderLine(page, label) {
   return (await line.textContent()).replace(/\s+/g, " ").trim();
 }
 
-/**
- * Once the explorer opens, the summary stays and its visit-order line is no
- * longer shown: the comparison panel states the line instead, exactly once, in
- * the same words. Agreement is checked against the rendered summary, never a
- * restated expectation.
- */
 /**
  * Every findings card on the page's board, as a reader gets it: the level
  * label, the title, the lead, the evidence line, the limit, and the rest of
@@ -2612,6 +2546,12 @@ async function findStatisticsDependentReport(context, baseUrl, manifest) {
   fail(`none of the ${candidates.length} newest committed reports has a bottom line that reads the corpus statistics`);
 }
 
+/**
+ * Once the explorer opens, the summary stays and its visit-order line is no
+ * longer shown: the comparison panel states the line instead, exactly once, in
+ * the same words. Agreement is checked against the rendered summary, never a
+ * restated expectation.
+ */
 async function assertVisitOrderMovedToPanel(page, compactLine, label) {
   // The report stays when the explorer opens, so the summary keeps its line in
   // the page and the explorer's sheet hides it (explorer.css): present, not
@@ -2633,7 +2573,7 @@ async function assertVisitOrderMovedToPanel(page, compactLine, label) {
   }
 }
 
-function createStaticServer() {
+function createStaticServer(headers) {
   return createServer(async (request, response) => {
     try {
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -2644,7 +2584,7 @@ function createStaticServer() {
 
       const filePath = await resolveStaticPath(request.url || "/");
       const bytes = request.method === "HEAD" ? null : await readFile(filePath);
-      response.writeHead(200, { "content-type": contentType(filePath) });
+      response.writeHead(200, { ...headers, "content-type": contentType(filePath) });
       response.end(bytes);
     } catch {
       response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
@@ -2898,15 +2838,6 @@ async function assertLookCloserMarkup(manifest) {
 }
 
 /**
- * Two Look closer views followed in a real browser, on reports chosen at run
- * time because retention moves the corpus. A consent-banner view opens the
- * explorer from the permalink at the request log's Catalog matches chip, with
- * rows, on screen. A cookie card's history view is the same in the explorer as
- * on the permalink, which only a history target handed to the explorer by the
- * server can make it, points where the report's own "View site history" does,
- * and lands on that page's report table with the table on screen.
- */
-/**
  * A section anchor only the evidence explorer renders (lib/report-section-ids.ts)
  * must land on its section when it arrives cold, on reload and on back: the
  * explorer mounts on request, so before the fix the page showed the summary
@@ -2945,6 +2876,15 @@ async function assertSectionLinksLand(context, baseUrl, manifest) {
   }
 }
 
+/**
+ * Two Look closer views followed in a real browser, on reports chosen at run
+ * time because retention moves the corpus. A consent-banner view opens the
+ * explorer from the permalink at the request log's Catalog matches chip, with
+ * rows, on screen. A cookie card's history view is the same in the explorer as
+ * on the permalink, which only a history target handed to the explorer by the
+ * server can make it, points where the report's own "View site history" does,
+ * and lands on that page's report table with the table on screen.
+ */
 async function assertLookCloserViewsLand(context, baseUrl, manifest) {
   const firstOffering = async (variant) => {
     for (const report of manifest.reports) {
@@ -3052,6 +2992,7 @@ async function assertChallengeBeforeConfirmation(context, baseUrl) {
         fail("the required browser check must be visible and describe the address field");
       }
     } else {
+      if (challengeRequired(liveScanApiBase)) fail("The production visit confirmation is missing its required browser challenge.");
       await expectText(page.locator(".scan-panel [role=alert]"), "The required browser check is unavailable on this page.");
     }
     for (const viewport of scanPhoneViewports) {
@@ -3165,7 +3106,8 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     !currentBySite.has(staticProfileKey(row.domain)) && /^https:\/\/[^/?#{}]+\/$/.test(row.requestedUrl));
   const shared = [...archiveBySite.keys()].find((site) => currentBySite.get(site)?.scannedAt > archiveBySite.get(site).scannedAt);
   const currentOnly = [...currentBySite.keys()].find((site) => !archiveBySite.has(site));
-  if (!newest || !shared || !currentOnly) fail("known-site smoke requires archive-only, current-only and updated sites");
+  if (!newest || !shared) fail("known-site smoke requires archive-only and updated sites");
+  if (!currentOnly) console.log("SKIP current-only browser suggestion (all published sites have archived reports)");
   const key = staticProfileKey(newest.domain);
   if (!key) fail(`cannot derive a site key from ${newest.domain}`);
   const context = await browser.newContext({ viewport: scanPhoneViewports[0] });
@@ -3212,7 +3154,7 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     await assertScanNotice(page);
 
     // Read the exact public destinations without navigating to the live scanner.
-    for (const site of [shared, currentOnly]) {
+    for (const site of [shared, currentOnly].filter(Boolean)) {
       const current = currentBySite.get(site);
       const archive = archiveBySite.get(site);
       await field.fill(site);
@@ -3236,7 +3178,7 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
         await assertHistory(`${basePath}/sites/${encodeURIComponent(site)}/`);
       } else {
         if ((await archivedLink.count()) !== 0) fail(`${site} has no archive report`);
-        await assertHistory(`${liveScanApiBase.replace(/\/+$/, "")}/v3/sites/${encodeURIComponent(current.canonicalDomain)}`);
+        await assertHistory(`${liveScanApiBase}/v3/sites/${encodeURIComponent(current.canonicalDomain)}`);
       }
       await field.fill(`https://${site}/unmeasured-path`);
       await expectText(note, "Same site, different or unconfirmed page");
@@ -3569,13 +3511,13 @@ function smokeReceipt(template, body) {
   };
 }
 
+// Keep these test inputs independent of the rotating published inventory.
+async function readExampleFixture() {
+  return JSON.parse(await readFile(new URL("./fixtures/smoke-v3-example.json", import.meta.url), "utf8"));
+}
+
 async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
-  const v3Manifest = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "manifest.json"), "utf8"));
-  const fixtureId = v3Manifest.reports.find(row => row.canonicalDomain === "example.com")?.reportId;
-  if (!fixtureId) fail("no committed v3 seed report available for homepage live-scan smoke");
-  const fixtureReport = JSON.parse(
-    await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
-  );
+  const { report: fixtureReport } = await readExampleFixture();
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const sentBodies = [];
   let latestReceipt;
@@ -3771,12 +3713,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
 
 async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   const MAX_BYTES = 32 * 1024 * 1024;
-  const v3Manifest = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "manifest.json"), "utf8"));
-  const fixtureId = v3Manifest.reports.find((entry) => entry.canonicalDomain === "example.com")?.reportId;
-  if (!fixtureId) fail("no committed v3 seed report available for exact 32 MiB open->download->reopen smoke");
-  const baseReport = JSON.parse(
-    await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
-  );
+  const { report: baseReport } = await readExampleFixture();
   // Keep the three visits on the same document. Only the auxiliary request
   // should carry size padding, never the navigation used as GPC evidence.
   const makeFixture = (reportId, domain) => {
@@ -4004,15 +3941,8 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
 }
 
 async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
-  const v3Manifest = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "manifest.json"), "utf8"));
-  const fixtureId = v3Manifest.reports.find(row => row.canonicalDomain === "example.com")?.reportId;
-  if (!fixtureId) fail("no committed v3 seed report available for mounted CorpusExplorerV3 race smoke");
-  const fixtureReport = JSON.parse(
-    await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
-  );
+  const { report: fixtureReport, row: templateRow } = await readExampleFixture();
   const snapshot = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "corpus-snapshot.json"), "utf8"));
-  const templateRow = snapshot.items[0];
-  if (!templateRow) fail("no corpus snapshot item available for mounted CorpusExplorerV3 race smoke");
 
   const rowA = { ...templateRow, reportId: "20261211-aa000000000000000000000000000001", canonicalDomain: "alpha-only.example", finalUrl: "https://alpha-only.example/" };
   const rowB1 = { ...templateRow, reportId: "20261211-bb000000000000000000000000000001", canonicalDomain: "beta-one.example", finalUrl: "https://beta-one.example/" };
@@ -4441,12 +4371,12 @@ function expectedBuildCommit() {
 
 main().catch((error) => {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(message);
+  console.error(error instanceof Error ? error.stack || message : message);
   // Surface the failing check as a checks-API annotation so a red required
   // gate is diagnosable from the public run summary, not only from
   // authenticated log access.
   if (process.env.GITHUB_ACTIONS === "true") {
-    console.error(`::error title=Static export smoke failed::${message}`);
+    console.error(`::error title=Static export smoke failed::${annotationText(message)}`);
   }
   process.exit(1);
 });

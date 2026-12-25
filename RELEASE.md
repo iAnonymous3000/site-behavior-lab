@@ -724,6 +724,13 @@ npm ci
 # build:pages and test:smoke:static both fail closed without the public site
 # URL: the static export refuses to guess an origin for canonical links.
 export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://sitebehavior.org
+# Match the public Pages build configuration in .github/workflows/ci.yml.
+export SITE_BEHAVIOR_LAB_PAGES_BASE_PATH=""
+export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE=https://scan.sitebehavior.org
+export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PDF_EXPORT_ENABLED=1
+export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY=0x4AAAAAADo4etedrrGyi43a
+# The browser tests stub scanner and challenge responses locally.
+export STATIC_SMOKE_SCANNER_FIXTURE=1
 npm run build:pages
 npm run test:smoke:static
 npm run release:evidence -- \

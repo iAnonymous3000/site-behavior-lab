@@ -38,8 +38,12 @@ Run on the candidate:
 ```sh
 npm ci
 npm run lists:verify
+export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://example.org
 npm run check
 npm run test:investigation:all
+export SITE_BEHAVIOR_LAB_PAGES_BASE_PATH=/
+export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE=https://scan.example.org
+export STATIC_SMOKE_SCANNER_FIXTURE=1
 npm run build:pages
 npm run test:smoke:static
 ```

@@ -454,6 +454,19 @@ A per-run resource limit cannot guarantee an account-wide billing ceiling.
 
 ## Implementation and verification
 
+The static browser smoke uses a refused entry and a completed, synthetic
+two-page study. `scripts/fixtures/smoke-online-complete.json` is a controlled
+`sbl-online/7` case built from the notice in `lib/v3-online-fixtures.ts`,
+with marker and repeat trials, a second path and synthetic pixel responses
+for the default and Do Not Track visits. The test signs it with a fresh
+in-memory test key. It checks rendering, filters, integrity, export and
+offline import. The separate loopback rehearsal exercises the browser
+recorder and receiver. Neither estimates field accuracy.
+
+The public scan controls use a frozen copy of the published December 19
+example.com report and its index row in `scripts/fixtures/smoke-v3-example.json`.
+This keeps import and download checks independent of example rotation.
+
 - [Browser, edge and Node contract](../lib/v3/online/protocol.ts) and
   [quota transaction](../lib/v3/online/budget.ts)
 - [Discovery](../lib/v3/online/discovery.ts), [schedule](../lib/v3/online/schedule.ts)

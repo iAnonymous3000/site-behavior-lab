@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { annotationText, challengeRequired, correctionSummaries, staticHeaders, watchStaticContext } from "./static-smoke-checks.mjs";
 import { gitFixtureEnv, removeFixtureTree, runFixtureGit } from "../lib/git-fixture.ts";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -376,3 +378,57 @@ for (const keep of [false, true]) {
     await assert.rejects(assertPublicAssets(assets, out), { code: "ENOENT" });
   });
 }
+
+test("the production scanner needs a challenge even if its build key disappeared", () => {
+  assert.equal(challengeRequired("https://scan.sitebehavior.org/", ""), true);
+  assert.equal(challengeRequired("https://scanner.example", ""), false);
+  assert.equal(challengeRequired("https://scanner.example", "configured"), true);
+  assert.equal(challengeRequired("", "configured"), false);
+  assert.equal(annotationText("bad%0A\r\n::error"), "bad%250A%0D%0A::error");
+});
+
+test("the loopback server uses the exported global policy and only substitutes the scanner origin", async () => {
+  const source = await readFile(new URL("../public/_headers", import.meta.url), "utf8");
+  const headers = staticHeaders(source, "https://scanner.example:8443/api");
+  assert.equal(headers["strict-transport-security"], undefined);
+  assert.equal(headers["cache-control"], undefined);
+  assert.equal(headers["referrer-policy"], "no-referrer");
+  const csp = headers["content-security-policy"];
+  assert.match(csp, /connect-src 'self' https:\/\/scanner\.example:8443;/);
+  assert.match(csp, /script-src [^;]*https:\/\/challenges\.cloudflare\.com(?:[ ;]|$)/);
+  assert.match(csp, /frame-src [^;]*https:\/\/challenges\.cloudflare\.com(?:[ ;]|$)/);
+  assert.equal(csp, staticHeaders(source, "")["content-security-policy"].replaceAll("https://scan.sitebehavior.org", "https://scanner.example:8443"));
+  assert.throws(() => staticHeaders("/other\n  Content-Security-Policy: default-src 'self'"), /Missing global/);
+});
+
+test("browser failures are counted without publishing page text or private URLs", async () => {
+  const ctx = new EventEmitter();
+  let blocked;
+  ctx.exposeBinding = async (_, fn) => { blocked = fn; };
+  ctx.addInitScript = async () => {};
+  const check = await watchStaticContext(ctx, "http://localhost:8080/base");
+  const response = (status, origin) => ctx.emit("response", {
+    status: () => status, url: () => origin + "/private?private",
+    request: () => ({ resourceType: () => "script" })
+  });
+  response(200, "http://localhost:8080");
+  response(404, "http://localhost:8081");
+  check();
+  response(404, "http://localhost:8080");
+  ctx.emit("weberror", new Error("private"));
+  blocked(null, "script-src");
+  assert.throws(check, error => {
+    assert.match(error.message, /HTTP 404 for script.*uncaught browser error.*blocked by script-src/);
+    assert.doesNotMatch(error.message, /private/);
+    return true;
+  });
+});
+
+test("a correction on another CSV row cannot cover a missing correction", () => {
+  const csv = 'id,note,correction_summary\r\na,"quoted, ""line""\r\nb,x,event-2",event-1\r\nb,,\r\n';
+  const rows = correctionSummaries(csv);
+  assert.equal(rows.get("a"), "event-1");
+  assert.equal(rows.get("b"), "");
+  assert.throws(() => correctionSummaries(csv + "b,,event-2\n"), /duplicate/);
+  assert.throws(() => correctionSummaries(csv + 'c,"x'), /Incomplete/);
+});
