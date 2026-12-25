@@ -254,10 +254,11 @@ Keep staging unprovisioned and the candidate local if any part is unavailable.
 Clean up in the same session even after a failed comparison. Preserve the
 verified signed archive alongside both staging receipts.
 
-Use `capture-v3` and `compare-v3` for both builds. The older `capture` and
-`qualify` commands require the retired queued v2 scanner. The retained
-`compare` and `replay` commands read the historical receipts. A v2 receipt
-cannot stand in for a fresh v3 measurement.
+Use `capture-v3` and `compare-v3` for both builds. The queued v2 scanner
+and its `capture` and `qualify` commands have been retired. The archived
+`compare` command reads v2 receipts on the current panel. Use `replay`
+to review a pair of v2 or a pair of v3 receipts on their original committed
+panel. Historical receipts cannot establish a fresh v3 measurement.
 
 Both clean revisions must declare the same `scan-staging.sitebehavior.org/*`
 Worker route. If either still declares a custom domain, select a new pair
@@ -351,7 +352,7 @@ test the stability of these new measurements.
 
 ### Historical v2 transport and shared comparison rule
 
-The compare command is the release comparison, and it runs on the current panel (`scripts/fixtures/toolchain-canary-panel.json`) only. It refuses a receipt that was captured on an earlier panel and names the replay command, which reads such receipts and is never a release comparison. See [Changing the panel](#changing-the-panel).
+The transport and retry behavior below describe the retired v2 capture. Current v3 captures stop on the first failed request and report its stage and a bounded failure category. Both generations use the shared comparison rule and panel checks described below. See [Changing the panel](#changing-the-panel).
 
 The command fails closed on degraded or stale health, missing sandbox/R2/durable staging attestations, a failed, bot-walled, unsettled, budget-exhausted or not run-level complete scan, an evidence family censored by anything other than its own recorded capture loss, a capture-loss difference between the builds under the rule below, subject or egress drift, mixed provenance inside a capture, incomplete panel coverage, or a metric that fails the comparison rule below: runs of the two builds that are separated by more than the committed absolute/relative tolerance, or a median outside that tolerance on a metric whose repetitions stay within it in each build. It submits ordinary token-gated single scans only; it never sends the staging fault-injection headers. A health read that fails as a read (the request, the HTTP status or the JSON) is tried up to 3 times, 1 second and then 2 seconds apart. The health gate is not tried again: it is applied once, to the first health that was read, and a health that reports a warning or another build fails the capture, whatever a later read would say. A status poll or a read of the saved report that fails is read again at the next poll, 2 seconds later, inside a window of 180 reads, and ends the scan only when that window ends. A submission is never sent twice. A capture opens its receipt file before its first request, create-only, so a directory that does not exist or a file that is already there is refused before a scan is spent. The file is empty until the one write at the end. A capture that fails removes it. A capture that is stopped from outside (the process is killed, the machine stops) cannot, and leaves the empty file: it is not a receipt, `compare` refuses it and `capture` refuses to write over it, so remove it before the next capture. Receipts are mode `0600`, contain no access token, and record the exact staging report IDs for audit and teardown. The capture refuses a receipt path under `public/`, with links resolved.
 
@@ -372,7 +373,7 @@ The medians are judged by comparison rule `median-with-within-arm-spread-v2`. A 
 
 A difference of medians is evidence about the build only when it is larger than what one build shows against itself. A live page can load in more than one state of its own. With three repetitions per build, the medians of such a page can land in different states under identical builds, and in the same state under different ones, so the median comparison alone would fail or pass on the page and not on the toolchain.
 
-The exit status of the compare command follows from the outcomes:
+The exit status of each comparison command follows from the outcomes:
 
 - 0: every compared metric passes. The last line is `PASS`.
 - 1: one or more metrics fail, or the command refuses the comparison for one of the other reasons above (a refusal judges no median and prints no `RULE` line). The last line is `FAIL`. One failed metric gives exit 1 whatever else is inconclusive.
@@ -380,11 +381,11 @@ The exit status of the compare command follows from the outcomes:
 
 Exit 2 is not a pass and not a failure. For the metrics it names, the comparison is no evidence for the toolchain and no evidence against it. `npm run toolchain:canary` passes the status of the command to the shell unchanged. A compile failure ahead of the command exits 1, never 2.
 
-When the compare command exits 2:
+When `compare-v3` exits 2:
 
 1. Record each inconclusive metric by name in the epoch record and in the release decision, with the repetitions, spreads, tolerance and medians that the command printed.
 2. Do not record the A/B as passed, and do not record a toolchain regression for that metric. The comparison shows neither.
-3. To get evidence for that metric, use one of the remedies in the description of the panel above: a stable case, or a statistic that tolerates a page with two modes. Make the change before a capture, never after. More repetitions do not give that evidence (see [Changing the panel](#changing-the-panel)).
+3. To get evidence for that metric, use one of the remedies in the description of the panel above: a stable case, or a statistic that tolerates a page with two modes. Make the change before a capture, never after. More repetitions do not give that evidence (see [Changing the panel](#changing-the-panel)). A panel change first needs a v3 qualification rule and a v3 qualification command. Neither exists yet. Keep the result inconclusive.
 
 This rule was added on 2026-11-10. Results recorded before it were judged by the earlier rule, which compared the two medians alone and printed no `RULE` line. Those results stand as recorded, and this playbook does not judge them again. Where the paragraph on the 2026-10-02 refinement above, or the 2026-10-02 addendum in the 2026-10 record, says what the compare command prints for the committed 2026-09 and 2026-10 receipts, it describes the gate from that refinement until this rule: that output reproduces from a checkout in that range, such as `f662f462`. Each dated record carries a 2026-11-10 addendum that says what the command does from this rule on and names the checkout that reproduces the record. This rule did not change how capture loss is judged.
 
@@ -403,28 +404,31 @@ After pushing the candidate:
 - read authenticated/live health and require the exact deployment marker with no warnings;
 - retain the version matrix, corpus snapshots, canary receipts, teardown receipt, and CI/deployment links as the epoch record.
 
-Do not call an epoch complete from green source tests alone. Completion requires exact-artifact provenance, zero corpus-decision flips, a passing staging A/B, isolated-staging teardown, and exact-SHA production readback. A passing staging A/B is a compare command that exits 0. Exit 1 is a failed A/B, and the epoch is not complete. Exit 2 is neither a pass nor a failure, and it does not complete the epoch: the epoch record names each inconclusive metric with the runs of both builds and says that the comparison gave no evidence about the toolchain for that metric, and the release then needs the owner's recorded decision. Never write up an exit 2 as a pass.
+Do not call an epoch complete from green source tests alone. Completion requires exact-artifact provenance, zero corpus-decision flips, a passing staging A/B, isolated-staging teardown, and exact-SHA production readback. A passing staging A/B is a `compare-v3` run that exits 0. Exit 1 is a failed A/B, and the epoch is not complete. Exit 2 is neither a pass nor a failure, and it does not complete the epoch: the epoch record names each inconclusive metric with the runs of both builds and says that the comparison gave no evidence about the toolchain for that metric, and the release then needs the owner's recorded decision. Never write up an exit 2 as a pass.
 
 ## Changing the panel
 
-The current panel is `scripts/fixtures/toolchain-canary-panel.json`. Every panel a receipt may carry is also committed in `scripts/fixtures/toolchain-canary-panels/`, one file per panel, named for its `panelId`: the current panel, byte for byte, and each panel before it. A receipt embeds its panel and the digest of that panel, and no canary command runs while the current panel is missing from that directory, so a receipt can be read against the panel it was captured with for as long as that panel's file is committed there. The tests pin the bytes of panel version 1 and replay the ten committed receipts on it, so that file cannot change or go without a test failing.
+The current panel is version 2 in `scripts/fixtures/toolchain-canary-panel.json`. Every panel a receipt may carry is also committed in `scripts/fixtures/toolchain-canary-panels/`, one file per panel, named for its `panelId`: the current panel, byte for byte, and each panel before it. A receipt embeds its panel and the digest of that panel, and no canary command runs while the current panel is missing from that directory, so a receipt can be read against the panel it was captured with for as long as that panel's file is committed there. The tests pin the bytes of panel version 1 and replay the ten committed receipts on it, so that file cannot change or go without a test failing.
 
 The directory holds panel files and nothing else. A file in it that is not a panel (a `.DS_Store`, for instance) stops every canary command with a message that names the file: remove the file.
 
 ### Release comparison and replay
 
-Two commands read a pair of receipts, and one cannot stand in for the other.
+Choose the command for the receipt generation and the purpose of the comparison.
 
-- `compare` is the release comparison. It runs on the current panel only. A passing staging A/B is this command exiting 0.
-- `replay` reads two receipts on the committed panel that both carry, whichever panel that is. Every line it prints starts with `REPLAY`, a refusal included, of its options as of its receipts. Its first line gives the id, version, digest and file of that panel and says whether that panel is the current one. Its per-metric lines are the lines `compare` prints, with that mark. Its result line (`REPLAY PASS`, `REPLAY INCONCLUSIVE` or `REPLAY FAIL`) ends by saying that it is not a release comparison. Its exit statuses (0, 2 and 1) mean what they mean for `compare`, about the replayed pair and under the rule in force when it runs. A replay never completes an epoch and changes nothing a dated record states.
+- `compare-v3` is the release comparison. It runs on the current panel only. A passing staging A/B is this command exiting 0.
+- `compare` reads archived v2 captures on the current panel. Its result describes that pair only.
+- `replay` reads two receipts on the committed panel that both carry, both v3 or both v2. Every line it prints starts with `REPLAY`, a refusal included, of its options as of its receipts. Its first line gives the id, version, digest and file of that panel and says whether that panel is the current one. Its per-metric lines are the lines the corresponding comparison command prints, with that mark. Its result line (`REPLAY PASS`, `REPLAY INCONCLUSIVE` or `REPLAY FAIL`) ends by saying that it is not a release comparison. Its exit statuses (0, 2 and 1) mean what they mean for that command, about the replayed pair and under the rule in force when it runs. A replay never completes an epoch and changes nothing a dated record states.
 
-`compare` refuses a receipt that names another committed panel, with exit 1. Its message says that a release needs a fresh capture of both builds on the current panel, and names `replay` for reading the old receipts. Both commands refuse a receipt whose panel is no committed panel, and both refuse a qualification receipt. The dated records quote `compare` commands for their own receipts. Those commands were written while panel version 1 was current: from the commit that changes the current panel, they print that refusal, and `replay` on the same two files reads the receipts.
+Both `compare-v3` and `compare` refuse a receipt that names another committed panel, with exit 1. For v3, a release needs a fresh capture of both builds on the current panel. Use `replay` for the old pair. All three commands refuse uncommitted panels and qualification receipts. The September through November 2026 records quote `compare` for panel 1. Use `replay` for those pairs now. The December 2026 and January 2027 records use panel 2.
 
 ### Why a case is replaced and not repeated
 
 More repetitions do not make an inconclusive metric conclusive under `median-with-within-arm-spread-v2`. The spread of a build is the range of its repetitions, and a range does not shrink when runs are added. A page that loads in one of two states more than a tolerance apart is conclusive only when every run of a build lands in one state, and that is less likely with every added run. In the committed receipts the Guardian case shows a low state (19 known-tracker requests or fewer, where every other run has 26 or more) in 3 of the 18 runs of 2026-09 and 2026-10 and in 7 of the 12 runs of 2026-11. At one low visit in six, every run of both builds lands in one state in about 33% of comparisons at three repetitions, 16% at five and 8% at seven. The remedy for such a case is another case, or a statistic that tolerates two modes, which is a change of the comparison rule.
 
 ### The rule
+
+The following rule, capture instructions and procedure document the archived v2 qualification. Do not run the former capture commands. `verdict` can still reproduce the panel from the committed receipt.
 
 A panel changes through one qualifying capture, judged by a rule that is committed before the capture runs. The rule for the change from panel version 1 is `QUALIFICATION_RULE` in `scripts/toolchain-canary-lib.mjs`, with the id `panel-qualification-2026-11-10`. It was fixed on 2026-11-10, before any qualifying capture. Its candidates are the qualification panel, `scripts/fixtures/toolchain-canary-qualification-panel.json`: bumble.com, ssa.gov and who.int at five repetitions, under the conditions and the tolerances of the current panel. A qualification panel may submit at most 15 scans (cases times repetitions), the size of one comparison capture.
 
@@ -466,6 +470,8 @@ A panel past version 1 is committed only as the bytes `verdict` gives for the co
 
 ### Procedure
 
+This procedure records the change from panel 1 to panel 2 completed on 2026-11-11. Panel 2 is current.
+
 1. Commit the rule and the qualification panel before the capture. Do not change either after a qualification receipt exists. A changed rule is a new rule: give it a new id, a new qualification panel id and its own capture.
 2. Deploy the current build to the isolated staging origin and export the token, as in section 3.
 3. Run the qualifying capture once:
@@ -499,6 +505,6 @@ A panel past version 1 is committed only as the bytes `verdict` gives for the co
    - Do not edit or remove an earlier panel file.
 7. If the verdict does not change the panel, commit no panel. The inconclusive metrics stay recorded as inconclusive.
 8. Complete the staging teardown.
-9. Capture the baseline and the candidate of the next epoch from a checkout that holds the new panel, and compare them with `compare`, as in section 3.
+9. Capture both builds on the new panel. For a current epoch use `capture-v3` and `compare-v3` as in section 3.
 
-Once panel version 2 is current, `qualify` refuses to run: the rule of 2026-11-10 changes panel version 1 only. A later change needs its own rule, fixed before its capture.
+The archived rule changes panel version 1 only. A later change needs its own rule, fixed before its capture.

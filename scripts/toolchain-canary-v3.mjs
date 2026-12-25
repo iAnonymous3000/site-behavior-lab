@@ -2,19 +2,18 @@
 // panel lineage checks, and create-only receipt. This reader consumes only
 // synchronous v3 reports. It never synthesizes legacy queued jobs or v2 runs.
 import { createHash } from "node:crypto";
-import { open } from "node:fs/promises";
 import { isDeepStrictEqual as same } from "node:util";
-import { parseStrictJson } from "../lib/strict-json.ts";
-import { hasIncompleteScrollV3, hasUnverifiedDocumentV3, validateScanReportV3 } from "../lib/v3/schema.ts";
+import { createRequire } from "node:module";
 import { readResponseBytesWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
 import {
-  CANARY_ORIGIN, METRICS, assertHealthGate, assertPanel, compareValidatedPanel,
+  CANARY_ORIGIN, V3_RECEIPT_KIND as KIND, METRICS, assertHealthGate, assertPanel, compareValidatedPanel,
   panelDigest, requireAccessToken, requireCommitSha
 } from "./toolchain-canary-lib.mjs";
 
-const KIND = "site-behavior-toolchain-canary-v3";
+const require = createRequire(import.meta.url);
+const { parseStrictJson } = require("../lib/strict-json.ts");
+const { hasIncompleteScrollV3, hasUnverifiedDocumentV3, validateScanReportV3 } = require("../lib/v3/schema.ts");
 const RULE = "v3-single-visit-counts-v1";
-const MAX_RECEIPT_BYTES = 1024 * 1024;
 const SHA256 = /^[a-f0-9]{64}$/;
 const REPORT_ID = /^\d{8}-[a-f0-9]{32}$/;
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -25,20 +24,6 @@ const probes = [
   "network", "websockets", "serviceWorkers", "cookies", "storage", "beacons", "cname",
   "fingerprinting", "keystrokes", "consent", "policy", "adblockLists"
 ];
-
-export async function readReceiptV3(file) {
-  const handle = await open(file, "r");
-  try {
-    const stat = await handle.stat();
-    checked(stat.isFile() && stat.size > 0 && stat.size <= MAX_RECEIPT_BYTES, "Invalid v3 receipt file.");
-    const bytes = Buffer.alloc(stat.size + 1);
-    const { bytesRead } = await handle.read(bytes);
-    checked(bytesRead === stat.size, "Changed or truncated v3 receipt.");
-    return parseStrictJson(text(bytes.subarray(0, bytesRead)), MAX_RECEIPT_BYTES);
-  } finally {
-    await handle.close();
-  }
-}
 
 function plan(panel, order) {
   assertPanel(panel);
@@ -152,10 +137,12 @@ function projectReport(report, wireHash, planned, startedAt) {
   };
 }
 
-async function request(fetcher, token, path, body) {
+async function request(fetcher, token, path, stage, body) {
   const timeoutMs = body ? 180_000 : 30_000;
   const maxBytes = path === "/api/health" ? 128 * 1024 : 16 * 1024 * 1024;
   const label = body ? "v3 scan" : path === "/api/health" ? "health" : "v3 report readback";
+  // Treat the body, URL, status text and thrown fetch errors as private.
+  let failure = "network error";
   try {
     return await withHttpOperationDeadline({ timeoutMs, label }, async signal => {
       const response = await fetcher(CANARY_ORIGIN + path, {
@@ -165,13 +152,21 @@ async function request(fetcher, token, path, body) {
       });
       if (response.status !== 200 || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "")) {
         response.body?.cancel().catch(() => {});
+        failure = response.status === 200 ? "not JSON"
+          : Number.isInteger(response.status) && response.status >= 100 && response.status <= 599
+            ? "HTTP " + response.status : "invalid status";
         throw new Error("Unexpected staging response.");
       }
-      const bytes = await readResponseBytesWithinLimit(response, { label, maxBytes });
+      const bytes = await readResponseBytesWithinLimit(response, { label, maxBytes }).catch(error => {
+        if (error instanceof RangeError) failure = "response too large";
+        throw error;
+      });
+      failure = "invalid JSON";
       return { data: parseStrictJson(text(bytes), maxBytes), hash: digest(bytes) };
     });
-  } catch {
-    throw new Error("Staging " + label + " did not return bounded HTTP 200 JSON.");
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") failure = "timeout";
+    throw new Error(`Staging ${label} (${stage}) failed: ${failure}.`);
   }
 }
 
@@ -182,7 +177,7 @@ export async function captureV3({ token, expectedBuild, order, panel }, fetcher 
   const runs = [];
   const seen = new Set();
   const health = async () => {
-    const { data } = await request(fetcher, token, "/api/health");
+    const { data } = await request(fetcher, token, "/api/health", runs.length ? "after visits" : "before visits");
     assertHealthGate(data, expectedBuild);
     const store = data.checks.v3ReportStore;
     checked(store?.healthy === true && store.blobBackend === "r2" && store.schemaReady === true &&
@@ -191,14 +186,15 @@ export async function captureV3({ token, expectedBuild, order, panel }, fetcher 
   await health();
   for (const visit of visits) {
     const startedAt = new Date().toISOString();
-    const { data } = await request(fetcher, token, "/api/v3/scan", {
+    const stage = `visit ${runs.length + 1} of ${visits.length}`;
+    const { data } = await request(fetcher, token, "/api/v3/scan", stage, {
       url: visit.site.url, ...conditions(panel), comparisons: [], visibility: "unlisted"
     });
     const id = data?.reportId;
     checked(data?.ok === true && data.backend === "cloudflare-default" && REPORT_ID.test(id) &&
       data.report?.reportId === id && data.apiPath === "/api/v3/reports/" + id &&
       data.sharePath === "/v3/reports/" + id, "Invalid synchronous v3 admission.");
-    const saved = await request(fetcher, token, "/api/v3/reports/" + id);
+    const saved = await request(fetcher, token, "/api/v3/reports/" + id, stage);
     checked(same(saved.data, data.report), "Persisted v3 report differs from submission.");
     const run = projectReport(saved.data, saved.hash, visit, startedAt);
     assertVisit(run, visit, panel, expectedBuild, seen);

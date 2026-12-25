@@ -1880,8 +1880,6 @@ function canaryTree(currentText: string, committedFiles: Array<{ name: string; t
   for (const relative of [
     "scripts/toolchain-canary.mjs",
     "scripts/toolchain-canary-lib.mjs",
-    "scripts/scan-admission.mjs",
-    "scripts/http-response.mjs",
     "lib/strict-json.ts",
     "public/featured-sites.json",
     "public/corpus-seed-sites.json"

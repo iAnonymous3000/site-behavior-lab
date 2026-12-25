@@ -1,9 +1,16 @@
 import { createHash } from "node:crypto";
+import { open } from "node:fs/promises";
+import { createRequire } from "node:module";
+
+// Load the repository's CommonJS TypeScript without an ESM reparse
+// warning, so every replay diagnostic stays marked.
+const { parseStrictJson } = createRequire(import.meta.url)("../lib/strict-json.ts");
 
 export const CANARY_ORIGIN = "https://scan-staging.sitebehavior.org";
 export const CANARY_CONFIRMATION = "I_ACKNOWLEDGE_THIS_SUBMITS_LIVE_STAGING_SCANS";
 export const RECEIPT_VERSION = 2;
 export const CAPTURE_RECEIPT_KIND = "site-behavior-toolchain-canary-capture";
+export const V3_RECEIPT_KIND = "site-behavior-toolchain-canary-v3";
 /**
  * A qualification receipt judges candidate cases on one build. It is a kind
  * of its own so that no command can take it for one arm of a comparison:
@@ -278,7 +285,7 @@ export function assertCurrentPanelCommitted(current, committed) {
  * different ones. `current` in the result says whether that panel is also
  * the current one, which it is until the current panel file changes.
  */
-export function selectComparisonPanel({ replay, baseline, candidate, current, committed }) {
+export function selectComparisonPanel({ replay, baseline, candidate, current, committed, v3 = false }) {
   const receipts = [["baseline", baseline], ["candidate", candidate]];
   for (const [, receipt] of receipts) refuseQualificationReceipt(receipt);
   const named = (receipt) => committed.find((entry) => record(receipt) && entry.digest === receipt.panelDigest);
@@ -287,7 +294,7 @@ export function selectComparisonPanel({ replay, baseline, candidate, current, co
       const entry = named(receipt);
       requireValue(
         !entry || entry.digest === current.digest,
-        `The ${label} receipt names committed panel ${entry?.panel.panelId} (version ${entry?.panel.panelVersion}), which is not the current panel ${current.panel.panelId} (version ${current.panel.panelVersion}). The compare command judges a release on the current panel only, and a release needs a fresh capture of both builds on that panel. To read these receipts against the panel they were captured with, run the replay command on the same two files: a replay is not a release comparison.`
+        `The ${label} receipt names committed panel ${entry?.panel.panelId} (version ${entry?.panel.panelVersion}), which is not the current panel ${current.panel.panelId} (version ${current.panel.panelVersion}). The ${v3 ? "compare-v3" : "compare"} command judges a release on the current panel only, and a release needs a fresh capture of both builds on that panel. To read these receipts against the panel they were captured with, run the replay command on the same two files: a replay is not a release comparison.`
       );
     }
     return { replay: false, panel: current.panel, digest: current.digest };
@@ -303,14 +310,32 @@ export function selectComparisonPanel({ replay, baseline, candidate, current, co
 /**
  * The first line a replay prints. It names the panel the replay ran on and
  * says whether that is the current panel, so its result cannot be read as a
- * release comparison, which only the compare command produces.
+ * release comparison on a fresh pair of v3 receipts.
  */
-export function replayNotice(selection, current) {
+export function replayNotice(selection, current, v3 = false) {
   requireValue(selection?.replay === true, "Only a replay prints a replay notice.");
   const used = `${selection.panel.panelId} (version ${selection.panel.panelVersion}, sha256 ${selection.digest}, ${selection.file})`;
   return selection.current
-    ? `REPLAY on committed panel ${used}, the panel both receipts carry. It is also the current panel. A replay is not a release comparison: that is the compare command.`
-    : `REPLAY on committed panel ${used}, the panel both receipts carry. It is not the current panel, which is ${current.panel.panelId} (version ${current.panel.panelVersion}). A replay is not a release comparison: that is the compare command, on the current panel.`;
+    ? `REPLAY on committed panel ${used}, the panel both receipts carry. It is also the current panel. A replay is not a release comparison: that is the ${v3 ? "compare-v3" : "compare"} command.`
+    : `REPLAY on committed panel ${used}, the panel both receipts carry. It is not the current panel, which is ${current.panel.panelId} (version ${current.panel.panelVersion}). A replay is not a release comparison: that is the ${v3 ? "compare-v3" : "compare"} command, on the current panel.`;
+}
+
+const MAX_RECEIPT_BYTES = 1024 * 1024;
+
+// Select the reader from the exact bytes we validate. Both generations must
+// reject duplicate keys (especially kind and panelDigest) before dispatch.
+export async function readCanaryReceipt(file) {
+  const handle = await open(file, "r");
+  try {
+    const stat = await handle.stat();
+    requireValue(stat.isFile() && stat.size > 0 && stat.size <= MAX_RECEIPT_BYTES, "Invalid canary receipt file.");
+    const bytes = Buffer.alloc(stat.size + 1);
+    const { bytesRead } = await handle.read(bytes);
+    requireValue(bytesRead === stat.size, "Changed or truncated canary receipt.");
+    return parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, bytesRead)), MAX_RECEIPT_BYTES);
+  } finally {
+    await handle.close();
+  }
 }
 
 function refuseQualificationReceipt(receipt) {

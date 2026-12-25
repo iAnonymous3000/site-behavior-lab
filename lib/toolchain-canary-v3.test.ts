@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import type { ScanReportV3 } from "./v3/schema";
 
-const { captureV3, compareV3, readReceiptV3 } = require(path.resolve("scripts/toolchain-canary-v3.mjs"));
+const { captureV3, compareV3 } = require(path.resolve("scripts/toolchain-canary-v3.mjs"));
+const { readCanaryReceipt } = require(path.resolve("scripts/toolchain-canary-lib.mjs"));
 const panel = JSON.parse(readFileSync("scripts/fixtures/toolchain-canary-panel.json", "utf8"));
 const origin = "https://scan-staging.sitebehavior.org";
 const token = "staging-test-token".repeat(3);
@@ -17,10 +19,11 @@ type Edits = {
   health?: (n: number) => object;
   visit?: (report: ScanReportV3, n: number) => void;
   read?: (report: ScanReportV3) => Response;
-  submit?: () => Response;
+  submit?: (n: number) => Response | undefined;
 };
 
-function staging(order: "forward" | "reverse", edits: Edits = {}) {
+const currentPanel = panel;
+function staging(order: "forward" | "reverse", edits: Edits = {}, panel = currentPanel) {
   const expectedBuild = order === "forward" ? ahead : behind;
   const urls: string[] = [];
   let healthReads = 0;
@@ -66,7 +69,8 @@ function staging(order: "forward" | "reverse", edits: Edits = {}) {
         comparisons: [], visibility: "unlisted", activeInputProbe: true, policyCheck: true, scrollCheck: true
       });
       urls.push(site.url);
-      if (edits.submit) return edits.submit();
+      const refusal = edits.submit?.(urls.length);
+      if (refusal) return refusal;
       const reportId = "20261212-" + expectedBuild.slice(0, 30) + String(urls.length).padStart(2, "0");
       saved = makeSyntheticReportV3({
         targetUrl: site.url, finalUrl: site.url, canonicalDomain: site.domain,
@@ -134,9 +138,9 @@ test("v3 capture stops on stale health, a rejected single submission, a bad visi
     [{ health: () => ({ timestamp: "2020-01-01T00:00:00.000Z" }) }, /Stale health/, 0],
     [{ health: () => ({ openAccess: true }) }, /non-public staging/, 0],
     [{ health: n => n === 2 ? { deployment: behind } : {} }, /expected build/, 15],
-    [{ submit: () => Response.json({ ok: true }, { status: 202 }) }, /bounded HTTP 200/, 1],
+    [{ submit: () => Response.json({ ok: true }, { status: 202 }) }, /v3 scan \(visit 1 of 15\) failed: HTTP 202/, 1],
     [{ read: report => Response.json({ ...report, highlights: [{}] }) }, /differs from submission/, 1],
-    [{ read: () => new Response('{"ok":true,"ok":false}', { headers: { "content-type": "application/json" } }) }, /bounded HTTP 200/, 1],
+    [{ read: () => new Response('{"ok":true,"ok":false}', { headers: { "content-type": "application/json" } }) }, /readback \(visit 1 of 15\) failed: invalid JSON/, 1],
     [{ visit: r => { r.scannedAt = "2020-01-01T00:00:00.000Z"; } }, /Stale v3 visit/, 1],
     [{ visit: r => { r.leadArm.conditions.gpcEnabled = false; } }, /conditions/, 1],
     [{ visit: r => { r.provenance.buildCommit = behind; } }, /provenance/, 1],
@@ -182,12 +186,124 @@ test("v3 receipt reader rejects ambiguous or oversized evidence", async () => {
   try {
     const file = path.join(dir, "receipt.json");
     writeFileSync(file, '{"kind":1,"kind":2}');
-    await assert.rejects(readReceiptV3(file), /duplicate-key/);
+    await assert.rejects(readCanaryReceipt(file), /duplicate-key/);
     writeFileSync(file, " ".repeat(1024 * 1024 + 1));
-    await assert.rejects(readReceiptV3(file), /Invalid v3 receipt file/);
+    await assert.rejects(readCanaryReceipt(file), /Invalid canary receipt file/);
     const left = await staging("forward").capture();
     writeFileSync(file, JSON.stringify(left));
-    assert.deepEqual(await readReceiptV3(file), left);
+    assert.deepEqual(await readCanaryReceipt(file), left);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed staging request names only the stage, ordinal and a bounded failure class", async () => {
+  const privateDetail = token + " private.example";
+  const failures: [() => Response, string][] = [
+    ...[401, 429, 503].map(status =>
+      [() => new Response(privateDetail, { status, statusText: privateDetail }), "HTTP " + status] as [() => Response, string]),
+    [() => { throw new TypeError(privateDetail); }, "network error"],
+    [() => { throw new DOMException(privateDetail, "TimeoutError"); }, "timeout"],
+    [() => new Response(privateDetail), "not JSON"],
+    [() => new Response(privateDetail, { headers: { "content-type": "application/json" } }), "invalid JSON"],
+    [() => new Response(privateDetail, { headers: { "content-type": "application/json", "content-length": "16777217" } }), "response too large"]
+  ];
+  for (const [fail, reason] of failures) {
+    const attempt = staging("reverse", { submit: n => n === 3 ? fail() : undefined });
+    await assert.rejects(attempt.capture(), { message: "Staging v3 scan (visit 3 of 15) failed: " + reason + "." });
+    assert.equal(attempt.requests().urls.length, 3);
+    assert.equal(attempt.requests().reads, 2);
+  }
+});
+
+test("the CLI reads v3 pairs on either committed panel, reserving release comparison for the current one", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "v3-pair-"));
+  const baseline = path.join(dir, "left.json");
+  const candidate = path.join(dir, "right.json");
+  const cli = (command: string) => spawnSync(process.execPath, [
+    "--import", "data:text/javascript,globalThis.fetch=()=>{throw new Error('no network')}",
+    "scripts/toolchain-canary.mjs", command, "--baseline", baseline, "--candidate", candidate
+  ], { encoding: "utf8" });
+  try {
+    for (const panel of [currentPanel, JSON.parse(readFileSync("scripts/fixtures/toolchain-canary-panels/monthly-toolchain-canary-v1.json", "utf8"))]) {
+      const left = await staging("forward", {}, panel).capture();
+      const right = await staging("reverse", {}, panel).capture();
+      writeFileSync(baseline, JSON.stringify(left));
+      writeFileSync(candidate, JSON.stringify(right));
+      const compare = cli("compare-v3");
+      if (panel === currentPanel) {
+        assert.equal(compare.status, 0, compare.stderr);
+        assert.match(compare.stdout, /^PASS /m);
+      } else {
+        assert.equal(compare.status, 1);
+        assert.match(compare.stderr, /compare-v3.*replay/);
+      }
+      const replay = cli("replay");
+      assert.equal(replay.status, 0, replay.stderr);
+      assert.equal(replay.stderr, "");
+      assert.ok(replay.stdout.includes(panel.panelId));
+      assert.ok(replay.stdout.trim().split("\n").every(line => line.startsWith("REPLAY ")));
+      assert.match(replay.stdout, /compare-v3/);
+      assert.match(replay.stdout, /REPLAY PASS .*not a release comparison/);
+      for (const [text, reason] of [
+        [JSON.stringify({ ...right, kind: "site-behavior-toolchain-canary-capture" }), /same generation/],
+        [JSON.stringify({ ...right, runs: right.runs.slice(1) }), /incomplete panel/],
+        ['{"kind":null,' + JSON.stringify(right).slice(1), /duplicate-key/]
+      ] as const) {
+        writeFileSync(candidate, text);
+        const failure = cli("replay");
+        assert.equal(failure.status, 1);
+        assert.match(failure.stderr, /^REPLAY FAIL /);
+        assert.match(failure.stderr, reason);
+      }
+    }
+    for (const retired of ["qualify", "capture"]) {
+      const refusal = cli(retired);
+      assert.equal(refusal.status, 1);
+      assert.match(refusal.stderr, /Usage: .*capture-v3 .*compare-v3/);
+      assert.doesNotMatch(refusal.stderr, /\bqualify\b|\bcapture --/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capture-v3 gates the first request, creates a private receipt exclusively and removes it on failure", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "v3-capture-"));
+  const file = path.join(dir, "receipt.json");
+  const stub = [
+    'import { statSync } from "node:fs";',
+    'globalThis.fetch = () => {',
+    'const file = statSync(process.env.OUT);',
+    'console.log(file.size, file.mode & 0o077);',
+    'return new Response(process.env.TOOLCHAIN_CANARY_ACCESS_TOKEN, { status: 503 });',
+    '};'
+  ].join("\n");
+  const capture = (out: string, confirm = "I_ACKNOWLEDGE_THIS_SUBMITS_LIVE_STAGING_SCANS", access = token) => {
+    const result = spawnSync(process.execPath, [
+      "--import", "data:text/javascript," + encodeURIComponent(stub),
+      "scripts/toolchain-canary.mjs", "capture-v3", "--confirm", confirm, "--expected-build", ahead,
+      "--order", "forward", "--out", out
+    ], { encoding: "utf8", env: { OUT: out, TOOLCHAIN_CANARY_ACCESS_TOKEN: access } });
+    assert.equal(result.status, 1);
+    assert.ok(!(result.stderr + result.stdout).includes(token));
+    return result;
+  };
+  try {
+    assert.match(capture(file, "no").stderr, /confirm/);
+    assert.match(capture(file, undefined, "").stderr, /ACCESS_TOKEN/);
+    symlinkSync(path.resolve("public"), path.join(dir, "alias"), "dir");
+    assert.match(capture(path.join(dir, "alias", "never.json")).stderr, /public/);
+    assert.ok(!existsSync(file));
+    const failed = capture(file);
+    assert.equal(failed.stdout.trim(), "0 0");
+    assert.match(failed.stderr, /health \(before visits\) failed: HTTP 503/);
+    assert.ok(!existsSync(file));
+    writeFileSync(file, "untouched");
+    const duplicate = capture(file);
+    assert.equal(duplicate.stdout, "");
+    assert.match(duplicate.stderr, /overwrite/);
+    assert.equal(readFileSync(file, "utf8"), "untouched");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
