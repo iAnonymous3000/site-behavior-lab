@@ -609,12 +609,16 @@ test("public scan proxy validates the upstream status line for ServerResponse co
 test("public scan proxy closes and records a malformed upstream status without poisoning later requests", async (t) => {
   let upstreamHits = 0;
   const upstream = net.createServer((socket) => {
-    upstreamHits += 1;
-    if (upstreamHits === 1) {
-      socket.end(Buffer.from("HTTP/1.1 200 Bad\x07Phrase\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope", "latin1"));
-      return;
-    }
-    socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    // Reply to the GET. Closing a socket with unread client bytes can
+    // reset the connection before Linux delivers the response to Node.
+    socket.once("data", () => {
+      upstreamHits += 1;
+      if (upstreamHits === 1) {
+        socket.end(Buffer.from("HTTP/1.1 200 Bad\x07Phrase\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope", "latin1"));
+        return;
+      }
+      socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    });
   });
   const upstreamSockets = trackServerSockets(upstream);
   await listen(upstream);
@@ -643,7 +647,9 @@ test("public scan proxy closes and records a malformed upstream status without p
 
 test("public scan proxy classifies an HTTP-parser rejection as an invalid upstream response", async (t) => {
   const upstream = net.createServer((socket) => {
-    socket.end("HTTP/1.1 99 Too Low\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    socket.once("data", () => {
+      socket.end("HTTP/1.1 99 Too Low\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    });
   });
   const upstreamSockets = trackServerSockets(upstream);
   await listen(upstream);

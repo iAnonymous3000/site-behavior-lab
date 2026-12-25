@@ -2,6 +2,7 @@ import { durableFixtureSql } from "./durable-sqlite-fixture";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -439,18 +440,27 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
 
     // A real HTTP disconnect must reach the waiting container object, even
     // after the Worker has consumed and reconstructed the submission body.
-    const controller = new AbortController();
-    const client = fetch(new URL("/api/v3/scan", await mf.ready), {
-      method: "POST", signal: controller.signal,
+    // A rejected fetch alone cannot prove a disconnect. Reset the socket
+    // and require both the client error and the container's abort signal.
+    const body = JSON.stringify({ url: "https://example.org/" });
+    const client = httpRequest(new URL("/api/v3/scan", await mf.ready), {
+      method: "POST", agent: false,
       headers: {
-        "content-type": "application/json", "x-harness-wait-for-abort": "1", "x-harness-operator-key": "1",
+        "content-type": "application/json", "content-length": Buffer.byteLength(body),
+        "x-harness-wait-for-abort": "1", "x-harness-operator-key": "1",
         authorization: "Bearer harness-operator-key-0123456789abcdef"
-      },
-      body: JSON.stringify({ url: "https://example.org/" })
-    }).then(response => response.status, () => "disconnected");
+      }
+    });
+    const outcome = new Promise<number | string | undefined>(resolve => {
+      client.once("response", response => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      client.once("error", (error: NodeJS.ErrnoException) => resolve(error.code));
+    });
+    client.end(body);
     const waitForState = async (wanted: string) => {
       let value: unknown;
-      // Local workerd can take around ten seconds to deliver the disconnect.
       const until = Date.now() + (wanted === "pending" ? 5_000 : 20_000);
       while (Date.now() < until) {
         value = await (await mf!.dispatchFetch("https://scanner.invalid/__harness/cancellation")).json();
@@ -462,9 +472,10 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
     try {
       await waitForState("pending");
     } finally {
-      controller.abort();
+      if (client.socket) client.socket.resetAndDestroy();
+      else client.destroy();
     }
-    assert.equal(await client, "disconnected");
+    assert.equal(await outcome, "ECONNRESET");
     await waitForState("aborted");
   } finally {
     await mf?.dispose();
