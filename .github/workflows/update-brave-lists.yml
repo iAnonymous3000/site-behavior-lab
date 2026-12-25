@@ -625,7 +625,7 @@ jobs:
               gh issue close "$issue_number" \
                 --repo "$GITHUB_REPOSITORY" \
                 --reason completed \
-                --comment "No actionable measurement-toolchain upgrades remain. The issue body retains any informational browser-channel lag until stable Playwright catches up."
+                --comment "No actionable public toolchain differences remain. The report retains informational browser and private tooling differences."
             fi
           else
             echo "::error::The drift checker returned an invalid drift output: ${HAS_DRIFT}"

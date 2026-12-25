@@ -157,9 +157,10 @@ with one row per inventory item for a human determination, and a 1.0 release
 gate that required every runtime row to be reviewed. No row was ever
 reviewed. The gate and the ledger were removed together, because a gate whose
 only evidence is one maintainer's sign-off adds no independent assurance.
-The inventory records the runtime and development split:
-89 of the 240 npm entries are not marked
-development-only in `package-lock.json`.
+Of the 240 npm entries, 75 can ship with a production install. The rest are
+marked development-only in `package-lock.json`, including pdf.js, its optional
+canvas packages and undici. Host checks and private calibration still depend
+on the reviewed versions. The S5 fixture has its own undici dependency.
 
 ## Exact container OS-package inventory
 

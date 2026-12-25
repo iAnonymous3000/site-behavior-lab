@@ -7,7 +7,7 @@
   "inputs": {
     "packageLock": {
       "path": "package-lock.json",
-      "sha256": "7b45d39ff90e9761e9d9969e35be487a068a40715dc85045b9bb74e5d62ef816"
+      "sha256": "a2f15b9b1786b04bedf01afa1b26fa806dca39a13cc98d59d637218e37131d83"
     },
     "cargoLock": {
       "path": "tools/adblock-wasm/Cargo.lock",
@@ -970,7 +970,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas/-/canvas-1.1.1.tgz",
       "integrity": "sha512-UyNspnx0rXclATMOBXiWgy1xtWUSUDm4UOO6+YO8xzyVKaZRpvK+SlJSCtRoSI9J/mEqklJiPYtroN1B+hgLXg==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -982,7 +982,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-android-arm64/-/canvas-android-arm64-1.1.1.tgz",
       "integrity": "sha512-rSEp3y+/YXw6TxSx4/NHSAFxumZrkMoXy2WiVqpKGT8oF5GHOUDzTKj45e5cvzophX4iFaxwKs3+/gNkJ7FmzQ==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -994,7 +994,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-darwin-arm64/-/canvas-darwin-arm64-1.1.1.tgz",
       "integrity": "sha512-NrPTZWpu0ywOGdp9JBDi46gABUzDJK6IzlP7cOEwaAuVVFM8KRakUWk12RK3YQ/Ea5FrNVTWUFTmkXVk4RfHqg==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1006,7 +1006,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-darwin-x64/-/canvas-darwin-x64-1.1.1.tgz",
       "integrity": "sha512-p3DOT8VBfu8cR3SVBUs6cEzJmzwOUQkNfo1S4nKLgeKDsSlvn2oZsRaa9m0lfMccn1WbwtgKCEpJXmHhp++Zrg==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1018,7 +1018,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-linux-arm-gnueabihf/-/canvas-linux-arm-gnueabihf-1.1.1.tgz",
       "integrity": "sha512-YWGJfMa8TtEhsHd/kDiyBFwT/dAbRQiXwsm0tDev4H5cJiyOk08CC83JihrwnUsePGjIvxC8/8g/zqKKuqjpQA==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1030,7 +1030,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-linux-arm64-gnu/-/canvas-linux-arm64-gnu-1.1.1.tgz",
       "integrity": "sha512-q1HBkNmB9mc6SF6uSz2492qSgsB46MqS+n3bPbPCE0kUXmWAPkH9vDADeawbhepQYn8RhlV2V/P5u6nykFXbuQ==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1042,7 +1042,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-linux-arm64-musl/-/canvas-linux-arm64-musl-1.1.1.tgz",
       "integrity": "sha512-aF4RkTp2T45fERFPCIqbxeKVhvhHuXeyyk5/jdJ+N0tGLZy4NvMkIrBWt6GOCmAQ7H0G3M/O03hAsc4Li52q4A==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1054,7 +1054,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-linux-riscv64-gnu/-/canvas-linux-riscv64-gnu-1.1.1.tgz",
       "integrity": "sha512-rCU4Xo5h0AQFEaa9dNr7Kxbk4gke9Uyi/I6ZXuBGYPSNWxYmWRS6DkrxaSKUJyCgA7c8l6lZBYfx/FtbJo3fMA==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1066,7 +1066,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-linux-x64-gnu/-/canvas-linux-x64-gnu-1.1.1.tgz",
       "integrity": "sha512-7bZfDI9lxKqj9wJRHiSQBimCRanxDGHYE7TugnOmFJ9ScpgFSsLHFQtOH9wvmbQvBwv5nBuDBGJlG0+7iGkN+w==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1078,7 +1078,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-linux-x64-musl/-/canvas-linux-x64-musl-1.1.1.tgz",
       "integrity": "sha512-xaFof2p0aO7C7ziMCLeueve09PVEKYCebljLTL3nyxoaRsYpEnBrUBP1aVpfD1Nk464dc7/wPV23fkHdOBie2g==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1090,7 +1090,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-win32-arm64-msvc/-/canvas-win32-arm64-msvc-1.1.1.tgz",
       "integrity": "sha512-wOLX/WRwWr0xGj2hnDf/t3tZfPlzzL9rGPsO1UnYSuNbRzwas/hC8JXnuhaEs8eCw+J+W4zxOJiVF4RxkvcMfw==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -1102,7 +1102,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/@napi-rs/canvas-win32-x64-msvc/-/canvas-win32-x64-msvc-1.1.1.tgz",
       "integrity": "sha512-6Ge1AF1SVO+Ypjaw9IPcApm95krR3GQ32HgVqlIckbN/WqUlWYS0hnb8ZIdu3e0IbutbJgd8D2qSeb2/Cdpbdw==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": true
     },
     {
@@ -2554,7 +2554,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz",
       "integrity": "sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": false
     },
     {
@@ -2830,7 +2830,7 @@
       "licenseEvidence": "package-lock.json",
       "resolved": "https://registry.npmjs.org/undici/-/undici-8.14.1.tgz",
       "integrity": "sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==",
-      "developmentOnly": false,
+      "developmentOnly": true,
       "optional": false
     },
     {

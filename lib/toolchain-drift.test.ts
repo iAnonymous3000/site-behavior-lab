@@ -211,8 +211,8 @@ test("supported package upgrades remain actionable", async () => {
       ["Playwright", true],
       ["Bundled Chromium / Chrome Stable (Linux)", false],
       ["tldts", true],
-      ["pdfjs-dist", true],
-      ["undici", true]
+      ["pdfjs-dist", false],
+      ["undici", false]
     ]
   );
 });
@@ -234,7 +234,7 @@ test("pdf.js and undici drift at the version the lock resolves and move only thr
   // resolve a newer release than the range names. npm ci installs that one.
   const packageLock = {
     packages: {
-      "": { dependencies: { "pdfjs-dist": "^6.3.289", undici: "8.11.2" } },
+      "": { devDependencies: { "pdfjs-dist": "^6.3.289", undici: "8.11.2" } },
       "node_modules/pdfjs-dist": { version: "6.4.299" },
       "node_modules/undici": { version: "8.11.2" }
     }
@@ -246,7 +246,7 @@ test("pdf.js and undici drift at the version the lock resolves and move only thr
     /must declare undici/
   );
   assert.throws(
-    () => resolvedLockedDependency({ packages: { "": { dependencies: { undici: "8.11.2" } } } }, "undici"),
+    () => resolvedLockedDependency({ packages: { "": { devDependencies: { undici: "8.11.2" } } } }, "undici"),
     /resolved undici version is missing or malformed/
   );
 
@@ -272,11 +272,29 @@ test("pdf.js and undici drift at the version the lock resolves and move only thr
   );
   assert.deepEqual(
     rows.filter((row) => row.actionable).map((row) => row.component),
-    ["undici"]
+    []
   );
   for (const row of rows.filter((candidate) => ["pdfjs-dist", "undici"].includes(candidate.component))) {
     assert.match(row.action, /detector epoch/);
     const guard = /lib\/[\w.-]+\.test\.ts/.exec(row.action)?.[0];
     assert.ok(guard && existsSync(path.join(process.cwd(), guard)), `${row.component} must name its existing guard`);
   }
+});
+
+test("a pin ahead of the registry needs review and a private utility update stays visible", async () => {
+  const { driftRows, markdownReport } = await helpers;
+  const shared = { node: "26.15.1", adblock: "0.13.7", playwright: "1.66.1", tldts: "7.10.0", pdfjs: "6.5.438", undici: "8.14.1" };
+  const pinned = { ...shared, chromium: { version: "160.0.0.2" } };
+  const upstream = { ...shared, chromeStable: "160.0.0.1", undici: "8.14.2" };
+  const diff = driftRows(pinned, { ...upstream, tldts: "7.9.99" });
+  assert.deepEqual(diff.filter(row => row.actionable).map(row => row.component), ["tldts"]);
+  const report = markdownReport(diff, "2026-12-23");
+  assert.match(report, /pin ahead of upstream/);
+  assert.match(report, /withdrawal or rollback/);
+  assert.doesNotMatch(report, /upgrade available|Update the exact npm pin/);
+  const tools = driftRows(pinned, upstream);
+  assert.ok(!tools.some(row => row.actionable));
+  const info = markdownReport(tools, "2026-12-23");
+  assert.match(info, /undici .*newer release, private tooling/);
+  assert.doesNotMatch(info, /pins match/);
 });

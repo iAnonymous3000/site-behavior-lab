@@ -589,6 +589,8 @@ reports can outlive server retention. Preserve earlier digests and require
 the unit suite on the adoption commit. The proposal's manually dispatched
 CI does not satisfy protected merge checks or promote production.
 
-The drift job checks the adblock crate, Playwright, bundled Chromium,
-Chrome Stable, tldts, pdf.js and undici. Changes need a reviewed
-[toolchain update](toolchain-epoch.md).
+The drift job flags differences in Node, adblock, Playwright and tldts,
+including a pin ahead of the latest stable reference. Review a possible
+withdrawal before changing such a pin. The bundled Chromium comparison
+with Chrome Stable and private tooling versions of pdf.js and undici are
+informational. Changes still need a reviewed [toolchain update](toolchain-epoch.md).

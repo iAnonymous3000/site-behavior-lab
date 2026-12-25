@@ -46,21 +46,24 @@ test("pdf.js and undici move only with the privacy-policy detector's version", (
   assert.ok(reviewed, `${detector} needs a row naming the pdfjs-dist and undici versions it reads with`);
 
   const packageJson = JSON.parse(readFileSync(path.join(process.cwd(), "package.json"), "utf8")) as {
-    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
   };
   const packageLock = JSON.parse(readFileSync(path.join(process.cwd(), "package-lock.json"), "utf8")) as {
-    packages?: Record<string, { version?: string; dependencies?: Record<string, string> }>;
+    packages?: Record<string, { version?: string; dev?: boolean; devDependencies?: Record<string, string> }>;
   };
   for (const name of ["pdfjs-dist", "undici"] as const) {
+    assert.ok(packageJson.devDependencies?.[name], `Missing development dependency ${name}`);
     assert.equal(
-      packageLock.packages?.[""]?.dependencies?.[name],
-      packageJson.dependencies?.[name],
+      packageLock.packages?.[""]?.devDependencies?.[name],
+      packageJson.devDependencies?.[name],
       `package-lock.json was not resolved from package.json's ${name} declaration`
     );
     // package.json declares pdfjs-dist as a range, so a regenerated lock can
     // move it without touching the manifest. The lock decides what npm ci
     // installs for the scanner.
-    const resolved = packageLock.packages?.[`node_modules/${name}`]?.version;
+    const entry = packageLock.packages?.[`node_modules/${name}`];
+    assert.equal(entry?.dev, true, `${name} must not enter the public runtime`);
+    const resolved = entry?.version;
     assert.equal(
       resolved,
       reviewed[name],

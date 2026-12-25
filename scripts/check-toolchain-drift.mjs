@@ -107,13 +107,13 @@ function exactLockedDependency(packageLock, name) {
 }
 
 // pdfjs-dist is declared as a range, so the version that counts is the one the
-// lock resolves: npm ci installs it for the scanner, and
+// lock resolves. The private scanner still uses both libraries and
 // lib/policy-pdf-libraries.test.ts holds it to the privacy-policy detector's
 // version.
 export function resolvedLockedDependency(packageLock, name) {
-  const declared = packageLock?.packages?.[""]?.dependencies?.[name];
+  const declared = packageLock?.packages?.[""]?.devDependencies?.[name];
   if (typeof declared !== "string" || declared.length === 0) {
-    throw new Error(`package-lock.json must declare ${name} as a dependency.`);
+    throw new Error(`package-lock.json must declare ${name} as a development dependency.`);
   }
   return requiredString(
     packageLock?.packages?.[`node_modules/${name}`]?.version,
@@ -238,9 +238,7 @@ export function latestNodeInLine(releases, pinned) {
     if (typeof entry?.version !== "string" || !entry.version.startsWith(prefix)) continue;
     const candidate = entry.version.slice(1);
     if (!STABLE_SEMVER_PATTERN.test(candidate)) continue;
-    const [, minor, patch] = candidate.split(".").map(Number);
-    const [, bestMinor, bestPatch] = latest.split(".").map(Number);
-    if (minor > bestMinor || (minor === bestMinor && patch > bestPatch)) latest = candidate;
+    if (newer(candidate, latest)) latest = candidate;
   }
   return latest;
 }
@@ -292,11 +290,18 @@ function major(version) {
   return Number.parseInt(version.split(".", 1)[0], 10);
 }
 
-// undici fetches and pdf.js reads the policy PDFs the privacy-policy detector
-// cross-checks, so either one moves only with that detector's version.
+// Both inputs are validated stable x.y.z releases. Compare numbers, not text.
+function newer(a, b) {
+  const right = b.split(".");
+  for (const [index, part] of a.split(".").entries()) {
+    if (part !== right[index]) return BigInt(part) > BigInt(right[index]);
+  }
+  return false;
+}
+
 const POLICY_PDF_LIBRARY_ACTION =
-  "Move it only in a detector epoch: update the lockfile, move policy-text-cross-check and " +
-  "DETECTOR_REGISTRY_VERSION to new versions, and add the new version's row to lib/policy-pdf-libraries.test.ts.";
+  "Review private calibration runs using lib/scanner.ts and host-side PDF checks. " +
+  "Move the private scanner inputs only in a detector epoch with lib/policy-pdf-libraries.test.ts.";
 
 export function driftRows(pinned, upstream) {
   return [
@@ -347,7 +352,7 @@ export function driftRows(pinned, upstream) {
       pinned: pinned.pdfjs,
       upstream: upstream.pdfjs,
       drift: pinned.pdfjs !== upstream.pdfjs,
-      actionable: pinned.pdfjs !== upstream.pdfjs,
+      actionable: false,
       action: POLICY_PDF_LIBRARY_ACTION
     },
     {
@@ -355,10 +360,13 @@ export function driftRows(pinned, upstream) {
       pinned: pinned.undici,
       upstream: upstream.undici,
       drift: pinned.undici !== upstream.undici,
-      actionable: pinned.undici !== upstream.undici,
+      actionable: false,
       action: POLICY_PDF_LIBRARY_ACTION
     }
-  ];
+  ].map(row => {
+    if (!row.actionable || !newer(row.pinned, row.upstream)) return row;
+    return { ...row, action: "Check the registry and release history for a withdrawal or rollback before changing the pin." };
+  });
 }
 
 export function assertPinnedSeccompProfile(playwrightVersion, localProfile, taggedProfile) {
@@ -371,8 +379,11 @@ export function assertPinnedSeccompProfile(playwrightVersion, localProfile, tagg
 }
 
 function rowStatus(row) {
-  if (row.actionable) return "upgrade available";
-  if (!row.component.startsWith("Bundled Chromium")) return "current";
+  if (!row.component.startsWith("Bundled Chromium")) {
+    if (!row.drift) return "current";
+    if (newer(row.pinned, row.upstream)) return row.actionable ? "pin ahead of upstream, review required" : "pin ahead, private tooling";
+    return row.actionable ? "upgrade available" : "newer release, private tooling";
+  }
   if (!row.drift) return "same major";
   return major(row.pinned) > major(row.upstream) ? "ahead of Chrome Stable" : "waiting on stable Playwright";
 }
@@ -388,7 +399,7 @@ export function markdownReport(rows, checkedAt, preload = null) {
       ? actionable.map((row) => `- **${row.component}.** ${row.action}`).join("\n")
       : drifted.length === 0
       ? "The package pins match upstream stable releases and the browser matches Chrome Stable by major version."
-      : "All monitored pins match the latest versions available through their supported upgrade paths. Playwright and Chrome Stable ship different Chromium majors.";
+      : "No change to the public scanner is indicated by the supported upgrade paths. See the informational differences above.";
 
   return `<!-- site-behavior-lab:measurement-toolchain-drift -->
 # Measurement toolchain drift
@@ -403,9 +414,9 @@ ${preload ? `**Chromium HSTS preload window.** ${preload.message}\n\n` : ""}${ac
 
 The Node.js check compares \`.node-version\` with the latest stable release on the same major line in the [Node release index](https://nodejs.org/dist/index.json).
 
-The adblock version comes from the exact resolved package in \`tools/adblock-wasm/Cargo.lock\`. The Playwright and tldts npm pins must match exactly across \`package.json\`, \`package-lock.json\`, and the resolved lockfile packages. pdfjs-dist and undici, which read and fetch the policy PDFs the privacy-policy detector cross-checks, are compared at the version \`package-lock.json\` resolves, since \`package.json\` declares pdfjs-dist as a range. The bundled browser comes from the integrity-checked Playwright package and must match \`playwright-core/browsers.json\` at the exact pinned Playwright Git tag. The Docker seccomp profile must likewise match \`utils/docker/seccomp_profile.json\` at that tag. Chrome Stable is the Linux consumer stable channel from Google's VersionHistory API and is compared by major version only.
+The adblock version comes from the exact resolved package in \`tools/adblock-wasm/Cargo.lock\`. The Playwright and tldts npm pins must match exactly across \`package.json\`, \`package-lock.json\`, and the resolved lockfile packages. pdfjs-dist and undici, used in private calibration and host tooling, are compared at the version \`package-lock.json\` resolves, since \`package.json\` declares pdfjs-dist as a range. The bundled browser comes from the integrity-checked Playwright package and must match \`playwright-core/browsers.json\` at the exact pinned Playwright Git tag. The Docker seccomp profile must likewise match \`utils/docker/seccomp_profile.json\` at that tag. Chrome Stable is the Linux consumer stable channel from Google's VersionHistory API and is compared by major version only.
 
-Only rows marked \`upgrade available\` open or reopen the maintenance issue. The browser comparison is informational. The scanner takes Chromium upgrades through stable Playwright releases.
+Differences in public package pins open or reopen the maintenance issue, including a pin ahead of the registry. The browser comparison and private PDF tools are informational. The scanner takes Chromium upgrades through stable Playwright releases. ${POLICY_PDF_LIBRARY_ACTION}
 
 Follow the [toolchain epoch playbook](https://github.com/iAnonymous3000/site-behavior-lab/blob/main/docs/toolchain-epoch.md) for the identity review, corpus checks and paired v3 staging visits. This report does not authorize automatic changes.
 `;
