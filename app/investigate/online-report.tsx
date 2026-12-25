@@ -19,7 +19,7 @@ import { Answers } from "./answers";
 import { EvidenceCopy } from "./evidence-copy";
 import { NextStep } from "./next-step";
 import { ReceiptCheck } from "./receipt-check";
-import { downloadText } from "./findings";
+import { downloadText } from "./downloads";
 import { WindowDetails } from "./journey";
 import s from "./investigate.module.css";
 import c from "./online.module.css";

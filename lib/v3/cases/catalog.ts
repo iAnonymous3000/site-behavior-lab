@@ -3,8 +3,8 @@
  * Only records that passed the publishing checks can become documents. */
 import { proposal, proposalTool } from "./proposal";
 import { websiteOrigin } from "../online/protocol";
-import { archiveScope, history, lookup, manifestDigest, matchesDomain, publications, reviewEvents, reviewPath, sourceUrl, type Published } from "./library";
-import { cases, ledger, type EvidenceQuestion, type PublicCase } from "./questions";
+import { archiveScope, history, lookup, manifestDigest, matchesDomain, publications, reviewEvents, sourceUrl, type Published } from "./library";
+import { cases, reviewPath, ledger, type EvidenceQuestion, type PublicCase } from "./questions";
 
 const base = "https://sitebehavior.org";
 const plan = base + "/investigate/live/";

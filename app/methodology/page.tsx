@@ -139,7 +139,7 @@ export default function MethodologyPage() {
             <p>
               Mobile mode changes the screen size and enables touch input. A regional profile changes language
               and time settings. Check the recorded network location separately.{" "}
-              <Link href="/catalog/">Detector evidence</Link> · <a href="#v3-recorded">Capture limits</a>
+              <Link href="/catalog/" prefetch={false}>Detector evidence</Link> · <a href="#v3-recorded">Capture limits</a>
             </p>
           </details>
           <details>
@@ -148,13 +148,13 @@ export default function MethodologyPage() {
               Anyone with the link can open an unlisted scan report until it expires after seven days.
               We remove query strings, cookie values and form contents, but the site and parts of the path
               can remain visible. Published examples follow a separate retention policy.{" "}
-              <Link href="/privacy/">Privacy and retention</Link>
+              <Link href="/privacy/" prefetch={false}>Privacy and retention</Link>
             </p>
           </details>
           <nav className="method-links" aria-label="Methodology reference">
             <a href="#technical-reference">Full technical reference</a>
             <a href="#historical-scanner">Reading older reports</a>
-            <Link href="/glossary/">Glossary</Link>
+            <Link href="/glossary/" prefetch={false}>Glossary</Link>
           </nav>
         </section>
         <TechnicalReference calibration={calibration} />
@@ -430,7 +430,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </li>
           <li>
             <strong>Service labels.</strong> A request, cookie, or storage record whose host matches the{" "}
-            <Link href="/catalog/">v3 catalog</Link> gets the most specific matching service and category.
+            <Link href="/catalog/" prefetch={false}>v3 catalog</Link> gets the most specific matching service and category.
             The organization and region are estimates. A filter-list match with no catalog entry keeps a
             domain label. Third-party counts follow registrable domain boundaries, so an asset host can count
             even if it shares an owner with the site. A catalog match alone cannot establish tracking intent.
@@ -619,7 +619,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           beacons. Those rules have since changed and cannot be
           recomputed from stored evidence, so the report says the results are withheld instead of showing numbers
           produced under the old rules. What a v3 report still does not measure is listed, entry by entry, in the{" "}
-          <Link href="/catalog/#coverage-boundary">published coverage boundary</Link>.
+          <Link href="/catalog/#coverage-boundary" prefetch={false}>published coverage boundary</Link>.
         </p>
       </section>
 
@@ -1216,7 +1216,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </strong>{" "}
           The repository holds {calibration.calibrationStudies} committed{" "}
           {calibration.calibrationStudies === 1 ? "study" : "studies"}; the{" "}
-          <Link href="/catalog/">evidence register</Link> lists the studies and explains which
+          <Link href="/catalog/" prefetch={false}>evidence register</Link> lists the studies and explains which
           results qualify for publication.
         </p>
         <p>

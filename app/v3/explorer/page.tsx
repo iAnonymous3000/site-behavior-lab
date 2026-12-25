@@ -24,9 +24,9 @@ export default function V3ExplorerPage() {
       <div className={styles.page}>
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">
           <ol>
-            <li><Link href="/">Home</Link></li>
+            <li><Link href="/" prefetch={false}>Home</Link></li>
             <li aria-hidden="true">/</li>
-            <li><Link href="/directory/">Scanned sites</Link></li>
+            <li><Link href="/directory/" prefetch={false}>Scanned sites</Link></li>
             <li aria-hidden="true">/</li>
             <li aria-current="page">Signal index</li>
           </ol>

@@ -50,9 +50,9 @@ export function ReportPageContext({
     <div className="report-page-context">
       <nav className="report-breadcrumbs" aria-label="Breadcrumb">
         <ol>
-          <li><Link href="/">Home</Link></li>
+          <li><Link href="/" prefetch={false}>Home</Link></li>
           <li aria-hidden="true">/</li>
-          <li><Link href="/directory/">Scanned sites</Link></li>
+          <li><Link href="/directory/" prefetch={false}>Scanned sites</Link></li>
           {profileHref && (
             <>
               <li aria-hidden="true">/</li>
@@ -160,7 +160,7 @@ export function ReportEvidenceReceipt({
           </div>
           <p className="evidence-receipt-note">
             Recorded provenance is self-reported measurement metadata, not a cryptographic attestation. The public
-            versioned report JSON contains the retained public evidence; see the <Link href="/methodology/">methodology</Link> for
+            versioned report JSON contains the retained public evidence; see the <Link href="/methodology/" prefetch={false}>methodology</Link> for
             interpretation and retention limits.
           </p>
         </details>
@@ -172,7 +172,7 @@ export function ReportEvidenceReceipt({
         <div className="evidence-receipt-boundaries">
           <p className="evidence-receipt-note">
             {coverageBoundarySentence()}{" "}
-            <Link href={COVERAGE_BOUNDARY_PATH}>Read the published coverage boundary</Link>.
+            <Link href={COVERAGE_BOUNDARY_PATH} prefetch={false}>Read the published coverage boundary</Link>.
           </p>
           {/* Derived here, at render, from the committed studies re-analyzed
               against the CURRENT release identity, never read from the report.
@@ -240,7 +240,7 @@ function ReportCorrectionNotice({ corrections }: { corrections: ReportCorrection
         <p className="report-correction-replacements">
           Replacement evidence:{" "}
           {event.replacementReportIds?.map((id) => (
-            <Link href={`/reports/${id}/`} key={id}><code>{id}</code></Link>
+            <Link href={`/reports/${id}/`} key={id} prefetch={false}><code>{id}</code></Link>
           ))}
         </p>
       )}

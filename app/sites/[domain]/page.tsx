@@ -202,9 +202,9 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
       <div className="site-profile-page">
       <nav className="page-breadcrumbs" aria-label="Breadcrumb">
         <ol>
-          <li><Link href="/">Home</Link></li>
+          <li><Link href="/" prefetch={false}>Home</Link></li>
           <li aria-hidden="true">/</li>
-          <li><Link href="/directory/">Scanned sites</Link></li>
+          <li><Link href="/directory/" prefetch={false}>Scanned sites</Link></li>
           <li aria-hidden="true">/</li>
           <li aria-current="page">{displayHost(profile.domain)}</li>
         </ol>
@@ -232,9 +232,9 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
               Open latest evidence{observation.report.jsonOnly ? " (JSON)" : ""}
             </a>
           ) : (
-            <Link className="primary-button" href={archivePath}>Open latest evidence</Link>
+            <Link className="primary-button" href={archivePath} prefetch={false}>Open latest evidence</Link>
           )}
-          <Link className="secondary-button" href={rescanHref}>
+          <Link className="secondary-button" href={rescanHref} prefetch={false}>
             {!exactRescanUrl ? "Scan this site again" : observation?.newer ? "Scan the archived address again" : "Scan this exact route again"}
           </Link>
           <a className="topbar-link" href="#history">Archive history</a>
@@ -254,7 +254,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           </h2>
           {record && <RecordLimits record={record} />}
           <p className="site-profile-visit">
-            <Link href={archivePath}>Open archived report · {visitDate(latest.scannedAt)}</Link>{" "}
+            <Link href={archivePath} prefetch={false}>Open archived report · {visitDate(latest.scannedAt)}</Link>{" "}
             · {reportKindLabel(latest)} · {latest.device}
             {!latest.requestEvidenceComplete && (
               <> · <IncompleteEvidenceChip capped={latest.capped} failed={latest.runOutcome !== "complete"} /></>
@@ -292,7 +292,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           <ul className="site-change-list">
             {compatibleChanges.map((entry) => (
               <li key={entry.id}>
-                <Link href={`${reportPagePath(entry.id)}/`}>{visitDate(entry.scannedAt)}</Link>
+                <Link href={`${reportPagePath(entry.id)}/`} prefetch={false}>{visitDate(entry.scannedAt)}</Link>
                 <span>{formatSince(entry, visitDate)}</span>
               </li>
             ))}
@@ -353,7 +353,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
               {profile.entries.map((entry) => (
                 <tr key={entry.id}>
                   <th scope="row">
-                    <Link href={`${reportPagePath(entry.id)}/`}>{visitDate(entry.scannedAt)}</Link>
+                    <Link href={`${reportPagePath(entry.id)}/`} prefetch={false}>{visitDate(entry.scannedAt)}</Link>
                     <TimelineCorrection id={entry.id} />
                     {!entry.requestEvidenceComplete && (
                       <div>

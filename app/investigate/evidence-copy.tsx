@@ -4,7 +4,7 @@ import { useState } from "react";
 import { bytesHash } from "@/lib/v3/cases/casebook";
 import { citedWarning, portable, portableMarkdown, reducedWarning, type Disclosure } from "@/lib/v3/cases/portable";
 import type { Bundle } from "@/lib/v3/online/evidence";
-import { downloadText } from "./findings";
+import { downloadText } from "./downloads";
 import c from "./online.module.css";
 import s from "./investigate.module.css";
 

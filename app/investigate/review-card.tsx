@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { reviewEvents, reviewPath } from "@/lib/v3/cases/library";
-import { ledger, type EvidenceQuestion, type PublicCase } from "@/lib/v3/cases/questions";
+import { ledger, reviewPath, type EvidenceQuestion, type PublicCase } from "@/lib/v3/cases/questions";
 import { SourceCheck } from "./source-check";
 import { NextStep } from "./next-step";
-import { downloadText } from "./findings";
+import { downloadText } from "./downloads";
 import c from "./case.module.css";
 import s from "./investigate.module.css";
 
@@ -53,8 +52,9 @@ function Answer({ item, card, rows, agency, expanded }: {
   </article>;
 }
 
-export function ReviewCards({ item, rows, base, agency, expanded = false }: {
+export function ReviewCards({ item, corrections, archived, rows, base, agency, expanded = false }: {
   item: PublicCase; rows: Record<string, string>; base: string; agency?: string; expanded?: boolean;
+  corrections: string[]; archived: boolean;
 }) {
   const [selected, choose] = useState(0);
   const choices = item.questions;
@@ -62,7 +62,7 @@ export function ReviewCards({ item, rows, base, agency, expanded = false }: {
     <p className={s.kicker}>Site Behavior Lab · <span className={c.date}>Reviewed <time>{item.reviewed}</time></span></p>
     {expanded ? <h1>{item.title}</h1> : <h2>{item.title}</h2>}
     <p>{item.scope}</p>
-    <SourceCheck key={item.sha256} item={item} base={base} />
+    <SourceCheck key={item.sha256} item={item} base={base} archived={archived} />
     <div className={c.columns}>
       <div>
         {!expanded && <label className={c.compact}>Choose a question
@@ -90,7 +90,7 @@ export function ReviewCards({ item, rows, base, agency, expanded = false }: {
           This review concerns specific browser visits. It cannot establish a violation, individual exposure or harm.</p>
         <ul>{item.reading.map(r => <li key={r.url}><a href={r.url} rel="noreferrer">{r.title}</a></li>)}</ul>
         <p><a href={item.source} rel="noreferrer">Published evidence</a> · revision <code>{item.revision}</code></p>
-        <p>{item.reply} {reviewEvents[item.slug].length ? "Correction entries · " + reviewEvents[item.slug].join(", ") + "." :
+        <p>{item.reply} {corrections.length ? "Correction entries · " + corrections.join(", ") + "." :
           "No correction is attached to this study in this edition."} <a href={ledger} rel="noreferrer">Review or report a correction</a>.</p>
       </details>
     </div>

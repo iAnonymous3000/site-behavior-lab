@@ -26,9 +26,9 @@ export default function V3CatalogPage() {
       <div className={styles.page}>
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">
           <ol>
-            <li><Link href="/">Home</Link></li>
+            <li><Link href="/" prefetch={false}>Home</Link></li>
             <li aria-hidden="true">/</li>
-            <li><Link href="/catalog/">Catalog</Link></li>
+            <li><Link href="/catalog/" prefetch={false}>Catalog</Link></li>
             <li aria-hidden="true">/</li>
             <li aria-current="page">V3 service catalog</li>
           </ol>

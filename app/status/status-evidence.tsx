@@ -187,8 +187,8 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
         <div><dt>Historical catalog entries</dt><dd>{snapshot.catalogEntries.toLocaleString()}</dd></div>
       </dl>
       <p>
-        The historical catalog labels v1/v2 reports. See the <Link href="/catalog/">v3 service catalog</Link> for current scans. Upstream projects may have newer releases. <a href="https://github.com/iAnonymous3000/site-behavior-lab/issues/9">Toolchain update status</a>. Exact browser versions and per-report toolchain identities remain attached to each report. See the{" "}
-        <Link href="/methodology/">methodology</Link> for what these inputs can and cannot establish.
+        The historical catalog labels v1/v2 reports. See the <Link href="/catalog/" prefetch={false}>v3 service catalog</Link> for current scans. Upstream projects may have newer releases. <a href="https://github.com/iAnonymous3000/site-behavior-lab/issues/9">Toolchain update status</a>. Exact browser versions and per-report toolchain identities remain attached to each report. See the{" "}
+        <Link href="/methodology/" prefetch={false}>methodology</Link> for what these inputs can and cannot establish.
       </p>
     </section>
   </>;

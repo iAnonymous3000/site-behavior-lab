@@ -25,7 +25,13 @@ export const federalCount = Object.keys(directory.roots).length;
 export const sourceUrl = (entry: Pick<Published, "id" | "revision">) =>
   entry.revision ? sourceAt(entry.revision, "public/v3/reports/" + entry.id + ".json")
     : "https://sitebehavior.org/v3/reports/" + entry.id + ".json";
-export const reviewPath = (item: PublicCase) => "/investigate/cases/" + item.slug + "/";
+
+export function reviewMetadata(item: PublicCase) {
+  return {
+    corrections: reviewEvents[item.slug],
+    archived: !!item.reportId && !publications.some(p => p.id === item.reportId && p.sha256 === item.sha256)
+  };
+}
 
 export const matchesDomain = sameWebsiteName;
 

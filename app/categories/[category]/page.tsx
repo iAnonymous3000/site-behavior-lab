@@ -77,9 +77,9 @@ export default async function CategoryPage({ params }: { params: Promise<{ categ
           aria-hidden separators so the slashes are not spoken, aria-current on the leaf. */}
       <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
         <ol>
-          <li><Link href="/">Site Behavior Lab</Link></li>
+          <li><Link href="/" prefetch={false}>Site Behavior Lab</Link></li>
           <li aria-hidden="true">/</li>
-          <li><Link href="/directory/">Directory</Link></li>
+          <li><Link href="/directory/" prefetch={false}>Directory</Link></li>
           <li aria-hidden="true">/</li>
           <li aria-current="page">{category.label}</li>
         </ol>
@@ -204,8 +204,8 @@ export default async function CategoryPage({ params }: { params: Promise<{ categ
           <li>Blocking pairs simulate Brave&apos;s ad-block engine and default lists in the scanner; they are not live Brave-browser visits or counts of individually blocked requests.</li>
         </ul>
         <div className={styles.methodLinks}>
-          <Link href="/methodology/">Full methodology</Link>
-          <Link href="/directory/">All site profiles</Link>
+          <Link href="/methodology/" prefetch={false}>Full methodology</Link>
+          <Link href="/directory/" prefetch={false}>All site profiles</Link>
           <a href={`${base}/corpus.json`}>Current versioned JSON export</a>
         </div>
       </section>

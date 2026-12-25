@@ -205,7 +205,8 @@ test("the form wires the note, the one submit button and the arrival as the copy
   assert.equal(controls.match(/type="submit"/g)?.length, 1, "Enter performs the lookup action");
   holds(controls, /scanAgainArrival: isScanAgainArrival\(prefilledUrl, form\.url\),\s*scanBusy: loading/, "the arrival and a busy scan decide whether the report leads");
   holds(controls, /if \(leadsWithReport && knownHref\) window\.location\.assign\(knownHref\);\s*else onPlan\(\)/, "keyboard lookup agrees with the visible action");
-  holds(controls, /type="submit"\s*disabled=\{loading\}/, "scanner availability cannot block a read");
+  holds(controls, /useEffect\(\(\) => \{ setReady\(true\); \}, \[\]\)/, "hydration enables lookup regardless of scanner state");
+  holds(controls, /type="submit"\s*disabled=\{!ready \|\| loading\}/, "scanner availability cannot block a read");
   holds(controls, /"Read JSON" : "Read report"\) : "Plan visit"/, "lookup names the action");
   holds(controls, /type="button" className="secondary-button" onClick=\{onPlan\}>Plan a new visit/, "new visits use a separate action");
   holds(controls, /<VisitReview[\s\S]*disabled=\{scanBlocked \|\| \(scannerRequiresAccessKey/, "confirmation retains the gates");

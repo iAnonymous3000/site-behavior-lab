@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { loadSeedSnapshotMap, withHostScope } from "@/lib/v3/public-seed-snapshot";
 import { notFound } from "next/navigation";
 import { loadCorpusOverview } from "@/lib/corpus-overview";
 import {
@@ -25,6 +26,7 @@ export const directoryMetadata = {
 export async function DirectoryIndex({ page }: { page: number }) {
   const { entries } = await loadCorpusOverview();
   const sites = buildDirectorySites(entries);
+  const domains = new Set([...sites.map(site => site.domain), ...loadSeedSnapshotMap().keys()]);
   const profiled = sites.reduce((sum, site) => sum + site.reportCount, 0);
   const categoryPages = buildCategoryEvidencePages(entries);
   // Keep old page URLs working. All aliases search and sort the entire archive.
@@ -45,6 +47,7 @@ export async function DirectoryIndex({ page }: { page: number }) {
         <DirectoryControls
           caption="One historical profile per site, sortable by request, tracking-service and cookie counts, and by the date of the latest archived visit."
           rows={sites.map((site) => siteEvidenceRow(pagesBasePath, site))}
+          hosts={[...domains].map(domain => withHostScope({ domain }))}
           reportCount={profiled}
           unprofiledCount={entries.length - profiled}
           categories={categoryPages.length > 0 && (
@@ -64,7 +67,7 @@ export async function DirectoryIndex({ page }: { page: number }) {
           <p className={styles.archiveLinks}>
             Download the historical index as <a href={`${pagesBasePath}/corpus.json`}>JSON</a>
             {" or "}<a href={`${pagesBasePath}/corpus.csv`}>CSV</a>.{" "}
-            <Link href="/corrections/">Review corrections and disputes</Link>.
+            <Link href="/corrections/" prefetch={false}>Review corrections and disputes</Link>.
           </p>
         </DirectoryControls>
 

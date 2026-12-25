@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { ScanReportV3 } from "./v3/schema";
 import { baselineCoverage, compilePublications } from "./v3/cases/compile";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { lookup, federalCount } from "./v3/cases/library";
+import { lookup, federalCount, reviewMetadata } from "./v3/cases/library";
 import { cases } from "./v3/cases/questions";
 import { caseRows } from "./v3/cases/rows";
 import { studyAssets } from "./v3/mozilla-study";
@@ -182,5 +182,15 @@ test("the two refusal questions use the published study, keeping cookie equality
     assert.equal(later.status, 200);
     assert.equal(reopened.before!.analytics, false);
     assert.deepEqual(reopened.requests.map(q => q.kind), ["document"]);
+  }
+});
+
+test("review pages receive the exact correction list and source status for the pinned file", () => {
+  for (const item of cases) {
+    assert.deepEqual(reviewMetadata(item), {
+      corrections: snapshot.reviewEvents[item.slug as keyof typeof snapshot.reviewEvents],
+      archived: !!item.reportId && !snapshot.items.some(row => row.id === item.reportId && row.sha256 === item.sha256)
+    });
+    if (item.reportId) assert.equal(reviewMetadata({ ...item, sha256: "0".repeat(64) }).archived, true);
   }
 });

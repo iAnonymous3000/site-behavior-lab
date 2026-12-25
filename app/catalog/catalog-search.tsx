@@ -7,7 +7,9 @@ import tables from "@/app/catalog/catalog-table.module.css";
 import styles from "./catalog.module.css";
 
 type Props = {
-  records: TrackerCatalogRecord[];
+  records: Array<Pick<TrackerCatalogRecord, "category" | "domain" | "entity"> & {
+    provenance: Pick<TrackerCatalogRecord["provenance"], "reviewedAt" | "reviewer" | "entityReferences">;
+  }>;
 };
 
 export function CatalogSearch({ records }: Props) {

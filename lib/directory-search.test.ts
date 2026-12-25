@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeDirectorySearchQuery } from "./directory-search";
+import { normalizeDirectorySearchQuery as search } from "./directory-search";
 import { makeIndexedRowV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
+import { withHostScope } from "./v3/public-seed-snapshot";
+
+const sites = ["facebook.com", "bbc.co.uk", "gov.uk", "example.org", "github.io", "user.github.io"]
+  .map(domain => withHostScope({ domain }));
+const normalizeDirectorySearchQuery = (value: string) => search(value, sites);
 
 test("directory search normalizes pasted full URLs to their host", () => {
   assert.equal(
@@ -75,4 +80,13 @@ test("one local lookup filters loaded v3 pages without sending a pasted site to 
   directory.query = "";
   assert.match(view.render(), /matches=2 more=false shortcut=none/);
   assert.ok(requests.every((url) => !url.searchParams.has("q") && !/govern|gov\.uk|private|secret/.test(url.href)));
+});
+
+test("a pasted child host never borrows a public suffix's report", () => {
+  for (const host of ["service.gov.uk", "other.github.io", "unrelatedexample.org", "shop.other.org"]) {
+    assert.equal(search(`https://${host}/path?private=yes`, sites), host);
+  }
+  assert.equal(search("https://www.gov.uk/", sites), "gov.uk");
+  assert.equal(search("https://docs.user.github.io./", sites), "user.github.io");
+  assert.equal(search("https://a.b.example.org/path", [...sites, { domain: "b.example.org" }]), "b.example.org");
 });

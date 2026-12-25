@@ -47,18 +47,15 @@ const scannerFixture = process.env.STATIC_SMOKE_SCANNER_FIXTURE === "1" ? {
 const archivePageSize = 24;
 const maxHomeHtmlBytes = 160 * 1024;
 const maxReportHtmlBytes = 200 * 1024;
-// What a supported browser actually downloads on first load.
+// Gzip sizes of the modern script tags named in the initial HTML.
+// This excludes dynamic imports and subsequent navigation requests.
 //
 // This deliberately EXCLUDES the `noModule` polyfill bundle. Next emits it for
 // browsers without ES-module support, and every browser the framework supports
 // skips it, so counting its ~39 KB gzip measured a payload no visitor fetches
 // and left the real number invisible behind it.
-//
-// The value is the previous whole-tag budget (204,800) minus the exact size of
-// that bundle (39,520 gzip bytes, byte-identical across the framework versions
-// this repo has shipped), so the number of bytes a visitor may really receive
-// is unchanged to the byte. This corrects WHAT is measured; it does not relax
-// how much is allowed.
+// Preserve the adjusted budget. The obsolete bundle accounted for 39,520
+// gzip bytes of the original 204,800-byte allowance.
 //
 // Re-baselined for Next 16: 185,856 measured against the 164,516 Next 15
 // shipped, +21,340 gzip bytes (+13%) for the same application code. The cost is
@@ -1329,7 +1326,9 @@ async function main() {
     const archivedReport = archivedBySite.get(profileKey);
     const archivedHref = `${basePath}/reports/${archivedReport.id}/`;
     const newer = profileReport && Date.parse(profileReport.scannedAt) > Date.parse(archivedReport.scannedAt);
-    await page.goto(`${baseUrl}/sites/${encodeURIComponent(profileKey)}/`, { waitUntil: "networkidle" });
+    await assertReadingDoesNotPrefetch(page, `${baseUrl}/about/`, "about");
+    await assertReadingDoesNotPrefetch(page, `${baseUrl}/sites/${encodeURIComponent(profileKey)}/`, "site history");
+    pass("reading About and scrolling site history leaves linked pages unloaded");
     await expectText(page.locator("h1"), profileKey);
     await expectText(page.locator(".site-profile-page .page-meta"), "contains reviewed reports published into the curated public corpus");
     await expectText(page.locator(".site-profile-page .page-meta"), "A live rescan creates a temporary, unlisted report");
@@ -1756,6 +1755,30 @@ async function readManifest() {
     fail("static report manifest is missing reports");
   }
   return payload;
+}
+
+async function assertReadingDoesNotPrefetch(page, url, label) {
+  const requests = new Set();
+  const record = request => {
+    const { pathname } = new URL(request.url());
+    if (/\/__next\.[^/]*\.txt$/.test(pathname) || request.headers()["next-router-prefetch"]) requests.add(pathname);
+  };
+  page.on("request", record);
+  try {
+    await page.goto(url, { waitUntil: "networkidle" });
+    await page.evaluate(async () => {
+      for (let y = 0; y < document.documentElement.scrollHeight; y += Math.floor(innerHeight / 2)) {
+        scrollTo(0, y);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }
+      scrollTo(0, 0);
+    });
+    // Include work scheduled after the final intersection observer callback.
+    await page.waitForTimeout(350);
+    if (requests.size) fail(`${label} fetched data for linked pages without navigation (${requests.size} requests)`);
+  } finally {
+    page.off("request", record);
+  }
 }
 
 async function assertStaticRouteBudgets(htmlPath, { label, maxHtmlBytes, maxInitialJsGzipBytes }) {

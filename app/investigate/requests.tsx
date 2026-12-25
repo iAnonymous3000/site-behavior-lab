@@ -4,7 +4,7 @@ import {
   FILTERS, address, filterRequests, inspectionNotes, label, phaseLabel, type InspectionFilter, type InspectionRow
 } from "@/lib/v3/inspect";
 import { incompleteStackV3, formatProbeReasonV3, type ScanArmV3 } from "@/lib/v3/schema";
-import { downloadJson } from "./findings";
+import { downloadJson } from "./downloads";
 import s from "./investigate.module.css";
 
 const PAGE_SIZE = 10;

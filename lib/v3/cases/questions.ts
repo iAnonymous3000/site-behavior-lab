@@ -14,6 +14,7 @@ export type PublicCase = {
 };
 export const revision = "428fb9a9130b360108ce1e53db4ebf87a5c89d58";
 export const ledger = "https://sitebehavior.org/corrections/";
+export const reviewPath = (item: PublicCase) => "/investigate/cases/" + item.slug + "/";
 export const sourceAt = (commit: string, file: string) =>
   "https://github.com/iAnonymous3000/site-behavior-lab/blob/" + commit + "/" + file;
 const cdc = "20261219-48409f498a79a5c9b2f1eb91688c86cc";

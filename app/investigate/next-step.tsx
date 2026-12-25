@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { inquiry, type Audience, type Lead } from "@/lib/v3/cases/inquiry";
-import { downloadText } from "./findings";
+import { downloadText } from "./downloads";
 import c from "./case.module.css";
 import s from "./investigate.module.css";
 

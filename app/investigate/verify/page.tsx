@@ -2,6 +2,8 @@ import { SiteChrome } from "@/app/_components/site-chrome";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { sitePagesBasePath } from "@/lib/site-url";
 import { caseRows } from "@/lib/v3/cases/rows";
+import { cases } from "@/lib/v3/cases/questions";
+import { reviewMetadata } from "@/lib/v3/cases/library";
 import { Practice } from "./practice";
 import s from "../investigate.module.css";
 import c from "../case.module.css";
@@ -23,7 +25,7 @@ export default function Page() {
         <p>Read a claim and open the evidence below it. Decide whether the record supports it,
           contradicts it or leaves it unresolved. Then compare your reasoning with the review.</p>
       </header>
-      <Practice base={base} rows={caseRows()} />
+      <Practice base={base} rows={caseRows()} archived={cases.filter(item => reviewMetadata(item).archived).map(item => item.slug)} />
       <section className={c.review}>
         <h2>Three checks before sharing a finding</h2>
         <ol>

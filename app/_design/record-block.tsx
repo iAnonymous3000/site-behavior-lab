@@ -152,9 +152,9 @@ export function ReportRecordLinks({
     <div className="report-identity-actions">
       {profileHref && <a className="primary-button" href={profileHref}>View site history</a>}
       {activation.exactRescanHref ? (
-        <Link className="secondary-button" href={activation.exactRescanHref}>Scan this exact route again</Link>
+        <Link className="secondary-button" href={activation.exactRescanHref} prefetch={false}>Scan this exact route again</Link>
       ) : (
-        activation.siteRescanHref && <Link className="secondary-button" href={activation.siteRescanHref}>Scan this site again</Link>
+        activation.siteRescanHref && <Link className="secondary-button" href={activation.siteRescanHref} prefetch={false}>Scan this site again</Link>
       )}
       {/* The two links, one over the other beside the buttons, so the row
           is one button high on a wide screen. */}

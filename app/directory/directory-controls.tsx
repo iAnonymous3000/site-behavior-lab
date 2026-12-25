@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { useAnnouncedValue } from "../_hooks/use-announced-value";
-import { normalizeDirectorySearchQuery } from "@/lib/directory-search";
+import { normalizeDirectorySearchQuery, type DirectoryHost } from "@/lib/directory-search";
 import type { SiteEvidenceRow } from "@/lib/site-evidence-row";
 import { displayHost, plural } from "@/lib/text-format";
 import { SiteEvidenceTable } from "../_components/site-evidence-table";
@@ -19,6 +19,7 @@ function SearchStatus({ summary }: { summary: string }) {
 
 export function DirectoryControls({
   rows,
+  hosts,
   caption,
   reportCount,
   unprofiledCount,
@@ -26,6 +27,7 @@ export function DirectoryControls({
   children
 }: {
   rows: SiteEvidenceRow[];
+  hosts: DirectoryHost[];
   caption: string;
   reportCount: number;
   unprofiledCount: number;
@@ -33,7 +35,7 @@ export function DirectoryControls({
   children: ReactNode;
 }) {
   const [query, setQuery] = useState("");
-  const normalizedQuery = normalizeDirectorySearchQuery(query);
+  const normalizedQuery = normalizeDirectorySearchQuery(query, hosts);
   const labels = useMemo(() => new Map(rows.map(row => [row.domain, row.categoryLabel])), [rows]);
   const historical = normalizedQuery ? rows.find((row) => row.domain === normalizedQuery) : null;
   const matching = normalizedQuery

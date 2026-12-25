@@ -37,7 +37,10 @@ const BUILD_COMMIT = DECLARED_BUILD_COMMIT && /^[0-9a-f]{40}$/.test(DECLARED_BUI
   : undefined;
 
 export default function CatalogPage() {
-  const records = trackerCatalogRecords();
+  const records = trackerCatalogRecords().map(({ domain, entity, category, provenance }) => {
+    const { reviewer, reviewedAt, entityReferences } = provenance;
+    return { domain, entity, category, provenance: { reviewer, reviewedAt, entityReferences } };
+  });
   const validationRows = detectorValidationRows();
   const catalogSource = githubSourceUrlAtBuildCommit(SOURCE_REPOSITORY, "lib/v3/entity-catalog.ts", BUILD_COMMIT);
   const catalogNotes = githubSourceUrlAtBuildCommit(SOURCE_REPOSITORY, "docs/v3-service-labels.md", BUILD_COMMIT);
@@ -88,7 +91,7 @@ export default function CatalogPage() {
         <h2 id="catalog-heading">Historical v1 and v2 catalog</h2>
         <p className={styles.sectionIntro}>
           These {records.length} domain mappings belong to the earlier report formats. Each includes
-          a reviewer, date and rationale. Each official link identifies the named entity or product only.
+          a reviewer and review date. Each official link identifies the named entity or product only.
           It is not presented as a citation for every suffix or functional category.
         </p>
         <CatalogSearch records={records} />

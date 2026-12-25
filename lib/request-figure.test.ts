@@ -568,7 +568,7 @@ test("the record's actions follow the finding sentence and its limits in the sou
   // The history is the filled button, a new visit the open one, and the
   // findings link names the board by its own heading and its id.
   assert.match(links, /<a className="primary-button" href=\{profileHref\}>View site history<\/a>/);
-  assert.match(links, /<Link className="secondary-button" href=\{activation\.exactRescanHref\}>Scan this exact route again<\/Link>/);
+  assert.match(links, /<Link className="secondary-button" href=\{activation\.exactRescanHref\} prefetch=\{false\}>Scan this exact route again<\/Link>/);
   assert.match(links, /<a className="a-findings-link" href="#findings">What this visit means<\/a>/);
   const board = read("app/_components/findings-list.tsx");
   assert.match(board, /<section className="findings-board" id="findings">\s*<div className="findings-heading">\s*<div>[\s\S]{0,120}<h2>What this visit means<\/h2>/);

@@ -2,14 +2,14 @@
 
 import { useRef, useState } from "react";
 import type { CaseRows } from "@/lib/v3/cases/library";
-import { reviewPath } from "@/lib/v3/cases/library";
+import { reviewPath } from "@/lib/v3/cases/questions";
 import { examples, labels, practicePacket, type Verdict } from "@/lib/v3/cases/practice";
 import { SourceCheck } from "../source-check";
-import { downloadJson } from "../findings";
+import { downloadJson } from "../downloads";
 import c from "../case.module.css";
 import s from "../investigate.module.css";
 
-export function Practice({ base, rows }: { base: string; rows: CaseRows }) {
+export function Practice({ base, rows, archived }: { base: string; rows: CaseRows; archived: string[] }) {
   const [index, choose] = useState(0);
   const [answers, setAnswers] = useState<Record<string, Verdict>>({});
   const { item, q, claim, verdict } = examples[index];
@@ -60,7 +60,7 @@ export function Practice({ base, rows }: { base: string; rows: CaseRows }) {
             <pre tabIndex={0} role="region" aria-label={"Evidence row " + path}>{rows[item.slug][path]}</pre>
           </details>)}
         </div>
-        <SourceCheck item={item} base={base} />
+        <SourceCheck item={item} base={base} archived={archived.includes(item.slug)} />
         <h3>What can you conclude?</h3>
         <div className={s.choices} role="group" aria-label="Your reading of the claim">
           {(Object.keys(labels) as Verdict[]).map(answer => <button type="button" key={answer}

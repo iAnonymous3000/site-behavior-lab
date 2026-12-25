@@ -113,11 +113,12 @@ export function homeLibrary(
       sample = visit;
     }
   }
-  // A saved public suffix (for example gov.uk) does not describe the
-  // independently registered sites below it. Keep the PSL on the server.
-  const knownSites = [...sites.values()].map(site =>
-    getPublicSuffix(site.domain, { allowPrivateDomains: true }) === site.domain
-      ? { ...site, hostOnly: true }
-      : site);
-  return { ...archive, knownSites, sample };
+  return { ...archive, knownSites: [...sites.values()].map(withHostScope), sample };
+}
+
+/** A report on a public suffix does not describe independently registered sites below it. */
+export function withHostScope<T extends { domain: string }>(site: T): T & { hostOnly?: boolean } {
+  return getPublicSuffix(site.domain, { allowPrivateDomains: true }) === site.domain
+    ? { ...site, hostOnly: true }
+    : site;
 }

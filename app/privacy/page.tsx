@@ -266,7 +266,7 @@ export default function PrivacyPage() {
             The historical v1/v2 directory and the separately published v3 seed reports are public research
             collections. Neither follows the live-share expiry policy. The historical directory has its own
             retention rules. Historical reports cited by the corrections ledger are pinned against automated
-            pruning. See <Link href="/corrections/">how to report a problem</Link> without exposing a private link.
+            pruning. See <Link href="/corrections/" prefetch={false}>how to report a problem</Link> without exposing a private link.
           </li>
           <li>
             <strong>A live scan writes no recovery record in this tab.</strong> A live scan now finishes in a single

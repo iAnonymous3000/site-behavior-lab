@@ -3,19 +3,7 @@ import { BEACON_LIMIT, findingsV3, visitSentence, type VisitFinding } from "@/li
 import { label } from "@/lib/v3/inspect";
 import type { ScanReportV3 } from "@/lib/v3/schema";
 import s from "./investigate.module.css";
-
-export function downloadJson(data: unknown, filename: string) {
-  downloadText(JSON.stringify(data, null, 2) + "\n", filename, "application/json");
-}
-
-export function downloadText(content: string, filename: string, type: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
+import { downloadJson } from "./downloads";
 
 function amount(n: number | null, complete: boolean) {
   return n === null ? "Unknown" : (complete ? "" : "≥ ") + n;

@@ -1,19 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { publications } from "@/lib/v3/cases/library";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
 import { readClientFileArrayBuffer } from "@/lib/client-file-policy";
 import { sha256BytesHex } from "@/lib/sha256";
 import type { PublicCase } from "@/lib/v3/cases/questions";
 import s from "./investigate.module.css";
 
-export function SourceCheck({ item, base }: { item: PublicCase; base: string }) {
+export function SourceCheck({ item, base, archived }: { item: PublicCase; base: string; archived: boolean }) {
   const picker = useRef<HTMLInputElement>(null);
   const [operation] = useState(() => new LatestClientOperation());
   const [result, setResult] = useState("");
   useEffect(() => () => operation.cancel(), [operation]);
-  const archived = item.reportId && !publications.some(p => p.id === item.reportId && p.sha256 === item.sha256);
   const file = item.reportId ? "/v3/reports/" + item.reportId + ".json" : "/investigate/mozilla/controls.json";
   function inspect(blob: File) {
     void operation.run(async signal => {

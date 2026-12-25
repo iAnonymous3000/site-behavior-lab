@@ -5,7 +5,7 @@ import { plural } from "@/lib/text-format";
 import { CHANNEL, CONDITION, differenceText, journeyFindings, journeyMarkdown, METRIC, metricKeys, PROMISES, resultText } from "@/lib/v3/journey/findings";
 import { passivePlan } from "@/lib/v3/journey/plan";
 import type { Journey, JourneyRequest, Observation, Snapshot } from "@/lib/v3/journey/evidence";
-import { downloadJson, downloadText } from "./findings";
+import { downloadJson, downloadText } from "./downloads";
 import s from "./investigate.module.css";
 
 export function PlanBuilder() {

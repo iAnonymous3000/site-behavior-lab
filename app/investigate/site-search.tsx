@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { scanPrefillHref } from "@/lib/scan-prefill";
 import { websiteOrigin } from "@/lib/v3/online/protocol";
 import { cases, ledger } from "@/lib/v3/cases/questions";
-import { archiveScope, federalCount, history, lookup, publications, sourceUrl, type CaseRows, type Published } from "@/lib/v3/cases/library";
+import { archiveScope, federalCount, history, lookup, publications, reviewMetadata, sourceUrl, type CaseRows, type Published } from "@/lib/v3/cases/library";
 import { publishedReportLink } from "@/lib/v3/client-urls";
 import { LIVE_SCAN_API_BASE, STATIC_EXPORT, LIVE_SCAN_ENABLED } from "../client-runtime";
 import { ReviewCards } from "./review-card";
@@ -133,7 +133,7 @@ export function PublicLookup({ origin, base, rows }: { origin: string; base: str
       <button type="button" onClick={() => document.getElementById("investigation-name")?.focus()}>Back to search</button>
     </div>
     {!report && !review && plan}
-    {review && <ReviewCards item={review} base={base} agency={federal?.agency} rows={rows[review.slug]} />}
+    {review && <ReviewCards item={review} {...reviewMetadata(review)} base={base} agency={federal?.agency} rows={rows[review.slug]} />}
     {federal && <div className={c.directory}>
       <strong>GSA directory · {federal.agency}</strong>
       <p>GSA lists {federal.root}. This is a lead for finding the agency. It provides no permission to test or evidence about privacy practices.</p>

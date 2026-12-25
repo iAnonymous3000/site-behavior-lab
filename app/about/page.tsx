@@ -97,7 +97,7 @@ export default function AboutPage() {
           gaps is the easiest way for a measurement tool to mislead.
           </li>
           <li>
-          <strong>Publish corrections.</strong> The append-only <Link href="/corrections/">corrections ledger</Link>{" "}
+          <strong>Publish corrections.</strong> The append-only <Link href="/corrections/" prefetch={false}>corrections ledger</Link>{" "}
           records reviews and corrections to historical v1/v2 reports. A corrected v3 measurement gets a new report ID.
           </li>
           <li>
@@ -112,14 +112,14 @@ export default function AboutPage() {
           <h2 id="contains">What is here</h2>
           <ul>
           <li>
-          <strong>A scanner.</strong> On the <Link href="/">home page</Link>, test a public site you have permission
+          <strong>A scanner.</strong> On the <Link href="/" prefetch={false}>home page</Link>, test a public site you have permission
           to visit. Compare visits with and without Global Privacy Control or simulated Brave Shields blocking.
-          The homepage observes cookie banners. The <Link href="/investigate/live/">online investigation</Link>{" "}
+          The homepage observes cookie banners. The <Link href="/investigate/live/" prefetch={false}>online investigation</Link>{" "}
           can also test supported refusal choices with permission.
           </li>
           <li>
           <strong>Reports already run for you.</strong> The{" "}
-          <Link href="/directory/">directory</Link> holds scans of well-known sites grouped by what they
+          <Link href="/directory/" prefetch={false}>directory</Link> holds scans of well-known sites grouped by what they
           are for, from banking and health to news and shopping, so you can see real evidence without
           running anything yourself.
           </li>
@@ -129,14 +129,14 @@ export default function AboutPage() {
           mean something specific.
           </li>
           <li>
-          <strong>Reference material.</strong> A <Link href="/glossary/">glossary</Link> in plain language,
-          the <Link href="/catalog/">tracker catalog</Link> behind the labels, and the full{" "}
-          <Link href="/methodology/">methodology</Link>.
+          <strong>Reference material.</strong> A <Link href="/glossary/" prefetch={false}>glossary</Link> in plain language,
+          the <Link href="/catalog/" prefetch={false}>tracker catalog</Link> behind the labels, and the full{" "}
+          <Link href="/methodology/" prefetch={false}>methodology</Link>.
           </li>
           <li>
-          <strong>Accountability surfaces.</strong> The <Link href="/status/">status page</Link>,{" "}
-          <Link href="/corrections/">corrections</Link>, <Link href="/privacy/">privacy</Link> and{" "}
-          <Link href="/security/">security</Link> pages, plus a published transparency log recording every
+          <strong>Accountability surfaces.</strong> The <Link href="/status/" prefetch={false}>status page</Link>,{" "}
+          <Link href="/corrections/" prefetch={false}>corrections</Link>, <Link href="/privacy/" prefetch={false}>privacy</Link> and{" "}
+          <Link href="/security/" prefetch={false}>security</Link> pages, plus a published transparency log recording every
           report committed to the historical v1/v2 corpus. Published v3 reports have a separate manifest.
           Share reports from live scans expire and join no log.
           </li>
@@ -146,7 +146,7 @@ export default function AboutPage() {
       <section className="legal-section" aria-labelledby="how">
           <h2 id="how">How it works, briefly</h2>
           <p>
-          The <Link href="/methodology/">methodology</Link> has the precise version. This is the short one.
+          The <Link href="/methodology/" prefetch={false}>methodology</Link> has the precise version. This is the short one.
           </p>
           <ol>
           <li>
@@ -202,7 +202,7 @@ export default function AboutPage() {
           </p>
           <p>
           If a report is wrong, say so. The{" "}
-          <Link href="/corrections/">corrections page</Link> explains how, and corrections are published
+          <Link href="/corrections/" prefetch={false}>corrections page</Link> explains how, and corrections are published
           rather than quietly applied.
           </p>
       </section>

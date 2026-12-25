@@ -14,7 +14,7 @@ import { FILE_BYTES } from "@/lib/v3/online/protocol";
 import { STOP } from "@/lib/v3/online/observations";
 import { keyFingerprint, SignatureUnavailable } from "@/lib/v3/online/signature";
 import { EvidenceCopy } from "./evidence-copy";
-import { downloadText } from "./findings";
+import { downloadText } from "./downloads";
 import c from "./case.module.css";
 import s from "./investigate.module.css";
 

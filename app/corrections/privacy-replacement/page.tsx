@@ -13,7 +13,7 @@ export const metadata = publicPageMetadata({
 export default function PrivacyReplacementCorrectionPage() {
   return <SiteChrome shellClassName="da"><div className="legal-page"><section className="legal-section">
     <h1>Reports replaced for privacy</h1>
-    <p>Correction SBL-CORR-2026-004 replaced two committed reports with redacted copies under new report IDs and removed the originals. The <Link href="/corrections/">public ledger</Link> names both IDs of each replacement.</p>
+    <p>Correction SBL-CORR-2026-004 replaced two committed reports with redacted copies under new report IDs and removed the originals. The <Link href="/corrections/" prefetch={false}>public ledger</Link> names both IDs of each replacement.</p>
     <h2>What the reports published</h2>
     <p>Both are Brave-list blocking comparisons of one site. Each unblocked run recorded two requests to a performance-monitoring provider whose host names were a tenant label under the provider&apos;s shared suffix. Those labels encoded the scanner&apos;s own egress network address, a visit timestamp and per-visit tokens, and publication redaction kept a tenant label under a shared suffix verbatim. The September 1, 2026 critical-use audit confirmed the gap.</p>
     <h2>What changed</h2>
