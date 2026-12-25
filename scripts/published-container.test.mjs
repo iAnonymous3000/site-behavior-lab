@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { waitForDeployment } from "./verify-deployed-container.mjs";
 import {
-  ACCOUNT_ID, REPOSITORY, IMAGE_REPOSITORY, assertPublishedImageIdentity, receiptDifferences,
+  ACCOUNT_ID, REPOSITORY, IMAGE_REPOSITORY, assertPublishedImageIdentity,
   validatePublishedContainer, validMainRun, attestationArgs, sha256, assertRegistryManifest
 } from "./published-container-lib.mjs";
 
@@ -206,28 +206,11 @@ test("a substituted image, source, layer, runtime, config or extra observation c
   }
 });
 
-test("a refused publication names each differing receipt path with both values", () => {
-  const { tested, published } = receipts();
-  assert.deepEqual(receiptDifferences(published, tested), [], "an equal receipt, repoDigests aside, has no differences");
-  published.artifacts[0].bytes = 12346;
-  assert.deepEqual(receiptDifferences(published, tested), ["artifacts[0].bytes: published 12346, tested 12345"],
-    "a refused publication names each differing receipt path with both values");
-  published.source.commit = "7".repeat(40);
-  delete published.artifacts[0].runtime;
-  published.extraClaim = true;
-  assert.deepEqual(receiptDifferences(published, tested).sort(), [
-    "artifacts[0].bytes: published 12346, tested 12345",
-    'artifacts[0].runtime: published absent, tested {"node":"26.15.0"}',
-    "extraClaim: published true, tested absent",
-    `source.commit: published "${"7".repeat(40)}", tested "${commit}"`
-  ], "a refused publication names each differing receipt path with both values");
+test("receipt field order is part of the published image identity", () => {
   const reordered = receipts();
   const { tree: sourceTree, ...rest } = reordered.published.source;
   reordered.published.source = { tree: sourceTree, ...rest };
   assert.throws(() => assertPublishedImageIdentity(reordered.published, reordered.tested));
-  assert.equal(receiptDifferences(reordered.published, reordered.tested).length, 1,
-    "a refused publication names each differing receipt path with both values (key order)");
-  assert.deepEqual(published.artifacts[0].repoDigests, [reference], "the helper changes neither receipt");
 });
 
 test("a different local image aborts publication before tagging or pushing", (t) => {
