@@ -248,8 +248,9 @@ const CREDENTIAL_NAMES = Object.freeze([
 const FAULT_HOOK_NAME = "durable-replay-staging-fault-hook";
 const RUNNER_LOGICAL_NAME = "durable-replay-staging-runner-registration";
 
-// Close ingress/scheduling first, then compute, state, credentials, and the
-// fault-hook assertion that is satisfied only by deletion of its exact Worker.
+// Close runner and ingress, then remove Workers and revoke credentials
+// so no staging writer survives into container and bucket cleanup.
+// The fault-hook assertion requires deletion of its exact Worker.
 export const STAGING_TEARDOWN_REMOVAL_ORDER = Object.freeze([
   RUNNER_LOGICAL_NAME,
   ...DNS_TARGETS.map((entry) => entry.logicalName),
@@ -1170,86 +1171,35 @@ function checkedInventoryEnvelope(response, label, mode) {
   return rows;
 }
 
-async function listCloudflareNumberedPages({
-  client,
-  basePath,
-  label,
-  rawName,
-  select,
-  perPage = 100,
-  maxPages = STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
-  queryEntries = []
-}) {
-  requireValue(
-    Number.isSafeInteger(perPage) && perPage >= 1 && perPage <= 100,
-    `${label} per-page size must be between 1 and 100`
-  );
-  requireValue(
-    Number.isSafeInteger(maxPages) && maxPages >= 1 &&
-      maxPages <= STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
-    `${label} page limit is invalid`
-  );
-  requireValue(
-    Array.isArray(queryEntries) && queryEntries.every((entry) =>
-      Array.isArray(entry) && entry.length === 2 &&
-        typeof entry[0] === "string" && typeof entry[1] === "string"
-    ),
-    `${label} fixed query entries are invalid`
-  );
-  const results = [];
-  let expectedTotal;
-  for (let page = 1; page <= maxPages; page += 1) {
-    const response = await client.request({
-      path: queryPath(
-        basePath,
-        [...queryEntries, ["per_page", String(perPage)], ["page", String(page)]]
-      ),
-      label: `${label} page ${page}`,
-      rawName: rawName(page)
-    });
-    const pageItems = select(response, `${label} page ${page}`);
-    results.push(...pageItems);
-    const info = response.value?.result_info;
-    if (info !== undefined) {
-      requireValue(isRecord(info), `${label} result_info must be an object`);
-      if (info.total_count !== undefined) {
-        requireValue(Number.isSafeInteger(info.total_count) && info.total_count >= 0, `${label} total_count is invalid`);
-        if (expectedTotal === undefined) expectedTotal = info.total_count;
-        requireValue(info.total_count === expectedTotal, `${label} total_count changed while paginating`);
+// Capture and teardown must agree on what proves a complete inventory.
+// Token lists can omit total_pages. DNS can count one empty first page.
+function listNamedResources(kind, options) {
+  const tokens = kind === "tokens";
+  const perPage = tokens ? 50 : 100;
+  return listCloudflareStrictNumberedPages({
+    ...options,
+    perPage,
+    maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
+    maxItems: perPage * STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
+    queryEntries: tokens ? [["include_expired", "true"]] : [],
+    allowOmittedTotalPages: tokens,
+    allowOneEmptyPage: !tokens,
+    parseItem(item, label) {
+      requireValue(isRecord(item), `${label} must be an object`);
+      boundedProviderText(item.name, tokens ? 120 : 255, `${label}.name`);
+      requireValue(item.name === item.name.trim(), `${label}.name must be trimmed`);
+      if (tokens) {
+        requireValue(typeof item.id === "string" && ACCOUNT_ID.test(item.id), `${label}.id must be 32 lowercase hex`);
       }
-      if (info.total_pages !== undefined) {
-        if (info.total_pages === 0) {
-          requireValue(
-            page === 1 && pageItems.length === 0 && info.total_count === 0 &&
-              (info.count === undefined || info.count === 0),
-            `${label} may report zero total_pages only for one exact empty first page`
-          );
-          return results;
-        }
-        requireValue(
-          Number.isSafeInteger(info.total_pages) && info.total_pages >= 1 &&
-            info.total_pages <= maxPages,
-          `${label} total_pages is invalid or exceeds the bounded page budget`
-        );
-        if (page === info.total_pages) {
-          if (expectedTotal !== undefined) requireValue(results.length === expectedTotal, `${label} did not retrieve the declared total_count`);
-          return results;
-        }
-        requireValue(page < info.total_pages, `${label} pagination exceeded total_pages`);
-        continue;
-      }
-    }
-    if (pageItems.length < perPage) {
-      if (expectedTotal !== undefined) requireValue(results.length === expectedTotal, `${label} did not retrieve the declared total_count`);
-      return results;
-    }
-  }
-  throw new Error(`${label} exceeded the ${maxPages}-page pagination limit`);
+      return item;
+    },
+    identity: (item) => item.id
+  });
 }
 
 /**
  * Enumerate security-sensitive Cloudflare lists only when every pagination
- * fact is internally consistent. Namespace and Email Routing rule lists
+ * fact is internally consistent. Token, namespace and Email Routing lists
  * may omit total_pages. Derive it only from a stable total and page size
  * and reject any unconsumed pagination fields on those endpoints.
  */
@@ -1262,6 +1212,7 @@ async function listCloudflareStrictNumberedPages({
   identity,
   selectItems = selectedCloudflareArray,
   allowOmittedTotalPages = false,
+  allowOneEmptyPage = false,
   perPage,
   maximumPerPage = 100,
   maxPages,
@@ -1312,7 +1263,7 @@ async function listCloudflareStrictNumberedPages({
     requireValue(Array.isArray(pageItems), `${label} page result must be an array`);
     const info = response.value?.result_info;
     requireValue(isRecord(info), `${label} must return result_info on every page`);
-    if (allowOmittedTotalPages) {
+    if (allowOmittedTotalPages || allowOneEmptyPage) {
       requireInventoryEnvelope(response, label);
       requireValue(
         Object.keys(info).every((key) =>
@@ -1344,7 +1295,9 @@ async function listCloudflareStrictNumberedPages({
       `${label} total_pages is invalid or exceeds the bounded page limit`
     );
     requireValue(
-      totalPages === calculatedPages,
+      totalPages === calculatedPages ||
+        (allowOneEmptyPage && totalPages === 1 && calculatedPages === 0 &&
+          page === 1 && pageItems.length === 0),
       `${label} total_pages is inconsistent with total_count and per_page`
     );
     if (expectedTotalCount === undefined) {
@@ -3096,14 +3049,11 @@ export function createCloudflareStagingTeardownAdapter({
     requireValue(domainMatches.length <= 1, `${logicalName} matched more than one Worker custom domain`);
 
     const dnsBase = cloudflarePath("client", "v4", "zones", cf.zoneId, "dns_records");
-    const dnsRecords = await listCloudflareNumberedPages({
+    const dnsRecords = await listNamedResources("dns", {
       client: clients.dns,
       basePath: dnsBase,
       label: `${logicalName} DNS records`,
-      rawName: (page) => rawName("cloudflare", logicalName, `${phase}-dns-${page}`),
-      select(response, label) {
-        return selectedCloudflareArray(response, label);
-      }
+      rawName: (page) => rawName("cloudflare", logicalName, `${phase}-dns-${page}`)
     });
     const recordMatches = dnsRecords.filter((entry) => isRecord(entry) &&
       (scanner ? isStagingScannerHost(entry.name) : entry.name === target.hostname)
@@ -3659,16 +3609,11 @@ export function createCloudflareStagingTeardownAdapter({
 
   async function credentialObservation(target, logicalName, phase) {
     const listPath = cloudflarePath("client", "v4", "accounts", cf.accountId, "tokens");
-    const tokens = await listCloudflareNumberedPages({
+    const tokens = await listNamedResources("tokens", {
       client: clients.tokenAdmin,
       basePath: listPath,
       label: `${logicalName} account-owned token inventory`,
-      rawName: (page) => rawName("cloudflare", logicalName, `${phase}-token-list-${page}`),
-      perPage: 50,
-      queryEntries: [["include_expired", "true"]],
-      select(response, label) {
-        return selectedCloudflareArray(response, label);
-      }
+      rawName: (page) => rawName("cloudflare", logicalName, `${phase}-token-list-${page}`)
     });
     const matches = tokens.filter(
       (token) => isRecord(token) &&
@@ -4186,12 +4131,18 @@ export function createCloudflareStagingTeardownAdapter({
       )
     ));
     const accountResource = `com.cloudflare.api.account.${cf.accountId}`;
+    function requireKnownScope(resource) {
+      const scoped = resource.startsWith("com.cloudflare.edge.r2.bucket.") ||
+        resource.startsWith("com.cloudflare.api.account.");
+      requireValue(!scoped || !resource.includes("*"), `${label} contains an unsupported wildcard`);
+    }
     for (const [resource, access] of Object.entries(policy.resources)) {
       requireValue(
         typeof resource === "string" && resource.length >= 1 && resource.length <= 512 &&
           (typeof access === "string" || isRecord(access)),
         `${label} contains an invalid resource selector`
       );
+      requireKnownScope(resource);
       if (directResources.has(resource) && access === "*") return true;
       if (resource !== accountResource) continue;
       if (access === "*") return true;
@@ -4201,6 +4152,7 @@ export function createCloudflareStagingTeardownAdapter({
             nestedResource.length <= 512 && typeof nestedAccess === "string",
           `${label} contains an invalid nested resource selector`
         );
+        if (nestedResource !== "com.cloudflare.edge.r2.bucket.*") requireKnownScope(nestedResource);
         if (
           nestedAccess === "*" &&
           (nestedResource === "com.cloudflare.edge.r2.bucket.*" ||
@@ -4234,7 +4186,7 @@ export function createCloudflareStagingTeardownAdapter({
       "protected R2 operator token must be isolated from every manifest credential target"
     );
 
-    const tokens = await listCloudflareNumberedPages({
+    const tokens = await listNamedResources("tokens", {
       client: clients.tokenAdmin,
       basePath: cloudflarePath("client", "v4", "accounts", cf.accountId, "tokens"),
       label: "account-owned R2 writer token inventory",
@@ -4242,12 +4194,7 @@ export function createCloudflareStagingTeardownAdapter({
         "cloudflare",
         "r2-external-writers",
         `${phase}-account-token-list-${page}`
-      ),
-      perPage: 50,
-      queryEntries: [["include_expired", "true"]],
-      select(response, label) {
-        return selectedCloudflareArray(response, label);
-      }
+      )
     });
 
     const tokenIds = [];
@@ -4529,14 +4476,11 @@ export function createCloudflareStagingTeardownAdapter({
           `${logicalName} Worker domain is not exactly absent after its deletion response`
         );
       }
-      const dnsRecords = await listCloudflareNumberedPages({
+      const dnsRecords = await listNamedResources("dns", {
         client: clients.dns,
         basePath: cloudflarePath("client", "v4", "zones", cf.zoneId, "dns_records"),
         label: `${logicalName} post-domain DNS records`,
-        rawName: (page) => rawName("cloudflare", logicalName, `remove-dns-inventory-${page}`),
-        select(response, label) {
-          return selectedCloudflareArray(response, label);
-        }
+        rawName: (page) => rawName("cloudflare", logicalName, `remove-dns-inventory-${page}`)
       });
       const remainingMatches = dnsRecords.filter(
         (record) => isRecord(record) &&

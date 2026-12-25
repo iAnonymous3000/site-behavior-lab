@@ -188,7 +188,10 @@ Immediately before provisioning, run a same-session collision preflight. It
 must prove that the exact Worker returns Cloudflare's absent-script code 10007,
 the app and bucket names are absent, and DNS has no A, AAAA, or CNAME answer.
 Require the two specific absence codes below. Stop on any other API error,
-DNS failure or incomplete inventory.
+DNS failure or incomplete inventory. Before provisioning, check the
+[teardown inventory limits](operator-evidence-capture.md) against the account
+and the planned deployments. Allow at most 10 zones, 20 Worker scripts and
+20 versions per staging Worker.
 
 ```bash
 set -euo pipefail
@@ -629,6 +632,13 @@ target file for only the remaining surface, and run the protected ceremony
 again. If nothing remains and the first run produced no valid receipt, the
 release has no canonical teardown evidence and must be re-cut; an all-absent
 transcript cannot be promoted into proof after the fact.
+
+Managed registry tags fall outside the twelve resources. Once the receipt
+is verified, review the [image tags](https://developers.cloudflare.com/workers/wrangler/commands/containers/#containers-images-list)
+against the staging deployment and production inventory. Remove only tags
+confirmed to belong exclusively to staging. Preserve production tags and
+digests and leave ambiguous entries in place for review. List the tags again
+and record the result and any unresolved entries in the private cleanup log.
 
 The canonical teardown receipt proves only that its same-session after
 inventory found all twelve logical resources absent. The separately dispatched

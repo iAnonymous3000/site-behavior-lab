@@ -2503,6 +2503,7 @@ test("a bucket-scoped Data Catalog grant is a writer even with only its permissi
   catalog.is_selectable = false;
   provider.state.additionalAccountTokens.push({
     id: "e".repeat(32),
+    name: "catalog-writer",
     status: "active",
     policies: [{
       effect: "allow",
@@ -7209,3 +7210,52 @@ function fixtureProvider(target, {
 
   return { state, calls, fetch, captureFetch: (input, init) => fetch(input, init, true) };
 }
+
+test("a short DNS or account page without stable totals cannot establish absence", async () => {
+  for (const kind of ["dns", "credentialSets", "buckets"]) {
+    for (const fault of ["missing", "no total", "duplicate", "unnamed"]) {
+      const target = targetManifest();
+      const provider = fixtureProvider(target);
+      const adapter = cloudflareFixtureAdapter(target, {
+        fetch: async (input, init) => {
+          const response = await provider.fetch(input, init);
+          const path = new URL(input).pathname;
+          if (!path.endsWith(kind === "dns" ? "/dns_records" : "/tokens")) return response;
+          const body = await fixtureResponseJson(response);
+          if (fault === "missing") delete body.result_info;
+          if (fault === "no total") delete body.result_info.total_count;
+          if (fault === "duplicate") body.result[1].id = body.result[0].id;
+          if (fault === "unnamed") delete body.result[0].name;
+          return Response.json(body);
+        }
+      });
+      await assert.rejects(adapter.observe(target.cloudflare[kind][0].logicalName, { phase: "before" }),
+        /result_info|total_count|repeated item identity|\.name/, `${kind}: ${fault}`);
+      assert.ok(provider.calls.every(({ method }) => method === "GET"));
+    }
+  }
+});
+
+test("an unrecognized wildcard cannot prove a staging bucket free of other writers", async () => {
+  const account = "com.cloudflare.api.account";
+  const bucket = "com.cloudflare.edge.r2.bucket";
+  const prefix = `${bucket}.${ACCOUNT}_default_*`;
+  for (const resources of [
+    { [`${bucket}.*`]: "*" },
+    { [`${account}.*`]: "*" },
+    { [prefix]: "*" },
+    { [`${account}.${ACCOUNT}`]: { [prefix]: "*" } },
+    { [`${account}.*`]: { [`${bucket}.*`]: "*" } }
+  ]) {
+    const target = targetManifest();
+    const provider = fixtureProvider(target);
+    provider.state.additionalAccountTokens.push({
+      id: "e".repeat(32), name: "other", status: "active",
+      policies: [{ effect: "allow", permission_groups: [{ id: R2_STORAGE_WRITE_PERMISSION_GROUP_ID }], resources }]
+    });
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    await assert.rejects(adapter.observe(target.cloudflare.buckets[0].logicalName, { phase: "before" }),
+      /unsupported wildcard/);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});

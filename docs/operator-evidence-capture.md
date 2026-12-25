@@ -422,7 +422,13 @@ inventory proves only that nothing was there, which is what a rerun of a
 completed ceremony produces. Output is create-only
 and symlink-safe.
 
-This receipt is a pre-candidate durable prerequisite: it carries
+The hosted producer hashes selected facts from its observations. The archive
+does not include the source facts needed to recompute every inventory or
+removal digest. The receipt alone cannot establish individual object counts
+or distinguish a direct deletion from a provider cascade. The final inventory
+records the observed absence separately.
+
+This receipt is a pre-candidate durable prerequisite. It carries
 `stagingSourceCommit`, `recordedAt`, and the re-derived
 `teardownInventoryDigest`, not a future candidate commit.
 
@@ -467,7 +473,9 @@ Before creating the scanner, verify the scoped
 Slurper and deploy-hook inventories and exact route and DNS record removal.
 Count all Worker scripts in the account. The R2 writer check can examine
 at most 20 scripts, including the staging scanner. Stop before provisioning
-if the proposed deployment would exceed this limit.
+if the proposed deployment would exceed this limit, if the account has more
+than 10 zones or if either staging Worker would exceed 20 versions during
+the planned deployments. These are limits of this evidence procedure.
 Confirm both builds use the
 [same isolated route](go-live-public-scanner.md#isolated-scanner-staging).
 Keep the capture workflow and its producer files,
