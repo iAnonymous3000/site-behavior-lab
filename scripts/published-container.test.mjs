@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { waitForDeployment } from "./verify-deployed-container.mjs";
 import {
-  REPOSITORY, IMAGE_REPOSITORY, assertPublishedImageIdentity, receiptDifferences,
+  ACCOUNT_ID, REPOSITORY, IMAGE_REPOSITORY, assertPublishedImageIdentity, receiptDifferences,
   validatePublishedContainer, validMainRun, attestationArgs, sha256, assertRegistryManifest
 } from "./published-container-lib.mjs";
 
@@ -228,6 +228,35 @@ test("a refused publication names each differing receipt path with both values",
   assert.equal(receiptDifferences(reordered.published, reordered.tested).length, 1,
     "a refused publication names each differing receipt path with both values (key order)");
   assert.deepEqual(published.artifacts[0].repoDigests, [reference], "the helper changes neither receipt");
+});
+
+test("a different local image aborts publication before tagging or pushing", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "sbl-publish-image-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { tested } = receipts();
+  const image = { Id: `sha256:${"6".repeat(64)}`, Os: "linux", Architecture: "amd64",
+    Config: { Labels: { "org.opencontainers.image.revision": commit } },
+    RootFS: { Layers: tested.artifacts[0].rootfsLayers } };
+  writeFileSync(path.join(root, "tested.json"), JSON.stringify(tested));
+  // Only the fixture executables are on PATH and this directory has no Wrangler.
+  symlinkSync(process.execPath, path.join(root, "node"));
+  writeFileSync(path.join(root, "git"), `#!/usr/bin/env node
+    console.log(process.argv.at(-1) === "HEAD" ? "${commit}" : "${tree}");
+  `, { mode: 0o755 });
+  writeFileSync(path.join(root, "docker"), `#!/usr/bin/env node
+    const args = process.argv.slice(2).join(" ");
+    require("node:fs").appendFileSync("calls", args + "\\n");
+    console.log(${JSON.stringify(JSON.stringify([image]))});
+  `, { mode: 0o755 });
+  const result = spawnSync(process.execPath, [path.resolve("scripts/publish-tested-container.mjs"), "tested.json", "published.json"], {
+    cwd: root, encoding: "utf8", env: { PATH: root, GITHUB_REPOSITORY: REPOSITORY, GITHUB_REF: "refs/heads/main",
+      GITHUB_EVENT_NAME: "push", GITHUB_SHA: commit, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1",
+      CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID, CLOUDFLARE_API_TOKEN: "fixture-only" }
+  });
+  assert.notEqual(result.status, 0);
+  assert.ok(result.stderr.includes(image.Id) && result.stderr.includes(imageId), result.stderr);
+  assert.equal(readFileSync(path.join(root, "calls"), "utf8").trim(), "image inspect site-behavior-lab:smoke");
+  assert.ok(!readdirSync(root).includes("published.json"));
 });
 
 test("publication inspects the trusted image without running it on the publisher", () => {

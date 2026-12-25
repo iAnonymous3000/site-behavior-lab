@@ -183,6 +183,15 @@ test("a rerun uses the latest CI artifacts in either list order, only with curre
 });
 
 for (const [scenario, mutate, reason] of [
+  ["unsuccessful main run", ({ ci }) => { ci.result.conclusion = "failure"; }, /Main CI run mismatch/],
+  ["unsuccessful required check", ({ ci }) => { ci.jobs[0].conclusion = "failure"; }, /Incomplete main CI gates/],
+  ...["pages", "container"].map(name => [`failed ${name} deployment attestation`, state => {
+    state[name].jobs.find(job => job.name === "Attest the deployment record").conclusion = "failure";
+  }, /Unsuccessful Attest the deployment record/]),
+  ...Object.entries({
+    workerDeployment: tree, workerBundleSha256: "ff".repeat(32), ok: false, scansAvailable: false,
+    storage: "unavailable", turnstile: false, openAccess: false
+  }).map(([name, value]) => [`wrong live ${name}`, ({ scanner }) => { scanner[name] = value; }, /Health does not/]),
   ["wrong workflow", ({ pages }) => { pages.result.path = ".github/workflows/other.yml"; }, /deploy-pages push/],
   ["wrong branch", ({ container }) => { container.result.head_branch = "main"; }, /deploy-container push/],
   ["wrong origin", ({ health }) => { health.result.head_repository = {}; }, /production-health/],

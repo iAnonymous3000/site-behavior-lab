@@ -224,8 +224,16 @@ test("rollout requires provider and all sampled live bytes to match during one a
 });
 
 test("wrong bytes, stale provider state and late responses never produce a success receipt", async () => {
+  const pending = [];
   for (const overrides of [
-    { readLiveFile: async () => Buffer.from("wrong") },
+    {
+      readLiveFile: async file => {
+        const bytes = Buffer.from(contents[file.path]);
+        bytes[0] ^= 1;
+        return bytes;
+      },
+      onPending: message => pending.push(message)
+    },
     { project: async () => { const p = project(); p.canonical_deployment.latest_stage.status = "active"; return p; } },
     { project: async () => { await delay(50); return project(); } }
   ]) {
@@ -234,6 +242,7 @@ test("wrong bytes, stale provider state and late responses never produce a succe
       onPending: () => {}, ...overrides
     }));
   }
+  assert.match(pending[0] ?? "", /deployment\.json differs from the tested file/);
 });
 
 test("the deployment CLI refuses failed signatures and substituted artifacts before any provider request", async (t) => {
@@ -262,13 +271,14 @@ fs.appendFileSync(path.join(base,'ignored/calls'), JSON.stringify(args)+'\\n');
 if(args[0]==='attestation') { if(process.env.FAIL_SIGNATURE==='1')process.exit(1); console.log('[{}]'); }
 else if(args[0]==='api') {
  const endpoint=args.at(-1),commit=process.env.GITHUB_SHA;
- if(endpoint.includes('/git/ref/')) console.log(JSON.stringify({object:{sha:commit}}));
+ if(endpoint.includes('/git/ref/')) console.log(JSON.stringify({object:{sha:process.env.GATE==='superseded'?'f'.repeat(40):commit}}));
  else if(endpoint.includes('/attempts/')) {
    const jobs=JSON.parse(fs.readFileSync(path.join(base,'.github/required-ci-jobs.json'))).jobs.map(name=>({name,conclusion:'success'}));
+   if(process.env.GATE==='failed') jobs[0].conclusion='failure';
    const extra=process.env.DUPLICATE_GATE==='1'?[{name:'Docker Runtime and Public R2 Smoke',conclusion:null}]:[];
    console.log(JSON.stringify([{jobs},{jobs:extra}]));
  }
- else console.log(JSON.stringify({workflow_runs:[{id:123,run_attempt:1,repository:{full_name:process.env.GITHUB_REPOSITORY},head_repository:{full_name:process.env.GITHUB_REPOSITORY},head_sha:commit,head_branch:'main',path:'.github/workflows/ci.yml',event:'push'}]}));
+ else console.log(JSON.stringify({workflow_runs:[{id:123,run_attempt:1,repository:{full_name:process.env.GITHUB_REPOSITORY},head_repository:{full_name:process.env.GITHUB_REPOSITORY},head_sha:process.env.GATE==='other-head'?'f'.repeat(40):commit,head_branch:'main',path:'.github/workflows/ci.yml',event:'push'}]}));
 } else if(args[0]==='run' && args[1]==='download') {
  const dir=args[args.indexOf('--dir')+1],name=args[args.indexOf('--name')+1];fs.mkdirSync(dir,{recursive:true});
  if(name.startsWith('exact-sha-'))fs.copyFileSync(path.join(base,'ignored/receipt.json'),path.join(dir,'site-behavior-lab-static-release-evidence.json'));
@@ -292,7 +302,7 @@ else if(args[0]==='api') {
   a.files = Object.keys(localContents).sort().map(file => ({path:file,bytes:Buffer.byteLength(localContents[file]),sha256:digest(localContents[file])}));
   a.bytes = a.files.reduce((sum,f)=>sum+f.bytes,0); a.manifestSha256=digest(JSON.stringify(a.files));
   await writeFile(path.join(root, "ignored/receipt.json"), JSON.stringify(r));
-  for (const mode of ["duplicate", "signature", "missing", "bytes", "valid"]) {
+  for (const mode of ["other-head", "failed", "superseded", "duplicate", "signature", "missing", "bytes", "valid"]) {
     await writeFile(path.join(root, "ignored/calls"), "");
     const result = spawnSync(process.execPath, ["scripts/deploy-pages.mjs"], { cwd: root, encoding: "utf8", env: {
       ...gitFixtureEnv(), PATH: `${path.join(root,"ignored")}${path.delimiter}${process.env.PATH}`,
@@ -300,13 +310,24 @@ else if(args[0]==='api') {
       FIXTURE_ROOT:root, GITHUB_REPOSITORY:"iAnonymous3000/site-behavior-lab", GITHUB_REF:"refs/heads/production",
       GITHUB_EVENT_NAME:"push", GITHUB_SHA:localCommit, RUNNER_TEMP:path.join(root,"ignored"),
       GITHUB_OUTPUT:path.join(root,"ignored/output"), CLOUDFLARE_API_TOKEN:"fixture-only",
-      DUPLICATE_GATE:mode==="duplicate"?"1":"",
+      GATE:mode, DUPLICATE_GATE:mode==="duplicate"?"1":"",
       MISSING_EXPORT:mode==="missing"?"1":"",
       FAIL_SIGNATURE:mode==="signature"?"1":"", SUBSTITUTE:mode==="bytes"?"1":"",
       SITE_BEHAVIOR_LAB_BUILD_COMMIT:"", CF_PAGES_COMMIT_SHA:""
     }});
-    assert.notEqual(result.status,0);
+    if (mode === "superseded") {
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Skipping superseded production deployment/);
+    } else assert.notEqual(result.status, 0);
     const calls=await readFile(path.join(root,"ignored/calls"),"utf8");
+    if (["other-head", "failed", "superseded"].includes(mode)) {
+      assert.doesNotMatch(calls, /attestation|download/);
+      assert.doesNotMatch(result.stderr, /PROVIDER_BOUNDARY_REACHED/);
+      if (mode !== "superseded") assert.match(result.stderr, /No main CI run has passed every required gate/);
+      if (mode === "failed") assert.match(result.stderr, /run 123 attempt 1: .*failure/);
+      if (mode === "other-head") assert.doesNotMatch(calls, /attempts/);
+      continue;
+    }
     if (mode === "duplicate") {
       assert.match(result.stderr, /run 123 attempt 1: Docker Runtime and Public R2 Smoke: expected exactly one job, found 2/);
       assert.doesNotMatch(calls, /attestation|download/);

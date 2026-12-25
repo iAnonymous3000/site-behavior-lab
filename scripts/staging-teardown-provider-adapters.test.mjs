@@ -2202,6 +2202,7 @@ function cloudflareFixtureAdapter(target, provider) {
     credentials: exactCredentials(),
     sessionId: SESSION_ID,
     fetchImpl: provider.fetch,
+    sleepImpl: async () => undefined,
     persistRaw: async () => undefined,
     apiBaseUrl: "https://api.cloudflare.test"
   });
@@ -4538,13 +4539,15 @@ test("scanner route capture, recheck and immediate GET refuse unsafe or unknown 
 });
 
 test("scanner cleanup refuses route and DNS drift before deleting either component", async () => {
-  for (const [name, mutate] of [
-    ["missing route", (state) => { state.classicWorkerRoutes = []; }],
-    ["route identity", (state) => { state.classicWorkerRoutes[0].id = "4".repeat(32); }],
-    ["route pattern", (state) => { state.classicWorkerRoutes[0].pattern = "other.sitebehavior.org/*"; }],
-    ["route script", (state) => { state.classicWorkerRoutes[0].script = "another-worker"; }],
-    ["missing DNS record", (state) => { state.dnsRecords.delete("dns-scanner"); }],
-    ["DNS data", (state) => { state.dnsRecords.get("dns-scanner").comment = "changed"; }]
+  const missing = "reviewed scanner route id does not match the reviewed target identity";
+  const changed = "DNS records do not match the exact reviewed stable provider state";
+  for (const [name, reason, mutate] of [
+    ["missing route", missing, (state) => { state.classicWorkerRoutes = []; }],
+    ["route identity", missing, (state) => { state.classicWorkerRoutes[0].id = "4".repeat(32); }],
+    ["route pattern", "scanner has an unexpected attached classic route or overlapping route", (state) => { state.classicWorkerRoutes[0].pattern = "other.sitebehavior.org/*"; }],
+    ["route script", "scanner route must match the exact staging pattern, Worker and route id", (state) => { state.classicWorkerRoutes[0].script = "another-worker"; }],
+    ["missing DNS record", changed, (state) => { state.dnsRecords.delete("dns-scanner"); }],
+    ["DNS data", changed, (state) => { state.dnsRecords.get("dns-scanner").comment = "changed"; }]
   ]) {
     const target = targetManifest();
     const dns = target.cloudflare.dns[0];
@@ -4552,13 +4555,20 @@ test("scanner cleanup refuses route and DNS drift before deleting either compone
     const adapter = cloudflareFixtureAdapter(target, provider);
     const before = await adapter.observe(dns.logicalName, { phase: "before" });
     mutate(provider.state);
-    await assert.rejects(adapter.remove(dns.logicalName, before.externalIds), /route|DNS|component/i, name);
+    const message = reason === changed ? `${dns.logicalName} ${reason}` : reason;
+    await assert.rejects(adapter.remove(dns.logicalName, before.externalIds), { message }, name);
     assert.ok(provider.calls.every(({ method }) => method === "GET"), name);
   }
 });
 
 test("route deletion checks the immediate detail, response identity and fresh absence before DNS", async () => {
-  for (const fault of ["changed-detail", "wrong-return-id", "reappeared", "reused-id", "dns-changed"]) {
+  const attached = "scanner still has an attached classic route or its reviewed id was reused";
+  for (const [fault, reason] of [
+    ["changed-detail", "scanner route must match the exact staging pattern, Worker and route id"],
+    ["wrong-return-id", "scanner route deletion result id does not match the reviewed target identity"],
+    ["reappeared", attached], ["reused-id", attached],
+    ["dns-changed", "acquired an unreviewed or changed DNS record before deletion"]
+  ]) {
     const target = targetManifest();
     const dns = target.cloudflare.dns[0];
     const provider = fixtureProvider(target);
@@ -4595,7 +4605,8 @@ test("route deletion checks the immediate detail, response identity and fresh ab
       }
     });
     const before = await adapter.observe(dns.logicalName, { phase: "before" });
-    await assert.rejects(adapter.remove(dns.logicalName, before.externalIds), /route|DNS|identity/i, fault);
+    const message = fault === "dns-changed" ? `${dns.logicalName} ${reason}` : reason;
+    await assert.rejects(adapter.remove(dns.logicalName, before.externalIds), { message }, fault);
     assert.ok(exercised, fault);
     assert.deepEqual(
       provider.calls.filter(({ method }) => method === "DELETE").map(({ url }) => new URL(url).pathname),
@@ -6044,6 +6055,60 @@ test("same-commit capture may remove the exact approved runner with a write toke
   await checkHostedCapture({
     githubSha: COMMIT, runnerPresent: true, registration: "write", expectedTokenScope: "write"
   });
+});
+
+test("teardown checks exact absence even when a provider acknowledges deletion", async () => {
+  for (const [fault, reason] of [
+    ["record", "DNS record DELETE returned 404 but the exact reviewed record remains"],
+    ["domain", "Worker domain is not exactly absent after its deletion response"],
+    ["certificate", "certificate deletion timed out"],
+    ["container", "container deletion timed out"],
+    ["missing", "disappeared before deletion without deletion of its exact associated Worker in this session"]
+  ]) {
+    const target = targetManifest();
+    const isContainer = fault === "container" || fault === "missing";
+    const entry = isContainer ? target.cloudflare.containers[0] : target.cloudflare.dns[fault === "record" ? 0 : 1];
+    if (isContainer) markWorkerTargetAbsent(target.cloudflare.workers[0]);
+    if (fault === "certificate") {
+      entry.certificatePackId = "cert-pack-watch";
+      entry.certificateHosts = [entry.hostname];
+    }
+    const provider = fixtureProvider(target, { certificatePollsBeforeDeleted: 100 });
+    const adapter = cloudflareFixtureAdapter(target, {
+      fetch: async (input, init) => {
+        const url = new URL(input);
+        if (init.method === "DELETE") {
+          if (fault === "record" && url.pathname.includes("/dns_records/")) {
+            return Response.json({ success: false, errors: [{ code: 1000 }], result: null }, { status: 404 });
+          }
+          if ((fault === "domain" && url.pathname.includes("/workers/domains/")) || fault === "container") {
+            return Response.json({ success: true, errors: [], ...(isContainer ? { result: {} } : {}) });
+          }
+        }
+        return provider.fetch(input, init);
+      }
+    });
+    const before = await adapter.observe(entry.logicalName, { phase: "before" });
+    if (fault === "missing") provider.state.containers.delete(entry.applicationId);
+    await assert.rejects(adapter.remove(entry.logicalName, before.externalIds), { message: `${entry.logicalName} ${reason}` }, fault);
+  }
+});
+
+test("staging cleanup refuses to remove a bucket that retains an object after a successful delete response", async () => {
+  const key = "reports/one.json";
+  const { target, bucket, provider, direct } = isolatedBucketFixture("wnam", [stagingObject(key, 1)]);
+  const adapter = cloudflareFixtureAdapter(target, {
+    fetch: (input, init) => {
+      if (init.method === "DELETE" && new URL(input).pathname.startsWith(`${direct}/objects/`)) {
+        return Promise.resolve(Response.json({ success: true, errors: [], result: { key } }));
+      }
+      return provider.fetch(input, init);
+    }
+  });
+  const before = await adapter.observe(bucket.logicalName, { phase: "before" });
+  await assert.rejects(adapter.remove(bucket.logicalName, before.externalIds),
+    { message: `${bucket.logicalName} R2 bucket is not empty after allowlisted deletions` });
+  assert.ok(provider.state.buckets.has(bucket.bucketName));
 });
 
 test("the exact composite adapter tears down all twelve resources with bounded pagination", async () => {
