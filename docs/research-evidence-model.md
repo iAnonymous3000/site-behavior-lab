@@ -1,6 +1,9 @@
 # Repeated effects and detector calibration
 
-> **Removed workflows.** `.github/workflows/aa-study.yml` and `.github/workflows/archive-aa-study.yml` were deleted in commit `2bffb6d1`. The A/A collection lane described below cannot be dispatched until they are restored.
+> **Retired A/A collection.** Commit `2bffb6d1` deleted both workflows.
+> Commit `ac24536e` removed `lib/scan-api.ts`. The old A/A collector and
+> its build config have been retired. A restart requires a reviewed v3
+> driver and workflows. The commands below document the historical design.
 
 Status: the analysis contracts are implemented. Population-effect and detector-
 accuracy claims remain unavailable until the external evidence gates below are
@@ -61,9 +64,9 @@ say `observed-difference` even when its descriptive effects align.
 
 ## Preregistered A/A repeatability studies
 
-The historical process-local A/A driver (`scripts/aa-study-acquire.mjs`)
-records every repeated attempt, including failures and censored runs, in a
-digest-bound ledger. Its reader (`scripts/scanner-fidelity-study-lib.mjs`)
+The retired process-local A/A driver recorded every repeated attempt,
+including failures and censored runs, in a digest-bound ledger. Its reader
+(`scripts/scanner-fidelity-study-lib.mjs`)
 tracks per-target metric spread, third-party-domain Jaccard, AB/BA order
 counts and identity-drift exclusions. Those numbers are descriptive until
 a study declares acceptance thresholds before collecting. The manual v3
@@ -93,6 +96,11 @@ identities. Its digest is the SHA-256 of the canonical file bytes. The attempt
 ledger retains the truthful producer build commit as provenance but A/A v2
 does not require that post-candidate evidence-carrier SHA to equal a
 preregistered build SHA.
+
+The evaluator requires the ledger's own acceptance gate to pass. It
+checks recorded counts, run eligibility and arm order against the attempts.
+The ledger omits domain lists for privacy, so it cannot independently
+reproduce Jaccard values or domain-based exclusions.
 
 `scripts/evaluate-aa-study.mjs` scores a collected ledger against its
 preregistration. It first verifies the ledger's exact closed shape, canonical

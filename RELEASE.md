@@ -1122,9 +1122,11 @@ that commit on the clean `C..S` carrier chain and the producer strictly
 precedes the commit that introduces its evidence. Calibration alone remains
 bound to exact `C`.
 
-`aa-study.yml`, `archive-aa-study.yml` and the scheduled scanner-fidelity
-smoke were removed in commit `2bffb6d1`, so the lane described next cannot be
-dispatched until they are restored.
+**Retired A/A collection.** Commit `2bffb6d1` removed the producer and
+archive workflows and the scheduled fidelity smoke. Commit `ac24536e`
+removed `lib/scan-api.ts`. The obsolete acquisition script and build config
+have been retired too. The following is historical procedure. Collection
+requires a newly reviewed v3 driver and workflows.
 
 A/A evidence has its own governed lane; the scheduled scanner-fidelity smoke
 is not a release evidence producer. Dispatch `aa-study.yml` from protected

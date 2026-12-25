@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { isDeepStrictEqual } from "node:util";
 
 const requireFromHere = createRequire(import.meta.url);
 let sharedCanonicalSerializer;
@@ -151,7 +152,7 @@ function armNames(reportType) {
   return reportType === "comparison" ? ["baseline", "variant"] : ["run"];
 }
 
-function classifyObservation(attempt) {
+function classifyObservation(attempt, domainsRetained) {
   if (attempt.outcome !== "pass") return { ok: false, reason: `attempt-${attempt.outcome}` };
   const observation = attempt.observation;
   if (!isRecord(observation)) return { ok: false, reason: "missing-observation" };
@@ -174,15 +175,17 @@ function classifyObservation(attempt) {
     ) {
       return { ok: false, reason: `${armName}-metrics-incomplete` };
     }
-    if (!Array.isArray(arm.thirdPartyDomains) || arm.thirdPartyDomains.some((entry) => typeof entry !== "string")) {
-      return { ok: false, reason: `${armName}-domains-incomplete` };
-    }
-    // The ledger states this quantity twice: as a count the producer wrote, and
-    // as a set derived from the request array. If those disagree, one of them is
-    // wrong and neither can be scored, so the arm is excluded rather than
-    // silently averaged into an agreement statistic.
-    if (arm.thirdPartyDomains.length !== arm.counts.thirdPartyDomains) {
-      return { ok: false, reason: `${armName}-domain-count-disagrees` };
+    if (domainsRetained) {
+      if (!Array.isArray(arm.thirdPartyDomains) || arm.thirdPartyDomains.some((entry) => typeof entry !== "string")) {
+        return { ok: false, reason: `${armName}-domains-incomplete` };
+      }
+      // The ledger states this quantity twice: as a count the producer wrote, and
+      // as a set derived from the request array. If those disagree, one of them is
+      // wrong and neither can be scored, so the arm is excluded rather than
+      // silently averaged into an agreement statistic.
+      if (arm.thirdPartyDomains.length !== arm.counts.thirdPartyDomains) {
+        return { ok: false, reason: `${armName}-domain-count-disagrees` };
+      }
     }
     if (!validProducerRuntime(arm.producerRuntime)) {
       return { ok: false, reason: `${armName}-producer-runtime-unbound` };
@@ -191,7 +194,11 @@ function classifyObservation(attempt) {
   return { ok: true, observation };
 }
 
-function summarizeArm(arms) {
+function summarizeArm(arms, domainsRetained) {
+  const metrics = Object.fromEntries(
+    METRICS.map((metric) => [metric, metricSummary(arms.map((arm) => arm.counts[metric]))])
+  );
+  if (!domainsRetained) return { metrics };
   const pairwiseJaccard = [];
   for (let left = 0; left < arms.length; left += 1) {
     for (let right = left + 1; right < arms.length; right += 1) {
@@ -204,12 +211,7 @@ function summarizeArm(arms) {
     }
   }
   return {
-    metrics: Object.fromEntries(
-      METRICS.map((metric) => [
-        metric,
-        metricSummary(arms.map((arm) => arm.counts[metric]))
-      ])
-    ),
+    metrics,
     thirdPartyDomainJaccard: {
       min: Math.min(...pairwiseJaccard),
       median: median(pairwiseJaccard)
@@ -224,6 +226,10 @@ function summarizeArm(arms) {
  * in the machine-readable ledger with a reason.
  */
 export function summarizeRepeatability(attempts) {
+  return summarizeAvailableEvidence(attempts, true);
+}
+
+function summarizeAvailableEvidence(attempts, domainsRetained) {
   const byTarget = new Map();
   for (const attempt of attempts) {
     const list = byTarget.get(attempt.url) ?? [];
@@ -237,7 +243,7 @@ export function summarizeRepeatability(attempts) {
     const eligible = [];
     const reasons = new Set();
     for (const attempt of targetAttempts) {
-      const classified = classifyObservation(attempt);
+      const classified = classifyObservation(attempt, domainsRetained);
       if (classified.ok) eligible.push(classified.observation);
       else reasons.add(classified.reason);
     }
@@ -295,7 +301,7 @@ export function summarizeRepeatability(attempts) {
       arms: Object.fromEntries(
         armNames(reportType).map((armName) => [
           armName,
-          summarizeArm(eligible.map((observation) => observation.arms[armName]))
+          summarizeArm(eligible.map((observation) => observation.arms[armName]), domainsRetained)
         ])
       ),
       interventionOrders: {
@@ -881,6 +887,29 @@ function attemptLedgerRepeatabilityIssues(repeatability, issues) {
   }
 }
 
+// The public ledger retains counts and order, but deliberately omits domain
+// inventories. Rebuild the scoreable parts from attempts. A retained target
+// that cannot be reproduced without those inventories is not verifiable.
+function crossCheckRepeatability({ repeatability, attempts }, issues) {
+  const replay = summarizeAvailableEvidence(attempts, false);
+  const available = new Map(replay.targets.map(t => [t.url, t]));
+  const totals = new Map();
+  for (const { url } of attempts) totals.set(url, (totals.get(url) ?? 0) + 1);
+  const mismatch = () => issues.push("ledger.repeatability does not agree with the recorded attempts");
+  if (repeatability.recordedTargets !== totals.size) return mismatch();
+  for (const row of repeatability.excludedTargets) {
+    if (row.recordedRuns !== totals.get(row.url) || row.eligibleRuns > row.recordedRuns) return mismatch();
+    totals.delete(row.url);
+  }
+  for (const row of repeatability.targets) {
+    const expected = available.get(row.url);
+    if (!expected || !totals.delete(row.url)) return mismatch();
+    const arms = Object.fromEntries(armNames(row.reportType).map(name => [name, { metrics: row.arms[name].metrics }]));
+    if (!isDeepStrictEqual({ ...row, arms }, expected)) return mismatch();
+  }
+  if (totals.size) mismatch();
+}
+
 /**
  * Strictly validate the public scanner-fidelity ledger. Generic health runs
  * may predate a measurement candidate and therefore carry a literal null
@@ -1113,6 +1142,7 @@ export function scannerFidelityAttemptLedgerIssues(
   }
 
   attemptLedgerRepeatabilityIssues(ledger.repeatability, issues);
+  if (issues.length === 0) crossCheckRepeatability(ledger, issues);
 
   const acceptance = ledger.acceptance;
   if (

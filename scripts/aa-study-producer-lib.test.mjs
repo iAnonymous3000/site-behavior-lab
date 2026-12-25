@@ -30,6 +30,7 @@ import {
 import { evaluateAaStudy } from "./aa-study-lib.mjs";
 import {
   buildAttemptLedger,
+  scannerFidelityAttemptLedgerDigest,
   sha256Hex
 } from "./scanner-fidelity-study-lib.mjs";
 
@@ -122,14 +123,13 @@ function observation() {
   };
 }
 
-function artifactFixture() {
-  const pre = preregistration();
-  const preText = canonicalAaJson(pre);
-  const attempts = [1, 2].map((repetition) => ({
+function studyInputs({ repetitions = 2, lastFails = false } = {}) {
+  const pre = preregistration({ repetitionsPerTarget: repetitions });
+  const attempts = Array.from({ length: repetitions }, (_, i) => i + 1).map((repetition) => ({
     url: "https://one.example/",
     shape: "aa",
     repetition,
-    outcome: "pass",
+    outcome: lastFails && repetition === repetitions ? "invariant-failure" : "pass",
     reason: null,
     censoredFamilies: [],
     observation: observation()
@@ -145,7 +145,7 @@ function artifactFixture() {
     shardIndex: 0,
     shardCount: 1,
     conditions: pre.conditions,
-    repetitions: 2,
+    repetitions,
     selectedTargets: 1,
     attempts,
     acceptanceThresholds: {
@@ -163,12 +163,48 @@ function artifactFixture() {
       }
     }
   });
-  const evaluation = evaluateAaStudy({
-    preregistration: pre,
-    targetFrame: TARGET_FRAME,
-    targetFrameText: TARGET_FRAME_TEXT,
-    ledger
-  });
+  return { preregistration: pre, targetFrame: TARGET_FRAME, targetFrameText: TARGET_FRAME_TEXT, ledger };
+}
+
+test("no A/A pass over a failed ledger even when three good runs meet the spread thresholds", () => {
+  const inputs = studyInputs({ repetitions: 4, lastFails: true });
+  assert.equal(inputs.ledger.acceptance.outcome, "fail");
+  const evaluation = evaluateAaStudy(inputs);
+  assert.equal(evaluation.status, "fail", JSON.stringify(evaluation.issues));
+  assert.deepEqual(evaluation.checks.filter(c => !c.ok).map(c => c.id), ["ledger-acceptance"]);
+  assert.match(evaluation.checks.find(c => !c.ok).detail, /invariant/);
+});
+
+test("consistent hashes cannot substitute for reconstructing eligible counts and spreads", () => {
+  for (const change of [
+    (t) => { t.eligibleRuns += 1; },
+    (t) => { t.arms.run.metrics.totalRequests.median = 12; },
+    (t) => { t.interventionOrders.AB = 1; },
+    (_, ledger) => {
+      for (const attempt of ledger.attempts) {
+        attempt.outcome = "scan-failure";
+        attempt.observation = null;
+      }
+    },
+    (_, ledger) => { ledger.attempts[1].observation.arms.run.counts.totalRequests = 900; },
+    (_, ledger) => { ledger.attempts[1].observation.arms.run.requestOutcome = "censored"; },
+    (t, ledger) => { ledger.repeatability.targets.push(t); ledger.repeatability.eligibleTargets += 1; }
+  ]) {
+    const inputs = studyInputs();
+    const { ledger } = inputs;
+    change(ledger.repeatability.targets[0], ledger);
+    ledger.receiptDigest = scannerFidelityAttemptLedgerDigest(ledger);
+    const evaluation = evaluateAaStudy(inputs);
+    assert.equal(evaluation.status, "invalid");
+    assert.match(evaluation.issues.join(" "), /repeatability|attempts/);
+  }
+});
+
+function artifactFixture() {
+  const inputs = studyInputs();
+  const { preregistration: pre, ledger } = inputs;
+  const preText = canonicalAaJson(pre);
+  const evaluation = evaluateAaStudy(inputs);
   assert.equal(evaluation.status, "pass");
   return createAaArtifact({
     studyId: STUDY,
@@ -460,22 +496,10 @@ test("binding update enumerates ledger, evaluation, receipt, and bundle exactly 
   }));
 
 // The aa-study.yml and archive-aa-study.yml workflows were removed in 2bffb6d1; their contract assertions went with them.
-test("the acquisition script scans in process in a deterministic arm order inside its collection window, and the archive script verifies SLSA provenance and denies self-hosted runners", () => {
-  const acquisition = readFileSync(
-    path.join(process.cwd(), "scripts", "aa-study-acquire.mjs"),
-    "utf8"
-  );
+test("the A/A archive reader checks provenance and denies self-hosted verifiers", () => {
   const archiveScript = readFileSync(
     path.join(process.cwd(), "scripts", "aa-study-archive.mjs"),
     "utf8"
-  );
-  assert.match(acquisition, /executePreparedScan/);
-  assert.match(acquisition, /drawComparisonFirstArm:\s*\(\)\s*=>\s*\n?\s*aaComparisonFirstArm\(repetition\)/);
-  assert.doesNotMatch(acquisition, /\bfetch\s*\(|\blisten\s*\(|Math\.random|randomBytes/);
-  const start = acquisition.indexOf("const collectionStartedAt");
-  assert.ok(
-    start >= 0 && start < acquisition.indexOf("for (const site of sites)"),
-    "the real collection window must start before the first target visit"
   );
   assert.match(archiveScript, /ensure-gh-attestation-verifier\.mjs/);
   assert.match(archiveScript, /--deny-self-hosted-runners/);

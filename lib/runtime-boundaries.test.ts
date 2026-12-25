@@ -292,8 +292,7 @@ test("no public module names the investigation seam, its mark or anything its mo
     "lib/scan-report-v2-runtime-builder.ts",
     "scripts/v1-qualification-acquire.mjs",
     "scripts/repeatability-run.mjs",
-    "scripts/calibration-study-acquire.mjs",
-    "scripts/aa-study-acquire.mjs"
+    "scripts/calibration-study-acquire.mjs"
   ]) {
     assert.ok(sources.includes(caller), `${caller} could not be located`);
   }

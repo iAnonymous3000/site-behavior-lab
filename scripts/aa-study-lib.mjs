@@ -19,6 +19,7 @@
 // frame and input identity, repeated scans agreed this well", nothing more.
 import {
   METRICS,
+  SCANNER_FIDELITY_LEDGER_VERSION,
   canonicalize,
   scannerFidelityAttemptLedgerIssues,
   sha256Hex
@@ -336,7 +337,7 @@ export function evaluateAaStudy({
     requireMeasurementIdentityDigest: true
   });
   const ledgerUsable = ledgerIssues.length === 0;
-  check("ledger-shape", ledgerUsable, "the collected artifact must be a v3 fidelity attempt ledger");
+  check("ledger-shape", ledgerUsable, `the collected artifact must be a scanner-fidelity attempt ledger v${SCANNER_FIDELITY_LEDGER_VERSION}`);
   if (!ledgerUsable) {
     return {
       kind: AA_EVALUATION_KIND,
@@ -414,6 +415,11 @@ export function evaluateAaStudy({
   );
 
   const bindingViolated = checks.some((entry) => !entry.ok);
+  check(
+    "ledger-acceptance",
+    ledger.acceptance.outcome === "pass",
+    ledger.acceptance.reasons.join("; ") || `ledger acceptance: ${ledger.acceptance.outcome}`
+  );
   const thresholds = preregistration.thresholds;
   const repeatability = ledger.repeatability;
   const targets = Array.isArray(repeatability.targets) ? repeatability.targets : [];
@@ -493,6 +499,7 @@ export function evaluateAaStudy({
     inference: {
       scope: "recorded-attempts-only",
       caveats: [
+        "Metric spreads use retained counts. The producer computes domain Jaccard before discarding domain lists, so the ledger alone cannot reproduce that statistic.",
         "A passing study describes agreement between repeated automated visits on the preregistered frame and measurement identity; it is not a population estimate and not evidence about any single site's behavior."
       ]
     }

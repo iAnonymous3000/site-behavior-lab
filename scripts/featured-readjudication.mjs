@@ -109,7 +109,7 @@ function optionalSummary(file) {
   } catch {
     // The outcome artifact must still exist when acquisition failed before it
     // could write diagnostics. Missing/malformed evidence becomes the closed
-    // navigation-incomplete outcome for every unproven domain.
+    // not-attempted outcome for every unproven domain.
     return null;
   }
 }
