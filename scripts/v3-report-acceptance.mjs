@@ -278,14 +278,38 @@ export async function assertV3ReportAcceptance(browser, baseUrl) {
       await serverPrint.setContent(html);
       checkMeaning(await pdfText(await serverPrint.pdf({ format: "A4" })), id, "server PDF template");
 
-      // Leave room for the coverage heading but not the whole section.
-      // A detached digest on a final sheet loses the limits it belongs with.
-      const pressure = ".comparisons { break-before: page; min-height: 240mm; }";
-      await serverPrint.setContent(html.replace("</style>", pressure + "</style>"));
-      const sheets = (await pdfText(await serverPrint.pdf({ format: "A4" }))).split("\n");
-      const finalSheet = sheets.at(-1).replace(/\s/g, "");
-      assert.ok(sheets.length >= 3 && finalSheet.includes("CheckCoverage&MeasurementScope"));
-      assert.ok(finalSheet.includes("CanonicalSHA-256:" + reportV3Digest(projected)));
+      // Baseline coverage precedes the comparisons. The last visit's own
+      // limits must stay with both hashes, even when the footer alone would
+      // overflow. Check the printed pages, independently of the HTML grouping.
+      async function pressurePrint(source, pressure, digest, heading, detail) {
+        await serverPrint.setContent(source.replace("</style>", pressure + "</style>"));
+        const sheets = (await pdfText(await serverPrint.pdf({ format: "A4" })))
+          .split("\n").map(sheet => sheet.replace(/\s/g, ""));
+        const last = sheets.at(-1);
+        for (const phrase of [heading, detail, "Missingobservationscannotestablishabsence",
+          "PublicJSON.CanonicalSHA-256:" + digest, "Redactedsourcereport.CanonicalSHA-256:" + digest]) {
+          assert.ok(last.includes(phrase), `Final PDF sheet missing ${phrase} under ${pressure}`);
+        }
+        assert.equal(sheets.join("").match(/CanonicalSHA-256:/g)?.length, 2);
+        return sheets;
+      }
+      for (const pressure of [
+        ".comparisons { break-before: page; min-height: 240mm; }",
+        ".other:last-of-type { break-before: page; } .other:last-of-type .hl-list { min-height: 160mm; }"
+      ]) {
+        const sheets = await pressurePrint(html, pressure, reportV3Digest(projected),
+          "Visit3checkcoverage", "theconsentcheckdidnotrunduringthisvisit");
+        assert.ok(sheets.length >= 3);
+        assert.match(sheets.join(""), /BaselineCheckCoverage&MeasurementScope.*Visitcomparisons.*Visit2checkcoverage.*cookierecordinglimit.*Visit3checkcoverage/);
+      }
+
+      const single = { ...reopened, comparisonArms: [], comparisons: [] };
+      assert.deepEqual(load("schema").validateScanReportV3(single), []);
+      const oneVisit = load("pdf/browser-rendering-pdf").renderReportV3PrintHtml(single);
+      const solo = await pressurePrint(oneVisit, ".hl-list { break-before: page; min-height: 193mm; }",
+        reportV3Digest(single), "CheckCoverage&MeasurementScope", "Typingwasdisabledforthisvisit");
+      assert.ok(solo.length >= 2);
+      assert.doesNotMatch(solo.join(""), /Visitcomparisons|Visit2checkcoverage/);
     } finally {
       await serverPrint.close();
     }

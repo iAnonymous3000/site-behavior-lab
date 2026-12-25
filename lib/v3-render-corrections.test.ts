@@ -3420,6 +3420,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // v28 qualifies unconfirmed socket attempts, covered separately in v3-count-confidence.
   // v29 identifies uncertain consent and policy searches on older visits.
   // v30 omits ambiguous default pixel events and distinguishes missing event names.
+  // v31 keeps each coverage heading with its visit and the footer with the last block.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3449,7 +3450,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "b0a14ffde8c6e0a2d988f4d2c97e167f4e71363b544e18c34254ab4be1ce807c",
     v28: "b0a14ffde8c6e0a2d988f4d2c97e167f4e71363b544e18c34254ab4be1ce807c",
     v29: "680f296328adb4bf6129a7ab5ffce9fbc24138b88c30aeae5c2597ce9c7040e2",
-    v30: "680f296328adb4bf6129a7ab5ffce9fbc24138b88c30aeae5c2597ce9c7040e2"
+    v30: "680f296328adb4bf6129a7ab5ffce9fbc24138b88c30aeae5c2597ce9c7040e2",
+    v31: "654472fffa8b091dc0a16482aa20a932864217c0d815984644ead32d9ae4cdee"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3478,7 +3480,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "bae72c093e2668dd8e09b3dcdfe6a00418ec6ea32075df1581e01cc003aa360b",
     v28: "bae72c093e2668dd8e09b3dcdfe6a00418ec6ea32075df1581e01cc003aa360b",
     v29: "67d35ffc169fa17f0e531902efde36491a34b996ae125292e509416294b58df8",
-    v30: "67d35ffc169fa17f0e531902efde36491a34b996ae125292e509416294b58df8"
+    v30: "67d35ffc169fa17f0e531902efde36491a34b996ae125292e509416294b58df8",
+    v31: "3fd626ade40e65fc15d1c71a7254593759b7298a716e0b00c218d66ce61e7738"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
@@ -3505,7 +3508,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "bb451631b940ca2648364b2e953d27b980808e8120f33163322047fe144d629f",
     v28: "bb451631b940ca2648364b2e953d27b980808e8120f33163322047fe144d629f",
     v29: "0d24952c4aaef83dc8d2d95fae59ae3b8cf4be8cb8352e35eac47817cff4cd33",
-    v30: "0d24952c4aaef83dc8d2d95fae59ae3b8cf4be8cb8352e35eac47817cff4cd33"
+    v30: "0d24952c4aaef83dc8d2d95fae59ae3b8cf4be8cb8352e35eac47817cff4cd33",
+    v31: "a378dbc53cd9a7a3e1220294a90d5a3499ee0c7b0804f46d26613736663e8b5d"
   };
   const PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION: Record<string, string> = {
     v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
@@ -3527,7 +3531,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "e10e4072b43d5011921f32e66449e40692110b0951c93ac2c02ebcbe66030355",
     v28: "e10e4072b43d5011921f32e66449e40692110b0951c93ac2c02ebcbe66030355",
     v29: "4c85e67ba279c2cd1d4c392359194eb98204e95a6ae5fb3dd65f03304dbad957",
-    v30: "4c85e67ba279c2cd1d4c392359194eb98204e95a6ae5fb3dd65f03304dbad957"
+    v30: "4c85e67ba279c2cd1d4c392359194eb98204e95a6ae5fb3dd65f03304dbad957",
+    v31: "d441f9be5e830134ac5017abf9858dea9ae916605c8a4af47c4885ff58c19c2e"
   };
   const PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
@@ -3548,7 +3553,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "74ca32d6b5fff5063ec349001f874b168ad51cce6a62b87e10d6979bd7941a29",
     v28: "74ca32d6b5fff5063ec349001f874b168ad51cce6a62b87e10d6979bd7941a29",
     v29: "c1e6721dd42f769b10ab01c81d161bc7232c5803a97becc93bf48ffa269ac735",
-    v30: "c1e6721dd42f769b10ab01c81d161bc7232c5803a97becc93bf48ffa269ac735"
+    v30: "c1e6721dd42f769b10ab01c81d161bc7232c5803a97becc93bf48ffa269ac735",
+    v31: "19bd46139fc796fdbc1a446827df0568d4ccd09e06917d1560229a71c1ba55b9"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
@@ -3573,7 +3579,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "fceda741d86304a29470c1a728cc1c170aa83758a15371aac884b674d9ba0f4b",
     v28: "fceda741d86304a29470c1a728cc1c170aa83758a15371aac884b674d9ba0f4b",
     v29: "4afaa889668fc8522eb14e8334be88919c69528eae5d17e6df568768d2448077",
-    v30: "4afaa889668fc8522eb14e8334be88919c69528eae5d17e6df568768d2448077"
+    v30: "4afaa889668fc8522eb14e8334be88919c69528eae5d17e6df568768d2448077",
+    v31: "a88a750784f60f920ede944ca5965279fbf24989a51fcd2084a47b1c951f8938"
   };
   const PINNED_DISABLED_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v17: "aa7402012822d05b49e88a717d05e5eaadf0a9905a6ab0c2b06350c30a1950aa",
@@ -3589,7 +3596,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3",
     v28: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3",
     v29: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3",
-    v30: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3"
+    v30: "217b7bef2126909b2d6dd500d7a226a172381b13843d2b0badd9d2d73fd969a3",
+    v31: "4e1f4fd053688a1b69f687afbdbc0df3cc72dd13bb7529296b297631b6d8412c"
   };
   const PINNED_EVENT_LIMIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v18: "180551c163978ef98c829cbb9578fff9c3c7e8165a446e52decbbcfe4847803b",
@@ -3604,7 +3612,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a",
     v28: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a",
     v29: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a",
-    v30: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a"
+    v30: "f1f7e5e443fdde672c4d09ce7e51d63073de91092078252c0091cfbe7704758a",
+    v31: "33f374e484860957cf90ff0bd2bbef40781c3ebc50adbba4a708747d21a088a3"
   };
   const PINNED_POLICY_PDF_HTML_BY_VERSION: Record<string, string> = {
     v25: "c6e76d0bc58dce3ba44f0e3bcc847acfad648ac381216dc06c981ba08292d4df",
@@ -3612,10 +3621,12 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v27: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4",
     v28: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4",
     v29: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4",
-    v30: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4"
+    v30: "901f5fb6d52719b2dd1168783067250717d399032c5ff1f81571528572e958b4",
+    v31: "1d70a383bbdf5b8ad87abb7601ea51e5b5bddee0c15df309324dc53a15dfdd0c"
   };
   const PINNED_PIXEL_PDF_HTML_BY_VERSION: Record<string, string> = {
-    v30: "d8b8a599faf08125c9e2d660f1c6b7f0ce73623c8b1fc86d7b2f8a4a03af697d"
+    v30: "d8b8a599faf08125c9e2d660f1c6b7f0ce73623c8b1fc86d7b2f8a4a03af697d",
+    v31: "5695babcee2a00bbf03d9f0643b900bbd6bcac3f2bc2fc2bbcfcafe04ec96596"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.

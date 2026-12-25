@@ -155,13 +155,11 @@ function coverageForVisit(arm: ScanArmV3, version: string, comparison = false) {
     ? `<p>All ${Object.keys(arm.probes).length} checks reported complete coverage for this visit.</p>` : "";
   return {
     consentCardValue,
-    html: `<div class="coverage">
-    <p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
+    html: `<p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
     ${storageNote ? `<p>${esc(storageNote)}</p>` : ""}
     <p>${esc(typingSummaryV3(arm, keystrokeCoverageLine))}</p>
     ${scroll ? `<p>${scroll}</p>` : ""}
-    ${nonCompleteProbes ? `<ul>${nonCompleteProbes}</ul>` : summary}
-    </div>`
+    ${nonCompleteProbes ? `<ul>${nonCompleteProbes}</ul>` : summary}`
   };
 }
 
@@ -188,15 +186,33 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotStoredReport
   const excerpts = policyExcerptsV3(arm);
   const version = report.provenance.scannerVersion;
   const baseline = coverageForVisit(arm, version);
+  const footer = `<footer>
+  <p>${esc(SITE_SCOPE_CAVEAT)} Missing observations cannot establish absence or compliance.</p>
+  ${REPORT_USE_PARAGRAPH ? `<p>${esc(REPORT_USE_PARAGRAPH)}</p>` : ""}
+  ${availability(report, expiresAt)}
+      Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
+      Public JSON. Canonical SHA-256: ${esc(publicDigest)}.
+      Redacted source report. Canonical SHA-256: ${esc(digest)}.
+      These hashes cover canonical JSON. File formatting can change the byte hash.
+      The report omits cookie values, storage values and URL query strings.
+</footer>`;
+  // Keep each heading with its limits. Group the hashes with the final
+  // visit so the printer can move them together when they fit on one page.
+  function coverageBlock(visit: number, content: string): string {
+    const heading = visit === 1
+      ? `<h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>`
+      : `<h3>Visit ${visit} check coverage</h3>`;
+    const last = visit === comparison.rows.length + 1;
+    return `<div class="coverage">${heading}${content}${last ? footer : ""}</div>`;
+  }
   const additionalVisits = comparison.rows.map(({ arm: other, heading }, index) => {
     const highlights = buildReportHighlightsV3(other, report.canonicalDomain, undefined,
       report.provenance.engineVersions.entityCatalogDigest);
-    return `<section class="other">
+    return `<div class="other">
       <h2>${esc(heading)} · Findings</h2>
       <ul class="hl-list">${findingList(other, highlights)}</ul>
-      <h3>Visit ${index + 2} check coverage</h3>
-      ${coverageForVisit(other, version, true).html}
-    </section>`;
+      ${coverageBlock(index + 2, coverageForVisit(other, version, true).html)}
+    </div>`;
   }).join("");
 
   const network = armCountDisplayV3(arm, "network");
@@ -312,21 +328,9 @@ ${report.provenance.pageIdentityReduced ? "<p>The stored address omits parts of 
 <p>These passages describe the policy. This visit cannot establish compliance.</p>
   <ul>${excerpts.map((quote) => `<li>“${esc(quote)}”</li>`).join("")}</ul>` : ""}
 
-    <h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>
-${baseline.html}
+${coverageBlock(1, baseline.html)}
 ${renderVisitComparisonsHtmlV3(comparison, esc)}
 ${additionalVisits}
-
-<footer>
-  <p>${esc(SITE_SCOPE_CAVEAT)} Missing observations cannot establish absence or compliance.</p>
-  ${REPORT_USE_PARAGRAPH ? `<p>${esc(REPORT_USE_PARAGRAPH)}</p>` : ""}
-  ${availability(report, expiresAt)}
-      Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
-      Public JSON. Canonical SHA-256: ${esc(publicDigest)}.
-      Redacted source report. Canonical SHA-256: ${esc(digest)}.
-      These hashes cover canonical JSON. File formatting can change the byte hash.
-      The report omits cookie values, storage values and URL query strings.
-</footer>
 </body>
 </html>`;
 }
