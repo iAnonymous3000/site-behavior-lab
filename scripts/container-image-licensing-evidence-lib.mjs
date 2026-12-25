@@ -113,7 +113,8 @@ function legalEvidenceRefs(ledger) {
       }
     }
   }
-  return [...new Set(refs)].sort((left, right) => left.localeCompare(right));
+  // A receipt built in one locale must verify in any other locale.
+  return [...new Set(refs)].sort();
 }
 
 function legalEvidenceBindings(ledger) {

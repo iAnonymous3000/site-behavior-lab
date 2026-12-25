@@ -52,6 +52,7 @@ async function containerDependencies(rootDir) {
     )
   ]);
   return {
+    repositoryRoot: rootDir,
     inventory: JSON.parse(inventoryBytes),
     ledger: JSON.parse(ledgerBytes),
     inventoryBytes,

@@ -1446,6 +1446,6 @@ blob with that digest at the exact candidate commit. An untracked, post-candidat
 or missing working-tree file is refused. The receipt enumerates
 the complete canonical legal-evidence set, including every candidate-resident
 repository path, and exposes the set digest as a scalar validator binding.
-`repositoryRoot` is
-mandatory so evaluating another checkout can never fall back to the process
-working directory.
+The validator requires an explicit `repositoryRoot`. Run the standalone
+verifier from the root of the candidate checkout. It uses that same root
+for the inventory, ledger, repository files and Git objects.
