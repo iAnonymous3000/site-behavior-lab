@@ -1,3 +1,4 @@
+import { EARLIER_CANVAS_LIMIT } from "../canvas-evidence";
 import { PUBLISHED_CATALOG_DIGEST_V3 } from "./published-catalog";
 import { CATALOG_F4D55DB5_DIGEST } from "./catalog-f4d55db5";
 import { partyKey } from "../domain-utils";
@@ -22,6 +23,9 @@ export function readerNoticesV3(report: ScanReportV3): string[] {
     if (isPreV333ScannerVersionV3(scannerVersion) && arm.fingerprinting.some(f =>
         f.kind === "canvas" || f.kind === "webgl" || f.kind === "audio")) {
       notices.add("Earlier graphics and audio checks could combine calls separated by a reset or made on different contexts. These are matches under the earlier rules. The recorded totals cannot establish a match under the current rules.");
+    }
+    if (isPreV333ScannerVersionV3(scannerVersion) && arm.fingerprinting.some(f => f.kind === "canvas")) {
+      notices.add(EARLIER_CANVAS_LIMIT);
     }
     if (isPreV333ScannerVersionV3(scannerVersion) && arm.beacons.some(b => b.format === "google-ads" &&
         (!b.complete || b.identifierCategories?.includes("email")))) {

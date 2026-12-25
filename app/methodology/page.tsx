@@ -493,7 +493,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             audio, WebGPU, high-entropy client hints, DOM font enumeration, page-wide DOM observation of the kind
             session-replay scripts use, WebRTC, and attempted script writes to{" "}
             <code>document.cookie</code>, with the realm that made the call and the domain of the calling script
-            where the call stack named one. The font check looks for at least ten distinct primary font
+            when the event log supports attribution. Canvas font detection needs at least eight
+            measurements with four distinct font settings and a text sample. A script domain is named
+            only when the log shows 20 distinct settings for that domain. The separate{" "}
+            <code>document.fonts.check</code> rule looks for at least ten distinct primary font
             families checked by a single script in one context. Changing only the font size does not add a
             family. A match cannot establish the purpose of the calls.
             From <code>sbl-v3.33.0</code>, canvas text must precede a qualifying read. The WebGL rule needs

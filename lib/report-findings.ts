@@ -2178,14 +2178,14 @@ export function buildFindings(
           // whose numbers no longer said which heuristic they belonged to.
           sentenceSequence(
             [...highEntropyDetections, ...singleSignalWebglDetections].map(
-              (detection) => `${detectionLabel(detection)}: ${detectionEvidence(detection)}.`
+              (detection) => `${detectionLabel(detection)}: ${detectionEvidence(detection, run.detectors).replace(/\.$/, "")}.`
             ),
             // The detail promises the single-signal entry is listed here.
             4 + singleSignalWebglDetections.length,
             (count) => `Plus ${plural(count, "other detection")}.`
           )
         : singleSignalWebglOnly
-          ? humanList(singleSignalWebglDetections.map(detectionEvidence), 4)
+          ? humanList(singleSignalWebglDetections.map(d => detectionEvidence(d, run.detectors)), 4)
         : fingerprintEventEvidence,
     claim: findingClaim(
       facts,

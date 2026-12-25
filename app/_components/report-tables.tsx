@@ -1258,7 +1258,7 @@ function FingerprintList({
           />
           <span>
             {detectionLabel(detection)}
-            <small>{detectionEvidenceForRun(facts.run.evidence, detection)}</small>
+            <small>{detectionEvidenceForRun(facts.run.evidence, detection, facts.run.detectors)}</small>
           </span>
         </div>
       ))}

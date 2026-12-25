@@ -63,6 +63,12 @@ const PAGE_ONLY_V1_SHAPE =
 
 const OBSERVER_VERSION = /^fingerprint-observer@([1-9]\d*)$/;
 
+export function countedClearedCanvasText(detectors: RunView["detectors"]): boolean {
+  if (detectors === null) return true; // Legacy v1.
+  const version = detectors["fingerprint-heuristics"]?.version ?? "";
+  return Number(OBSERVER_VERSION.exec(version)?.[1]) < 16;
+}
+
 export function fingerprintWorkerScope(run: Pick<RunView, "detectors" | "conditions">): FingerprintWorkerScope {
   if (run.detectors !== null) {
     const version = run.detectors["fingerprint-heuristics"]?.version ?? "";

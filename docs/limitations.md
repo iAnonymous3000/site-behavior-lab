@@ -317,6 +317,10 @@ can reflect reuse across frames. Earlier positive transfers still count.
   a canvas must have at least ten distinct text code points when it is
   read at 16 by 16 or larger. We discard pending text on observed dimension
   assignments, reset, bitmap transfer or an untransformed full clear.
+  The earlier rule counted text cleared before the read, so a routine emoji
+  support check could match. Earlier counts use UTF-16 units. A single
+  character can use two units. The recorded maxima can come from different
+  canvases. Neither the drawn text nor the purpose of the script is known.
   This is a call history. It cannot establish which pixels still contain
   text. Clipping, transforms, attribute changes and copying between
   drawing surfaces can make it miss work or overcount.
@@ -338,6 +342,8 @@ can reflect reuse across frames. Earlier positive transfers still count.
   matching contexts. The scanner lists a script domain separately when its
   log shows at least 20 distinct font settings for that domain. Other scripts
   can contribute to the measurement count even when just one domain is listed.
+  A read after `drawImage` can have no named script, even when the observer
+  traced the copied drawing to a canvas with text.
 - **Client Hints attribution.** From `sbl-v3.27.0`, a call to
   `getHighEntropyValues` qualifies once if its array contains at least one
   recognized high-entropy name. Only qualifying calls contribute to `count`,

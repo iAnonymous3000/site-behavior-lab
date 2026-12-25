@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mergeReferenceFingerprintDetectionsV3 } from "./v3/probes/fingerprint-probe";
 import type { FingerprintDetectionV3, ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
 import { evaluateFailOnRulesV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
@@ -646,4 +647,39 @@ test("an inspector download failure keeps the selected report open and can retry
   await toggle("Close investigation");
   assert.doesNotMatch(view.render(), /Recovered inspector/);
   assert.equal(loads, 2);
+});
+
+test("earlier canvas matches retain counts, attribution and the cleared-text limitation", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.fingerprinting = [{
+    kind: "canvas", count: 1, apis: ["getImageData"], scriptDomains: ["widget.example"], realms: ["main"],
+    evidence: { maxDistinctTextCharacters: 17, maxTextWriteCalls: 7 }
+  }];
+  report.provenance.scannerVersion = "sbl-v3.32.0";
+  for (const text of [render(report, "privacy-signals"),
+    reportToSarifV3(report).runs[0].results.find(row => row.properties?.kind === "canvas")!.message.text]) {
+    assert.match(text, /17 distinct UTF-16 units/);
+    assert.match(text, /7 text draws/);
+    assert.match(text, /emoji support check/);
+    assert.match(text, /widget\.example/);
+  }
+  report.provenance.scannerVersion = "sbl-v3.33.0";
+  const html = render(report, "privacy-signals");
+  assert.match(html, /17 distinct code points/);
+  assert.doesNotMatch(html, /emoji support check/);
+});
+
+test("canvas font detection and attribution have separate thresholds", () => {
+  for (const n of [4, 19, 20]) {
+    const calls = Math.max(n, 8);
+    const [row] = mergeReferenceFingerprintDetectionsV3([{
+      kind: "canvas-font-fingerprinting", count: 1, heuristic: "canvas-font-probing-v1",
+      evidence: { measureTextCalls: calls, maxDistinctFonts: n, maxDistinctTextSamples: 1, maxTextLength: 3 }
+    }], Array.from({ length: calls }, (_, i) => ({
+      api: "canvas2d.measureText", realm: "main", scriptDomain: "widget.example",
+      detail: { font: "12px sample" + (i % n) }
+    })));
+    assert.equal(row.evidence.measureTextCalls, calls);
+    assert.deepEqual(row.scriptDomains, n === 20 ? ["widget.example"] : []);
+  }
 });

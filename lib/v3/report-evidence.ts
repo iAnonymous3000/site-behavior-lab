@@ -1,8 +1,10 @@
+import { canvasTextCounts } from "../canvas-evidence";
 import { checkedConsentSignalsV3 } from "./probes/consent-probe";
 import {
   isConsentClickTimeUnavailableV3,
   isPreV36ScannerVersionV3,
   isPreV327ScannerVersionV3,
+  isPreV333ScannerVersionV3,
   type ConsentSummaryV3,
   type FingerprintDetectionV3,
   type ScanArmV3
@@ -16,7 +18,7 @@ export const FINGERPRINT_COUNT_SCOPE_V3 =
 
 // The reference observer counts matching canvases or contexts. Only the
 // individual method counters describe calls. Older reports can lack them.
-function fingerprintActivity({ kind, count, evidence }: FingerprintDetectionV3): string[] {
+function fingerprintActivity({ kind, count, evidence }: FingerprintDetectionV3, earlier: boolean): string[] {
   const matches = `${count} ${count === 1 ? "match" : "matches"}`;
   function calls(value: number, method: string): string {
     return `${value} ${method} call${value === 1 ? "" : "s"}`;
@@ -30,7 +32,8 @@ function fingerprintActivity({ kind, count, evidence }: FingerprintDetectionV3):
   }
   switch (kind) {
     case "canvas":
-      return [`${count} matching ${count === 1 ? "canvas" : "canvases"}`];
+      return [`${count} matching ${count === 1 ? "canvas" : "canvases"}`,
+        ...canvasTextCounts(evidence.maxDistinctTextCharacters, evidence.maxTextWriteCalls, earlier)];
     case "canvas-font":
       return withCounters(["measureText", evidence.measureTextCalls]);
     case "webgl":
@@ -71,7 +74,7 @@ export function describeFingerprintEvidenceV3(fp: FingerprintDetectionV3, scanne
       scriptDomains: []
     };
   }
-  return { activity: fingerprintActivity(fp), realms: fp.realms, scriptDomains: fp.scriptDomains };
+  return { activity: fingerprintActivity(fp, isPreV333ScannerVersionV3(scannerVersion)), realms: fp.realms, scriptDomains: fp.scriptDomains };
 }
 
 /** The location of a control does not establish activation or consent. */

@@ -1,4 +1,6 @@
-
+import { canvasTextCounts, EARLIER_CANVAS_LIMIT } from "./canvas-evidence";
+import { countedClearedCanvasText } from "./fingerprint-worker-scope";
+import type { RunView } from "./scan-report-views";
 import { isSafeInlineScreenshotDataUri } from "./inline-screenshot";
 import {
   PAGE_SUBJECT_CAPTURE_LOSS_DETAIL,
@@ -630,9 +632,13 @@ export function detectionLabel(detection: FingerprintDetectionSummary): string {
 }
 
 /** One-line evidence summary for a behavioral fingerprinting detection. */
-export function detectionEvidence(detection: FingerprintDetectionSummary): string {
+export function detectionEvidence(detection: FingerprintDetectionSummary, detectors: RunView["detectors"] = null): string {
   if (detection.kind === "canvas-fingerprinting") {
-    return `${plural(detection.count, "canvas", "canvases")} matched; reads: ${humanList(detection.evidence.readApis)}`;
+    const earlier = countedClearedCanvasText(detectors);
+    const { readApis, maxDistinctTextCharacters, maxTextWriteCalls } = detection.evidence;
+    const counts = canvasTextCounts(maxDistinctTextCharacters, maxTextWriteCalls, earlier);
+    const label = `${plural(detection.count, "canvas", "canvases")} matched on ${humanList(readApis)}`;
+    return [label, ...counts].join(", ") + (earlier ? ". " + EARLIER_CANVAS_LIMIT : "");
   }
 
   if (detection.kind === "canvas-font-fingerprinting") {
@@ -700,10 +706,11 @@ export function detectionEvidence(detection: FingerprintDetectionSummary): strin
  */
 export function detectionEvidenceForRun(
   result: Pick<ScanResult, "domains">,
-  detection: FingerprintDetectionSummary
+  detection: FingerprintDetectionSummary,
+  detectors: RunView["detectors"] = null
 ): string {
   if (detection.kind !== "session-recording" && detection.kind !== "input-monitoring") {
-    return detectionEvidence(detection);
+    return detectionEvidence(detection, detectors);
   }
   const recorded = detection.evidence.thirdPartyOrigins;
   const crossSite = crossSiteListenerOrigins(result, recorded);

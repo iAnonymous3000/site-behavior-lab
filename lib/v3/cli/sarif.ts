@@ -6,6 +6,7 @@
  */
 
 import { reportSiteDomainV3 } from "../entity-evidence";
+import { EARLIER_CANVAS_LIMIT } from "../../canvas-evidence";
 import { sha256Hex } from "../../sha256";
 import { countProbeStatusV3, probeCoverageNotesV3 } from "../count-format";
 import { toPublicScanReportV3 } from "../public-report";
@@ -20,6 +21,7 @@ import type { PolicyGateDecisionV3, PolicyGateEvaluationV3 } from "./formatters"
 import { filterTrackingCnameCloaksV3 } from "../cname-hosts";
 import {
   beaconDisplayNamesV3,
+  isPreV333ScannerVersionV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
@@ -577,6 +579,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
     const context = limitation ? `. ${limitation}` :
       ` in ${realms.join(", ")}${scriptDomains.length ? ` (script domains ${scriptDomains.join(", ")})` : ""}.`;
     const lines = [`Observed ${fp.kind} signal (${activity.join(", ")})${context}`];
+    if (fp.kind === "canvas" && isPreV333ScannerVersionV3(report.provenance.scannerVersion)) lines.push(EARLIER_CANVAS_LIMIT);
     if (scriptDomains.length) lines.push(SCRIPT_NAME_LIMIT_V3);
     if (scriptDomains.length && (fp.kind === "canvas-font" || fp.count > 1)) lines.push(FINGERPRINT_COUNT_SCOPE_V3);
     if (countProbeStatusV3(arm.probes.fingerprinting) !== "complete") lines.push("Counts and script lists may be incomplete.");

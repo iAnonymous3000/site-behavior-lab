@@ -25,6 +25,7 @@ import { toReportView } from "./scan-report-views";
 import type {
   DomainSummary,
   InputMonitoringDetectionSummary,
+  FingerprintDetectionSummary,
   KeystrokeExfiltrationDetectionSummary,
   NetworkRequestRecord,
   SessionRecordingDetectionSummary
@@ -613,4 +614,20 @@ test("the detections table shows one base64 occurrence as one encoding", () => {
   assert.deepEqual(both.evidence.encodings, ["base64", "base64url"], "the stored list keeps both names");
   // A URL-safe match alone is its own form.
   assert.equal(detectionEvidence(row(["base64url"])), "typed value was sent to collect.example as base64url, from 1 field");
+});
+
+test("canvas explanations use the observer recorded on each run", () => {
+  const canvas: FingerprintDetectionSummary = {
+    kind: "canvas-fingerprinting", count: 1, heuristic: "openwpm-canvas-v1",
+    evidence: { maxCanvasWidth: 300, maxCanvasHeight: 150, maxDistinctTextCharacters: 17,
+      maxTextWriteCalls: 7, readApis: ["getImageData"] }
+  };
+  const render = (version: string | null) => detectionEvidenceForRun({ domains: [] }, canvas, version === null ? null : {
+    "fingerprint-heuristics": { version, status: "complete", reason: null, phaseId: null }
+  });
+  for (const version of [null, "fingerprint-observer@1", "fingerprint-observer@15"]) {
+    assert.match(render(version), /getImageData.*17 distinct UTF-16 units.*7 text draws.*emoji support/);
+  }
+  assert.match(render("fingerprint-observer@16"), /17 distinct code points.*7 text draws/);
+  assert.doesNotMatch(render("fingerprint-observer@16"), /emoji/);
 });

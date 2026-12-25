@@ -4324,7 +4324,7 @@ test("canvas evidence belongs to the pixels at read time", async t => {
   const page = await browser.newPage();
   await page.addInitScript(fingerprintObserverInitScript, "example.org");
   await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<canvas></canvas>" }));
-  for (const step of ["read-first", "resize", "clear", "reset", "split-size", "emoji", "partial-clear", "after", "async"]) {
+  for (const step of ["read-first", "resize", "clear", "reset", "split-size", "emoji", "seven-draws", "eight-draws", "partial-clear", "after", "async"]) {
     await page.goto("https://example.org/");
     await page.evaluate(async step => {
       const canvas = document.querySelector("canvas")!;
@@ -4339,6 +4339,18 @@ test("canvas evidence belongs to the pixels at read time", async t => {
         return;
       }
       if (step === "read-first") { canvas.toDataURL(); draw(); return; }
+      if (step === "seven-draws" || step === "eight-draws") {
+        // Across clears these total 17 or 20 distinct UTF-16 units.
+        // At any read at most nine are on the canvas.
+        const probes = ["☀☁☂☃☄★☆☎☏", "☐☑", "☔☕", "☘", "☝", "☠", "☢"];
+        if (step === "eight-draws") probes.push("☣☦☪");
+        for (const text of probes) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.fillText(text, 0, 14);
+          ctx.getImageData(0, 0, canvas.width, canvas.height);
+        }
+        return;
+      }
       if (step === "split-size") {
         canvas.height = 10; draw(); canvas.toDataURL();
         canvas.height = 300; canvas.width = 10; draw();

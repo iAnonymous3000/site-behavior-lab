@@ -547,6 +547,8 @@ const METHODOLOGY_FACTS: {
     // The fingerprinting list, surface by surface.
     { statement: /\bcanvas readback\b/, file: FINGERPRINT_FILE, text: 'wrapMethod(HTMLCanvasElement.prototype, "toDataURL", "canvas.toDataURL"', label: "canvas readback hook" },
     { statement: /\bcanvas font measurement\b/, file: FINGERPRINT_FILE, text: '"canvas2d.measureText"', label: "canvas font measurement hook" },
+    { statement: /20 distinct settings for that domain/, file: FINGERPRINT_FILE, text: "fonts.size >= 20", label: "canvas font attribution threshold" },
+    { statement: /eight\s+measurements with four distinct font settings/, file: REFERENCE_OBSERVER, text: "canvasFontState.measureTextCalls < 8 || distinctFonts < 4", label: "canvas font measurement threshold" },
     { statement: /\bWebGL\b/, file: REFERENCE_OBSERVER, text: '"webgl.getParameter"', label: "WebGL hook" },
     { statement: /\baudio, WebGPU\b/, file: REFERENCE_OBSERVER, text: '"audio.OfflineAudioContext.createOscillator"', label: "audio hook" },
     { statement: /\baudio, WebGPU\b/, file: FINGERPRINT_FILE, text: '"webgpu.requestAdapter"', label: "WebGPU hook" },
@@ -556,6 +558,12 @@ const METHODOLOGY_FACTS: {
     { statement: /\bsession-replay scripts use, WebRTC\b/, file: REFERENCE_OBSERVER, text: '"webrtc.RTCPeerConnection.createOffer"', label: "WebRTC hook" },
     { statement: /\bscript writes to\s*(?:\{" "\}\s*)?<code>document\.cookie<\/code>/, file: FINGERPRINT_FILE, text: 'Object.defineProperty(Document.prototype, "cookie", {', label: "document.cookie hook" },
     // The beacon protocols decoded only at their own service's hosts.
+    {
+      statement: /\bThe other nine are recognized only\s+at their own service&apos;s hosts\b/,
+      file: "lib/v3/google-beacon.ts",
+      text: String.raw`if (!/(?:^|\.)(?:googleadservices\.com|doubleclick\.net|google\.com)$/.test(host)) return null;`,
+      label: "Google Ads host boundary"
+    },
     // These anchors identify the hosts. v3-core and v3-beacon-decoding
     // exercise endpoint boundaries and unrelated lookalike hosts.
     ...[
@@ -568,9 +576,7 @@ const METHODOLOGY_FACTS: {
       'hostMatches(host, "analytics.twitter.com")',
       'hostMatches(host, "alb.reddit.com")',
       'hostMatches(host, "events.redditmedia.com")',
-      'hostMatches(host, "googleadservices.com")',
-      'hostMatches(host, "doubleclick.net")',
-      'hostMatches(host, "google.com")',
+      'const adPath = googleAdsPathV3(host, path, input.method);',
       'host === "t.co"'
     ].map((text) => ({
       statement: /\bThe other nine are recognized only\s+at their own service&apos;s hosts\b/,
