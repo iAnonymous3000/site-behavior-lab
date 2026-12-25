@@ -8,6 +8,7 @@ import { lookupEntityV3 } from "./v3/entity-catalog";
 import { analyzePolicyTextV3, isPolicyDestinationV3, selectPrivacyPolicyUrlV3 } from "./v3/probes/policy-probe";
 import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import { observedTrackingEntities } from "./v3/scanner/policy-phase";
 import { buildComparisonDeltaV3 } from "./v3/scanner/summary";
 
 function policy(text: string, observedEntities: string[], truncated = false) {
@@ -19,6 +20,32 @@ function policy(text: string, observedEntities: string[], truncated = false) {
   assert.ok(result);
   return result;
 }
+
+test("only recorded tracking services enter the policy name check", () => {
+  const [own, tracker] = makeLegacyStoredReportV3().leadArm.network;
+  const cdn = { ...tracker, domain: "cdn.jsdelivr.net", registrableDomain: "jsdelivr.net",
+    url: "https://cdn.jsdelivr.net/script.js", entity: lookupEntityV3("cdn.jsdelivr.net") };
+  assert.equal(cdn.entity?.category, "cdn-infra");
+  const blocked = { ...tracker, status: null, shields: { ...tracker.shields, blocked: true } };
+  for (const [label, request, expected] of [
+    ["sent", tracker, ["Google Analytics"]],
+    ["blocked", blocked, []],
+    ["worker", { ...tracker, fromServiceWorker: true }, []],
+    ["cdn", cdn, []],
+    ["first party", { ...tracker, thirdParty: false }, []],
+    ["list only", { ...tracker, entity: { ...tracker.entity!, confidence: "shields-list" } }, []],
+    ["earlier redirect", { ...blocked, redirectChain: ["https://connect.facebook.net/start"] }, ["Meta Pixel / Facebook"]]
+  ] satisfies [string, typeof tracker, string[]][]) {
+    const observed = observedTrackingEntities({ network: [own, request, request], cnameCloaks: [] }, "shop.example");
+    assert.deepEqual(observed, expected, label);
+    assert.deepEqual(policy("We ship orders.", observed).unmentionedEntities, expected, label);
+  }
+  const cloaked = observedTrackingEntities({ network: [own], cnameCloaks: [{
+    host: "track.shop.example", cnameChain: ["criteo.com"], targetDomain: "criteo.com", requestCount: 1,
+    entity: { ...lookupEntityV3("criteo.com")!, confidence: "cname-uncloaked" }, shieldsMatched: true
+  }] }, "shop.example");
+  assert.deepEqual(policy("We ship orders.", cloaked).unmentionedEntities, ["Criteo"]);
+});
 
 test("a shared brand or a sibling service does not establish a service name match", () => {
   const google = ["Google Analytics", "Google Tag Manager", "Google Ads / DoubleClick"];

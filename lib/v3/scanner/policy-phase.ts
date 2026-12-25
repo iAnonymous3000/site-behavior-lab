@@ -28,7 +28,7 @@ type PolicyPageV3 = {
 
 type PolicyEvidence = Pick<ScanArmV3, "network" | "cnameCloaks">;
 
-function observedTrackingEntities({ network, cnameCloaks }: PolicyEvidence, firstPartyReg: string): string[] {
+export function observedTrackingEntities({ network, cnameCloaks }: PolicyEvidence, firstPartyReg: string): string[] {
   // Cross-check ONLY curated tracking entities (advertising, analytics,
   // session-replay, CDP, identity brokers, tag managers, marketing automation,
   // sGTM) and CNAME-cloaked trackers — never flag CDNs, CMPs, anti-bot,

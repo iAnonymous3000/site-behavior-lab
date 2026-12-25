@@ -283,6 +283,36 @@ test("a missing host cannot establish a clean end to an alias lookup", async t =
   }
 });
 
+test("the alias resolver distinguishes terminal records, loops and the hop limit", async t => {
+  const hops = Array.from({ length: 9 }, (_, i) => `hop${i}.example`);
+  let answers: string[] = [];
+  const calls: string[] = [];
+  t.mock.method(dns, "resolveCname", async (host: string) => {
+    calls.push(host);
+    if (!answers.length) throw Object.assign(new Error("no records"), { code: "ENODATA" });
+    return [answers.shift()!];
+  });
+  for (const [records, chain, terminated, expectedCalls] of [
+    [["FIRST.example.", "second.example."], ["first.example", "second.example"], true,
+      ["shop.example", "first.example", "second.example"]],
+    [["loop.example.", "SHOP.example."], ["loop.example"], false, ["shop.example", "loop.example"]],
+    [hops, hops.slice(0, 8), false, ["shop.example", ...hops.slice(0, 7)]]
+  ] satisfies [string[], string[], boolean, string[]][]) {
+    calls.length = 0;
+    answers = [...records];
+    assert.deepEqual(await defaultResolveCnameChainV3("Shop.example."), { chain, terminated });
+    assert.deepEqual(calls, expectedCalls);
+  }
+});
+
+test("a pending alias lookup rejects on its DNS deadline", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(dns, "resolveCname", () => new Promise(() => {}));
+  const rejected = assert.rejects(defaultResolveCnameChainV3("shop.example", { timeoutMs: 10 }), /CNAME lookup timed out/);
+  t.mock.timers.tick(10);
+  await rejected;
+});
+
 test("a typed value sent through a redirecting alias is confirmed or inconclusive based on its DNS check", async t => {
   let port: number;
   const alias = "track.shop.localhost";

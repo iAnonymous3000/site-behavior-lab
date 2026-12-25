@@ -412,8 +412,11 @@ test("a state-setting intermediate response cannot establish absence, including 
   }
 });
 
-test("a tiny HTTP 200 response needs content evidence, and real text survives the same byte budget", async t => {
+test("a 200 response needs readable content and must be distinguished from a consent wall", async t => {
   const bodies = [
+    ["wall", "<p>Consent is required to continue.</p>", "consent-wall"],
+    ["unreadable", '<p>' + "Page text. ".repeat(256) +
+      '</p><script>Object.defineProperty(document.body, "innerText", {get() {throw Error("fixture")}})</script>', "page-unverified"],
     ["blank", "", "page-unverified"],
     ["shell", "<script>window.ready=true</script><p>Loading…</p>", "page-unverified"],
     ["prose", "<p>Hello.</p>", "ok"],
@@ -430,7 +433,8 @@ test("a tiny HTTP 200 response needs content evidence, and real text survives th
       res.setHeader("Set-Cookie", ["locale=en", "session=1; HttpOnly", "step=1", "region=a"]);
     }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-    res.end(('<!doctype html><title>Fixture</title><link rel="icon" href="data:,"><body>' + entry[1]).padEnd(480));
+    const title = entry[0] === "wall" ? "Before you continue" : "Fixture";
+    res.end(('<!doctype html><title>' + title + '</title><link rel="icon" href="data:,"><body>' + entry[1]).padEnd(480));
   });
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -450,8 +454,15 @@ test("a tiny HTTP 200 response needs content evidence, and real text survives th
     });
     assert.equal(arm.httpStatus, 200);
     assert.equal(arm.network.length, 1);
-    assert.ok(arm.network[0].encodedBytes > 0 && arm.network[0].encodedBytes < 2048);
+    assert.ok(arm.network[0].encodedBytes > 0);
+    assert.equal(arm.network[0].encodedBytes > 2048, path === "unreadable", path);
     assert.equal(arm.loadOutcome, expected, path);
+    if (path === "wall" || path === "unreadable") {
+      const passive = arm.phases.find(p => p.name === "passive-load");
+      assert.equal(passive?.status, "partial");
+      assert.equal(passive?.reason, path === "wall" ? "consent-wall" : "page-subject-unverified");
+      continue;
+    }
     if (path === "form") {
       assert.equal(interactions, 0);
       assertObservationOnlySeed({ provenance: { acquisition: "ci-corpus" }, leadArm: arm, comparisonArms: [] });

@@ -210,6 +210,15 @@ test("a legacy metadata outage cannot undo a newer same-ID correction or block i
     schemaVersion: 1, effectiveAt: newer, manifestReportIds: [reportId], manifestReportDigests: { [reportId]: digest }
   }));
   assert.equal((await read())?.report.finalUrl, corrected.report.finalUrl);
+  const correctedKey = reportDigestBlobKeyV3(reportId, digest);
+  await reportIndex.indexReport(corrected.report, { visibility: "corpus", r2Key: correctedKey });
+  const withMissingCorrection = (get: () => Promise<null>): BlobStoreV3 => ({
+    ...primary,
+    getJson: key => key === correctedKey ? get() : primary.getJson(key)
+  });
+  await assert.rejects(read(withMissingCorrection(async () => { throw new Error("report unavailable"); })), /report unavailable/);
+  assert.equal(await read(withMissingCorrection(async () => null)), null);
+  assert.equal((await read())?.report.finalUrl, corrected.report.finalUrl);
   const failing = {
     ...primary,
     async getJson(key: string) {
