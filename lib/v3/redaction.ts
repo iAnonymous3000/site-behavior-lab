@@ -749,10 +749,12 @@ export function assertNoUnredactedSecretsV3(report: ScanReportV3, sentinels: rea
       assertCleanUrlField(sw.scriptUrl, "serviceWorker.scriptUrl");
     }
     for (const cookie of arm.cookies) {
+      assertCleanUrlField(cookie.partitionKey, `arm ${arm.armId} cookie.partitionKey`);
       if (keyPathEnd(cookie.name) >= 0) throw new Error("Refusing to persist ScanReportV3: unredacted query/fragment in cookie.name");
       assertCleanProseUrls(cookie.name, `arm ${arm.armId} cookie.name`);
     }
     for (const entry of arm.storage) {
+      assertCleanUrlField(entry.origin, `arm ${arm.armId} storage.origin`);
       if (keyPathEnd(entry.keyOrStore) >= 0) throw new Error("Refusing to persist ScanReportV3: unredacted query/fragment in entry.keyOrStore");
       assertCleanProseUrls(entry.keyOrStore, `arm ${arm.armId} storage.keyOrStore`);
     }

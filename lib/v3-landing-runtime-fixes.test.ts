@@ -16,6 +16,9 @@ import * as proxyModule from "./public-scan-proxy";
 import { acquireInvestigationSlot, acquireScanSlot, peekRateLimit, RATE_LIMIT_MAX, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
 import { SCANNER_CLEANUP_TIMEOUT_MS } from "./scanner-resource-lifecycle";
 import * as urlSafety from "./url-safety";
+import { intent as fixtureIntent } from "./v3-online-fixtures";
+import { investigate as runInvestigation } from "./v3/online/run";
+import * as exitCheck from "./v3/online/check-exit";
 import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
 import {
   assertPublicScanRateLimitCharge,
@@ -831,6 +834,23 @@ const fixtureScan = (options: {
   disableBrowserRetry?: boolean;
 } = {}) =>
   scanSiteV3({ url: "http://127.0.0.1:9/" }, { adblockEngine: null, allowLoopbackFixture: true, ...options });
+
+test("the scanner and online investigation launch Chromium with direct WebRTC UDP disabled", async t => {
+  await closeSharedBrowserV3();
+  t.after(() => closeSharedBrowserV3());
+  t.mock.method(urlSafety, "assertPublicHttpUrl", async () => {});
+  t.mock.method(exitCheck, "checkExit", async () => undefined);
+  const launch = t.mock.method(chromium, "launch", async () => { throw new Error("fixture launch stopped"); });
+  for (const run of [
+    () => fixtureScan({ disableBrowserRetry: true }),
+    () => runInvestigation(fixtureIntent, new AbortController().signal, () => {}, () => {})
+  ]) {
+    launch.mock.resetCalls();
+    await assert.rejects(run(), /fixture launch stopped/);
+    assert.equal(launch.mock.callCount(), 1);
+    assert.ok(launch.mock.calls[0].arguments[0]?.args?.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+  }
+});
 
 async function mockSharedLaunch(t: TestContext, launch: (id: number) => Promise<Browser>) {
   await closeSharedBrowserV3();

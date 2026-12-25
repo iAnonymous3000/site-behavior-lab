@@ -310,6 +310,7 @@ test("a stop during the second page retains the first response, with every unvis
   }));
   const file = await runJourney(plan, false, undefined, stop.signal);
   assert.equal(launch.mock.calls[0].arguments[0]?.handleSIGINT, false);
+  assert.ok(launch.mock.calls[0].arguments[0]?.args?.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
   assert.equal(pageCount, 2);
   assert.equal(closed, 1);
   const [saved, ...missing] = file.profiles.flatMap(p => p.visits);

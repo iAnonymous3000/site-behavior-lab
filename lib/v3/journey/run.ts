@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, type BrowserContext, type Browser, type Page } from "playwright";
-import { browserProcessEnvironment } from "../../browser-process-env";
+import { browserProcessEnvironment, SCAN_CHROMIUM_LAUNCH_ARGS } from "../../browser-process-env";
 import { startPublicScanProxy, type PublicScanProxy } from "../../public-scan-proxy";
 import { proxyCoverage } from "../proxy-coverage";
 import { runScannerCleanupWithinDeadline } from "../../scanner-resource-lifecycle";
@@ -184,7 +184,7 @@ export async function runJourney(input: JourneyPlan, allowChoices: boolean, prog
     headless:true, chromiumSandbox:true, env:browserProcessEnvironment(), ignoreDefaultArgs:storage.ignoreDefaultArgs,
     ...(stop ? {handleSIGINT:false, handleSIGTERM:false, handleSIGHUP:false} : {}),
     args:[...storage.args, "--disable-background-networking", "--disable-sync", "--metrics-recording-only",
-      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+      ...SCAN_CHROMIUM_LAUNCH_ARGS]
   }),deadline,close);
   const profiles: Profile[] = [];
   const startedAt = new Date().toISOString();

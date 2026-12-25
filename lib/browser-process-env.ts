@@ -15,6 +15,16 @@
  * file exists to prevent.
  */
 
+/**
+ * Chromium flags every scan browser launches with. WebRTC must not carry
+ * traffic the scan proxy never sees: ICE/STUN speaks UDP directly to arbitrary
+ * hosts (loopback and RFC1918 included), bypassing the connect-time
+ * public-address guard that every HTTP(S) request goes through.
+ * disable_non_proxied_udp restricts direct UDP. A supported TCP relay can
+ * still run through the proxy. A relay tunnel is not an HTTP observation.
+ */
+export const SCAN_CHROMIUM_LAUNCH_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"] as const;
+
 const BROWSER_PROCESS_ENV_ALLOWLIST = [
   "CHROME_DEVEL_SANDBOX",
   "FONTCONFIG_FILE",

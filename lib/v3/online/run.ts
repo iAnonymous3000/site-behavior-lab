@@ -1,7 +1,7 @@
 import { launchWithinCapacity } from "../../chromium-capacity";
 import { chromium, type BrowserContext } from "playwright";
 import { chromiumSandboxEnabled } from "../../chromium-sandbox";
-import { browserProcessEnvironment } from "../../browser-process-env";
+import { browserProcessEnvironment, SCAN_CHROMIUM_LAUNCH_ARGS } from "../../browser-process-env";
 import { partyKey } from "../../domain-utils";
 import { fingerprintObserverInitScript } from "../../fingerprint-observer";
 import { proxyCoverage } from "../proxy-coverage";
@@ -222,7 +222,7 @@ export async function investigate(input: Intent, parent: AbortSignal, progress: 
     headless: true, chromiumSandbox: chromiumSandboxEnabled(), env: browserProcessEnvironment(), timeout: 15_000,
     ignoreDefaultArgs: storage.ignoreDefaultArgs,
     args: [...storage.args, "--disable-background-networking", "--disable-sync", "--metrics-recording-only",
-      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+      ...SCAN_CHROMIUM_LAUNCH_ARGS]
   })), signal, close);
   let proxy: PublicScanProxy | undefined;
   let rotated = false;

@@ -114,7 +114,7 @@ import {
   type PublicScanProxyDiagnostics,
   type ResolvePublicHost
 } from "./public-scan-proxy";
-import { browserProcessEnvironment } from "./browser-process-env";
+import { browserProcessEnvironment, SCAN_CHROMIUM_LAUNCH_ARGS } from "./browser-process-env";
 import { chromiumSandboxEnabled } from "./chromium-sandbox";
 import {
   aggregateByteBudgetWarning,
@@ -483,15 +483,7 @@ type SharedBrowserState = {
  */
 const sharedBrowserStates = new WeakMap<Browser, SharedBrowserState>();
 
-/**
- * Chromium flags every scan browser launches with. WebRTC must not carry
- * traffic the scan proxy never sees: ICE/STUN speaks UDP directly to arbitrary
- * hosts (loopback and RFC1918 included), bypassing the connect-time
- * public-address guard that every HTTP(S) request goes through.
- * disable_non_proxied_udp restricts direct UDP. A supported TCP relay can
- * still run through the proxy. A relay tunnel is not an HTTP observation.
- */
-export const SCAN_CHROMIUM_LAUNCH_ARGS = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"] as const;
+export { SCAN_CHROMIUM_LAUNCH_ARGS };
 
 // The child-environment allowlist that keeps R2 credentials, Turnstile secrets
 // and scan tokens out of the renderer moved to lib/browser-process-env.ts once

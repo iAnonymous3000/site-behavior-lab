@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { resolveDefaultAddressKernelFile } from "./address-kernel";
+import { execFileSync } from "node:child_process";
 import {
   ADMISSION_ATTEMPT_MAX_STORED_ROWS,
   chargeAdmissionAttempt,
@@ -32,7 +32,7 @@ import { decodeBeaconRequestV3, parseGoogleConsentMode, summarizeBeaconEventsV3 
 import { CMP_RULES_V3 } from "./v3/probes/consent-probe";
 import { analyzeFingerprintTelemetryV3 } from "./v3/probes/fingerprint-probe";
 import { buildSentinelEncodingsV3, detectKeystrokeLeaksV3 } from "./v3/probes/keystroke-probe";
-import { analyzePolicyTextV3 } from "./v3/probes/policy-probe";
+import { analyzePolicyTextV3, policyPassages } from "./v3/probes/policy-probe";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, redactUrlV3, reportV3Digest, storedReportV3Digest } from "./v3/redaction";
 import {
   hydrateV3SeedCorpus,
@@ -204,9 +204,15 @@ test("C1/H2: Edge gates decode percent-encoded /api/v3/scan, price v3 comparison
   assert.equal(refusePublicReportRouteMethod("POST", "/api/v3/corpus"), true);
 });
 
-test("C2: Address kernel resolves vendored WASM even when process.cwd() is outside the repo", () => {
-  const resolved = resolveDefaultAddressKernelFile();
-  assert.match(resolved, /lib[/\\]trust-kernel-wasm[/\\]sbl_trust_kernel_wasm\.wasm$/);
+test("C2: Address kernel resolves vendored WASM even when process.cwd() is outside the repo", async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "sbl-kernel-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const resolved = execFileSync(process.execPath, ["-e",
+    "process.stdout.write(require(process.argv[1]).resolveDefaultAddressKernelFile())",
+    require.resolve("./address-kernel")
+  ], { cwd, encoding: "utf8" });
+  assert.equal(resolved, path.resolve("lib/trust-kernel-wasm/sbl_trust_kernel_wasm.wasm"));
+  assert.ok(readFileSync(resolved).length);
 });
 
 test("C3: Redaction blocks raw gcs secrets, %40 emails, JWTs, highlight query leaks, and injected Client Hints", () => {
@@ -832,9 +838,10 @@ test("H3: getEntityFootprint deduplicates multi-entity parent orgs (prevalence <
     assert.equal(fp.prevalencePct, 100);
     assert.equal(fp.sites[0].requestCount, 12);
 
-    // Wildcard query `%` must not match unrelated domains
-    const wild = await store.queryCorpus({ query: "100%_literal" });
-    assert.equal(wild.total, 0);
+    assert.equal((await store.queryCorpus({ query: "media" })).total, 1);
+    for (const query of ["%", "m_dia"]) {
+      assert.equal((await store.queryCorpus({ query })).total, 0, query);
+    }
   } finally {
     close();
   }
@@ -884,6 +891,7 @@ test("H5/M3: TrustArc has no bare .call, email-canary hashes exist, document-coo
   assert.deepEqual(mp?.identifierCategories, ["email"]); // country must NOT false-positive as address!
 
   // CJK policy sentence splitting without spaces
+  assert.deepEqual(policyPassages("プライバシーポリシー。We do not use cookies.").map(c => c.kind), ["no-cookies"]);
   const cjkText = `${"プライバシーポリシー。".repeat(40)}当サイトでは個人情報を第三者に販売しません。Google Analyticsを利用しています。`;
   const policy = analyzePolicyTextV3({
     url: "https://jp.example/privacy",
@@ -1202,11 +1210,6 @@ test("Hardening audit regressions: non-32-hex v3 edge metering, false-positive f
   assert.equal("authorization" in scrubbed.leadArm.network[0].requestHeaders, false);
   assert.equal("setCookie" in scrubbed.leadArm.network[0].responseHeaders, false);
   assert.equal(scrubbed.leadArm.cookies[0].path, "/u/[redacted-email]/[redacted-sentinel]");
-
-  // 6. v3 Chromium launch args MUST block non-proxied WebRTC UDP (preventing UDP SSRF)
-  const { readFileSync } = require("node:fs") as typeof import("node:fs");
-  const scannerSrc = readFileSync(require("node:path").join(process.cwd(), "lib/v3/scanner/index.ts"), "utf8");
-  assert.match(scannerSrc, /--force-webrtc-ip-handling-policy=disable_non_proxied_udp/);
 });
 
 test("Redaction removes an opaque token after any separator, preserves simple terminal asset extensions, and stays idempotent", () => {
@@ -1853,5 +1856,63 @@ test("secret-looking hosts, null origin headers and capped cookie paths reach a 
     assert.ok(clean.leadArm.cookies[0].path.length <= 128);
     assertNoUnredactedSecretsV3(clean);
     assert.deepEqual(redactScanReportV3(clean), clean);
+  }
+});
+
+test("the final persistence guard and redaction cover each URL independently in both visits", () => {
+  const path = "https://shop.example/record";
+  const base = makeSyntheticReportV3();
+  const arm = base.leadArm;
+  arm.websockets.push({
+    id: 1, phase: "passive-load", url: "wss://shop.example/ws", domain: "shop.example", registrableDomain: "shop.example",
+    thirdParty: false, framesSent: 0, framesReceived: 0, bytesSent: 0, bytesReceived: 0,
+    entity: null, startedAtMs: 1, closedAtMs: null
+  });
+  arm.serviceWorkers.push({ scope: path, scriptUrl: path, domain: "shop.example", state: "active", interceptedRequests: 0 });
+  arm.policy = { url: path, language: "en", fromIframe: false, textLength: 512,
+    claims: [], mentionedEntities: [], unmentionedEntities: [] };
+  arm.storage.push({ origin: "https://shop.example", domain: "shop.example", area: "localStorage", keyOrStore: "item",
+    valueBytes: 10, thirdParty: false, phase: "passive-load", entity: null });
+  arm.fingerprinting.push({ kind: "canvas", count: 2, realms: ["main"], apis: [], scriptDomains: [], evidence: {} });
+  base.comparisonArms.push({ ...structuredClone(arm), armId: "comparison" });
+  assertNoUnredactedSecretsV3(base);
+  const check = (field: string, set: (report: ScanReportV3, url: string) => void) => {
+    for (const suffix of ["?case=sblfixture42", "#sblfixture42"]) {
+      const edited = structuredClone(base);
+      set(edited, path + suffix);
+      assert.throws(() => assertNoUnredactedSecretsV3(edited),
+        (e: unknown) => e instanceof Error && e.message.includes(field) && !e.message.includes("sblfixture42"), field);
+      const clean = redactScanReportV3(edited);
+      assert.doesNotMatch(JSON.stringify(clean), /sblfixture42/, field);
+      assertNoUnredactedSecretsV3(clean);
+      const expected = structuredClone(base);
+      set(expected, path);
+      assert.deepEqual(clean, redactScanReportV3(expected), field);
+    }
+  };
+  check("targetUrl", (r, url) => { r.targetUrl = url; });
+  check("finalUrl", (r, url) => { r.finalUrl = url; });
+  const edits: Record<string, (arm: ScanReportV3["leadArm"], url: string) => void> = {
+    finalUrl: (a, url) => { a.finalUrl = url; },
+    "request URL": (a, url) => { a.network[0].url = url; },
+    redirectChain: (a, url) => { a.network[0].redirectChain = [url]; },
+    "shields.rewrittenUrl": (a, url) => { a.network[0].shields.rewrittenUrl = url; },
+    refererOrigin: (a, url) => { a.network[0].requestHeaders.refererOrigin = url; },
+    accessControlAllowOrigin: (a, url) => { a.network[0].responseHeaders.accessControlAllowOrigin = url; },
+    websocket: (a, url) => { a.websockets[0].url = url.replace("https:", "wss:"); },
+    "serviceWorker.scope": (a, url) => { a.serviceWorkers[0].scope = url; },
+    "serviceWorker.scriptUrl": (a, url) => { a.serviceWorkers[0].scriptUrl = url; },
+    "policy.url": (a, url) => { a.policy!.url = url; },
+    "consent.interaction.frameUrl": (a, url) => { a.consent.interaction.frameUrl = url; },
+    "cookie.name": (a, url) => { a.cookies[0].name = url; },
+    "cookie.partitionKey": (a, url) => { a.cookies[0].partitionKey = url; },
+    "storage.origin": (a, url) => { a.storage[0].origin = url; },
+    keyOrStore: (a, url) => { a.storage[0].keyOrStore = url; },
+    "canvas.source": (a, url) => { a.fingerprinting[0].evidence.source = url; },
+    "canvas.sources": (a, url) => { a.fingerprinting[0].evidence.sources = [url]; }
+  };
+  for (const [field, set] of Object.entries(edits)) {
+    check(field, (r, url) => set(r.leadArm, url));
+    check(field, (r, url) => set(r.comparisonArms[0], url));
   }
 });

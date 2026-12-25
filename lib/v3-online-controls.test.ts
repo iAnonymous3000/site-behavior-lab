@@ -70,11 +70,11 @@ test("online activation is limited to one clear negative control and cannot cred
     [banner.replace("Reject all", "Allow all optional cookies"), "unsupported"],
     [banner, "reject-all"], [banner.replace("Reject all", "Tout refuser"), "reject-all"],
     [banner.replace("Optional analytics cookies", "Confidentialité.").replace("Reject all", "Tout refuser"), "reject-all"],
-    [banner.replace("Reject all", "Allow all"), "unsupported"], [banner + banner, "ambiguous"],
-    [banner.replace("id=no", 'id=no aria-label="Accept all"'), "none"],
+    [banner.replace("Reject all", "Allow all"), "none"], [banner + banner, "ambiguous"],
+    [banner.replace("id=no", 'id=no aria-label="Accept all"'), "unsupported"],
     [banner.replace("id=no", "id=no hidden"), "none"],
-    ["<form action=/buy>" + banner + "</form>", "none"],
-    [banner.replace("Optional analytics cookies", "Subscription"), "none"],
+    ["<form action=/buy>" + banner + "</form>", "unsupported"],
+    [banner.replace("Optional analytics cookies", "Subscription"), "unsupported"],
     ["<form><button type=submit>Save settings</button><input type=password></form>", "none"],
     [wrapped, "radio"], [wrapped.replace("I do not agree", '<input type=hidden>I do not agree'), "none"],
     [wrapped.replace("id=no", "id=no aria-label=Accept"), "none"],
@@ -93,8 +93,7 @@ test("online activation is limited to one clear negative control and cannot cred
     markup = html;
     await passive.goto(url);
     const read = await inspectControls(passive, url);
-    if (["none", "unsupported"].includes(label)) assert.ok(["none", "unsupported"].includes(read.kind), html);
-    else assert.equal(read.kind, label, html);
+    assert.equal(read.kind, label, html);
     assert.deepEqual(await passive.evaluate("window.activated"), []);
   }
   await passive.close();

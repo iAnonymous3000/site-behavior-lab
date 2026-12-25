@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import net from "node:net";
 import { chromium, type Browser } from "playwright";
 import { adblockListMeta, checkAdblockDetailed, getAdblockEngine } from "../../adblock-engine";
-import { browserProcessEnvironment } from "../../browser-process-env";
+import { browserProcessEnvironment, SCAN_CHROMIUM_LAUNCH_ARGS } from "../../browser-process-env";
 import { chromiumSandboxEnabled } from "../../chromium-sandbox";
 import { canonicalVisitDomainV3 } from "../visit-match";
 import { proxyCoverage } from "../proxy-coverage";
@@ -190,7 +190,7 @@ function launchSharedBrowser(cliHandlesSignals: boolean): Promise<Browser> {
         "--metrics-recording-only",
         // Block non-proxied WebRTC UDP ICE/STUN so scanned pages cannot probe
         // RFC1918/loopback/internal container addresses outside PublicScanProxy.
-        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ...SCAN_CHROMIUM_LAUNCH_ARGS,
         `--remote-debugging-port=${devtoolsPort}`
       ]
     }));
