@@ -2,7 +2,7 @@
 
 All notable changes to Site Behavior Lab are documented here.
 
-The format is based on Keep a Changelog. The project declares no stable public
+The format is based on [Keep a Changelog]. The project declares no stable public
 API, and a release tag never declares one.
 
 ## Unreleased
@@ -153,6 +153,9 @@ Historical reader review on 2026-12-23
   linked notices, offers dated reviews of CDC, Medicare and Mozilla, and
   prepares questions for operators, records offices or independent review.
   Private cases preserve original studies, notes, checkpoints and retests.
+  [Private evidence](docs/private-evidence.md) supports reduced and cited
+  review copies. `sbl evidence-mcp` gives a local reader access to a
+  selected file.
 - Hosted `sbl-online/3` studies check selected script routes, cookie write
   attempts, field categories and a discovery-selected privacy signal under
   the same limits. Earlier studies retain their original bytes and scope.
@@ -182,6 +185,8 @@ Historical reader review on 2026-12-23
 - [Local recordings](docs/investigate.md#record-one-visit-locally) can pair
   script activity with request rows before and during a scroll. Profiling
   runs only through the opt-in `record` command.
+- `sbl repeat` checks two later visits against one baseline and reports
+  which alert rules fired twice.
 - Scanner `sbl-v3.28.0` can show direct Set-Cookie rejections, same-name
   response and document write clues, and the first observed value change.
   These observations leave unknown setters unknown. Archived files retain
@@ -197,6 +202,8 @@ Historical reader review on 2026-12-23
 - [Repeatability rehearsals](research/v3-fieldwork/README.md#run-a-controlled-rehearsal)
   run three visits per site in separate browser processes and record timing,
   profile checks, failures and report hashes. The default uses local fixtures.
+  In the [December 17 study](research/v3-fieldwork/README.md#december-17-2026-results),
+  all three visits were comparable on 19 of 27 sites.
 
 - The CLI and GitHub Action can check every requested visit with
   `--scope all` and `scope: all`. The default is the lead visit. SARIF
@@ -212,9 +219,22 @@ Historical reader review on 2026-12-23
 - Restored reviewer-approved staging cleanup and signed evidence for
   [toolchain comparisons](docs/operator-evidence-capture.md#toolchain-comparisons).
   The trusted workflow and the build under test have separate identities.
+- An optional [scheduled observer](docs/production-health-monitor.md) can
+  detect missed GitHub checks. It requires separate setup and alert testing.
+- Release and archive checks support stable 1.0.x patches and require
+  qualification for the selected patch.
+- A [staging comparison](docs/toolchain-epoch.md) exercises the v3 scan API.
+  The toolchain report includes the estimated Chromium preload deadline.
+- A [field study preflight](research/v3-fieldwork/README.md) checks which
+  published visits could support calibration. The repeatability check
+  accounts for failed and missing visits against a fixed plan.
 
 ### Security
 
+- V3 reports now record nonstandard request methods as `OTHER`, remove
+  more key material from addresses and replace oversized storage keys.
+  Older files can retain those values and may fail `sbl verify`. Review
+  them before sharing.
 - Offline timestamp verification displays the time from the verified token.
   Evidence readers reject overflowing numbers. The production issuer and
   monitor check continuity against the published receipt key. Static export
@@ -239,9 +259,6 @@ Historical reader review on 2026-12-23
 - Updated the scanner image to Ubuntu's December 17 snapshot and pinned
   `login` and `passwd` to the versions that fix
   [CVE-2026-150246](https://ubuntu.com/security/notices/USN-9867-1).
-- Updated Node to 26.15.0 for the host, CI and scanner image. The image
-  verifies a separate NodeSource package digest for each architecture and
-  keeps the recorded Chromium build.
 - Applied 59 additional Ubuntu security updates from the December 12
   snapshot. The scanner build verifies each pinned package version after
   removing unused plugins.
@@ -253,6 +270,9 @@ Historical reader review on 2026-12-23
 
 ### Changed
 
+- The December 19 sample of 26 homepages (`sbl-v3.24.0`) replaces the
+  December 12 and 17 samples of 27 sites. CNN's response could not be
+  verified as a page. The earlier report IDs remain in Git history.
 - Scanner `sbl-v3.30.0` checks frame navigations against the parent
   document and distinguishes service-worker blocks and local responses
   from remote contacts. The scanner, online investigations and local
@@ -264,14 +284,17 @@ Historical reader review on 2026-12-23
   signing it. The public readiness quota now uses a private per-store
   key and minute-specific groups.
 - The scanner uses Chromium 161.0.8219.4 with Playwright 1.66.1 and Node
-  26.15.1. Older reports keep their original measurement identities.
+  26.15.1. Both image stages use Ubuntu's December 21 snapshot. The
+  image build verifies the base image's Node binary against a pinned
+  digest for its architecture. Older reports keep their original
+  measurement identities.
   The [qualification record](docs/chromium-161-loopback/README.md)
   describes the controlled comparison and one-time staging exception.
 
 - Scanner `sbl-v3.29.0` attributes filtering to the initiating document,
   handles supported inert replacements locally and reports more missing
-  evidence in redirects, frames, service workers and beacon bodies. Compare
-  earlier recordings with their original coverage limits. Early cookie
+  evidence in redirects, frames, service workers and beacon bodies.
+  Rerun both visits with the same scanner version to compare them. Early cookie
   decisions now survive out-of-order browser events without retaining values.
 - Online investigation `sbl-online/5` separates entry-page follow-ups from
   related-page results, accounts for each visit's network losses and
@@ -318,13 +341,21 @@ Historical reader review on 2026-12-23
 - Hosted scans observe banners without clicking. Typing now requires an
   explicit choice. Review the page, settings, possible retry and sharing
   window before starting a new visit. Reading a saved report is separate.
+  The CLI and Action no longer accept `consent-accept` or `consent-reject`
+  as comparison options. Use a permitted local `sbl journey` plan with
+  `--allow-choices` for an explicit choice.
 - Scanner `sbl-v3.22.0` records limits on finding fields and attempts up to
   six per visit. A confirmed transmission remains visible with incomplete
   coverage. The strict `keystrokes` rule requires an exercised field.
+  Under the Action's default rules a page with no eligible field could
+  pass in 1.0.0. That skip now gives insufficient evidence (exit 3).
   Use `keystrokes-if-present` to permit an eligible no-field skip.
+  An unfinished scroll or unverified page can also prevent a pass.
 - Saved comparisons check the requested and final pages, order, settings
   and method. The CLI and Action support an explicit staging pair, a
   public comparison scenario and named typing checks on marked fields.
+  A baseline from another host now gives exit 3 unless the intended
+  pair is declared with `--map-pages` or the Action's `mapped-baseline-page`.
 - The methodology opens with a short guide and a worked example. The
   technical reference and links to earlier methods remain available.
 - The corpus separates complete, partial and untested visits. Reports
@@ -332,8 +363,9 @@ Historical reader review on 2026-12-23
   without inferring server behavior or policy compliance.
 - Updated the measurement engine to adblock-rust 0.13.7 with destination
   filtering (`$to=`) and embedded suffix data from psl 2.1.277. The
-  rebuilt WebAssembly uses a fixed Cargo path. The 31 filter lists are
-  unchanged.
+  rebuilt WebAssembly uses a fixed Cargo path.
+- The December 17 Brave snapshot changed 19 of 31 filter lists relative to
+  December 12. Earlier reports keep their recorded list identities.
 - Updated tldts to 7.6.8 in the scanner and offline investigation
   environment. Historical reports retain their original identities.
   [Worker timing tests](docs/toolchain-epoch.md#browser-qualification)
@@ -348,7 +380,8 @@ Historical reader review on 2026-12-23
 - Node policy detector `policy-text-cross-check@16` in `node-detectors-v29`
   recognizes multiword service names separated by PDF text items or HTML
   whitespace. Older negative results for those names are now shown as
-  unknown. Original report bytes and positive matches are unchanged.
+  unknown. This changed the policy card in 168 of 1,029 committed reports
+  at `37cc0fc6`. Original report bytes and positive matches are unchanged.
   Detector findings cannot be compared across this change.
 - The investigation desk keeps its leave warning until the investigator
   confirms the evidence file was saved. Clearing returns keyboard focus
@@ -357,8 +390,8 @@ Historical reader review on 2026-12-23
 - `sbl-v3.32.0` waits through the last sample for short policies, checks
   for selection pages and proxy refusals, and recognizes more French
   and combined privacy and cookie titles. It also keeps an active service
-  worker eligible while an update waits. Check version differences when
-  comparing policy coverage or per-script counts.
+  worker eligible while an update waits. Rerun both visits on the same
+  scanner version to compare policy coverage or per-script counts.
 - Current JSON, web and print readers withhold unsupported policy
   highlights and flag older Zaraz requests that could lack a decoded
   group. The published files remain byte-verifiable. A CNAME target
@@ -378,8 +411,9 @@ Historical reader review on 2026-12-23
 - A plain HTTP typing attempt can reach the scanner’s proxy and stop there.
   From `sbl-v3.31.0`, a final HTTP destination needs a recorded response
   before the typing test counts a transmission. Older reports remain
-  verifiable. Readers withhold ambiguous matches at affected hosts. None
-  of the 78 visits in the 26 published v3 reports had such a match.
+  verifiable. Readers withhold ambiguous matches at affected hosts.
+  All 78 visits in the 26 published reports skipped typing. The sample
+  cannot show how often this ambiguity occurs.
 - Of 26 published v3 reports, four have short policy reads without a settling
   check (The Guardian, Healthline, Khan Academy and Project Gutenberg). The
   reader withholds these cross-checks, including 40 unmatched service names
@@ -405,9 +439,12 @@ Historical reader review on 2026-12-23
   inputs. Workspace recovery distinguishes uncertain writes from confirmed
   saves. Report cleanup retains malformed reservations for review and
   reports a failed pass. Routine failure logs omit untrusted error text.
-- Earlier reports reopen under the rules that produced their consent and
-  typing summaries. The reader withholds conclusions that depend on
-  missing evidence. Failed marker-bearing requests limit negative results.
+- The reader withholds consent judgments based on OneTrust or Cookiebot
+  states recorded before `sbl-v3.30.0` and mixed Google Consent Mode
+  signals recorded before `sbl-v3.29.0`. This affects eight visits in
+  four of the 26 December 19 reports. Earlier typing summaries retain
+  their original counting rules. Failed marker-bearing requests limit
+  negative results.
 - PDF capacity failures return a retryable response. Idle renderers yield
   to scans. Interrupted index cleanup retains its recovery record, and a
   failed inventory no longer skips a batch of expired reports.
@@ -428,7 +465,9 @@ Historical reader review on 2026-12-23
 - Scanner `sbl-v3.27.0` counts only Client Hints calls that request a
   recognized high-entropy hint when identifying the scripts and realms
   behind that finding. Earlier reports retain their original JSON. The
-  reader and SARIF explain that earlier counts combined all requests.
+  reader and SARIF omit those earlier script and realm attributions
+  because the counts combined all Client Hints calls. This affects
+  42 visits in 17 of the 26 December 19 reports.
 - Fingerprinting rows in reports and SARIF distinguish matches from API
   calls. For example, a single canvas font match can include many recorded
   `measureText` calls. [How to read the counts](docs/limitations.md).
@@ -557,6 +596,8 @@ Historical reader review on 2026-12-23
 - Scanner `sbl-v3.9.0` reads each visit's own cookie jar, keeps partition
   keys and tracks when each cookie first appeared. Consent checks exclude
   cookies from other partitions. Comparisons across this change are withheld.
+  Earlier scanners, including the version in 1.0.0, did not record partition
+  keys. A recorded zero for partitioned cookies cannot establish absence.
 - A browser command that stalls after a page loads no longer erases the
   recorded status and requests at the visit deadline. The visit still
   shows a timeout and remains ineligible for comparison.
@@ -586,6 +627,9 @@ Historical reader review on 2026-12-23
 - Scanner `sbl-v3.7.0` uses one cutoff for the request log, typing
   findings, beacons and WebSocket observations. A later response during
   alias resolution cannot change just the typing result.
+  A matching HTTP request or WebSocket frame counts once. An HTTP
+  match needs evidence of transmission. A policy must name the service
+  itself, and the scanner retains each unmatched name.
 - Saved-report comparisons check the measured destination, requested GPC
   signal, consent action and coverage before reporting changes. The
   reader and verifier check visit totals against retained observations
@@ -639,18 +683,6 @@ Historical reader review on 2026-12-23
   records the deployed settings and the checks needed after promotion.
 - The offline investigation runner can resume interrupted evidence deletion
   after checking the case owner and the recorded evidence digests.
-
-### Added
-
-- An optional [scheduled observer](docs/production-health-monitor.md) can
-  detect missed GitHub checks. It requires separate setup and alert testing.
-- Release and archive checks support stable 1.0.x patches and require
-  qualification for the selected patch.
-- A [staging comparison](docs/toolchain-epoch.md) exercises the v3 scan API.
-  The toolchain report includes the estimated Chromium preload deadline.
-- A [field study preflight](research/v3-fieldwork/README.md) checks which
-  published visits could support calibration. The repeatability check
-  accounts for failed and missing visits against a fixed plan.
 
 ## [1.0.0] - 2026-12-12
 
@@ -5958,6 +5990,9 @@ activation gate has passed or that the corresponding production control is live.
   authorizes enabling the currently off feature flags.
 
 [Keep a Changelog]: https://keepachangelog.com/en/1.1.0/
+[1.0.0]: https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v1.0.0
+[1.0.0-rc.1]: https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v1.0.0-rc.1
+[0.6.0]: https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v0.6.0
 [0.4.0]: https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v0.4.0
 [0.4.0-rc.1]: https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v0.4.0-rc.1
 [0.3.0]: https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v0.3.0

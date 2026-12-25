@@ -568,8 +568,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             Google Consent Mode messages. A matching signal could already have been the default.
             Messages from embedded frames count too. They can reflect a different site’s choice.
             The totals include activity before the click. Public visits observe controls without selecting them.
-            Detection is heuristic and covers a limited set of languages. The reader withholds earlier
-            TCF, OneTrust and Cookiebot judgments when it cannot reconstruct their inputs.
+            Detection is heuristic and covers a limited set of languages. The reader withholds
+            consent judgments that depend on earlier evidence it cannot reconstruct. This includes
+            TCF readings before <code>sbl-v3.23.0</code>, mixed Google Consent Mode signals
+            before <code>sbl-v3.29.0</code> and OneTrust and Cookiebot states before <code>sbl-v3.30.0</code>.
             From <code>sbl-v3.30.0</code>, a OneTrust reading needs an interaction count and a
             matching site&apos;s banner closure. Cookiebot needs a saved choice with explicit
             marketing and statistics settings. Cookie values stay out of the report.
@@ -603,10 +605,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </li>
         </ul>
         <p>
-          A report recorded by an older or unrecognized scanner version does not show some of its results: consent
-          verification and the typing test on a report from before <code>sbl-v3.2.0</code>, and fingerprinting, the
-          result of the consent click, and the consent mode signals read from beacons as well on a report from
-          before <code>sbl-v3.1.0</code>. Those rules have since changed and cannot be
+          Older reports have additional limits. Before <code>sbl-v3.2.0</code> the reader withholds
+          consent verification and typing results. Before <code>sbl-v3.1.0</code> it also withholds
+          fingerprinting, the result of the consent click and consent mode signals read from
+          beacons. Those rules have since changed and cannot be
           recomputed from stored evidence, so the report says the results are withheld instead of showing numbers
           produced under the old rules. What a v3 report still does not measure is listed, entry by entry, in the{" "}
           <Link href="/catalog/#coverage-boundary">published coverage boundary</Link>.
