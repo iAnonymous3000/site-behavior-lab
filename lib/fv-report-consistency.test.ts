@@ -31,7 +31,7 @@ import type { FingerprintDetectionSummary, ScanResult, TrackerMatch } from "./ty
  * arm the headline focuses, and the rules are the real reportConsistencyViolations. No rule
  * may fire on any visit of the product.
  *
- * The product is not every report. It is four slices, each the full product of the classes
+ * The product is not every report. It is six slices, each the full product of the classes
  * its own lists write out, with every field outside those lists at the value the fixtures
  * give it. Each class is one written-out value: one third-party cookie stands for the counts
  * from 1 to 4, and so on. The classes were read from the comparisons the facts, the headline
@@ -53,6 +53,8 @@ import type { FingerprintDetectionSummary, ScanResult, TrackerMatch } from "./ty
  * - PAIRS: two visits on the v1 wire, joined by the real comparison constructors for the
  *   privacy signal, blocking, consent and before/after designs, so each pair's claim gates
  *   are the ones the real decision gives it.
+ * - PAIR TYPING varies each visit's typing disclosure across those designs.
+ * - PHASES varies when request rows were recorded during loading and the typing probe.
  * - CONSENT: the r2 consent fixture's pair with its recorded choice states, its gates and
  *   each visit's trackers set on the view, which is where a verified choice can be walked.
  *
@@ -621,8 +623,8 @@ test("RC: no rule fires on the consent pair, over each choice state, gate and tr
   assert.equal(tally.views, sizeOf(CONSENT));
 });
 
-// Reads what the four tests above gathered, so it holds only when they ran before it, as they do in this file's order.
-test("the four slices above reached these headline stories, and no other", () => {
+// All preceding slices contribute to this tally in file order.
+test("the six slices above reached these headline stories, and no other", () => {
   assert.deepEqual(
     [...STORIES].sort(),
     [

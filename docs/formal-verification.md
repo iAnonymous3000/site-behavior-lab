@@ -814,7 +814,7 @@ report facts, and RC-A holds the activity slice with them in it.
 - **Method:** sampled
 - **Tests:**
   - `lib/fv-report-consistency.test.ts`: "the walk's own composition gives what validateReportPresentation gives, on the slices' corners"
-  - `lib/fv-report-consistency.test.ts`: "the four slices above reached these headline stories, and no other"
+  - `lib/fv-report-consistency.test.ts`: "the six slices above reached these headline stories, and no other"
 - **Variants:** none: each test compares the walk with production, or with a list the suite writes out.
 - **Commit:** bc1ff528b0e014a59e50b354ab3f6edc28b0fb8b
 

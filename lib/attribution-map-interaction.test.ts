@@ -4,16 +4,9 @@ import path from "node:path";
 import test from "node:test";
 
 /**
- * Source contracts for two interaction defects, and an honest statement of what
- * that can and cannot prove.
- *
- * This repo renders no React in tests: there is no `renderToStaticMarkup`
- * anywhere in `lib/` or `app/`. So these read the component source, the way
- * `print-stylesheet.test.ts` reads the stylesheet. A source contract cannot
- * prove the rendered DOM is right, and it is not offered as though it could.
- * Both behaviours below were verified in a real browser against the committed
- * AP News report; these exist so the specific mistakes cannot come back
- * unnoticed, not as a substitute for that.
+ * These checks read the event handlers in the source. Rendering static
+ * markup cannot exercise their behavior. The original browser check
+ * used the committed AP News report.
  *
  * Deliberately NOT written as "the file contains the fixed string", which would
  * pass against a file that merely mentions it. Each assertion names the defect

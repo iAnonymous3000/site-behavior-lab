@@ -37,7 +37,7 @@ const NOT_A_PULL_REQUEST = "${{ github.event_name != 'pull_request' }}";
 
 type GateStep = { name: string; gate: "ledger" | "log"; output: string; condition: string | null };
 
-/** The lines of one named step of ci.yml's tests job, from its `- name:` to the next step. */
+/** The lines of one named step of ci.yml's typecheck job, from its `- name:` to the next step. */
 function ciStep(name: string): string[] {
   const lines = ci.split("\n");
   const start = lines.indexOf(`      - name: ${name}`);
@@ -57,7 +57,7 @@ function runBlock(step: readonly string[]): string {
 }
 
 /**
- * Every step of the tests job that runs a history gate, read from the workflow
+ * Every step of the typecheck job that runs a history gate, read from the workflow
  * text: which gate, which resolved baseline it consumes, and under which
  * condition. The simulation below runs exactly these, so removing a step from
  * ci.yml removes its comparison here too.
@@ -204,7 +204,7 @@ function resolveBaselines(work: string, event: Event) {
   return { status: result.status, stderr: result.stderr, outputs };
 }
 
-/** Run every history gate step that applies to this event, as the tests job would. */
+/** Run every history gate step that applies to this event, as the typecheck job would. */
 function runHistoryGates(work: string, event: Event) {
   const resolved = resolveBaselines(work, event);
   assert.equal(resolved.status, 0, resolved.stderr);

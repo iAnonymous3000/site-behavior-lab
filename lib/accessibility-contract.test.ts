@@ -713,41 +713,19 @@ const INTENTIONALLY_UNSTYLED_CLASS_NAMES = new Set([
   "visit-phase-evidence"
 ]);
 
+function appFiles(extension: ".tsx" | ".css") {
+  return readdirSync(path.join(root, "app"), { recursive: true, encoding: "utf8" })
+    .filter(file => file.endsWith(extension))
+    .map(file => path.join("app", file));
+}
+
 test("every className token rendered by app code has a matching CSS rule", () => {
   // `.capped-chip` shipped with three call sites and no rule at all: the data-integrity
   // warning rendered as unstyled text and inherited `.eyebrow` in the report header.
   // Typecheck and the unit suite are both blind to a deleted rule, so sweep for it.
-  const cssFiles = [
-    "app/globals.css",
-    "app/methodology/methodology.css",
-    "app/catalog/catalog.module.css",
-    "app/directory/directory.module.css",
-    "app/categories/[category]/category.module.css",
-    // Direction A (the report page): its own tokens, base, components and layout.
-    "app/_design/tokens.css",
-    "app/_design/base.css",
-    "app/_design/components.css",
-    "app/_design/report.css",
-    "app/_design/home.css",
-    "app/_design/pages.css",
-    "app/_design/record.css",
-    "app/_design/site.css",
-    "app/_design/reading.css",
-    "app/_design/explorer.css",
-    "app/_design/print.css"
-  ].map(source).join("\n");
-
-  function collectTsxFiles(dir: string, found: string[] = []): string[] {
-    for (const entry of readdirSync(path.join(process.cwd(), dir), { withFileTypes: true })) {
-      const next = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) collectTsxFiles(next, found);
-      else if (entry.name.endsWith(".tsx")) found.push(next);
-    }
-    return found;
-  }
-
+  const cssFiles = appFiles(".css").map(source).join("\n");
   const tokens = new Set<string>();
-  for (const file of collectTsxFiles("app")) {
+  for (const file of appFiles(".tsx")) {
     const contents = source(file);
     for (const match of contents.matchAll(/className="([^"]+)"/g)) {
       for (const token of match[1].split(/\s+/)) if (token) tokens.add(token);
@@ -778,25 +756,7 @@ test("every className token rendered by app code has a matching CSS rule", () =>
 test("no CSS file reads a custom property that is never declared", () => {
   // `color: var(--button-text, #fff)` failed silently to its fallback for both directory
   // submit buttons, giving 1.86:1 white-on-teal in dark theme.
-  const files = [
-    "app/globals.css",
-    "app/methodology/methodology.css",
-    "app/catalog/catalog.module.css",
-    "app/directory/directory.module.css",
-    "app/categories/[category]/category.module.css",
-    "app/_design/tokens.css",
-    "app/_design/base.css",
-    "app/_design/components.css",
-    "app/_design/report.css",
-    "app/_design/home.css",
-    "app/_design/pages.css",
-    "app/_design/record.css",
-    "app/_design/site.css",
-    "app/_design/reading.css",
-    "app/_design/explorer.css",
-    "app/_design/print.css"
-  ];
-  const all = files.map(source).join("\n");
+  const all = appFiles(".css").map(source).join("\n");
   const declared = new Set(Array.from(all.matchAll(/(--[a-z0-9-]+)\s*:/g), (match) => match[1]));
   const referenced = new Set(Array.from(all.matchAll(/var\((--[a-z0-9-]+)/g), (match) => match[1]));
 

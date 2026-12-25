@@ -4,12 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { renderTsxComponent } from "./v3-test-render";
 
-// First-ever coverage of the two error boundaries. The unit harness compiles
-// only lib/*.ts (no JSX), and Next's dev overlay swallows global-error, so
-// nothing renders these components in any gate today; a deleted retry button
-// or a base-path-unsafe recovery link would ship silently. These pins hold
-// the RECOVERY CONTRACT in the source: every affordance a stranded reader
-// needs, and the constraints each boundary documents for itself.
+// Source checks cover recovery actions and links. The rendering test
+// exercises the fallback without the development overlay.
 
 function boundarySource(name: string): string {
   return readFileSync(path.join(process.cwd(), "app", name), "utf8");

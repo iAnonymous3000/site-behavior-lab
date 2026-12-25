@@ -22,8 +22,8 @@ function statementIsTypeOnly(statement: string): boolean {
   return /^(?:import|export) type (?!from\b)/.test(text);
 }
 
-export function staticImports(source: string): StaticImport[] {
-  return [...source.matchAll(SPECIFIER)].map((match) => {
+export function staticImports(source: string, includeDynamic = true): StaticImport[] {
+  return [...source.matchAll(SPECIFIER)].filter(match => includeDynamic || !/^import\s*\(/.test(match[0])).map((match) => {
     const at = match.index ?? 0;
     if (!/^from/.test(match[0])) return { specifier: match[1], typeOnly: false };
     // The statement a `from` closes starts at the last import or export
@@ -50,7 +50,7 @@ export function staticImports(source: string): StaticImport[] {
  * Type-only imports count too, which errs toward refusing a module the
  * bundler would have erased.
  */
-export function clientImportTrails(target: string, root = process.cwd()): string[] {
+export function clientImportTrails(target: string, root = process.cwd(), initialFrom?: string): string[] {
   const sourceFiles = (dir: string): string[] =>
     readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
       if (entry.name === "node_modules" || entry.name.startsWith(".")) return [];
@@ -70,13 +70,15 @@ export function clientImportTrails(target: string, root = process.cwd()): string
     if (base === null) return null;
     return [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`].find((candidate) => files.has(candidate)) ?? null;
   };
-  // `from "x"`, `import("x")`, and a side-effect `import "x"`, which bundles
-  // the module as surely as a named import does. Type-only imports included.
+  // The general boundary includes dynamic and type-only edges. A first-load
+  // check starts at one component and follows only eager value imports.
   const importsOf = (file: string) =>
-    staticImports(source(file))
+    staticImports(source(file), initialFrom === undefined)
+      .filter(found => initialFrom === undefined || !found.typeOnly)
       .map((found) => resolve(file, found.specifier))
       .filter((resolved): resolved is string => resolved !== null);
-  const clientRoots = [...files].filter((file) => /^\s*["']use client["']/m.test(source(file)));
+  if (initialFrom !== undefined && !files.has(initialFrom)) throw new Error(`unknown client root ${initialFrom}`);
+  const clientRoots = initialFrom !== undefined ? [initialFrom] : [...files].filter((file) => /^\s*["']use client["']/m.test(source(file)));
   if (clientRoots.length === 0) throw new Error("no client components were found, so the walk would check nothing");
   const trails: string[] = [];
   for (const start of clientRoots) {

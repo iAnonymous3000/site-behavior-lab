@@ -34,10 +34,7 @@ test("homepage keeps the evidence renderers outside its initial route module", (
   assert.match(app, /lazy\(\(\) =>[\s\S]*ReportViewV3/);
   assert.match(app, /<LazyReportViewV3/);
   assert.doesNotMatch(app, /from "\.\/_components\/(?:report-header|report-overview|report-tables|comparison-panel|causality-graph)"/);
-  // Type-only imports of lib/v3/schema keep the schema validator out of the first load.
-  for (const match of app.matchAll(/^import\s+([^;]*?)\s+from\s+"@\/lib\/v3\/schema";/gm)) {
-    assert.match(match[1], /^type\s/, "site-behavior-app must import lib/v3/schema only as a type");
-  }
+  assert.deepEqual(clientImportTrails("lib/v3/schema.ts", root, "app/site-behavior-app.tsx"), []);
 });
 
 test("homepage reads cohort differences without the corpus-cohort report graph", () => {
@@ -194,6 +191,13 @@ test("the client import walk follows named, dynamic and side-effect imports alik
     assert.deepEqual(clientImportTrails("lib/effect.ts", tree), ["app/panel.tsx -> lib/effect.ts"]);
     assert.deepEqual(clientImportTrails("lib/dynamic.ts", tree), ["app/panel.tsx -> lib/dynamic.ts"]);
     assert.deepEqual(clientImportTrails("lib/unreached.ts", tree), []);
+    writeFileSync(path.join(tree, "lib/named.ts"), 'import type { T } from "./unreached";\nexport { named } from "./nested";\n');
+    writeFileSync(path.join(tree, "lib/nested.ts"), "export const named = 1;\n");
+    assert.deepEqual(clientImportTrails("lib/nested.ts", tree, "app/panel.tsx"), [
+      "app/panel.tsx -> lib/named.ts -> lib/nested.ts"
+    ]);
+    assert.deepEqual(clientImportTrails("lib/dynamic.ts", tree, "app/panel.tsx"), []);
+    assert.deepEqual(clientImportTrails("lib/unreached.ts", tree, "app/panel.tsx"), []);
   } finally {
     rmSync(tree, { recursive: true, force: true });
   }
