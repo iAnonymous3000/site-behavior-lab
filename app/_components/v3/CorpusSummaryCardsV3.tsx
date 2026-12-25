@@ -42,6 +42,10 @@ function isCountWithin(value: number | undefined, limit: number): value is numbe
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= limit;
 }
 
+function completeAliasChecks(matches: number, complete: number): string {
+  return `Tracking aliases (CNAME) on ${matches}/${complete} complete ${complete === 1 ? "check" : "checks"}`;
+}
+
 // A complete network log can still have unfinished DNS checks. Keep these
 // denominators separate from the analytics counts on the same card.
 function cnameSummary(stats: CorpusOverviewStatsV3, completeLogs: number, partialLogs: number) {
@@ -51,14 +55,14 @@ function cnameSummary(stats: CorpusOverviewStatsV3, completeLogs: number, partia
   } = stats;
   if (!isCountWithin(complete, completeLogs) || !isCountWithin(matches, complete)) return "CNAME coverage unknown";
   if (partial === undefined && partialMatches === undefined) {
-    return complete ? `CNAME matches on ${matches}/${complete} complete checks` : "CNAME coverage unknown";
+    return complete ? completeAliasChecks(matches, complete) : "CNAME coverage unknown";
   }
   if (!isCountWithin(partial, completeLogs + partialLogs - complete) || !isCountWithin(partialMatches, partial)) {
     return "CNAME coverage unknown";
   }
   if (!complete && !partial) return "CNAME coverage incomplete or unknown";
   const total = matches + partialMatches;
-  const parts = [total ? `CNAME matches on ${siteCountV3(total)}` : "CNAME matches"];
+  const parts = [total ? `Tracking aliases (CNAME) on ${siteCountV3(total)}` : "Tracking aliases (CNAME)"];
   if (complete) parts.push(`${matches}/${complete} complete`);
   if (partial) parts.push(`${partialMatches}/${partial} partial`);
   const excluded = stats.distinctSites - complete - partial;
@@ -168,7 +172,7 @@ export function buildCorpusSummaryCardsV3(
     if (partial) coverage.push(`${partialMatches}/${partial} partial`);
     const excluded = stats.distinctSites - complete - partial;
     if (excluded) coverage.push(`${excluded} excluded`);
-    sgtmSub = `Network logs · ${coverage.join(" · ")}. ${cnameSummary(stats, complete, partial)} ${analyticsLimit}`;
+    sgtmSub = `Network logs · ${coverage.join(" · ")}. ${analyticsLimit} ${cnameSummary(stats, complete, partial)}.`;
   } else if (measuredNet === 0) {
     // With no partial results available the same network gate applies.
     sgtmValue = medianValue;
@@ -184,10 +188,9 @@ export function buildCorpusSummaryCardsV3(
     let aliases = "CNAME coverage unknown";
     if (cname === 0) aliases = "CNAME coverage incomplete or unknown";
     else if (isCountWithin(cname, complete) && isCountWithin(stats.sitesWithCnameCloaks, cname)) {
-      aliases = `${stats.sitesWithCnameCloaks} CNAME-cloaked`;
-      if (cname !== complete) aliases += ` (${cname} of ${sites} complete CNAME)`;
+      aliases = completeAliasChecks(stats.sitesWithCnameCloaks, cname);
     }
-    sgtmSub = `${aliases} · counted on ${complete} of ${sites} (complete network logs under current rules). ${analyticsLimit}`;
+    sgtmSub = `Counted on ${complete} of ${sites} (complete network logs under current rules). ${analyticsLimit} ${aliases}.`;
   }
 
   return [

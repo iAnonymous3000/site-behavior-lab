@@ -182,7 +182,7 @@ test("partial visits retain observed analytics matches outside the complete-visi
   assert.equal(buildCorpusSummaryCardsV3({
     ...live, partialNetworkSitesWithCurrentCounts: 0, sitesWithFirstPartyAnalyticsOnPartialVisits: 0
   })[3].value, "None seen");
-  assert.match(card.sub, /^Network logs · 0\/1 complete · 1\/2 partial · 1 excluded/);
+  assert.match(card.sub, /^Network logs · 0\/1 complete · 1\/2 partial · 1 excluded\. Only analytics messages the scanner could read are counted\. Tracking aliases \(CNAME\) · 0\/1 complete · 0\/2 partial · 1 excluded\.$/);
   assert.doesNotMatch(card.sub, /server-side|sGTM/i);
   for (const inconsistent of [
     { ...live, sitesWithFirstPartyAnalyticsOnPartialVisits: undefined },

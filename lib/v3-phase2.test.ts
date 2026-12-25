@@ -4294,7 +4294,7 @@ test("F10: corpus CNAME stats distinguish partial checks from complete and unkno
     const partialHtml = renderTsxComponent("app/_components/v3/CorpusSummaryCardsV3.tsx", "CorpusSummaryCardsV3", {
       stats
     });
-    assert.match(partialHtml, /CNAME matches on 1 site · 1\/1 complete · 0\/1 partial · 1 excluded/);
+    assert.match(partialHtml, /Tracking aliases \(CNAME\) on 1 site · 1\/1 complete · 0\/1 partial · 1 excluded/);
 
     // Zero measured CNAME sites renders explicit CNAME incomplete-or-unknown note rather than "0 CNAME-cloaked".
     const noneHtml = renderTsxComponent("app/_components/v3/CorpusSummaryCardsV3.tsx", "CorpusSummaryCardsV3", {
@@ -4306,7 +4306,7 @@ test("F10: corpus CNAME stats distinguish partial checks from complete and unkno
         partialNetworkSitesWithCurrentCounts: undefined, sitesWithFirstPartyAnalyticsOnPartialVisits: undefined }
     });
     assert.match(legacyHtml, /CNAME coverage incomplete or unknown/i);
-    assert.doesNotMatch(legacyHtml, /0 CNAME-cloaked/);
+    assert.doesNotMatch(legacyHtml, /Tracking aliases \(CNAME\) on 0|0 CNAME-cloaked/);
   } finally {
     sqlite.close();
   }
@@ -4352,12 +4352,12 @@ test("CNAME matches on partial visits agree across the live index, static fallba
     assert.equal((await store.queryCorpus({ hasCnameCloaks: true })).total, 3);
     const render = (value: CorpusOverviewStatsV3) =>
       renderTsxComponent("app/_components/v3/CorpusSummaryCardsV3.tsx", "CorpusSummaryCardsV3", { stats: value });
-    assert.match(render(stats), /CNAME matches on 3 sites · 1\/1 complete · 2\/3 partial · 3 excluded/);
-    assert.match(render(previous), /CNAME matches on 1\/1 complete checks/);
+    assert.match(render(stats), /Tracking aliases \(CNAME\) on 3 sites · 1\/1 complete · 2\/3 partial · 3 excluded/);
+    assert.match(render(previous), /Tracking aliases \(CNAME\) on 1\/1 complete check\./);
     assert.match(render({ ...stats, sitesWithCnameCloaksOnPartialVisits: 4 }), /CNAME coverage unknown/);
     assert.match(render({ ...stats, partialCnameSites: undefined }), /CNAME coverage unknown/);
     assert.match(render({ ...stats, measuredCnameSites: 0, sitesWithCnameCloaks: 0 }),
-      /CNAME matches on 2 sites · 2\/3 partial · 4 excluded/);
+      /Tracking aliases \(CNAME\) on 2 sites · 2\/3 partial · 4 excluded/);
   } finally {
     sqlite.close();
   }
@@ -5912,7 +5912,7 @@ test("F03: retained pre-upgrade rows keep domain placeholders searchable as enti
     delete legacyStatsWithoutCname.measuredCnameSites;
     const legacyCards = buildCorpusSummaryCardsV3(legacyStatsWithoutCname);
     assert.match(legacyCards[3].sub, /CNAME coverage unknown/i);
-    assert.doesNotMatch(legacyCards[3].sub, /CNAME-cloaked/i);
+    assert.doesNotMatch(legacyCards[3].sub, /Tracking aliases \(CNAME\) on \d|CNAME-cloaked/i);
 
     // Insert an additional pre-upgrade retained report (derived_counts_version='v3.2')
     //    carrying:
