@@ -9,7 +9,14 @@ import {
 } from "./temporal-deltas";
 
 function computeSinceLastScan(entries: TemporalDeltaInput[]) {
-  return computeComparableSinceLastScan(entries.map(entry => ({ ...entry, comparisonHistoryKey: temporalPairingKey(entry) })));
+  // Supply the same cohort to both keys to isolate the subject and visit rules.
+  const strict = computeComparableSinceLastScan(entries.map(entry => ({ ...entry, comparisonHistoryKey: temporalPairingKey(entry) })));
+  const history = computeComparableSinceLastScan(entries.map(entry => ({
+    ...entry,
+    comparisonHistoryKey: comparisonHistoryPairingKey({ ...entry, comparisonHistoryCohort: entry.temporalCohort })
+  })));
+  assert.deepEqual(history, strict);
+  return history;
 }
 
 function entry(overrides: Partial<TemporalDeltaInput> & { id: string }): TemporalDeltaInput {
@@ -90,6 +97,8 @@ test("never pairs different subjects: requested and final routes must both match
     finalUrl: "https://my.gov.example/en/services"
   });
   assert.equal(computeSinceLastScan([direct, redirected]).size, 0);
+  assert.equal(computeSinceLastScan([direct, { ...redirected, requestedUrl: direct.requestedUrl }]).size, 0);
+  assert.equal(computeSinceLastScan([direct, { ...redirected, finalUrl: direct.finalUrl }]).size, 0);
 
   // A trailing slash is presentation, not a different subject.
   const slashless = entry({
@@ -121,6 +130,7 @@ test("separates sites, requires two reports, and skips invalid timestamps", () =
     entry({ id: "a-new", domain: "a.example", scannedAt: "2026-07-02T00:00:00.000Z", thirdPartyRequests: 5 }),
     entry({ id: "a-old", domain: "a.example", scannedAt: "2026-06-25T00:00:00.000Z", thirdPartyRequests: 5 }),
     entry({ id: "b-only", domain: "b.example" }),
+    entry({ id: "c-good", domain: "c.example", scannedAt: "2026-07-03T00:00:00.000Z" }),
     entry({ id: "c-bad", domain: "c.example", scannedAt: "not a date" })
   ]);
 

@@ -33,6 +33,13 @@ function historyCohort(report: ReturnType<typeof makePublicSingleReportV2R2>): s
   return comparisonHistoryCohortForStoredReport(stored, toReportView(stored));
 }
 
+test("a route guard refusal withholds an otherwise complete r2 history cohort", () => {
+  const report = makePublicSingleReportV2R2();
+  assert.ok(historyCohort(report));
+  report.run.warnings.push("Blocked a request that could not be verified as public: http://example.com/{seg}");
+  assert.equal(historyCohort(report), null);
+});
+
 test("r2 comparison history uses a tracker-family methodology identity", () => {
   const before = makePublicSingleReportV2R2();
   const after = structuredClone(before);

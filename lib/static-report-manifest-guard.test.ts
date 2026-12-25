@@ -67,10 +67,11 @@ test("the manifest guard rejects duplicate ids, unknown fields and oversized col
   const generatedAt = "2026-07-21T00:00:00.000Z";
   assert.equal(isStaticReportManifest({ generatedAt, reports: [ENTRY, ENTRY] }), false);
   assert.equal(isStaticReportManifest({ generatedAt, reports: [{ ...ENTRY, unexpected: true }] }), false);
-  assert.equal(isStaticReportManifest({
-    generatedAt,
-    reports: Array.from({ length: MAX_STATIC_REPORT_MANIFEST_ENTRIES + 1 }, () => ENTRY)
-  }), false);
+  const reports = Array.from({ length: MAX_STATIC_REPORT_MANIFEST_ENTRIES + 1 }, (_, i) => ({
+    ...ENTRY, id: "20260721-" + i.toString(16).padStart(32, "0")
+  }));
+  assert.equal(isStaticReportManifest({ generatedAt, reports: reports.slice(1) }), true);
+  assert.equal(isStaticReportManifest({ generatedAt, reports }), false);
 });
 
 test("the manifest guard requires an exact positive byte length and lowercase SHA-256", () => {

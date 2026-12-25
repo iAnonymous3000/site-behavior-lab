@@ -113,10 +113,8 @@ function currentR2FixedPoint(report: ReturnType<typeof makePublicSingleReportV2R
   return redacted;
 }
 
-test("builds entries for valid v1 reports and ignores non-report files", async () => {
-  const report = makeResult();
-  report.conditions.requestedUrl = "https://shop.example.org/";
-  report.conditions.finalUrl = report.conditions.requestedUrl;
+function knownVisit(options: Parameters<typeof makeResult>[0] = {}) {
+  const report = makeResult(options);
   report.conditions.shieldsMode = "classification";
   report.conditions.adblock = {
     active: true,
@@ -125,6 +123,11 @@ test("builds entries for valid v1 reports and ignores non-report files", async (
     fetchedAt: "2026-07-01T00:00:00.000Z"
   };
   report.conditions.scannerDisclosure = `test scanner under methodology ${NODE_SCANNER_METHODOLOGY_VERSION}`;
+  return report;
+}
+
+test("builds entries for valid v1 reports and ignores non-report files", async () => {
+  const report = knownVisit();
   await writeReport("20260618-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", report);
   await writeFile(path.join(reportsDir, "index.json"), "{}\n");
   await writeFile(path.join(reportsDir, "notes.txt"), "not a report\n");
@@ -248,19 +251,22 @@ test("manifest omits an unmeasured fingerprint zero while retaining unrelated me
 });
 
 test("comparison history excludes failed, capped, and block-simulation visits", async () => {
-  const failed = makeResult({ status: 403 });
-  failed.conditions.shieldsMode = "classification";
-  const capped = makeResult({ totalRequests: 1_000 });
-  capped.conditions.shieldsMode = "classification";
-  const simulated = makeResult();
+  const control = "20260704-77777777777777777777777777777777";
+  await writeReport(control, knownVisit());
+  const failed = knownVisit({ status: 403 });
+  const capped = knownVisit({ totalRequests: 1_000 });
+  const simulated = knownVisit();
   simulated.conditions.shieldsMode = "block-simulation";
   await writeReport("20260701-44444444444444444444444444444444", failed);
   await writeReport("20260702-55555555555555555555555555555555", capped);
   await writeReport("20260703-66666666666666666666666666666666", simulated);
 
   const { manifest } = await buildStaticReportManifest(reportsDir);
-  assert.equal(manifest.reports.length, 3);
-  assert.equal(manifest.reports.every((entry) => entry.comparisonHistoryKey === undefined), true);
+  assert.equal(manifest.reports.length, 4);
+  assert.equal(typeof manifest.reports.find(row => row.id === control)?.comparisonHistoryKey, "string");
+  for (const row of manifest.reports) {
+    if (row.id !== control) assert.equal(row.comparisonHistoryKey, undefined, row.id);
+  }
 });
 
 test("manifest requestCapped marks the request-count cap, not generic request-family truncation", async () => {
@@ -330,13 +336,20 @@ test("manifest headlines preserve failed-load evidence instead of inferring calm
 });
 
 test("history identity is omitted when redaction generalized the measured route", async () => {
-  const report = makeResult();
+  const control = "20260618-77777777777777777777777777777777";
+  await writeReport(control, knownVisit());
+  const report = knownVisit();
   report.conditions.requestedUrl = "https://shop.example.org/alice-private-route";
   report.conditions.finalUrl = report.conditions.requestedUrl;
   await writeReport("20260618-88888888888888888888888888888888", report);
 
   const { manifest } = await buildStaticReportManifest(reportsDir);
-  assert.equal(manifest.reports[0].historyKey, undefined);
+  assert.equal(manifest.reports.length, 2);
+  assert.equal(typeof manifest.reports.find(row => row.id === control)?.historyKey, "string");
+  const redacted = manifest.reports.find(row => row.id !== control);
+  assert.ok(redacted);
+  assert.equal(redacted.historyKey, undefined);
+  assert.equal(redacted.comparisonHistoryKey, undefined);
 });
 
 test("comparison reports lead with the baseline and carry the comparison type", async () => {

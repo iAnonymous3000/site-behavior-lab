@@ -103,6 +103,37 @@ test("compatible v2/r2 singles build an ordered, exportable temporal report", ()
   assert.equal(result.loaded.view.claims.familyDeltas?.["raw-counts"].allowed, true);
 });
 
+test("the before and after picker explains why the two visits cannot be paired", () => {
+  const before = makePublicSingleReportV2R2();
+  const after = structuredClone(before);
+  after.run.runId = "run-later";
+  after.run.startedAt = new Date(Date.parse(before.run.startedAt) + 60_000).toISOString();
+  const compare = (report: typeof after) => createLoadedTemporalComparison(loadedR2(before), loadedR2(report));
+  assert.equal(compare(after).ok, true);
+  type Run = typeof after.run;
+  for (const [code, message, change] of [
+    ["subject-mismatch", /same site/, (run: Run) => {
+      for (const page of [run.subject.requested, run.subject.observed]) {
+        page.origin = "https://shop.example.org";
+        page.registrableDomain = "example.org";
+      }
+    }],
+    ["device-mismatch", /same device type/, (run: Run) => {
+      run.conditions.device = { kind: "mobile", viewport: { width: 390, height: 844, isMobile: true } };
+    }],
+    ["duplicate-run", /same run identifier/, (run: Run) => { run.runId = before.run.runId; }],
+    ["unordered", /timestamps cannot order/, (run: Run) => { run.startedAt = before.run.startedAt; }]
+  ] as const) {
+    const changed = structuredClone(after);
+    change(changed.run);
+    changed.run.fingerprints = buildFingerprints(changed.run);
+    const result = compare(changed);
+    assert.equal(result.ok, false, code);
+    assert.equal(result.code, code);
+    assert.match(result.message, message);
+  }
+});
+
 test("r2 methodology drift is an explicit incompatible-cohort refusal", () => {
   const before = makePublicSingleReportV2R2();
   before.run.runId = "run-method-before";

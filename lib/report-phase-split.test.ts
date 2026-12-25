@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crossSitePhaseSplit, recordedScannerActions, type CrossSitePhaseSplit, type UnphasedActions } from "./report-phase-split";
 import type { PhaseKind } from "./scan-report-v2";
-import { makePublicSingleReportV2R2 } from "./scan-report-v2-r2-fixtures";
+import { makeConsentSingleReportV2R2, makePublicSingleReportV2R2 } from "./scan-report-v2-r2-fixtures";
 import { makeScanReportV1 } from "./scan-report-v2-fixtures";
 import { viewFromV1Report, viewFromV2, type RunView } from "./scan-report-views";
 import type { ScanResult, TrackerMatch } from "./types";
@@ -141,6 +141,16 @@ test("a visit without phases is unknown only when its records show a scanner act
   assert.equal(stateFor({ typingCounted: false, consentClick: true }), "unknown-after-action");
   // No typing, or an incomplete probe whose requests were left out of the counts.
   assert.equal(stateFor(NO_ACTION), "no-action-recorded");
+});
+
+test("a phased r2 consent visit requires a recorded activation to count a click", () => {
+  const report = makeConsentSingleReportV2R2();
+  for (const active of [true, false]) {
+    report.run.evidence.consent!.controlActivated = active;
+    const actions = recordedScannerActions(viewFromV2(report, 2).runs[0]);
+    assert.equal(actions.consentClick, active);
+    assert.deepEqual(actions.kinds, active ? ["consent click"] : []);
+  }
 });
 
 test("a v1 consent visit asked to accept whose control was not clicked records no consent action", () => {
