@@ -98,6 +98,8 @@
   //   Rendering. Only permanent corpus PDFs can be cached in R2.
   // - Optional regional scan workers: set the Worker secret `SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON`
   //   with HMAC-signed HTTPS endpoints for `us-east` / `eu-central` / `ap-northeast`.
+  //   Supply your own service. No receiver ships here. It must verify POST /internal/v3/scan
+  //   as described in lib/v3/runtime/worker-dispatch.ts and return matching ScanReportV3 JSON.
 
   "containers": [
     {

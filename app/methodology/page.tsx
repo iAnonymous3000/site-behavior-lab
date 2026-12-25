@@ -1222,7 +1222,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           The repository holds {calibration.calibrationStudies} committed{" "}
           {calibration.calibrationStudies === 1 ? "study" : "studies"}; the{" "}
           <Link href="/catalog/" prefetch={false}>evidence register</Link> lists the studies and explains which
-          results qualify for publication.
+          results qualify for publication. These studies measure the historical v1/v2 scanner.
+          They cannot establish accuracy rates for v3 reports.
         </p>
         <p>
           The bar is deliberately high, because a number nobody can check is worse than no number. A study

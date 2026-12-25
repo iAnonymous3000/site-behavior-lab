@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { DEFAULT_REPORT_MAX_COUNT, REFERENCE_REPORT_MIN_SURVIVAL_MINUTES } from "./report-share-retention";
 import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "./v3/share-retention";
 import { V3_REPORT_RETENTION_MS } from "./v3/storage/blob-store";
 import { V3_PUBLIC_MAX_COMPARISONS } from "./v3/comparison-limits";
@@ -42,7 +43,13 @@ test("live share expiry and historical correction pins have distinct scopes", ()
   says(corrections, file, /does not extend a share’s lifetime/);
   const readme = readNormalized("README.md");
   says(readme, "README.md", /Live v3 shares are unlisted.*?seven days, with no share-count cap/);
-  says(readme, "README.md", /legacy v1\/v2 share store keeps the newest/);
+  says(readme, "README.md", new RegExp(
+    `reference deployment keeps the newest ${DEFAULT_REPORT_MAX_COUNT} legacy v1/v2 shares.*?` +
+    `protects shares less than ${REFERENCE_REPORT_MIN_SURVIVAL_MINUTES} minutes old from count pruning`
+  ));
+  const privacy = readNormalized("app/privacy/page.tsx");
+  says(privacy, "app/privacy/page.tsx", /registry can still hold up to 500 pairs of old job and report IDs/);
+  says(privacy, "app/privacy/page.tsx", /stopped automatic deletion of these entries/);
 });
 
 test("reader guides point to the live share policy and do not start expiry at scan time", () => {

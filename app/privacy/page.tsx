@@ -306,7 +306,12 @@ export default function PrivacyPage() {
             lease/fencing fields) was stored separately without application encryption and contained neither the
             target address nor a client identifier. After an active encrypted record was deleted, copies of its
             ciphertext could remain temporarily in Cloudflare&rsquo;s platform recovery snapshots until Cloudflare&rsquo;s
-            own backup-retention window expired; those copies remain application-encrypted.
+            own backup-retention window expired. Those copies remain application-encrypted.
+          </li>
+          <li>
+            Each scanner registry can still hold up to 500 pairs of old job and report IDs,
+            with run counts and creation times. It stores no site address or client identifier.
+            Retiring the job routes also stopped automatic deletion of these entries.
           </li>
           <li>
             <strong>Encrypted scheduled rescans no longer run.</strong> They depended on private scanner routes that
