@@ -7,7 +7,7 @@ import { qualifyLegacyTypingV3 } from "./typing-evidence";
 import { fingerprintCoverageV3, resolveBeaconCoverageV3 } from "./count-format";
 import { extractAllArmEntitiesWithOwnershipV3, summarizeArmEntitiesV3, visitFirstPartyV3 } from "./entity-evidence";
 import { countThirdPartyTrackingRequestsV3, recomputeContactedNetworkCountsV3, recordedShieldsCountsV3 } from "./visit-evidence";
-import { proxyInterruptionV3, hasSimulatedPreflightsV3, isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, isPreV329ScannerVersionV3, isPreV333ScannerVersionV3, isTrackingServiceCategoryV3, type ScanArmV3 } from "./schema";
+import { proxyInterruptionV3, hasSimulatedPreflightsV3, isPreV37ScannerVersionV3, isPreV321ScannerVersionV3, isPreV323ScannerVersionV3, isPreV331ScannerVersionV3, isPreV332ScannerVersionV3, isPreV329ScannerVersionV3, isPreV333ScannerVersionV3, isTrackingServiceCategoryV3, type ScanArmV3 } from "./schema";
 
 type DocumentRow = {
   resourceType: string;
@@ -145,11 +145,32 @@ function qualifyPolicyNames(arm: ScanArmV3): ScanArmV3 {
   };
 }
 
+function qualifyEarlierSearches(arm: ScanArmV3, version: string): ScanArmV3 {
+  // Some 3.6 builds fixed link timeouts without a version change. The
+  // stored reason alone cannot distinguish those builds. Control searches
+  // could still hit an unreported limit through 3.20. Preserve positives,
+  // explicit failures, and the existing withholding for unsuccessful loads.
+  const { policy, consent } = arm.probes;
+  const uncertainPolicy = isPreV37ScannerVersionV3(version) &&
+    policy.status === "unavailable" && policy.reason === "no-policy-link-found";
+  const uncertainConsent = isPreV321ScannerVersionV3(version) &&
+    arm.loadOutcome === "ok" && consent.status === "complete";
+  if (!uncertainPolicy && !uncertainConsent) return arm;
+  return {
+    ...arm,
+    probes: {
+      ...arm.probes,
+      policy: uncertainPolicy ? { ...policy, reason: "legacy-policy-search" } : policy,
+      consent: uncertainConsent ? { ...consent, status: "partial", reason: "legacy-consent-search" } : consent
+    }
+  };
+}
+
 /** Reinterpret evidence that older captures cannot establish. Keep the
  * recorded JSON, provenance and direct observations available for replay. */
 export function qualifyRecordedVisitV3(input: ScanArmV3, version: string, catalogDigest?: string): ScanArmV3 {
   const old = isPreV331ScannerVersionV3(version);
-  const subject = qualifyPageSubjectV3(input, version);
+  const subject = qualifyEarlierSearches(qualifyPageSubjectV3(input, version), version);
   let arm = qualifyPermissionChecks(old ? qualifyLegacyTypingV3(subject) : subject, version, catalogDigest);
   arm = qualifyAliasPings(arm, version, catalogDigest);
   if (isPreV333ScannerVersionV3(version)) arm = qualifyPolicyNames(arm);

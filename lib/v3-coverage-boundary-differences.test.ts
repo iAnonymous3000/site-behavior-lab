@@ -491,19 +491,43 @@ const METHODOLOGY_FACTS: {
       label: "local replacement of supported blocked requests"
     },
     {
-      statement: /\bconsent\s+verification and the typing test on a report from before <code>sbl-v3\.2\.0<\/code>/,
+      statement: /before <code>sbl-v3\.21\.0<\/code>, a missing control may reflect a search limit/,
+      file: "lib/v3/schema.ts",
+      text: "return isScannerVersionBeforeV3(scannerVersion, 21);",
+      label: "the earlier consent search limit"
+    },
+    {
+      statement: /Before <code>sbl-v3\.7\.0<\/code>, a missing policy link could reflect a timeout/,
+      file: "lib/v3/page-subject.ts",
+      text: "isPreV37ScannerVersionV3(version)",
+      label: "the earlier policy search timeout"
+    },
+    {
+      statement: /mixed Google Consent Mode signals before <code>sbl-v3\.29\.0<\/code>/,
+      file: "lib/v3/schema.ts",
+      text: "isPreV329ScannerVersionV3(version) && observed.googleConsentMode.some",
+      label: "the earlier mixed consent mode readings"
+    },
+    {
+      statement: /OneTrust and Cookiebot states before <code>sbl-v3\.30\.0<\/code>/,
+      file: "lib/v3/schema.ts",
+      text: "isScannerVersionBeforeV3(version, 30) && observed.cmpCookies.some",
+      label: "the earlier consent cookie judgments"
+    },
+    {
+      statement: /\bBefore <code>sbl-v3\.2\.0<\/code> the reader withholds consent verification and typing results\b/,
       file: "lib/v3/schema.ts",
       text: "return isScannerVersionBeforeV3(scannerVersion, 2);",
       label: "version before which consent verification and the typing test are withheld"
     },
     {
-      statement: /\bfingerprinting, the result of the consent click, and the consent mode signals read from beacons as well on a report from before <code>sbl-v3\.1\.0<\/code>/,
+      statement: /\bBefore <code>sbl-v3\.1\.0<\/code> it also withholds fingerprinting, the result of the consent click and consent mode signals read from beacons\b/,
       file: "lib/v3/schema.ts",
       text: "return isScannerVersionBeforeV3(scannerVersion, 1);",
       label: "version before which fingerprinting and the consent click result are withheld"
     },
     {
-      statement: /\bthe result of the consent click, and the consent mode signals read from beacons\b/,
+      statement: /\bthe result of the consent click and consent mode signals read from beacons\b/,
       file: "lib/v3/public-report.ts",
       text: "consentModeSignals: olderScanner ? [] : b.consentModeSignals,",
       label: "consent mode signals withheld before sbl-v3.1.0"

@@ -422,6 +422,13 @@ can reflect reuse across frames. Earlier positive transfers still count.
   matching signals after it. A matching default can persist across a click.
   The comparison includes activity before the click. Older scanners lack
   the activation check, so the reader withholds consent comparisons.
+  Scanners through `sbl-v3.6.0` could record a skipped frame or consent
+  timeout as a complete search, or a timed-out policy search as a missing
+  link. Some 3.6 builds fixed this without a version change. The reader
+  treats those negative results as unknown. It also limits consent
+  coverage through `sbl-v3.20.0` because a control search could stop early.
+  Recorded controls remain visible. Rerun a permitted visit with a current
+  scanner to check for missing controls or a policy.
   Before `sbl-v3.20.0`, a separate cookie settings link could obscure a
   visible first-layer choice in the same page or in an embedded frame.
   Before `sbl-v3.21.0`, incidental links could also cause unrelated clicks,

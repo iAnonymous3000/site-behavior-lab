@@ -220,13 +220,15 @@ export function ReportViewV3({
     activeArm.probes.consent.status === "partial" && activeArm.probes.consent.reason === "arm-deadline-exceeded";
   const deadlineWords = formatProbeReasonV3("arm-deadline-exceeded") ?? "";
   const consentWithheld = activeArm.loadOutcome !== "ok" && activeArm.probes.consent.status === "complete";
-  const activeConsentIncompleteSentence = consentWithheld
+  const legacyConsent = activeArm.probes.consent.reason === "legacy-consent-search";
+  const activeConsentIncompleteSentence = legacyConsent
+    ? "This older recording cannot confirm consent search coverage" : consentWithheld
     ? "Consent result withheld because the requested page was not confirmed" : activeConsentDeadline
     ? deadlineWords.charAt(0).toUpperCase() + deadlineWords.slice(1)
     : activeArm.probes.consent.status === "partial"
       ? "Consent check did not finish"
       : "Consent check did not run";
-  const activeConsentIncompleteLabel = activeConsentDeadline || consentWithheld
+  const activeConsentIncompleteLabel = legacyConsent || activeConsentDeadline || consentWithheld
     ? activeConsentIncompleteSentence
     : activeArm.probes.consent.status === "partial"
       ? "Check did not finish"
@@ -1913,6 +1915,9 @@ function formatMissingPolicyNotice(probe: ProbeCoverageV3): string {
   }
   if (probe.reason === "policy-link-timeout") {
     return "The search for a privacy policy link timed out.";
+  }
+  if (probe.reason === "legacy-policy-search") {
+    return "This older recording cannot confirm the policy link search finished.";
   }
   if (probe.status === "unavailable" && probe.reason === "no-policy-link-found") {
     return "The scanner found no eligible privacy policy link among the links it checked.";

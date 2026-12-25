@@ -100,20 +100,24 @@ function coverageForVisit(arm: ScanArmV3, version: string, comparison = false) {
     ? (banner.cmp ?? "Consent control detected")
     : consentComplete
       ? "None detected"
-      : consentPartial
-        ? "Incomplete"
-        : "Not run";
+      : arm.probes.consent.reason === "legacy-consent-search"
+        ? "Coverage unknown"
+        : consentPartial
+          ? "Incomplete"
+          : "Not run";
   const consentControlsLine = consentWithheld
     ? "Consent controls were checked, but the result is withheld because the requested page was not confirmed."
     : banner.detected
     ? `Consent controls (${banner.cmp ?? "unidentified control"}): accept control ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject control ${rejectControlLabelV3(banner, consentComplete ? "Not detected by this scanner" : "Not checked completely").toLowerCase()}, settings entry ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}.`
     : consentComplete
       ? "Consent controls: none detected by this scanner."
-      : consentDeadline
-        ? `Consent controls: ${formatProbeReasonV3("arm-deadline-exceeded")}.`
-        : consentPartial
-          ? "Consent controls: the consent check did not finish during this visit."
-          : "Consent controls: the consent check did not run during this visit.";
+      : arm.probes.consent.reason === "legacy-consent-search"
+        ? "This older recording cannot confirm consent search coverage."
+        : consentDeadline
+          ? `Consent controls: ${formatProbeReasonV3("arm-deadline-exceeded")}.`
+          : consentPartial
+            ? "Consent controls: the consent check did not finish during this visit."
+            : "Consent controls: the consent check did not run during this visit.";
 
   const ks = arm.keystrokes;
   const ksProbe = arm.probes.keystrokes;

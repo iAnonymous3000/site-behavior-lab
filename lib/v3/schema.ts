@@ -397,6 +397,11 @@ export function isPreV311ScannerVersionV3(scannerVersion: string | undefined | n
   return isScannerVersionBeforeV3(scannerVersion, 11);
 }
 
+/** Earlier control searches could stop at a limit without recording it. */
+export function isPreV321ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 21);
+}
+
 export function withholdConsentVerdictV3(version: string, observed: ConsentVerificationV3): boolean {
   if (isPreV32ScannerVersionV3(version) ||
       !validModeSignalsV3(observed.googleConsentMode) || !validCmpCookiesV3(observed.cmpCookies)) return true;
@@ -646,6 +651,8 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "policy-coverage-unverified": "the scanner could not establish that the complete policy had loaded",
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
   "policy-text-truncated": "the privacy policy page exceeded the text inspection limit",
+  "legacy-consent-search": "this older recording cannot confirm consent search coverage",
+  "legacy-policy-search": "this older recording cannot confirm the policy link search finished",
   "no-policy-link-found": "no eligible privacy policy link was found among the links checked",
   "policy-link-off-site": "a privacy policy link led to another domain outside the scope of this check, so it was not read",
   "policy-probe-error": "the privacy policy check stopped with an error",

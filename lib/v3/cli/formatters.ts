@@ -415,11 +415,13 @@ export function formatReportMarkdownV3(
     ? `${escapeMarkdownExcerpt(banner.cmp ?? "Consent control detected")} (accept: ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject: ${rejectControlLabelV3(banner, consentComplete ? "Not detected by this scanner" : "Not checked completely").toLowerCase()}, settings: ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"})`
     : consentComplete
       ? "None detected"
-      : consentDeadlineWords
-        ? consentDeadlineWords.charAt(0).toUpperCase() + consentDeadlineWords.slice(1)
-        : consentPartial
-          ? "Check did not finish"
-          : "Check did not run";
+      : arm.probes.consent.reason === "legacy-consent-search"
+        ? "Coverage unknown for this older recording"
+        : consentDeadlineWords
+          ? consentDeadlineWords.charAt(0).toUpperCase() + consentDeadlineWords.slice(1)
+          : consentPartial
+            ? "Check did not finish"
+            : "Check did not run";
   lines.push(`| Consent controls | ${consentCell} |`);
   const typing = typingEvidenceV3(arm);
   const typingCount = typing.observed === null ? "Unknown" : formatArmProbeCountV3(arm, "keystrokes", s.keystrokeLeaksCount);

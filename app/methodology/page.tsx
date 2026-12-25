@@ -569,6 +569,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             Messages from embedded frames count too. They can reflect a different site’s choice.
             The totals include activity before the click. Public visits observe controls without selecting them.
             Detection is heuristic and covers a limited set of languages. The reader withholds
+            For recordings before <code>sbl-v3.21.0</code>, a missing control may reflect a search
+            limit. Before <code>sbl-v3.7.0</code>, a missing policy link could reflect a timeout.
             consent judgments that depend on earlier evidence it cannot reconstruct. This includes
             TCF readings before <code>sbl-v3.23.0</code>, mixed Google Consent Mode signals
             before <code>sbl-v3.29.0</code> and OneTrust and Cookiebot states before <code>sbl-v3.30.0</code>.

@@ -630,6 +630,14 @@ Historical reader review on 2026-12-23
   A matching HTTP request or WebSocket frame counts once. An HTTP
   match needs evidence of transmission. A policy must name the service
   itself, and the scanner retains each unmatched name.
+- Scanners through `sbl-v3.6.0`, including release 1.0.0, could save
+  skipped frames or consent timeouts as complete checks and timed-out
+  policy searches as missing links. The reader now marks those absences
+  unknown and qualifies consent searches through `sbl-v3.20.0` for
+  unrecorded limits. Recheck with a current scanner. The new warnings
+  affect all 27 December 12 reports (26 for consent, six for policy)
+  and 25 of 27 December 17 reports (consent only). The December 19
+  sample is unaffected. Renderer `v29` refreshes earlier PDFs.
 - Saved-report comparisons check the measured destination, requested GPC
   signal, consent action and coverage before reporting changes. The
   reader and verifier check visit totals against retained observations
