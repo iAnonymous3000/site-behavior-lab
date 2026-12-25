@@ -8,6 +8,7 @@ import {
   serializeCanonicalEvidence,
   sha256Bytes
 } from "./operator-evidence-common.mjs";
+import { PRODUCTION_CONTAINER_APPLICATION } from "./production-container-identity.mjs";
 
 export const DURABLE_RESTART_EVIDENCE_FILES = Object.freeze([
   "post-health.json",
@@ -26,8 +27,7 @@ export const DURABLE_JOB_SNAPSHOT_KIND =
 export const DURABLE_RESTART_SCHEMA_VERSION = 1;
 export const DURABLE_RESTART_MAX_FILE_BYTES = 1024 * 1024;
 export const DURABLE_RESTART_MAX_REPORT_BYTES = 32 * 1024 * 1024;
-export const DURABLE_RESTART_PROVIDER_APPLICATION =
-  "site-behavior-lab-scanner";
+export const DURABLE_RESTART_PROVIDER_APPLICATION = PRODUCTION_CONTAINER_APPLICATION;
 export const DURABLE_RESTART_PROVIDER_INSTANCE =
   "cf-singleton-container";
 export const DURABLE_RESTART_FIXED_TARGET =
@@ -455,6 +455,18 @@ export function selectCloudflareContainerApplication(value) {
       "Cloudflare Containers application created_at"
     )
   });
+}
+
+// With --per-page Wrangler returns an envelope. Never choose a unique
+// runtime from a partial listing or a later page.
+export function completeCloudflareInstancePage(value) {
+  const page = value?.result_info;
+  if (!Array.isArray(value?.instances) || page?.page_token !== null || page.next_page_token !== null ||
+      !Number.isSafeInteger(page.per_page) || page.per_page < 1 || page.per_page > 100 ||
+      value.instances.length > page.per_page) {
+    throw new Error("Cloudflare Containers instance read requires one complete page");
+  }
+  return value.instances;
 }
 
 export function normalizeCloudflareRuntimeObservation({

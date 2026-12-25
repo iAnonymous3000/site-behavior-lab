@@ -24,6 +24,7 @@ import {
   DURABLE_RESTART_MAX_REPORT_BYTES,
   DurableRestartProviderUnavailableError,
   captureDurableRestartEvidence,
+  completeCloudflareInstancePage,
   normalizeCloudflareRuntimeObservation,
   parseDurableRestartEvidence,
   selectCloudflareContainerApplication,
@@ -279,7 +280,7 @@ async function readProviderRuntime(
     );
     return normalizeCloudflareRuntimeObservation({
       application,
-      instances: instances.value,
+      instances: completeCloudflareInstancePage(instances.value),
       sourceSha256: canonicalEvidenceDigest({
         domain:
           "site-behavior-lab/cloudflare-container-provider-source/v1",

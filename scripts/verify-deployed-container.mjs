@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { PRODUCTION_CONTAINER_APPLICATION } from "./production-container-identity.mjs";
 import { IMAGE_REPOSITORY } from "./published-container-lib.mjs";
 import {
   DEPLOYMENT_RECORD_FILE, deploymentRecord, deploymentRecordProblems, positiveInteger
@@ -16,7 +17,7 @@ function readApplication(timeoutMs) {
     "containers", "list", "--json", "--config", "wrangler.container.jsonc"], {
     encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1024 * 1024
   }));
-  const matches = apps.filter((app) => app.name === "site-behavior-lab-scanner-scannercontainer");
+  const matches = apps.filter((app) => app.name === PRODUCTION_CONTAINER_APPLICATION);
   assert.equal(matches.length, 1, "Expected exactly one production container application");
   assert.ok(typeof matches[0].id === "string" && matches[0].id.length > 0,
     "Expected a production container application ID");

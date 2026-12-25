@@ -426,6 +426,7 @@ test("capture retries the exact destroy request and transient post-destroy provi
 test("Cloudflare provider normalization hashes sensitive runtime identity", async () => {
   const {
     DurableRestartProviderUnavailableError,
+    completeCloudflareInstancePage,
     normalizeCloudflareRuntimeObservation,
     selectCloudflareContainerApplication
   } = await script("durable-soak-restart-evidence-lib.mjs");
@@ -436,7 +437,7 @@ test("Cloudflare provider normalization hashes sensitive runtime identity", asyn
     },
     {
       id: "123e4567-e89b-42d3-a456-426614174000",
-      name: "site-behavior-lab-scanner",
+      name: "site-behavior-lab-scanner-scannercontainer",
       state: "active",
       instances: 1,
       image: "registry.cloudflare.com/private/image@sha256:secret",
@@ -447,6 +448,14 @@ test("Cloudflare provider normalization hashes sensitive runtime identity", asyn
   ];
   const application =
     selectCloudflareContainerApplication(applications);
+  assert.throws(() => selectCloudflareContainerApplication([
+    { ...applications[1], name: "site-behavior-lab-scanner" }
+  ]), /exactly one/);
+  const page = { per_page: 100, page_token: null, next_page_token: null };
+  for (const invalid of [[], {}, { instances: [] }, { instances: [], result_info: { ...page, next_page_token: "more" } },
+    { instances: [], result_info: { ...page, page_token: "later" } }]) {
+    assert.throws(() => completeCloudflareInstancePage(invalid), /one complete page/);
+  }
   assert.throws(
     () =>
       selectCloudflareContainerApplication([
@@ -465,7 +474,7 @@ test("Cloudflare provider normalization hashes sensitive runtime identity", asyn
   );
   const observation = normalizeCloudflareRuntimeObservation({
     application,
-    instances: [
+    instances: completeCloudflareInstancePage({ result_info: page, instances: [
       {
         id: "sensitive-provider-instance-id",
         name: "cf-singleton-container",
@@ -474,7 +483,7 @@ test("Cloudflare provider normalization hashes sensitive runtime identity", asyn
         version: 7,
         created: "2026-08-01T00:00:30Z"
       }
-    ],
+    ] }),
     sourceSha256: "8".repeat(64),
     capturedAt: "2026-08-01T00:01:00.000Z"
   });
