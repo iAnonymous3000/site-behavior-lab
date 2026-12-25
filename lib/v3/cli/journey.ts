@@ -64,12 +64,21 @@ export async function journeyCommand(args: string[], out: Writer, err: Writer) {
 }
 
 export async function findingsCommand(args: string[], out: Writer, err: Writer) {
+  let opts: ReturnType<typeof options>;
   try {
-    const opts = options(args);
+    opts = options(args);
+  } catch {
+    err("Invalid findings options. Check for an unknown, repeated or missing option or value.\n");
+    return 1;
+  }
+  try {
     const { expected, format } = opts;
     const file = await read(args[0], CASE_LIMIT);
     const { input, size, sourceSha256 } = file;
-    check(!expected || expected === sourceSha256);
+    if (expected && expected !== sourceSha256) {
+      err("The input SHA-256 does not match the supplied digest.\n");
+      return 1;
+    }
     if (investigation(input)) {
       const result = await studyResult(file, opts);
       out(format === "markdown" ? portableMarkdown(result) : JSON.stringify(result) + "\n");

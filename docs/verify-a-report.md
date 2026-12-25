@@ -40,7 +40,9 @@ it is `null`. For exact file identity require `raw` or `both`, or use
 `shasum -a 256 sbl-report.v3.json`. Supply each reference only once.
 
 Exit `0` means the requested checks passed. Exit `2` means the report or a
-reference failed verification. Exit `1` indicates a command or read error.
+reference failed verification. Exit `1` indicates a command or read error,
+including a v1 or v2 report passed to this v3 command. For a published
+historical report, use `npm run verify:report -- <report-id>`.
 Without a trusted reference, a successful check establishes internal
 consistency only. Live shares have no per-scan CI attestation.
 

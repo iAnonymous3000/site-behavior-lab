@@ -477,13 +477,13 @@ counts. It omits the ambiguous per-site category and domain total.
 
 ## The command line
 
-`bin/sbl.mjs` runs the v3 scanner from a clone. It compiles itself into
-`.unit-test-dist/` on first use, so do not run it beside `npm run test:unit`
-in one checkout.
+The v3 CLI runs from a clone. `bin/sbl.mjs` keeps a compiled copy for
+each set of build inputs in `.sbl-cli/`. You can delete that cache when
+no CLI command is running. The next invocation rebuilds it.
 
 | Command | What it does |
 |---|---|
-| `node bin/sbl.mjs scan <url>` | One visit, printed as Markdown. `--format json` or `--format sarif` changes the output, `--save-report <path>` keeps the ScanReport v3 JSON, and `--compare shields-standard,gpc` adds comparison arms. |
+| `node bin/sbl.mjs scan <url>` | One visit, printed as Markdown. `--format json` or `--format sarif` changes the output, `--save-report <path>` keeps the redacted ScanReport v3 JSON, and `--compare shields-standard,gpc` adds comparison arms. |
 | `node bin/sbl.mjs diff <before.json> <after.json>` | Compares two saved reports. |
 | `node bin/sbl.mjs record <url> --output <new-file.json>` | Runs one local load and scroll with script profiling, without typing or consent actions. Open this separate recording format in [Investigate](docs/investigate.md). |
 | `node bin/sbl.mjs journey <https-url> [other-pages] --output <new-file.json>` | Compares defaults, GPC and DNT on public pages of one origin, locally, twice per condition. A reviewed plan can specify separate settings tests. |
@@ -539,16 +539,18 @@ always compare the two lead visits. A missing policy can leave
 when that is the scope you intend to test.
 
 In JSON from `diff`, `scan --diff` and `/api/v3/watches/diff`, a withheld
-delta or added/removed list is `null`. Zero and `[]` require comparable
-measurements. Check `comparability` for each family. A partial comparison
-can still have results for independently supported families.
+delta or added/removed list is `null`. For those fields, zero or `[]`
+requires comparable measurements. The `regressions` and `improvements`
+lists always exist and cover only comparable families. An empty list
+can mean the comparison was withheld. Check `comparability` for each
+family.
 
 | Exit | Meaning |
 |---|---|
 | 0 | Passed the requested checks |
-| 1 | Invocation, configuration or runtime error |
-| 2 | Policy violation or a regression alert in the observed visits |
-| 3 | Insufficient evidence for a requested check |
+| 1 | Invocation, configuration or runtime error, including a historical format passed to `verify` |
+| 2 | Policy violation, regression alert, or a report or reference that failed `verify` |
+| 3 | Insufficient evidence for a requested check, or a file saved with gaps by `record` or `journey` |
 
 The `repeat` command checks the order and compatibility of all three
 reports. For a declared staging pair use the same `--map-pages` option as

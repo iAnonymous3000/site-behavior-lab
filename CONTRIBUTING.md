@@ -41,7 +41,7 @@ npm run check
 
 This checks TypeScript, Cloudflare types, the unit suite and the production
 build. The build requires a public origin. The unit suite recreates
-`.unit-test-dist/`, so run it separately from the CLI or another test build
+`.unit-test-dist/`, so run it separately from another test build
 in the same checkout.
 
 For changes to static publication, run the following in the same environment
@@ -76,5 +76,9 @@ Explain the problem, the affected claims and how a reviewer can verify the
 change. Include the checks you ran, their results and any untested behavior.
 Flag changes to privacy, storage, migration or deployment. Keep unrelated
 changes separate. The [release process](RELEASE.md) governs publication.
+
+CI rejects commits that credit an AI assistant or model. To check your
+commits against the local reference for the main branch, run
+`node scripts/check-commit-attribution.mjs "$(git merge-base origin/main HEAD)"`.
 
 Contributions are licensed under [AGPL-3.0-or-later](LICENSE).

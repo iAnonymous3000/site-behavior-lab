@@ -9,8 +9,9 @@ export function compareReportViewsV3(before: ScanReportV3, after: ScanReportV3, 
   return diffScanReportsV3(toPublicScanReportV3(before, "display"), toPublicScanReportV3(after, "display"), mapping);
 }
 
-/** Internal descriptive differences can aid diagnosis. The JSON contract
- * reserves zero and [] for measured equality, null for withheld results. */
+/** Withheld deltas and added/removed lists are null. Regression and
+ * improvement lists are always arrays of observations from comparable
+ * families, so [] alone cannot establish that a comparison ran. */
 export function publicDiffV3(diff: TemporalReportDiffV3) {
   const { comparability: evidence, metrics } = diff;
   const eligible = (family: DiffFamilyNameV3) =>

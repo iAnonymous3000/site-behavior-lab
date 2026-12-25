@@ -204,6 +204,6 @@ test("invalid or missing scope fails before opening a browser", async () => {
     });
     assert.equal(code, 1);
     assert.equal(started, false);
-    assert.match(stderr, /Invalid --scope value/);
+    assert.match(stderr, args[0] === "invalid" ? /Invalid --scope value/ : /--scope requires a value/);
   }
 });

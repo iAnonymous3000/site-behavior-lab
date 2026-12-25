@@ -11,7 +11,7 @@
 import { parseStrictJson } from "../../strict-json";
 import { normalizeHttpUrlInput } from "../../url-normalization";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, constants, mkdir, open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
 import { serializeV3ReportForDownload } from "../public-report";
@@ -151,7 +151,7 @@ Scan options:
   --no-typing                       Skip synthetic typing. Local scans type by default. Use only on pages you may test.
   --format <json|markdown|sarif>    Output format (default: markdown)
   --output <path>                   Write formatted output to a file
-  --save-report <path>              Also write raw ScanReportV3 JSON to a file
+  --save-report <path>              Also write redacted ScanReportV3 JSON to a file
   --diff <baseline.json>            Compare scan result against a baseline ScanReportV3 JSON file
   --fail-on <rules>                 Comma-separated CI policy gates (keystrokes,keystrokes-if-present,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions; in V1 the typing-test regression rule compares leak counts)
                                     The sgtm rule matches same-site GA4, Meta, TikTok or Zaraz request patterns.
@@ -169,10 +169,32 @@ Diff options:
 
 Exit codes:
   0  Pass (and baseline comparable when regression gate is enabled)
-  1  Invocation or runtime error
-  2  Policy violation or observed regression alert
+  1  Invocation or runtime error, including a historical file passed to verify
+  2  Policy violation, observed regression alert, or failed report or reference verification
   3  Unevaluable check or baseline comparison (insufficient evidence)
+     For record and journey, the file was saved with gaps.
 `;
+
+/** A following flag must not silently become the value of an earlier one. */
+function missingOptionValue(args: string[], i: number, flags: string[], err: (s: string) => void): boolean {
+  const flag = args[i];
+  if (!flags.includes(flag)) return false;
+  const count = flag === "--map-pages" ? 2 : 1;
+  for (let offset = 1; offset <= count; offset++) {
+    const value = args[i + offset];
+    if (!value?.trim() || value.startsWith("-")) {
+      err(`${flag} requires ${count === 1 ? "a value" : "two values"}.\n`);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Verification must retain exact input bytes for hashing and machine output.
+// Keep each human-readable field on one terminal line.
+function terminalField(value: unknown): string {
+  return String(value).replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, "�");
+}
 
 export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}): Promise<number> {
   const out = deps.stdout ?? ((s: string) => process.stdout.write(s));
@@ -197,7 +219,7 @@ export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}):
   if (command === "repeat") return handleRepeatCommand(rest, out, err);
   if (command === "summary") return handleSummaryCommand(rest, out, err);
   if (command === "verify") return handleVerifyCommand(rest, out, err);
-  if (command === "catalog") return handleCatalogCommand(rest, out);
+  if (command === "catalog") return handleCatalogCommand(rest, out, err);
 
   err(`Unknown command: ${command}\n\n${SBL_CLI_HELP}`);
   return 1;
@@ -234,8 +256,12 @@ async function handleScanCommand(
 
   for (let i = 1; i < args.length; i += 1) {
     const flag = args[i];
-    if (["--output", "--save-report", "--diff"].includes(flag) && (!args[i + 1] || args[i + 1].startsWith("-"))) {
-      err(`${flag} requires a value. Prefix a filename beginning with a dash with ./.\n`);
+    if (missingOptionValue(args, i, [
+      "--output", "--save-report", "--diff", "--format", "--fail-on", "--compare", "--scope",
+      "--device", "--region", "--scenario", "--typing-scenario", "--map-pages"
+    ], err)) return 1;
+    if ((flag === "--fail-on" || flag === "--compare") && !args[i + 1].split(",").some(piece => piece.trim())) {
+      err(`${flag} requires at least one nonempty value.\n`);
       return 1;
     }
     if (flag === "--device" && args[i + 1]) {
@@ -341,6 +367,12 @@ async function handleScanCommand(
     err(formatInvalidFailOnRulesStderrV3(invalidFailOnRules));
     return 1;
   }
+  const baselineRule = failOnRules.map(rule => rule.toLowerCase())
+    .find(rule => rule === "regressions" || rule === "new-entities");
+  if (!diffBaselinePath && (baselineRule || failOnInsufficientEvidence)) {
+    err(`${baselineRule ? "--fail-on " + baselineRule : "--fail-on-insufficient-evidence"} requires --diff <baseline.json> to compare against.\n`);
+    return 1;
+  }
 
   if (diffBaselinePath) {
     if (saveReportPath && (await refersToSameFile(saveReportPath, diffBaselinePath))) {
@@ -387,6 +419,12 @@ async function handleScanCommand(
       err("The scan and baseline must match the declared environment mapping before the visit.\n");
       return 1;
     }
+    try {
+      await checkOutputPaths([saveReportPath, outputPath]);
+    } catch {
+      err("Cannot prepare output. Choose file paths with writable parent directories. No visit started.\n");
+      return 1;
+    }
     const report = await scanFn(req, {
       ...(comparisonScenario ? { comparisonScenario } : {}),
       ...(allowLoopback ? { allowTargetLoopback: true } : {}),
@@ -421,9 +459,14 @@ async function handleScanCommand(
             )}\n`
           : formatReportMarkdownV3(report, diff);
 
-    if (saveReportPath) {
-      await writeTextFile(saveReportPath, serializeV3ReportForDownload(report));
-    }
+    // Once a visit has finished, try both requested exports before indexing.
+    // One failed destination must not discard the other copy.
+    const writes: Promise<void>[] = [];
+    if (saveReportPath) writes.push(writeTextFile(saveReportPath, serializeV3ReportForDownload(report)));
+    if (outputPath) writes.push(writeTextFile(outputPath, rendered));
+    else out(rendered);
+    const failed = (await Promise.allSettled(writes)).find(result => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
 
     if (indexLocally) {
       const { openLocalV3RuntimeContext, persistFreshReportV3 } = await import("../runtime/store-context");
@@ -433,12 +476,6 @@ async function handleScanCommand(
       } finally {
         ctx.close();
       }
-    }
-
-    if (outputPath) {
-      await writeTextFile(outputPath, rendered);
-    } else {
-      out(rendered);
     }
 
     if (violations.length > 0) {
@@ -509,6 +546,7 @@ async function handleDiffCommand(
 
   for (let i = 2; i < args.length; i += 1) {
     const flag = args[i];
+    if (missingOptionValue(args, i, ["--output", "--format", "--map-pages"], err)) return 1;
     if (flag === "--format" && args[i + 1]) {
       const val = args[++i];
       if (!isCliOutputFormatV3(val)) {
@@ -594,7 +632,7 @@ async function handleSummaryCommand(
   err: (s: string) => void
 ): Promise<number> {
   const filePath = args[0] && !args[0].startsWith("-") ? args[0] : "";
-  if (!filePath) {
+  if (!filePath || args.length !== 1) {
     err("Usage: sbl summary <report.json>\n");
     return 1;
   }
@@ -623,6 +661,7 @@ async function handleVerifyCommand(
   let manifestPath: string | null = null;
   for (let i = 1; i < args.length; i += 1) {
     const flag = args[i];
+    if (missingOptionValue(args, i, ["--expected-sha256", "--manifest"], err)) return 1;
     if ((flag === "--expected-sha256" && expectedSha256 !== null) ||
         (flag === "--manifest" && manifestPath !== null)) {
       err(`Supply ${flag} only once.\n`);
@@ -646,6 +685,8 @@ async function handleVerifyCommand(
     const result = verifyReportV3Json(raw, { expectedSha256, manifestJson });
     if (asJson) {
       out(`${JSON.stringify(result, null, 2)}\n`);
+    } else if (result.historicalSchema) {
+      err(result.issues[0] + "\n");
     } else if (result.ok) {
       const externalParts: string[] = [];
       if (result.digestMatched) {
@@ -659,21 +700,25 @@ async function handleVerifyCommand(
           ? externalParts.join(" + ")
           : "internal consistency only (no external digest or publisher signature checked)";
       out(
-        `OK ${result.reportId} (${result.canonicalDomain}) · canonical SHA-256 ${result.digest} · raw SHA-256 ${result.rawDigest} · ${scopeSuffix}\n`
+        `OK ${terminalField(result.reportId)} (${terminalField(result.canonicalDomain)}) · canonical SHA-256 ${result.digest} · raw SHA-256 ${result.rawDigest} · ${scopeSuffix}\n`
       );
     } else {
-      err(`INVALID ${filePath}:\n${result.issues.map((x) => `  - ${x}`).join("\n")}\n`);
+      err(`INVALID ${terminalField(filePath)}:\n${result.issues.map((x) => `  - ${terminalField(x)}`).join("\n")}\n`);
     }
-    return result.ok ? 0 : 2;
+    return result.ok ? 0 : result.historicalSchema ? 1 : 2;
   } catch (error) {
-    err(`sbl verify failed: ${error instanceof Error ? error.message : String(error)}\n`);
+    err(`sbl verify failed: ${terminalField(error instanceof Error ? error.message : error)}\n`);
     return 1;
   }
 }
 
-function handleCatalogCommand(args: string[], out: (s: string) => void): number {
+function handleCatalogCommand(args: string[], out: (s: string) => void, err: (s: string) => void): number {
+  if (args.some(a => a.startsWith("-") && a !== "--json")) {
+    err("Usage: sbl catalog [query] [--json]\n");
+    return 1;
+  }
   const asJson = args.includes("--json");
-  const query = args.find((a) => !a.startsWith("-"))?.toLowerCase() ?? "";
+  const query = args.filter(a => a !== "--json").join(" ").trim().toLowerCase();
   const dir = getCatalogDirectoryV3();
   const matches = query
     ? dir.entries.filter(
@@ -681,6 +726,7 @@ function handleCatalogCommand(args: string[], out: (s: string) => void): number 
           e.entity.toLowerCase().includes(query) ||
           e.parentOrg.toLowerCase().includes(query) ||
           e.region.toLowerCase() === query ||
+          e.category === query ||
           e.domains.some((d) => d.includes(query))
       )
     : dir.entries;
@@ -714,13 +760,36 @@ async function loadReportJsonFile(filePath: string): Promise<ScanReportV3> {
   return parsed;
 }
 
+/** Output is installed by a sibling rename. Check every parent first so a
+ * nested output cannot accidentally turn the other destination into a directory. */
+async function checkOutputPaths(paths: (string | null)[]) {
+  const files = paths.flatMap(name => name ? [path.resolve(name)] : []);
+  for (const file of files) {
+    const dir = path.dirname(file);
+    await mkdir(dir, { recursive: true });
+    await access(dir, constants.W_OK | constants.X_OK);
+  }
+  for (const file of files) {
+    const current = await stat(file).catch(error => {
+      if (error?.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (current && !current.isFile()) throw new Error("Choose an output file instead of a directory or device.");
+  }
+}
+
 async function writeTextFile(filePath: string, content: string): Promise<void> {
   const resolved = path.resolve(filePath);
   const dir = path.dirname(resolved);
   await mkdir(dir, { recursive: true });
   const tmpPath = path.join(dir, `.sbl-tmp-${process.pid}-${randomBytes(6).toString("hex")}`);
+  const file = await open(tmpPath, "wx", 0o600);
   try {
-    await writeFile(tmpPath, content, "utf8");
+    try {
+      await file.writeFile(content, "utf8");
+    } finally {
+      await file.close();
+    }
     await rename(tmpPath, resolved);
   } catch (error) {
     await unlink(tmpPath).catch(() => {});

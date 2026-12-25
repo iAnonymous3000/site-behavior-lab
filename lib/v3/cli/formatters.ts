@@ -130,6 +130,7 @@ export type VerifyReportOptionsV3 = {
 };
 
 export type VerifyReportResultV3 = {
+  historicalSchema?: 1 | 2;
   ok: boolean;
   reportId: string | null;
   canonicalDomain: string | null;
@@ -335,7 +336,7 @@ export function policyViolationsV3(evaluation: PolicyGateEvaluationV3): PolicyGa
     decision.kind !== "pass");
 }
 
-/** Preserve the violation-only interface for callers that do not render policy decisions. */
+/** Test shorthand for checking only the non-passing policy decisions. */
 export function evaluateFailOnRulesV3(
   report: ScanReportV3,
   diff: TemporalReportDiffV3 | null,
@@ -663,6 +664,16 @@ export function verifyReportV3Json(
       manifestMatched: options.manifestJson ? false : null,
       verificationScope,
       issues: [`Invalid JSON: ${err instanceof Error ? err.message : String(err)}`]
+    };
+  }
+  const schema = (parsed as { schemaVersion?: unknown } | null)?.schemaVersion;
+  if (schema === 1 || schema === 2) {
+    return {
+      ok: false, historicalSchema: schema, reportId: null, canonicalDomain: null,
+      digest: null, rawDigest, redactionIdempotent: false,
+      expectedSha256: expectedNorm, digestMatched: null, matchedDigestKind: null, manifestMatched: null,
+      verificationScope: "unsupported-historical-format",
+      issues: [`Historical v${schema} reports use a different verifier. For published reports run npm run verify:report -- <report-id>.`]
     };
   }
 

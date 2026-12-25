@@ -1061,12 +1061,11 @@ test("sbl diff refuses a --format value it cannot write, in the scan command's w
     ]) {
       assert.deepEqual(await run(argv), { code: 1, stdout: "", stderr: expected, scanned: false }, argv.join(" "));
     }
-    // A flag in the value's place is a value it cannot write, not a format
-    // to skip: diff used to swallow --fail-on-regression here and pass.
+    // Missing values must not swallow --fail-on-regression and pass.
     assert.deepEqual(await run(["diff", beforePath, afterPath, "--format", "--fail-on-regression"]), {
       code: 1,
       stdout: "",
-      stderr: "Invalid --format value: --fail-on-regression (expected json, markdown, or sarif)\n",
+      stderr: "--format requires a value.\n",
       scanned: false
     });
 
@@ -1076,7 +1075,7 @@ test("sbl diff refuses a --format value it cannot write, in the scan command's w
       ["scan", "https://shop.example/", "--format"],
       ["diff", beforePath, afterPath, "--format"]
     ]) {
-      assert.deepEqual(await run(argv), { code: 1, stdout: "", stderr: "Unknown option: --format\n", scanned: false }, argv.join(" "));
+      assert.deepEqual(await run(argv), { code: 1, stdout: "", stderr: "--format requires a value.\n", scanned: false }, argv.join(" "));
     }
 
     // Each value it can write still writes that format.
