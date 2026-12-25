@@ -9,7 +9,8 @@ import { readPublishedManifest, readAgentReport } from "./v3/agent-reports";
 import { runSblCli } from "./v3/cli";
 
 const id = "20261219-165fce3fb1e07ca3bed5fc3312339e8f";
-const path = "public/v3/reports/" + id + ".json";
+// Raw v3 bytes from the December 19 manifest, independent of weekly refreshes.
+const path = `test-fixtures/v3/${id}.json`;
 const sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 const example = () => prepareInspection(JSON.parse(readFileSync(path,"utf8")));
 

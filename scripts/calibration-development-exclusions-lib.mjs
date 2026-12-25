@@ -219,6 +219,7 @@ export const DEVELOPMENT_EXCLUSION_SURFACES = Object.freeze([
   journeyStudy("docs/experiments/reference/mozilla-withdrawal.json"),
   // Real scanner reports kept as test fixtures (two are no longer published).
   reportDirectory("test-fixtures/reports"),
+  reportDirectory("test-fixtures/v3"),
   // The featured gallery catalog, including entries deferred by
   // scanAvailability: a deferral means the scanner visited and was refused.
   jsonEntries("public/featured-sites.json", "sites", ["domain", "url"]),

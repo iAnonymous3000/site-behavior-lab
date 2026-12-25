@@ -344,6 +344,7 @@ const SURFACE_PROBES = {
   [JOURNEYS[1]]: "journey-notices.example",
   [JOURNEYS[2]]: "journey-withdrawal.example",
   "test-fixtures/reports": "fixture-report.example",
+  "test-fixtures/v3": "former-v3-control.example",
   "public/featured-sites.json": "featured-deferred.example",
   "public/corpus-seed-sites.json": "seed-entry.example",
   "public/scanner-fidelity-sites.json": "fidelity-entry.example",
@@ -425,6 +426,11 @@ function syntheticTree() {
       policy: { url: "https://v3-policy-host.example/privacy" }
     },
     comparisonArms: [{ finalUrl: "https://v3-arm-landing.example/" }]
+  });
+  w("test-fixtures/v3/20261219-ffffffffffffffffffffffffffffffff.json", {
+    schemaVersion: 3,
+    canonicalDomain: p["test-fixtures/v3"],
+    targetUrl: `https://${p["test-fixtures/v3"]}/`
   });
   // Neither subject appears in the current publication. Keep failed slots too.
   w(REPEATED_EXAMPLES, {
