@@ -576,14 +576,21 @@ the `pull_request` run for that PR. The separate `workflow_dispatch` run
 checks the proposal branch independently. Only merge after the required
 checks have passed on the final PR revision.
 
-The archive PR must also advance `CITATION.cff` to the released version and
-the receipt's release date, and remove `tagPending` from `release-policy.json`,
-in the same tree as the receipt. Those two edits close the declare-then-tag
-window, and guards enforce both directions: `CITATION.cff` may not cite the
-declared version while its receipt is missing, and may not lag once that
-receipt exists. A receipt-only archive commit therefore fails CI (the 0.6.0
-archive did); add both edits as a separate commit on the automation branch and
-leave the generated receipt bytes untouched. In the same PR, fold any
+On the automation branch, keep the generated receipt bytes untouched.
+Add a separate commit with these three metadata edits.
+
+- Advance `CITATION.cff` to the released version and the receipt's release date.
+- Remove `tagPending` from `release-policy.json`.
+- Update “The current release is” under [Current release state](#current-release-state)
+  in this file, including the new receipt link.
+
+The receipt-only commit fails CI until these edits accompany it. If the
+archive workflow stopped after pushing the proposal, dispatch it again
+on the default branch. It checks the receipt against the annotated tag
+and reuses a matching branch without replacing your commits. Resolve a
+reported mismatch by comparing the bytes before proceeding.
+
+In the same PR, fold any
 changelog entries recorded under `Unreleased` between the declaration and the
 tag into the version's section, so `Unreleased` again holds only later work.
 

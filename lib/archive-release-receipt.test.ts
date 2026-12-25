@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { gitFixtureEnv, initFixtureRepo, removeFixtureTree, runFixtureGit } from "./git-fixture";
+import { evidenceZip } from "./report-export-bundle";
 
 const WORKFLOW_PATH = path.join(process.cwd(), ".github", "workflows", "archive-release-receipt.yml");
 const DOWNLOAD_STEP = "- name: Download and validate the release receipt artifact";
@@ -38,21 +39,15 @@ if (args[0] === "api") {
   const endpoint = args[1] || "";
   const jqIndex = args.indexOf("--jq");
   const jqExpr = jqIndex >= 0 ? args[jqIndex + 1] : "";
-  if (endpoint.endsWith("/artifacts")) {
-    const match = jqExpr.match(/select\\(test\\("([^"]+)"\\)\\)/);
-    if (!match) {
-      console.error("missing artifact regex in --jq");
-      process.exit(2);
-    }
-    const regex = new RegExp(match[1].replace(/\\\\\\\\/g, "\\\\"));
-    const artifacts = JSON.parse(process.env.SHIM_ARTIFACTS_JSON || "[]");
-    const matched = artifacts.map((entry) => entry.name).filter((name) => regex.test(name));
-    if (matched.length !== 1) {
-      console.error("expected exactly one version-named site-behavior-lab-release artifact");
-      process.exit(1);
-    }
-    process.stdout.write(matched[0] + "\\n");
+  if (endpoint.endsWith("/artifacts?per_page=100") && args.includes("--slurp") && args.includes("--paginate")) {
+    const artifacts = JSON.parse(process.env.SHIM_ARTIFACTS_JSON);
+    const total_count = artifacts.length;
+    console.log(JSON.stringify(artifacts.map(item => ({ total_count, artifacts: [item] }))));
     process.exit(0);
+  }
+  if (endpoint.endsWith("/zip")) {
+    process.stdout.write(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "mock-" + endpoint.split("/").at(-2))));
+    return;
   }
   const run = JSON.parse(process.env.SHIM_RUN_JSON || "{}");
   if (!jqExpr.includes('.conclusion != "success"') || !jqExpr.includes(".path")) {
@@ -67,13 +62,8 @@ if (args[0] === "api") {
   process.exit(0);
 }
 
-if (args[0] === "run" && args[1] === "download") {
-  const dirIndex = args.indexOf("--dir");
-  const dir = dirIndex >= 0 ? args[dirIndex + 1] : "";
-  if (!dir) process.exit(2);
-  fs.mkdirSync(dir, { recursive: true });
-  const body = process.env.SHIM_RECEIPT_BODY ?? "";
-  fs.writeFileSync(path.join(dir, "site-behavior-lab-release.json"), body, "utf8");
+if (args[0] === "pr" && args[1] === "list") {
+  console.log(process.env.SHIM_OPEN ?? "0");
   process.exit(0);
 }
 
@@ -97,7 +87,9 @@ process.exit(2);
 type FixtureScenario = {
   runId: string;
   run?: { conclusion: string; path: string };
-  artifacts?: Array<{ name: string }>;
+  artifacts?: Array<{ name: string; id?: number; expired?: boolean; old?: boolean }>;
+  wrongDigest?: boolean;
+  resume?: "existing" | "missing-pr" | "conflict";
   receiptBody?: string;
   runPublish?: boolean;
 };
@@ -133,6 +125,26 @@ function runArchiveWorkflow(scenario: FixtureScenario) {
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "--quiet", "origin", "main");
 
+  const body = scenario.receiptBody ??
+    JSON.stringify({ schemaVersion: 2, release: { version: "1.0.0-rc.1", tag: "v1.0.0-rc.1" } }, null, 2) + "\n";
+  const digest = createHash("sha256").update(scenario.wrongDigest ? "wrong" : body).digest("hex");
+  const entries = scenario.artifacts ?? [
+    { name: "site-behavior-lab-release-987654-1.json" },
+    { name: "site-behavior-lab-release-1.0.0-rc.1" }
+  ];
+  const artifacts = entries.map(({ name, id, expired, old }, index) => {
+    const number = id ?? index + 1;
+    const zip = evidenceZip([["site-behavior-lab-release-" + scenario.runId + "-1.json", old ? "old" : body]]);
+    writeFileSync(path.join(runnerTemp, "mock-" + number), zip);
+    return { name, id: number, expired: expired === true, size_in_bytes: zip.length,
+      digest: "sha256:" + createHash("sha256").update(zip).digest("hex") };
+  });
+  for (const tag of ["v1.0.0-rc.1", "v1.0.1"]) {
+    git(work, "tag", "-a", tag, "-m", "Release receipt sha256: " + digest);
+    git(work, "push", "--quiet", "origin", "refs/tags/" + tag);
+    git(work, "tag", "-d", tag);
+  }
+
   const baseEnv = gitFixtureEnv({
     PATH: `${bin}:${process.env.PATH}`,
     GITHUB_REPOSITORY: "iAnonymous3000/site-behavior-lab",
@@ -144,15 +156,7 @@ function runArchiveWorkflow(scenario: FixtureScenario) {
     SHIM_RUN_JSON: JSON.stringify(
       scenario.run ?? { conclusion: "success", path: ".github/workflows/release.yml" }
     ),
-    SHIM_ARTIFACTS_JSON: JSON.stringify(
-      scenario.artifacts ?? [
-        { name: "site-behavior-lab-release-987654-1.json" },
-        { name: "site-behavior-lab-release-1.0.0-rc.1" }
-      ]
-    ),
-    SHIM_RECEIPT_BODY:
-      scenario.receiptBody ??
-      `${JSON.stringify({ schemaVersion: 2, release: { version: "1.0.0-rc.1", tag: "v1.0.0-rc.1" } }, null, 2)}\n`
+    SHIM_ARTIFACTS_JSON: JSON.stringify(artifacts)
   });
 
   const download = spawnSyncBounded("bash", ["-c", downloadScript], {
@@ -187,11 +191,25 @@ function runArchiveWorkflow(scenario: FixtureScenario) {
       encoding: "utf8",
       env: publishEnv
     });
+    let tip: string | undefined;
+    if (scenario.resume && publish.status === 0) {
+      const file = "docs/release-receipts/" + outputs.version + "/release-receipt.json";
+      const metadata = scenario.resume === "conflict" ? file : "CITATION.cff";
+      writeFileSync(path.join(work, metadata), "maintainer edit\n");
+      git(work, "add", metadata);
+      git(work, "commit", "-qm", "Maintainer edits");
+      git(work, "push", "--quiet", "origin", "HEAD:refs/heads/" + publishEnv.PROPOSAL_BRANCH);
+      tip = git(work, "rev-parse", "HEAD");
+      git(work, "checkout", "-q", "main");
+      mkdirSync(path.dirname(path.join(work, file)), { recursive: true });
+      writeFileSync(path.join(work, file), body);
+    }
     secondPublish = spawnSyncBounded("bash", ["-c", publishScript], {
       cwd: work,
       encoding: "utf8",
-      env: publishEnv
+      env: { ...publishEnv, SHIM_OPEN: scenario.resume === "existing" ? "1" : "0" }
     });
+    if (tip) assert.equal(git(origin, "rev-parse", "refs/heads/" + publishEnv.PROPOSAL_BRANCH), tip);
     const refs = git(origin, "for-each-ref", "--format=%(refname) %(objectname)");
     proposalBranchExists = refs.includes(`refs/heads/automation/release-receipt-${outputs.version}`);
     mainAfter = git(origin, "rev-parse", "refs/heads/main");
@@ -336,7 +354,40 @@ test("archive-release-receipt refuses failed runs, non-release workflows, ambigu
 
 test("archive-release-receipt pins actions/checkout and never pushes directly to main", () => {
   const workflow = readFileSync(WORKFLOW_PATH, "utf8");
+  assert.match(workflow, /if: github\.ref_type == 'branch' && github\.ref_name == github\.event\.repository\.default_branch/);
+  assert.match(workflow, /#after-a-successful-tag/);
   assert.match(workflow, /permissions:\n  contents: read\n/);
   assert.match(workflow, /uses: actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/);
   assert.doesNotMatch(workflow, /git push[^\n]*(?:refs\/heads\/main|\bmain\b)/);
+});
+
+test("archive selects the highest artifact ID across pages and requires the tag's digest", () => {
+  const name = "site-behavior-lab-release-1.0.0-rc.1";
+  const artifacts = [{ name, id: 13 }, { name, id: 9, old: true }];
+  const result = runArchiveWorkflow({ runId: "987654", artifacts });
+  assert.equal(result.download.status, 0, result.download.stderr);
+  assert.ok(result.ghCalls.some(args => args[1]?.endsWith("/artifacts/13/zip")));
+  for (const scenario of [{ wrongDigest: true }, { artifacts: [{ name, id: 13, expired: true }, artifacts[1]] }]) {
+    const bad = runArchiveWorkflow({ runId: "987654", ...scenario });
+    assert.notEqual(bad.download.status, 0);
+    assert.equal(bad.archivedBytes, null);
+  }
+});
+
+test("archive recovery preserves maintainer commits and retries only missing proposals", () => {
+  for (const resume of ["existing", "missing-pr", "conflict"] as const) {
+    const r = runArchiveWorkflow({ runId: "987654", runPublish: true, resume });
+    assert.equal(r.publish?.status, 0, r.publish?.stderr);
+    const retry = r.secondPublish!;
+    if (resume === "conflict") {
+      assert.notEqual(retry.status, 0);
+      assert.match(retry.stdout, /Receipt conflict/);
+    } else {
+      assert.equal(retry.status, 0, retry.stderr);
+      assert.match(retry.stdout, /Reusing/);
+    }
+    assert.equal(r.ghCalls.filter(args => args[0] === "pr" && args[1] === "create").length, resume === "missing-pr" ? 2 : 1);
+    assert.equal(r.ghCalls.filter(args => args[0] === "workflow" && args[1] === "run").length, resume === "conflict" ? 1 : 2);
+    assert.equal(r.mainBefore, r.mainAfter);
+  }
 });

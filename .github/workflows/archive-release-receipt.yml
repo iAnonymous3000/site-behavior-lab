@@ -27,7 +27,9 @@ concurrency:
 jobs:
   archive:
     name: Propose the durable receipt copy
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
@@ -60,39 +62,60 @@ jobs:
             exit 1
           fi
 
-          # The receipt artifact is site-behavior-lab-release-<semver>; the run
-          # also uploads site-behavior-lab-release-<run_id>-<attempt>.json, so
-          # a prefix match is ambiguous (learned from the second live
-          # dispatch). Bind to the version-shaped name exactly.
-          artifact_name=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RELEASE_RUN_ID}/artifacts" \
-            --jq '[.artifacts[].name | select(test("^site-behavior-lab-release-[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"))] | if length == 1 then .[0] else error("expected exactly one version-named site-behavior-lab-release artifact") end')
-          version="${artifact_name#site-behavior-lab-release-}"
-          case "$version" in
-            ''|*[!0-9a-zA-Z.-]*) echo "::error title=Refused::unexpected version segment: $version"; exit 1 ;;
-          esac
-
-          mkdir -p "$RUNNER_TEMP/receipt"
-          gh run download "$RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$RUNNER_TEMP/receipt"
-          receipt_file=$(find "$RUNNER_TEMP/receipt" -maxdepth 1 -name '*.json' | head -1)
-          test -s "$receipt_file"
-          # The receipt must be JSON and self-identify; reviewers compare its
-          # sha256 with the digest embedded in the annotated v<version> tag.
-          node -e '
-            const { readFileSync } = require("node:fs");
-            const receipt = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            if (typeof receipt !== "object" || receipt === null) throw new Error("receipt is not an object");
-            if (receipt.release?.version !== process.argv[2] || receipt.release?.tag !== "v" + process.argv[2]) {
-              throw new Error("receipt version and tag must match the release artifact");
-            }
-          ' "$receipt_file" "$version"
-          digest=$(sha256sum "$receipt_file" | cut -d' ' -f1)
-
-          mkdir -p "docs/release-receipts/${version}"
-          cp "$receipt_file" "docs/release-receipts/${version}/release-receipt.json"
-          {
-            echo "version=$version"
-            echo "digest=$digest"
-          } >> "$GITHUB_OUTPUT"
+          # Full reruns may have multiple version artifacts. Choose the newest
+          # ID, then require the annotated tag's exact digest before staging.
+          node <<'NODE'
+          const { execFileSync } = require("node:child_process");
+          const { createHash } = require("node:crypto");
+          const fs = require("node:fs");
+          const { GITHUB_REPOSITORY, GITHUB_OUTPUT, RELEASE_RUN_ID, RUNNER_TEMP } = process.env;
+          const bound = 10 * 1024 * 1024;
+          const run = (bin, ...args) => execFileSync(bin, args, { maxBuffer: bound, timeout: 60000 });
+          const sha = data => createHash("sha256").update(data).digest("hex");
+          const api = "repos/" + GITHUB_REPOSITORY + "/actions/";
+          const pages = JSON.parse(run("gh", "api", api + "runs/" + RELEASE_RUN_ID + "/artifacts?per_page=100",
+            "--paginate", "--slurp"));
+          const all = pages.flatMap(page => page.artifacts);
+          const prefix = "site-behavior-lab-release-";
+          const entries = all.filter(item => /^site-behavior-lab-release-\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(item.name));
+          if (!pages.every(page => page.total_count === all.length) ||
+              new Set(entries.map(item => item.name)).size !== 1 ||
+              new Set(entries.map(item => item.id)).size !== entries.length ||
+              entries.some(item => !Number.isSafeInteger(item.id) || item.id <= 0)) {
+            throw new Error("Expected one release version and a complete artifact listing.");
+          }
+          const latest = entries.sort((a, b) => b.id - a.id)[0];
+          const version = latest.name.slice(prefix.length);
+          if (latest.expired !== false || latest.size_in_bytes > bound) throw new Error("Receipt unavailable.");
+          const zip = run("gh", "api", api + "artifacts/" + latest.id + "/zip");
+          if (zip.length !== latest.size_in_bytes || "sha256:" + sha(zip) !== latest.digest) {
+            throw new Error("Release artifact size or digest mismatch.");
+          }
+          const file = RUNNER_TEMP + "/release-" + latest.id + ".zip";
+          fs.writeFileSync(file, zip, { flag: "wx" });
+          const member = run("unzip", "-Z1", file).toString().trimEnd();
+          if (!new RegExp("^" + prefix + RELEASE_RUN_ID + "-[1-9][0-9]*\\.json$").test(member)) {
+            throw new Error("Expected the single release receipt from this run.");
+          }
+          const bytes = run("unzip", "-p", file, member);
+          const receipt = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+          const tag = "v" + version;
+          if (receipt?.release?.version !== version || receipt.release.tag !== tag) throw new Error("Receipt version mismatch.");
+          const digest = sha(bytes);
+          const ref = "refs/tags/" + tag;
+          run("git", "fetch", "--quiet", "--no-tags", "origin", ref + ":" + ref);
+          const lines = run("git", "cat-file", "tag", ref).toString().split("\n")
+            .filter(line => line.startsWith("Release receipt sha256:"));
+          if (lines.length !== 1 || lines[0] !== "Release receipt sha256: " + digest) {
+            throw new Error("Release receipt does not match the annotated tag.");
+          }
+          const directory = "docs/release-receipts/" + version;
+          fs.mkdirSync(directory, { recursive: true });
+          const destination = directory + "/release-receipt.json";
+          if (!fs.existsSync(destination)) fs.writeFileSync(destination, bytes, { flag: "wx" });
+          else if (!fs.readFileSync(destination).equals(bytes)) throw new Error("Conflicting archived receipt.");
+          fs.appendFileSync(GITHUB_OUTPUT, "version=" + version + "\ndigest=" + digest + "\n");
+          NODE
 
       - name: Publish reviewed archive proposal
         env:
@@ -110,10 +133,23 @@ jobs:
             echo "Receipt already archived; nothing to propose."
             exit 0
           fi
-          git checkout -B "$PROPOSAL_BRANCH"
-          git commit -m "Archive the v${RECEIPT_VERSION} release receipt beyond the artifact window" \
-            -m "Receipt sha256 ${RECEIPT_DIGEST}; compare with the digest embedded in the annotated v${RECEIPT_VERSION} tag before merging."
-          git push --force-with-lease origin "HEAD:refs/heads/${PROPOSAL_BRANCH}"
+          branch="refs/heads/$PROPOSAL_BRANCH"
+          existing=$(git ls-remote --refs origin "$branch")
+          if [[ -n "$existing" ]]; then
+            # A maintainer may already have added the metadata commit.
+            git fetch --quiet --no-tags origin "$branch"
+            receipt="docs/release-receipts/${RECEIPT_VERSION}/release-receipt.json"
+            if ! git show "FETCH_HEAD:$receipt" | cmp -s - "$receipt"; then
+              echo "::error title=Receipt conflict::Check $PROPOSAL_BRANCH. Its receipt differs or is missing."
+              exit 1
+            fi
+            echo "Reusing $PROPOSAL_BRANCH without changing it."
+          else
+            git checkout -b "$PROPOSAL_BRANCH"
+            git commit -m "Archive the v${RECEIPT_VERSION} release receipt beyond the artifact window" \
+              -m "Receipt sha256 ${RECEIPT_DIGEST} matches the annotated v${RECEIPT_VERSION} tag."
+            git push --force-with-lease="$branch:" origin "HEAD:$branch"
+          fi
 
           proposal_body="$RUNNER_TEMP/receipt-pr.md"
           printf '%s\n' \
@@ -122,13 +158,21 @@ jobs:
             '' \
             "- Receipt sha256: \`${RECEIPT_DIGEST}\`" \
             "- Verify against the digest embedded in the annotated \`v${RECEIPT_VERSION}\` tag message before merging." \
+            "- The receipt-only commit fails CI until you add the metadata edits in [After a successful tag](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${BASE_BRANCH}/RELEASE.md#after-a-successful-tag)." \
             '- The Actions artifact expires after 90 days; this copy is the durable one.' \
             "- If CI needs approval, verify the proposal and approve its \`pull_request\` run. Check the final PR revision before merging." \
             "- The separate \`workflow_dispatch\` run checks the branch independently. Trusted \`main\` CI runs after merge." \
             > "$proposal_body"
 
           pr_error="$RUNNER_TEMP/receipt-pr-error.txt"
-          if ! gh pr create \
+          count=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$PROPOSAL_BRANCH" \
+            --base "$BASE_BRANCH" --limit 100 --json isCrossRepository --jq '[.[] | select(.isCrossRepository == false)] | length')
+          if [[ "$count" == 1 ]]; then
+            echo "Archive proposal already open."
+          elif [[ "$count" != 0 ]]; then
+            echo "::error title=Ambiguous archive proposal::Check $PROPOSAL_BRANCH."
+            exit 1
+          elif ! gh pr create \
             --repo "$GITHUB_REPOSITORY" \
             --base "$BASE_BRANCH" \
             --head "$PROPOSAL_BRANCH" \
