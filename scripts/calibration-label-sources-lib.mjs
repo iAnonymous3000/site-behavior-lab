@@ -646,7 +646,8 @@ function ghJson(repository, endpoint, fields = []) {
     ],
     {
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 60_000,
       maxBuffer: 8 * 1024 * 1024,
       env: { ...process.env, GH_REPO: repository }
     }
@@ -668,7 +669,8 @@ function ghBytes(repository, endpoint) {
       endpoint
     ],
     {
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 60_000,
       maxBuffer: 64 * 1024 * 1024,
       env: { ...process.env, GH_REPO: repository }
     }

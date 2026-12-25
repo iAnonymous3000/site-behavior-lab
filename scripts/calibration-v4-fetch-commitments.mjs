@@ -139,6 +139,7 @@ for (const field of ["runId", "artifactId", "archiveSha256"]) {
 
 const scratchDir = mkdtempSync(path.join(tmpdir(), "v4-commitments-"));
 let records;
+let fetchError;
 try {
   records = fetchAuthenticatedCalibrationLabelCommitments({
     repository: process.env.GITHUB_REPOSITORY ?? "iAnonymous3000/site-behavior-lab",
@@ -160,12 +161,12 @@ try {
     }
   });
 } catch (error) {
-  fail(error.message);
+  fetchError = error;
 } finally {
   rmSync(scratchDir, { recursive: true, force: true });
 }
 
-mkdirSync(outDir, { recursive: true, mode: 0o700 });
+if (fetchError) fail(fetchError.message);
 // Distinct reviewers, checked on what the API actually attested rather than
 // on what the coordinates claimed.
 const fetchedActors = new Set();
@@ -174,6 +175,7 @@ for (const record of records) {
   if (fetchedActors.has(actor)) fail(`two authenticated commitments are from ${actor}; reviewers must be distinct`);
   fetchedActors.add(actor);
 }
+mkdirSync(outDir, { recursive: true, mode: 0o700 });
 records.forEach((record, index) => {
   // Zero-padded index in the FETCHER's order: the close reads this directory
   // sorted, and that order becomes the frozen commitment-set identity.

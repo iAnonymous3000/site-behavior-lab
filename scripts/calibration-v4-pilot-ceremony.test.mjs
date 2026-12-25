@@ -364,7 +364,10 @@ if ((match = /actions\\/runs\\/(\\d+)$/.exec(endpoint))) {
   }));
   writeFileSync(coordinatesPath, canonicalPrettyJson(coordinates));
 
+  const scratchRoot = path.join(world.root, "fetch-scratch");
+  mkdirSync(scratchRoot);
   const fetchEnv = {
+    TMPDIR: scratchRoot,
     PATH: `${binDir}:${process.env.PATH}`,
     CEREMONY_API_DIR: apiDir,
     GITHUB_REPOSITORY: REPOSITORY
@@ -449,9 +452,12 @@ if ((match = /actions\\/runs\\/(\\d+)$/.exec(endpoint))) {
       writeFileSync(coordinatesPath, canonicalPrettyJson(coordinates));
     }
     writeApi(over ?? {});
-    const attempt = fetchInto(path.join(world.root, `refused-${leg}`));
+    const outDir = path.join(world.root, `refused-${leg}`);
+    const attempt = fetchInto(outDir);
     assert.notEqual(attempt.status, 0, `${label} was ACCEPTED`);
     assert.match(attempt.stderr, pattern, label);
+    assert.deepEqual(readdirSync(scratchRoot).filter(name => name.startsWith("v4-commitments-")), [], label);
+    assert.ok(!readdirSync(world.root).includes(path.basename(outDir)), label);
   };
 
   const notProducer = /not one successful non-delegated main-branch producer/;
