@@ -1437,6 +1437,8 @@ test("capture derives account-token pages without total_pages and refuses malfor
   }
   for (const mutation of [
     (body) => { body.result_info.count += 1; },
+    (body) => { body.result_info.cursor = "more"; },
+    (body) => { body.cursor = "unconsumed"; },
     (body) => { body.result_info.total_count = 51; }
   ]) {
     const target = targetManifest();
@@ -1461,7 +1463,7 @@ test("capture derives account-token pages without total_pages and refuses malfor
         cloudflareApiBaseUrl: "https://api.cloudflare.test",
         githubApiBaseUrl: "https://api.github.test"
       }),
-      /pagination|page is incomplete/
+      /pagination|result_info\.count|page is incomplete/
     );
   }
 });

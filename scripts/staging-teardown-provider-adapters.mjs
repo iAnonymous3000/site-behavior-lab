@@ -1188,11 +1188,12 @@ function listNamedResources(kind, options) {
  * may omit total_pages. Derive it only from a stable total and page size
  * and reject any unconsumed pagination fields on those endpoints.
  */
-async function listCloudflareStrictNumberedPages({
+export async function listCloudflareStrictNumberedPages({
   client,
   basePath,
   label,
   rawName,
+  firstResponse,
   parseItem,
   identity,
   selectItems = selectedCloudflareArray,
@@ -1236,7 +1237,7 @@ async function listCloudflareStrictNumberedPages({
   let expectedTotalCount;
   let expectedTotalPages;
   for (let page = 1; page <= maxPages; page += 1) {
-    const response = await client.request({
+    const response = page === 1 && firstResponse !== undefined ? firstResponse : await client.request({
       path: queryPath(
         basePath,
         [...queryEntries, ["per_page", String(perPage)], ["page", String(page)]]
@@ -1244,10 +1245,10 @@ async function listCloudflareStrictNumberedPages({
       label: `${label} page ${page}`,
       rawName: rawName(page)
     });
-    const pageItems = selectItems(response, `${label} page ${page}`);
+    const pageItems = selectItems(response, `${label} page ${page}`, page);
     requireValue(Array.isArray(pageItems), `${label} page result must be an array`);
     const info = response.value?.result_info;
-    requireValue(isRecord(info), `${label} must return result_info on every page`);
+    requireValue(isRecord(info), `${label} must return result_info pagination metadata on every page`);
     if (allowOmittedTotalPages || allowOneEmptyPage) {
       requireInventoryEnvelope(response, label);
       requireValue(

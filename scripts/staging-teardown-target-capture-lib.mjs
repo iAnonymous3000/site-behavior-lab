@@ -13,6 +13,7 @@ import {
   STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT,
   STAGING_TEARDOWN_R2_OBJECT_LIST_MAX_PAGES,
   STAGING_TEARDOWN_RUNNER_LABELS,
+  listCloudflareStrictNumberedPages,
   listStagingContainerApplications,
   listStagingDurableObjectNamespaces,
   listStagingInactiveContainerObjects,
@@ -177,106 +178,6 @@ function indexedRawNamer() {
   };
 }
 
-async function listStrictNumberedPages({
-  client,
-  basePath,
-  label,
-  rawName,
-  parseItem = (item) => item,
-  identity,
-  selectItems = selectedArray,
-  perPage,
-  maxPages,
-  maxItems,
-  queryEntries = [],
-  firstResponse,
-  allowOneEmptyPage = false,
-  allowOmittedTotalPages = false
-}) {
-  requireValue(
-    Number.isSafeInteger(perPage) && perPage >= 1 && perPage <= 200,
-    `${label} page size is invalid`
-  );
-  requireValue(
-    Number.isSafeInteger(maxPages) && maxPages >= 1 &&
-      maxPages <= STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
-    `${label} page limit is invalid`
-  );
-  const results = [];
-  const identities = new Set();
-  let totalCount;
-  let totalPages;
-  for (let page = 1; page <= maxPages; page += 1) {
-    const response = page === 1 && firstResponse ? firstResponse : await client.request({
-      path: queryPath(basePath, [
-        ...queryEntries,
-        ["per_page", String(perPage)],
-        ["page", String(page)]
-      ]),
-      label: `${label} page ${page}`,
-      rawName: rawName(page)
-    });
-    const items = selectItems(response, `${label} page ${page}`, page);
-    requireValue(Array.isArray(items), `${label} page ${page} must be an array`);
-    const info = response.value?.result_info;
-    requireValue(isRecord(info), `${label} must return pagination metadata`);
-    requireValue(
-      info.page === page && info.per_page === perPage &&
-        info.count === items.length && Number.isSafeInteger(info.total_count) &&
-        info.total_count >= 0 && info.total_count <= maxItems,
-      `${label} returned inconsistent bounded pagination metadata`
-    );
-    const calculatedPages = info.total_count === 0
-      ? 0
-      : Math.ceil(info.total_count / perPage);
-    requireValue(
-      (allowOneEmptyPage && info.total_pages === 1 && calculatedPages === 0 &&
-        page === 1 && items.length === 0) ||
-      (allowOmittedTotalPages && info.total_pages === undefined) ||
-        (Number.isSafeInteger(info.total_pages) && info.total_pages === calculatedPages &&
-          info.total_pages >= 0 && info.total_pages <= maxPages),
-      `${label} pagination totals are inconsistent`
-    );
-    const effectiveTotalPages = info.total_pages ?? calculatedPages;
-    requireValue(
-      effectiveTotalPages <= maxPages,
-      `${label} total_count exceeds the bounded page limit`
-    );
-    if (totalCount === undefined) {
-      totalCount = info.total_count;
-      totalPages = effectiveTotalPages;
-    }
-    requireValue(
-      totalCount === info.total_count && totalPages === effectiveTotalPages,
-      `${label} pagination totals changed during capture`
-    );
-    if (totalPages === 0) {
-      requireValue(page === 1 && items.length === 0, `${label} empty pagination is invalid`);
-      return results;
-    }
-    const expectedPageLength = page < totalPages
-      ? perPage
-      : totalCount - ((page - 1) * perPage);
-    requireValue(items.length === expectedPageLength, `${label} page is incomplete`);
-    for (const [index, item] of items.entries()) {
-      const parsed = parseItem(item, `${label} page ${page} item ${index}`);
-      const itemIdentity = identity(parsed);
-      requireValue(
-        (typeof itemIdentity === "string" || Number.isSafeInteger(itemIdentity)) &&
-          !identities.has(itemIdentity),
-        `${label} returned a repeated or invalid identity`
-      );
-      identities.add(itemIdentity);
-      results.push(parsed);
-    }
-    if (page === totalPages) {
-      requireValue(results.length === totalCount, `${label} did not reach total_count`);
-      return results;
-    }
-  }
-  throw new Error(`${label} exceeded its bounded page limit`);
-}
-
 function captureClients({ credentials, fetchImpl, persistRaw, cloudflareApiBaseUrl, githubApiBaseUrl }) {
   const readTokenNames = Object.keys(STAGING_TEARDOWN_TARGET_CAPTURE_SECRET_NAMES);
   requireValue(
@@ -331,14 +232,8 @@ function captureClients({ credentials, fetchImpl, persistRaw, cloudflareApiBaseU
   });
 }
 
-function snapshotRequestCounts(clients) {
-  return Object.freeze(Object.fromEntries(
-    Object.entries(clients).map(([name, client]) => [name, client.requestCount()])
-  ));
-}
-
 async function captureStoppedWorkerBuilds({ clients, rawName, accountId, logicalName, workerId, phase }) {
-  const builds = await listStrictNumberedPages({
+  const builds = await listCloudflareStrictNumberedPages({
     client: clients.observation,
     basePath: cloudflarePath(
       "client", "v4", "accounts", accountId, "builds", "workers", workerId, "builds"
@@ -348,6 +243,7 @@ async function captureStoppedWorkerBuilds({ clients, rawName, accountId, logical
     parseItem: projectStagingTeardownStoppedWorkerBuild,
     identity: (build) => build.id,
     perPage: 200,
+    maximumPerPage: 200,
     maxPages: 2,
     maxItems: WORKER_BUILD_MAX_COUNT
   });
@@ -388,7 +284,7 @@ async function captureWorkerIdentities(client, accountId, rawName) {
     return item;
   }
   if (isRecord(firstResponse.value) && Object.hasOwn(firstResponse.value, "result_info")) {
-    const identities = await listStrictNumberedPages({
+    const identities = await listCloudflareStrictNumberedPages({
       client, basePath, label, rawName: name, firstResponse, parseItem, perPage,
       identity: (item) => item.id,
       maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
@@ -432,7 +328,6 @@ function selectWorkerScripts(response, label, { identities, numbered }) {
 
 async function captureWorkers({ clients, rawName, manifest }) {
   const cf = manifest.cloudflare;
-  const workerNames = cf.workers.map((worker) => worker.scriptName);
   const inventory = await captureWorkerIdentities(clients.observation, cf.accountId, rawName);
   const { identities } = inventory;
   const scriptListResponse = await clients.observation.request({
@@ -464,7 +359,7 @@ async function captureWorkers({ clients, rawName, manifest }) {
   });
   const captureState = new Map();
 
-  for (const [workerIndex, target] of cf.workers.entries()) {
+  for (const target of cf.workers) {
     const logicalName = target.logicalName;
     const settingsResponse = await clients.observation.request({
       path: cloudflarePath(
@@ -642,7 +537,7 @@ async function captureWorkers({ clients, rawName, manifest }) {
       `${logicalName} Worker secret-name inventory contains duplicates`
     );
 
-    const versions = await listStrictNumberedPages({
+    const versions = await listCloudflareStrictNumberedPages({
       client: clients.observation,
       basePath: cloudflarePath(
         "client", "v4", "accounts", cf.accountId, "workers", "scripts",
@@ -743,10 +638,6 @@ async function captureWorkers({ clients, rawName, manifest }) {
       secretNames
     });
     captureState.set(target.scriptName, { present: true, settings });
-    requireValue(
-      workerNames[workerIndex] === target.scriptName,
-      `${logicalName} Worker order changed during capture`
-    );
   }
 
   const scanner = cf.faultHook;
@@ -806,9 +697,10 @@ async function captureCertificatePacks(client, zoneId, rawName) {
       "certificate pack inventory has duplicate identities");
     return packs;
   }
-  return listStrictNumberedPages({
+  return listCloudflareStrictNumberedPages({
     client, basePath, label, queryEntries, firstResponse, selectItems, rawName: name,
     perPage: firstResponse.value.result_info?.per_page,
+    maximumPerPage: 200,
     maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
     maxItems: CERTIFICATE_PACK_MAX_COUNT,
     parseItem: projectStagingTeardownCertificatePack,
@@ -880,7 +772,7 @@ async function captureDns({ clients, rawName, manifest }) {
       );
     }
 
-    const records = await listStrictNumberedPages({
+    const records = await listCloudflareStrictNumberedPages({
       client: clients.dns,
       basePath: cloudflarePath("client", "v4", "zones", cf.zoneId, "dns_records"),
       label: `${logicalName} exact DNS-record inventory`,
@@ -937,10 +829,6 @@ async function captureDns({ clients, rawName, manifest }) {
       );
       detailedPacks.push(projected);
     }
-    requireValue(
-      detailedPacks.length <= 1,
-      `${logicalName} matched more than one live dedicated Advanced Certificate pack`
-    );
     let certificatePackId = null;
     let certificateHosts = [];
     let certificatePack = null;
@@ -1014,15 +902,14 @@ async function captureContainerRollouts({ clients, rawName, cf, target, applicat
       `${target.logicalName} container rollouts page ${page}`,
       application
     );
-    const rawPageItems = rawResult;
     requireValue(
-      Array.isArray(rawPageItems) && rawPageItems.length <= CONTAINER_PAGE_SIZE,
+      Array.isArray(rawResult) && rawResult.length <= CONTAINER_PAGE_SIZE,
       `${target.logicalName} container rollout page has an unsupported provider shape`
     );
-    const rawFinalId = rawPageItems.length === 0
+    const rawFinalId = rawResult.length === 0
       ? null
       : providerIdentity(
-          rawPageItems.at(-1)?.id,
+          rawResult.at(-1)?.id,
           `${target.logicalName} container rollout page ${page} final id`
         );
     const pageItems = normalizeStagingTeardownContainerCollection(
@@ -1235,7 +1122,7 @@ async function captureBuckets({ clients, rawName, manifest }) {
 
 async function captureCredentialSets({ clients, rawName, manifest }) {
   const cf = manifest.cloudflare;
-  const tokens = await listStrictNumberedPages({
+  const tokens = await listCloudflareStrictNumberedPages({
     client: clients.token,
     basePath: cloudflarePath("client", "v4", "accounts", cf.accountId, "tokens"),
     label: "complete account-owned token inventory",
@@ -1300,7 +1187,7 @@ async function captureCredentialSets({ clients, rawName, manifest }) {
 async function captureGithubRunner({ clients, rawName, manifest }) {
   const [owner, repository] = manifest.github.repository.split("/");
   const target = manifest.github.runner;
-  const runners = await listStrictNumberedPages({
+  const runners = await listCloudflareStrictNumberedPages({
     client: clients.github,
     basePath: cloudflarePath("repos", owner, repository, "actions", "runners"),
     label: "complete repository runner inventory",
@@ -1333,7 +1220,7 @@ async function captureGithubRunner({ clients, rawName, manifest }) {
       );
       return runner;
     },
-    identity: (runner) => runner.id,
+    identity: (runner) => String(runner.id),
     perPage: 100,
     maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
     maxItems: 1_000
@@ -1460,8 +1347,7 @@ export async function captureStagingTeardownTargetManifest({
   await captureCredentialSets({ clients, rawName, manifest });
   await captureGithubRunner({ clients, rawName, manifest });
   return Object.freeze({
-    manifest: validateStagingTeardownTargetManifest(manifest, stagingSourceCommit),
-    requestCounts: snapshotRequestCounts(clients)
+    manifest: validateStagingTeardownTargetManifest(manifest, stagingSourceCommit)
   });
 }
 
