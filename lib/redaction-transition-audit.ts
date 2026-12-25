@@ -4,7 +4,7 @@ import { isGeneralizedPrivateSuffixTenantHost } from "./redaction-v2";
 import type { PrivacyPolicyClaim } from "./types";
 import { isRecord } from "./guards";
 
-export const REDACTION_TRANSITION_AUDIT_VERSION = "redaction-v4-transition-audit@3" as const;
+export const REDACTION_TRANSITION_AUDIT_VERSION = "redaction-v4-transition-audit@4" as const;
 
 export type RedactionTransitionAudit = {
   version: typeof REDACTION_TRANSITION_AUDIT_VERSION;

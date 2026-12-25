@@ -146,7 +146,7 @@ test("transition audit names generalized private-suffix tenants and scrubbed pol
   const address = "192-0-2-41_s-198-51-100-43_ts-1767225600-clienttons-s.akamaihd.net";
   const token = "qwert2yuiop3asdfg4hj-zxc5v6-79b48c136-clientnsv4-s.akamaihd.net";
   const stable = "trial-eum-clienttons-s.akamaihd.net";
-  const checkable =
+  const withContactDetails =
     "We do not sell or share your personal information, email privacy@acme.com; we reply within 30 days.";
   const before = {
     request: {
@@ -158,7 +158,7 @@ test("transition audit names generalized private-suffix tenants and scrubbed pol
     privacyPolicy: {
       unmentionedEntities: [token],
       claims: [
-        { kind: "no-selling-or-sharing", quote: checkable },
+        { kind: "no-selling-or-sharing", quote: withContactDetails },
         { kind: "honors-gpc", quote: "We honor GPC; call 415.555.0100." },
         { kind: "no-cookies", quote: "We do not use cookies." }
       ]
@@ -191,8 +191,9 @@ test("transition audit names generalized private-suffix tenants and scrubbed pol
     // url, domain, tracker domain, tracker entity, and the policy entity.
     privateSuffixTenantLabelsGeneralized: 5,
     policyQuoteIdentifierSpansScrubbed: 2,
-    // Only the sell-or-share claim was checkable; GPC claims never are.
-    policyClaimsMadeUncheckable: 1
+    // The extra contact clause already excluded the sentence from blanket claims.
+    // The scrub changes the quote but removes no eligible cross-check.
+    policyClaimsMadeUncheckable: 0
   });
   assert.deepEqual(redactionTransitionAudit(after, after), {
     version: REDACTION_TRANSITION_AUDIT_VERSION,

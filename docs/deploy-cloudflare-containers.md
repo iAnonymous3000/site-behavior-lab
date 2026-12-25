@@ -366,8 +366,10 @@ apply result. It separately counts page titles withheld, explicit-port fields
 removed, and IP-literal fields rejected, and since
 `redaction-v4-transition-audit@3` also private-suffix tenant fields generalized,
 policy quotes scrubbed of an identifier, and checkable policy claims that the
-scrub made uncheckable. These are policy-transition counts, not additions to
-the frozen seven-field public privacy-counter vocabulary. A final `--check` must
+scrub made uncheckable. Revision `@4` uses the stricter whole-sentence claim
+rule. A quote that already failed that rule cannot lose a cross-check from
+redaction. Start a fresh dry run after upgrading and retain earlier receipts
+under their recorded revision. The seven public privacy counters are unchanged. A final `--check` must
 report zero for all six transition counts.
 
 The R2 receipt counts existing digest mismatches in `digestMismatches` and
