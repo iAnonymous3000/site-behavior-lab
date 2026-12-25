@@ -12,7 +12,7 @@ import { visitSentence, type findingsV3 } from "../findings";
 import { cases } from "./questions";
 import type { Earlier } from "./library";
 import { qualifyRecordedVisitV3 } from "../page-subject";
-import { formatProbeReasonV3, visitEvidenceGapsV3, type ScanReportV3 } from "../schema";
+import { formatProbeReasonV3, visitEvidenceGapsV3, formatDiffFamilyNameV3, type DiffComparabilityV3, type ScanReportV3 } from "../schema";
 
 // A complete request log can still describe an incomplete visit. Keep
 // the probe's own status separate from eligibility to report a total.
@@ -37,6 +37,29 @@ export function baselineCoverage(report: ScanReportV3) {
     notes.push("The log covers this visit. A complete test could produce different totals.");
   }
   return { networkStatus: network.status, visitGaps, coverageNote: notes.join(" ") };
+}
+
+/** A regenerated timestamp or a different Git SHA does not make the same observations new. */
+export function requireNewPublication(previous: Array<{ reportId: string }>, current: Array<{ reportId: string }>) {
+  const earlierIds = new Set(previous.map(entry => entry.reportId));
+  if (current.every(entry => earlierIds.has(entry.reportId))) {
+    throw new Error("No new report IDs. Use --refresh for wording changes or specify two distinct publication revisions.");
+  }
+}
+
+export function publicationComparison(verdict: DiffComparabilityV3, typingDisabledInBoth: boolean) {
+  if (verdict.status === "comparable") return { comparable: true, reason: "" };
+  const global = verdict.reasons.join(" ").trim();
+  if (global) return { comparable: false, reason: global };
+
+  // A partial comparison has per-check gaps even when the visit conditions match.
+  const gaps = verdict.insufficientEvidence.map(item => item.family);
+  const skipped = typingDisabledInBoth && gaps.includes("keystrokes");
+  const checks = gaps.filter(family => !skipped || family !== "keystrokes").map(formatDiffFamilyNameV3);
+  const reasons = skipped ? ["Neither visit ran the typing test."] : [];
+  if (checks.length) reasons.push(`Evidence was insufficient to compare ${new Intl.ListFormat("en").format(checks)}.`);
+  if (!reasons.length) throw new Error("A blocked historical comparison needs an explanation");
+  return { comparable: false, reason: reasons.join(" ") };
 }
 
 export async function compilePublications(prior: Record<string, Earlier>, commit: string | null, previous: string) {
@@ -70,6 +93,7 @@ export async function compilePublications(prior: Record<string, Earlier>, commit
     const earlier = prior[entry.canonicalDomain] ?? null;
     if (earlier) {
       approval(earlier.id);
+      if (!earlier.comparable && !earlier.reason.trim()) throw new Error("Explain the historical comparison limit");
       if (earlier.revision !== previous || earlier.current !== entry.reportId || earlier.measured >= entry.scannedAt) throw new Error("Refresh historical comparison");
     }
     return {

@@ -109,6 +109,11 @@ node scripts/verify-mozilla-study.mjs
   versions. It reuses the offline comparison rules. It also checks the
   corrections ledger and rebuilds the archive links. The Worker and site
   use the same [catalogue](../lib/v3/cases/catalog.ts).
+  For wording or presentation changes, run
+  `node scripts/build-evidence-index.mjs --refresh`. It requires the same
+  manifest digest and keeps both revision references. A proposal needs at
+  least one new report ID. When only some checks can be compared, the website
+  and agent response explain which checks were incomplete.
 - The initial publication is pinned to
   [428fb9a9](https://github.com/iAnonymous3000/site-behavior-lab/tree/428fb9a9130b360108ce1e53db4ebf87a5c89d58/public/v3)
   with history at

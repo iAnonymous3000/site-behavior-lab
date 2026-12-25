@@ -2,7 +2,8 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import type { ScanReportV3 } from "./v3/schema";
-import { baselineCoverage, compilePublications } from "./v3/cases/compile";
+import { baselineCoverage, compilePublications, publicationComparison, requireNewPublication } from "./v3/cases/compile";
+import { prepareInspection, compareInspections } from "./v3/inspect";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { lookup, federalCount, reviewMetadata } from "./v3/cases/library";
 import { cases } from "./v3/cases/questions";
@@ -193,4 +194,29 @@ test("review pages receive the exact correction list and source status for the p
     });
     if (item.reportId) assert.equal(reviewMetadata({ ...item, sha256: "0".repeat(64) }).archived, true);
   }
+});
+
+test("a new edition requires new observations, independent of order or regenerated metadata", () => {
+  const reports = [{ reportId: "a" }, { reportId: "b" }];
+  assert.throws(() => requireNewPublication(reports, reports), /--refresh/);
+  assert.throws(() => requireNewPublication(reports, reports.slice().reverse()), /--refresh/);
+  assert.throws(() => requireNewPublication(reports, reports.slice(1)), /--refresh/);
+  assert.doesNotThrow(() => requireNewPublication(reports, [{ reportId: "c" }]));
+});
+
+test("a partial same-version comparison explains skipped testing and the remaining gaps", () => {
+  const previous = prepareInspection(makeSyntheticReportV3());
+  previous.leadArm.conditions.activeInputProbe = false;
+  const current = structuredClone(previous);
+  current.reportId = "20261220-" + "f".repeat(32);
+  current.scannedAt = "2026-12-20T10:00:00.000Z";
+  const verdict = compareInspections(previous, current).comparability;
+  assert.equal(verdict.status, "partial");
+  assert.deepEqual(verdict.reasons, []);
+  const decision = publicationComparison(verdict, true);
+  assert.equal(decision.comparable, false);
+  assert.match(decision.reason, /Neither visit ran the typing test/);
+  const missing = { family: "network", reason: "capture ended early", status: "insufficient-evidence" } as const;
+  assert.match(publicationComparison({ ...verdict, insufficientEvidence: [missing] }, false).reason, /Network capture/);
+  assert.throws(() => publicationComparison({ ...verdict, insufficientEvidence: [] }, false), /explanation/);
 });
