@@ -218,16 +218,18 @@ export default {
     headers.delete(NO_CLIENT_ADDRESS_HEADER);
     const operatorKey = headers.has(OPERATOR_KEY_HEADER);
     headers.delete(OPERATOR_KEY_HEADER);
+    const configuration = headers.get("x-harness-scan-config");
+    headers.delete("x-harness-scan-config");
     const request = new Request(incoming, { headers });
     return worker.fetch(request, {
       SCANNER: env.SCANNER,
       SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT: env.SITE_BEHAVIOR_LAB_WORKER_BUILD_COMMIT,
       SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256: env.SITE_BEHAVIOR_LAB_WORKER_BUNDLE_SHA256,
       SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN: "https://sitebehavior.org",
-      SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS: "1",
+      SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS: configuration === "closed" ? "0" : "1",
       SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE: "6",
       SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_DAY: "120",
-      TURNSTILE_SECRET_KEY: "fixture-secret-answered-by-the-test",
+      TURNSTILE_SECRET_KEY: configuration === "no-secret" ? undefined : "fixture-secret-answered-by-the-test",
       ...(operatorKey ? { SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: HARNESS_OPERATOR_KEY } : {})
     } as Parameters<typeof worker.fetch>[1], ctx);
   }

@@ -39,6 +39,12 @@ test("the production Worker refuses a client past the ingress preflight ceiling 
       // for a configured key.
       outboundService: async (request: MiniflareRequest) => {
         siteverifyCalls.push(new URL(request.url).host);
+        const token = new URLSearchParams(await request.text()).get("response");
+        if (token === "other-site") {
+          return new MiniflareResponse(JSON.stringify({ success: true, hostname: "other.example.org" }), {
+            headers: { "content-type": "application/json" }
+          });
+        }
         return new MiniflareResponse(
           JSON.stringify({ success: false, "error-codes": ["invalid-input-response"] }),
           { headers: { "content-type": "application/json" } }
@@ -171,6 +177,26 @@ test("the production Worker refuses a client past the ingress preflight ceiling 
       if (i === 31) assert.equal(await denied.text(), "");
     }
     assert.deepEqual(await ingressState(), { preflights: start.preflights + 2, peeks: 0 });
+
+    const scannerState = async () => (await (await mf!.dispatchFetch("https://scanner.invalid/__harness/state")).json());
+    for (const config of ["closed", "no-secret", "other-site"]) {
+      const headers = { "cf-connecting-ip": "203.0.113.25", "x-harness-scan-config": config };
+      const before = await scannerState();
+      const calls: number = siteverifyCalls.length;
+      const refused: MiniflareResponse = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan", {
+        method: "POST", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ url: "https://example.org/", turnstileToken: config })
+      });
+      assert.equal(refused.status, config === "other-site" ? 403 : 503, config);
+      await refused.arrayBuffer();
+      assert.deepEqual(await scannerState(), before, `${config} forwarded or charged`);
+      assert.equal(siteverifyCalls.length, calls + Number(config === "other-site"), config);
+      if (config === "other-site") continue;
+      const response = await mf!.dispatchFetch("https://scanner.invalid/api/health", { headers });
+      const report = await response.json() as { scansAvailable: boolean; status: string };
+      assert.equal(report.status, "degraded", config);
+      assert.equal(report.scansAvailable, false, config);
+    }
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });

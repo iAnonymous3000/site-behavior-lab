@@ -69,6 +69,21 @@ test("base64 must be exact, padded, and canonical", () => {
   for (const body of ["", "AAAA=", "A===", "AB==", "AAA", "AA A=", "AA\nA=", "AA-A"]) {
     assert.equal(isSafeInlineScreenshotDataUri(uri("png", body)), false, body);
   }
+  // Each mutation starts with a permitted raster. Both pad-bit mutations
+  // decode to exactly the original bytes in a permissive decoder.
+  const original = Buffer.from(JPEG, "base64");
+  const paddedJpeg = Buffer.concat([original.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, 2]), original.subarray(2)]).toString("base64");
+  for (const [type, body, mutated] of [
+    ["png", PNG, PNG.replace(/I=$/, "J=")],
+    ["jpeg", paddedJpeg, paddedJpeg.replace(/Q==$/, "R==")],
+    ["png", PNG, PNG.replace("+", "-")],
+    ["png", PNG, PNG.slice(0, 42) + "\n" + PNG.slice(42)]
+  ] as const) {
+    assert.notEqual(mutated, body);
+    assert.deepEqual(Buffer.from(mutated, "base64"), Buffer.from(body, "base64"));
+    assert.equal(isSafeInlineScreenshotDataUri(uri(type, body)), true);
+    assert.equal(isSafeInlineScreenshotDataUri(uri(type, mutated)), false);
+  }
   assert.equal(isSafeInlineScreenshotDataUri(`data:image/png;base64,${"A".repeat(INLINE_SCREENSHOT_LIMITS.maxUriChars)}`), false);
 });
 
