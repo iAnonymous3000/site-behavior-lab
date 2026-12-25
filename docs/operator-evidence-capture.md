@@ -475,6 +475,20 @@ Confirm both builds use the
 Keep the capture workflow and its producer files,
 including both package manifests, unchanged on main through archive verification.
 
+Complete capture, approval and the hosted run within 24 hours of the
+first staging visit. The one-day lifecycle can otherwise remove an object
+after sealing and cause the run to stop, even after earlier removals. If
+that window closes, stop writes, reconcile partial changes and wait for
+a verified empty bucket listing before capturing and approving fresh targets.
+If provisioning stopped after creating the scanner bucket, verify ownership
+and complete the [one-day lifecycle step](go-live-public-scanner.md#isolated-scanner-staging)
+before capture. Never replace an unfamiliar policy.
+
+This procedure retains the twelve-resource v2 receipt. Even a scanner-only
+run requires the runner read token and hosted App to verify that historical
+runner registration stayed absent. Skipping that check requires a separately
+versioned contract with continued support for these receipts.
+
 1. Finish the [two staging captures](toolchain-epoch.md#3-exact-build-staging-ab)
    and stop new writes. Even if a capture fails, clean up in this session.
    Use the trusted checkout to capture and seal the actual remaining targets
@@ -907,7 +921,12 @@ per-authority request/deadline ledger; constructing another helper cannot reset
 that ledger. Those ceilings reserve enough of each authority's checked budget
 to finish re-inventory after its first destructive call. The canonical target
 is also capped at 48 KiB so every sealed file accepted by the generator fits
-the GitHub Actions secret that carries it. The authoritative per-client proof,
+the GitHub Actions secret that carries it. In the scanner-only fixture the
+70th saved report brings the two-object inventory to 140 keys and the sealed
+size to 48,570 bytes. The 71st reaches 49,159 bytes and is refused. This
+depends on other metadata. Budget for one comparison per deployment pair.
+
+The authoritative per-client proof,
 aggregate request-duration ceiling, and non-provider reserve are
 `STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF`,
 `STAGING_TEARDOWN_PROVIDER_WORST_CASE_MILLISECONDS`, and
@@ -1281,8 +1300,11 @@ which may involve no new delete request.
 
 Keep capture, seal, verification, protected-environment upload, and local
 destruction inside the disposable subshell below. The sealed JSON reaches
-GitHub only over standard input. The only retained shell value derived from it
-is the non-secret SHA-256:
+GitHub only over standard input. On a private terminal, review each exact
+resource, the account, zone and build against your session inventory. Record
+the displayed SHA-256 and staged commit in the private session log before
+confirming. The subshell discards its variables and files on exit. Use the
+recorded digest for the [handoff check](#verify-the-original-capture).
 
 ```bash
 (
@@ -1344,6 +1366,16 @@ TEARDOWN_TARGET_SHA256="$(
 test "$(shasum -a 256 \
   "$TEARDOWN_TARGET_DIR/staging-teardown-targets.sealed.json" \
   | awk '{print $1}')" = "$TEARDOWN_TARGET_SHA256"
+
+jq -a . "$TEARDOWN_TARGET_DIR/staging-teardown-targets.sealed.json" |
+  LESSSECURE=1 LESSHISTFILE=- LESS= LESSOPEN= LESSCLOSE= less >/dev/tty
+printf 'Sealed SHA-256 %s\n' "$TEARDOWN_TARGET_SHA256" >/dev/tty
+printf 'After review, type the digest recorded in your private log to upload: ' >/dev/tty
+IFS= read -r REVIEWED_TARGET_SHA256 </dev/tty
+test "$REVIEWED_TARGET_SHA256" = "$TEARDOWN_TARGET_SHA256"
+test "$(shasum -a 256 \
+  "$TEARDOWN_TARGET_DIR/staging-teardown-targets.sealed.json" \
+  | awk '{print $1}')" = "$REVIEWED_TARGET_SHA256"
 
 gh secret set STAGING_TEARDOWN_TARGETS_JSON \
   --env release-evidence \

@@ -246,7 +246,11 @@ no overlapping route (including wildcards,
 path-specific routes and bypasses), and no other route to the staging Worker
 in any account zone. Check that the scanner writer name below is unused.
 Budget for both builds and all retained objects. The sealed manifest allows
-at most 180 R2 keys and 20 DNS records across both staging names in 48 KiB.
+at most 180 R2 keys and 20 DNS records across both staging names. The
+48 KiB size limit usually comes first. In the scanner fixture it fits 140
+objects, or 70 saved v3 reports including retention records. Metadata and
+other resources can lower this limit. Use a fresh deployment for each pair
+of captures.
 
 Create the bucket. Use the independent R2 reader to verify the account,
 name, default jurisdiction, creation time and empty object list against
@@ -331,8 +335,12 @@ npm run cf:container:staging:deploy -- --secrets-file "$STAGING_SECRETS_FILE"
 The deployer reads back the binding names and types after each upload.
 Require exactly seven `secret_text` bindings. This check cannot confirm
 their values. On failure, reconcile provider state and begin same-session
-cleanup. After each successful deployment, complete these checks before
-submitting scans.
+cleanup. Deploy and readback report only process status or a bounded cause.
+An interrupt waits for the foreground command to return and removes its
+temporary secret copy and log. After a hard kill or crash, check the private
+temporary directory for a leftover `sbl-scanner-*` directory. Identify this
+run's copy before removing it. Keep the original input private.
+After each successful deployment, complete these checks before submitting scans.
 
 1. Verify the single route, its zone, script and proxied DNS record again.
    Keep the route ID with the private activation record. Confirm there is no
@@ -526,6 +534,12 @@ Begin teardown immediately on any failure after the first staging mutation.
 This includes bucket or token creation, a secret put, DNS or route creation,
 deployment, runner registration and both canaries. Keep the production
 durable-jobs flag at `0`. Do not retry provisioning over a partial attempt.
+
+If interrupted between bucket creation and setting its lifecycle, first
+verify the new, empty, session-owned bucket and apply the
+[one-day rule](../scripts/staging-scanner-r2-lifecycle.json) as described
+above. This cleanup step is required for capture. Stop on uncertain identity
+or a different existing rule set.
 
 Do not use Wrangler or dashboard clicks as the release teardown. Wrangler's
 container JSON path does not prove complete cursor pagination, manual R2

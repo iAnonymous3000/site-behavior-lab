@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { parseStrictJson } from "../lib/strict-json.ts";
 import { ACCOUNT_ID } from "./published-container-lib.mjs";
 
@@ -58,6 +59,14 @@ async function readPrivateInput(filename) {
   }
 }
 
+// Only expose process status. Even sanitized provider output may echo a value.
+function failedChild(result) {
+  if (result.error) return /^[A-Z0-9_]{1,32}$/.test(result.error.code) ? result.error.code : "spawn error";
+  if (result.signal) return result.signal;
+  if (result.status !== 0) return "exit " + result.status;
+  return null;
+}
+
 export async function prepareStagingScanner(config, filename) {
   const route = config.routes?.[0];
   if (config.name !== "site-behavior-lab-scanner-staging" ||
@@ -83,8 +92,25 @@ export async function prepareStagingScanner(config, filename) {
       // Wrangler reopens its input. Give it a private snapshot of just the validated strings.
       const base = await realpath(tmpdir());
       if (!outsideCheckout(base)) throw new Error("Use a temporary directory outside the checkout.");
-      const directory = await mkdtemp(path.join(base, "sbl-scanner-"));
+      // The foreground group also signals Wrangler. Give its synchronous
+      // call time to return and keep the parent alive through snapshot removal.
+      let interruption;
+      const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+      const record = signal => { interruption ??= signal; };
+      const checkInterrupted = () => {
+        if (interruption) throw new Error(`Staging interrupted (${interruption}). Reconcile staging before cleanup.`);
+      };
+      const checkAfterChild = async () => {
+        // A single immediate can run before the poll phase that delivers
+        // a signal queued while spawnSync blocked the event loop.
+        await setImmediate();
+        await setImmediate();
+        checkInterrupted();
+      };
+      for (const signal of signals) process.on(signal, record);
+      let directory;
       try {
+        directory = await mkdtemp(path.join(base, "sbl-scanner-"));
         const snapshot = path.join(directory, "secrets.json");
         await writeFile(snapshot, JSON.stringify(data), { flag: "wx", mode: 0o600 });
         // Avoid implicit .env files and CI overrides of the Worker or API origin.
@@ -98,22 +124,35 @@ export async function prepareStagingScanner(config, filename) {
           WRANGLER_LOG_PATH: path.join(directory, "wrangler.log"), WRANGLER_SEND_METRICS: "false"
         };
         // Do not forward provider errors, which can include input or response bodies.
+        checkInterrupted();
         const deploy = spawnSync(process.execPath, [wrangler, "deploy", ...target, "--secrets-file", snapshot],
           { env, stdio: "ignore" });
-        if (deploy.error || deploy.status !== 0) {
-          throw new Error("Scanner deployment failed. Stop and reconcile staging resources before cleanup.");
+        await checkAfterChild();
+        const failure = failedChild(deploy);
+        if (failure) {
+          throw new Error(`Scanner deployment failed (${failure}). Stop and reconcile staging resources before cleanup.`);
         }
         const list = spawnSync(process.execPath, [wrangler, "secret", "list", "--format", "json", ...target],
           { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000, maxBuffer: LIMIT });
-        const rows = list.status === 0 && !list.error ? parseStrictJson(list.stdout, LIMIT) : null;
+        await checkAfterChild();
+        const readbackFailure = failedChild(list);
+        let rows;
+        if (!readbackFailure) {
+          try { rows = parseStrictJson(list.stdout, LIMIT); } catch { /* Never echo malformed output. */ }
+        }
         if (!Array.isArray(rows) || !exactNames(rows.map(row => row?.name)) ||
             rows.some(row => row.type !== "secret_text")) {
-          throw new Error("Staging secret readback failed. Start cleanup without submitting scans.");
+          throw new Error(`Staging secret readback failed (${readbackFailure ?? "unexpected bindings"}). Start cleanup without submitting scans.`);
         }
-        console.log("Verified the seven staging scanner secret bindings.");
       } finally {
-        await rm(directory, { recursive: true, force: true });
+        try {
+          if (directory) await rm(directory, { recursive: true, force: true });
+        } finally {
+          for (const signal of signals) process.off(signal, record);
+        }
       }
+      checkInterrupted();
+      console.log("Verified the seven staging scanner secret bindings.");
     }
   };
 }

@@ -391,6 +391,11 @@ This rule was added on 2026-11-10. Results recorded before it were judged by the
 
 An external site can change during the run. A tolerance failure therefore means stop and investigate, not automatically "toolchain regression." Re-run the complete matched panel only after confirming the same staging region and stable subjects. If it fails again, bisect the batched upgrades. Do not relax a tolerance, edit the panel or change the capture-loss rule to make the current epoch pass; review such changes before a future baseline capture.
 
+Before another round, or if either deployment needs repair, tear down and
+reprovision. The signed cleanup can accept one completed rollout from
+baseline to candidate. Stop before adding a third deployment to the same
+application.
+
 Always complete the staging teardown and readback receipt in the go-live runbook, including removal of the staging token, Worker/container resources, and staging R2 objects. Production remains untouched throughout this gate.
 
 ## 4. Publish and verify

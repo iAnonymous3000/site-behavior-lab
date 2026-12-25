@@ -14,6 +14,7 @@ import {
 } from "./operator-evidence-common.mjs";
 import {
   STAGING_TEARDOWN_TARGET_MANIFEST_KIND,
+  StagingTeardownSizeError,
   STAGING_TEARDOWN_TARGET_MANIFEST_MAX_BYTES,
   STAGING_TEARDOWN_TARGET_MANIFEST_SCHEMA_VERSION,
   stagingTeardownTargetManifestTemplate,
@@ -229,7 +230,7 @@ class OutputPreflightError extends Error {}
 const requestedMode = process.argv[2];
 main().catch((error) => {
   console.error(
-    requestedMode === "--capture" && !(error instanceof OutputPreflightError)
+    requestedMode === "--capture" && !(error instanceof OutputPreflightError || error instanceof StagingTeardownSizeError)
       ? "staging teardown target capture failed"
       : error instanceof Error ? error.message : String(error)
   );

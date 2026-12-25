@@ -424,6 +424,7 @@ test("sensitive release and teardown inputs never enter shell history or linger 
     /gh variable set STAGING_TEARDOWN_TARGETS_SHA256[\s\S]{0,120}--body "\$TEARDOWN_TARGET_SHA256"/
   );
   assert.doesNotMatch(operator, /STAGING_TEARDOWN_TARGETS_JSON=/);
+  assert.match(operator, /LESSSECURE=1[^\n]*less >\/dev\/tty[\s\S]+?read -r REVIEWED_TARGET_SHA256 <\/dev\/tty\ntest "\$REVIEWED_TARGET_SHA256" = "\$TEARDOWN_TARGET_SHA256"[\s\S]+?shasum -a 256[\s\S]+?gh secret set STAGING_TEARDOWN_TARGETS_JSON/);
   assert.match(
     operator,
     /Do not automate credential retirement inside the hosted teardown job/i

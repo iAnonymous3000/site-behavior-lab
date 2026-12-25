@@ -61,6 +61,11 @@ assert.equal(process.env.CLOUDFLARE_API_BASE_URL, undefined);
 assert.equal(process.env.STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN, undefined);
 assert.equal(secrets.SITE_BEHAVIOR_LAB_R2_ENDPOINT, "https://" + process.env.CLOUDFLARE_ACCOUNT_ID + ".r2.cloudflarestorage.com");
 for (const value of Object.values(secrets)) assert.ok(!source.includes(value));
+if (failure.startsWith(args[0] + ":")) {
+  const [, signal, target] = failure.split(":");
+  process.kill(target === "self" ? process.pid : process.ppid, signal);
+  if (target === "both") process.kill(process.pid, signal);
+}
 if (args[0] === failure) {
   console.error(secrets.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN);
   process.exit(1);
@@ -87,7 +92,7 @@ function run(args: string[], workersCommit = COMMIT) {
     cwd: FIXTURE_ROOT,
     encoding: "utf8",
     env: {
-      ...process.env, WORKERS_CI_COMMIT_SHA: workersCommit, WRANGLER_CI_OVERRIDE_NAME: "wrong-worker",
+      ...process.env, TMPDIR: SANDBOX, WORKERS_CI_COMMIT_SHA: workersCommit, WRANGLER_CI_OVERRIDE_NAME: "wrong-worker",
       CLOUDFLARE_API_TOKEN: "fixture-deployer", CLOUDFLARE_API_BASE_URL: "https://wrong.invalid",
       STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN: "fixture"
     }
@@ -140,7 +145,7 @@ const bindings = Object.keys(secrets).reverse().map(name => ({ name, type: "secr
 const calls = path.join(SANDBOX, "calls");
 writeFileSync(privateFile, JSON.stringify(secrets), { mode: 0o600 });
 
-function runScanner(args: string[], success: boolean, response = { bindings, failure: "" }) {
+function runScanner(args: string[], success: boolean, response = { bindings, failure: "" }, diagnostic?: RegExp) {
   writeFileSync(calls, "", { mode: 0o600 });
   writeFileSync(path.join(SANDBOX, "response.json"), JSON.stringify(response));
   const result = run(args);
@@ -149,6 +154,7 @@ function runScanner(args: string[], success: boolean, response = { bindings, fai
     assert.ok(!(result.stdout + result.stderr + log).includes(value), "credential in output or arguments");
   }
   assert.equal(result.status === 0, success, result.stderr);
+  if (diagnostic) assert.match(result.stderr, diagnostic);
   assert.deepEqual(generatedConfigs(), []);
   const commands = log.trim() ? log.trim().split("\n").map(line => JSON.parse(line) as string[]) : [];
   for (const command of commands) {
@@ -206,6 +212,22 @@ test("scanner refuses unsafe files and ambiguous or invalid secrets before deplo
   } finally {
     rmSync(inside);
     writeFileSync(privateFile, JSON.stringify(secrets));
+  }
+});
+
+test("interrupting deployment or readback removes the private copy and reports a safe diagnostic", () => {
+  const args = [...scanner, ...secretArgs];
+  for (const command of ["deploy", "secret"]) {
+    const count = command === "deploy" ? 1 : 2;
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      const failure = command + ":" + signal + ":both";
+      assert.equal(runScanner(args, false, { bindings, failure }, new RegExp(signal)).length, count);
+    }
+    for (const target of ["self", "parent"]) {
+      const failure = command + ":SIGTERM:" + target;
+      assert.equal(runScanner(args, false, { bindings, failure }, /SIGTERM/).length, count);
+    }
+    assert.equal(runScanner(args, false, { bindings, failure: command }, /exit 1/).length, count);
   }
 });
 

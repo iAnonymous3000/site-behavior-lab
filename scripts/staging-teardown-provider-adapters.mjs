@@ -56,6 +56,11 @@ export const STAGING_TEARDOWN_TARGET_MANIFEST_KIND =
   "site-behavior-staging-teardown-exact-targets";
 export const STAGING_TEARDOWN_TARGET_MANIFEST_SCHEMA_VERSION = 2;
 export const STAGING_TEARDOWN_TARGET_MANIFEST_MAX_BYTES = 48 * 1024;
+export class StagingTeardownSizeError extends Error {
+  constructor() {
+    super(`staging teardown target manifest exceeds the ${STAGING_TEARDOWN_TARGET_MANIFEST_MAX_BYTES}-byte GitHub Actions secret limit (48 KiB)`);
+  }
+}
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const ZONE_ID = /^[0-9a-f]{32}$/;
@@ -1004,11 +1009,9 @@ export function validateStagingTeardownTargetManifest(value, trustedCommit) {
     `GitHub runner labels must be exactly ${STAGING_TEARDOWN_RUNNER_LABELS.join(", ")}`
   );
 
-  requireValue(
-    Buffer.byteLength(serializeCanonicalEvidence(value), "utf8") <=
-      STAGING_TEARDOWN_TARGET_MANIFEST_MAX_BYTES,
-    `staging teardown target manifest exceeds the ${STAGING_TEARDOWN_TARGET_MANIFEST_MAX_BYTES}-byte GitHub Actions secret limit`
-  );
+  if (Buffer.byteLength(serializeCanonicalEvidence(value), "utf8") > STAGING_TEARDOWN_TARGET_MANIFEST_MAX_BYTES) {
+    throw new StagingTeardownSizeError();
+  }
 
   return value;
 }

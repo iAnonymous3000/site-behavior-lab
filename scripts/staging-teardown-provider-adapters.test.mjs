@@ -16,6 +16,7 @@ import {
   STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS,
   STAGING_TEARDOWN_REMOVAL_ORDER,
   STAGING_TEARDOWN_TARGET_MANIFEST_KIND,
+  StagingTeardownSizeError,
   validateStagingTeardownTargetManifest
 } from "./staging-teardown-provider-adapters.mjs";
 import { runStagingTeardown } from "./staging-teardown-provider-adapter.mjs";
@@ -7460,5 +7461,29 @@ test("both capture and the removal preflight require the deployed build binding"
     const adapter = cloudflareFixtureAdapter(target, provider);
     await assert.rejects(adapter.observe(worker.logicalName, { phase: "before" }), error);
     assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
+test("sizing a scanner-only staging inventory accounts for both objects per report", () => {
+  const target = scannerOnlyTarget();
+  const bucket = target.cloudflare.buckets[0];
+  bucket.objects = [];
+  for (let reports = 1; reports <= 71; reports++) {
+    const id = "20261225-" + String(reports).padStart(32, "0");
+    for (const prefix of ["v3/reports/", "v3/retention/expiring/"]) {
+      bucket.objects.push({
+        ...stagingObject(prefix + id + ".json", reports),
+        etag: "a".repeat(32),
+        size: prefix === "v3/reports/" ? 1500000 : 200,
+        httpMetadata: { contentType: "application/json; charset=utf-8" }
+      });
+    }
+    if (![30, 70, 71].includes(reports)) continue;
+    bucket.objects.sort((a, b) => a.key < b.key ? -1 : 1);
+    if (reports === 71) {
+      assert.throws(() => validateStagingTeardownTargetManifest(target, COMMIT), StagingTeardownSizeError);
+    } else {
+      validateStagingTeardownTargetManifest(target, COMMIT);
+    }
   }
 });
