@@ -80,11 +80,23 @@ origin for B2. It also determines where v3 report pages link to the
 published Markdown summary and JSON. Use your own Turnstile site key
 if you enable Turnstile (step 3).
 
-Validate the container path end to end before exposing it:
+Before exposing the service, test the image you just built. The following
+command runs both the filesystem and local R2 fixture checks. Both checks
+visit public sites. The filesystem check tries `example.com`, then
+`sitebehavior.org` if the target fails. The public R2 check can also
+visit `www.iana.org` and `www.w3.org`. Run only within your permission.
 
 ```bash
-npm run test:smoke:docker
+DOCKER_SMOKE_IMAGE=site-behavior-lab DOCKER_SMOKE_SKIP_BUILD=1 DOCKER_SMOKE_PUBLIC_R2=1 npm run test:smoke:docker
 ```
+
+Without these settings the smoke builds a separate `site-behavior-lab:smoke`
+image from a clean Git revision using the project's default public settings.
+It tests filesystem storage only. The R2 fixture exercises the protocol on
+this machine. It cannot confirm your provider configuration. The R2 smoke also
+starts an observation of the project's public homepage at `sitebehavior.org`
+with no choices, markers or repeats. It cancels the stream after verifying the
+first capture. A recorded refusal counts as evidence that the launcher ran.
 
 The smoke container enables `SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX=1`, asserts the
 state through `/api/health`, and then runs real scans. A sandbox launch failure is

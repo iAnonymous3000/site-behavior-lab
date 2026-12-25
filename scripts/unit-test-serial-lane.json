@@ -13,6 +13,7 @@
   "lib/controlled-publication-receipt.test.ts": "recompiles dist/schema in place under a 60 s compile timeout, which other tests read",
   "lib/deploy-container-script.test.ts": "runs the staging deployer with a Wrangler CLI fixture and a bounded secret readback",
   "lib/devtools-worker-channel.test.ts": "launches Chromium and holds paused workers under DevTools watchdogs and short handshake timeouts",
+  "lib/docker-ci-gate.test.ts": "runs a bounded child process through startup and signal cleanup",
   "lib/durable-replay-smoke-guard.test.ts": "gives a child request a 2000 ms deadline",
   "lib/durable-scan-job-edge-wiring.test.ts": "races millisecond deadlines",
   "lib/durable-scan-job-internal-response.test.ts": "asserts a 250 ms settle watchdog",

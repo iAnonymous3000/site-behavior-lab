@@ -278,8 +278,10 @@ docker run --rm -p 127.0.0.1:3000:3000 \
   site-behavior-lab
 ```
 
-Run `npm run test:smoke:docker` for the container smoke test. Multiple
-replicas need shared storage and a shared index. Check the
+The default `npm run test:smoke:docker` builds a separate image with the
+project's public settings and tests filesystem storage. To test your existing
+image and the local R2 fixture, use the [container guide](deploy-node-container.md).
+Multiple replicas need shared storage and a shared index. Check the
 [Cloudflare runbook](deploy-cloudflare-containers.md) before scaling.
 
 <details>

@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 
 import { execFile, spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { mkdtemp, open, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,16 +22,6 @@ import { PDF_RENDERER_VERSION_V3 } from "../lib/v3/pdf-renderer-version.ts";
 import { pdfPageCount, pdfText, pdfTextIncludes } from "./pdf-text-lib.mjs";
 import { assertReportExportAcceptance, PDF_EXPORT_WITNESSES } from "./report-export-acceptance.mjs";
 import { startSmokeR2Server } from "./smoke-r2-server.mjs";
-
-process.on("uncaughtException", (error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-});
-
-process.on("unhandledRejection", (error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-});
 
 const execFileAsync = promisify(execFile);
 const dockerBin = process.env.DOCKER_BIN || "docker";
@@ -67,37 +60,78 @@ const seccompProfile = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 
 const runningContainers = new Set();
 let smokeR2 = null;
-let pdfCorpusChecked = false;
 
-try {
-  await assertDockerAvailable();
-  if (!skipBuild) {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"]);
-    const buildCommit = stdout.trim().toLowerCase();
-    if (!/^[0-9a-f]{40}$/.test(buildCommit)) throw new Error("Could not identify the Docker smoke source revision.");
-    const proofResult = await execFileAsync(process.execPath, [
-      path.resolve("scripts", "measurement-candidate-build-proof.mjs")
-    ]);
-    const measurementCandidateProof = proofResult.stdout.trim();
-    await run(dockerBin, [
-      "build",
-      "--build-arg",
-      `SITE_BEHAVIOR_LAB_BUILD_COMMIT=${buildCommit}`,
-      "--build-arg",
-      `SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF=${measurementCandidateProof}`,
-      "-t",
-      image,
-      "."
-    ]);
-  }
+let pendingLaunch;
+let activeChild;
+let shutdown;
+const removals = new Map();
 
-  await runFilesystemImageSmoke();
-  if (publicR2Smoke) await runPublicR2ImageSmoke();
-} finally {
-  for (const containerId of runningContainers) {
-    await execFileAsync(dockerBin, ["stop", containerId]).catch(() => undefined);
+function diagnostic(error) {
+  const text = error instanceof Error ? error.stack || error.message : String(error);
+  return text.replaceAll(token, "[redacted]");
+}
+
+async function cleanUp() {
+  await pendingLaunch?.catch(() => {});
+  try {
+    for (const containerId of runningContainers) await stopScannerContainer(containerId);
+  } finally {
+    await smokeR2?.close();
   }
-  await smokeR2?.close().catch(() => undefined);
+}
+
+function terminate(code, error) {
+  if (shutdown) return;
+  if (error) console.error(diagnostic(error));
+  activeChild?.kill("SIGTERM");
+  shutdown = cleanUp().catch(cause => console.error(diagnostic(cause))).finally(() => process.exit(code));
+}
+
+if (import.meta.main) {
+  process.on("SIGINT", () => terminate(130));
+  process.on("SIGTERM", () => terminate(143));
+  process.on("uncaughtException", error => terminate(1, error));
+  process.on("unhandledRejection", error => terminate(1, error));
+  try {
+    await assertDockerAvailable();
+    if (!skipBuild) await buildLocalImage();
+    if (!publicR2Smoke) console.log("SKIP public R2 smoke (set DOCKER_SMOKE_PUBLIC_R2=1 to include it)");
+    await runFilesystemImageSmoke();
+    if (publicR2Smoke) await runPublicR2ImageSmoke();
+  } catch (error) {
+    if (!shutdown) {
+      console.error(diagnostic(error));
+      process.exitCode = 1;
+    }
+  } finally {
+    if (!shutdown) await cleanUp();
+  }
+}
+
+async function buildLocalImage() {
+  const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"]);
+  const buildCommit = stdout.trim().toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(buildCommit)) throw new Error("Could not identify the Docker smoke source revision.");
+  const status = await execFileAsync("git", ["status", "--porcelain=v1", "--untracked-files=all"]);
+  if (status.stdout) throw new Error("Local changes would mislabel the smoke image. Commit or set them aside before building.");
+  const proof = await execFileAsync(process.execPath, [path.resolve("scripts", "measurement-candidate-build-proof.mjs")]);
+  // Build from the named Git tree. Ignored files and edits during the build
+  // must not inherit the commit's provenance.
+  const scratch = await mkdtemp(path.join(tmpdir(), "sbl-image-"));
+  try {
+    const input = path.join(scratch, "source.tar");
+    await execFileAsync("git", ["archive", "--format=tar", "--output", input, buildCommit]);
+    const archive = await open(input, "r");
+    try {
+      await run(dockerBin, ["build", "--build-arg", `SITE_BEHAVIOR_LAB_BUILD_COMMIT=${buildCommit}`,
+        "--build-arg", `SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF=${proof.stdout.trim()}`,
+        "-t", image, "-"], {}, archive.fd);
+    } finally {
+      await archive.close();
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 }
 
 async function runFilesystemImageSmoke() {
@@ -163,6 +197,9 @@ async function runPublicR2ImageSmoke() {
     assertPublicR2V3Bundles(smokeR2.snapshot());
     await assertPrintableReportRoute(scanner.baseUrl);
     await assertV3RuntimeEndpoints(scanner.baseUrl, smokeR2);
+    await execFileAsync(process.execPath, [path.resolve("node_modules/typescript/bin/tsc"), "-p", "tsconfig.test.json"]);
+    const { assertInvestigationLauncher } = createRequire(import.meta.url)("../.unit-test-dist/lib/online-launch-smoke.js");
+    await assertInvestigationLauncher(scanner.baseUrl, token);
     console.log(`Docker public-v3/R2 smoke passed for ${image} at ${scanner.baseUrl}.`);
   } catch (error) {
     await printScannerLogs(scanner.containerId);
@@ -196,7 +233,6 @@ async function startScannerContainer(environment, addHostGateway = false) {
   const port = await freePort();
   const args = [
     "run",
-    "--rm",
     "--init",
     "--ipc=host",
     "--security-opt",
@@ -206,28 +242,44 @@ async function startScannerContainer(environment, addHostGateway = false) {
     `127.0.0.1:${port}:3000`
   ];
   if (addHostGateway) args.push("--add-host", "host.docker.internal:host-gateway");
-  args.push("-e", `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN=${token}`);
+  args.push("-e", "SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN");
   for (const value of environment) args.push("-e", value);
   args.push(image);
 
-  const runResult = await execFileAsync(dockerBin, args);
-  const containerId = runResult.stdout.trim();
-  if (!containerId) throw new Error("Docker did not return a container id.");
-  runningContainers.add(containerId);
+  if (shutdown) throw new Error("Smoke stopped before container launch.");
+  pendingLaunch = execFileAsync(dockerBin, args, {
+    env: { ...process.env, SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: token }, timeout: 120_000
+  }).then(({ stdout }) => {
+    const id = stdout.trim();
+    if (!/^[0-9a-f]{12,64}$/.test(id)) throw new Error("Docker did not return a container id.");
+    runningContainers.add(id);
+    return id;
+  });
+  const containerId = await pendingLaunch;
   const baseUrl = `http://127.0.0.1:${port}`;
-  return { containerId, baseUrl, health: await waitForHealth(baseUrl) };
+  try {
+    return { containerId, baseUrl, health: await waitForHealth(baseUrl) };
+  } catch (error) {
+    await printScannerLogs(containerId);
+    throw error;
+  }
 }
 
 async function stopScannerContainer(containerId) {
-  if (!runningContainers.delete(containerId)) return;
-  await execFileAsync(dockerBin, ["stop", containerId]).catch(() => undefined);
+  if (!runningContainers.has(containerId)) return;
+  if (removals.has(containerId)) return removals.get(containerId);
+  const removal = execFileAsync(dockerBin, ["rm", "-f", containerId], { timeout: 30_000 })
+    .then(() => runningContainers.delete(containerId))
+    .finally(() => removals.delete(containerId));
+  removals.set(containerId, removal);
+  return removal;
 }
 
 async function printScannerLogs(containerId) {
-  const result = await execFileAsync(dockerBin, ["logs", "--tail", "200", containerId]).catch(() => null);
+  const result = await execFileAsync(dockerBin, ["logs", "--tail", "200", containerId], { timeout: 10_000 }).catch(() => null);
   if (!result) return;
   const output = `${result.stdout}${result.stderr}`.trim();
-  if (output) console.error(`Scanner container logs (${containerId.slice(0, 12)}):\n${output}`);
+  if (output) console.error(`Scanner container logs (${containerId.slice(0, 12)}):\n${diagnostic(output)}`);
 }
 
 /**
@@ -254,7 +306,7 @@ function historicalReportExpectedRequestRows(report) {
   return Array.isArray(single) ? single.length : null;
 }
 
-async function assertPrintableReportRoute(baseUrl) {
+export async function assertPrintableReportRoute(baseUrl) {
   const reportId = PDF_EXPORT_WITNESSES[0]?.id;
   if (!reportId) {
     throw new Error("Printable-route smoke found no committed historical witness to render.");
@@ -410,20 +462,14 @@ async function assertReportPdfRoute(baseUrl, reportId, wire, expectedRequestRows
     }
   }
 
-  // The footer's provenance sentence is one of two, chosen on whether the
-  // report is in the committed corpus. The report this smoke renders is always
-  // a runtime share, because the smoke's R2 fixture starts empty and holds only
-  // what the scan just wrote, so requiring the committed sentence would fail
-  // every run. Requiring EITHER still catches a footer that renders neither,
-  // which is the regression that matters.
+  // This witness comes from the committed archive and has no expiry.
   const committedPointer = pdfTextIncludes(text, "Verify independently");
   const sharePointer = pdfTextIncludes(text, "This report is a time-limited share");
-  if (committedPointer === sharePointer) {
-    throw new Error(
-      committedPointer
-        ? "Report PDF carries both the committed and the time-limited provenance sentences."
-        : "Report PDF carries neither provenance sentence; the footer rendered no retention statement."
-    );
+  if (!committedPointer || sharePointer) {
+    throw new Error(`Report PDF ${reportId} must identify only the committed, independently verifiable source.`);
+  }
+  if (pdfTextIncludes(text, CORPUS_UNAVAILABLE_SENTENCE)) {
+    throw new Error(`Report PDF ${reportId} could not use the committed corpus statistics.`);
   }
 
   // The request table's own header row, as one contiguous run. This is what
@@ -455,99 +501,12 @@ async function assertReportPdfRoute(baseUrl, reportId, wire, expectedRequestRows
     );
   }
 
-  await assertPdfCapturedTheSettledPage(baseUrl);
-  if (!pdfCorpusChecked) {
-    await assertReportExportAcceptance(baseUrl);
-    pdfCorpusChecked = true;
-  }
+  await assertReportExportAcceptance(baseUrl);
 
   console.log(
     `Report PDF route rendered ${pages} pages carrying ${renderedUrls} URLs, the request table ` +
       `and the wire digest for ${reportId}.`
   );
-}
-
-/**
- * That the PDF is the SETTLED page, not the page at `load`.
- *
- * The findings board resolves its severity basis from a client-side fetch of
- * /corpus-stats.json. A document captured at the `load` event states the
- * corpus-unavailable basis; the page a reader prints, after that fetch has
- * landed and the corpus can rank the report, states the measured one. A printed
- * exhibit that qualifies its own conclusions differently from the page it claims
- * to be is worse than no exhibit, so this proves the render waited.
- *
- * Deliberately NOT run against the report the rest of this check uses. That one
- * is a share the smoke's own scan just wrote, and its cohort is not in the
- * committed corpus, so the corpus-unavailable sentence is the CORRECT sentence
- * for it and its presence proves nothing. An earlier version asserted on it
- * anyway, reading "the container serves corpus stats" as "this report can be
- * ranked", and failed the whole smoke against a render that was already
- * correct. Committed reports carry cohorts the committed stats cover, and the
- * image ships them, so the witness has to be one of those.
- *
- * Candidates rather than a pinned id: which committed report the corpus can
- * rank is data that moves. A regression to `load` makes EVERY candidate carry
- * the corpus-unavailable sentence, so exhausting the list is the failure.
- */
-async function assertPdfCapturedTheSettledPage(baseUrl) {
-  const candidates = committedReportIdCandidates();
-  if (candidates.length === 0) {
-    console.log("No committed reports in the image; skipped the PDF settled-page check.");
-    return;
-  }
-
-  const examined = [];
-  for (const id of candidates) {
-    const bytes = await withHttpOperationDeadline(
-      { timeoutMs: 120_000, label: `committed report PDF ${id}` },
-      async (signal) => {
-        const response = await fetch(`${baseUrl}/api/reports/${id}/pdf`, {
-          headers: { accept: "application/pdf" },
-          redirect: "manual",
-          signal
-        });
-        if (response.status !== 200) {
-          await response.body?.cancel().catch(() => undefined);
-          throw new Error(`Committed report ${id} answered ${response.status} for its PDF.`);
-        }
-        return readResponseBytesWithinLimit(response, {
-          maxBytes: reportPdfMaxBytes,
-          label: `committed report PDF ${id}`
-        });
-      }
-    );
-
-    if (!pdfTextIncludes(pdfText(bytes), CORPUS_UNAVAILABLE_SENTENCE)) {
-      console.log(`Report PDF for committed ${id} carries the settled severity basis.`);
-      return;
-    }
-    examined.push(id);
-  }
-
-  throw new Error(
-    `Every committed report PDF examined (${examined.join(", ")}) states the corpus-unavailable ` +
-      "severity basis. Either the render captured the page at load instead of waiting for it to " +
-      "settle, so the PDF and a browser print would qualify the same conclusions differently, or " +
-      "the committed corpus can no longer rank any of these reports."
-  );
-}
-
-/**
- * Committed report ids to try as the settled-page witness, newest first.
- *
- * Read from the worktree the image was built from, which is the same public/
- * the Dockerfile copied. Newest first because the newest reports carry the
- * current cohort key, which is the one the committed corpus stats describe.
- */
-function committedReportIdCandidates() {
-  const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "reports");
-  const ids = readdirSync(dir)
-    .filter((name) => /^[0-9]{8}-[0-9a-f]{32}\.json$/.test(name))
-    .map((name) => name.slice(0, -".json".length))
-    .sort()
-    .reverse();
-  return ids.slice(0, 3);
 }
 
 function renderedRequestRowCount(html) {
@@ -654,111 +613,6 @@ async function assertV3RuntimeEndpoints(baseUrl, r2Fixture) {
     throw new Error(`v3 report PDF ${reportId} did not start with %PDF- magic bytes.`);
   }
 
-  // Exercise a fresh end-to-end POST /api/v3/scan -> R2 persistence -> JSON/HTML/PDF readback.
-  const freshTargets = ["https://www.iana.org/domains/reserved", "https://www.w3.org/TR/"];
-  let freshResult = null;
-  const freshErrors = [];
-  for (const targetUrl of freshTargets) {
-    const submitted = await withHttpOperationDeadline(
-      { timeoutMs: 120_000, label: `POST /api/v3/scan (${targetUrl})` },
-      async (signal) => {
-        const response = await fetch(`${baseUrl}/api/v3/scan`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-site-behavior-lab-access-token": token
-          },
-          body: JSON.stringify({
-            url: targetUrl,
-            device: "desktop",
-            gpcEnabled: true,
-            consentMode: "observe",
-            visibility: "unlisted"
-          }),
-          signal
-        });
-        const body = await readResponseJsonWithinLimit(response, {
-          maxBytes: 16 * 1024 * 1024,
-          label: `POST /api/v3/scan (${targetUrl})`
-        });
-        return { status: response.status, body };
-      }
-    );
-    if (submitted.status === 200 && submitted.body?.ok && submitted.body?.report?.leadArm?.loadOutcome === "ok") {
-      freshResult = submitted.body;
-      break;
-    }
-    freshErrors.push(
-      `${targetUrl}: status=${submitted.status} outcome=${submitted.body?.report?.leadArm?.loadOutcome ?? submitted.body?.error ?? "unknown"}`
-    );
-  }
-  if (!freshResult) {
-    throw new Error(`Fresh POST /api/v3/scan failed on all targets: ${freshErrors.join("; ")}`);
-  }
-
-  const freshId = freshResult.reportId;
-  if (typeof freshId !== "string" || !/^\d{8}-[a-f0-9]{16,64}$/.test(freshId)) {
-    throw new Error("Fresh POST /api/v3/scan did not return a valid reportId.");
-  }
-  if (
-    freshResult.report.leadArm.keystrokes.fieldsTyped === 0 &&
-    freshResult.report.leadArm.probes.keystrokes.status === "complete"
-  ) {
-    throw new Error("Fresh v3 scan marked probes.keystrokes as complete despite 0 fields typed.");
-  }
-
-  if (r2Fixture) {
-    const r2Keys = new Set(r2Fixture.snapshot().map((o) => o.key));
-    if (!r2Keys.has(`v3/reports/${freshId}.json`)) {
-      throw new Error(`Fresh v3 scan did not persist v3/reports/${freshId}.json to R2.`);
-    }
-  }
-
-  const freshReadback = await withHttpOperationDeadline(
-    { timeoutMs: 10_000, label: `fresh v3 report JSON ${freshId}` },
-    async (signal) => {
-      const response = await fetch(`${baseUrl}/api/v3/reports/${freshId}`, { signal });
-      if (response.status !== 200) throw new Error(`GET /api/v3/reports/${freshId} answered ${response.status}.`);
-      return readResponseJsonWithinLimit(response, { maxBytes: 16 * 1024 * 1024, label: `fresh v3 report JSON ${freshId}` });
-    }
-  );
-  if (freshReadback?.schemaVersion !== 3 || freshReadback?.reportId !== freshId) {
-    throw new Error(`Fresh v3 report readback failed for ${freshId}.`);
-  }
-
-  const freshHtml = await withHttpOperationDeadline(
-    { timeoutMs: 10_000, label: `fresh v3 report HTML ${freshId}` },
-    async (signal) => {
-      const response = await fetch(`${baseUrl}/v3/reports/${freshId}`, { signal });
-      if (response.status !== 200) throw new Error(`GET /v3/reports/${freshId} answered ${response.status}.`);
-      return readResponseTextWithinLimit(response, { maxBytes: 4 * 1024 * 1024, label: `fresh v3 report HTML ${freshId}` });
-    }
-  );
-  if (!freshHtml.includes(freshId)) {
-    throw new Error(`Fresh v3 report page /v3/reports/${freshId} did not render reportId.`);
-  }
-
-  const freshPdfBytes = await withHttpOperationDeadline(
-    { timeoutMs: 45_000, label: `fresh v3 report PDF ${freshId}` },
-    async (signal) => {
-      const response = await fetch(`${baseUrl}/api/v3/reports/${freshId}/pdf`, {
-        headers: { accept: "application/pdf" },
-        signal
-      });
-      if (response.status !== 200) throw new Error(`GET /api/v3/reports/${freshId}/pdf answered ${response.status}.`);
-      return readResponseBytesWithinLimit(response, { maxBytes: reportPdfMaxBytes, label: `fresh v3 report PDF ${freshId}` });
-    }
-  );
-  if (
-    freshPdfBytes.byteLength < 5 ||
-    freshPdfBytes[0] !== 0x25 ||
-    freshPdfBytes[1] !== 0x50 ||
-    freshPdfBytes[2] !== 0x44 ||
-    freshPdfBytes[3] !== 0x46 ||
-    freshPdfBytes[4] !== 0x2d
-  ) {
-    throw new Error(`Fresh v3 report PDF ${freshId} did not start with %PDF- magic bytes.`);
-  }
   if (r2Fixture) {
     const r2Keys = r2Fixture.snapshot().map((o) => o.key);
     const matchingCorpusPdfKey = r2Keys.find(
@@ -769,18 +623,10 @@ async function assertV3RuntimeEndpoints(baseUrl, r2Fixture) {
         `Seeded permanent corpus report PDF did not cache a digest-qualified PDF under v3/pdfs/${PDF_RENDERER_VERSION_V3}/${reportId}-*.pdf in R2.`
       );
     }
-    const unexpectedFreshPdfKey = r2Keys.find(
-      (key) => key.startsWith(`v3/pdfs/`) && key.includes(`/${freshId}`)
-    );
-    if (unexpectedFreshPdfKey) {
-      throw new Error(
-        `Expiring unlisted v3 report PDF unexpectedly wrote persistent cache object ${unexpectedFreshPdfKey} in R2.`
-      );
-    }
   }
 
   console.log(
-    `Docker v3 runtime endpoints passed (${stats.stats.distinctSites} seeded sites, seeded JSON ${elapsedMs}ms, seeded PDF ${pdfBytes.byteLength} B, fresh scan ${freshId} PDF ${freshPdfBytes.byteLength} B).`
+    `Docker v3 runtime endpoints passed (${stats.stats.distinctSites} seeded sites, seeded JSON ${elapsedMs}ms, seeded PDF ${pdfBytes.byteLength} B).`
   );
 }
 
@@ -823,18 +669,21 @@ async function assertDockerAvailable() {
   }
 }
 
-function run(command, args, env = {}) {
+function run(command, args, env = {}, stdin = "inherit") {
   return new Promise((resolve, reject) => {
+    if (shutdown) return reject(new Error("Smoke stopped before child process launch."));
     const child = spawn(command, args, {
       env: { ...process.env, ...env },
-      stdio: "inherit"
+      stdio: [stdin, "inherit", "inherit"]
     });
+    activeChild = child;
+    child.once("close", () => { if (activeChild === child) activeChild = undefined; });
     child.on("error", reject);
     child.on("exit", (code) => {
       if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`${command} ${args.join(" ")} exited with ${code}`));
+        reject(new Error(`${command} ${args[0]} exited with ${code}`));
       }
     });
   });

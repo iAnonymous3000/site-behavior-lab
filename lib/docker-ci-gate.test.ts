@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { requireIndex } from "./source-markers";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { assertInvestigationLauncher } from "./online-launch-smoke";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -85,6 +89,8 @@ test("Docker smoke proves filesystem and public v3/R2 bundles plus historical pr
     readFileSync(path.join(root, "scripts", "playwright-seccomp-profile.json"), "utf8")
   ) as { defaultAction?: string; syscalls?: Array<{ names?: string[]; action?: string }> };
 
+  assert.ok(requireIndex(smoke, "await assertInvestigationLauncher(scanner.baseUrl, token)") >
+    requireIndex(smoke, "await assertV3RuntimeEndpoints(scanner.baseUrl, smokeR2)"));
   assert.match(smoke, /await runFilesystemImageSmoke\(\)/);
   assert.match(smoke, /"--init"/);
   assert.match(smoke, /"--ipc=host"/);
@@ -147,5 +153,126 @@ test("only eligible promotion jobs queue, and both verify a single attempt befor
   for (const name of ["seed-v3-corpus", "propose-update"]) {
     const job = seed.slice(requireIndex(seed, "\n  " + name + ":") + 1).split(/\n  [\w-]+:/)[0];
     assert.match(job, /^    timeout-minutes: [1-9]\d?0$/m);
+  }
+});
+
+test("the bundled launcher must return a verified capture, then release the response stream", async () => {
+  const { responseFixture } = await new Function("url", "return import(url)")(
+    pathToFileURL(path.join(root, "scripts/smoke-online-investigation.mjs")).href
+  ) as { responseFixture(intent: unknown): string };
+  const base = "http://127.0.0.1:3322";
+  for (const scenario of ["valid", "broken chain", "different run", "progress only", "status", "wrong type"]) {
+    let cancelled = false;
+    const launch = assertInvestigationLauncher(base, "test-only", async (url, options) => {
+      assert.equal(url, base + "/api/v3/investigate");
+      assert.equal(options?.method, "POST");
+      assert.equal(options?.redirect, "error");
+      assert.equal(new Headers(options?.headers).get("x-site-behavior-lab-access-token"), "test-only");
+      const { requestId, ...intent } = JSON.parse(String(options?.body));
+      assert.match(requestId, /^[a-f0-9]{32}$/);
+      assert.deepEqual(intent, { version: "sbl-online/7", origin: "https://sitebehavior.org",
+        authorized: true, choices: false, markers: false, repeat: false });
+      const frames = responseFixture({ ...intent, requestId: scenario === "different run" ? "b".repeat(32) : requestId }).split("\n");
+      if (scenario === "broken chain") frames[2] = frames[2].replace('"status":403', '"status":404');
+      const data = Buffer.from(frames.slice(0, scenario === "progress only" ? 2 : 3).join("\n") + "\n");
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(data.subarray(0, 50));
+          controller.enqueue(data.subarray(50));
+          if (scenario !== "valid") controller.close();
+        },
+        cancel() { cancelled = true; }
+      });
+      return new Response(body, { status: scenario === "status" ? 503 : 200, headers: {
+        "content-type": scenario === "wrong type" ? "text/html" : "application/x-ndjson; charset=utf-8"
+      } });
+    });
+    if (scenario === "valid") {
+      await launch;
+      assert.ok(cancelled);
+    } else await assert.rejects(launch, scenario);
+  }
+  await assert.rejects(assertInvestigationLauncher("https://fixture.invalid", "test", async () => assert.fail()), /local scanner/);
+});
+
+test("Docker smoke keeps startup diagnostics and reaps detached containers even on interruption", () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "sbl-smoke-cli-"));
+  try {
+    const binary = path.join(tmp, "docker");
+    const preload = path.join(tmp, "health.mjs");
+    const id = "a".repeat(64);
+    writeFileSync(binary, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+require("node:fs").appendFileSync(process.env.INVOCATIONS, JSON.stringify(args) + "\\n");
+if (args[0] === "run") console.log("${id}");
+if (args[0] === "logs") console.error("diagnostic " + process.env.DOCKER_SMOKE_SCAN_ACCESS_TOKEN);
+`, { mode: 0o700 });
+    writeFileSync(preload, `
+globalThis.fetch = async () => {
+  if (process.env.INTERRUPT) {
+    process.kill(process.pid, process.env.INTERRUPT);
+    return new Promise(resolve => setTimeout(resolve, 12000));
+  }
+  const now = Date.now;
+  Date.now = () => now() + 100_000;
+  return Response.json({ ok: false }, { status: 503 });
+};`);
+    for (const [signal, expected] of [["", 1], ["SIGINT", 130], ["SIGTERM", 143]] as const) {
+      const invocations = path.join(tmp, signal + ".jsonl");
+      const result = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, "scripts/smoke-docker.mjs"], {
+        cwd: root, encoding: "utf8", timeout: 20_000, env: {
+          ...process.env, DOCKER_BIN: binary, DOCKER_SMOKE_SKIP_BUILD: "1", DOCKER_SMOKE_PUBLIC_R2: "0",
+          DOCKER_SMOKE_SCAN_ACCESS_TOKEN: "private-marker", INVOCATIONS: invocations, INTERRUPT: signal
+        }
+      });
+      assert.equal(result.status, expected, String(result.error ?? result.stderr));
+      assert.match(result.stdout, /SKIP.*DOCKER_SMOKE_PUBLIC_R2=1/);
+      assert.doesNotMatch(result.stderr, /private-marker/);
+      const calls = readFileSync(invocations, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
+      assert.deepEqual(calls.map(call => call[0]), signal ? ["version", "run", "rm"] : ["version", "run", "logs", "rm"]);
+      assert.ok(!calls[1].includes("--rm"));
+      assert.deepEqual(calls.at(-1), ["rm", "-f", id]);
+      if (!signal) {
+        assert.match(result.stderr, /diagnostic \[redacted\]/);
+        assert.match(result.stderr, /health returned 503[\s\S]*at waitForHealth/);
+      }
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("app smoke selects one site on target failure only and fails when none can load", async () => {
+  type Result = { response: { status: number }; value: unknown };
+  const { selectSmokeTarget } = await new Function("url", "return import(url)")(
+    pathToFileURL(path.join(root, "scripts/smoke-test.mjs")).href
+  ) as { selectSmokeTarget(submit: (body: string) => Promise<Result>): Promise<{ target: string }> };
+  const result = (status: number, loadOutcome?: string): Result => ({
+    response: { status }, value: { ok: status === 200, report: { schemaVersion: 3, leadArm: { loadOutcome } } }
+  });
+  const good = result(200, "ok");
+  const run = (...queue: Result[]) => {
+    const urls: string[] = [];
+    const selected = selectSmokeTarget(async body => {
+      const url = new URL(JSON.parse(body).url);
+      assert.equal(url.searchParams.get("token"), "smoke-secret");
+      urls.push(url.origin);
+      return queue.shift() ?? assert.fail("unexpected retry");
+    });
+    return { selected, urls };
+  };
+  const first = run(good);
+  assert.equal((await first.selected).target, "https://example.com/");
+  for (const failure of [result(502), result(504), result(200, "bot-wall"), result(200, "navigation-error")]) {
+    const fallback = run(failure, good);
+    assert.equal((await fallback.selected).target, "https://sitebehavior.org/");
+    assert.deepEqual(fallback.urls, ["https://example.com", "https://sitebehavior.org"]);
+  }
+  await assert.rejects(run(result(502), result(200, "timeout")).selected, /every candidate/);
+  for (const failure of [result(200), result(200, "invented"), result(403), result(429), result(503),
+    { response: { status: 504 }, value: { error: "smoke-secret" } }]) {
+    const hard = run(failure, good);
+    await assert.rejects(hard.selected, /invalid response|private URL/);
+    assert.equal(hard.urls.length, 1);
   }
 });

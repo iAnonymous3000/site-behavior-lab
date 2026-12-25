@@ -7,15 +7,14 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { readResponseBytesWithinLimit, readResponseTextWithinLimit } from "./http-response.mjs";
+import { readResponseBytesWithinLimit } from "./http-response.mjs";
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const compact = (text) => text.replace(/\s+/g, "");
 // Immutable published witnesses; expected populations are not derived from the renderer.
 // Retention prunes any report the corrections ledger does not pin, so every
-// witness is pinned; lib/report-export-acceptance.test.ts holds that. No pinned
-// single-run report exists, so none is listed: the Docker smoke's printable-route
-// check exports the single report its own scan persisted.
+// witness is pinned. The printable route also uses the first committed
+// comparison below. No pinned historical single-visit export is covered.
 export const PDF_EXPORT_WITNESSES = [
   { id: "20260814-f47e5f1cd64def348acb6072ca7dae41", rows: [150, 91], corrected: true },
   { id: "20260727-509bb57e6b43e7ea7003a5f4577209b6", rows: [1000, 51], capped: true, corrected: true },
@@ -86,14 +85,14 @@ export async function assertReportExportAcceptance(baseUrl, { outputDir } = {}) 
   try {
     for (const witness of PDF_EXPORT_WITNESSES) {
       const response = await fetch(`${baseUrl}/api/reports/${witness.id}`, { signal: AbortSignal.timeout(90_000) });
-      assert.equal(response.status, 200);
+      assert.equal(response.status, 200, `${witness.id} source returned HTTP ${response.status}`);
       const wire = Buffer.from(await readResponseBytesWithinLimit(response, { maxBytes: 20 * 1024 * 1024, label: "export source" }));
       const parsed = JSON.parse(wire);
       const runs = parsed.reportType === "comparison" ? [parsed.baseline, parsed.variant] : [parsed.run ?? parsed];
-      assert.deepEqual(runs.map(run => (run.evidence?.requests ?? run.requests).length), witness.rows);
+      assert.deepEqual(runs.map(run => (run.evidence?.requests ?? run.requests).length), witness.rows, `${witness.id} request populations`);
       const started = performance.now();
       const bundleResponse = await fetch(`${baseUrl}/api/reports/${witness.id}/pdf?download=bundle&sha256=${sha256(wire)}`, { signal: AbortSignal.timeout(90_000) });
-      assert.equal(bundleResponse.status, 200, await (bundleResponse.ok ? Promise.resolve("") : readResponseTextWithinLimit(bundleResponse, { maxBytes: 16384, label: "export refusal" })));
+      assert.equal(bundleResponse.status, 200, `${witness.id} bundle returned HTTP ${bundleResponse.status}`);
       assert.match(bundleResponse.headers.get("content-type"), /application\/zip/);
       const bundle = Buffer.from(await readResponseBytesWithinLimit(bundleResponse, { maxBytes: 48 * 1024 * 1024, label: "document package" }));
       const zip = path.join(scratch, "document.zip"); await writeFile(zip, bundle);
@@ -104,8 +103,8 @@ export async function assertReportExportAcceptance(baseUrl, { outputDir } = {}) 
       const manifest = JSON.parse(get("export.json"));
       for (const file of ["report.pdf", `${witness.id}.json`, "corrections.json", `${witness.id}.provenance.json`]) {
         const digest = sha256(get(file));
-        assert.equal(manifest.files[file].sha256, digest);
-        assert.ok(get("SHA256SUMS").toString().includes(`${digest}  ${file}\n`));
+        assert.equal(manifest.files[file]?.sha256, digest, `${witness.id} digest for ${file}`);
+        assert.ok(get("SHA256SUMS").toString().includes(`${digest}  ${file}\n`), `${witness.id} checksum entry for ${file}`);
       }
       if (outputDir) {
         await writeFile(path.join(outputDir, `${witness.id}.pdf`), pdf);

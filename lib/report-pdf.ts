@@ -160,13 +160,8 @@ export async function renderReportPdf(
 
         const query = expectedWireSha256 ? `?sha256=${encodeURIComponent(expectedWireSha256)}` : "";
         const response = await opened.goto(`${selfOrigin()}/reports/${id}/print${query}`, {
-          // NOT "load". The findings board resolves its severity basis from a
-          // client-side corpus fetch, and a document captured at `load` states
-          // "fixed reference thresholds, not measured population percentiles"
-          // where the settled page states the measured-percentile basis. A
-          // printed exhibit that qualifies its own conclusions differently from
-          // the page it claims to be is the failure this route exists to
-          // prevent, so the render waits for the page to go quiet.
+          // Corpus statistics are supplied by the server. Wait for the print
+          // page's remaining requests, including fonts, before capture.
           waitUntil: "networkidle",
           timeout: renderTimeoutMs
         });

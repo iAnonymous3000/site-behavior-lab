@@ -4,6 +4,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import playwrightPackage from "playwright/package.json" with { type: "json" };
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
+import { LOAD_OUTCOMES_V3, SCAN_REPORT_V3_SCHEMA_VERSION as scanReportSchemaVersion } from "../lib/v3/schema.ts";
 import { assertEarlyEvidenceTabs, assertV3PdfContrast, assertV3ReportAcceptance, openV3Exports, pdfText } from "./v3-report-acceptance.mjs";
 import {
   readResponseBytesWithinLimit,
@@ -14,7 +15,6 @@ import {
 
 const baseUrl = process.env.BASE_URL || "http://127.0.0.1:3000";
 const scanAccessToken = process.env.SMOKE_SCAN_ACCESS_TOKEN || process.env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN || "";
-const scanReportSchemaVersion = 3;
 const scanOperationTimeoutMs = 5 * 60_000;
 const controlOperationTimeoutMs = 30_000;
 const jsonResponseMaxBytes = 32 * 1024 * 1024;
@@ -29,27 +29,15 @@ function fail(message) {
 }
 
 async function postScan(body) {
-  const headers = { "content-type": "application/json" };
-  if (scanAccessToken) headers["x-site-behavior-lab-access-token"] = scanAccessToken;
-
-  const { value } = await requestJson(
-    `${baseUrl}/api/v3/scan`,
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body)
-    },
-    "/api/v3/scan",
-    scanOperationTimeoutMs
-  );
+  const { value } = await submitScan(JSON.stringify(body));
   return value;
 }
 
-async function postRawScan(body) {
+async function submitScan(body) {
   const headers = { "content-type": "application/json" };
   if (scanAccessToken) headers["x-site-behavior-lab-access-token"] = scanAccessToken;
 
-  const { value } = await requestJson(
+  return requestJson(
     `${baseUrl}/api/v3/scan`,
     {
       method: "POST",
@@ -59,7 +47,6 @@ async function postRawScan(body) {
     "/api/v3/scan",
     scanOperationTimeoutMs
   );
-  return value;
 }
 
 async function requestJson(url, init, label, timeoutMs = controlOperationTimeoutMs) {
@@ -120,6 +107,26 @@ async function requestText(
   );
 }
 
+// Keep every later check on the same site. Retry only actual target failures,
+// never a malformed report, an access error, or a missing API contract.
+export async function selectSmokeTarget(submit = submitScan) {
+  for (const target of ["https://example.com/", "https://sitebehavior.org/"]) {
+    const { response, value } = await submit(JSON.stringify({
+      url: target + "?token=smoke-secret#frag",
+      device: "desktop", gpcEnabled: true, consentMode: "observe"
+    }));
+    if (JSON.stringify(value)?.includes("smoke-secret")) fail("v3 scan response retained a private URL value");
+    if (response.status === 502 || response.status === 504) continue;
+    const outcome = value?.report?.leadArm?.loadOutcome;
+    if (response.status !== 200 || value?.ok !== true ||
+        value.report?.schemaVersion !== scanReportSchemaVersion || !LOAD_OUTCOMES_V3.includes(outcome)) {
+      fail(`clean scan returned an invalid response (HTTP ${response.status})`);
+    }
+    if (outcome === "ok") return { target, clean: value };
+  }
+  fail("clean scan failed on every candidate target");
+}
+
 async function apiChecks() {
   const { value: health } = await requestJson(`${baseUrl}/api/health`, {}, "/api/health");
   if (!health.ok || !health.checks?.reportStore || !Array.isArray(health.warnings)) {
@@ -127,21 +134,10 @@ async function apiChecks() {
   }
   pass("API exposes runtime health status");
 
-  const clean = await postScan({
-    url: "https://example.com/?token=smoke-secret#frag",
-    device: "desktop",
-    gpcEnabled: true,
-    consentMode: "observe"
-  });
+  const { target, clean } = await selectSmokeTarget();
   const cleanReport = clean.report;
-  if (
-    !clean.ok ||
-    !cleanReport ||
-    cleanReport.schemaVersion !== scanReportSchemaVersion ||
-    cleanReport.leadArm?.loadOutcome !== "ok" ||
-    cleanReport.leadArm?.httpStatus !== 200 ||
-    cleanReport.leadArm?.summary?.totalRequests < 1
-  ) {
+  const requests = cleanReport.leadArm.summary?.totalRequests;
+  if (cleanReport.leadArm.httpStatus !== 200 || !Number.isSafeInteger(requests) || requests < 1) {
     fail(`clean page v3 scan did not produce a successful report: ${smokeResponseSummary(clean)}`);
   }
   if (
@@ -157,9 +153,6 @@ async function apiChecks() {
     cleanReport.leadArm.probes?.keystrokes?.status === "complete"
   ) {
     fail("v3 scan report marked probes.keystrokes complete despite 0 fields typed");
-  }
-  if (JSON.stringify(clean).includes("smoke-secret")) {
-    fail("v3 scan report leaked a query string secret");
   }
   if (
     clean.sharePath !== `/v3/reports/${clean.reportId}` ||
@@ -187,7 +180,7 @@ async function apiChecks() {
   pass("API scans a clean page via /api/v3/scan and serves JSON + PDF readback");
 
   const comparison = await postScan({
-    url: "https://example.com",
+    url: target,
     device: "desktop",
     gpcEnabled: false,
     consentMode: "observe",
@@ -251,7 +244,7 @@ async function apiChecks() {
   }
   pass("API rejects custom ports");
 
-  const malformedJson = await postRawScan("{");
+  const { value: malformedJson } = await submitScan("{");
   if (malformedJson.ok || malformedJson.error !== "Request body must be valid JSON.") {
     fail("malformed JSON did not get a sanitized client error");
   }
@@ -280,6 +273,7 @@ async function apiChecks() {
     fail(`historical report permalink /reports/${historicalId} failed (${historicalPage.status})`);
   }
   pass("historical committed report API and permalink remain readable");
+  return target;
 }
 
 function smokeResponseSummary(value) {
@@ -302,7 +296,7 @@ function smokeResponseSummary(value) {
  * keeps Single beside the run control's note if it does not, and sends no
  * scan request. Nothing here scans: the button is never pressed.
  */
-async function modeLinkChecks(browser) {
+async function modeLinkChecks(browser, target) {
   const { value: health } = await requestJson(`${baseUrl}/api/health`, {}, "/api/health");
   const offered = health?.capabilities?.shieldsComparison === true;
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -314,7 +308,6 @@ async function modeLinkChecks(browser) {
     }
   });
   try {
-    const target = "https://example.com/";
     await page.goto(`${baseUrl}/#scan?url=${encodeURIComponent(target)}&mode=shields`, { waitUntil: "networkidle" });
     await page.waitForFunction((value) => document.getElementById("url")?.value === value, target, { timeout: 10_000 });
     await page.locator(".run-mode-checking").waitFor({ state: "detached", timeout: 30_000 });
@@ -337,7 +330,8 @@ async function modeLinkChecks(browser) {
   }
 }
 
-async function uiChecks() {
+async function uiChecks(target) {
+  const { hostname } = new URL(target);
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
@@ -345,7 +339,7 @@ async function uiChecks() {
   try {
     await assertV3ReportAcceptance(browser, baseUrl);
     pass("controlled v3 observations survive JSON download and reopen, print, PDF and offline CLI verification");
-    await modeLinkChecks(browser);
+    await modeLinkChecks(browser, target);
     await page.goto(baseUrl, { waitUntil: "networkidle" });
     await expectText(page.locator("h1"), "See what a site does.");
     pass("home page renders tagline");
@@ -354,7 +348,7 @@ async function uiChecks() {
     const v3PostPromise = page.waitForRequest(
       (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/v3/scan"
     );
-    await page.fill("#url", "https://example.com");
+    await page.fill("#url", target);
     await confirmPlan(page, 1);
     const loadingState = page.locator(".loading-state");
     await loadingState.waitFor({ state: "visible", timeout: 5_000 });
@@ -370,7 +364,7 @@ async function uiChecks() {
     pass("homepage scan submits directly to POST /api/v3/scan with bounded status announcement");
 
     await waitForV3ReportOrError(page, 60_000);
-    await expectText(page.locator('[data-report-v3="true"]'), "example.com");
+    await expectText(page.locator('[data-report-v3="true"]'), hostname);
     await page.getByRole("button", { name: /Visit Scope & Provenance/i }).click();
     await expectText(page.locator('[data-report-v3="true"]'), `Playwright: ${playwrightPackage.version}`);
     await assertV3PdfContrast(page, "embedded");
@@ -413,7 +407,7 @@ async function uiChecks() {
 
     await page.goto(`${baseUrl}${shareHref}`, { waitUntil: "networkidle" });
     await page.waitForSelector('[data-report-v3="true"]', { timeout: 30_000 });
-    await expectText(page.locator('[data-report-v3="true"]'), "example.com");
+    await expectText(page.locator('[data-report-v3="true"]'), hostname);
     await expectText(page.locator("main"), "Global Privacy Control (Sec-GPC: 1)");
     await assertV3PdfContrast(page, "permalink");
     pass("v3 share permalink renders saved comparison report");
@@ -458,7 +452,7 @@ async function uiChecks() {
     if (homeOverflow) fail("mobile home layout has page-level horizontal overflow");
     pass("mobile home layout fits viewport");
 
-    await page.fill("#url", "https://example.com");
+    await page.fill("#url", target);
     await confirmPlan(page, 1);
     await waitForV3ReportOrError(page, 60_000);
     const reportOverflow = await hasHorizontalOverflow(page);
@@ -521,6 +515,8 @@ async function hasHorizontalOverflow(page) {
   return page.evaluate(() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) > window.innerWidth + 1);
 }
 
-await apiChecks();
-await uiChecks();
-console.log("Site Behavior Lab smoke tests passed.");
+if (import.meta.main) {
+  const target = await apiChecks();
+  await uiChecks(target);
+  console.log("Site Behavior Lab smoke tests passed.");
+}
