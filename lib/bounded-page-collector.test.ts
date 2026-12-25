@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import vm from "node:vm";
 import { test } from "node:test";
+import { assertOrdered } from "./source-markers";
 import {
   callBoundedElementCollector,
   callBoundedPageCollector,
@@ -161,7 +162,10 @@ test("the bounded collector discovers localized privacy-policy link candidates",
 test("the browser producer installs the immutable collector before creating the measured page", async () => {
   const scanner = await readFile(path.join(process.cwd(), "lib/scanner.ts"), "utf8");
 
-  assert.match(scanner, /context\.addInitScript\(installBoundedPageCollector, boundedPageCollectorKey\)[\s\S]*context\.newPage\(\)/);
+  assertOrdered(scanner, [
+    "context.addInitScript(installBoundedPageCollector, boundedPageCollectorKey)",
+    "const page = await withSetupTimeout(context.newPage()"
+  ], "lib/scanner.ts");
   assert.match(scanner, /callBoundedElementCollector\([\s\S]*"fieldType"/);
 });
 

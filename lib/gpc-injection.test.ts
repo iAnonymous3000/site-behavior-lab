@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { assertOrdered } from "./source-markers";
 import { DedicatedWorkerWitness } from "./devtools-worker-channel";
 import {
   createGpcWorkerInjectionSession,
@@ -15,24 +16,12 @@ import {
 const FIXED_RANDOM_BYTES = new Uint8Array(Array.from({ length: 24 }, (_, index) => index + 1));
 
 test("the producer scopes the GPC registration initializer to the measured page", async () => {
-  const nodeProducer = await readFile(path.join(process.cwd(), "lib", "scanner.ts"), "utf8");
-  for (const source of [nodeProducer]) {
-    assert.doesNotMatch(
-      source,
-      /context\.addInitScript\(\s*installGlobalPrivacyControlWithWorkerRegistration/
-    );
-    assert.match(
-      source,
-      /page\.addInitScript\(\s*installGlobalPrivacyControlWithWorkerRegistration/
-    );
-    const registrationIndex = source.search(
-      /page\.addInitScript\(\s*installGlobalPrivacyControlWithWorkerRegistration/
-    );
-    assert.ok(
-      source.indexOf("const page =") < registrationIndex,
-      "the measured Page must exist before its registration initializer is installed"
-    );
-  }
+  const source = await readFile(path.join(process.cwd(), "lib", "scanner.ts"), "utf8");
+  assert.doesNotMatch(source, /context\.addInitScript\(\s*installGlobalPrivacyControlWithWorkerRegistration/);
+  assertOrdered(source.replace(/\s+/g, " "), [
+    "const page = await withSetupTimeout(context.newPage()",
+    "page.addInitScript( installGlobalPrivacyControlWithWorkerRegistration,"
+  ], "lib/scanner.ts");
 });
 
 test("the GPC initializer exposes a readable, immutable true signal", () => {

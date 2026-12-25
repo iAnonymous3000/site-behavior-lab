@@ -161,12 +161,9 @@ function makeRequest(domain: string, thirdParty: boolean): NetworkRequestRecord 
   };
 }
 
-test("a scan deadline bounds the whole probe, not just each lookup", async () => {
-  // Hop and per-lookup bounds are per host: ten hosts of ten hops at 1.5s
-  // each is 150s of DNS that could begin with three seconds of scan budget
-  // left, so the advertised scan duration bounded nothing. The deadline must
-  // bind every lookup, and exhausting it must be disclosed as a failure to
-  // observe rather than reported as a finished chain.
+test("every host abandoned by the resolver is disclosed as a failed lookup", async () => {
+  // scanner.test.ts checks the DNS resolver's scan deadline. Here the
+  // resolver is supplied so failure disclosure can be checked without timeouts.
   const requests = Array.from({ length: 10 }, (_, index) => ({
     url: `https://h${index}.example.com/x`,
     domain: `h${index}.example.com`,
@@ -174,28 +171,20 @@ test("a scan deadline bounds the whole probe, not just each lookup", async () =>
     method: "GET"
   })) as unknown as NetworkRequestRecord[];
 
-  const deadline = Date.now() + 300;
   const failures: string[] = [];
-  const started = Date.now();
   const { cloaks } = await resolveCnameCloaks(requests, "example.com", {
     registrableDomain,
     matchTracker: () => null,
     maxHosts: 10,
     onResolutionFailure: (host) => failures.push(host),
     resolveCnameChain: async (host) => {
-      if (Date.now() >= deadline) throw new Error("cname-deadline-exceeded");
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (host !== "h0.example.com") throw new Error("cname-deadline-exceeded");
       return [`${host}.cdn.example.net`];
     }
   });
-  const elapsed = Date.now() - started;
 
   assert.deepEqual(cloaks, [], "an unrelated CDN chain is not a cloak");
-  assert.ok(elapsed < 1_000, `the probe must stop at its deadline, took ${elapsed}ms`);
-  assert.ok(
-    failures.length > 0,
-    "hosts abandoned at the deadline must be disclosed, never silently dropped"
-  );
+  assert.deepEqual(failures.sort(), requests.slice(1).map(row => row.domain));
 });
 
 /**

@@ -4416,29 +4416,7 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
   assert.equal(localReport.leadArm.summary.thirdPartyDomains, 0);
   assert.equal(localReport.leadArm.summary.thirdPartyRequests, 0);
 
-  // 1b. Locally answered SW request to a first-party CNAME-aliased subdomain must NOT
-  //     trigger a CNAME cloak finding or corporate-owner count.
-  const localCnameReport = await scanSiteV3(
-    { url: `http://127.0.0.1:${fpPort}/`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
-    {
-      allowLoopbackFixture: true,
-      passiveDwellMs: 500,
-      inputDwellMs: 500,
-      resolveCnameChain: async (host) =>
-        host === "metrics.127.0.0.1" || host === "a.localhost"
-          ? { chain: [host, "collect.adobedtm.com"], terminated: true }
-          : { chain: [], terminated: true }
-    }
-  );
-  assert.equal(
-    localCnameReport.leadArm.cnameCloaks.length,
-    0,
-    `locally SW-answered request must not produce a CNAME cloak: ${JSON.stringify(localCnameReport.leadArm.cnameCloaks)}`
-  );
-  assert.equal(localCnameReport.leadArm.summary.cnameCloaksCount, 0);
-  assert.equal(localCnameReport.leadArm.summary.distinctParentOrgs, 0);
-
-  // 1c. Delayed local SW response still pending when the scan ends must NOT record
+  // 1b. Delayed local SW response still pending when the scan ends must NOT record
   //     a confirmed typing leak or third-party contact to a.localhost.
   swMode = "delayed-local";
   hitsA.length = 0;

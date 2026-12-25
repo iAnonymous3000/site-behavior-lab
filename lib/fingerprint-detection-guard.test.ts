@@ -44,6 +44,12 @@ const VALID: Record<string, unknown>[] = [
     heuristic: "input-listener-coverage-v1",
     count: 1,
     evidence: { eventTypes: ["input"], listenerTargets: ["input"], thirdPartyOrigins: ["https://analytics.example.net"], totalListenerCalls: 4 }
+  },
+  {
+    kind: "keystroke-exfiltration",
+    heuristic: "input-sentinel-exfiltration-v1",
+    count: 1,
+    evidence: { recipients: ["https://collector.example"], encodings: ["plain"], fieldsTyped: 1, fieldTypes: ["email"] }
   }
 ];
 
@@ -61,18 +67,19 @@ test("isFingerprintDetectionSummary rejects unknown shapes", () => {
 });
 
 test("isFingerprintDetectionSummary enforces the strict numeric checks", () => {
-  const base = VALID[0];
-  // Non-finite and negative numbers must be rejected (the looser typeof check would have passed NaN).
-  assert.equal(isFingerprintDetectionSummary({ ...base, count: Number.NaN }), false);
-  assert.equal(isFingerprintDetectionSummary({ ...base, count: 0 }), false);
-  assert.equal(
-    isFingerprintDetectionSummary({ ...base, evidence: { ...(base.evidence as object), maxCanvasWidth: Number.POSITIVE_INFINITY } }),
-    false
-  );
-  assert.equal(
-    isFingerprintDetectionSummary({ ...base, evidence: { ...(base.evidence as object), maxCanvasHeight: -1 } }),
-    false
-  );
+  for (const base of VALID) {
+    const evidence = base.evidence as Record<string, unknown>;
+    assert.equal(isFingerprintDetectionSummary({ ...base, count: 0 }), false, String(base.kind));
+    const numbers = Object.keys(evidence).filter(key => typeof evidence[key] === "number");
+    assert.ok(numbers.length, String(base.kind));
+    for (const invalid of [NaN, Infinity, -1]) {
+      assert.equal(isFingerprintDetectionSummary({ ...base, count: invalid }), false, String(base.kind));
+      for (const key of numbers) {
+        assert.equal(isFingerprintDetectionSummary({ ...base, evidence: { ...evidence, [key]: invalid } }),
+          false, `${base.kind} ${key} rejects ${invalid}`);
+      }
+    }
+  }
 });
 
 test("isFingerprintDetectionSummary requires http(s) listener-coverage origins", () => {

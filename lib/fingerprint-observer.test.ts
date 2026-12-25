@@ -4461,3 +4461,38 @@ test("WebRTC aliases preserve native constructor identity and prototype access",
   const hit = observations.detections.find(d => d.kind === "webrtc-fingerprinting");
   assert.equal(hit?.evidence.constructorCalls, 1);
 });
+
+test("canvas, font and offline audio heuristics respect each minimum independently", async () => {
+  for (const [calls, fonts] of [[7, 4], [8, 3]]) {
+    const harness = installCanvasHarness();
+    try {
+      fingerprintObserverInitScript();
+      const context = new harness.Context(new harness.Canvas());
+      for (let i = 0; i < calls; i++) {
+        context.font = "12px font" + (i % fonts);
+        context.measureText("abcdefghij");
+      }
+      assert.deepEqual(readSnapshot(harness.window).detections, [], calls + " calls with " + fonts + " fonts");
+    } finally { harness.restore(); }
+  }
+  for (const [width, height, chars] of [[15, 50, 10], [50, 15, 10], [200, 50, 9], [16, 16, 10]]) {
+    const harness = installCanvasHarness();
+    try {
+      fingerprintObserverInitScript();
+      const canvas = new harness.Canvas();
+      canvas.width = width;
+      canvas.height = height;
+      const context = new harness.Context(canvas);
+      context.fillText("abcdefghij".slice(0, chars), 0, 0);
+      canvas.toDataURL();
+      const kinds = readSnapshot(harness.window).detections.map(d => d.kind);
+      assert.deepEqual(kinds, width === 16 ? ["canvas-fingerprinting"] : [], [width, height, chars].join("/"));
+    } finally { harness.restore(); }
+  }
+  const audio = installAudioHarness();
+  try {
+    fingerprintObserverInitScript();
+    await new audio.OfflineAudioContext().startRendering();
+    assert.deepEqual(readSnapshot(audio.window).detections, []);
+  } finally { audio.restore(); }
+});
