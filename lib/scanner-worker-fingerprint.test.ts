@@ -1585,6 +1585,18 @@ test("a consent click that leaves the site after a shared worker ended at once k
 test("on each worker kind, the witness's addresses equal the channel's, so no witnessed worker reads unattached", { timeout: 300_000 }, async (t) => {
   withConsentVerification(t);
   const canvasWorker = `${CANVAS_READ_SOURCE} setTimeout(() => {}, 50);`;
+  // This case needs a live worker in the initial empty document. A request
+  // for its script alone cannot tell us whether the worker ran. Keep the
+  // handle and check its reply independently of either discovery channel.
+  const blankFrame = {
+    name: "about:blank frame",
+    page: `<iframe id="f"></iframe><script>
+      const frame = document.getElementById('f');
+      const worker = new frame.contentWindow.Worker('/w.js');
+      worker.onmessage = event => { document.body.dataset.workerSignal = event.data; };
+    </script>`,
+    workers: 1
+  };
   const kinds: ReadonlyArray<{ name: string; page: string; frame?: string; workers: number }> = [
     { name: "script URL", page: `<script>new Worker('/w.js');</script>`, workers: 1 },
     { name: "blob:", page: `<script>new Worker(URL.createObjectURL(new Blob([${JSON.stringify(canvasWorker)}], { type: 'text/javascript' })));</script>`, workers: 1 },
@@ -1592,7 +1604,7 @@ test("on each worker kind, the witness's addresses equal the channel's, so no wi
     { name: "same-origin frame", page: `<iframe src="/frame.html"></iframe>`, frame: `<script>new Worker('/w.js');</script>`, workers: 1 },
     { name: "cross-site frame", page: `<iframe src="http://frames.join-by-address.net/frame.html"></iframe>`, frame: `<script>new Worker('/w.js');</script>`, workers: 1 },
     { name: "srcdoc frame", page: `<iframe srcdoc="<script>new Worker('/w.js');</script>"></iframe>`, workers: 1 },
-    { name: "about:blank frame", page: `<iframe id="f"></iframe><script>const f = document.getElementById('f'); new f.contentWindow.Worker('/w.js');</script>`, workers: 1 },
+    blankFrame,
     { name: "nested", page: `<script>new Worker('/parent.js');</script>`, workers: 2 },
     { name: "two from one address", page: `<script>new Worker('/w.js'); new Worker('/w.js');</script>`, workers: 2 },
     { name: "module worker", page: `<script>new Worker('/module.js', { type: 'module' });</script>`, workers: 1 },
@@ -1603,7 +1615,7 @@ test("on each worker kind, the witness's addresses equal the channel's, so no wi
     const server = createServer((request, response) => {
       const path = new URL(request.url ?? "/", "http://fixture.test").pathname;
       const scripts: Record<string, string> = {
-        "/w.js": canvasWorker,
+        "/w.js": kind === blankFrame ? `${canvasWorker} postMessage('canvas');` : canvasWorker,
         "/parent.js": `new Worker('/child.js'); ${canvasWorker}`,
         "/child.js": canvasWorker,
         "/module.js": `import { draw } from '/dependency.js'; draw();`,
@@ -1633,11 +1645,18 @@ test("on each worker kind, the witness's addresses equal the channel's, so no wi
     });
     const port = await listen(t, server);
     let established: EstablishedWorkerRealmChannelForTests | null = null;
+    let frameWorkerReplied = false;
     const accounting = fingerprintAccounting(
       await scanSiteWithMeasurement(
         { url: "http://www.join-by-address.com/", device: "desktop", gpcEnabled: false, consentMode: "observe" },
         {
           ...scanOptions(port),
+          beforePassiveShieldsBoundaryForTests: kind === blankFrame ? async (page) => {
+            frameWorkerReplied = await page.evaluate(() =>
+              document.querySelector("iframe")?.contentWindow?.location.href === "about:blank" &&
+              document.body.dataset.workerSignal === "canvas"
+            );
+          } : undefined,
           onWorkerRealmChannelEstablishedForTests: (channel) => {
             established = channel;
           }
@@ -1651,6 +1670,10 @@ test("on each worker kind, the witness's addresses equal the channel's, so no wi
     const channel = established as EstablishedWorkerRealmChannelForTests;
     const witnessed = [...channel.witness.urlCounts()].sort();
     const attached = [...channel.session.attachedDedicatedUrlCounts()].sort();
+    if (kind === blankFrame) {
+      if (!frameWorkerReplied) failures.push("about:blank frame: no reply after the worker read");
+      if (!accounting.heuristics.includes("openwpm-canvas-v1")) failures.push("about:blank frame: missing canvas detection");
+    }
     t.diagnostic(`${kind.name}: witness ${JSON.stringify(witnessed)} channel ${JSON.stringify(attached)} losses ${JSON.stringify(accounting.losses)} workerLine ${accounting.lines.workerRealm}`);
     for (const check of [
       () => assert.deepEqual(witnessed, attached),
