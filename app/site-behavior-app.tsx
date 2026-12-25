@@ -7,7 +7,6 @@ import {
   type PageGraphUploadSelection
 } from "./_components/file-upload-button";
 import { ScanControls } from "./_components/scan-controls";
-import { InvestigationGuide } from "./_components/investigation-guide";
 import { VisitWait } from "./_components/visit-wait";
 import { LiveReportActions } from "./_components/v3/LiveReportActions";
 import { SiteChrome } from "./_components/site-chrome";
@@ -458,9 +457,8 @@ export function SiteBehaviorApp({
         <div className="workbench-lede">
           <h1>See what a site does.</h1>
           <p>
-            Find a saved report or plan a visit to see what a page loads, stores and sends.
+            Find a saved report or check what a page loads, stores and sends.
           </p>
-          {LIVE_SCAN_ENABLED && <InvestigationGuide here="/" />}
           {sample && sampleLink && (
             <div className="sample-report-links">
               <a className="sample-report-link" href={sampleLink.href}>

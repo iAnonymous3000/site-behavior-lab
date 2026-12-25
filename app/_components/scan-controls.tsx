@@ -13,6 +13,7 @@ import {
 } from "../client-runtime";
 import { TurnstileCheckV3 } from "./v3/TurnstileCheckV3";
 import type { HomeSite } from "@/lib/homepage-discovery";
+import { InvestigationGuide } from "./investigation-guide";
 import { VisitReview } from "./visit-review";
 import { normalizeScanUrl } from "@/lib/scan-prefill";
 import { buildV3ScanRequestPayload, submittedRunMode } from "@/lib/v3/client-scan";
@@ -367,6 +368,7 @@ export function ScanControls({
           )}
         </div>
 
+        <InvestigationGuide here="/" />
         <details className="options-disclosure">
           <summary>
             <span>More options{form.activeInputProbe ? " · Typing on" : " · Typing off"}</span>
