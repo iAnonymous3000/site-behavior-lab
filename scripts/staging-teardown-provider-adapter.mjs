@@ -35,8 +35,17 @@ function canonicalInstant(now, label) {
   return instant;
 }
 
-function requireMonotonic(previous, next, label) {
-  requireValue(Date.parse(next) >= Date.parse(previous), `${label} clock moved backwards`);
+// Re-sample once for small wall-clock adjustments. Never manufacture an
+// instant by clamping the clock or accept a persistently reversed timeline.
+async function nextInstant(now, previous, label) {
+  let current = canonicalInstant(now, label);
+  const drift = Date.parse(previous) - Date.parse(current);
+  if (drift > 0 && drift <= 100) {
+    await new Promise((resolve) => setTimeout(resolve, drift + 1));
+    current = canonicalInstant(now, label);
+  }
+  requireValue(Date.parse(current) >= Date.parse(previous), `${label} clock moved backwards`);
+  return current;
 }
 
 /** Validate an adapter's shape before any resource is touched. */
@@ -180,8 +189,7 @@ export async function runStagingTeardown({
     before.some((resource) => resource.state === "present"),
     "the complete before-inventory is already absent; refusing to claim or perform a teardown"
   );
-  const inventoryBeforeAt = canonicalInstant(now, "session.inventoryBeforeAt");
-  requireMonotonic(startedAt, inventoryBeforeAt, "before inventory");
+  const inventoryBeforeAt = await nextInstant(now, startedAt, "before inventory");
 
   const resourceByName = new Map(exactResources.map((resource) => [resource.logicalName, resource]));
   const beforeByName = new Map(before.map((resource) => [resource.logicalName, resource]));
@@ -192,8 +200,7 @@ export async function runStagingTeardown({
     const resource = resourceByName.get(logicalName);
     const observed = beforeByName.get(logicalName);
     if (observed.state !== "present") {
-      const completedAt = canonicalInstant(now, `${logicalName} already-absent action`);
-      requireMonotonic(previousActionAt, completedAt, `${logicalName} action`);
+      const completedAt = await nextInstant(now, previousActionAt, `${logicalName} action`);
       previousActionAt = completedAt;
       actionsByName.set(logicalName, {
         kind: resource.kind,
@@ -218,8 +225,7 @@ export async function runStagingTeardown({
       "provider-removal-response",
       session.id
     );
-    const completedAt = canonicalInstant(now, `${logicalName} removal action`);
-    requireMonotonic(previousActionAt, completedAt, `${logicalName} action`);
+    const completedAt = await nextInstant(now, previousActionAt, `${logicalName} action`);
     previousActionAt = completedAt;
     actionsByName.set(logicalName, {
       kind: resource.kind,
@@ -255,14 +261,8 @@ export async function runStagingTeardown({
       evidenceArtifact: observation.evidence
     });
   }
-  const inventoryAfterAt = canonicalInstant(now, "session.inventoryAfterAt");
-  const latestActionAt = actions.reduce(
-    (latest, action) => Date.parse(action.completedAt) > Date.parse(latest) ? action.completedAt : latest,
-    inventoryBeforeAt
-  );
-  requireMonotonic(latestActionAt, inventoryAfterAt, "after inventory");
-  const completedAt = canonicalInstant(now, "session.completedAt");
-  requireMonotonic(inventoryAfterAt, completedAt, "session completion");
+  const inventoryAfterAt = await nextInstant(now, previousActionAt, "after inventory");
+  const completedAt = await nextInstant(now, inventoryAfterAt, "session completion");
 
   const exactSession = {
     id: session.id,

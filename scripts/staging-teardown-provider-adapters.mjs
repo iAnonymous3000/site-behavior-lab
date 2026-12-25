@@ -7,6 +7,7 @@ import { parseStrictJson } from "../lib/strict-json.ts";
 import {
   createBoundedProviderClient,
   createProviderRequestLedger,
+  TransientProviderError,
   STAGING_TEARDOWN_PROVIDER_REQUEST_MAX_COUNT,
   STAGING_TEARDOWN_PROVIDER_REQUEST_TIMEOUT_MS,
   stagingTeardownProviderEvidence,
@@ -115,31 +116,34 @@ const STAGING_TEARDOWN_CONTAINER_ROLLOUT_MAX_PAGES = 2;
 const STAGING_TEARDOWN_CONTAINER_PAGE_SIZE = 100;
 export const STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES = 2;
 export const STAGING_TEARDOWN_DNS_RECORD_MAX_COUNT = 20;
-export const STAGING_TEARDOWN_PROVIDER_CONVERGENCE_MAX_ATTEMPTS = 3;
+const CONVERGENCE_DELAYS_MS = [1_000, 3_000, 7_000, 15_000, 24_000];
+export const STAGING_TEARDOWN_PROVIDER_CONVERGENCE_MAX_ATTEMPTS = 1 + CONVERGENCE_DELAYS_MS.length;
 export const STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF = Object.freeze({
   // before + immediate identity/dependency rechecks + bounded convergence +
-  // after. These are deliberately conservative upper bounds.
+  // after. The final pass shares 16 extra GETs across the increased
+  // client limits (4 compute, 2 DNS, 2 R2, 2 token admin, 4 observation,
+  // 2 GitHub). The 250-request helper cap and authority ledgers still apply.
   // Existing Worker/domain/container reads, deletions, and convergence, plus
   // six complete two-page container-instance sweeps (initial, pre-Worker, and
   // pre-application deletion for both staging applications).
-  cloudflareCompute: 202,
+  cloudflareCompute: 196 + 2 * STAGING_TEARDOWN_PROVIDER_CONVERGENCE_MAX_ATTEMPTS + 4,
   // 22 before + 22 after + 22 fresh remove rebind + 20 post-domain
   // pages + 20 immediate per-id identity GETs + 20 DELETEs + 20 exact 404
   // race proofs + 10 certificate calls. Reserve another two requests to
   // rebind the exact scanner route by ID and delete it.
-  cloudflareDns: 158,
+  cloudflareDns: 155 + STAGING_TEARDOWN_PROVIDER_CONVERGENCE_MAX_ATTEMPTS + 2,
   // Exact bucket GETs (including absence proofs), object reads and deletes.
-  cloudflareR2: 44 + STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT,
+  cloudflareR2: 45 + STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT,
   // One cached before inventory, two fresh removal checks and one cached
   // after inventory, each restricted to the default jurisdiction.
-  cloudflareR2Inventory: 4 * STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES,
+  cloudflareR2Inventory: 4 * STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES + 1,
   // Twenty-eight exact bucket-configuration reads plus three external-writer
   // passes, each with one operator-token verification and up to ten Super
   // Slurper pages, isolated from the object-delete client.
   cloudflareR2Configuration: 61,
   // Existing credential inventories/details/revocations plus up to ten
   // account-token pages in each of the three external-writer proofs.
-  cloudflareTokenAdmin: 99,
+  cloudflareTokenAdmin: 101,
   // Two before inventories plus two immediate pre-delete inventories: four
   // all-type Zone pages, then for at most ten zones two Email Routing rule
   // pages, one catch-all, and one classic Worker-route read (44 per pass).
@@ -148,14 +152,14 @@ export const STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF = Object.freeze({
   // projection, and two 100-item Event Subscriptions pages make each pass 51
   // requests. The scanner also needs one zone lookup and up to five route
   // lists (before, rebind, post-delete, pre-DNS removal and after).
-  cloudflareEmailAndRouteObservation: 210,
+  cloudflareEmailAndRouteObservation: 212,
   // One hook list per present Worker, before mutation and immediately before deletion.
   cloudflareDeployHooks: 4,
   // Each of four present-Worker passes reads settings and immutable identity, the
   // complete script/settings/secrets/deployments projection, up to two version
   // pages, and at most twenty version details (28 requests per pass), plus
   // four absent-Worker after reads and two fault-hook settings reads.
-  cloudflareWorkerProjectionObservation: 118,
+  cloudflareWorkerProjectionObservation: 120,
   // Initial proof plus one fresh proof immediately before each of the two
   // bucket object-deletion loops. W_MAX=20 and two active versions per Worker:
   // 3 * (one script list + twenty deployment lists + forty version reads).
@@ -167,7 +171,7 @@ export const STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF = Object.freeze({
   // immediate remove-check inventory.
   cloudflareCatalogObservation: 4,
   githubAppCredential: STAGING_TEARDOWN_GITHUB_APP_REQUEST_BUDGET,
-  githubRunnerAdmin: (3 * STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES) + 1
+  githubRunnerAdmin: (3 * STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES) + 1 + 2
 });
 export const STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF = Object.freeze({
   cloudflareComputeToken:
@@ -196,7 +200,10 @@ export const STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF = Object.freeze({
 export const STAGING_TEARDOWN_PROVIDER_WORST_CASE_MILLISECONDS =
   Object.values(STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF)
     .reduce((total, requests) => total + requests, 0) *
-    STAGING_TEARDOWN_PROVIDER_REQUEST_TIMEOUT_MS + 60_000;
+    STAGING_TEARDOWN_PROVIDER_REQUEST_TIMEOUT_MS +
+  // Two applications and one watch certificate. Reserve an additional
+  // minute for the capped revocation and after-inventory retry delays.
+  3 * CONVERGENCE_DELAYS_MS.reduce((sum, value) => sum + value, 0) + 60_000;
 export const STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS =
   30 * 60_000;
 
@@ -2073,6 +2080,7 @@ export function createCloudflareStagingTeardownAdapter({
   fetchImpl,
   persistRaw,
   sleepImpl = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  createClient = createBoundedProviderClient,
   apiBaseUrl = "https://api.cloudflare.com"
 }) {
   const cf = manifest.cloudflare;
@@ -2103,7 +2111,7 @@ export function createCloudflareStagingTeardownAdapter({
       requestLimit: STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF.cloudflareObservationToken
     })
   });
-  const client = (token, requestLedger, requestLimit) => createBoundedProviderClient({
+  const client = (token, requestLedger, requestLimit) => createClient({
     provider: "cloudflare",
     baseUrl: apiBaseUrl,
     token,
@@ -2425,7 +2433,7 @@ export function createCloudflareStagingTeardownAdapter({
   // Keep the bearer out of the shared readers. Only accept a sealed staging
   // script name here, never a caller-supplied method, URL or query.
   const listDeployHooks = (() => {
-    const hookClient = createBoundedProviderClient({
+    const hookClient = createClient({
       provider: "cloudflare",
       baseUrl: apiBaseUrl,
       token: credentials.cloudflareDeployHooksToken,
@@ -3315,6 +3323,8 @@ export function createCloudflareStagingTeardownAdapter({
     const state = matches.length === 1 ? "present" : "absent";
     if (state === "present") {
       exactIdentity(matches[0].id, target.applicationId, `${logicalName} listed application id`);
+      // A stale list cannot prove absence even after the exact GET gave 404.
+      if (phase === "after") throw new RemovalPending("container still listed after removal");
       const exact = await exactContainerApplication(target, logicalName, phase);
       requireValue(exact !== null, `${logicalName} disappeared during exact container inventory`);
     }
@@ -3541,6 +3551,10 @@ export function createCloudflareStagingTeardownAdapter({
 
   async function bucketObservation(target, logicalName, phase) {
     const listedBuckets = await accountBuckets(logicalName, phase);
+    if (phase === "after" && listedBuckets.has(target.bucketName)) {
+      accountBucketInventoryCache.delete(phase);
+      throw new RemovalPending("bucket still listed after removal");
+    }
     const exact = await readStagingR2Bucket({
       client: clients.r2,
       accountId: cf.accountId,
@@ -3612,6 +3626,7 @@ export function createCloudflareStagingTeardownAdapter({
       const listed = matches[0];
       exactIdentity(listed.id, target.tokenId, `${logicalName} listed token id`);
       exactIdentity(listed.name, target.tokenName, `${logicalName} listed token name`);
+      if (phase === "after") throw new RemovalPending("credential still listed after removal");
       const response = await clients.tokenAdmin.request({
         path: cloudflarePath("client", "v4", "accounts", cf.accountId, "tokens", target.tokenId),
         label: `${logicalName} account-owned token detail`,
@@ -4615,7 +4630,7 @@ export function createCloudflareStagingTeardownAdapter({
             `${logicalName} certificate deletion returned a non-terminal unexpected status`
           );
           if (attempt < STAGING_TEARDOWN_PROVIDER_CONVERGENCE_MAX_ATTEMPTS) {
-            await sleepImpl(1_000);
+            await sleepImpl(CONVERGENCE_DELAYS_MS[attempt - 1]);
           }
         }
         requireValue(certificateDeleted, `${logicalName} certificate deletion timed out`);
@@ -4663,7 +4678,7 @@ export function createCloudflareStagingTeardownAdapter({
           exactIdentity(application?.id, target.applicationId, `${logicalName} converging application id`);
           exactIdentity(application?.name, target.applicationName, `${logicalName} converging application name`);
           if (attempt < STAGING_TEARDOWN_PROVIDER_CONVERGENCE_MAX_ATTEMPTS) {
-            await sleepImpl(1_000);
+            await sleepImpl(CONVERGENCE_DELAYS_MS[attempt - 1]);
           }
         }
         requireValue(containerDeleted, `${logicalName} container deletion timed out`);
@@ -4771,6 +4786,7 @@ export function createGithubStagingTeardownAdapter({
   sessionId,
   fetchImpl,
   persistRaw,
+  createClient = createBoundedProviderClient,
   apiBaseUrl = "https://api.github.com"
 }) {
   const rawName = createRawNamer();
@@ -4779,7 +4795,7 @@ export function createGithubStagingTeardownAdapter({
     requestLimit:
       STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF.githubRunnerInstallationToken
   });
-  const client = createBoundedProviderClient({
+  const client = createClient({
     provider: "github",
     baseUrl: apiBaseUrl,
     tokenProvider: credentials.githubRunnerAdminTokenProvider,
@@ -4941,6 +4957,61 @@ export function createGithubStagingTeardownAdapter({
   });
 }
 
+// The final pass is serial and permanently read-only. A transport failure
+// retries just that GET. A lagging resource requires a complete fresh
+// observation. Both use the same extra-request ceiling and normal ledgers.
+class RemovalPending extends Error {}
+
+function finalInventory(sleep) {
+  let started = false;
+  let repeatedObservation = false;
+  let remaining = 16;
+  const delays = [500, 1_000];
+
+  function client(options) {
+    const bounded = createBoundedProviderClient(options);
+    return {
+      async request(request) {
+        if (!started) return bounded.request(request);
+        requireValue((request.method ?? "GET") === "GET", "final inventory is read-only");
+        for (let attempt = 0; ; attempt++) {
+          if (attempt || repeatedObservation) {
+            requireValue(remaining > 0, "final inventory retry limit exceeded");
+            remaining--;
+          }
+          try {
+            return await bounded.request(attempt
+              ? { ...request, rawName: `final-read-retry-${remaining}.json` }
+              : request);
+          } catch (error) {
+            if (!(error instanceof TransientProviderError) ||
+                attempt >= delays.length || remaining === 0) throw error;
+            await sleep(delays[attempt]);
+          }
+        }
+      }
+    };
+  }
+
+  async function observe(read) {
+    started = true;
+    for (let attempt = 0; ; attempt++) {
+      repeatedObservation = attempt > 0;
+      try {
+        const result = await read();
+        if (result.state !== "present" || attempt >= delays.length || remaining === 0) return result;
+      } catch (error) {
+        if (!(error instanceof RemovalPending) || attempt >= delays.length || remaining === 0) throw error;
+      } finally {
+        repeatedObservation = false;
+      }
+      await sleep(delays[attempt]);
+    }
+  }
+
+  return { client, observe };
+}
+
 /** Create the single orchestration-facing adapter from two provider clients. */
 export function createCompositeStagingTeardownProviderAdapter({
   targetManifest,
@@ -4951,6 +5022,7 @@ export function createCompositeStagingTeardownProviderAdapter({
   sessionId,
   fetchImpl = globalThis.fetch,
   persistRaw,
+  sleepImpl = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   cloudflareApiBaseUrl,
   githubApiBaseUrl
 }) {
@@ -4972,7 +5044,10 @@ export function createCompositeStagingTeardownProviderAdapter({
   );
   requireValue(typeof fetchImpl === "function", "composite staging teardown adapter requires fetch");
   requireValue(typeof persistRaw === "function", "composite staging teardown adapter requires a private raw sink");
+  const finalReads = finalInventory(sleepImpl);
   const cloudflare = createCloudflareStagingTeardownAdapter({
+    createClient: finalReads.client,
+    sleepImpl,
     manifest,
     credentials: exactCredentials,
     sessionId,
@@ -4981,6 +5056,7 @@ export function createCompositeStagingTeardownProviderAdapter({
     ...(cloudflareApiBaseUrl === undefined ? {} : { apiBaseUrl: cloudflareApiBaseUrl })
   });
   const github = createGithubStagingTeardownAdapter({
+    createClient: finalReads.client,
     manifest,
     credentials: exactCredentials,
     sessionId,
@@ -4999,7 +5075,8 @@ export function createCompositeStagingTeardownProviderAdapter({
     kind: STAGING_TEARDOWN_COMPOSITE_ADAPTER_KIND,
     removalOrder: STAGING_TEARDOWN_REMOVAL_ORDER,
     async observe(logicalName, context) {
-      return provider(logicalName).observe(logicalName, context);
+      const read = () => provider(logicalName).observe(logicalName, context);
+      return context.phase === "after" ? finalReads.observe(read) : read();
     },
     async remove(logicalName, externalIds, context) {
       return provider(logicalName).remove(logicalName, externalIds, context);

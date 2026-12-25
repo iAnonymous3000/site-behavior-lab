@@ -922,6 +922,16 @@ aggregate request-duration ceiling, and non-provider reserve are
 `timeout-minutes` in `.github/workflows/staging-teardown-evidence.yml`
 must cover their checked sum. A durable-producer test checks the workflow
 against this bound.
+
+Container and watch pack removal can poll six times over 50 seconds, with
+no second deletion request. Final inventory is read-only. A failed transport
+or HTTP 500, 502, 503 or 504 can retry the affected GET twice. A still-listed
+resource can require a fresh observation. Both draw from at most 16 extra
+reads across the session and the normal per-client and per-credential limits.
+Incomplete inventories, invalid replies and unconfirmed absence still stop
+the run. For a backwards clock step of at most 100 ms, the recorder waits
+and samples again once. Only an actual non-decreasing time is accepted.
+
 No copied timeout or request total in this runbook overrides those source
 constants. An object key with a
 `.` or `..` path segment is refused before inventory; other reserved and
@@ -1048,6 +1058,14 @@ following before any removal and again before deleting the Worker or application
   application health counters to agree, including zero assignments.
 - Every original projection remains sealed. A change in any of their
   digests blocks deletion. The watch application cannot use this rule.
+
+On the next authorized teardown, use the existing instances read immediately
+before application removal to check whether the detached singleton survives
+Worker removal. Record the before and after counts and the outcome in the
+epoch record without provider identifiers. The provider's behavior here is
+unconfirmed. If the row disappears, preserve the refusal and re-inventory
+the survivors. Do not loosen the digest check or attempt another deletion
+using the old target.
 
 Zero live scanner instances alone cannot prove that staging has drained. Record
 authenticated evidence for the workload that ran.

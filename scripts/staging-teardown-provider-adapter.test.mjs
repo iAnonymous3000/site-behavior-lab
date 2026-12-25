@@ -252,3 +252,18 @@ test("every executed staging producer module is in both source-closure copies", 
     }
   }
 });
+
+test("a small backwards step at either final timestamp requires a real non-decreasing clock reading", async () => {
+  for (const index of [14, 15]) {
+    const instants = Array.from({ length: 17 }, (_, i) => Date.UTC(2026, 7, 1) + 10 * i);
+    instants[index] = instants[index - 1] - 5;
+    let reads = 0;
+    const transcript = await runStagingTeardown({
+      adapter: fakeAdapter().adapter, resources: STAGING_RESOURCE_CONTRACT,
+      session: { id: SESSION_ID }, stagingSourceCommit: COMMIT,
+      now: () => new Date(instants[reads++])
+    });
+    assert.equal(reads, 17);
+    assert.equal(transcript.recordedAt, new Date(instants[16]).toISOString());
+  }
+});

@@ -2070,33 +2070,33 @@ test("runner label expansion and an over-budget R2 allowlist are refused pre-mut
 
 test("every provider authority reserves enough requests for its worst-case post-mutation proof", () => {
   assert.deepEqual(STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF, {
-    cloudflareCompute: 202,
-    cloudflareDns: 158,
-    cloudflareR2: 224,
-    cloudflareR2Inventory: 16,
+    cloudflareCompute: 212,
+    cloudflareDns: 163,
+    cloudflareR2: 225,
+    cloudflareR2Inventory: 17,
     cloudflareR2Configuration: 61,
-    cloudflareTokenAdmin: 99,
-    cloudflareEmailAndRouteObservation: 210,
+    cloudflareTokenAdmin: 101,
+    cloudflareEmailAndRouteObservation: 212,
     cloudflareDeployHooks: 4,
-    cloudflareWorkerProjectionObservation: 118,
+    cloudflareWorkerProjectionObservation: 120,
     cloudflareR2WriterWorkerObservation: 183,
     cloudflareR2WriterPipelineObservation: 30,
     cloudflareCatalogObservation: 4,
     githubAppCredential: 32,
-    githubRunnerAdmin: 31
+    githubRunnerAdmin: 33
   });
   for (const requests of Object.values(STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF)) {
     assert.ok(requests <= 250, "no bounded helper client may reach its local request cap after mutation");
   }
   assert.deepEqual(STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF, {
-    cloudflareComputeToken: 202,
-    cloudflareDnsToken: 158,
-    cloudflareR2Token: 301,
-    cloudflareTokenAdminToken: 99,
+    cloudflareComputeToken: 212,
+    cloudflareDnsToken: 163,
+    cloudflareR2Token: 303,
+    cloudflareTokenAdminToken: 101,
     cloudflareDeployHooksToken: 4,
-    cloudflareObservationToken: 545,
+    cloudflareObservationToken: 549,
     githubAppCredential: 32,
-    githubRunnerInstallationToken: 31
+    githubRunnerInstallationToken: 33
   });
   assert.equal(
     Object.values(STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF)
@@ -2118,7 +2118,7 @@ test("every provider authority reserves enough requests for its worst-case post-
   const snapshots = cloudflare.requestBudgetSnapshot();
   assert.deepEqual(
     Object.fromEntries(Object.entries(snapshots).map(([name, snapshot]) => [name, snapshot.requestLimit])),
-    { compute: 202, dns: 158, r2: 301, tokenAdmin: 99, deployHooks: 4, observation: 545 }
+    { compute: 212, dns: 163, r2: 303, tokenAdmin: 101, deployHooks: 4, observation: 549 }
   );
   for (const snapshot of Object.values(snapshots)) {
     assert.equal(snapshot.requestCount, 0);
@@ -2136,7 +2136,7 @@ test("every provider authority reserves enough requests for its worst-case post-
     persistRaw: async () => undefined,
     apiBaseUrl: "https://api.github.test"
   });
-  assert.equal(github.requestBudgetSnapshot().requestLimit, 31);
+  assert.equal(github.requestBudgetSnapshot().requestLimit, 33);
   const workflow = readFileSync(".github/workflows/staging-teardown-evidence.yml", "utf8");
   const timeoutMinutes = Number(workflow.match(/timeout-minutes:\s*(\d+)/)?.[1]);
   assert.ok(
@@ -7307,4 +7307,134 @@ test("only an observed domain detach can account for a newly retiring watch pack
     }
     assert.equal(provider.calls.filter(({ method }) => method === "DELETE").length, 1);
   }
+});
+
+test("slow certificate and container removals can converge on read six without a second delete", async () => {
+  for (const kind of ["certificate", "container"]) {
+    const target = targetManifest();
+    const provider = fixtureProvider(target, { certificatePollsBeforeDeleted: 5 });
+    const item = kind === "certificate" ? target.cloudflare.dns[1] : target.cloudflare.containers[0];
+    const delays = [];
+    let lag = 0;
+    let writes = 0;
+    const adapter = createCloudflareStagingTeardownAdapter({
+      manifest: target, credentials: exactCredentials(), sessionId: SESSION_ID,
+      persistRaw: async () => undefined,
+      apiBaseUrl: "https://api.cloudflare.test",
+      sleepImpl: async (delay) => { delays.push(delay); },
+      fetchImpl: async (input, init) => {
+        const response = await provider.fetch(input, init);
+        if (init.method === "DELETE" && new URL(input).pathname.endsWith("/" +
+            (kind === "certificate" ? item.certificatePackId : item.applicationId))) writes++;
+        if (kind === "container" && writes && init.method === "GET" &&
+            new URL(input).pathname.endsWith("/" + item.applicationId) && lag++ < 5) {
+          return Response.json({ success: true, errors: [], result: { id: item.applicationId, name: item.applicationName } });
+        }
+        return response;
+      }
+    });
+    const before = await adapter.observe(item.logicalName, { phase: "before" });
+    await adapter.remove(item.logicalName, before.externalIds);
+    assert.deepEqual(delays, [1_000, 3_000, 7_000, 15_000, 24_000]);
+    assert.equal(writes, 1);
+    assert.equal((await adapter.observe(item.logicalName, { phase: "after" })).state, "absent");
+  }
+});
+
+async function rehearseFinalReads(target, intercept, compactComputePages = true) {
+  const provider = fixtureProvider(target, { compactComputePages });
+  const saved = new Set();
+  const reads = [];
+  const writes = [];
+  let final = false;
+  const composite = createCompositeStagingTeardownProviderAdapter({
+    targetManifest: target,
+    trustedCommit: COMMIT,
+    trustedCloudflareAccountId: ACCOUNT,
+    trustedCloudflareZoneId: ZONE,
+    credentials: exactCredentials(),
+    sessionId: SESSION_ID,
+    sleepImpl: async () => undefined,
+    fetchImpl: async (input, init) => {
+      const url = new URL(input);
+      if (final) {
+        assert.equal(init.method, "GET");
+        reads.push(url.href);
+        const replacement = intercept?.(reads.length, url);
+        if (replacement) return replacement;
+      } else if (init.method !== "GET") writes.push(url.href);
+      return provider.fetch(input, init);
+    },
+    persistRaw: async (name) => {
+      assert.equal(saved.has(name), false, name);
+      saved.add(name);
+    },
+    cloudflareApiBaseUrl: "https://api.cloudflare.test",
+    githubApiBaseUrl: "https://api.github.test"
+  });
+  const transcript = await runStagingTeardown({
+    adapter: {
+      ...composite,
+      async observe(logicalName, context) {
+        if (context.phase === "after") final = true;
+        return composite.observe(logicalName, context);
+      }
+    },
+    resources: STAGING_RESOURCE_CONTRACT,
+    session: { id: SESSION_ID },
+    stagingSourceCommit: COMMIT,
+    now: () => new Date("2026-08-01T12:00:00.000Z")
+  });
+  assert.ok(transcript.inventory.after.every((entry) => entry.state === "absent"));
+  return { reads, writes, transcript };
+}
+
+test("a single 503 at each final GET repeats exactly that read and preserves the same evidence", async () => {
+  for (const [makeTarget, compact, count] of [
+    [targetManifest, true, 21], [scannerOnlyTarget, true, 19],
+    [targetManifest, false, 23], [scannerOnlyTarget, false, 21]
+  ]) {
+    const baseline = await rehearseFinalReads(makeTarget(), undefined, compact);
+    assert.equal(baseline.reads.length, count);
+    for (const [index, url] of baseline.reads.entries()) {
+      const result = await rehearseFinalReads(makeTarget(), (count) =>
+        count === index + 1 ? Response.json({}, { status: 503 }) : null, compact);
+      const expected = [...baseline.reads];
+      expected.splice(index, 0, url);
+      assert.deepEqual(result.reads, expected);
+      assert.deepEqual(result.writes, baseline.writes);
+      assert.deepEqual(result.transcript, baseline.transcript);
+    }
+  }
+});
+
+test("final inventory requires a complete fresh list, bounded retries and valid responses", async () => {
+  const target = targetManifest();
+  const application = target.cloudflare.containers[0];
+  const listed = { id: application.applicationId, name: application.applicationName };
+  for (const stale of [1, 3]) {
+    let emitted = 0;
+    const result = rehearseFinalReads(target, (_count, url) => {
+      if (url.pathname.endsWith("/containers/dash/applications") && emitted++ < stale) {
+        return Response.json({ success: true, errors: [], result: [listed], result_info: { per_page: 100 } });
+      }
+    });
+    if (stale === 1) await result;
+    else await assert.rejects(result, /container still listed/);
+  }
+  for (const status of [403, 503]) {
+    let calls = 0;
+    await assert.rejects(rehearseFinalReads(target, () => {
+      calls++;
+      return Response.json({}, { status });
+    }), new RegExp(`HTTP ${status}`));
+    assert.equal(calls, status === 503 ? 3 : 1);
+  }
+  let transient = 0;
+  await assert.rejects(rehearseFinalReads(target, (count) => {
+    if (count % 2 === 0) return;
+    transient++;
+    return Response.json({}, { status: 503 });
+  }), /HTTP 503|retry limit/);
+  assert.equal(transient, 17);
 });
