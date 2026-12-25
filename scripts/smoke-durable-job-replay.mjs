@@ -13,7 +13,7 @@ import { prepareScanAdmission } from "./scan-admission.mjs";
 import { randomBytes } from "node:crypto";
 import { linkSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { buildDurableReplayReceipt } from "./durable-replay-receipt-lib.mjs";
+import { DURABLE_REPLAY_MODES, DurableReplayReceiptError, buildDurableReplayReceipt } from "./durable-replay-receipt-lib.mjs";
 import {
   readResponseJsonWithinLimit,
   withHttpOperationDeadline
@@ -203,9 +203,14 @@ try {
       reportReadback: true
     }
   });
+} catch (error) {
+  fail(error instanceof DurableReplayReceiptError ? error.message : "Replay receipt validation failed before writing.");
+}
+try {
   writeExclusiveReceipt(receiptOutputPath, `${JSON.stringify(receipt, null, 2)}\n`);
-} catch {
-  fail("The canary passed, but its exclusive machine-readable receipt could not be written; preserve no partial claim.");
+} catch (error) {
+  const code = typeof error?.code === "string" && /^E[A-Z0-9_]{1,30}$/.test(error.code) ? error.code : "I/O failure";
+  fail(`Replay receipt could not be published (${code}). Preserve any existing evidence.`);
 }
 console.log(`PASS Wrote the ${faultMode} replay receipt to ${receiptOutputPath} (sha256:${receipt.receiptDigest}).`);
 console.log(`PASS ${faultMode} recovered the same reportId (${reportId}) after an idle lease/replay window.`);
@@ -261,11 +266,10 @@ function assertSafeFaultInjectionPrerequisites(value) {
       "The deployment does not positively attest checks.durableJobs.faultInjection.environment=staging; no scan was submitted."
     );
   }
-  if (injection.enabled !== true || !Array.isArray(injection.modes) || !injection.modes.includes(faultMode)) {
-    fail(
-      `The deployment does not advertise the staging-only ${faultMode} fault hook in ` +
-        "checks.durableJobs.faultInjection; no scan was submitted. Production intentionally omits this hook."
-    );
+  if (injection.enabled !== true || !Array.isArray(injection.modes) ||
+      injection.modes.length !== DURABLE_REPLAY_MODES.length ||
+      !DURABLE_REPLAY_MODES.every(mode => injection.modes.includes(mode))) {
+    fail("Staging health must advertise exactly the two replay modes required by the receipt.");
   }
   if (injection.attemptEvidence !== true) {
     fail("The staging fault hook does not promise mandatory attempt evidence; no scan was submitted.");

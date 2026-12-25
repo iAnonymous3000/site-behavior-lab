@@ -13,6 +13,12 @@ const ORIGIN_LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEADER_NAME = /^x-[a-z0-9-]{1,100}$/;
 const EXPECTED_HEALTH_MODES = [...DURABLE_REPLAY_MODES];
 
+export class DurableReplayReceiptError extends Error {}
+
+function matches(pattern, value) {
+  return typeof value === "string" && pattern.test(value);
+}
+
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -163,7 +169,7 @@ export function buildDurableReplayReceipt(input) {
   receipt.receiptDigest = durableReplayReceiptDigest(receipt);
   const issues = durableReplayReceiptIssues(receipt);
   if (issues.length > 0) {
-    throw new Error(`Refusing to write an invalid durable replay receipt: ${issues.join("; ")}`);
+    throw new DurableReplayReceiptError(`Refusing to write an invalid durable replay receipt: ${issues.join("; ")}`);
   }
   return receipt;
 }
@@ -190,7 +196,7 @@ function healthIdentityIssues(identity, label, issues) {
   ) {
     return;
   }
-  if (!FULL_GIT_SHA.test(identity.deploymentSha)) issues.push(`${label}.deploymentSha must be a full lowercase Git SHA`);
+  if (!matches(FULL_GIT_SHA, identity.deploymentSha)) issues.push(`${label}.deploymentSha must be a full lowercase Git SHA`);
   if (identity.status !== "ok") issues.push(`${label}.status must be ok`);
   if (identity.warningCount !== 0) issues.push(`${label}.warningCount must be zero`);
   if (identity.authenticated !== true) issues.push(`${label}.authenticated must be literally true`);
@@ -214,7 +220,7 @@ function healthIdentityIssues(identity, label, issues) {
   if (durable.requested !== true) issues.push(`${label}.durableJobs.requested must be literally true`);
   if (durable.enabled !== true) issues.push(`${label}.durableJobs.enabled must be literally true`);
   if (durable.readiness !== "ready") issues.push(`${label}.durableJobs.readiness must be ready`);
-  if (!SHA256.test(durable.coordinatorOriginSha256)) {
+  if (!matches(SHA256, durable.coordinatorOriginSha256)) {
     issues.push(`${label}.durableJobs.coordinatorOriginSha256 must be a lowercase sha256 digest`);
   }
 
@@ -244,8 +250,8 @@ function healthIdentityIssues(identity, label, issues) {
   if (!sameJson(fault.modes, EXPECTED_HEALTH_MODES)) {
     issues.push(`${label}.faultInjection.modes must contain lease-expiry and lost-resolve exactly`);
   }
-  if (!HEADER_NAME.test(fault.modeHeaderName)) issues.push(`${label}.faultInjection.modeHeaderName must be a safe x- header`);
-  if (!HEADER_NAME.test(fault.tokenHeaderName)) issues.push(`${label}.faultInjection.tokenHeaderName must be a safe x- header`);
+  if (!matches(HEADER_NAME, fault.modeHeaderName)) issues.push(`${label}.faultInjection.modeHeaderName must be a safe x- header`);
+  if (!matches(HEADER_NAME, fault.tokenHeaderName)) issues.push(`${label}.faultInjection.tokenHeaderName must be a safe x- header`);
   if (
     fault.modeHeaderName === "x-site-behavior-lab-access-token" ||
     fault.tokenHeaderName === "x-site-behavior-lab-access-token"
@@ -271,7 +277,7 @@ function healthReceiptIssues(value, label, issues) {
   if (!exactKeys(value, ["observedAt", "identity", "identitySha256"], label, issues)) return;
   if (!canonicalTimestamp(value.observedAt)) issues.push(`${label}.observedAt must be a canonical ISO timestamp`);
   healthIdentityIssues(value.identity, `${label}.identity`, issues);
-  if (!SHA256.test(value.identitySha256)) {
+  if (!matches(SHA256, value.identitySha256)) {
     issues.push(`${label}.identitySha256 must be a lowercase sha256 digest`);
   } else if (value.identitySha256 !== durableReplayHealthIdentityDigest(value.identity)) {
     issues.push(`${label}.identitySha256 does not match the canonical health identity`);
@@ -309,15 +315,15 @@ export function durableReplayReceiptIssues(receipt) {
   }
   if (!canonicalTimestamp(receipt.recordedAt)) issues.push("recordedAt must be a canonical ISO timestamp");
   if (!DURABLE_REPLAY_MODES.includes(receipt.mode)) issues.push("mode must be lease-expiry or lost-resolve");
-  if (!FULL_GIT_SHA.test(receipt.expectedDeploymentSha)) {
+  if (!matches(FULL_GIT_SHA, receipt.expectedDeploymentSha)) {
     issues.push("expectedDeploymentSha must be a full lowercase Git SHA");
   }
 
   if (exactKeys(receipt.origin, ["label", "sha256"], "origin", issues)) {
-    if (!ORIGIN_LABEL.test(receipt.origin.label) || receipt.origin.label === "production") {
+    if (!matches(ORIGIN_LABEL, receipt.origin.label) || receipt.origin.label === "production") {
       issues.push("origin.label must be a bounded non-production operator label");
     }
-    if (!SHA256.test(receipt.origin.sha256)) issues.push("origin.sha256 must be a lowercase sha256 digest");
+    if (!matches(SHA256, receipt.origin.sha256)) issues.push("origin.sha256 must be a lowercase sha256 digest");
   }
 
   const timing = receipt.timing;
@@ -380,8 +386,8 @@ export function durableReplayReceiptIssues(receipt) {
     )
   ) {
     if (execution.terminalStatus !== "succeeded") issues.push("execution.terminalStatus must be succeeded");
-    if (!REPORT_ID.test(execution.jobId)) issues.push("execution.jobId must be a canonical job id");
-    if (!REPORT_ID.test(execution.reportId)) issues.push("execution.reportId must be a canonical report id");
+    if (!matches(REPORT_ID, execution.jobId)) issues.push("execution.jobId must be a canonical job id");
+    if (!matches(REPORT_ID, execution.reportId)) issues.push("execution.reportId must be a canonical report id");
     if (execution.jobId === execution.reportId) issues.push("execution jobId and reportId must be distinct");
     const expectedAttempts = receipt.mode === "lease-expiry" ? 2 : receipt.mode === "lost-resolve" ? 1 : null;
     if (execution.attempts !== expectedAttempts) {
@@ -441,10 +447,10 @@ export function durableReplayReceiptIssues(receipt) {
   }
 
   const expectedRefs =
-    SHA256.test(receipt.preHealth?.identitySha256) &&
-    REPORT_ID.test(execution?.jobId) &&
-    REPORT_ID.test(execution?.reportId) &&
-    SHA256.test(receipt.postHealth?.identitySha256)
+    matches(SHA256, receipt.preHealth?.identitySha256) &&
+    matches(REPORT_ID, execution?.jobId) &&
+    matches(REPORT_ID, execution?.reportId) &&
+    matches(SHA256, receipt.postHealth?.identitySha256)
       ? [
           `pre-health:sha256:${receipt.preHealth.identitySha256}`,
           `job:${execution.jobId}`,
@@ -456,7 +462,7 @@ export function durableReplayReceiptIssues(receipt) {
     issues.push("evidenceRefs must bind the exact pre-health, job, report, and post-health evidence");
   }
 
-  if (!SHA256.test(receipt.receiptDigest)) {
+  if (!matches(SHA256, receipt.receiptDigest)) {
     issues.push("receiptDigest must be a lowercase sha256 digest");
   } else if (receipt.receiptDigest !== durableReplayReceiptDigest(receipt)) {
     issues.push("receiptDigest does not match the canonical receipt");
@@ -484,7 +490,7 @@ export function durableReplayReceiptSetIssues(receipts, expectedDeploymentSha) {
   }
   const lease = byMode.get("lease-expiry");
   const lost = byMode.get("lost-resolve");
-  if (expectedDeploymentSha !== undefined && !FULL_GIT_SHA.test(expectedDeploymentSha)) {
+  if (expectedDeploymentSha !== undefined && !matches(FULL_GIT_SHA, expectedDeploymentSha)) {
     issues.push("expected deployment must be a full lowercase Git SHA");
   }
   for (const receipt of receipts) {

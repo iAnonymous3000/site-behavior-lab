@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
@@ -61,4 +62,26 @@ test("package.json exposes the gated encrypted-watch smoke command", async () =>
     packageJson.scripts?.["test:smoke:encrypted-watches"],
     "node scripts/smoke-encrypted-watches.mjs"
   );
+});
+
+test("a non-JSON watch response reports the HTTP status without any body or credential", () => {
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    globalThis.fetch = async () => new Response("private fixture body", { status: 503 });
+    await import("./scripts/smoke-encrypted-watches.mjs");
+  `], {
+    encoding: "utf8",
+    env: {
+      ENCRYPTED_WATCH_SMOKE_BASE_URL: "http://127.0.0.1:1234",
+      ENCRYPTED_WATCH_SMOKE_WATCH_ACCESS_TOKEN: "fixture-only".repeat(4),
+      ENCRYPTED_WATCH_SMOKE_TURNSTILE_TOKEN: "fixture-turnstile",
+      ENCRYPTED_WATCH_SMOKE_TARGET_URL: "https://fixture.invalid/",
+      ENCRYPTED_WATCH_SMOKE_EXPECTED_SHA: "a".repeat(40),
+      ENCRYPTED_WATCH_SMOKE_NO_REQUEST_MS: "1",
+      ENCRYPTED_WATCH_SMOKE_CONFIRM: "I_ACKNOWLEDGE_THIS_CREATES_A_LIVE_SCHEDULED_RESCAN",
+      ENCRYPTED_WATCH_SMOKE_STAGING_CONFIRM: "I_ACKNOWLEDGE_THIS_IS_AN_OPEN_TURNSTILE_STAGING_DEPLOYMENT"
+    }
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /api\/health returned HTTP 503 with non-JSON content/);
+  assert.doesNotMatch(result.stderr + result.stdout, /fixture|private/);
 });

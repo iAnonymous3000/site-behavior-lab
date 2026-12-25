@@ -444,6 +444,7 @@ async function guardedFetch(input, label, init, maxBytes = CONTROL_RESPONSE_MAX_
       }
     );
   } catch (error) {
+    if (error instanceof SmokeFailure) throw error;
     if (error instanceof RangeError) abort(error.message);
     if (error instanceof SyntaxError) abort(`${label} returned invalid JSON.`);
     abort(`${label} failed before a valid response was received (${publicException(error)}).`);

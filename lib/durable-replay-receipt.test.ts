@@ -293,3 +293,20 @@ test("the operator CLI verifies the two receipt files and prints a set digest", 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("digest-consistent replay receipts still require strings for labels, identifiers and hashes", async () => {
+  const { durableReplayReceiptIssues, durableReplayReceiptDigest } = await receiptLib;
+  const valid = await makeReceipt({ mode: "lease-expiry", startOffset: 0 });
+  for (const [field, value] of [
+    ["origin.label", ["production"]],
+    ["execution.jobId", [valid.execution.jobId]],
+    ["execution.reportId", [valid.execution.reportId]],
+    ["origin.sha256", [valid.origin.sha256]]
+  ] as const) {
+    const receipt = structuredClone(valid);
+    const [group, name] = field.split(".");
+    receipt[group][name] = value;
+    receipt.receiptDigest = durableReplayReceiptDigest(receipt);
+    assert.ok(durableReplayReceiptIssues(receipt).join(" ").includes(field), field);
+  }
+});

@@ -244,7 +244,8 @@ test("durable replay refuses degraded staging before submitting a scan", async (
 type CanaryHandler = (
   request: IncomingMessage,
   response: ServerResponse,
-  baseUrl: string
+  baseUrl: string,
+  receiptPath: string
 ) => void;
 
 const JOB_ID = "20260719-11111111111111111111111111111111";
@@ -259,7 +260,7 @@ async function runLocalCanary(handler: CanaryHandler): Promise<{
   let baseUrl = "";
   const receiptDirectory = mkdtempSync(path.join(tmpdir(), "sbl-durable-replay-"));
   const receiptPath = path.join(receiptDirectory, "receipt.json");
-  const server = createServer((request, response) => handler(request, response, baseUrl));
+  const server = createServer((request, response) => handler(request, response, baseUrl, receiptPath));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Could not bind local canary server.");
@@ -326,11 +327,11 @@ function standardCanaryRoute(
   sendJson(response, 404, { error: "not found" });
 }
 
-function standardCanaryHealth(baseUrl: string): Record<string, unknown> {
+function standardCanaryHealth(baseUrl: string, modes = ["lease-expiry", "lost-resolve"]) {
   return {
     ok: true,
     status: "ok",
-    warnings: [],
+    warnings: [] as string[],
     scansAvailable: true,
     authenticated: true,
     openAccess: false,
@@ -347,7 +348,7 @@ function standardCanaryHealth(baseUrl: string): Record<string, unknown> {
         faultInjection: {
           environment: "staging",
           enabled: true,
-          modes: ["lease-expiry", "lost-resolve"],
+          modes,
           modeHeaderName: "x-staging-fault-mode",
           tokenHeaderName: "x-staging-fault-token",
           minimumNoPollMs: 1,
@@ -364,3 +365,42 @@ function sendJson(response: ServerResponse, status: number, value: unknown): voi
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(value));
 }
+
+test("incomplete or repeated modes stop the replay before any submission", async () => {
+  for (const modes of [["lease-expiry"], ["lease-expiry", "lease-expiry"], ["lease-expiry", "lost-resolve", "extra"]]) {
+    const routes: string[] = [];
+    const result = await runLocalCanary((request, response, baseUrl) => {
+      routes.push(request.url ?? "");
+      sendJson(response, 200, standardCanaryHealth(baseUrl, modes));
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /exactly the two replay modes/);
+    assert.deepEqual(routes, ["/api/health"]);
+    assert.equal(result.receipt, undefined);
+  }
+});
+
+test("post-recovery validation and a receipt publication race have separate safe diagnostics", async () => {
+  for (const collision of [false, true]) {
+    let healthReads = 0;
+    const result = await runLocalCanary((request, response, baseUrl, receiptPath) => {
+      if (request.url === "/api/health" && ++healthReads === 2) {
+        const health = standardCanaryHealth(baseUrl);
+        if (collision) writeFileSync(receiptPath, '{"saved":"prior evidence"}', { flag: "wx" });
+        else health.checks.durableJobs.faultInjection.modeHeaderName = "x-updated-mode";
+        return sendJson(response, 200, health);
+      }
+      if (request.url === `/api/scans/${JOB_ID}`) {
+        return sendJson(response, 200, {
+          ok: true, status: "succeeded",
+          durable: { attempts: 2, faultMode: "lease-expiry", triggered: true, triggeredGeneration: 1, finishedBeforeStatusRequest: true }
+        });
+      }
+      return standardCanaryRoute(request, response, baseUrl);
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, collision ? /EEXIST/ : /identities must match exactly/);
+    assert.doesNotMatch(result.stderr, /test-access-token|test-fault-token|sbl-durable-replay-|x-updated-mode/);
+    assert.deepEqual(result.receipt, collision ? { saved: "prior evidence" } : undefined);
+  }
+});
