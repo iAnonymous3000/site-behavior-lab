@@ -8,29 +8,12 @@ import { evaluateReleaseReadiness } from "./release-readiness-lib.mjs";
 
 const args = process.argv.slice(2);
 const mode = args.shift();
-if (mode !== "--report" && mode !== "--check") {
-  console.error(
-    "Usage: node scripts/release-readiness.mjs --report|--check [--live-artifact-context <absolute-directory> --live-artifact-context-sha256 <sha256>]"
-  );
-  process.exit(1);
-}
-let liveArtifactContext;
-let liveArtifactContextSha256;
-if (args.length > 0) {
-  if (
-    args.length !== 4 ||
-    args[0] !== "--live-artifact-context" ||
-    !args[1] ||
-    args[2] !== "--live-artifact-context-sha256" ||
-    !/^[0-9a-f]{64}$/.test(args[3] ?? "")
-  ) {
-    console.error(
-      "Usage: node scripts/release-readiness.mjs --report|--check [--live-artifact-context <absolute-directory> --live-artifact-context-sha256 <sha256>]"
-    );
-    process.exit(1);
+if ((mode !== "--report" && mode !== "--check") || args.length) {
+  if (args.some(arg => /^--live-artifact-context(?:-sha256)?(?:=|$)/.test(arg))) {
+    console.error("investigative-v1 does not read live artifact context. These options belong to the separate research contract.");
   }
-  liveArtifactContext = args[1];
-  liveArtifactContextSha256 = args[3];
+  console.error("Usage: node scripts/release-readiness.mjs --report|--check");
+  process.exit(1);
 }
 
 const result = evaluateReleaseReadiness(
@@ -38,8 +21,6 @@ const result = evaluateReleaseReadiness(
   Date.now(),
   {
     requireV1Profile: true,
-    liveArtifactContext,
-    liveArtifactContextSha256,
     releaseTagGovernanceReceiptSha256:
       process.env.RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256
   }
@@ -48,6 +29,7 @@ for (const problem of result.manifestProblems) {
   console.log(`::error title=Release readiness::${problem}`);
 }
 const scope = new Map([
+  ["published-corpus-consistency", "Checks the historical v1 and v2 corpus only. The v3 sample is separate."],
   ["release-receipt-archive", "Checks the integrity of historical releases only."],
   ["durable-soak", "Checks the approved disabled feature scope. No durable recovery exercise is claimed."]
 ]);

@@ -605,9 +605,16 @@ and the two gates that read the binding, `release-tag-governance` and
 verdict, check out the tagged commit and run the command there, with
 `RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256` set to the digest in the tag message.
 The governance gate still fails there once the receipt is more than one day
-old; the verdict that counted is the one the release run recorded. CI does
-not run the readiness check, and the unit suite accepts either verdict for
-each gate, so `main` stays green.
+old. The release run records the verdict at the time of tagging. An older
+tree can also lack archives for tags fetched after its release. Main CI
+tests the evaluators with passing and failing fixtures. It does not require
+an ordinary commit to qualify as a release candidate.
+
+The archive gate checks each receipt against its source commit, including
+the required jobs as of that commit. It also checks the reverse direction.
+Every fetched annotated release tag in the supported version range needs a
+matching archive directory. Use a full checkout with tags. A local check
+cannot detect a tag and its directory if both are absent locally.
 
 After a successful prerelease rehearsal, close the prerelease line promptly
 rather than leaving the repository indefinitely in an RC-labelled released

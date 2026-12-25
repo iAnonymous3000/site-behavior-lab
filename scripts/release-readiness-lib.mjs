@@ -1,26 +1,11 @@
-// Release-1.0 readiness evaluation over RELEASE_READINESS.json.
+// Live releases require the investigative-v1 contract in v1-release-contract.mjs.
+// Its nine gates cover decisions, tag governance, candidate binding, the
+// compatibility promise, errata, historical corpus consistency, archived
+// receipts, disabled recovery features and formal verification.
 //
-// The manifest is the SINGLE SOURCE of the 1.0 gates (contract duplication is
-// this repository's top defect class, so workflows and humans read the same
-// file this module reads). Three gate families:
-//
-// - decisions: recommended values recorded in the manifest stay RED until a
-//   human sets status "approved" with decidedBy/decidedAt. The gate carries
-//   its own requiredDecisions list, so DELETING a pending decision is a
-//   failure, not an approval;
-// - derived gates: re-derived from committed evidence on every run. No
-//   self-declared verdict is trusted: A/A studies are re-scored from their
-//   preregistration and ledger, lifecycle rules are re-validated from the
-//   recorded rule bytes, review coverage is recomputed against the inventory,
-//   and runner cycles are counted as DISTINCT Actions runs;
-// - operator attestations: host truths code cannot see; a uniform contract
-//   requiring literally-true statements, the manifest's exact targetRelease,
-//   and a per-gate freshness bound.
-//
-// Every gate fails closed: missing, malformed, stale, or future-dated
-// evidence and malformed GATE CONFIGURATION are failures with reasons, never
-// skips. A crash in one evidence source is that gate's failure, never the
-// evaluator's.
+// Other evaluators serve historical or deferred research contracts and
+// operator preparation tools. The 1.0 CLI cannot select those evaluators.
+// Retained code alone does not establish that a retired workflow can run.
 import {
   existsSync,
   mkdtempSync,
@@ -114,6 +99,7 @@ import {
   verifyHostedEvidenceDirectory
 } from "./hosted-evidence-provenance-lib.mjs";
 
+import { requiredCiJobNames } from "./verify-required-ci-jobs.mjs";
 import { RELEASE_VERSION_PATTERN, v1ReleaseTarget } from "./release-versions.mjs";
 import {
   V1_PROFILE, V1_BINDING_PATH, v1ProfileProblems,
@@ -3476,8 +3462,10 @@ function evaluateReceiptArchive(id, gate, rootDir) {
   }
   const reasons = [];
   let archived = 0;
+  const directories = new Set();
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
+    directories.add(entry.name);
     const receiptPath = path.join(directory, entry.name, "release-receipt.json");
     if (!existsSync(receiptPath)) {
       reasons.push(`${entry.name}/ carries no release-receipt.json`);
@@ -3495,10 +3483,21 @@ function evaluateReceiptArchive(id, gate, rootDir) {
       reasons.push(`${entry.name}/release-receipt.json is not valid JSON`);
     }
   }
+  // Verifying existing directories cannot detect a removed directory.
+  // Check in the other direction too, using the fetched annotated tags.
+  const tags = gitRead(rootDir, ["for-each-ref", "--format=%(objecttype) %(refname:strip=2)", "refs/tags/v*"]);
+  if (tags === null) reasons.push("cannot enumerate release tags in the checkout");
+  else for (const line of tags.toString("utf8").split("\n")) {
+    if (!line.startsWith("tag v")) continue;
+    const version = line.slice("tag v".length);
+    if (RELEASE_VERSION_PATTERN.test(version) && !directories.has(version)) {
+      reasons.push(`v${version} has no archive directory at ${gate.directory}/${version}`);
+    }
+  }
   if (archived >= 1 && reasons.length === 0) {
     return gateResult(id, gate, "pass", [`${archived} archived release receipt(s)`]);
   }
-  reasons.unshift(`${gate.directory}/ holds no archived release receipt yet`);
+  if (archived === 0) reasons.unshift(`${gate.directory}/ contains no verified release receipts`);
   return gateResult(id, gate, "fail", reasons);
 }
 
@@ -3790,9 +3789,8 @@ function archivedReleaseGitProblems(receipt, directoryVersion, { rootDir, receip
     [2, 3].includes(receipt.schemaVersion) &&
     SHA256.test(receipt.releaseTagGovernanceReceiptSha256 ?? "")
   ) {
-    // The governance RECEIPT is verified for every release, 0.x included: a
-    // tag naming a digest whose receipt is missing or tampered must fail, and
-    // a hardened case asserts exactly that against a synthetic v0.3.0.
+    // Verify governance for 0.x too. The archive tests cover changed
+    // job contracts and tampered receipt bytes.
     //
     // The measurement-candidate BINDING is different. release.yml records
     // binding_sha256=not-required for 0.x and no binding exists in the
@@ -3896,14 +3894,15 @@ export function archivedReleaseGovernanceProblems(
       const text = new TextDecoder("utf-8", { fatal: true }).decode(
         governanceBytes
       );
-      const governanceReceipt = JSON.parse(text);
-      if (serializeReleaseTagGovernanceReceipt(governanceReceipt) !== text) {
-        reasons.push(
-          `release governance receipt ${governancePath} is not canonical JSON`
-        );
-      }
+      // The live serializer checks today's job names. Historical receipts
+      // must match the required jobs at the tag's source, in the same order.
+      const governanceReceipt = parseCanonicalEvidence(text, governancePath);
+      const file = ".github/required-ci-jobs.json";
+      const jobs = gitRead(rootDir, ["show", `${sourceCommit}:${file}`]);
+      if (!jobs) throw new Error(`${file} unavailable at source.commit`);
+      const expectedChecks = requiredCiJobNames(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(jobs)));
       reasons.push(
-        ...releaseTagGovernanceReceiptProblems(governanceReceipt).map(
+        ...releaseTagGovernanceReceiptProblems(governanceReceipt, expectedChecks).map(
           (problem) => `${governancePath}: ${problem}`
         )
       );
@@ -5737,7 +5736,10 @@ export function releaseAttestationScaffold(
 ) {
   const manifest = readJson(path.join(rootDir, READINESS_MANIFEST));
   const gate = retainedGateDefinition(manifest, gateId);
-  if (!ATTESTATION_SCAFFOLD_GATES.includes(gateId) || !isRecord(gate)) {
+  if (ATTESTATION_SCAFFOLD_GATES.includes(gateId) && !isRecord(gate)) {
+    throw new Error(`This release contract does not define the ${gateId} gate.`);
+  }
+  if (!ATTESTATION_SCAFFOLD_GATES.includes(gateId)) {
     throw new Error(
       `--gate must name one of ${ATTESTATION_SCAFFOLD_GATES.join(", ")}`
     );
@@ -6135,8 +6137,7 @@ export function evaluateReleaseReadiness(
             const parsed = ts.parseConfigFileTextToJson(configPath, readFileSync(configPath, "utf8"));
             if (parsed.error) throw new Error("production container configuration is not valid JSONC");
             const variables = parsed.config?.vars;
-            const reasons = [];
-            if (decision.status !== "approved" || !decision.decidedBy || !decision.decidedAt) reasons.push("explicit-failure recovery scope is not approved");
+            const reasons = decisionProblems("jobRecovery", decision, now);
             for (const flag of ["SITE_BEHAVIOR_LAB_DURABLE_JOBS", "SITE_BEHAVIOR_LAB_CONTAINER_SHARDING", "SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES"]) {
               if (variables?.[flag] !== "0") reasons.push(`${flag} must remain disabled for the selected v1 scope`);
             }

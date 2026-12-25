@@ -272,10 +272,11 @@ publication, calibration and durable prerequisites are not silently relaxed.
 ## Benchmarks and research
 
 The existing 50-site per-metric floor still governs whether a benchmark can be
-shown. It is not an accuracy threshold or a universal v1 prerequisite. The new
-release gate recomputes the complete published corpus through the canonical
-managed reader and compares every cohort, denominator, percentile and coverage
-field. Small or unavailable cohorts are valid when they remain unavailable to
+shown. It is not an accuracy threshold or a universal v1 prerequisite. The
+`published-corpus-consistency` gate recomputes the historical v1 and v2
+corpus through the canonical managed reader and compares every cohort,
+denominator, percentile and coverage field. It does not check the separately
+published v3 sample. Small or unavailable cohorts are valid when they remain unavailable to
 benchmark consumers. Historical data need not be recollected to stay readable.
 
 Formal error-rate calibration and A/A remain a separate 1.1 milestone. Scheduled

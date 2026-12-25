@@ -734,8 +734,10 @@ test("preparation does not require its own final binding and archives use the re
   // A removed operator gate has no definition in this manifest, live or
   // deferred, so there is nothing to prepare an attestation of.
   for (const id of ["waf-ceilings", "container-image-licensing", ...REMOVED_OPERATOR_DEFERRALS]) {
-    assert.throws(() => release.releaseAttestationScaffold(id, f.root), /^Error: --gate must name one of /, id);
+    assert.throws(() => release.releaseAttestationScaffold(id, f.root),
+      { message: `This release contract does not define the ${id} gate.` }, id);
   }
+  assert.throws(() => release.releaseAttestationScaffold("unknown", f.root), /^Error: --gate must name one of /);
   f.bind(); const released = f.git("rev-parse", "HEAD");
   const historicalProfile = manifest(); delete historicalProfile.releaseProfile;
   f.write("RELEASE_READINESS.json", historicalProfile); f.commit("Later profile");
@@ -1148,4 +1150,173 @@ test("the gate's own configuration is held, and a report source that cannot be r
   assert.deepEqual([both.gates[1].id, both.gates[1].kind, both.gates[1].status], ["formal-verification", "formal-verification", "fail"]);
   assert.ok(both.gates[1].reasons.includes(`${FV_REPORT} could not be read: EISDIR`), both.gates[1].reasons.join("\n"));
   assert.ok(both.gates[1].reasons.includes(FV_UNVERIFIED));
+});
+
+async function oneGate(f: ReturnType<typeof fixture>, id: string, m: Any = manifest()) {
+  // Isolate an evaluator using the historical contract seam. The live CLI
+  // separately requires the complete investigative-v1 contract.
+  const { evaluateReleaseReadiness } = await nativeImport(
+    pathToFileURL(path.resolve("scripts/release-readiness-lib.mjs")).href
+  );
+  const input = structuredClone(m);
+  delete input.releaseProfile;
+  input.gates = { [id]: input.gates[id] };
+  f.write("RELEASE_READINESS.json", input);
+  const result = evaluateReleaseReadiness(f.root);
+  assert.deepEqual(result.manifestProblems, []);
+  assert.equal(result.gates.length, 1);
+  return result.gates[0];
+}
+
+test("the archive gate refuses an absent annotated release or damaged receipt", async t => {
+  const f = fixture(t);
+  const dir = "docs/release-receipts";
+  const check = async () => {
+    const gate = await oneGate(f, "release-receipt-archive");
+    assert.equal(gate.status, "fail");
+    return gate.reasons.join("\n");
+  };
+  mkdirSync(path.join(f.root, dir), { recursive: true });
+  f.git("tag", "-a", "v1.0.0-rc.1", "-m", "Local candidate");
+  f.git("tag", "v0.3.0"); // A lightweight local pointer is not an annotated release.
+  const missing = await check();
+  assert.match(missing, /v1\.0\.0-rc\.1 has no archive directory/);
+  assert.doesNotMatch(missing, /v0\.3\.0/);
+  const record = dir + "/1.0.0-rc.1/release-receipt.json";
+  f.write(record, "{");
+  assert.match(await check(), /release-receipt\.json is not valid JSON/);
+  const receipt = JSON.parse(readFileSync(record, "utf8"));
+  receipt.release.version = "1.0.0";
+  f.write(record, receipt);
+  assert.match(await check(), /release\.version must match archive directory/);
+});
+
+test("archived governance follows the tagged job list and rejects shifted rules or bytes", async t => {
+  const f = fixture(t);
+  const script = (file: string) => nativeImport(pathToFileURL(path.resolve("scripts", file)).href);
+  const { archivedReleaseGovernanceProblems } = await script("release-readiness-lib.mjs");
+  const { serializeCanonicalEvidence } = await script("operator-evidence-common.mjs");
+  const { releaseTagGovernanceReceiptProblems, releaseTagGovernanceReceiptPath } =
+    await script("release-tag-governance-receipt-lib.mjs");
+  const archived = JSON.parse(readFileSync("docs/release-receipts/1.0.0/release-receipt.json", "utf8"));
+  const receipt = JSON.parse(readFileSync(releaseTagGovernanceReceiptPath(archived.releaseTagGovernanceReceiptSha256), "utf8"));
+  const checks = receipt.rulesets.productionEvidence.rules[3].parameters.required_status_checks;
+  checks[0].context = "Earlier test job";
+  const jobs = checks.map((check: { context: string }) => check.context);
+  const bytes = serializeCanonicalEvidence(receipt);
+  const digest = hash(bytes);
+  const file = releaseTagGovernanceReceiptPath(digest);
+  const list = ".github/required-ci-jobs.json";
+  f.write(file, bytes);
+  f.write(list, { schemaVersion: 1, jobs });
+  const source = f.commit("Earlier release");
+  const problems = (commit: string) => archivedReleaseGovernanceProblems(f.root, commit, digest, {
+    requiresMeasurementBinding: false
+  });
+  assert.match(releaseTagGovernanceReceiptProblems(receipt).join(" "), /productionEvidence/);
+  f.write(list, { schemaVersion: 1, jobs: [...jobs].reverse() });
+  assert.match(problems(f.commit("Different order")).join(" "), /productionEvidence/);
+  assert.deepEqual(problems(source), []);
+  f.write(list, { schemaVersion: 1, jobs: jobs.concat(jobs[0]) });
+  assert.match(problems(f.commit("Duplicate job")).join(" "), /must not repeat/);
+  unlinkSync(path.join(f.root, list));
+  assert.match(problems(f.commit("Missing list")).join(" "), /required-ci-jobs\.json unavailable/);
+  f.write(file, bytes + " ");
+  assert.match(problems(f.commit("Tampered receipt")).join(" "), /content-addressed sha256/);
+  assert.deepEqual(problems(source), []);
+});
+
+test("the compatibility promise pin rejects a changed or missing document", async t => {
+  const f = fixture(t);
+  const file = manifest().decisions.compatibilitySurface.document;
+  const check = () => oneGate(f, "compatibility-surface-pinned");
+  f.write(file, readFileSync(file, "utf8"));
+  assert.equal((await check()).status, "pass");
+  f.write(file, "Different promise\n");
+  assert.equal((await check()).status, "fail");
+  unlinkSync(path.join(f.root, file));
+  assert.equal((await check()).status, "fail");
+});
+
+test("errata require the approved disposition, pinned RFC and the page linked by the frozen schemas", async t => {
+  const f = fixture(t);
+  const id = "errata-resolution";
+  const m = manifest();
+  const gate = m.gates[id];
+  const page = "app/methodology/page.tsx";
+  const published = readFileSync(page, "utf8");
+  const rfc = readFileSync(gate.document, "utf8");
+  assert.match(readFileSync("public/_headers", "utf8"), /Link: <\/methodology\/#schema-errata>; rel="describedby"/);
+  f.write(page, published);
+  f.write(gate.document, rfc);
+  const check = () => oneGate(f, id, m);
+  assert.equal((await check()).status, "pass");
+  for (const code of gate.requiredErrata) {
+    f.write(page, published.replaceAll(code, "missing"));
+    assert.equal((await check()).status, "fail", code);
+  }
+  f.write(page, published);
+  f.write(gate.document, rfc + "\n");
+  assert.equal((await check()).status, "fail");
+  f.write(gate.document, rfc);
+  m.decisions[gate.resolvedBy].dispositionSha256 = "0".repeat(64);
+  assert.equal((await check()).status, "fail");
+});
+
+test("explicit failure recovery scope requires each disabled production flag and a human decision", async t => {
+  const f = fixture(t);
+  const m = manifest();
+  const flags = ["SITE_BEHAVIOR_LAB_DURABLE_JOBS", "SITE_BEHAVIOR_LAB_CONTAINER_SHARDING", "SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES"];
+  const vars = Object.fromEntries(flags.map(flag => [flag, "0"]));
+  const check = () => {
+    f.write("wrangler.container.jsonc", { vars });
+    return oneGate(f, "durable-soak", m);
+  };
+  assert.equal((await check()).status, "pass");
+  for (const name of flags) {
+    vars[name] = "1";
+    assert.equal((await check()).status, "fail", name);
+    delete vars[name];
+    assert.equal((await check()).status, "fail", name);
+    vars[name] = "0";
+  }
+  for (const [key, value] of [["status", "pending"], ["decidedBy", "  "], ["decidedAt", "not a date"]]) {
+    m.decisions.jobRecovery = { ...manifest().decisions.jobRecovery, [key]: value };
+    assert.equal((await check()).status, "fail", key);
+  }
+});
+
+test("release governance refuses missing selection, bypasses and changed check identities", async t => {
+  const f = fixture(t);
+  const gate = await oneGate(f, "release-tag-governance");
+  assert.equal(gate.status, "fail");
+  assert.match(gate.reasons.join(" "), /must select one maintainer-reviewed/);
+  const { releaseTagGovernanceReceiptProblems, releaseTagGovernanceReceiptPath } =
+    await nativeImport(pathToFileURL(path.resolve("scripts/release-tag-governance-receipt-lib.mjs")).href);
+  const archived = JSON.parse(readFileSync("docs/release-receipts/1.0.0/release-receipt.json", "utf8"));
+  const receipt = JSON.parse(readFileSync(releaseTagGovernanceReceiptPath(archived.releaseTagGovernanceReceiptSha256), "utf8"));
+  const checks = receipt.rulesets.productionEvidence.rules[3].parameters.required_status_checks;
+  const contexts = checks.map((check: { context: string }) => check.context);
+  assert.deepEqual(releaseTagGovernanceReceiptProblems(receipt, contexts), []);
+  for (const alter of [
+    (r: Any) => r.bypassActors.push({ actorType: "Integration", actorId: 1111, bypassMode: "always" }),
+    (r: Any) => r.rules[3].parameters.required_status_checks.pop(),
+    (r: Any) => { r.rules[3].parameters.required_status_checks[0].integration_id = 0; },
+    (r: Any) => { r.enforcement = "disabled"; }
+  ]) {
+    const changed = structuredClone(receipt);
+    alter(changed.rulesets.productionEvidence);
+    assert.ok(releaseTagGovernanceReceiptProblems(changed, contexts).length);
+  }
+});
+
+test("investigative readiness rejects unused research inputs before evaluating gates", () => {
+  const cli = path.resolve("scripts/release-readiness.mjs");
+  for (const mode of ["--report", "--check"]) {
+    const run = spawnSync(process.execPath, [cli, mode, "--live-artifact-context", "/unused",
+      "--live-artifact-context-sha256", "a".repeat(64)], { encoding: "utf8", timeout: 15_000 });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /investigative-v1 does not read live artifact context/);
+    assert.equal(run.stdout, "");
+  }
 });

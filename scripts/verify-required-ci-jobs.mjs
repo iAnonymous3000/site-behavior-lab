@@ -21,7 +21,11 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
 /** The required job names, in their declared order. */
 export function requiredCiJobs(root = rootDir) {
-  const raw = JSON.parse(readFileSync(path.join(root, ".github", "required-ci-jobs.json"), "utf8"));
+  return requiredCiJobNames(JSON.parse(readFileSync(path.join(root, ".github", "required-ci-jobs.json"), "utf8")));
+}
+
+/** Apply the same validation to a job contract read from a tagged source tree. */
+export function requiredCiJobNames(raw) {
   if (raw?.schemaVersion !== 1) throw new Error("required-ci-jobs.json must use schemaVersion 1");
   if (!Array.isArray(raw.jobs) || raw.jobs.length === 0) {
     throw new Error("required-ci-jobs.json must list at least one required job");

@@ -214,7 +214,7 @@ function exactRuleTypes(ruleset, expected) {
   );
 }
 
-function exactProductionEvidenceRules(ruleset) {
+function exactProductionEvidenceRules(ruleset, expectedChecks) {
   if (!Array.isArray(ruleset.rules) || ruleset.rules.length !== 4) return false;
   const [deletion, nonFastForward, linearHistory, requiredChecks] =
     ruleset.rules;
@@ -238,7 +238,7 @@ function exactProductionEvidenceRules(ruleset) {
     requiredChecks.parameters.strict_required_status_checks_policy !== false ||
     !Array.isArray(requiredChecks.parameters.required_status_checks) ||
     requiredChecks.parameters.required_status_checks.length !==
-      EXPECTED_PRODUCTION_CHECKS.length
+      expectedChecks.length
   ) {
     return false;
   }
@@ -246,7 +246,7 @@ function exactProductionEvidenceRules(ruleset) {
     (check, index) =>
       isRecord(check) &&
       Object.keys(check).sort().join(",") === "context,integration_id" &&
-      check.context === EXPECTED_PRODUCTION_CHECKS[index] &&
+      check.context === expectedChecks[index] &&
       check.integration_id === GITHUB_ACTIONS_INTEGRATION_ID
   );
 }
@@ -378,7 +378,7 @@ function rulesetProblems(ruleset, label) {
   return problems;
 }
 
-export function releaseTagGovernanceReceiptProblems(receipt) {
+export function releaseTagGovernanceReceiptProblems(receipt, expectedChecks = EXPECTED_PRODUCTION_CHECKS) {
   const problems = [];
   if (!exactKeys(receipt, RECEIPT_KEYS, "receipt", problems)) return problems;
   if (
@@ -495,10 +495,10 @@ export function releaseTagGovernanceReceiptProblems(receipt) {
     productionEvidence.id !== PRODUCTION_EVIDENCE_RULESET_ID ||
     !exactProductionCondition(productionEvidence) ||
     productionEvidence.bypassActors.length !== 0 ||
-    !exactProductionEvidenceRules(productionEvidence)
+    !exactProductionEvidenceRules(productionEvidence, expectedChecks)
   ) {
     problems.push(
-      "productionEvidence must be the exact active refs/heads/production deletion, non-fast-forward, linear-history, and five GitHub Actions required-check ruleset with zero bypass"
+      "productionEvidence must be the exact active refs/heads/production deletion, non-fast-forward, linear-history, and GitHub Actions required-check ruleset with zero bypass"
     );
   }
   if (

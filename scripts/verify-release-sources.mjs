@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Read-only verifier for the workflow revision. Never check out, import or run
-// code from the proposed release. All Git paths below are verifier constants.
+// The release commit is also the dispatch revision. A separate read-only
+// job runs this copy with no installed packages or preparation outputs
+// loaded as executable code. All Git paths below are verifier constants.
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { REPOSITORY, run } from "./production-ci-lib.mjs";
