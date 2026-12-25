@@ -7,6 +7,8 @@ import type { DetectorId } from "./scan-report-v2";
 import { scanSiteWithMeasurement } from "./scanner";
 import type { ScanRequestPayload } from "./types";
 
+export { closeSharedBrowserForTests as closeCalibrationBrowser } from "./scanner";
+
 export type CalibrationDetectorPrediction =
   | {
       outcome: "complete";

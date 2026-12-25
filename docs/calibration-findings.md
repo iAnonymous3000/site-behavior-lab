@@ -203,9 +203,9 @@ i.i.d. exponent over a per-case rate is defensible from this corpus.
 
 A feasibility screen under the canonical pixel arm (desktop, GPC off,
 `accept-all`) served 23 of 36 candidates, and **1 of those 23 reached a verified
-consent registration**. Twenty-one returned `choice-unavailable`: the scanner
-clicked and there was no registration to read back, which the operations contract
-retains as an `eligibility-criteria-not-met` censored attempt.
+consent registration**. Twenty-one returned `choice-unavailable`. No
+verifiable registration was read. The saved rows do not establish whether
+a control was activated. Those attempts remain censored.
 
 **December 25, 2026 clarification.** Eight of the 23 served visits listed
 a platform, but all eight had `fired: null`. The screen requested

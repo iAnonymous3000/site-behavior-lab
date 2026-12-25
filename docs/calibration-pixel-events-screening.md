@@ -15,8 +15,14 @@ output precisely because nothing it produces may become a frame. The
 pre-qualification sweep that selects a sealed frame is a different pass and must
 be a bare load check.
 
-Reproduce with `scripts/pixel-events-screening.mjs`; raw rows are in the run's
-output JSON. 36 candidates, 2026-08-13, one machine, one US egress, under the
+**Reader clarification (2026-12-25).** The historical files are unchanged.
+New screens record activation and status from the v2 report, require the
+calibration evaluator for scoring, and identify rows by candidate-file digest
+and position. They need a fresh private output path. Compare these screens
+separately from the August results. No new visits were made for this correction.
+
+The historical screening command was `scripts/pixel-events-screening.mjs`.
+The first screen used 36 candidates on 2026-08-13, one machine, one US egress, under the
 canonical arm the analyzer requires a pixel study to declare: desktop, GPC
 disabled, `consentMode: accept-all`.
 
@@ -39,10 +45,9 @@ Why cases were lost:
   (`ERR_HTTP2_PROTOCOL_ERROR`). These are the same properties the pilot lost, and
   several are literally the same sites.
 - **Not armed (22).** `choice-unavailable` on 21, `choice-weak-signal` on 1.
-  `unavailable` is returned when the page exposes no `__tcfapi` and no readable
-  OneTrust state: the scanner clicked, and there was no registration to read
-  back. The operations contract retains exactly that as an
-  `eligibility-criteria-not-met` censored attempt.
+  On those 21 visits the scanner read no verifiable registration. The saved
+  rows do not establish whether a control was activated. These remain
+  `eligibility-criteria-not-met` censored attempts.
 
 ## A second screen: targeting consent platforms does not rescue it
 
@@ -72,9 +77,8 @@ theguardian.com and spiegel.de, which do run TCF platforms. Two readings fit:
 1. Those sites serve a non-TCF US privacy flow to a US visitor, so there is
    genuinely no registration to read. The account above stands as written.
 2. A registration exists and the readback did not see it — a limit of the
-   instrument, not a fact about the web. Two `choice-weak-signal` results
-   (mirror.co.uk, repubblica.it) are consistent with this: a banner was seen and
-   the click changed something, but no strong registration was read.
+   instrument. Two `choice-weak-signal` results (mirror.co.uk and
+   repubblica.it) likewise did not establish a verified registration.
 
 **December 25, 2026 clarification.** Two other served sites, corriere.it
 and androidauthority.com, returned `choice-failed`. A TCF or OneTrust

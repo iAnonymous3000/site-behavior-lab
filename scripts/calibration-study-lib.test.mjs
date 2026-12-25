@@ -1970,6 +1970,56 @@ function plan(
   };
 }
 
+test("pixel screening keeps missing evidence distinct, preserves private checkpoints and releases the browser", async t => {
+  const { screenPixelCandidates } = await import("./pixel-events-screening.mjs");
+  const { rmSync } = await import("node:fs");
+  const root = mkdtempSync(path.join(tmpdir(), "sbl-screen-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const input = path.join(root, "candidates.json");
+  const out = path.join(root, "screen.json");
+  const urls = Array.from({ length: 4 }, (_, index) => ({ url: "https://example.org/private-" + index }));
+  writeJson(input, urls);
+  let calls = 0;
+  let closes = 0;
+  const runtime = {
+    async scanCalibrationCase() {
+      calls++;
+      if (calls === 4) {
+        assert.equal(JSON.parse(readFileSync(out, "utf8")).rows.length, 3);
+        throw new Error("private-diagnostic");
+      }
+      const report = JSON.parse(calibrationSourceReportText("pixel-events", true));
+      report.run.qualityFacts.status = 204;
+      if (calls === 1) {
+        report.run.evidence.consent.controlActivated = false;
+        report.run.evidence.consent.choiceState = "unavailable";
+      }
+      if (calls === 3) report.run.detectors["pixel-events"].status = "failed";
+      return { report };
+    },
+    async closeCalibrationBrowser() { closes++; }
+  };
+  await screenPixelCandidates(input, out, runtime);
+  const text = readFileSync(out, "utf8");
+  const screen = JSON.parse(text);
+  assert.equal(screen.candidatesSha256, sha256Hex(readFileSync(input)));
+  assert.equal(statSync(out).mode & 0o077, 0);
+  assert.doesNotMatch(text, /private-|example\.org/);
+  assert.equal(screen.rows[0].httpStatus, 204);
+  assert.equal(screen.rows[0].notArmedReason, "no-control-activated");
+  assert.deepEqual(screen.rows.map(row => row.fired), [null, true, null, null]);
+  assert.equal(screen.rows[3].notServedReason, "screen-error");
+  await assert.rejects(screenPixelCandidates(input, out, runtime), /EEXIST/);
+  assert.equal(calls, 4);
+  assert.equal(closes, 1);
+  assert.equal(readFileSync(out, "utf8"), text);
+  runtime.scanCalibrationCase = async () => { throw new Error("private-diagnostic"); };
+  const failed = path.join(root, "failed.json");
+  await assert.rejects(screenPixelCandidates(input, failed, runtime), /Every screening attempt failed/);
+  assert.equal(closes, 2);
+  assert.equal(JSON.parse(readFileSync(failed, "utf8")).rows.length, 4);
+});
+
 function calibrationSourceReportText(detector, detected) {
   const measurementCondition = calibrationMeasurementCondition(detector);
   return canonicalPrettyJson({

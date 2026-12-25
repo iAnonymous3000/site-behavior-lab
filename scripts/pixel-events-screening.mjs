@@ -13,13 +13,7 @@
  *   SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION=1 \
  *     node scripts/pixel-events-screening.mjs candidates.json out.json
  *
- * TWO THINGS THAT WILL WASTE AN HOUR IF YOU CHANGE THEM.
- *
- * It drives the CALIBRATION RUNTIME, not /api/scan. The public single-scan path
- * never passes a consent mode (lib/scan-api.ts), so an accept-all request over
- * HTTP silently runs `observe`; accept-all exists only as one arm of a two-arm
- * comparison. A screen posted to the API measures the wrong arm and reports a
- * base rate no study could ever collect.
+ * Hosted scans observe consent. The accept-all screen uses the calibration runtime.
  *
  * It is plain JS over the COMPILED build, never tsx. esbuild wraps serialized
  * functions with __name, which breaks the bounded page collector injected into
@@ -27,84 +21,98 @@
  * which reads exactly like "the open web refuses this scanner" and is not.
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
-import { scanCalibrationCase } from "../.unit-test-dist/lib/calibration-scan-runtime.js";
+import { createHash } from "node:crypto";
+import { readFileSync, openSync, writeSync, fsyncSync, closeSync } from "node:fs";
+import { detectorPredictionFromRun } from "./calibration-study-lib.mjs";
 
-// Plain JS over the COMPILED runtime on purpose. Running this through tsx makes
-// esbuild wrap serialized functions with __name, which breaks the bounded page
-// collector injected into the page and surfaced here as
-// capture-loss:page-subject-validity on every single case -- a harness bug that
-// would have been read as "the open web refuses this scanner".
-
-const [, , candidatesPath, outPath] = process.argv;
-const candidates = JSON.parse(readFileSync(candidatesPath, "utf8"));
 const ARM = { device: "desktop", gpcEnabled: false, consentMode: "accept-all" };
 
-const rows = [];
-for (const [index, candidate] of candidates.entries()) {
-  process.stdout.write(`[${index + 1}/${candidates.length}] ${candidate.url} ... `);
-  const started = Date.now();
-  let row;
+if (import.meta.main) {
+  const runtime = await import("../.unit-test-dist/lib/calibration-scan-runtime.js");
   try {
-    const scanned = await scanCalibrationCase({ url: candidate.url, ...ARM }, "pixel-events");
-    row = classify(candidate, scanned.report, Date.now() - started);
+    await screenPixelCandidates(process.argv[2], process.argv[3], runtime);
   } catch (error) {
-    row = {
-      url: candidate.url,
-      stratum: candidate.stratum ?? "?",
-      elapsedMs: Date.now() - started,
-      served: false,
-      notServedReason: `threw:${error instanceof Error ? error.message.slice(0, 70) : "unknown"}`,
-      armed: false,
-      notArmedReason: null,
-      scoreable: false,
-      fired: null,
-      platforms: [],
-      httpStatus: null,
-      qualityReasons: []
-    };
+    console.error(error.code === "EEXIST"
+      ? "Screening stopped. The output file already exists."
+      : "Screening could not finish. Check the inputs and any partial output.");
+    process.exitCode = 1;
   }
-  rows.push(row);
-  console.log(
-    row.served
-      ? `served | ${row.armed ? "ARMED" : `not armed (${row.notArmedReason})`}` +
-          (row.scoreable ? ` | ${row.fired ? `FIRED ${row.platforms.join(",")}` : "no pixel"}` : "")
-      : `NOT SERVED (${row.notServedReason})`
-  );
-  writeFileSync(outPath, `${JSON.stringify({ arm: ARM, rows }, null, 2)}\n`);
 }
-report(rows);
 
-function classify(candidate, report, elapsedMs) {
-  const run = report?.run ?? null;
-  const outcome = run?.quality?.run?.outcome ?? null;
-  const served = run !== null && outcome === "complete";
-  const consent = run?.evidence?.consent ?? null;
-  const choiceState = consent?.choiceState ?? null;
-  const clicked = consent?.interaction?.clicked ?? null;
-  const armed = served && choiceState === "verified";
+export async function screenPixelCandidates(candidatesPath, outPath, runtime) {
+  const bytes = readFileSync(candidatesPath);
+  const candidates = JSON.parse(bytes.toString("utf8"));
+  if (!Array.isArray(candidates) || !candidates.length ||
+      candidates.some(c => typeof c?.url !== "string" || !c.url.trim())) {
+    throw new Error("A nonempty candidate list is required.");
+  }
+  // Keep URLs and free-form strata in the private input. An ordinal and the
+  // input digest identify each visit without copying them into logs or rows.
+  const candidatesSha256 = createHash("sha256").update(bytes).digest("hex");
+  const rows = [];
+  const out = openSync(outPath, "wx", 0o600);
+  let failures = 0;
+  try {
+    for (const [index, candidate] of candidates.entries()) {
+      const started = Date.now();
+      let row;
+      try {
+        const scanned = await runtime.scanCalibrationCase({ url: candidate.url, ...ARM }, "pixel-events");
+        row = classify(scanned.report);
+      } catch {
+        failures++;
+        row = {
+          served: false, notServedReason: "screen-error", armed: false, notArmedReason: null,
+          scoreable: false, fired: null, platforms: [], httpStatus: null, controlActivated: null, qualityReasons: []
+        };
+      }
+      rows.push({ caseNumber: index + 1, elapsedMs: Date.now() - started, ...row });
+      console.log(`[${index + 1}/${candidates.length}] ${row.served ? (row.armed ? "verified" : row.notArmedReason) : row.notServedReason}`);
+      // Each checkpoint appends one row to the in-memory array. The serialized
+      // document only grows. Write to the originally reserved file descriptor.
+      const data = Buffer.from(JSON.stringify({ arm: ARM, candidatesSha256, planned: candidates.length, rows }, null, 2) + "\n");
+      for (let at = 0; at < data.length;) {
+        const written = writeSync(out, data, at, data.length - at, at);
+        if (written === 0) throw new Error("Could not save screening results.");
+        at += written;
+      }
+      fsyncSync(out);
+    }
+  } finally {
+    try { closeSync(out); } finally { await runtime.closeCalibrationBrowser(); }
+  }
+  if (failures === candidates.length) {
+    console.error("Every screening attempt failed. No study inference is available.");
+    throw new Error("Every screening attempt failed.");
+  }
+  report(rows);
+}
+
+function classify(report) {
+  const run = report?.run;
+  const outcome = run?.quality?.run?.outcome;
+  const served = outcome === "complete";
+  const consent = run?.evidence?.consent;
+  const controlActivated = consent?.controlActivated ?? null;
+  const armed = served && controlActivated === true && consent.choiceState === "verified";
+  const prediction = armed ? detectorPredictionFromRun(run, "pixel-events") : null;
+  const scoreable = prediction?.outcome === "complete";
   const pixels = run?.evidence?.pixelEvents ?? [];
   return {
-    url: candidate.url,
-    stratum: candidate.stratum ?? "?",
-    elapsedMs,
     served,
-    notServedReason: served ? null : run === null ? "no-run" : `run-${outcome ?? "unknown"}`,
+    notServedReason: served ? null : !run ? "no-run" : `run-${outcome ?? "unknown"}`,
     armed,
-    notArmedReason: armed
-      ? null
-      : consent === null
-        ? "no-consent-evidence"
-        : clicked === false
-          ? "no-control-activated"
-          : `choice-${choiceState ?? "null"}`,
-    scoreable: served && armed,
-    fired: served && armed ? pixels.length > 0 : null,
-    platforms: pixels.map((entry) => entry.platform ?? "?"),
-    httpStatus: run?.conditions?.httpStatus ?? null,
+    controlActivated,
+    notArmedReason: armed ? null : !consent ? "no-consent-evidence"
+      : controlActivated === false ? "no-control-activated" : `choice-${consent.choiceState ?? "unknown"}`,
+    scoreable,
+    fired: scoreable ? prediction.value === "detected" : null,
+    platforms: pixels.map(entry => entry.platform ?? "?"),
+    httpStatus: run?.qualityFacts?.status ?? null,
     qualityReasons: run?.quality?.run?.reasons ?? []
   };
 }
+
 
 function report(all) {
   const served = all.filter((r) => r.served);
@@ -118,7 +126,7 @@ function report(all) {
   console.log(`served a page       ${served.length}  ${pct(served.length, all.length)}`);
   console.log(`accept-all verified ${armed.length}  ${pct(armed.length, served.length)} of served`);
   console.log(`scoreable           ${scoreable.length}  ${pct(scoreable.length, all.length)} of candidates`);
-  console.log(`fired a pixel       ${fired.length}  ${pct(fired.length, scoreable.length)} of scoreable`);
+  console.log(`pixel signals       ${fired.length}  ${pct(fired.length, scoreable.length)} of scoreable`);
 
   const tally = (key, list) => {
     const counts = new Map();
@@ -137,20 +145,7 @@ function report(all) {
   // complete" from "the detector had nothing to find".
   const firedAnywhere = served.filter((r) => r.platforms.length > 0);
   console.log(`\npixels present on served pages (ignoring the consent gate): ${firedAnywhere.length} / ${served.length}`);
-  for (const row of firedAnywhere) console.log(`   ${row.url}  ${row.platforms.join(",")}`);
+  for (const row of firedAnywhere) console.log(`   case ${row.caseNumber}  ${row.platforms.join(",")}`);
 
-  console.log("\n=== what a study would need ===");
-  if (scoreable.length === 0) {
-    console.log("No case was scoreable. The binding gate is above, not the detector.");
-    return;
-  }
-  if (fired.length === 0) {
-    console.log("No pixel fired in a scoreable case: referencePresent >= 100 is unreachable here.");
-    return;
-  }
-  const fireRate = fired.length / scoreable.length;
-  const surviveRate = scoreable.length / all.length;
-  console.log(`positive rate among scoreable: ${pct(fired.length, scoreable.length)}`);
-  console.log(`scoreable cases needed for referencePresent >= 100: ~${Math.ceil(100 / fireRate)}`);
-  console.log(`candidates to yield them:                          ~${Math.ceil(100 / fireRate / surviveRate)}`);
+  console.log("Screening describes recorded pixel signals. Only independent evidence can establish reference prevalence.");
 }
