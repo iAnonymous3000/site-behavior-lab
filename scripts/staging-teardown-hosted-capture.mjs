@@ -15,6 +15,7 @@ import { serializeStagingTeardownEvidence } from "./staging-teardown-evidence-li
 import {
   captureHostedStagingTeardownEvidence,
   requiredHostedStagingTeardownEnvironment,
+  stagingTeardownProgress,
   verifyStagingTeardownHostedSafeDirectory
 } from "./staging-teardown-hosted-capture-lib.mjs";
 
@@ -109,6 +110,8 @@ function writeSafeDirectory(outputDirectory, captured) {
   }
 }
 
+const progress = stagingTeardownProgress();
+
 async function capture(options) {
   const environment = requiredHostedStagingTeardownEnvironment(process.env);
   requireValue(
@@ -128,7 +131,8 @@ async function capture(options) {
     captured = await captureHostedStagingTeardownEvidence({
       environment,
       persistRaw,
-      randomUUID
+      randomUUID,
+      onProgress: progress.update
     });
   } catch (error) {
     captureError = error;
@@ -140,9 +144,8 @@ async function capture(options) {
     cleanupError = error;
   }
   if (cleanupError) {
-    throw new Error(
-      `private provider response destruction failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
-    );
+    progress.update("cleanup");
+    throw new Error("private provider response destruction failed");
   }
   if (captureError) throw captureError;
   const result = writeSafeDirectory(outputDirectory, captured);
@@ -170,7 +173,7 @@ main().catch((error) => {
   // Provider errors can include private inventory or reflected response
   // text. Only the offline verifier handles a public-safe recording.
   console.error(process.argv[2] === "--capture"
-    ? "Staging teardown failed. Check the private inventory before a new dispatch."
+    ? progress.failure()
     : error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

@@ -190,9 +190,30 @@ export function requiredHostedStagingTeardownEnvironment(env) {
   };
 }
 
+// The public log can include contract names and local counts only. Keep
+// provider error messages, private identities and partial receipts out.
+export function stagingTeardownProgress() {
+  let phase = "before";
+  let resource = "none";
+  let completed = 0;
+  return {
+    update(next, name, count) {
+      if (["before", "remove", "after", "cleanup"].includes(next)) phase = next;
+      resource = STAGING_RESOURCE_CONTRACT.find((item) => item.logicalName === name)?.logicalName ?? "none";
+      if (Number.isSafeInteger(count) && count >= completed && count <= STAGING_RESOURCE_CONTRACT.length) {
+        completed = count;
+      }
+    },
+    failure() {
+      return `Staging teardown failed. Phase ${phase}. Resource ${resource}. Completed removals ${completed}. Check the private inventory before a new dispatch.`;
+    }
+  };
+}
+
 export async function withStagingTeardownGitHubTokenCleanup(
   githubTokenProvider,
-  operation
+  operation,
+  onProgress
 ) {
   requireValue(
     githubTokenProvider !== null && typeof githubTokenProvider === "object" &&
@@ -209,7 +230,12 @@ export async function withStagingTeardownGitHubTokenCleanup(
     // The action must not leave repository-Administration credentials live.
     // This runs after success and partial failure; a failed DELETE prevents
     // any safe evidence artifact from forming.
-    await githubTokenProvider.revoke();
+    try {
+      await githubTokenProvider.revoke();
+    } catch (error) {
+      onProgress?.("cleanup");
+      throw error;
+    }
   }
 }
 
@@ -223,7 +249,8 @@ export async function captureHostedStagingTeardownEvidence({
   persistRaw,
   fetchImpl = globalThis.fetch,
   now = () => new Date(),
-  randomUUID
+  randomUUID,
+  onProgress
 }) {
   requireValue(
     environment !== null && typeof environment === "object",
@@ -279,9 +306,12 @@ export async function captureHostedStagingTeardownEvidence({
       resources: STAGING_RESOURCE_CONTRACT,
       session: { id: sessionId },
       stagingSourceCommit: environment.stagingSourceCommit,
-      now
-    })
+      now,
+      onProgress
+    }),
+    onProgress
   );
+  onProgress?.("cleanup");
   // Preserve only the non-secret digest of the already-validated canonical
   // target manifest. The raw target JSON remains an ephemeral ceremony input
   // and is never copied into either safe artifact.

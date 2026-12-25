@@ -626,7 +626,11 @@ The workflow refuses identity or policy drift, an unexpected R2 object, an
 online, busy, or extra-labelled runner, any shared certificate deletion
 target, an unreviewed account or zone, incomplete/repeated pagination,
 request-budget exhaustion, or any
-surviving resource. If a provider failure occurs after a mutation, do not
+surviving resource. On failure the public log includes only a phase, a fixed
+resource name when available, and the count of completed removal actions.
+These count logical resources, which may involve several operations or a
+provider cascade. A failed action can have partial effects even when the
+count is zero. If a provider failure occurs after a mutation, do not
 resume the same run or broaden a token. Re-inventory, generate a new exact
 target file for only the remaining surface, and run the protected ceremony
 again. If nothing remains and the first run produced no valid receipt, the

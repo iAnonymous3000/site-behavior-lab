@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
+  stagingTeardownProgress,
+  withStagingTeardownGitHubTokenCleanup
+} from "./staging-teardown-hosted-capture-lib.mjs";
+import {
   resolveStagingTeardownProviderAdapter,
   runStagingTeardown,
   validateStagingTeardownProviderAdapter
@@ -265,5 +269,38 @@ test("a small backwards step at either final timestamp requires a real non-decre
     });
     assert.equal(reads, 17);
     assert.equal(transcript.recordedAt, new Date(instants[16]).toISOString());
+  }
+});
+
+test("public failure summaries report only trusted phase, contract name and completed work", async () => {
+  const present = STAGING_RESOURCE_CONTRACT.slice(0, 2).map((resource) => resource.logicalName);
+  for (const phase of ["before", "remove", "after", "cleanup"]) {
+    const progress = stagingTeardownProgress();
+    const { adapter } = fakeAdapter({ present });
+    const refuse = () => { throw new Error("private-provider-text"); };
+    const staged = {
+      ...adapter,
+      async observe(name, context) {
+        if (context.phase === phase) refuse();
+        return adapter.observe(name, context);
+      },
+      async remove(name, ids) {
+        if (phase === "remove" && name === present[0]) refuse();
+        return adapter.remove(name, ids);
+      }
+    };
+    await assert.rejects(withStagingTeardownGitHubTokenCleanup(
+      { async revoke() { if (phase === "cleanup") refuse(); } },
+      () => runStagingTeardown({
+        adapter: staged, resources: STAGING_RESOURCE_CONTRACT,
+        session: { id: SESSION_ID }, stagingSourceCommit: COMMIT, now: clock(),
+        onProgress: progress.update
+      }),
+      progress.update
+    ), /private-provider-text/);
+    const count = phase === "before" ? 0 : phase === "remove" ? 1 : 2;
+    assert.equal(progress.failure(), `Staging teardown failed. Phase ${phase}. Resource ${phase === "cleanup" ? "none" : present[0]}. Completed removals ${count}. Check the private inventory before a new dispatch.`);
+    progress.update("private-phase", "private-resource", "private-count");
+    assert.doesNotMatch(progress.failure(), /private-(?:phase|resource|count|provider)/);
   }
 });

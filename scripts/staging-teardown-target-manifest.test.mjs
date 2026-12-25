@@ -241,7 +241,7 @@ test("a refused hosted capture discloses no private input and creates no artifac
     });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
-    assert.equal(result.stderr, "Staging teardown failed. Check the private inventory before a new dispatch.\n");
+    assert.equal(result.stderr, "Staging teardown failed. Phase before. Resource none. Completed removals 0. Check the private inventory before a new dispatch.\n");
     assert.equal(existsSync(path.join(root, "safe")), false);
     assert.equal(existsSync(path.join(root, "raw")), false);
   } finally {

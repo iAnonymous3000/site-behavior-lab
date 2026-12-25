@@ -150,7 +150,8 @@ export async function runStagingTeardown({
   resources,
   session,
   stagingSourceCommit,
-  now
+  now,
+  onProgress
 }) {
   validateStagingTeardownProviderAdapter(adapter);
   const exactResources = validateResources(resources);
@@ -167,7 +168,9 @@ export async function runStagingTeardown({
 
   const startedAt = canonicalInstant(now, "session.startedAt");
   const before = [];
+  let completed = 0;
   for (const resource of exactResources) {
+    onProgress?.("before", resource.logicalName, completed);
     const observation = requireObservation(
       await adapter.observe(resource.logicalName, {
         phase: "before",
@@ -199,6 +202,7 @@ export async function runStagingTeardown({
   for (const logicalName of removalOrder) {
     const resource = resourceByName.get(logicalName);
     const observed = beforeByName.get(logicalName);
+    onProgress?.("remove", logicalName, completed);
     if (observed.state !== "present") {
       const completedAt = await nextInstant(now, previousActionAt, `${logicalName} action`);
       previousActionAt = completedAt;
@@ -225,6 +229,8 @@ export async function runStagingTeardown({
       "provider-removal-response",
       session.id
     );
+    completed++;
+    onProgress?.("remove", logicalName, completed);
     const completedAt = await nextInstant(now, previousActionAt, `${logicalName} action`);
     previousActionAt = completedAt;
     actionsByName.set(logicalName, {
@@ -240,6 +246,7 @@ export async function runStagingTeardown({
 
   const after = [];
   for (const resource of exactResources) {
+    onProgress?.("after", resource.logicalName, completed);
     const observation = requireObservation(
       await adapter.observe(resource.logicalName, {
         phase: "after",
