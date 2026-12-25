@@ -2,7 +2,8 @@ import { createPrivateKey, sign } from "node:crypto";
 import { isRecord } from "./operator-evidence-common.mjs";
 import {
   createBoundedProviderClient,
-  createProviderRequestLedger
+  createProviderRequestLedger,
+  TransientProviderError
 } from "./staging-teardown-provider-http.mjs";
 
 export const STAGING_TEARDOWN_GITHUB_REPOSITORY =
@@ -14,8 +15,12 @@ export const STAGING_TEARDOWN_GITHUB_APP_TOKEN_MINIMUM_LIFETIME_MS =
 export const STAGING_TEARDOWN_GITHUB_APP_TOKEN_MAXIMUM_LIFETIME_MS =
   65 * 60 * 1000;
 export const STAGING_TEARDOWN_GITHUB_APP_TOKEN_REFRESH_MAX_COUNT = 8;
+const REVOCATION_RETRY_LIMIT = 8;
+const REVOCATION_BACKOFF_MS = [500, 1000];
+// Reserve lookup, mint and revocation for every rotation, independently
+// of retries. A failed predecessor must never consume the final revoke.
 export const STAGING_TEARDOWN_GITHUB_APP_REQUEST_BUDGET =
-  STAGING_TEARDOWN_GITHUB_APP_TOKEN_REFRESH_MAX_COUNT * 3;
+  STAGING_TEARDOWN_GITHUB_APP_TOKEN_REFRESH_MAX_COUNT * 3 + REVOCATION_RETRY_LIMIT;
 
 const CLIENT_ID = /^[A-Za-z0-9._-]{8,128}$/;
 const INSTALLATION_TOKEN = /^[A-Za-z0-9._~+\/-]{20,4096}$/;
@@ -178,6 +183,7 @@ export function createStagingTeardownGitHubAppTokenProvider({
   now = () => new Date(),
   apiBaseUrl = "https://api.github.com",
   refreshMaxCount = STAGING_TEARDOWN_GITHUB_APP_TOKEN_REFRESH_MAX_COUNT,
+  sleepImpl = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   setTimeoutImpl = globalThis.setTimeout,
   clearTimeoutImpl = globalThis.clearTimeout
 }) {
@@ -216,6 +222,7 @@ export function createStagingTeardownGitHubAppTokenProvider({
   let cleanupFailure = null;
   const issuedTokens = new Map();
   const revocationAttempts = new Set();
+  let retriesRemaining = REVOCATION_RETRY_LIMIT;
   const requestLedger = createProviderRequestLedger({
     label: "GitHub App credential mint-and-revocation authority",
     requestLimit: STAGING_TEARDOWN_GITHUB_APP_REQUEST_BUDGET
@@ -292,19 +299,30 @@ export function createStagingTeardownGitHubAppTokenProvider({
       provider: "github",
       baseUrl: apiBaseUrl,
       token: record.token,
-      requestLimit: 1,
+      requestLimit: 1 + REVOCATION_BACKOFF_MS.length,
       requestLedger,
       fetchImpl,
       persistRaw
     });
     try {
-      await client.request({
-        method: "DELETE",
-        path: "/installation/token",
-        label: `GitHub App installation token ${record.ordinal} revocation`,
-        rawName: `github-app-token-${record.ordinal}-revoke.json`,
-        acceptedStatuses: [204]
-      });
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const suffix = attempt === 0 ? "" : `-retry-${attempt}`;
+          await client.request({
+            method: "DELETE",
+            path: "/installation/token",
+            label: `GitHub App installation token ${record.ordinal} revocation`,
+            rawName: `github-app-token-${record.ordinal}${suffix}-revoke.json`,
+            acceptedStatuses: [204]
+          });
+          break;
+        } catch (error) {
+          if (!(error instanceof TransientProviderError) ||
+              retriesRemaining === 0 || attempt >= REVOCATION_BACKOFF_MS.length) throw error;
+          retriesRemaining--;
+          await sleepImpl(REVOCATION_BACKOFF_MS[attempt]);
+        }
+      }
     } catch {
       revocationFailure ??= new Error(
         "GitHub App installation token revocation failed"

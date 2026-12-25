@@ -875,7 +875,12 @@ Configure these protected environment secrets:
   paths. A syntactically usable token from a 201 response is registered for
   cleanup immediately after bounded strict parsing and before the fallible raw
   sink; raw-response persistence failure remains authoritative while the token
-  is still revoked. The checked refresh ceiling and derived App request budget
+  must still be revoked. Each revocation can retry transport failures and
+  HTTP 500, 502, 503 or 504 twice within a shared retry limit. Only the
+  [documented 204 response](https://docs.github.com/en/rest/apps/installations#revoke-an-installation-access-token)
+  confirms revocation. A missing confirmation, an authorization error or
+  a private sink error still blocks the receipt. The checked refresh ceiling
+  and derived App request budget
   are the exported
   `STAGING_TEARDOWN_GITHUB_APP_TOKEN_REFRESH_MAX_COUNT` and
   `STAGING_TEARDOWN_GITHUB_APP_REQUEST_BUDGET` values in

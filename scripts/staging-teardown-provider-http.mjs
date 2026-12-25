@@ -10,6 +10,10 @@ export const STAGING_TEARDOWN_PROVIDER_REQUEST_MAX_COUNT = 250;
 const TOKEN = /^[A-Za-z0-9._~+\/-]{20,4096}$/;
 const RAW_NAME = /^[a-z0-9][a-z0-9.-]{0,99}\.json$/;
 
+// Callers may retry a transient read or revocation within their own ledger.
+// Validation failures, authorization refusals and sink failures stay final.
+export class TransientProviderError extends Error {}
+
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -113,7 +117,13 @@ async function boundedResponseBytes(response, label) {
   let total = 0;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch {
+        throw new TransientProviderError(`${label} response stream failed`);
+      }
+      const { done, value } = chunk;
       if (done) break;
       if (value.byteLength === 0) continue;
       if (value.byteLength > STAGING_TEARDOWN_PROVIDER_RESPONSE_MAX_BYTES - total) {
@@ -353,7 +363,7 @@ export function createBoundedProviderClient({
           signal: AbortSignal.timeout(timeoutMs)
         });
       } catch {
-        throw new Error(`${label} failed before an HTTP response`);
+        throw new TransientProviderError(`${label} failed before an HTTP response`);
       }
       const bytes = await boundedResponseBytes(response, label);
       let prePersistError;
@@ -392,6 +402,9 @@ export function createBoundedProviderClient({
       // sink failure is the error returned to the caller.
       await persistRaw(rawName, bytes);
       if (prePersistError !== undefined) throw prePersistError;
+      if (!acceptedStatuses.includes(response.status) && [500, 502, 503, 504].includes(response.status)) {
+        throw new TransientProviderError(`${label} returned HTTP ${response.status}`);
+      }
       requireValue(
         acceptedStatuses.includes(response.status),
         `${label} returned HTTP ${response.status}`

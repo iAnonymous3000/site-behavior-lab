@@ -126,6 +126,7 @@ function fixture({
         throw new Error("mint raw persistence failed");
       }
     },
+    sleepImpl: async () => {},
     setTimeoutImpl(callback, delay) {
       const handle = { unref() {} };
       scheduled = { callback, delay, handle };
@@ -249,13 +250,13 @@ test("revocation refusal is persisted privately and fails cleanup closed", async
     state.provider.revoke(),
     /GitHub App installation token revocation failed/
   );
-  assert.equal(state.raw.at(-1).name, "github-app-token-1-revoke.json");
+  assert.equal(state.raw.at(-1).name, "github-app-token-1-retry-2-revoke.json");
   assert.match(state.raw.at(-1).bytes.toString("utf8"), /refused/);
 });
 
 test("a failed predecessor revocation remains authoritative after replacement cleanup", async () => {
   const state = fixture({
-    revokeStatus: (attempt) => attempt === 1 ? 500 : 204
+    revokeStatus: (attempt) => attempt <= 3 ? 500 : 204
   });
   await state.provider.getToken();
   state.setClock(START + (55 * 60 * 1000));
@@ -269,7 +270,7 @@ test("a failed predecessor revocation remains authoritative after replacement cl
   );
   assert.equal(
     state.raw.filter((entry) => entry.name.endsWith("-revoke.json")).length,
-    2
+    4
   );
 });
 
@@ -492,4 +493,41 @@ test("the token provider requires an explicit private sink", () => {
   assert.throws(() => createStagingTeardownGitHubAppTokenProvider({
     clientId: CLIENT_ID, privateKey: keyPair().privateKey
   }), /private raw sink/);
+});
+
+test("temporary revoke failures recover only on a confirmed 204 with a separate record per attempt", async () => {
+  for (const status of [500, 502, 503, 504]) {
+    const state = fixture({ revokeStatus: (attempt) => attempt < 3 ? status : 204 });
+    await state.provider.getToken();
+    await state.provider.revoke();
+    await state.provider.revoke();
+    const records = state.raw.filter(({ name }) => name.endsWith("-revoke.json"));
+    assert.equal(records.length, 3);
+    assert.equal(new Set(records.map(({ name }) => name)).size, 3);
+  }
+  for (const refused of [401, 403, 429]) {
+    const state = fixture({ revokeStatus: (attempt) => attempt === 1 ? 502 : refused });
+    await state.provider.getToken();
+    await assert.rejects(state.provider.revoke(), /revocation failed/);
+    assert.equal(state.raw.filter(({ name }) => name.endsWith("-revoke.json")).length, 2);
+  }
+  const failedSink = fixture({ persistFailureName: "github-app-token-1-revoke.json" });
+  await failedSink.provider.getToken();
+  await assert.rejects(failedSink.provider.revoke(), /revocation failed/);
+  assert.equal(failedSink.raw.filter(({ name }) => name.endsWith("-revoke.json")).length, 1);
+});
+
+test("retry exhaustion leaves a revocation for every subsequently issued token", async () => {
+  const state = fixture({ revokeStatus: (attempt) => attempt % 3 === 0 ? 204 : 503 });
+  await state.provider.getToken();
+  for (let rotation = 1; rotation <= 4; rotation++) {
+    state.setClock(START + rotation * 55 * 60_000);
+    await state.provider.getToken();
+  }
+  state.setClock(START + 5 * 55 * 60_000);
+  await assert.rejects(state.provider.getToken(), /revocation failed/);
+  await assert.rejects(state.provider.revoke(), /revocation failed/);
+  const names = state.raw.filter(({ name }) => name.endsWith("-revoke.json")).map(({ name }) => name);
+  assert.equal(names.length, 14);
+  assert.equal(names.at(-1), "github-app-token-6-revoke.json");
 });

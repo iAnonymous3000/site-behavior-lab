@@ -2082,7 +2082,7 @@ test("every provider authority reserves enough requests for its worst-case post-
     cloudflareR2WriterWorkerObservation: 183,
     cloudflareR2WriterPipelineObservation: 30,
     cloudflareCatalogObservation: 4,
-    githubAppCredential: 24,
+    githubAppCredential: 32,
     githubRunnerAdmin: 31
   });
   for (const requests of Object.values(STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF)) {
@@ -2095,7 +2095,7 @@ test("every provider authority reserves enough requests for its worst-case post-
     cloudflareTokenAdminToken: 99,
     cloudflareDeployHooksToken: 4,
     cloudflareObservationToken: 545,
-    githubAppCredential: 24,
+    githubAppCredential: 32,
     githubRunnerInstallationToken: 31
   });
   assert.equal(
