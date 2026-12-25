@@ -3,11 +3,11 @@
 // shapes, never a particular site's counts, consent choices or policy links.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { attemptRecord, attemptScanRequest, fidelityGate } from "./scanner-fidelity-response.mjs";
+import { collectFidelityAttempts, fidelityCheckpoint, fidelityGate } from "./scanner-fidelity-response.mjs";
 import { boundedInteger, censoredFamilyTally, scannerFidelitySitesOf, selectShard } from "./scanner-fidelity-study-lib.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -55,6 +55,14 @@ if (!["http:", "https:"].includes(base.protocol) || base.username || base.passwo
 const sitesBytes = readFileSync(path.resolve(rootDir, SITES_FILE));
 const allSites = scannerFidelitySitesOf(JSON.parse(sitesBytes.toString("utf8")));
 const sites = selectShard(allSites, SHARD_INDEX, SHARD_COUNT);
+for (const site of sites) {
+  if (!URL.canParse(site.url)) throw new Error("Invalid fidelity target URL.");
+  const target = new URL(site.url);
+  if (target.protocol !== "https:" || target.username || target.password || /[?#]/.test(site.url)) {
+    throw new Error("Use public HTTPS targets without credentials, query strings or fragments.");
+  }
+  site.url = target.href;
+}
 if (!sites.length || new Set(sites.map(({ url }) => url)).size !== sites.length) {
   throw new Error("The selected shard must contain distinct targets.");
 }
@@ -76,40 +84,39 @@ if (process.env.SITE_BEHAVIOR_LAB_SCHEMA_DIST_READY !== "1") {
     cwd: rootDir, stdio: "inherit"
   });
 }
-const { scanFidelityV3 } = createRequire(import.meta.url)(path.join(rootDir, "dist", "schema", "lib", "scanner-fidelity-v3.js"));
+const { checkFidelityScannerV3, scanFidelityV3 } = createRequire(import.meta.url)(path.join(rootDir, "dist", "schema", "lib", "scanner-fidelity-v3.js"));
 console.log(
   `Scanner fidelity v3: ${sites.length}/${allSites.length} targets, shard ${SHARD_INDEX + 1}/${SHARD_COUNT}, ` +
   `${REPETITIONS} repetition(s), mode=${MODE}, device=${DEVICE}, via ${base.origin}`
 );
 const attempts = [];
-const startedAt = new Date().toISOString();
-for (const site of sites) {
-  for (let repetition = 1; repetition <= REPETITIONS; repetition++) {
-    const result = await attemptScanRequest(() => scanFidelityV3({
-      origin: base.origin, url: site.url, mode: MODE, device: DEVICE, expectedBuildCommit: EXPECTED_BUILD_COMMIT
-    }));
-    const record = attemptRecord(site, repetition, result);
-    attempts.push(record);
-    console.log(`${record.outcome} ${site.url} repetition ${repetition} ${record.reason ?? ""}`);
-  }
-}
+const save = output ? fidelityCheckpoint(output) : null;
+const diagnostics = {
+  kind: "scanner-fidelity-v3", startedAt: new Date().toISOString(),
+  origin: base.origin, expectedBuildCommit: EXPECTED_BUILD_COMMIT,
+  sitesFileDigest: createHash("sha256").update(sitesBytes).digest("hex"),
+  shardIndex: SHARD_INDEX, shardCount: SHARD_COUNT, selectedTargets: sites.length,
+  mode: MODE, device: DEVICE, repetitions: REPETITIONS, attempts
+};
+const checkpoint = () => save?.({ ...diagnostics, incomplete: true, completedAt: null, gate: null });
+checkpoint();
+await checkFidelityScannerV3(base.origin, EXPECTED_BUILD_COMMIT);
+await collectFidelityAttempts(sites, REPETITIONS, site => scanFidelityV3({
+  origin: base.origin, url: site.url, mode: MODE, device: DEVICE, expectedBuildCommit: EXPECTED_BUILD_COMMIT
+}), record => {
+  attempts.push(record);
+  checkpoint();
+  console.log(`${record.outcome} target ${Math.ceil(attempts.length / REPETITIONS)} repetition ${record.repetition}`);
+});
 
 const gate = fidelityGate(attempts, sites.length, REPETITIONS, MIN_REPEATABLE_TARGETS);
 console.log(`${gate.answeredTargets}/${sites.length} targets answered, ${gate.repeatableTargets} eligible for repeats`);
 for (const [family, count] of censoredFamilyTally({ attempts })) {
   console.log(`${count}/${gate.answeredRuns} reports with partial or unavailable ${family}`);
 }
-if (output) {
-  const diagnostics = {
-    kind: "scanner-fidelity-v3",
-    startedAt, completedAt: new Date().toISOString(),
-    origin: base.origin, expectedBuildCommit: EXPECTED_BUILD_COMMIT,
-    sitesFileDigest: createHash("sha256").update(sitesBytes).digest("hex"),
-    shardIndex: SHARD_INDEX, shardCount: SHARD_COUNT, selectedTargets: sites.length,
-    mode: MODE, device: DEVICE, repetitions: REPETITIONS, attempts, gate
-  };
-  writeFileSync(output, `${JSON.stringify(diagnostics, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-  console.log(`Wrote private diagnostics to ${output}`);
+if (save) {
+  save({ ...diagnostics, incomplete: false, completedAt: new Date().toISOString(), gate });
+  console.log("Wrote private diagnostics.");
 }
 for (const reason of gate.reasons) console.error(`GATE FAIL ${reason}`);
 console.log(`Scanner fidelity ${gate.outcome}`);

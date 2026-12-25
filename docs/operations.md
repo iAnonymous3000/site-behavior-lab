@@ -404,9 +404,21 @@ clients. Run the driver and scanner at the same full Git SHA and set
 |---|---|
 | `SCANNER_FIDELITY_BASE_URL` | Scanner origin. Defaults to `http://127.0.0.1:3000`. |
 | `SCANNER_FIDELITY_MODE` | `single` (default), `shields` (Standard) or `gpc` |
+| `SCANNER_FIDELITY_SITES` | Path relative to the repository root or absolute. Use a JSON object such as `{"sites":[{"url":"https://example.org/","shape":"home"}]}` with distinct public HTTPS targets and no credentials, query strings or fragments. |
+| `SCANNER_FIDELITY_DEVICE` | `desktop` (default) or `mobile` |
+| `SCANNER_FIDELITY_SHARD_COUNT` | Number of shards, 1 through 32. Defaults to 1. |
+| `SCANNER_FIDELITY_SHARD_INDEX` | Zero-based number of the shard to run. Defaults to 0. |
 | `SCANNER_FIDELITY_REPETITIONS` | One to five repetitions. Defaults to one. |
 | `SCANNER_FIDELITY_MIN_REPEATABLE_TARGETS` | Minimum eligible targets for repeats |
 | `SCANNER_FIDELITY_OUTPUT` | Optional private, create-only diagnostics file outside `public/` |
+
+Use only targets you have permission to test for the selected repetitions.
+The driver verifies the deployment SHA, scanner contract and availability
+before the first visit. A refusal or failed load in any arm stops that site's
+repetitions. A scanner failure or broken invariant stops the panel. Remaining
+slots are recorded as `not-attempted`. When an output path is set, the driver
+reserves a new owner-only file and replaces it after every attempt. Treat
+`incomplete: true` as a checkpoint. Only a finished run has a gate decision.
 
 The default run visits [the test sites](../public/scanner-fidelity-sites.json)
 on desktop with consent observation and typing disabled. It checks

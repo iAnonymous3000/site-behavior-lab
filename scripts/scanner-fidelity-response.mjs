@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { closeSync, fsyncSync, linkSync, lstatSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { SWEEP_TARGET_FAILURE_CAUSES } from "./calibration-reliability-sweep-response-lib.mjs";
 import { isAnsweredOutcome, sanitizeAttemptReason } from "./scanner-fidelity-study-lib.mjs";
 
@@ -49,6 +51,60 @@ export function attemptRecord(site, repetition, result) {
   };
 }
 
+// Preserve the planned denominator. A negative visit stops repeats at that
+// site. A scanner failure or a broken invariant stops the whole run.
+export async function collectFidelityAttempts(sites, repetitions, scan, record) {
+  let stopped = false;
+  for (const site of sites) {
+    let reason = null;
+    for (let repetition = 1; repetition <= repetitions; repetition++) {
+      if (stopped || reason) {
+        record({ url: site.url, shape: site.shape, repetition, outcome: "not-attempted",
+          reason: stopped ? "scanner stopped" : reason, censoredFamilies: [], observation: null });
+        continue;
+      }
+      const result = await attemptScanRequest(() => scan(site));
+      const attempt = attemptRecord(site, repetition, result);
+      record(attempt);
+      if (attempt.outcome === "scan-failure") reason = "target refused the visit";
+      else if (attempt.outcome !== "pass") stopped = true;
+      else if (attempt.observation.loadOutcomes.some(load => load !== "ok")) reason = "visit did not load";
+    }
+  }
+}
+
+// Reserve a new private name before visiting. A stopped run leaves the
+// last complete JSON snapshot, never a truncated in-place rewrite.
+export function fidelityCheckpoint(output) {
+  let previous;
+  return snapshot => {
+    const temp = output + "." + randomBytes(12).toString("hex") + ".tmp";
+    const fd = openSync(temp, "wx", 0o600);
+    let moved = false;
+    try {
+      try {
+        writeFileSync(fd, JSON.stringify(snapshot, null, 2) + "\n");
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      const next = lstatSync(temp, { bigint: true });
+      if (previous) {
+        const current = lstatSync(output, { bigint: true });
+        if (current.dev !== previous.dev || current.ino !== previous.ino || current.mtimeNs !== previous.mtimeNs) {
+          throw new Error("Scanner fidelity diagnostics changed during the run.");
+        }
+        renameSync(temp, output);
+        moved = true;
+      } else {
+        linkSync(temp, output);
+      }
+      previous = next;
+    } finally {
+      if (!moved) unlinkSync(temp);
+    }
+  };
+}
 // This counts eligible repeats only. V3 reports have neither the old A/A
 // runtime fingerprints nor its metric definitions, so never mint an A/A ledger.
 export function fidelityGate(attempts, selectedTargets, repetitions, minimumRepeatableTargets) {
@@ -80,6 +136,7 @@ export function fidelityGate(attempts, selectedTargets, repetitions, minimumRepe
   if (repeatableTargets < minimumRepeatableTargets) reasons.push(`needed ${minimumRepeatableTargets} repeatable targets`);
   return {
     answeredRuns: answered.length, answeredTargets, minimumAnsweringTargets, repeatableTargets, minimumRepeatableTargets,
+    notAttempted: attempts.filter(attempt => attempt.outcome === "not-attempted").length,
     outcome: reasons.length ? "fail" : "pass", reasons
   };
 }

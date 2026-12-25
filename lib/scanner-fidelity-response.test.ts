@@ -5,7 +5,10 @@ import { test } from "node:test";
 
 import { adblockListMeta } from "./adblock-engine";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "./legacy-methodology";
-import { scanFidelityV3 } from "./scanner-fidelity-v3";
+import { checkFidelityScannerV3, scanFidelityV3 } from "./scanner-fidelity-v3";
+import { LIVE_SCAN_CONTRACT_V3 } from "./v3/live-contract";
+import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fixtureReceiptV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
@@ -13,6 +16,7 @@ import { toPublicScanReportV3 } from "./v3/public-report";
 import { buildArmSummaryV3, buildComparisonDeltaV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 
+type Site = { url: string; shape: string };
 type Scan = Awaited<ReturnType<typeof scanFidelityV3>>;
 type Mode = Parameters<typeof scanFidelityV3>[0]["mode"];
 type Tagged =
@@ -22,7 +26,10 @@ type Tagged =
 const nativeImport = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<any>;
 const helpers = nativeImport(pathToFileURL(path.join(process.cwd(), "scripts/scanner-fidelity-response.mjs")).href) as Promise<{
   attemptScanRequest(scan: () => Promise<Scan>): Promise<Tagged>;
-  attemptRecord(site: { url: string; shape: string }, repetition: number, result: Tagged): Record<string, unknown>;
+  attemptRecord(site: Site, repetition: number, result: Tagged): Record<string, unknown>;
+  collectFidelityAttempts(sites: Site[], repetitions: number, scan: (input: Site) => Promise<Scan>,
+    record: (row: Record<string, unknown>) => void): Promise<void>;
+  fidelityCheckpoint(output: string): (snapshot: unknown) => void;
   fidelityGate(attempts: unknown[], targets: number, repetitions: number, minimum: number): {
     outcome: string; answeredTargets: number; repeatableTargets: number;
   };
@@ -219,6 +226,7 @@ test("a failed visit is an answered report, distinct from a target refusal", asy
   const result = await evaluate(failed);
   assert.deepEqual(result.evaluation.failures, []);
   assert.equal(result.evaluation.observation.requestComplete, false);
+  assert.deepEqual(result.evaluation.observation.loadOutcomes, ["http-error"]);
   const misleading = await evaluate(failed, { description: "Site Behavior Lab multi-arm report for shop.example: 1 third-party domains." });
   assert.match(misleading.evaluation.failures.join(), /rendered/);
   failed.leadArm.probes.storage = { status: "complete" };
@@ -429,4 +437,68 @@ test("target refusals alone can use the coverage allowance, repeated observation
   assert.equal(fidelityGate([pass, second], 1, 2, 1).outcome, "fail");
   answer.evaluation.failures.push("wrong count");
   assert.equal(fidelityGate([attemptRecord(site, 1, answer)], 1, 1, 0).outcome, "fail");
+});
+
+test("fidelity preflight only accepts ready health from the exact deployment and contract", async () => {
+  const health = { deployment: base.expectedBuildCommit, ok: true, scansAvailable: true, liveScan: LIVE_SCAN_CONTRACT_V3 };
+  const run = (response: Response) => checkFidelityScannerV3(base.origin, base.expectedBuildCommit, async (url, init) => {
+    assert.equal(url, base.origin + "/api/health");
+    assert.equal(init?.redirect, "error");
+    assert.equal(init?.cache, "no-store");
+    return response;
+  });
+  await run(Response.json(health));
+  for (const change of [{ deployment: "b".repeat(40) }, { ok: false }, { scansAvailable: false }, { liveScan: {} }]) {
+    await assert.rejects(run(Response.json({ ...health, ...change })), /No visits started/);
+  }
+  await assert.rejects(run(Response.json(health, { status: 503 })));
+  await assert.rejects(run(new Response("x".repeat(70_000))));
+});
+
+test("a refusal or any failed arm stops repeats, preserving the planned denominator", async () => {
+  const { collectFidelityAttempts, fidelityGate } = await helpers;
+  const { SWEEP_TARGET_FAILURE_CAUSES } = await sweepCauses;
+  const sites = ["refused", "failed", "broken", "later"].map(shape => ({ url: "https://" + shape + ".example/", shape }));
+  const calls: string[] = [];
+  const rows: Record<string, unknown>[] = [];
+  const answer = await evaluate(fixture("gpc"), { mode: "gpc" });
+  answer.evaluation.observation.loadOutcomes[1] = "http-error";
+  answer.evaluation.observation.requestComplete = false;
+  await collectFidelityAttempts(sites, 3, async site => {
+    calls.push(site.shape);
+    if (site.shape === "refused") return scanFidelityV3({ ...base, mode: "single",
+      fetchImpl: async () => refusal(502, SWEEP_TARGET_FAILURE_CAUSES[0]) });
+    if (site.shape === "failed") return answer;
+    throw new Error("scanner unavailable");
+  }, row => rows.push(row));
+  assert.deepEqual(calls, ["refused", "failed", "broken"]);
+  assert.deepEqual(rows.map(r => r.outcome), [
+    "scan-failure", "not-attempted", "not-attempted",
+    "pass", "not-attempted", "not-attempted",
+    "scanner-failure", "not-attempted", "not-attempted",
+    "not-attempted", "not-attempted", "not-attempted"
+  ]);
+  const gate = fidelityGate(rows, sites.length, 3, 0);
+  assert.equal(gate.outcome, "fail");
+  assert.equal(gate.answeredTargets, 1);
+  assert.equal(gate.repeatableTargets, 0);
+});
+
+test("progress survives interruption and does not overwrite a competing diagnostics file", async t => {
+  const { fidelityCheckpoint } = await helpers;
+  const dir = mkdtempSync(path.join(tmpdir(), "sbl-fidelity-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "progress.json");
+  const save = fidelityCheckpoint(file);
+  save({ incomplete: true, attempts: [] });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.throws(() => fidelityCheckpoint(file)({}), { code: "EEXIST" });
+  const progress = { incomplete: true, attempts: [{ outcome: "scan-failure" }] };
+  save(progress);
+  const moved = file + ".moved";
+  renameSync(file, moved);
+  writeFileSync(file, "other", { flag: "wx" });
+  assert.throws(() => save({ incomplete: false }), /changed/);
+  assert.deepEqual(JSON.parse(readFileSync(moved, "utf8")), progress);
+  assert.equal(readFileSync(file, "utf8"), "other");
 });

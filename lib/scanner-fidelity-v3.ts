@@ -9,6 +9,7 @@ import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "./legacy-m
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "./report-resource-limits";
 import { ScanRequestError } from "./scan-client-orchestration";
 import { submitV3RuntimeScan } from "./v3/client-scan";
+import { LIVE_SCAN_CONTRACT_V3 } from "./v3/live-contract";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { assertNoUnredactedSecretsV3, redactUrlV3 } from "./v3/redaction";
@@ -189,6 +190,7 @@ function checkReport(report: ScanReportV3, options: Options, started: number) {
     observation: {
       reportId: report.reportId,
       producerDigest: publicReportDigest(provenance),
+      loadOutcomes: arms.map(arm => arm.loadOutcome),
       // A repeatable visit requires the same opportunity to trigger requests.
       requestComplete: arms.every((arm) =>
         arm.loadOutcome === "ok" && arm.probes.network.status === "complete" &&
@@ -196,6 +198,22 @@ function checkReport(report: ScanReportV3, options: Options, started: number) {
       )
     }
   };
+}
+
+/** Bind the driver to the expected deployment before it schedules any visits. */
+export async function checkFidelityScannerV3(origin: string, expected: string, fetchImpl = fetch) {
+  const { payload } = await fetchJsonResponseWithPolicy(origin + "/api/health", {
+    cache: "no-store", redirect: "error", credentials: "omit"
+  }, {
+    label: "Fidelity scanner health", maxBytes: 64 * 1024, operationTimeoutMs: 10_000, fetchImpl,
+    acceptResponse: response => response.status === 200
+  });
+  if (!payload || typeof payload !== "object" ||
+      !("deployment" in payload) || payload.deployment !== expected || !/^[a-f0-9]{40}$/.test(expected) ||
+      !("ok" in payload) || payload.ok !== true || !("scansAvailable" in payload) || payload.scansAvailable !== true ||
+      !("liveScan" in payload) || !isDeepStrictEqual(payload.liveScan, LIVE_SCAN_CONTRACT_V3)) {
+    throw new Error("Scanner deployment, readiness or live scan contract mismatch. No visits started.");
+  }
 }
 
 /** Exercise the same bounded submission and schema validator as the public UI. */
