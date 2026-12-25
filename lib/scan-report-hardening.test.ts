@@ -372,6 +372,14 @@ test("v1 rejects impossible Shields measurements while retaining valid block-sim
   });
   assert.equal(readStoredScanReport(simulation).ok, true);
 
+  const disabled = structuredClone(simulation);
+  if (disabled.reportType === "comparison") throw new Error("expected single fixture");
+  assert.ok(disabled.conditions.adblock);
+  disabled.conditions.adblock.active = false;
+  const inactive = readStoredScanReport(disabled);
+  assert.equal(inactive.ok, false);
+  assert.ok(inactive.violations?.some(issue => issue.includes("without an active adblock engine")));
+
   const maximumSimulation = structuredClone(simulation);
   if (maximumSimulation.reportType === "comparison") throw new Error("expected single fixture");
   maximumSimulation.summary.shieldsBlockedRequests = COMPARISON_REQUEST_CAP;

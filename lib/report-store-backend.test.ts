@@ -65,9 +65,17 @@ test("filesystem report and sidecar reads reject objects beyond their shared ser
   );
 });
 
-test("filesystem retention reads treat invalid UTF-8, duplicate keys, and oversized metadata as absent", async () => {
+test("filesystem retention reads reject malformed dates, invalid UTF-8, duplicate keys and oversized metadata", async () => {
   const backend = createFilesystemReportStoreBackend();
   await writeFile(reportPath(), "{}\n");
+  for (const metadata of [
+    { ...RETENTION, createdAt: "invalid" },
+    { createdAt: RETENTION.expiresAt, expiresAt: RETENTION.createdAt },
+    { ...RETENTION, expiresAt: RETENTION.expiresAt.replace(".000Z", "Z") }
+  ]) {
+    await writeFile(retentionPath(), JSON.stringify(metadata));
+    assert.equal((await backend.read(ID))?.retention, null);
+  }
 
   await writeFile(retentionPath(), new Uint8Array([0x7b, 0x22, 0xc3, 0x28, 0x22, 0x7d]));
   assert.equal((await backend.read(ID))?.retention, null);

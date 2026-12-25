@@ -9,6 +9,9 @@ test("timeline buckets an adversarial request collection into a fixed DOM budget
   assert.equal(model.maxTime, 49_999);
   assert.ok(model.marks.length <= 3 * REQUEST_TIMELINE_MARK_LIMIT);
   assert.equal(model.marks.some((mark) => mark.role === "tracker"), true);
+  assert.equal(model.marks[0].xRatio, 0);
+  assert.ok(model.marks.at(-1)!.xRatio > 0.95);
+  assert.ok(model.marks.every((mark, i) => !i || mark.xRatio >= model.marks[i - 1].xRatio));
 });
 
 test("overlapping rows keep an independent mark in every lane even above the limit", () => {
@@ -22,6 +25,7 @@ test("timeline retains every ordinary request below the render budget", () => {
   const model = buildRequestTimelineModel([request(1, 0), request(2, 10)]);
   assert.equal(model.maxTime, 10);
   assert.equal(model.marks.length, 2);
+  assert.deepEqual(model.marks.map(mark => mark.xRatio), [0, 1]);
 });
 
 function request(id: number, startedAtMs: number): NetworkRequestRecord {

@@ -426,6 +426,7 @@ test("a page that will not close still condemns the browser", async () => {
   // the browser, and keeping it would leak a running pdf() onto the next render.
   const id = `20260101-${"b".repeat(31)}2`;
   let closedBrowsers = 0;
+  const memoAtClose: ReturnType<typeof memoizedRenderBrowserForTests>[] = [];
   const stuck = {
     async newPage() {
       return {
@@ -440,6 +441,7 @@ test("a page that will not close still condemns the browser", async () => {
       };
     },
     close: async () => {
+      memoAtClose.push(memoizedRenderBrowserForTests());
       closedBrowsers += 1;
     },
     on() {},
@@ -454,6 +456,7 @@ test("a page that will not close still condemns the browser", async () => {
   await new Promise((resolve) => setTimeout(resolve, 200));
 
   assert.equal(closedBrowsers, 1, "a page that cannot be closed must cost the browser");
+  assert.deepEqual(memoAtClose, [null], "a new render must not reuse a closing browser");
   assert.equal(memoizedRenderBrowserForTests(), null, "and the memo must be evicted with it");
   seedRenderBrowserForTests(null);
 });

@@ -84,6 +84,14 @@ function backendWith(responses: (Response | Error)[], overrides: Partial<R2Repor
   return { backend, requests: recorder.requests, sleeps };
 }
 
+test("the default R2 signer scopes a write to the auto region and S3", async () => {
+  const { fetch, requests } = recordingFetch([new Response(null, { status: 200 })]);
+  const backend = createR2ReportStoreBackend(CONFIG, { fetch });
+  await backend.write(VALID_ID, "{}\n", RETENTION);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].headers.authorization, /^AWS4-HMAC-SHA256 Credential=ak\/\d{8}\/auto\/s3\/aws4_request,/);
+});
+
 test("R2 write issues a create-only PUT to the prefixed key", async () => {
   const { backend, requests } = backendWith([new Response(null, { status: 200 })]);
   await backend.write(VALID_ID, "{}\n", RETENTION);
@@ -528,8 +536,18 @@ test("R2 read returns contents and immutable retention metadata", async () => {
 });
 
 test("R2 read treats missing or malformed custom retention metadata as unknown", async () => {
-  const { backend } = backendWith([new Response("REPORT-JSON", { status: 200 })]);
-  assert.equal((await backend.read(VALID_ID))?.retention, null);
+  for (const metadata of [
+    null,
+    { ...RETENTION, createdAt: "invalid" },
+    { createdAt: RETENTION.expiresAt, expiresAt: RETENTION.createdAt },
+    { ...RETENTION, expiresAt: RETENTION.expiresAt.replace(".000Z", "Z") }
+  ]) {
+    const headers = metadata && {
+      "x-amz-meta-created-at": metadata.createdAt, "x-amz-meta-expires-at": metadata.expiresAt
+    };
+    const { backend } = backendWith([new Response("REPORT-JSON", { headers: headers ?? {} })]);
+    assert.equal((await backend.read(VALID_ID))?.retention, null);
+  }
 });
 
 test("R2 report, sidecar, and list reads enforce operation-specific decompressed byte caps", async () => {
