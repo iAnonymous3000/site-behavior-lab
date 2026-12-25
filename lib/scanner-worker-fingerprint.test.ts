@@ -776,8 +776,9 @@ test("a shared worker that ends at once before the attacher reaches it has its o
     ["fingerprinting", 0, "dropped", 1],
     ["fingerprinting", consentPhase.phaseId, "dropped", 1]
   ]);
-  assert.deepEqual([consent.accounting.lines.workerRealm, consent.accounting.losses],
-    [false, [[consentPhase.phaseId, "dropped", 1]]]);
+  assert.deepEqual(consent.accounting.lines, { frame: true, listener: false, workerRealm: false });
+  assert.deepEqual(consent.accounting.losses, [[0, "dropped", 1]],
+    "the page removed the creator frame during passive load, before the consent click");
   assert.deepEqual(
     consent.accounting.detector,
     { version: consent.accounting.detector.version, status: "partial", reason: "scan-failed", phaseId: consentPhase.phaseId }
@@ -1499,8 +1500,9 @@ test("a consent click that leaves the site after a readable but incomplete passi
  * before the click, and the click leaves the site, so the state is unread and
  * the final read is the passive one's stand-in, which counts none: only the
  * passive read's count can carry the line, and it must, since r2 records that
- * read's loss under the line's own detail. The passive read's frame is read,
- * so its canvas readback publishes at its phase and the detector is partial.
+ * read's loss under the line's own detail. The creator frame has already
+ * gone at the passive read. The main frame's canvas readback survives and
+ * publishes at its own phase, with a partial detector.
  */
 test("a consent click that leaves the site after a shared worker ended at once keeps the line from the read before the click", { timeout: 180_000 }, async (t) => {
   withConsentVerification(t);
@@ -1546,7 +1548,8 @@ test("a consent click that leaves the site after a shared worker ended at once k
   assert.equal(result.warnings.includes(CONSENT_INTERACTION_LEFT_SUBJECT_WARNING), true, "the click must leave the recorded site");
   assert.deepEqual(accounting.sharedEndedLines, [fingerprintSharedWorkersEndedAtOnceWarning(1)]);
   assert.deepEqual(accounting.sharedEndedLosses, [["fingerprinting", 0, "dropped", 1]], "the passive read's loss, at its phase");
-  assert.deepEqual(accounting.losses, [[consentPhase.phaseId, "dropped", 1]], "the lost state's own loss");
+  assert.deepEqual(accounting.losses, [[0, "dropped", 1], [consentPhase.phaseId, "dropped", 1]],
+    "losing the creator frame and leaving the site are separate losses on opposite sides of the click");
   assert.deepEqual(accounting.lines.workerRealm, false);
   assert.deepEqual(accounting.detector, {
     version: DETECTOR_VERSIONS["fingerprint-heuristics"],
