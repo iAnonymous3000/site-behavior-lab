@@ -76,6 +76,29 @@ async function visit(url: string, file: string, mode: ExecutionMode, fixture?: A
   return { receipt, failure: "scan-failed" };
 }
 
+type VisitOutcome = Pick<ScanReportV3["leadArm"], "httpStatus" | "loadOutcome">;
+
+/** A refusal consumes one attempt. Do not contact this site again or
+ * manufacture failures for the remaining planned slots. */
+export async function runPlannedSlots(
+  mode: ExecutionMode,
+  sites: number,
+  attempt: (slot: number, index: number) => Promise<VisitOutcome | undefined>
+) {
+  const stopped = new Set<number>();
+  for (let slot = 1; slot <= sites * 3; slot++) {
+    const index = siteIndex(slot, sites, mode);
+    if (stopped.has(index)) {
+      console.error(`Leaving slot ${slot} missing after an earlier refusal`);
+      continue;
+    }
+    const arm = await attempt(slot, index);
+    if (mode === "rehearsal" || !arm) continue;
+    if ([401, 403, 429, 451].includes(arm.httpStatus ?? 0) ||
+        arm.loadOutcome === "bot-wall" || arm.loadOutcome === "consent-wall") stopped.add(index);
+  }
+}
+
 function audit(directory: string) {
   const read = (file: string) => readFileSync(path.join(directory, file));
   const audit = auditAttemptLedger(read("plan.json"), read("ledger.json"), read);
@@ -203,13 +226,7 @@ export async function runFieldwork(args: string[]) {
     persist();
     console.error(`${mode}: ${directory}`);
     const finished = new Map<number, number>();
-    const stopped = new Set<number>();
-    for (let slot = 1; slot <= plan.targets.length * 3; slot++) {
-      const index = siteIndex(slot, plan.targets.length, mode);
-      if (stopped.has(index)) {
-        console.error(`Leaving slot ${slot} missing after an earlier refusal`);
-        continue;
-      }
+    await runPlannedSlots(mode, plan.targets.length, async (slot, index) => {
       const key = mode === "examples" ? index : 0;
       const earliest = (finished.get(key) ?? 0) + spacingMs[mode];
       while (Date.now() < earliest) await sleep(earliest - Date.now() + 1);
@@ -218,11 +235,6 @@ export async function runFieldwork(args: string[]) {
       const { receipt, report } = result;
       finished.set(key, receipt.finishedMs);
       if (report) {
-        // Respect a refusal. Leave later slots missing, without retries
-        // or counting an unattempted visit as another observed refusal.
-        const { httpStatus, loadOutcome } = report.leadArm;
-        if (mode === "examples" && ([401, 403, 429, 451].includes(httpStatus ?? 0) ||
-            loadOutcome === "bot-wall" || loadOutcome === "consent-wall")) stopped.add(index);
         const reportId = report.reportId;
         writeNew(path.join(directory, "reports", reportId + ".json"), result.bytes);
         attempts.push({ slot, receipt, reportId, sha256: sha256(result.bytes) });
@@ -231,7 +243,8 @@ export async function runFieldwork(args: string[]) {
       }
       persist();
       console.error(`Recorded slot ${slot} of ${plan.targets.length * 3}`);
-    }
+      return report?.leadArm;
+    });
     audit(directory);
   } finally {
     fixture.close();

@@ -21,6 +21,8 @@ decision or a population estimate.
    profile. Log actual times, process and storage checks, and deviations
    separately. Stop after the 30 slots. Keep failures, missing visits and
    partial reports in their original positions. Never substitute a retry.
+   After HTTP 401, 403, 429 or 451, a bot wall or a consent wall, leave
+   later slots for that site missing. Count only the attempt that ran.
 3. Run the offline ledger. If any visit finishes outside its planned
    registrable domain, retain the slot and exclude that site's triplet.
    Report the eligible count out of ten and every exclusion. For each

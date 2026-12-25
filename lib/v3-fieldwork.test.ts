@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { auditAttemptLedger, exampleSnapshot, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
 import { confirmBrowserExit } from "../research/v3-fieldwork/acquire";
-import { runFieldwork } from "../research/v3-fieldwork/run";
+import { runFieldwork, runPlannedSlots } from "../research/v3-fieldwork/run";
 import { auditV3Coverage, families, visitIdentity } from "./v3/measurement-coverage";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { storedReportV3Digest } from "./v3/redaction";
@@ -49,6 +49,25 @@ function bundle(visits: ScanReportV3[]) {
   const run = () => auditV3Coverage(Buffer.from(JSON.stringify({ schemaVersion: 1, reports })), file => files.get(file)!);
   return { files, reports, run };
 }
+
+test("a refusal stops only the affected fieldwork site and keeps later slot numbers intact", async () => {
+  const refusals = [
+    ...[401, 403, 429, 451].map(httpStatus => ({ httpStatus, loadOutcome: "http-error" as const })),
+    { httpStatus: 200, loadOutcome: "consent-wall" as const },
+    { httpStatus: 200, loadOutcome: "bot-wall" as const }
+  ];
+  for (const mode of ["pilot", "examples", "rehearsal"] as const) {
+    const slots: number[] = [];
+    await runPlannedSlots(mode, 8, async (slot, index) => {
+      slots.push(slot);
+      if (index === 6) return undefined;
+      return refusals[index] ?? { httpStatus: 200, loadOutcome: "ok" };
+    });
+    assert.deepEqual(slots, mode === "rehearsal" ? Array.from({ length: 24 }, (_, i) => i + 1)
+      : mode === "pilot" ? [1, 4, 7, 10, 13, 16, 19, 20, 21, 22, 23, 24]
+      : [1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 23, 24]);
+  }
+});
 
 test("published typing coverage follows the test configuration even when no typing evidence was available", () => {
   for (const activeInputProbe of [false, true]) {

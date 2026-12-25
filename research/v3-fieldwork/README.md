@@ -51,6 +51,15 @@ the published data. Later rotations can change every count below.
 | CNAME | 20 | 7 | 0 | 0 | 20 |
 | Policy | 17 | 0 | 10 | 0 | 14 |
 
+The last column uses the original reader at `231c1b69`. On the same
+v1.0.0 files the reader at `2a9aecf5` gives **19, 4, 19, 26, 21, 19, 9**
+in table order. It excludes unverified documents and policy reads.
+The reader at `7b6d567a` gives **19, 4, 16, 0, 21, 19, 9**. It also
+qualifies incomplete event evidence and cannot confirm the full consent
+search on these older recordings. Zero eligible consent baselines says
+nothing about how many pages displayed controls. The recorded probe
+statuses are identical under all three readers.
+
 Probe completion alone can overstate coverage. Three visits with complete
 policy probes lacked the network and CNAME coverage needed to compare the
 policy with observed contacts. The JSON lists each excluded report ID and
@@ -234,7 +243,9 @@ cmp "$work/summary.json" research/v3-fieldwork/examples-2026-12-17.json
 
 Only use this mode for the [proposed pilot](PILOT.md) after the operator
 has obtained permission for the full baseline including typing and policy
-retrieval. Fix the study conditions, target permissions, stop rules and
+retrieval. After HTTP 401, 403, 429 or 451, a bot wall or a consent wall,
+leave later slots for that site missing. Keep the refusal and do not retry.
+Fix the study conditions, target permissions, stop rules and
 analysis before collection. Use a clean Git checkout. Keep an ordered JSON
 array of ten distinct, permitted public HTTPS homepage URLs on the standard
 port in `$work/targets.json`. Exclude development cases. Before starting a
