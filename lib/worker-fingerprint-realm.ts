@@ -377,9 +377,9 @@ type WorkerRealmRecord = {
 };
 
 /**
- * What the readout's kernels read of a worker's record, and all they read. They
- * are pure, so lib/fv-worker-readout.test.ts walks them over every state a record
- * can hold, and the readout's own effects (a slot, a barrier) stay in the class.
+ * The readout uses these fields of the worker record. The historical
+ * readout suite was removed in 9fb380e7. Worker installation and
+ * readout cases remain in lib/worker-fingerprint-realm.test.ts.
  */
 export type WorkerRealmView = Pick<
   WorkerRealmRecord,

@@ -7,7 +7,6 @@ import { requireIndex } from "./source-markers";
 import {
   formatScanRetryWait,
   isScanFailureCause,
-  scanFailureNotice,
   scanFailureText,
   type ScanFailureCause
 } from "./scan-failure-causes";
@@ -79,7 +78,7 @@ function producerDeclaredCauses(): Set<string> {
 
 test("every declared cause has reader-facing words", () => {
   for (const cause of ALL_CAUSES) {
-    const notice = scanFailureNotice(cause);
+    const notice = scanFailureText(cause, "fallback");
     assert.ok(notice.message.length > 0, `${cause} needs a message`);
     assert.equal(typeof notice.retryable, "boolean");
   }
@@ -129,7 +128,7 @@ test("a host-lookup timeout is never told to the visitor as a bad or dead addres
   // stalled lookup inside the scanner both produce. The notice may say what
   // happened and offer a retry; it may not say the address is private,
   // unresolvable, or down, because nothing established that.
-  const notice = scanFailureNotice("host-lookup-timeout");
+  const notice = scanFailureText("host-lookup-timeout", "fallback");
   const words = `${notice.message} ${notice.action ?? ""}`;
   assert.doesNotMatch(words, /only visits public web pages|site may be down|does not exist|doesn't exist|could not be resolved|not resolve/i);
   assert.match(notice.message, /took too long/);
@@ -141,7 +140,7 @@ test("a page load the scanner attributes to the site names the site, never the a
   // Declared only when the scanner attributes the failure to the site, so the
   // notice may name the site. It must not call the address private, invalid
   // or unresolvable, and the same visit can succeed later.
-  const notice = scanFailureNotice("page-load-failed");
+  const notice = scanFailureText("page-load-failed", "fallback");
   const words = `${notice.message} ${notice.action ?? ""}`;
   assert.match(notice.message, /load the page from the site/);
   assert.doesNotMatch(words, /only visits public web pages|doesn't look like|not a scannable|could not be resolved/i);
@@ -151,7 +150,7 @@ test("a page load the scanner attributes to the site names the site, never the a
 test("a page that answers with a download is the site's answer, with no retry advice and no blame", () => {
   // The same address gives the same file every time, so telling the visitor
   // to try again cannot help, and nothing failed or refused.
-  const notice = scanFailureNotice("page-is-download");
+  const notice = scanFailureText("page-is-download", "fallback");
   const words = `${notice.message} ${notice.action ?? ""}`;
   assert.match(notice.message, /file to download, such as a PDF/);
   assert.doesNotMatch(words, /try again|shortly|later|\bdown\b|refus|block|could not be resolved|only visits public web pages/i);
@@ -161,18 +160,18 @@ test("a page that answers with a download is the site's answer, with no retry ad
 test("a subject refusal keeps the instruction its server message carried", () => {
   // A declared cause replaces the server's sentence with this notice, so the
   // instruction the gate's own message gave must survive in the notice.
-  const suffix = scanFailureNotice("public-suffix-target");
+  const suffix = scanFailureText("public-suffix-target", "fallback");
   assert.match(suffix.message, /registry boundary/);
   assert.match(suffix.action ?? "", /example\.github\.io/);
   assert.equal(suffix.retryable, false);
 
-  const tenant = scanFailureNotice("generalized-tenant-target");
+  const tenant = scanFailureText("generalized-tenant-target", "fallback");
   assert.match(tenant.message, /network address, timestamp, or one-time token/);
   assert.match(tenant.action ?? "", /stable address/);
   assert.equal(tenant.retryable, false);
 
   // A ceiling the scanner declines to verify, not a lookup that failed.
-  const fanout = scanFailureNotice("address-fanout-target");
+  const fanout = scanFailureText("address-fanout-target", "fallback");
   assert.match(fanout.message, /more addresses than the scanner will check/);
   assert.doesNotMatch(fanout.message, /could not be resolved|not resolve/i);
   assert.equal(fanout.action, null);
@@ -183,7 +182,7 @@ test("a subject no report can name is refused without blaming the site or callin
   // Usually reached by a redirect the site sends, after a visit, so the
   // notice says a visit happened and nothing was published, and never that
   // the address is malformed, private, unreachable or down.
-  const notice = scanFailureNotice("unnameable-subject-target");
+  const notice = scanFailureText("unnameable-subject-target", "fallback");
   const words = `${notice.message} ${notice.action ?? ""}`;
   assert.match(notice.message, /was visited/);
   assert.match(notice.message, /No report was published/);
@@ -196,7 +195,7 @@ test("a report the scanner would not publish is the scanner's limit, not the vis
   // own check that redacting it again changes nothing, so it was not saved.
   // That is page content meeting a scanner limit: the notice blames neither
   // the address nor the site, and says nothing was published.
-  const notice = scanFailureNotice("report-redaction-unstable");
+  const notice = scanFailureText("report-redaction-unstable", "fallback");
   const words = `${notice.message} ${notice.action ?? ""}`;
   assert.match(notice.message, /not published/);
   assert.match(notice.message, /not a problem with the address you gave it/);
@@ -205,7 +204,7 @@ test("a report the scanner would not publish is the scanner's limit, not the vis
 });
 
 test("a failed challenge tells the visitor to solve it again", () => {
-  const notice = scanFailureNotice("challenge-required");
+  const notice = scanFailureText("challenge-required", "fallback");
   assert.match(notice.action ?? "", /plan the visit again and solve the new check/i);
   assert.equal(notice.retryable, true);
 });
@@ -288,7 +287,7 @@ test("a scanner quota refusal states the producer's wait, or nothing it cannot k
   // fired, and may not promise a short wait unless the producer sent one. A
   // limit can also refuse before the address is read, so it passes no verdict
   // on the address either.
-  const quota = scanFailureNotice("request-limit");
+  const quota = scanFailureText("request-limit", "fallback");
   const words = `${quota.message} ${quota.action ?? ""}`;
   assert.doesNotMatch(words, /you('ve| have) run|short window|a moment|the site|nothing is wrong/i);
   assert.equal(quota.action, "Try again later.");
@@ -318,7 +317,7 @@ test("a scanner quota refusal states the producer's wait, or nothing it cannot k
   // The wait belongs to this cause only.
   assert.equal(
     scanFailureText("scanner-busy", "raw", { retryAfterSeconds: 30 }).action,
-    scanFailureNotice("scanner-busy").action
+    scanFailureText("scanner-busy", "fallback").action
   );
 });
 

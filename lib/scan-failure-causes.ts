@@ -268,10 +268,6 @@ export function isScanFailureCause(value: unknown): value is ScanFailureCause {
   return typeof value === "string" && CAUSES.has(value);
 }
 
-export function scanFailureNotice(cause: ScanFailureCause): ScanFailureNotice {
-  return NOTICES[cause];
-}
-
 /** The longest wait any quota window can produce: one day. */
 export const MAX_SCAN_RETRY_WAIT_SECONDS = 86_400;
 

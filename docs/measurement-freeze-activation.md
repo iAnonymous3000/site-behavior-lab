@@ -3,7 +3,8 @@
 > **December 25, 2026 update.** The August 2026 window lapsed. The
 > [August 23 decision](measurement-freeze-schedule-decision.md) deferred
 > activation. Select a new candidate window and restore the required
-> workflows before using this historical procedure.
+> workflows before using this historical procedure. The 2026-09-06
+> deadline has passed. The capture script needs new cycle dates.
 
 > **Removed workflows.** `.github/workflows/activate-measurement-freeze.yml` and `.github/workflows/scan-featured.yml` were deleted in commits `2bffb6d1` and `90e4556b`. The activation ceremony below cannot be dispatched until they are restored. The capture and validation scripts it names are still in the tree.
 

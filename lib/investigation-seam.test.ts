@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
@@ -536,7 +535,7 @@ test("the v1 public projector refuses a seam visit's result and every copy of on
     assert.throws(() => toPublicScanReportV1(result), isRefusal, what);
     assert.throws(() => toPublicScanReportV1(createGpcComparisonReport(result, clean)), isRefusal, `${what}, as the baseline`);
     assert.throws(() => toPublicScanReportV1(createGpcComparisonReport(clean, result)), isRefusal, `${what}, as the variant`);
-    // The boundary every download, the publish CLI and both acquirers
+    // The export boundary that downloads and acquirers
     // serialize through, handed a loaded v1 report that is one.
     const loaded = { source: "v1", wire: result, view: {} } as unknown as LoadedReport;
     assert.throws(() => publicWireForExportOrPersistence(loaded), isRefusal, `${what}, at the export boundary`);
@@ -546,6 +545,18 @@ test("the v1 public projector refuses a seam visit's result and every copy of on
   assert.equal(isSeamVisit(projected), false);
   assert.doesNotThrow(() => prepareScanReportBundle(projected));
   assert.deepEqual(publicWireForExportOrPersistence({ source: "v1", wire: clean, view: {} } as unknown as LoadedReport), projected);
+});
+
+test("a serialized comparison cannot export a seam visit in either arm", () => {
+  const clean = cleanEnvelope().result;
+  const marked = seamEnvelope().envelope.result;
+  const exportPair = (left: ScanResult, right: ScanResult) => {
+    const wire = JSON.parse(JSON.stringify(createGpcComparisonReport(left, right)));
+    return publicWireForExportOrPersistence({ source: "v1", wire, view: {} } as unknown as LoadedReport);
+  };
+  assert.throws(() => exportPair(clean, marked), isRefusal);
+  assert.throws(() => exportPair(marked, clean), isRefusal);
+  assert.deepEqual(exportPair(clean, clean), toPublicScanReportV1(createGpcComparisonReport(clean, clean)));
 });
 
 test("both readers decline a payload that carries the mark, also inside a job envelope and on an arm, and neither throws", async () => {
@@ -817,34 +828,4 @@ test("the report store answers unreadable for a stored report that gained the ke
   } finally {
     rmSync(storeDir, { recursive: true, force: true });
   }
-});
-
-test("the publish CLI refuses a JSON copy of a seam visit's result, exits non-zero and writes nothing", () => {
-  const { envelope } = seamEnvelope();
-  const cli = path.join(__dirname, "publish-scan-report-cli.js");
-  const publish = (input: unknown): { status: number | null; stderr: string; written: string[] } => {
-    const dir = mkdtempSync(path.join(tmpdir(), "sbl-seam-publish-"));
-    try {
-      const inputPath = path.join(dir, "input.json");
-      const outDir = path.join(dir, "out");
-      writeFileSync(inputPath, JSON.stringify(input, null, 2));
-      const run = spawnSync(process.execPath, [cli, inputPath, path.join(outDir, `${REPORT_ID}.json`), REPORT_ID], { encoding: "utf8" });
-      return { status: run.status, stderr: run.stderr, written: existsSync(outDir) ? readdirSync(outDir) : [] };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
-  for (const [what, input] of [
-    ["a JSON copy of the result", envelope.result],
-    ["the copy in a finished job's envelope", { status: "succeeded", jobId: "job", report: envelope.result }]
-  ] as const) {
-    const refused = publish(input);
-    assert.equal(refused.status, 1, `${what}: ${refused.stderr}`);
-    assert.equal(refused.stderr.trim(), "Refusing to publish: the scan result is not a readable report (invalid).", what);
-    assert.deepEqual(refused.written, [], what);
-  }
-  // The same CLI publishes the same result when no seam marked it.
-  const published = publish(cleanEnvelope().result);
-  assert.equal(published.status, 0, published.stderr);
-  assert.deepEqual(published.written.sort(), [committedSidecarFilename(REPORT_ID), `${REPORT_ID}.json`].sort());
 });

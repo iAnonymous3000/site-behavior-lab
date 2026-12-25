@@ -20,7 +20,6 @@
     "lib/scan-report-v1-guard.ts",
     "lib/static-report-manifest-cli.ts",
     "lib/corpus-stats-builder-cli.ts",
-    "lib/publish-scan-report-cli.ts",
     "lib/corrections-ledger-history-cli.ts",
     "lib/publication-transparency-log-cli.ts",
     "lib/transparency-log-anchor-cli.ts",

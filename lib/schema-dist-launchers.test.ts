@@ -14,11 +14,8 @@ const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "ut
  * Every consumer of the dist/schema production artifact must be able to skip
  * its own compile when an orchestrator has already built it for the whole run.
  *
- * The flag is not decorative. scripts/run-ci-scan.mjs runs the remediation
- * check once PER SITE and sets it expressly to prevent the recompile, so an
- * npm script with an inline `tsc &&` made a full featured refresh pay for one
- * whole schema build per scanned site while the caller believed it had
- * suppressed them.
+ * Running a series of checks against one schema build avoids compiling
+ * the same inputs for each check.
  */
 const SCHEMA_DIST_READY = "SITE_BEHAVIOR_LAB_SCHEMA_DIST_READY";
 

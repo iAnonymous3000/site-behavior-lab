@@ -7,8 +7,6 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { createGpcComparisonReport } from "./compare-reports";
 import { buildScanConditions, buildScanResult } from "./scan-result-builder";
 import { SCAN_REPORT_SCHEMA_VERSION, type ScanResult } from "./types";
@@ -196,7 +194,7 @@ test("the supporting-pair fixture obeys the a4 uniqueness, order, and evidence r
   assert.deepEqual(report.experiment.evidence, { pairs: 2, counterbalanced: true, strength: "observed-difference" });
 });
 
-test("legacy runtime builders remain v1 while the CI publication lane accepts current r2", () => {
+test("legacy runtime builders retain the v1 wire shape", () => {
   assert.equal(SCAN_REPORT_SCHEMA_VERSION, 1);
 
   // Both remaining producers use the shared legacy builder.
@@ -237,10 +235,4 @@ test("legacy runtime builders remain v1 while the CI publication lane accepts cu
   >;
   assert.equal(comparison.schemaVersion, 1);
   assert.equal("schemaRevision" in comparison, false, "v1 wire has no revision field");
-
-  const publisherSource = readFileSync(path.join(process.cwd(), "lib", "publish-scan-report-cli.ts"), "utf8");
-  assert.equal(publisherSource.includes("readScanTransportPayload"), true);
-  assert.equal(publisherSource.includes("publicWireForExportOrPersistence"), true);
-  assert.equal(publisherSource.includes('transport.loaded.source === "v2-public"'), true);
-  assert.equal(publisherSource.includes("only v1 and v2/r2 may enter the committed corpus"), true);
 });

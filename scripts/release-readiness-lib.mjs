@@ -672,9 +672,9 @@ function evaluateReleaseTagGovernance(
 /**
  * The surface the frozen schemas name as their errata location.
  *
- * Kept in step with public/_headers by release-readiness.test.ts: the schemas'
- * `describedby` Link header and this path must agree, or the gate would verify
- * a page nobody is sent to.
+ * The static smoke (scripts/smoke-static-site.mjs) checks the deployed
+ * page and the schema errata Link headers. This separate gate checks
+ * the path named by the schemas.
  */
 const ERRATA_PUBLISHED_SURFACE = "app/methodology/page.tsx";
 

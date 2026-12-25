@@ -14,8 +14,8 @@
 // refs/heads/production; and writes each record and its attestation bundle
 // beside each other, as <run>-<attempt>. A record whose artifact has expired
 // is named as not kept, and the run's other records are still kept. It
-// never overwrites a file already there. .github/workflows/archive-deployment-records.yml runs it
-// and proposes what it wrote.
+// never overwrites an existing file. The archive workflow that used to
+// propose those records was removed in 2bffb6d1.
 //
 // A record says what the provider reported the application runs and what
 // the live scanner reported as its commit. Keeping it here keeps those two
