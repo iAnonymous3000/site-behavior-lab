@@ -28,7 +28,7 @@
  * commit it was built at.
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, realpathSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCandidateUniverse } from "./calibration-candidate-universe-lib.mjs";
@@ -66,6 +66,13 @@ if (flags.pilot === null || !Number.isSafeInteger(flags.pilot.size) || !flags.pi
   process.exit(1);
 }
 
+const outputs = [candidatesOut, provenanceOut, flags.pilot.outPath].map(file =>
+  path.join(realpathSync(path.dirname(file)), path.basename(file)));
+if (new Set(outputs).size !== outputs.length) throw new Error("Pool, provenance and pilot outputs must be distinct");
+if (outputs.some(file => lstatSync(file, { throwIfNoEntry: false }))) {
+  throw new Error("Candidate output already exists, choose unused output paths");
+}
+
 const { domains: exclusions, surfaces } = deriveDevelopmentExclusions({ rootDir });
 const { candidateSetBytes, pilotSetBytes, provenance } = buildCandidateUniverse({
   studyId,
@@ -84,9 +91,10 @@ const { candidateSetBytes, pilotSetBytes, provenance } = buildCandidateUniverse(
   poolSize: Number(poolSizeRaw),
   pilotSize: flags.pilot.size
 });
-writeFileSync(candidatesOut, candidateSetBytes);
-writeFileSync(provenanceOut, `${JSON.stringify(provenance, null, 2)}\n`);
-writeFileSync(flags.pilot.outPath, pilotSetBytes);
+const fresh = { flag: "wx", mode: 0o600 };
+writeFileSync(outputs[0], candidateSetBytes, fresh);
+writeFileSync(outputs[1], `${JSON.stringify(provenance, null, 2)}\n`, fresh);
+writeFileSync(outputs[2], pilotSetBytes, fresh);
 console.log(
   `universe: ${provenance.poolSize} pool + ${provenance.pilotSize} pilot from ${provenance.sourceDomains} base domains` +
     (provenance.category === null ? "" : ` (${provenance.category.intersection} after category intersection)`) +

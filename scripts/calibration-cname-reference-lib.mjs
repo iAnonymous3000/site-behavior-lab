@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Resolver } from "node:dns/promises";
+import { isIP } from "node:net";
 import { domainToASCII } from "node:url";
 
 /**
@@ -36,10 +37,17 @@ import { domainToASCII } from "node:url";
 
 export const CNAME_REFERENCE_WORKSHEET_KIND =
   "site-behavior-cname-uncloaking-reference-worksheet";
-export const CNAME_REFERENCE_TOOL_VERSION = "cname-reference@2";
+export const CNAME_REFERENCE_TOOL_VERSION = "cname-reference@3";
+
+// This historical input lists cloaking aliases. It cannot classify the
+// third-party destinations of a chain. Keep the original policy reproducible.
+export const ALIAS_LIST_SHA256 = "cd0f8ab54229dced42f7613f99951be527c582ab9ef8f74a35a70c3a55d8c648";
+const ORIGINAL_TRACKERS_SHA256 = "e2d0e4cade538a07a6cc485b8c0585a31850b6a7f3194dd649d0c85a1ed850e1";
 
 /** Hostnames that must never be treated as evidence, whatever a HAR contains. */
 const NON_PUBLIC_HOST = /^(localhost|.*\.local|.*\.internal|\d+\.\d+\.\d+\.\d+|\[.*\])$/i;
+const usableName = host => typeof host === "string" && host.length <= 253 && !NON_PUBLIC_HOST.test(host) &&
+  host.split(".").every(label => /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(label));
 
 export function sha256Hex(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -137,12 +145,15 @@ export function firstPartyHostsFromHar(har, siteUrl, publicSuffixes) {
   const siteHost = normalizeHost(new URL(siteUrl).hostname);
   const siteRegistrable = registrableDomain(siteHost, publicSuffixes);
   const hosts = new Set();
-  for (const entry of entries) {
+  const refusedHostEntries = [];
+  for (const [index, entry] of entries.entries()) {
     const url = entry?.request?.url;
     if (typeof url !== "string") continue;
     let host;
     try {
-      host = normalizeHost(new URL(url).hostname);
+      const parsed = new URL(url);
+      if (!["http:", "https:"].includes(parsed.protocol)) continue;
+      host = normalizeHost(parsed.hostname);
     } catch {
       continue;
     }
@@ -150,10 +161,16 @@ export function firstPartyHostsFromHar(har, siteUrl, publicSuffixes) {
     // The apex cannot be CNAME-aliased to a tracker without breaking the site,
     // so it is not a candidate; the detector skips it for the same reason.
     if (host === siteRegistrable) continue;
+    // Keep the HAR position as evidence without copying an unsafe value to
+    // the worksheet or passing it to the resolver.
+    if (!usableName(host)) {
+      if (host.endsWith(`.${siteRegistrable}`)) refusedHostEntries.push(index);
+      continue;
+    }
     if (registrableDomain(host, publicSuffixes) !== siteRegistrable) continue;
     hosts.add(host);
   }
-  return [...hosts].sort();
+  return { hosts: [...hosts].sort(), refusedHostEntries };
 }
 
 /**
@@ -168,32 +185,44 @@ export function firstPartyHostsFromHar(har, siteUrl, publicSuffixes) {
  * news-scoped pilot set, where an apex can 301 to a different brand or to a
  * consent gateway).
  *
- * Presence of a REQUEST to the subject's domain does not separate them: the
- * redirect hop and the failed navigation both leave that request in the HAR.
- * What separates them is a request to the subject's own registrable domain
- * that actually SUCCEEDED, so that is what this asks. A 3xx to another
- * registrable domain, a status 0 (the browser recorded no response), and a
- * capture containing no on-domain request at all are all reviewer-facing
- * capture defects, not labels.
+ * Follow only the requested document and its recorded redirects. A 200 for
+ * a same-site asset or a different navigation cannot complete this one.
  */
 export function harCoversSubject(har, siteUrl, publicSuffixes) {
   const entries = har?.log?.entries;
   if (!Array.isArray(entries)) throw new Error("HAR has no log.entries array");
-  const siteRegistrable = registrableDomain(normalizeHost(new URL(siteUrl).hostname), publicSuffixes);
-  return entries.some((entry) => {
-    const url = entry?.request?.url;
-    if (typeof url !== "string") return false;
-    let onSubject;
-    try {
-      onSubject =
-        registrableDomain(normalizeHost(new URL(url).hostname), publicSuffixes) === siteRegistrable;
-    } catch {
-      return false;
+  const subject = new URL(siteUrl);
+  subject.hash = "";
+  const site = registrableDomain(subject.hostname, publicSuffixes);
+  let expected = subject.href;
+  let page = null;
+  const visited = new Set();
+  for (const entry of entries) {
+    if (page && entry?.pageref && entry.pageref !== page) continue;
+    if (entry?._resourceType && String(entry._resourceType).toLowerCase() !== "document") continue;
+    const url = URL.parse(entry?.request?.url);
+    if (!url) continue;
+    url.hash = "";
+    if (url.href !== expected) continue;
+    if (visited.has(expected)) return false;
+    visited.add(expected);
+    page ??= entry.pageref;
+    const { status, redirectURL, headers, content } = entry.response ?? {};
+    if ([301, 302, 303, 307, 308].includes(status)) {
+      const location = redirectURL || (Array.isArray(headers) &&
+        headers.find(header => header?.name?.toLowerCase() === "location")?.value);
+      if (typeof location !== "string" || !location.trim()) return false;
+      const next = URL.parse(location, expected);
+      if (!next || !["http:", "https:"].includes(next.protocol)) return false;
+      next.hash = "";
+      expected = next.href;
+      continue;
     }
-    if (!onSubject) return false;
-    const status = entry?.response?.status;
-    return typeof status === "number" && status >= 200 && status < 300;
-  });
+    if (!Number.isInteger(status) || status < 200 || status >= 300 || status === 204 || status === 205) return false;
+    if (content?.mimeType && !/^(text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(content.mimeType)) return false;
+    return registrableDomain(url.hostname, publicSuffixes) === site;
+  }
+  return false;
 }
 
 /**
@@ -214,18 +243,19 @@ export async function resolveCnameChain(host, { resolverAddress, maxHops = 10, t
     try {
       answers = await resolver.resolveCname(current);
     } catch (error) {
-      // NODATA/NXDOMAIN end a chain normally; anything else is recorded as a
-      // resolution failure so the reviewer can see the case was not cleanly
-      // determined rather than reading an empty chain as "no aliases".
+      // NODATA says the name has no CNAME. NXDOMAIN cannot establish
+      // that the reviewer resolved the candidate.
       const code = error?.code ?? "UNKNOWN";
       return {
         chain,
-        terminated: code === "ENODATA" || code === "ENOTFOUND",
-        failureCode: code === "ENODATA" || code === "ENOTFOUND" ? null : code
+        terminated: code === "ENODATA",
+        failureCode: code === "ENODATA" ? null : code
       };
     }
     const next = normalizeHost(answers?.[0]);
-    if (!next || chain.includes(next)) return { chain, terminated: true, failureCode: null };
+    if (!next) return { chain, terminated: true, failureCode: null };
+    if (!usableName(next)) return { chain, terminated: false, failureCode: "INVALID_NAME" };
+    if (next === normalizeHost(host) || chain.includes(next)) return { chain, terminated: false, failureCode: "CNAME_LOOP" };
     chain.push(next);
     current = next;
   }
@@ -241,7 +271,19 @@ export async function resolveCnameChain(host, { resolverAddress, maxHops = 10, t
  * bytes it came from, so the worksheet can pin the source it used.
  */
 export function parseTrackerSource(bytes) {
-  const text = Buffer.from(bytes).toString("utf8");
+  const digest = sha256Hex(Buffer.from(bytes));
+  if (digest === ALIAS_LIST_SHA256) throw new Error("The historical alias list cannot classify CNAME destinations. Use a newly reviewed frame.");
+  let text = Buffer.from(bytes).toString("utf8");
+  // Only this exact upstream release is an AdGuard rule list. Its 93
+  // entries are simple domain anchors. Never guess at arbitrary filter rules.
+  if (digest === ORIGINAL_TRACKERS_SHA256) {
+    text = text.split(/\r?\n/).map(row => {
+      if (!row || row.startsWith("!")) return "";
+      const match = /^\|\|([a-z0-9.-]+)\^$/i.exec(row);
+      if (!match) throw new Error("Unexpected rule in the pinned destination list");
+      return match[1];
+    }).join("\n");
+  }
   const suffixes = new Set();
   const rejectedRows = [];
   for (const [index, line] of text.split(/\r?\n/).entries()) {
@@ -288,7 +330,18 @@ export function parseTrackerSource(bytes) {
     );
   }
   if (suffixes.size === 0) throw new Error("tracker source contains no entries");
-  return { suffixes, digest: sha256Hex(Buffer.from(bytes)), rejectedRows };
+  if (digest === ORIGINAL_TRACKERS_SHA256) checkDestinationControls(suffixes);
+  return { suffixes, digest, rejectedRows };
+}
+
+/** Protocol controls for AdGuard's original trackers, with no live lookup. */
+export function checkDestinationControls(suffixes) {
+  for (const target of ["at-o.net", "eulerian.net", "sc.omtrdc.net"]) {
+    if (matchExternalTracker(target, suffixes) !== target) {
+      throw new Error("CNAME destination control missing from tracker source");
+    }
+  }
+  if (matchExternalTracker("unrelated.example", suffixes)) throw new Error("CNAME negative control matched");
 }
 
 /** Suffix match against the external source; returns the matching entry. */
@@ -314,7 +367,7 @@ export function matchExternalTracker(host, suffixes) {
  * distinction the scanner draws between a censored and a negative case.
  */
 export async function buildCaseWorksheet(
-  { caseId, url, hosts, captureSha256, subjectLoaded },
+  { caseId, url, hosts, refusedHostEntries = [], captureSha256, subjectLoaded },
   { resolverAddress, trackerSuffixes, publicSuffixes, maxHops, timeoutMs, resolve = resolveCnameChain }
 ) {
   // The reviewer's own capture digest is part of the case, not something a
@@ -331,9 +384,11 @@ export async function buildCaseWorksheet(
     throw new Error(`${caseId} worksheet case needs whether the capture reached the subject`);
   }
   const resolutions = [];
+  if (!isIP(resolverAddress) || resolverAddress.includes("%")) throw new Error("the worksheet resolver must be an IP address");
   let anyMatch = false;
-  let anyFailure = false;
+  let anyFailure = refusedHostEntries.length > 0;
   for (const host of hosts) {
+    if (!usableName(host)) throw new Error("invalid candidate hostname");
     const { chain, terminated, failureCode } = await resolve(host, {
       resolverAddress,
       maxHops,
@@ -362,7 +417,7 @@ export async function buildCaseWorksheet(
       // The reproduction command is the point: it is what makes this a
       // reference a stranger can check rather than an assertion they must
       // accept.
-      verifyCommand: `dig +noall +answer @${resolverAddress} ${host} CNAME`
+      verifyCommand: `dig +noall +answer @${resolverAddress} '${host}' CNAME`
     });
   }
   return {
@@ -374,6 +429,7 @@ export async function buildCaseWorksheet(
     // alone would let a stale or edited URL pass as the frame's case.
     subjectUrl: url,
     hostsExamined: hosts,
+    refusedHostEntries,
     resolutions,
     // Whether the capture reached the subject at all is part of being
     // determined: a subject that never answered on its own domain leaves the

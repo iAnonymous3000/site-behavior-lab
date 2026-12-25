@@ -29,6 +29,7 @@
  */
 
 import {
+  ALIAS_LIST_SHA256,
   CNAME_REFERENCE_TOOL_VERSION,
   CNAME_REFERENCE_WORKSHEET_KIND
 } from "./calibration-cname-reference-lib.mjs";
@@ -1167,6 +1168,8 @@ export function buildV4ReviewerBatchFromWorksheet({
     isRecord(pins) && isRecord(pins.trackerDefinition) && isRecord(pins.publicSuffixDefinition),
     "the frame carries no external definition pins for this detector"
   );
+  require(pins.trackerDefinition.sha256 !== ALIAS_LIST_SHA256,
+    "the historical alias list cannot classify CNAME destinations");
   require(
     worksheet.trackerSource?.sha256 === pins.trackerDefinition.sha256,
     "worksheet tracker definition does not equal the frame's pinned snapshot; a silently divergent classification definition would turn definition drift into fake labeling disagreement"
@@ -1264,8 +1267,11 @@ export function buildV4ReviewerBatchFromWorksheet({
       typeof entry.subjectLoaded === "boolean",
       `${frameCase.caseId} worksheet does not record whether the capture reached the subject`
     );
-    const determined =
-      entry.subjectLoaded && resolutions.every((resolution) => resolution.resolutionFailureCode === null);
+    require(Array.isArray(entry.refusedHostEntries) &&
+      entry.refusedHostEntries.every(index => Number.isSafeInteger(index) && index >= 0),
+      `${frameCase.caseId} worksheet must disclose refused HAR positions`);
+    const determined = entry.subjectLoaded && entry.refusedHostEntries.length === 0 &&
+      resolutions.every((resolution) => resolution.resolutionFailureCode === null);
     require(
       entry.proposedLabel === (anyMatch ? "present" : "absent"),
       `${frameCase.caseId} worksheet proposedLabel ${JSON.stringify(entry.proposedLabel)} disagrees with its own resolutions, which record ${anyMatch ? "a matched chain" : "no match"}`

@@ -1278,6 +1278,12 @@ test("the reviewer-batch producer maps the protocol, binds everything, and refus
     /may not be labeled present[\s\S]*never loaded the subject/
   );
 
+  const skippedName = await realWorksheet(built);
+  skippedName.worksheet.cases[1].refusedHostEntries = [1];
+  assert.throws(() => produce(canonicalPrettyJson(skippedName.worksheet)), /determined true disagrees/);
+  delete skippedName.worksheet.cases[1].refusedHostEntries;
+  assert.throws(() => produce(canonicalPrettyJson(skippedName.worksheet)), /must disclose refused HAR positions/);
+
   // ...and a worksheet that omits the coverage record at all refuses.
   const noCoverage = await realWorksheet(built);
   delete noCoverage.worksheet.cases[0].subjectLoaded;
@@ -1846,6 +1852,22 @@ test("the binding's assignments verifier refuses a proposition whose digest disa
     /proposition.sha256 does not digest its own text/
   );
 });
+test("the proposed CNAME policy changes only the shared destination definition", async () => {
+  const { buildCalibrationPolicyAssignmentsArtifact } = await import("./calibration-policy-artifact-lib.mjs");
+  const readJson = file => JSON.parse(readFileSync(file, "utf8"));
+  const root = "research/measurement-candidate";
+  const trackerDefinition = readJson("docs/cname-destination-proposal.json");
+  const proposal = buildCalibrationPolicyAssignmentsArtifact({
+    protocolBytes: readFileSync("docs/calibration-prereg-drafts/labeling-protocol.md", "utf8"),
+    trackerDefinition, publicSuffixDefinition: readJson(`${root}/cname-public-suffix-definition.json`)
+  });
+  const expected = readJson(`${root}/calibration-censoring-policy-assignments.json`);
+  expected.detectors["cname-uncloaking"].externalDefinitions.trackerDefinition = trackerDefinition;
+  assert.deepEqual(proposal.artifact, expected);
+  assert.equal(proposal.policyArtifactSha256, "b9ca22a3276d13f9b1843ad16e47bcf77ac2fd1248f1c9f3604e12cff207fef3");
+  assert.equal(proposal.dispositionSha256, "5a1cfc73456126be3d815c517f15b3aff2fb52e582bc1eaa64ed73b335e869c0");
+});
+
 
 test("the committed policy artifact IS the derivation from the step-3 table, by EXECUTION", () => {
   // The producer --check byte-compares the committed artifact against a

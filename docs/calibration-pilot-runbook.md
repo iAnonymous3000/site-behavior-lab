@@ -2,6 +2,33 @@
 
 > **Removed workflow.** `.github/workflows/calibration-v4-pilot-commitment.yml` was deleted in commit `2bffb6d1` and has not been restored. The commitment step below that dispatches it cannot run until it is. Issue #229 tracks this.
 
+## Reference input under review, December 2026
+
+**Do not start or resume collection with the old frame.** The earlier
+[AdGuard list](https://github.com/AdguardTeam/cname-trackers/blob/d2ef7cb2f6af6db657d3bd23bab21f78cb1d4771/README.md)
+describes disguised names. This study matches third-party destinations.
+The approved policy, its protocol, and the historical input digests below
+remain evidence of the original design. `cname-reference@3` refuses the
+old snapshot. Earlier worksheets belong with their original tools.
+
+The [proposed definition](cname-destination-proposal.json) uses
+[AdGuard's original trackers](https://raw.githubusercontent.com/AdguardTeam/cname-trackers/d2ef7cb2f6af6db657d3bd23bab21f78cb1d4771/data/combined_original_trackers.txt)
+from the same commit. Its SHA-256 is
+`e2d0e4cade538a07a6cc485b8c0585a31850b6a7f3194dd649d0c85a1ed850e1`.
+The reader recognizes this exact rule file and checks three known targets
+and one unrelated domain offline. The 93 rules define the scope of any
+future result. A nonmatch says nothing about trackers outside that scope.
+
+The ceremony tests regenerate the proposal from the existing protocol and
+suffix list. The proposed policy SHA-256 is
+`b9ca22a3276d13f9b1843ad16e47bcf77ac2fd1248f1c9f3604e12cff207fef3`
+and the disposition SHA-256 is
+`5a1cfc73456126be3d815c517f15b3aff2fb52e582bc1eaa64ed73b335e869c0`.
+Both await [named human review](calibration-censoring-policy-decision.md).
+A future run needs approved inputs, a new study and frame, and resolution
+of the collection and workflow holds below. The October identifiers and
+commands are retained for historical interpretation only.
+
 ## Restarted study (2026-10): this identity supersedes the 2026-08 one
 
 > **Collection stopped.** The October attempt on `7e761290` stopped at
@@ -231,17 +258,20 @@ on main in docs/reliability-sweep-cluster-design.md ("Restart
 (2026-10-02)"). Dispatching earlier would let a pilot label exist before
 the gate it is judged against.
 
-Each reviewer works from a clean checkout of **F**, the frame-freeze
-commit (the frame files exist only there; K carries the inputs). They
-receive: F's sha, the two definition-snapshot URLs and digests above, and
-these commands. Reviewers capture each case with THEIR OWN browser (fresh
-profile, HAR export per case, named `<caseId>.har`, and nothing else in
-that directory). A capture with no successful response from the
-case's own registrable domain is recorded as NOT determined, so it can only
-be labelled uncertain, never absent. That covers the three shapes which
-otherwise look identical to a clean site: a subject that redirects to
-another registrable domain, a navigation that failed, and a HAR from the
-wrong tab. The run continues and lists those cases at the end.
+For a future approved run, reviewers work from a clean checkout of the
+frame freeze **F** and verify the approved source digests for that frame.
+Use a dedicated desktop test profile on an authorized test network. Disable
+browser and network content and tracker blocking for the test, leave GPC off
+and make no consent choice. Keep personal browsing separate from this setup.
+Export one HAR per case, named `<caseId>.har`, into a private directory
+containing only those captures.
+
+The reader follows the assigned document and recorded redirects. A missing
+hop, failed navigation, different final site, or successful asset alone cannot
+establish a subject load. A missing name (NXDOMAIN), loop, resolver error or
+hop limit cannot establish absence. A name with no CNAME data ends a chain.
+Unusable candidate names appear by zero-based HAR entry position only.
+Review these gaps before labeling. Keep HARs and worksheets private.
 
 This is not hypothetical: in the superseded 2026-08 pilot set, `philly.com`
 answered on `www.inquirer.com` and `cbslocal.com` on `www.cbsnews.com`
@@ -254,7 +284,8 @@ therefore the carrier. It is never a label a reviewer may supply.
 ```bash
 git fetch origin && git checkout <F>
 
-# verify the shared definitions byte-for-byte before anything else
+# Historical example only. Use the approved replacement frame and its
+# matching destinations file and digest before beginning a new study.
 shasum -a 256 downloaded-trackers.txt downloaded-psl.dat
 
 npm run calibration:cname-reference -- \
@@ -263,7 +294,7 @@ npm run calibration:cname-reference -- \
   --har-dir <their-har-dir> \
   --frame-tasks calibration/cname-uncloaking-2026-10-prevalence-pilot/frame-tasks.json \
   --tracker-source downloaded-trackers.txt \
-  --tracker-source-sha256 cd0f8ab54229dced42f7613f99951be527c582ab9ef8f74a35a70c3a55d8c648 \
+  --tracker-source-sha256 <approved-destination-sha256> \
   --public-suffix-source downloaded-psl.dat \
   --public-suffix-sha256 df6306ec61971424ad259757b399911f4d414486629a5a00e299a2b6c7957089 \
   --resolver <their-resolver-ip> --out worksheet.json

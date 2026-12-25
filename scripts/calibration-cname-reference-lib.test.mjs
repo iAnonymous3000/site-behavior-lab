@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createSocket } from "node:dgram";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,12 +8,14 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   buildCaseWorksheet,
+  checkDestinationControls,
   firstPartyHostsFromHar,
   harCoversSubject,
   matchExternalTracker,
   parsePublicSuffixList,
   parseTrackerSource,
   registrableDomain,
+  resolveCnameChain,
   sha256Hex
 } from "./calibration-cname-reference-lib.mjs";
 
@@ -24,14 +27,69 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const LIVE_PILOT = "cname-uncloaking-2026-10-prevalence-pilot";
 const HISTORICAL_PILOTS = ["cname-uncloaking-2026-08-prevalence-pilot"];
 
+test("the proposed destination source must answer controls rather than just list aliases", () => {
+  const targets = new Set(["at-o.net", "eulerian.net", "sc.omtrdc.net"]);
+  checkDestinationControls(targets);
+  assert.throws(() => checkDestinationControls(new Set(["tracking.publisher.example"])), /destination control missing/);
+  assert.throws(() => checkDestinationControls(new Set([...targets, "example"])), /negative control matched/);
+});
+
 const SUFFIXES = new Set(["com", "co.uk", "net", "org"]);
 
 function har(urls) {
   return { log: { entries: urls.map((url) => ({ request: { url } })) } };
 }
 
+test("the reference resolver distinguishes a chain end from absence, failure, a loop and a hop limit", async t => {
+  const dns = createSocket("udp4");
+  t.after(() => dns.close());
+  await new Promise(resolve => dns.bind(0, "127.0.0.1", resolve));
+  const resolverAddress = `127.0.0.1:${dns.address().port}`;
+  // All questions and answers stay inside this loopback fixture. Copy just
+  // the question, omitting any extension records sent by the platform.
+  const names = { start: "end", middle: "missing", loop: "again", again: "loop" };
+  dns.on("message", (question, peer) => {
+    const name = question.toString("ascii", 13, 13 + question[12]);
+    const end = question.indexOf(0, 12) + 5;
+    const response = Buffer.from(question.subarray(0, end));
+    response.writeUInt16BE(name === "missing" ? 0x8183 : name === "failure" ? 0x8182 : 0x8180, 2);
+    const to = names[name];
+    response.writeUInt16BE(to ? 1 : 0, 6);
+    response.fill(0, 8, 12);
+    const answer = to ? Buffer.concat([
+      Buffer.from([0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 30, 0, to.length + 7, to.length]),
+      Buffer.from(to), Buffer.from([4]), Buffer.from("test"), Buffer.from([0])
+    ]) : Buffer.alloc(0);
+    dns.send(Buffer.concat([response, answer]), peer.port, peer.address);
+  });
+  for (const [host, maxHops, chain, failureCode] of [
+    ["missing", 10, [], "ENOTFOUND"], ["end", 10, [], null], ["failure", 10, [], "ESERVFAIL"],
+    ["start", 10, ["end.test"], null], ["start", 1, ["end.test"], "MAX_HOPS"],
+    ["middle", 10, ["missing.test"], "ENOTFOUND"], ["loop", 10, ["again.test"], "CNAME_LOOP"]
+  ]) {
+    const answer = await resolveCnameChain(`${host}.test`, { resolverAddress, maxHops, timeoutMs: 500 });
+    assert.deepEqual(answer, { chain, terminated: failureCode === null, failureCode }, host);
+  }
+});
+
+test("refused names are disclosed by position without sending them to the resolver or printing them", async () => {
+  const url = "https://example.com/";
+  const candidates = firstPartyHostsFromHar(har([url, "https://bad'name.example.com/path", "https://ok.example.com/"]), url, SUFFIXES);
+  assert.deepEqual(candidates, { hosts: ["ok.example.com"], refusedHostEntries: [1] });
+  const row = await buildCaseWorksheet(
+    { caseId: "c1", url, ...candidates, captureSha256: "a".repeat(64), subjectLoaded: true },
+    { resolverAddress: "127.0.0.1", trackerSuffixes: new Set(), publicSuffixes: SUFFIXES, resolve: async host => {
+      assert.equal(host, "ok.example.com");
+      return { chain: [], terminated: true, failureCode: null };
+    } }
+  );
+  assert.deepEqual(row.refusedHostEntries, [1]);
+  assert.equal(row.determined, false);
+  assert.doesNotMatch(JSON.stringify(row), /bad'name/);
+});
+
 test("the reference reads only first-party subdomains from the reviewer's own capture", () => {
-  const hosts = firstPartyHostsFromHar(
+  const { hosts } = firstPartyHostsFromHar(
     har([
       "https://example.com/",
       "https://metrics.example.com/beacon",
@@ -53,7 +111,7 @@ test("candidate scope matches the detector's, which skips only the registrable a
   // cnameCloakCandidates skips `host === firstPartyRegistrable`, nothing else).
   // The reference has to draw the same boundary or it manufactures
   // disagreements that are scope differences rather than detector errors.
-  const hosts = firstPartyHostsFromHar(
+  const { hosts } = firstPartyHostsFromHar(
     har(["https://shop.example.com/", "https://metrics.shop.example.com/b"]),
     "https://shop.example.com/",
     SUFFIXES
@@ -62,7 +120,7 @@ test("candidate scope matches the detector's, which skips only the registrable a
 });
 
 test("the reference refuses private and non-public hosts a capture may contain", () => {
-  const hosts = firstPartyHostsFromHar(
+  const { hosts } = firstPartyHostsFromHar(
     har([
       "https://localhost/",
       "http://127.0.0.1/",
@@ -131,7 +189,7 @@ test("a cloaked subdomain is proposed present, with the chain and a command to r
   assert.equal(worksheet.resolutions[0].matchedExternalSuffix, "omtrdc.net");
   assert.equal(
     worksheet.resolutions[0].verifyCommand,
-    "dig +noall +answer @9.9.9.9 metrics.example.com CNAME"
+    "dig +noall +answer @9.9.9.9 'metrics.example.com' CNAME"
   );
 });
 
@@ -443,8 +501,16 @@ test("a capture that never LOADED the subject is refused, not read as a confiden
   // document is served from a subdomain or reached through an in-domain
   // redirect.
   assert.equal(covers([req("https://news.example/", 200)]), true);
-  assert.equal(covers([req("https://www.news.example/", 200)]), true);
-  assert.equal(covers([req("https://news.example/", 301), req("https://www.news.example/", 200)]), true);
+  assert.equal(covers([req("https://www.news.example/", 200)]), false, "no initial navigation");
+  const redirect = (from, to) => ({ request: { url: from }, response: { status: 301, redirectURL: to } });
+  assert.equal(covers([redirect("https://news.example/", "https://www.news.example/"), req("https://www.news.example/", 200)]), true);
+  assert.equal(covers([redirect("https://news.example/", "/next"), req("https://news.example/next", 200)]), true);
+  assert.equal(covers([redirect("https://news.example/", "https://elsewhere.example/"), req("https://elsewhere.example/", 200),
+    req("https://img.news.example/banner", 200)]), false);
+  assert.equal(covers([redirect("https://news.example/", "/loop"), redirect("https://news.example/loop", "/"), req("https://news.example/", 200)]), false);
+  assert.equal(covers([{ ...req("https://news.example/", 200), _resourceType: "image" }]), false);
+  assert.equal(covers([{ request: { url: "https://news.example/" }, response: { status: 200, content: { mimeType: "image/png" } } }]), false);
+  assert.equal(covers([req("https://news.example/", 204)]), false);
 
   // The three capture defects that otherwise yield an EMPTY candidate list
   // and therefore a determined ABSENT from evidence of nothing. The first is
@@ -586,7 +652,7 @@ test("the public-suffix reader refuses what is not a rule", () => {
 });
 
 test("candidate scope under a wildcard suffix stops at the registrant", () => {
-  const hosts = firstPartyHostsFromHar(
+  const { hosts } = firstPartyHostsFromHar(
     har([
       "https://www.stjohns.herts.sch.uk/",
       "https://metrics.stjohns.herts.sch.uk/b",
@@ -712,6 +778,16 @@ test("the reference CLI reads the suffix source through the rule-aware reader, b
   assert.deepEqual(worksheet.cases[0].hostsExamined, []);
   assert.equal(worksheet.cases[0].determined, true);
   assert.equal(worksheet.cases[0].proposedLabel, "absent");
+});
+
+test("the worksheet refuses an occupied path before reading a case or asking DNS", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "cname-existing-"));
+  writeFileSync(path.join(root, "out.json"), "reviewed");
+  const result = runReferenceCli(root, Buffer.from(PSL_EXCERPT),
+    [{ caseId: "candidate.example", url: "https://candidate.example/" }], {});
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /worksheet output already exists/);
+  assert.equal(readFileSync(path.join(root, "out.json"), "utf8"), "reviewed");
 });
 
 test("the reference CLI refuses a suffix source that is not rules, by name and before any DNS", () => {

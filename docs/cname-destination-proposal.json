@@ -1,0 +1,6 @@
+{
+  "provider": "adguard-cname-trackers",
+  "permanentId": "d2ef7cb2f6af6db657d3bd23bab21f78cb1d4771:data/combined_original_trackers.txt",
+  "url": "https://raw.githubusercontent.com/AdguardTeam/cname-trackers/d2ef7cb2f6af6db657d3bd23bab21f78cb1d4771/data/combined_original_trackers.txt",
+  "sha256": "e2d0e4cade538a07a6cc485b8c0585a31850b6a7f3194dd649d0c85a1ed850e1"
+}

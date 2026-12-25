@@ -5,6 +5,7 @@ import path from "node:path";
 import { parseCandidateSet } from "./calibration-candidate-set-lib.mjs";
 import {
   buildCaseWorksheet,
+  checkDestinationControls,
   firstPartyHostsFromHar,
   harCoversSubject,
   parsePublicSuffixList,
@@ -69,6 +70,7 @@ if (trackerDigest !== options.trackerSourceSha256) {
   );
 }
 const { suffixes: trackerSuffixes, rejectedRows: trackerRejectedRows } = parseTrackerSource(trackerBytes);
+if (pinned.trackerDefinition.provider === "adguard-cname-trackers") checkDestinationControls(trackerSuffixes);
 
 const suffixBytes = readFileSync(options.publicSuffixSource);
 const suffixDigest = sha256Hex(suffixBytes);
@@ -100,13 +102,15 @@ if (candidateSet.studyId !== options.studyId) {
 const cases = candidateSet.candidates;
 
 assertNoScannerArtifacts(options.harDir);
+if (existsSync(options.out)) fail("worksheet output already exists, choose an unused path");
 
 const worksheets = [];
 const uncovered = [];
 for (const { caseId, url } of cases) {
   const harPath = path.join(options.harDir, `${caseId}.har`);
   if (!existsSync(harPath)) fail(`no reviewer capture at ${harPath}`);
-  const har = JSON.parse(readFileSync(harPath, "utf8"));
+  const capture = readFileSync(harPath);
+  const har = JSON.parse(capture.toString("utf8"));
   // A capture that never LOADED the subject cannot answer anything about it,
   // and would otherwise be recorded as a determined ABSENT with no candidates
   // and no DNS: the most consequential label, from evidence of nothing. It is
@@ -121,16 +125,17 @@ for (const { caseId, url } of cases) {
   // Candidates are examined either way: whatever the capture DID contact is
   // evidence worth recording, and it is `subjectLoaded` that decides whether
   // the case can be determined, not the emptiness of this list.
-  const hosts = firstPartyHostsFromHar(har, url, publicSuffixes);
+  const { hosts, refusedHostEntries } = firstPartyHostsFromHar(har, url, publicSuffixes);
   process.stdout.write(`${caseId}: ${hosts.length} first-party subdomains ... `);
   const worksheet = await buildCaseWorksheet(
     {
       caseId,
       url,
       hosts,
+      refusedHostEntries,
       // Bound into the worksheet so a third party can confirm the hostnames
       // were not chosen after the resolutions were seen.
-      captureSha256: sha256Hex(readFileSync(harPath)),
+      captureSha256: sha256Hex(capture),
       subjectLoaded
     },
     {
@@ -143,7 +148,7 @@ for (const { caseId, url } of cases) {
   );
   worksheets.push(worksheet);
   console.log(
-    worksheet.determined ? worksheet.proposedLabel : `${worksheet.proposedLabel} (UNDETERMINED)`
+    worksheet.determined ? worksheet.proposedLabel : "UNDETERMINED"
   );
 }
 
@@ -160,7 +165,12 @@ const output = {
   }),
   cases: worksheets
 };
-writeFileSync(options.out, `${JSON.stringify(output, null, 2)}\n`, { mode: 0o600 });
+try {
+  writeFileSync(options.out, `${JSON.stringify(output, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+} catch (error) {
+  if (error.code === "EEXIST") fail("worksheet output already exists, choose an unused path");
+  throw error;
+}
 
 const undetermined = worksheets.filter((entry) => !entry.determined);
 const present = worksheets.filter((entry) => entry.determined && entry.proposedLabel === "present");
@@ -184,7 +194,7 @@ if (undetermined.length > 0) {
     `Undetermined cases cannot be labelled absent on this evidence, exactly as a scan that\n` +
       `could not capture is censored rather than negative.\n` +
       (unresolvable.length > 0
-        ? `  ${unresolvable.length} had a candidate this resolver could not resolve: resolve the cause\n` +
+        ? `  ${unresolvable.length} had an unusable or unresolved candidate: resolve the cause\n` +
           "  or record the case as one you could not determine.\n"
         : "") +
       (uncovered.length > 0

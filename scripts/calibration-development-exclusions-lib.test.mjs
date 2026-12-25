@@ -137,23 +137,20 @@ before(() => {
     })
   );
   const out = (name) => path.join(dir, name);
-  const result = spawnSync(
-    process.execPath,
-    [
-      BUILD_CLI,
-      "fixture-exclusions",
-      sourcePath,
-      manifestPath,
-      "1",
-      out("candidates.json"),
-      out("provenance.json"),
-      "--pilot",
-      "100",
-      out("pilot.json")
-    ],
-    { encoding: "utf8", cwd: repoRoot }
-  );
+  const build = (pool, provenance, pilot) => spawnSync(process.execPath, [
+    BUILD_CLI, "fixture-exclusions", sourcePath, manifestPath, "1", out(pool), out(provenance), "--pilot", "100", out(pilot)
+  ], { encoding: "utf8", cwd: repoRoot });
+  const collision = build("candidates.json", "provenance.json", "./candidates.json");
+  assert.notEqual(collision.status, 0);
+  assert.match(collision.stderr, /outputs must be distinct/);
+  const result = build("candidates.json", "provenance.json", "pilot.json");
   assert.equal(result.status, 0, `build CLI failed: ${result.stderr}`);
+  const before = readFileSync(out("pilot.json"));
+  const repeat = build("unused.json", "new.json", "pilot.json");
+  assert.notEqual(repeat.status, 0);
+  assert.match(repeat.stderr, /output already exists/);
+  assert.deepEqual(readFileSync(out("pilot.json")), before);
+  assert.throws(() => readFileSync(out("unused.json")), { code: "ENOENT" });
   const provenance = JSON.parse(readFileSync(out("provenance.json"), "utf8"));
   cliRun = { provenance, excluded: new Set(provenance.excludedDomains), stdout: result.stdout };
   rmSync(dir, { recursive: true, force: true });

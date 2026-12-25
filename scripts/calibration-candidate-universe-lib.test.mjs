@@ -40,6 +40,9 @@ test("the source list parses in order, digested over exact bytes, refusing non-d
   );
   assert.deepEqual(parsed.rejectedRows, [], "headerless shapes never skip: junk refuses the file");
   assert.throws(() => parseExternalSourceList("not a domain line!\n"), /not a domain/);
+  assert.throws(() => parseExternalSourceList("news.example,0.9\nsite.example,1.2\n"), /holds no domains/);
+  assert.throws(() => parseExternalSourceList("192.0.2.1\n"), /not a domain/);
+  assert.deepEqual(parseExternalSourceList("1,192.0.2.1\n2,actual.example\n").domains, ["actual.example"]);
   // A junk row inside a rank,domain file is a dataset artifact (real Tranco
   // snapshots carry "_wildcard_" rows): rejected and RECORDED, never a
   // silent drop and never a refusal of the provider's whole snapshot.

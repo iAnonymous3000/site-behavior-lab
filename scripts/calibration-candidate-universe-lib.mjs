@@ -114,7 +114,7 @@ export function parseExternalSourceList(bytes) {
       : line.includes(",")
         ? line.slice(line.lastIndexOf(",") + 1).trim()
         : line;
-    if (!DOMAIN_GRAMMAR.test(field)) {
+    if (!DOMAIN_GRAMMAR.test(field) || !/[a-z]/.test(field.slice(field.lastIndexOf(".") + 1))) {
       // Both CSV shapes are provider-published datasets, and real snapshots
       // carry rows whose domain field is not a registrable https hostname
       // (Tranco's "_wildcard_" artifacts, a category list's path-suffixed
