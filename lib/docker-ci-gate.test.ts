@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { assertInvestigationLauncher } from "./online-launch-smoke";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -157,7 +156,11 @@ test("only eligible promotion jobs queue, and both verify a single attempt befor
 });
 
 test("the bundled launcher must return a verified capture, then release the response stream", async () => {
-  const { responseFixture } = await new Function("url", "return import(url)")(
+  const load = new Function("url", "return import(url)");
+  const { assertInvestigationLauncher } = await load(pathToFileURL(path.join(root, "scripts/smoke-docker.mjs")).href) as {
+    assertInvestigationLauncher(baseUrl: string, token: string, fetchImpl: typeof fetch): Promise<void>;
+  };
+  const { responseFixture } = await load(
     pathToFileURL(path.join(root, "scripts/smoke-online-investigation.mjs")).href
   ) as { responseFixture(intent: unknown): string };
   const base = "http://127.0.0.1:3322";

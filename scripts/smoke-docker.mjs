@@ -4,7 +4,7 @@ import { execFile, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
@@ -198,7 +198,6 @@ async function runPublicR2ImageSmoke() {
     await assertPrintableReportRoute(scanner.baseUrl);
     await assertV3RuntimeEndpoints(scanner.baseUrl, smokeR2);
     await execFileAsync(process.execPath, [path.resolve("node_modules/typescript/bin/tsc"), "-p", "tsconfig.test.json"]);
-    const { assertInvestigationLauncher } = createRequire(import.meta.url)("../.unit-test-dist/lib/online-launch-smoke.js");
     await assertInvestigationLauncher(scanner.baseUrl, token);
     console.log(`Docker public-v3/R2 smoke passed for ${image} at ${scanner.baseUrl}.`);
   } catch (error) {
@@ -206,6 +205,42 @@ async function runPublicR2ImageSmoke() {
     throw error;
   } finally {
     await stopScannerContainer(scanner.containerId);
+  }
+}
+
+// Exercise the bundled launch path. A recorded refusal is a valid capture.
+// This is not a test of the destination's availability or privacy practices.
+export async function assertInvestigationLauncher(baseUrl, token, request = fetch) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseUrl) || !token?.trim()) throw new Error("Expected an authenticated local scanner.");
+  const load = createRequire(import.meta.url);
+  const { buildV3ScanHeaders } = load("../.unit-test-dist/lib/v3/client-urls.js");
+  const { readStream } = load("../.unit-test-dist/lib/v3/online/frames.js");
+  const { ONLINE_VERSION } = load("../.unit-test-dist/lib/v3/online/protocol.js");
+  const intent = {
+    version: ONLINE_VERSION, origin: "https://sitebehavior.org", authorized: true,
+    requestId: randomBytes(16).toString("hex"), choices: false, markers: false, repeat: false
+  };
+  const response = await request(baseUrl + "/api/v3/investigate", {
+    method: "POST", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(90_000),
+    headers: buildV3ScanHeaders({ accessToken: token }),
+    body: JSON.stringify(intent)
+  });
+  if (response.status !== 200 || !response.body ||
+      response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/x-ndjson") {
+    await response.body?.cancel();
+    throw new Error(`No investigation stream (HTTP ${response.status}).`);
+  }
+  const stream = readStream(intent, () => {});
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("Investigation ended before the first capture.");
+      stream.onChunk(value);
+      if (stream.interrupted()?.evidence.discovery.length) return;
+    }
+  } finally {
+    await reader.cancel();
   }
 }
 
