@@ -850,6 +850,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           link’s deadline. Reports in the public v3 corpus come from the
           seed workflow&apos;s scan runs (weekly, or started by a maintainer), are committed under{" "}
           <code>public/v3/</code> once a maintainer accepts a run, and do not expire on that clock.
+          A refresh replaces the published examples. To verify an earlier one, use the report
+          and manifest from the same commit in the{" "}
+          <a href="https://github.com/iAnonymous3000/site-behavior-lab/commits/main/public/v3/manifest.json" rel="noreferrer">repository history</a>.
         </p>
       </section>
 

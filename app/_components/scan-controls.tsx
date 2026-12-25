@@ -16,7 +16,7 @@ import type { HomeSite } from "@/lib/homepage-discovery";
 import { VisitReview } from "./visit-review";
 import { normalizeScanUrl } from "@/lib/scan-prefill";
 import { buildV3ScanRequestPayload, submittedRunMode } from "@/lib/v3/client-scan";
-import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
+import { publishedReportLink, publishedSummaryUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import {
   isScanAgainArrival,
   knownEvidenceDifference,
@@ -245,6 +245,9 @@ export function ScanControls({
                 <button type="button" className="secondary-button" onClick={onPlan}>Plan a new visit</button>
               ) : knownHref && (
                 <a href={knownHref}>Read the saved report{reportLink?.jsonOnly ? " (JSON)" : ""}</a>
+              )}
+              {published && (
+                <a href={publishedSummaryUrl(published.latestReportId, STATIC_BASE_PATH)}>Read summary (Markdown)</a>
               )}
               {published?.archiveId && published.archivedAt && (
                 <a href={committedReportLocation(published.archiveId, clientReportRuntime()).pagePath}>

@@ -377,6 +377,7 @@ async function main() {
       }
     };
     await assertSample(page);
+    await assertPublishedSummary(page.locator(".workbench-lede"), sample);
     await assertPrimaryLandmarks(page, "static home");
     await assertNoSeriousAxeViolations(page, "static home in light theme");
     if ((await page.locator(".static-gallery, .static-report-card").count()) !== 0) {
@@ -992,6 +993,7 @@ async function main() {
       if (await newerLink.getAttribute("href") !== publishedHref(profileReport)) {
         fail("archived permalink links to the wrong newer report");
       }
+      await assertPublishedSummary(page, profileReport);
     } else if (await newerLink.count()) {
       fail("archived permalink advertises a newer report without eligible evidence");
     }
@@ -1351,6 +1353,7 @@ async function main() {
     if (latestEvidenceHref !== (newer ? publishedHref(profileReport) : archivedHref)) {
       fail("site profile latest-evidence link is stale");
     }
+    if (profileReport) await assertPublishedSummary(page, profileReport);
     const archiveLink = page.locator(".site-profile-current").getByRole("link", { name: /^Open archived report/ });
     if (await archiveLink.getAttribute("href") !== archivedHref) fail("site profile lost its exact archived report");
     const rescanHref = await page.getByRole("link", {
@@ -2018,6 +2021,7 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   // 404 page metadata must emit exactly one `noindex` robots tag, zero canonical link,
   // and its own Twitter card title instead of inheriting the home page.
   const notFoundHtml = await readFile(path.join(outDir, "404.html"), "utf8");
+  if (!notFoundHtml.includes("Each refresh replaces the published v3 examples")) fail("404 omits example rotation");
   const notFoundRobots = [...notFoundHtml.matchAll(/<meta name="robots" content="([^"]*)"/g)].map((m) => m[1]);
   if (notFoundRobots.length !== 1 || notFoundRobots[0] !== "noindex") {
     fail(`404.html must emit exactly one robots="noindex" meta tag, found ${JSON.stringify(notFoundRobots)}`);
@@ -3132,6 +3136,14 @@ async function assertPhoneScanForm(page, { known = false, scriptsEnabled = true 
   }
 }
 
+async function assertPublishedSummary(scope, row) {
+  const link = scope.getByRole("link", { name: /summary \(Markdown\)$/ });
+  const expected = `${basePath}/v3/summaries/${row.reportId}/report.md`;
+  if (await link.count() !== 1 || !await link.isVisible() || await link.getAttribute("href") !== expected) {
+    fail(`missing or mismatched static evidence summary for ${row.reportId}`);
+  }
+}
+
 // A typed site leads with its newest evidence. The stubbed browser check
 // never issues a token, so the report must work with submission disabled.
 async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, publishedRows, publishedHref) {
@@ -3210,6 +3222,7 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
         fail(`the known-site note for ${site} must lead with ${latestHref}`);
       }
       await expectText(note, date(current.scannedAt));
+      await assertPublishedSummary(note, current);
       await assertScanNotice(page, { known: true });
       const archivedLink = note.getByRole("link", { name: /^Archived report from / });
       if (archive) {

@@ -43,7 +43,7 @@ import { readLoadedReport, asLocalReport } from "@/lib/client-report-reader";
 // a type import is erased at build time and adds nothing to the bundle.
 import type { LoadedReport } from "@/lib/scan-report-view";
 import type { StaticReportManifestEntry } from "@/lib/types";
-import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
+import { publishedReportLink, publishedSummaryUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import type { ScanReportV3 } from "@/lib/v3/schema";
 
 type ArchiveState = null | "loading" | { error: string } | {
@@ -455,10 +455,15 @@ export function SiteBehaviorApp({
           <p>
             Find a saved report or plan a visit to see what a page loads, stores and sends.
           </p>
-          {sampleLink && (
-            <a className="sample-report-link" href={sampleLink.href}>
-              View a sample report{sampleLink.jsonOnly ? " (JSON)" : ""} <span aria-hidden="true">→</span>
-            </a>
+          {sample && sampleLink && (
+            <div className="sample-report-links">
+              <a className="sample-report-link" href={sampleLink.href}>
+                View a sample report{sampleLink.jsonOnly ? " (JSON)" : ""} <span aria-hidden="true">→</span>
+              </a>
+              <a className="sample-report-link" href={publishedSummaryUrl(sample.latestReportId, STATIC_BASE_PATH)}>
+                Read summary (Markdown)
+              </a>
+            </div>
           )}
         </div>
         {LIVE_SCAN_ENABLED ? (

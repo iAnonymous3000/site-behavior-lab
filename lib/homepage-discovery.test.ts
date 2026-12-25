@@ -9,7 +9,7 @@ import {
 import type { FeaturedSiteConfig } from "./featured-sites";
 import { siteProfileKey } from "./site-profile";
 import { homeLibrary, indexSeededV3Profiles } from "./v3/public-seed-snapshot";
-import { publishedReportLink } from "./v3/client-urls";
+import { publishedReportLink, publishedSummaryUrl } from "./v3/client-urls";
 import { makeIndexedRowV3 } from "./v3-test-fixtures";
 
 const config: FeaturedSiteConfig = {
@@ -88,6 +88,9 @@ test("homepage suggestions prefer a newer measurement while the archive stays bo
 test("a published report opens on its serving origin, with a labeled JSON fallback on static-only hosts", () => {
   const id = makeIndexedRowV3().reportId;
   const path = `/v3/reports/${id}`;
+  assert.equal(publishedSummaryUrl(id), `/v3/summaries/${id}/report.md`);
+  assert.equal(publishedSummaryUrl(id, "/demo/"), `/demo/v3/summaries/${id}/report.md`);
+  assert.equal(publishedSummaryUrl("test/path"), "/v3/summaries/test%2Fpath/report.md");
   const config = { staticExport: true, basePath: "/demo/", scanApiBase: "https://scanner.example/" };
   assert.deepEqual(publishedReportLink(id, config), { href: `https://scanner.example${path}`, jsonOnly: false });
   assert.deepEqual(publishedReportLink(id, { ...config, staticExport: false }), { href: path, jsonOnly: false });

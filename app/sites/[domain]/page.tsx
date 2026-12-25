@@ -184,9 +184,12 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
       {(!observation.newer || observation.historyHref) && (
         <div className="page-actions">
           {!observation.newer && (
-            <a className="secondary-button" href={observation.report.href}>
-              Open v3 report{observation.report.jsonOnly ? " (JSON)" : ""}
-            </a>
+            <>
+              <a className="secondary-button" href={observation.report.href}>
+                Open v3 report{observation.report.jsonOnly ? " (JSON)" : ""}
+              </a>
+              <a className="topbar-link" href={observation.summaryHref}>Read v3 summary (Markdown)</a>
+            </>
           )}
           {observation.historyHref && (
             <a className="topbar-link" href={observation.historyHref}>View v3 history</a>
@@ -228,9 +231,12 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
         </p>
         <div className="page-actions">
           {observation?.newer ? (
-            <a className="primary-button" href={observation.report.href}>
-              Open latest evidence{observation.report.jsonOnly ? " (JSON)" : ""}
-            </a>
+            <>
+              <a className="primary-button" href={observation.report.href}>
+                Open latest evidence{observation.report.jsonOnly ? " (JSON)" : ""}
+              </a>
+              <a className="topbar-link" href={observation.summaryHref}>Read v3 summary (Markdown)</a>
+            </>
           ) : (
             <Link className="primary-button" href={archivePath} prefetch={false}>Open latest evidence</Link>
           )}

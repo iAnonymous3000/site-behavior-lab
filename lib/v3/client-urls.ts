@@ -61,6 +61,12 @@ export function resolveV3StaticPageUrl(path: string, basePath = ""): string {
   return `${prefix}${normalizedPath}`;
 }
 
+/** Only a bundled example has a static summary. Live shares and additional
+ * reports in the scanner index need their original serving origin. */
+export function publishedSummaryUrl(reportId: string, basePath = ""): string {
+  return resolveV3StaticPageUrl(`/v3/summaries/${encodeURIComponent(reportId)}/report.md`, basePath);
+}
+
 /** Published examples ship as JSON even on an offline static export. */
 export function publishedReportLink(reportId: string, config: V3ClientLocationConfig): {
   href: string;

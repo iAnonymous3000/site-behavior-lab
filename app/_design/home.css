@@ -202,6 +202,12 @@
   font: 400 var(--a-t-read) / 1.5 var(--a-serif);
 }
 
+.da.da.da .workbench-lede .sample-report-links {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.25rem;
+}
+
 .da.da.da .workbench-lede .sample-report-link {
   display: inline-flex;
   align-items: center;

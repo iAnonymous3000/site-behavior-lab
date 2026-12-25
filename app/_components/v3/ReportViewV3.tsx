@@ -502,7 +502,7 @@ export function ReportViewV3({
                 {localOnly
                   ? "You opened a local file. Review its contents before sharing a copy."
                   : publishedFiles
-                    ? "This is a published example. Use the source JSON to verify the original file."
+                    ? "This is a published example. Each refresh replaces the examples. Earlier files remain in the repository history. Save the source JSON to verify the original file."
                     : "Anyone with the link can read the saved report while it is available. Review it before sharing."}
               </p>
               <p className={styles.subtitle}>Report ID <code>{report.reportId}</code></p>

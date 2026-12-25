@@ -211,9 +211,12 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
       reportUrl={reportUrl}
       view={view}
       newerReport={observation?.newer ? (
-        <a className="topbar-link" href={observation.report.href}>
-          View the newer report for this site from {observation.date}{observation.report.jsonOnly ? " (JSON)" : ""}
-        </a>
+        <>
+          <a className="topbar-link" href={observation.report.href}>
+            View the newer report for this site from {observation.date}{observation.report.jsonOnly ? " (JSON)" : ""}
+          </a>
+          <a className="topbar-link" href={observation.summaryHref}>Read the newer summary (Markdown)</a>
+        </>
       ) : null}
     />
   );

@@ -3,7 +3,7 @@ import { scanPrefillHref } from "@/lib/scan-prefill";
 import { websiteOrigin } from "@/lib/v3/online/protocol";
 import { cases, ledger } from "@/lib/v3/cases/questions";
 import { archiveScope, federalCount, history, lookup, publications, reviewMetadata, sourceUrl, type CaseRows, type Published } from "@/lib/v3/cases/library";
-import { publishedReportLink } from "@/lib/v3/client-urls";
+import { publishedReportLink, publishedSummaryUrl } from "@/lib/v3/client-urls";
 import { LIVE_SCAN_API_BASE, STATIC_EXPORT, LIVE_SCAN_ENABLED } from "../client-runtime";
 import { ReviewCards } from "./review-card";
 import { NextStep } from "./next-step";
@@ -106,7 +106,7 @@ function Baseline({ item, base }: { item: Published; base: string }) {
       </details>
     </div>
     <div className={c.links}><a href={link.href}>{link.jsonOnly ? "Open source JSON" : "View this scan"}</a>
-      <a href={base + "/v3/summaries/" + item.id + "/report.md"}>Read the evidence summary</a></div>
+      <a href={publishedSummaryUrl(item.id, base)}>Read the evidence summary</a></div>
   </article>;
 }
 

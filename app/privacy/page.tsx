@@ -264,7 +264,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             The historical v1/v2 directory and the separately published v3 seed reports are public research
-            collections. Neither follows the live-share expiry policy. The historical directory has its own
+            collections. Neither follows the live-share expiry policy. A refresh replaces the v3 examples on the site,
+            while earlier versions remain in the repository history. The historical directory has its own
             retention rules. Historical reports cited by the corrections ledger are pinned against automated
             pruning. See <Link href="/corrections/" prefetch={false}>how to report a problem</Link> without exposing a private link.
           </li>

@@ -14,17 +14,17 @@ import { SiteChrome } from "./_components/site-chrome";
 export const metadata: Metadata = {
   title: "Report or page not available",
   description:
-    "This link is incomplete, expired, or points to a report that was not published. Browse the retained public evidence library instead.",
+    "The link may be incomplete or expired, or a newer set of examples may have replaced the report. Browse the retained public evidence library instead.",
   robots: null,
   alternates: { canonical: null },
   openGraph: {
     title: "Report or page not available · Site Behavior Lab",
-    description: "This link is incomplete, expired, or points to a report that was not published."
+    description: "The link may be incomplete or expired, or a newer set of examples may have replaced the report."
   },
   twitter: {
     card: "summary_large_image",
     title: "Report or page not available · Site Behavior Lab",
-    description: "This link is incomplete, expired, or points to a report that was not published."
+    description: "The link may be incomplete or expired, or a newer set of examples may have replaced the report."
   }
 };
 
@@ -38,8 +38,8 @@ export default function NotFound() {
         <p className="eyebrow">Evidence not found</p>
         <h1 id="not-found-title">This report or page is not available.</h1>
         <p>
-          The link may be incomplete, expired, or point to a report that was not published. You can return to the
-          scanner or browse the currently retained public evidence library.
+          The link may be incomplete or expired. Each refresh replaces the published v3 examples.
+          Earlier examples remain in the repository history. You can browse the current collection below.
         </p>
         <p>
           Shared links to live v3 scan reports expire after {DEFAULT_V3_REPORT_MAX_AGE_DAYS} days on the public
