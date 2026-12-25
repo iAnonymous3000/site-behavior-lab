@@ -66,8 +66,10 @@ type InitiatorShape = {
 };
 
 type UrlOutcome = {
-  /** Every initiator the page-target session received for this URL, in arrival order. */
+  /** Non-preflight initiators for this URL in page-session order. */
   observed: InitiatorShape[];
+  /** Permission checks may arrive before or after the corresponding initiator. */
+  preflights?: InitiatorShape[];
   /** claim() for each Playwright row with this URL, in row order: the provenance.initiatorUrl the scanner writes, before redaction. */
   published: Array<string | null>;
 };
@@ -389,7 +391,15 @@ async function visit(scan: ScanBrowser, fixture: Fixture, page: string, expected
     // Claimed after the visit, once per row in row order, as publicRecords does.
     const outcomes: Record<string, UrlOutcome> = {};
     const outcomeFor = (url: string) => (outcomes[url] ??= { observed: [], published: [] });
-    for (const event of received) outcomeFor(event.url).observed.push(shapeOf(event.initiator));
+    // Chromium can deliver a CORS preflight on either side of the script
+    // event. Check every shape and count separately here. The index above
+    // already processed the original stream in its actual arrival order.
+    for (const event of received) {
+      const outcome = outcomeFor(event.url);
+      const shape = shapeOf(event.initiator);
+      if (shape.type === "preflight") (outcome.preflights ??= []).push(shape);
+      else outcome.observed.push(shape);
+    }
     for (const row of rows) outcomeFor(row.url()).published.push(index.claim(row.url()));
     return { outcomes, targets };
   } finally {
@@ -423,8 +433,8 @@ const SCANNER_CASES: FixtureCase[] = [
           ...documentRow(page),
           [start]: { observed: [parser(page)], published: [page] },
           [worker]: { observed: [workerScript(page)], published: [page] },
-          [pagePost]: { observed: [script(start), { type: "preflight", url: pagePost }], published: [start] },
-          [workerPost]: { observed: [{ type: "preflight", url: workerPost }], published: [null] }
+          [pagePost]: { observed: [script(start)], preflights: [{ type: "preflight", url: pagePost }], published: [start] },
+          [workerPost]: { observed: [], preflights: [{ type: "preflight", url: workerPost }], published: [null] }
         },
         targets: [`page ${page}`, `worker ${worker}`]
       };

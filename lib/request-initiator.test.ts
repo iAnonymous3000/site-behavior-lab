@@ -44,6 +44,26 @@ test("an async parent stack is followed when the immediate frames are anonymous"
   assert.equal(observation?.initiatorUrl, "https://site.example/a.js");
 });
 
+test("a preflight in either event order leaves the script attributed and a worker-only request unattributed", () => {
+  const page = "https://collector.example/page";
+  const worker = "https://collector.example/worker";
+  const source = "https://site.example/main.js";
+  const preflight = (url: string) => ({ request: { url }, initiator: { type: "preflight", url } });
+  const request = { request: { url: page }, initiator: { type: "script", stack: { callFrames: [{ url: source }] } } };
+  for (const events of [[preflight(page), request], [request, preflight(page)]]) {
+    const index = new RequestInitiatorIndex();
+    for (const event of [...events, preflight(worker)]) {
+      const observation = initiatorObservationFromCdpParams(event);
+      if (observation) index.record(observation);
+    }
+    index.noteRequest(page);
+    index.noteRequest(worker);
+    assert.equal(index.claim(page), source);
+    assert.equal(index.claim(worker), null);
+    assert.equal(index.stats().observed, 1);
+  }
+});
+
 test("a payload with no usable initiator yields an observation with no URL, not a guess", () => {
   assert.deepEqual(initiatorObservationFromCdpParams({ request: { url: "https://a.example/" } }), {
     requestUrl: "https://a.example/",
