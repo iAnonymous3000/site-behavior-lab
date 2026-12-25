@@ -88,6 +88,17 @@ test("a two-byte Identity-H code is decoded at its own width", () => {
   assert.equal(pdfText(document).trim(), "OK");
 });
 
+test("range maps advance codes exactly and reject impossible ranges and incomplete glyphs", () => {
+  const readRange = (end, codes) => pdfText(documentWith(`BT\n/F1 12 Tf\n<${codes}> Tj\nET\n`, {
+    fontDictionary: "/Subtype /Type0\n/Encoding /Identity-H",
+    cmap: Buffer.from(`begincmap\n1 beginbfrange\n<0000> <${end}> <0041>\nendbfrange\nendcmap\n`)
+  }));
+  assert.equal(readRange("0002", "000000010002").trim(), "ABC");
+  assert.throws(() => readRange("10000", "0001"), /implausible bfrange width/);
+  assert.throws(() => readRange("ffff", "0001"), /bfrange destination overflow/);
+  assert.throws(() => readRange("0002", "000100"), /6-nibble glyph run does not divide into 2-byte codes/);
+});
+
 test("both widths in one document decode independently", () => {
   // Chromium emits exactly this mix: Type3 for the page's body text and
   // Identity-H for the monospaced runs. One global width corrupts one of them.
