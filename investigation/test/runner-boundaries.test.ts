@@ -3,7 +3,7 @@ import { chmodSync, cpSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readF
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
 import { HANDLER_ORIGIN } from "../core/case-container";
-import { liveAttemptRows, type LiveOutput } from "../core/live-attempt";
+import { liveAttemptRows, readCaptureRecord, type LiveOutput } from "../core/live-attempt";
 import { CASES_BINDING, CREATE_FIELDS, CREATE_PLAN, hostWorld, OBJECTS_BINDING } from "./case-host-fixture";
 import { canonicalBytes } from "../core/canonical-json";
 import { actorsFor, ATTEMPT_IDS, IDENTITY_ALDER, logEvent, risingClock, runScript } from "./case-fixture";
@@ -77,7 +77,7 @@ test("no code outside the runner folder names it, other than its harness suites 
 });
 
 const SELF_CONTAINED = "the harness imports only Node's own modules and its own files";
-const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*)["']([^"']+)["']/g;
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)["']([^"']+)["']/g;
 const checkImports = (readFile: Read = read) => {
   const modules = filesUnder(HARNESS, /\.mjs$/);
   holds(SELF_CONTAINED, modules.length >= 6, () => "the harness modules could not be located");
@@ -93,6 +93,7 @@ test("the harness imports only Node's own modules and its own files, never the s
   checkImports();
   const plant = (line: string): Read => (file) => (file === `${HARNESS}/run-fixtures.mjs` ? `${line}\n${read(file)}` : read(file));
   await assertCaughtBy("the driver importing the scanner", SELF_CONTAINED, () => checkImports(plant('import { scanSite } from "../../../../lib/scanner.ts";')));
+  await assertCaughtBy("a side effect import in the harness", SELF_CONTAINED, () => checkImports(plant('import "foreign-package";')));
   await assertCaughtBy("the driver importing a package", SELF_CONTAINED, () => checkImports(plant('import { chromium } from "playwright-core";')));
   await assertCaughtBy("a relative import that climbs out", SELF_CONTAINED, () => checkImports(plant('import x from "./../../../core/ids.ts";')));
 });
@@ -228,7 +229,6 @@ const S5_IMPORTS: Readonly<Record<string, readonly string[]>> = {
     "../../../.investigation-test-dist/investigation/core/recorder-shapes.js"
   ]
 };
-const S5_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["']([^"']+)["']/g;
 
 const S5_BOUNDED = "the S5c runner imports exactly its listed modules from outside its folder, and nothing outside it imports the runner";
 const checkS5Imports = (readFile: Read = read, list: List = () => filesUnder(S5, S5_CODE)) => {
@@ -236,7 +236,7 @@ const checkS5Imports = (readFile: Read = read, list: List = () => filesUnder(S5,
   holds(S5_BOUNDED, files.includes(`${S5}/runner/core.mjs`) && files.includes(`${S5}/fixture/entry-fixture.mjs`) && files.includes(`${S5}/entry-production.mjs`), () => "the runner's modules could not be located");
   const named: Record<string, string[]> = {};
   for (const file of files) {
-    for (const [, specifier] of readFile(file).matchAll(S5_SPECIFIER)) {
+    for (const [, specifier] of readFile(file).matchAll(SPECIFIER)) {
       if (specifier.startsWith("node:")) continue;
       const inside = specifier.startsWith("./") || specifier.startsWith("../") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier)).startsWith(`${S5}/`) : false;
       if (inside) continue;
@@ -251,6 +251,7 @@ test("the S5c runner imports exactly what its rule lists, and the S4 harness rul
   checkS5Imports();
   const plant = (target: string, line: string): Read => (file) => (file === target ? `${line}\n${read(file)}` : read(file));
   await assertCaughtBy("the runner importing a package", S5_BOUNDED, () => checkS5Imports(plant(`${S5}/runner/core.mjs`, 'import { chromium } from "playwright-core";')));
+  await assertCaughtBy("a side effect import in the runner", S5_BOUNDED, () => checkS5Imports(plant(`${S5}/runner/core.mjs`, 'import "foreign-package";')));
   await assertCaughtBy("the runner reaching the S4 harness by a relative path", S5_BOUNDED, () => checkS5Imports(plant(`${S5}/runner/labels.mjs`, 'import { startFixtureServer } from "../../s4/harness/fixture-server.mjs";')));
   await assertCaughtBy("the runner requiring another core module", S5_BOUNDED, () => checkS5Imports(plant(`${S5}/runner/core.mjs`, 'const ids = require("/opt/scanner/dist/investigation/core/ids.js");')));
   await assertCaughtBy("a listed import dropped", S5_BOUNDED, () => checkS5Imports((file) => (file === `${S5}/fixture/entry-fixture.mjs` ? read(file).replace('require("/opt/scanner/dist/investigation/core/case-runner.js")', "{}") : read(file))));
@@ -264,7 +265,7 @@ function productionGraph(readFile: Read): string[] {
     const file = todo.pop() as string;
     if (reached.has(file)) continue;
     reached.add(file);
-    for (const [, specifier] of readFile(file).matchAll(S5_SPECIFIER)) {
+    for (const [, specifier] of readFile(file).matchAll(SPECIFIER)) {
       if (specifier.startsWith("./") || specifier.startsWith("../")) todo.push(path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier)));
     }
   }
@@ -567,6 +568,7 @@ type CaptureInput = {
 };
 const loadPersistence = () => require(path.join(ROOT, S5, "runner/core.mjs")) as {
   recordCapture(input: CaptureInput): Promise<{ outcome: string; objects: unknown[] }>;
+  captureRecord(world: unknown, visit: unknown, labels: unknown, environment: unknown): unknown;
 };
 
 function recordedOutputs(slot: CaptureSlot, caseId: string, attemptId: string): LiveOutput[] {
@@ -588,6 +590,38 @@ function recordedOutputs(slot: CaptureSlot, caseId: string, attemptId: string): 
   assert.equal(outputs.length, slot === "B1" ? 2 : 4);
   return outputs;
 }
+
+test("the current capture writer feeds the reader on both arms, including missing process and timing records", () => {
+  const { captureRecord } = loadPersistence();
+  for (const slot of ["B1", "I1"] as const) {
+    const outputs = recordedOutputs(slot, "c".repeat(32), "a".repeat(32));
+    const saved = JSON.parse(new TextDecoder().decode(outputs.find(o => o.instrument === "runner")!.bytes));
+    const world = {
+      plan: saved.attempt, build: { recorderRelease: saved.recorder?.release }, siteKey: saved.scope.siteKey, domains: saved.domains,
+      references: { sha256: saved.scripts?.referenceSetSha256, references: Array(saved.scripts?.references ?? 0) }
+    };
+    const envelopeAtMs = saved.times.envelope.atMs;
+    const seen = { navigationRequestAtMs: saved.times.navigationStart.atMs, envelopeAtMs, p2: saved.p2 };
+    const timing = saved.times.recorder;
+    const observe = timing && {
+      spawnedAtMs: envelopeAtMs + timing["recorder started"].fromEnvelopeMs,
+      progressLines: [{ line: "armed", atMs: envelopeAtMs + timing["recorder reported armed"].fromEnvelopeMs }]
+    };
+    const live = captureRecord(world, { seen, runs: { observe } }, saved.scripts, saved.environment);
+    assert.ok(!("refusedAt" in readCaptureRecord(live)), slot);
+    // The current writer qualifies the origin limitation that earlier captures omitted.
+    if (saved.scripts) saved.scripts.worlds = "Only the main frame's default world. Observe excludes scripts with self-assigned addresses from page-loaded. Inspect lacks that flag, so HTTP(S) addresses there do not establish origin.";
+    assert.deepEqual(live, saved);
+    if (observe) {
+      const silent = captureRecord(world, { seen, runs: { observe: { ...observe, progressLines: [] } } }, saved.scripts, {
+        ...saved.environment, processes: [{ kind: "browser", readable: false, error: "unavailable" }]
+      });
+      const readBack = readCaptureRecord(silent);
+      assert.ok(!("refusedAt" in readBack));
+      assert.equal(readBack.armedFromEnvelopeMs, null);
+    }
+  }
+});
 
 // Test deployment only. The image and build identifiers here are synthetic.
 const configuration = {

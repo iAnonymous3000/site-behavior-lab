@@ -324,7 +324,7 @@ function bundle(world, visit, environment) {
 }
 
 /** The capture record (S5d answer 7): its own bundled object, with one row of its own. */
-function captureRecord(world, visit, labels, environment) {
+export function captureRecord(world, visit, labels, environment) {
   const { plan } = world;
   const instrumented = plan.arm === "instrumented";
   const nav = visit.seen.navigationRequestAtMs;

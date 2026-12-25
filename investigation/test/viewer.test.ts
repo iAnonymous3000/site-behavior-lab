@@ -9,7 +9,7 @@ import type * as caseServiceModule from "../core/case-service";
 import { caseServiceOver } from "../core/case-service";
 import { aggregateRowsOfCase, type CaseState } from "../core/case-store";
 import type { RowReading } from "../core/evidence-model";
-import { ADAPTER_NOTE, aggregatesPage, CANNOT_ANSWER, casePage, evidencePage, factPage, formRefusalPage, readingMarkup, refusalPage, rowPage } from "../core/viewer-pages";
+import { ADAPTER_NOTE, aggregatesPage, CANNOT_ANSWER, casePage, casesPage, createRefusalPage, releaseRefusalPage, evidencePage, factPage, formRefusalPage, readingMarkup, refusalPage, rowPage } from "../core/viewer-pages";
 import type * as viewerRoutesModule from "../core/viewer-routes";
 import { MAX_FORM_BYTES, VIEWER_ROUTES } from "../core/viewer-routes";
 import type * as viewerTextModule from "../core/viewer-text";
@@ -569,6 +569,22 @@ async function everyPage(world: ViewerWorld): Promise<readonly { path: string; t
 async function everyKindOfPage(): Promise<readonly { path: string; text: string }[]> {
   const world = await viewerWorld();
   const pages = [...(await everyPage(world))];
+  const unfinished = "d".repeat(32);
+  const list = casesPage([
+    { caseId: "c".repeat(32), reservedAtMs: 1, created: true },
+    { caseId: unfinished, reservedAtMs: 2, created: false }
+  ], 10);
+  pages.push({ path: "cases", text: list },
+    { path: "create refused", text: createRefusalPage("unavailable", null) },
+    { path: "release refused", text: releaseRefusalPage(unfinished, "unavailable") });
+  const hosted = await worldWith(CASE_SCRIPT.slice(0, 2));
+  const opened = await hosted.service.open(hosted.ownerToken, VIEWER_CASE);
+  assert.ok(opened.ok && opened.case.state !== null);
+  const planned = casePage(opened.case, null, [{ kind: "case-deadline", slot: null, dueAtMs: 1, flaggedAtMs: 2 }]);
+  assert.match(planned, /<select/);
+  assert.match(planned, /A deadline is due/);
+  assert.match(planned, /\/attempts\/B1\/start/);
+  pages.push({ path: "hosted plan", text: planned });
   const refusing = await viewerWorld();
   refusing.stores.get(VIEWER_CASE)?.evidence.objects.set(digestOfRaw("raw-b1-network"), new TextEncoder().encode("changed"));
   const noPlan = await worldWith([]);
@@ -588,7 +604,7 @@ async function everyKindOfPage(): Promise<readonly { path: string; text: string 
   return pages;
 }
 
-const ALLOWED_TAGS = new Set(["html", "head", "meta", "title", "style", "body", "header", "nav", "main", "aside", "section", "h1", "h2", "h3", "p", "a", "ul", "li", "table", "tr", "th", "td", "code", "pre", "div", "span", "strong", "form", "input", "label", "textarea", "button", "fieldset", "legend"]);
+const ALLOWED_TAGS = new Set(["html", "head", "meta", "title", "style", "body", "header", "nav", "main", "aside", "section", "h1", "h2", "h3", "p", "a", "ul", "li", "table", "tr", "th", "td", "code", "pre", "div", "span", "strong", "form", "input", "label", "textarea", "button", "select", "option", "fieldset", "legend"]);
 const ALLOWED_ATTRIBUTES = new Set(["lang", "aria-label", "charset", "name", "content", "href", "class", "role", "method", "action", "type", "value", "required"]);
 
 const PAGE_RULES = "every page has only the tags and attributes a page may have, links only to the workspace, states what it cannot answer, and says nothing caused anything";

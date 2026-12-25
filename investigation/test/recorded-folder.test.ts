@@ -249,6 +249,15 @@ test("a regular file renamed over the leaf between its check and its open is ref
 test("two paths asked for that open one file are refused as one file, and a file that ends early is not a file", () => {
   const { root } = folder();
   assert.deepEqual(production.readRecordedFiles(root, ["runs/first/row.json", "runs/first/row.json"]), { ok: false, refusal: "same-file", at: "paths[1]" });
+  // Give two independently opened paths the same identity even on a case-sensitive filesystem.
+  const { dev, ino } = statSync(path.join(root, "runs/first/row.json"));
+  const alias = (stats: nodeFs.Stats) => stats?.isFile() ? Object.assign(stats, { dev, ino }) : stats;
+  const ops: production.FolderOps = {
+    ...nodeFs,
+    lstatSync: ((file: nodeFs.PathLike) => alias(nodeFs.lstatSync(file))) as typeof nodeFs.lstatSync,
+    fstatSync: ((fd: number) => alias(nodeFs.fstatSync(fd))) as typeof nodeFs.fstatSync
+  };
+  assert.deepEqual(production.readRecordedFiles(root, ["runs/first/row.json", "notes.md"], {}, ops), { ok: false, refusal: "same-file", at: "paths[1]" });
   // On a volume that folds case, two spellings of one name open one file.
   if (statSync(path.join(root, "runs", "FIRST", "row.json"), { throwIfNoEntry: false }) !== undefined) {
     assert.deepEqual(production.readRecordedFiles(root, ["runs/first/row.json", "runs/FIRST/row.json"]), { ok: false, refusal: "same-file", at: "paths[1]" });

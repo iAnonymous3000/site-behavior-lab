@@ -6,6 +6,10 @@ import { before, test } from "node:test";
 import ts from "@typescript/typescript6";
 import { assertCaughtBy, holds, loadVariant, type SourceEdit } from "../../lib/finite-check";
 import type { Actor } from "../core/actor";
+import * as accessToken from "../core/access-token";
+import * as actors from "../core/actor";
+import * as workspaceConfig from "../core/workspace-config";
+import * as workspaceGate from "../core/workspace-gate";
 import * as aggregates from "../core/aggregates";
 import * as attemptPlan from "../core/attempt-plan";
 import { aggregate, evidenceForAttempt } from "../core/aggregates";
@@ -64,6 +68,10 @@ const CORE = "investigation/core";
 const TEST = "investigation/test";
 
 const EXPORTS: Readonly<Record<string, readonly string[]>> = {
+  "access-token.ts": ["ACCESS_TOKEN_HEADER", "AccessKeySet", "KEY_SET_REFETCH_INTERVAL_MS", "KEY_SET_TRUST_MS", "accessPolicyFrom", "isVerifiedIdentity", "verifyAccessToken"],
+  "actor.ts": ["isAttemptId", "isDerivedActor", "ownerActorFrom", "runnerActorFrom"],
+  "workspace-config.ts": ["workspaceConfigFrom"],
+  "workspace-gate.ts": ["HEALTH_PATH", "handleWorkspaceRequest", "healthResponse"],
   "attempt-plan.ts": ["attemptPlanBytes"],
   "aggregates.ts": ["SPLIT_KEYS", "aggregate", "aggregateRowsOf", "evidenceForAttempt", "limitsOfReading"],
   "canonical-json.ts": ["MAX_CANONICAL_DEPTH", "bytesEqual", "canonicalBytes", "hasExactly", "parseCanonical", "sha256Hex"],
@@ -99,6 +107,10 @@ const EXPORTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const MODULES: Readonly<Record<string, object>> = {
+  "access-token.ts": accessToken,
+  "actor.ts": actors,
+  "workspace-config.ts": workspaceConfig,
+  "workspace-gate.ts": workspaceGate,
   "attempt-plan.ts": attemptPlan,
   "aggregates.ts": aggregates,
   "canonical-json.ts": canonicalJson,
@@ -167,11 +179,8 @@ test("each new module's exports are these, and none is named for publishing", as
 });
 
 test("every core module is listed, so a new one cannot arrive unseen", () => {
-  const listed = new Set(Object.keys(EXPORTS));
-  // W0's and W1's modules are held by their own suites.
-  const earlier = ["access-token.ts", "actor.ts", "workspace-config.ts", "workspace-gate.ts"];
   const present = readdirSync(path.join(ROOT, CORE)).filter((file) => file.endsWith(".ts")).sort();
-  assert.deepEqual(present, [...listed, ...earlier].sort());
+  assert.deepEqual(present, Object.keys(EXPORTS).sort());
 });
 
 test("no event type, no state key and no output field is about publishing", async () => {
@@ -660,42 +669,6 @@ for (const [name, read] of [
   });
 }
 
-/** The lists of each batch's test files: the site-strings check above reads every file whatever these say, and the test below holds them to the folder. */
-const W2_TESTS = ["aggregates.test.ts", "case-fixture.ts", "case-machine-walk.test.ts", "case-machine.test.ts", "case-store.test.ts", "case-surface.test.ts", "evidence-model.test.ts", "ids.test.ts", "purge.test.ts", "readings.test.ts", "summary-tier.test.ts", "w2-acceptance.test.ts"];
-
-/** W3's, the viewer's. */
-const W3_TESTS = ["case-service.test.ts", "memory-case-world.ts", "viewer-browser.test.ts", "viewer-fixture.ts", "viewer.test.ts", "workerd-bundle.ts", "workerd-viewer-entry.ts", "workspace-entry-workerd.test.ts"];
-
-/** Batch F5's exhaustive exploration, which runs in a stage of its own. */
-const F5_TESTS = ["case-exploration-plant-worker.ts", "case-exploration-walk.ts", "case-exploration-worker.ts", "case-exploration.test.ts"];
-
-/** W4's, the imported case, its adapters, the sufficiency assessment and the local reader, with a synthetic run on reserved names. */
-const W4_TESTS = ["capture-adapter.test.ts", "imported-case.test.ts", "recorded-fixture.ts", "recorded-folder.test.ts", "sufficiency.test.ts", "trial-layout.test.ts"];
-
-/** S1's, the case host on a Durable Object: its suites, their fixture, the test's own workerd entry and the tool that measures an open. */
-const S1_TESTS = ["case-directory.test.ts", "case-host-faults-workerd.test.ts", "case-host-fixture.ts", "case-host-open-cost.ts", "case-host-workerd.test.ts", "workerd-case-host-entry.ts"];
-
-/** S2's, the owner's commands and the alarm that watches a case's deadlines. */
-const S2_TESTS = ["case-alarm-workerd.test.ts", "case-commands-workerd.test.ts", "case-commands.test.ts"];
-
-/** S5b's, the runner's seam in a case object. */
-const S5B_TESTS = ["case-runner-workerd.test.ts", "case-runner.test.ts"];
-
-/** S4's, the 6.8.0 adapter on recorded output and the runner folder's boundary. */
-const S4_TESTS = ["recorder-shapes-6-8-0.test.ts", "runner-boundaries.test.ts"];
-
-/** S5d's, a live attempt's rows and instrument records from S5c's recorded outputs. */
-const S5D_TESTS = ["live-attempt.test.ts"];
-
-/** S5e's, a case object starting and stopping its runner's container, and the handler its runner calls. */
-const S5E_TESTS = ["case-container-workerd.test.ts", "runner-handler.test.ts", "control-replay.ts", "disposable-purge.ts"];
-
-const RECOVERY_TESTS = ["purge-rehearsal.ts", "purge-restart-child.ts", "workerd-purge-entry.ts"];
-
-test("the test file lists cover every investigation suite and fixture", () => {
-  const earlier = ["access-token.test.ts", "actor.test.ts", "canonical-json.test.ts", "case-log-walk.test.ts", "case-log-workerd.test.ts", "case-log.test.ts", "deployment-config.test.ts", "fs-kill-child.ts", "fs-log-store-kill.test.ts", "fs-log-store.test.ts", "log-fixture.ts", "memory-log-store.ts", "token-fixture.ts", "workerd-case-log-entry.ts", "workspace-boundaries.test.ts", "workspace-config.test.ts", "workspace-gate.test.ts"];
-  const present = readdirSync(path.join(ROOT, TEST)).filter((file) => file.endsWith(".ts")).sort();
-  assert.deepEqual(present, [...earlier, ...W2_TESTS, ...W3_TESTS, ...F5_TESTS, ...W4_TESTS, ...S1_TESTS, ...S2_TESTS, ...S4_TESTS, ...S5B_TESTS, ...S5D_TESTS, ...S5E_TESTS, ...RECOVERY_TESTS].sort());
-  // And the local folder holds the log's store and W4's reader; the site-strings check reads both, and any file added beside them.
+test("the local folder holds only the log store and recorded folder reader", () => {
   assert.deepEqual(readdirSync(path.join(ROOT, "investigation/local")).filter((file) => file.endsWith(".ts")).sort(), ["fs-log-store.ts", "recorded-folder.ts"]);
 });

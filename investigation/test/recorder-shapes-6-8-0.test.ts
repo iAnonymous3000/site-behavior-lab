@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { test } from "node:test";
 import { checkEvidenceId, decodeJson, isShapeRefusal, readInspectOutput, readObserveOutput, readScriptManifest, RECORDER } from "../core/recorder-shapes";
@@ -22,6 +23,21 @@ import { PROVENANCE_RECORD } from "./recorded-fixture";
  * so the test can show the two releases' budget refusals read as different outcomes.
  */
 const RECORDED = path.join(process.cwd(), "investigation/test/recorded");
+
+test("both fixture inventories name every recorded file once and pin its bytes", () => {
+  const text = readFileSync(path.join(RECORDED, "README.md"), "utf8");
+  const files = readdirSync(RECORDED, { recursive: true, withFileTypes: true })
+    .filter(file => file.isFile() && file.name !== "README.md")
+    .map(file => path.relative(RECORDED, path.join(file.parentPath, file.name)).split(path.sep).join("/")).sort();
+  const entries = [...text.matchAll(/^\| `([^`]+)` \| ([^|]+) \| `([0-9a-f]{64})` \|$/gm)];
+  assert.ok(files.length > 0);
+  assert.deepEqual(entries.map(([, file]) => file).sort(), files);
+  for (const [, file, size, digest] of entries) {
+    const bytes = readFileSync(path.join(RECORDED, file));
+    if (file.startsWith("s5c-pass5/")) assert.equal(bytes.length, Number(size), file);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), digest, file);
+  }
+});
 const recorded = (name: string): unknown => decodeJson(name, readFileSync(path.join(RECORDED, name)));
 const plain = (name: string): Record<string, unknown> => {
   const value = recorded(name);

@@ -181,8 +181,34 @@ test("E-7: the capture record reader's field lists equal the fields of S5c's rec
   }
   const unrecorded = Object.keys(CAPTURE_RECORD_FIELDS).filter((at) => !seen.has(at));
   // Exactly two variants are in no recorded record: an armed time never printed and an unreadable process.
-  // Nothing here shows they match what the runner writes; joining the two is a later stage's to show.
+  // The runner boundary test feeds both additional variants from the current writer to this reader.
   assert.deepEqual(unrecorded.sort(), ["environment.processes[] (unreadable)", "times.recorder.recorder reported armed (absent)"]);
+});
+
+test("every capture record path rejects both missing and extra keys", async () => {
+  for (const [name, fields] of Object.entries(CAPTURE_RECORD_FIELDS)) {
+    const path = name.replace(/ \((absent|unreadable)\)$/, "");
+    const record = json(read("ref-default", "runner.json"));
+    let host = record;
+    for (const step of path === "" ? [] : path.split(".")) {
+      host = step.endsWith("[]") ? host[step.slice(0, -2)][0] : host[step];
+    }
+    if (name !== path) {
+      for (const field of Object.keys(host)) delete host[field];
+      Object.assign(host, name.endsWith("(absent)") ? { absent: true, what: "not printed" }
+        : { kind: "browser", readable: false, error: "unavailable" });
+    }
+    ok(await run("ref-default", { runner: bytesOf(record) }));
+    for (const damage of ["missing", "extra"]) {
+      const saved = { ...host };
+      if (damage === "missing") delete host[fields[0]];
+      else host.unrecognized = 1;
+      const result = await run("ref-default", { runner: bytesOf(record) });
+      assert.ok(!result.ok && result.refusal === "capture-record-refused", `${name} ${damage}`);
+      delete host.unrecognized;
+      Object.assign(host, saved);
+    }
+  }
 });
 
 test("1: an output with an unknown or missing field is refused, not read loosely, and the refusal names no planted key", async () => {

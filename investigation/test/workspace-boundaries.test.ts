@@ -202,6 +202,19 @@ function planted(target: string, line: string): Read {
   return (file) => (file === target ? `${line}\n${readProject(file)}` : readProject(file));
 }
 
+test("the imported case and aggregate readers stay separate across indirect runtime imports", () => {
+  const imported = ["imported-case", "capture-adapter", "trial-layout", "imported-ids"].map(name => `${CORE}/${name}.ts`);
+  const aggregate = `${CORE}/aggregates.ts`;
+  const separate = (read: Read) => {
+    const fromImports = graphOf(imported, read);
+    const fromAggregates = graphOf([aggregate], read);
+    return !fromImports.has(aggregate) && imported.every(file => !fromAggregates.has(file));
+  };
+  assert.equal(separate(readProject), true);
+  assert.equal(separate(planted(imported[3], 'export * from "./aggregates";')), false);
+  assert.equal(separate(planted(aggregate, 'import "./imported-ids";')), false);
+});
+
 for (const [name, property, target, line] of [
   ["an import of the filesystem store from the gate", "the Worker's side reaches neither the filesystem store nor test code", "investigation/core/workspace-gate.ts", 'import "../local/fs-log-store";'],
   ["an import of the filesystem store from the log", "the Worker's side reaches neither the filesystem store nor test code", "investigation/core/case-log.ts", 'import { fsLogStores } from "../local/fs-log-store";'],
