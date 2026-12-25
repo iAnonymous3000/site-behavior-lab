@@ -129,7 +129,7 @@ export function publicWireForExportOrPersistence(
         (before.privacyPolicy && !after.privacyPolicy) ||
         before.pixelEvents?.length !== after.pixelEvents?.length
       ) {
-        throw new Error("Export would change visit details or discard policy or pixel evidence in this older report. Keep the original file.");
+        throw new Error("Export would change visit details or discard policy or pixel evidence from this report. Keep the original file.");
       }
     }
     return result;

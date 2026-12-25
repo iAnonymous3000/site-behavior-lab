@@ -209,9 +209,9 @@ for (const failure of [
   {
     name: "a network failure",
     fail: async (): Promise<Response> => {
-      throw new TypeError("Failed to fetch");
+      throw new TypeError("Failed to fetch https://private.invalid/internal");
     },
-    message: "Failed to fetch"
+    message: "Could not reach the scanner. Check your connection and try again."
   }
 ]) {
   test(`a failed comparison after ${failure.name} shows no earlier pair's diff under its error`, async () => {
@@ -230,6 +230,7 @@ for (const failure of [
       "the second pair's error"
     );
     assert.equal(calls, 2);
+    assert.ok(!markup.includes("private.invalid"), "transport details must stay private");
     assert.equal(markup.includes(DIFF_HEADING), false, "the earlier pair's diff must not stay under the error");
     view.unmount();
   });

@@ -1008,7 +1008,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           that platform&apos;s control may not express the whole choice), that a control was clicked and never visibly responded, that none was found, that none was clicked, or that whether one exists, was found or was clicked is unknown.
         </p>
         <p>
-          Legacy v1 reports record a click, never its registration: older ones record that a click was dispatched, later ones that the clicked control visibly reacted, and no v1 report says which. R2 reports also record bounded
+          Early v1 reports counted a click when the scanner sent it. Later versions required a visible reaction from the control. A v1 report cannot tell you which rule applied or whether the site saved the choice. R2 reports also record bounded
           consent-platform readbacks and distinguish a verified registered choice from a contradiction, weak signal,
           unavailable state, or failed check; one disclosed reload can re-read the state, and requests observed during
           that reload phase are excluded from the counts. Every visit&apos;s recorded requests still span before and

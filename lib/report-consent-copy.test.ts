@@ -93,15 +93,13 @@ test("an unverified consent click is described as the record holds it, by genera
 });
 
 test("four documents state one fact about a legacy consent click, in the same words", () => {
-  // The card above and these four pages describe the same record. One clause,
-  // and the methodology page ends it with a full stop.
+  // Every surface distinguishes the two historical rules and their limit.
   const clause =
-    "Legacy v1 reports record a click, never its registration: older ones record that a click was dispatched, later ones that the clicked control visibly reacted, and no v1 report says which";
+    "Early v1 reports counted a click when the scanner sent it. Later versions required a visible reaction from the control. A v1 report cannot tell you which rule applied or whether the site saved the choice.";
   const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
-  for (const file of ["docs/limitations.md", "docs/capabilities.md", "app/glossary/page.tsx"]) {
-    assert.equal(read(file).split(`${clause};`).length, 2, `${file} states the clause once`);
+  for (const file of ["docs/limitations.md", "docs/capabilities.md", "app/glossary/page.tsx", "app/methodology/page.tsx"]) {
+    assert.equal(read(file).split(clause).length, 2, `${file} states the clause once`);
   }
-  assert.equal(read("app/methodology/page.tsx").split(`${clause}.`).length, 2, "the methodology page states the clause once, with a full stop");
   assert.ok(
     read("app/methodology/page.tsx").includes(
       "that platform&apos;s control may not express the whole choice), that a control was clicked and never visibly responded, that none was found, that none was clicked, or that whether one exists, was found or was clicked is unknown."

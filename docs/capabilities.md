@@ -63,7 +63,7 @@ without an exact Playwright version keep that value unrecorded.
 - **Request attribution.** The historical Node report viewer groups requests
   by the initiator Chromium reported. Several initiators for the same URL
   can leave rows unattributed. The Node scanner counts requests from dedicated workers but cannot reliably identify their initiators. Older reports can mistake a cross-origin permission check for the initiator or miss the script that made the request.
-- **Consent.** Legacy v1 reports record a click, never its registration: older ones record that a click was dispatched, later ones that the clicked control visibly reacted, and no v1 report says which; v2/r2 also records bounded TCF or OneTrust readbacks where available.
+- **Consent.** Early v1 reports counted a click when the scanner sent it. Later versions required a visible reaction from the control. A v1 report cannot tell you which rule applied or whether the site saved the choice. V2/r2 also records bounded TCF or OneTrust readbacks where available.
   Requests can precede a click even in a visit with verified consent.
 - **Coverage.** Historical Node visits blocked Service Workers, captured no
   WebSocket activity and read storage keys only in the top frame. Earlier

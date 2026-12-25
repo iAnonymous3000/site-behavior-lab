@@ -96,11 +96,13 @@ test("the scan form shows the run modes as checking until health answers", () =>
   const controls = source("app/_components/scan-controls.tsx");
   assert.doesNotMatch(controls, /run-mode-consent-description|compareConsent/);
   for (const mode of ["gpc", "shields"] as const) {
-    assert.match(controls, new RegExp(`const ${mode}Availability = runModeAvailability\\(${mode}ComparisonEnabled, awaitingScannerHealth\\);`));
+    assert.match(controls, new RegExp(`const ${mode}Availability = runModeAvailability\\(${mode}ComparisonEnabled, awaitingScannerHealth \\|\\| scannerStatusError\\);`));
     assert.match(controls, new RegExp(`disabled=\\{${mode}Availability !== "available"\\}`));
     assert.match(controls, new RegExp(`id="run-mode-${mode}-description">\\s*\\{${mode}Description\\.text\\}`));
   }
-  assert.match(controls, /\{awaitingScannerHealth && <p className="run-mode-checking">\{RUN_MODE_CHECKING_NOTE\}<\/p>\}/);
+  assert.match(controls, /\{awaitingScannerHealth && <p data-needs-script="" className="run-mode-checking">\{RUN_MODE_CHECKING_NOTE\}<\/p>\}/);
+  assert.match(controls, /\{scannerStatusError \? scannerStatus : ""\}/);
+  assert.match(controls, /onRetryScannerHealth\(\)/);
   // The refusal copy lives in one place, behind health's answer.
   for (const note of Object.values(RUN_MODE_UNAVAILABLE_NOTES)) assert.ok(!controls.includes(note), note);
   assert.match(source("app/site-behavior-app.tsx"), /awaitingScannerHealth=\{awaitingScannerHealth\}/);

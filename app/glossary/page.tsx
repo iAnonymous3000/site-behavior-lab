@@ -92,7 +92,7 @@ const ENTRIES: GlossaryEntry[] = [
     id: "consent-diff",
     term: "Consent comparison",
     definition:
-      "Visits with different cookie banner choices. The homepage observes banners without making a choice. Older reports and controlled studies can compare acceptance with refusal. An online investigation can test a supported refusal. Requests before a choice still count. A click alone cannot establish that a site saved the choice. The historical scanner tried only first-layer controls. A v1 report records a click or visible reaction without establishing registration. A v2/r2 report can also record the consent platform’s account of the choice."
+      "Visits with different cookie banner choices. The homepage observes banners without making a choice. Older reports and controlled studies can compare acceptance with refusal. An online investigation can test a supported refusal. Requests before a choice still count. Early v1 reports counted a click when the scanner sent it. Later versions required a visible reaction from the control. A v1 report cannot tell you which rule applied or whether the site saved the choice. A v2/r2 report can also record the consent platform’s account of the choice."
   }
 ];
 
