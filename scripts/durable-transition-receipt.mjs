@@ -7,16 +7,17 @@
 //
 // The bundle carries the exact GitHub Actions attempt responses for the CI,
 // promotion, and production-health runs, the captured production-health
-// payload, and the operator's secret-presence observation. A workflow step
-// authenticates and captures those; this command never holds a credential and
-// makes no network call, so the derivation is auditable against an immutable
-// transcript.
+// payload and the operator observations documented in the receipt library.
+// This offline command checks the transition in Git. It cannot authenticate
+// a supplied transcript or independently observe the provider.
 //
 // Writes exclusively: an existing receipt is never overwritten, because a
 // second write would silently replace evidence the candidate may already pin.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { verifyDurableTransitionInGit } from "./durable-replay-parent-lib.mjs";
+import { parseStrictJson } from "../lib/strict-json.ts";
 import {
   TRANSITION_RECEIPT_PATH,
   buildDurableEnableTransitionReceipt,
@@ -40,7 +41,7 @@ function readJson(file, label) {
   if (bytes.length === 0 || bytes.length > MAX_BUNDLE_BYTES) {
     throw new Error(`${label} must be a nonempty file no larger than ${MAX_BUNDLE_BYTES} bytes`);
   }
-  return JSON.parse(bytes.toString("utf8"));
+  return parseStrictJson(new TextDecoder("utf8", { fatal: true }).decode(bytes), MAX_BUNDLE_BYTES);
 }
 
 try {
@@ -50,9 +51,10 @@ try {
   // than copied from the bundle: it is the one field an operator could
   // otherwise restate incorrectly without any check noticing.
   const deploymentCommit = bundle.replay?.deploymentCommit;
-  if (typeof deploymentCommit !== "string") {
-    throw new Error("evidence bundle must name replay.deploymentCommit");
+  if (typeof deploymentCommit !== "string" || deploymentCommit !== bundle.transition?.fromCommit) {
+    throw new Error("replay.deploymentCommit must equal transition.fromCommit");
   }
+  verifyDurableTransitionInGit(rootDir, deploymentCommit, bundle.transition?.toCommit);
   const receipts = [];
   for (const mode of ["lease-expiry", "lost-resolve"]) {
     const file = path.join(
@@ -70,7 +72,7 @@ try {
         `${file} must be a nonempty receipt no larger than ${MAX_RECEIPT_BYTES} bytes`
       );
     }
-    receipts.push(JSON.parse(bytes.toString("utf8")));
+    receipts.push(parseStrictJson(new TextDecoder("utf8", { fatal: true }).decode(bytes), MAX_RECEIPT_BYTES));
   }
   // Digest AND window both come from the canonical verifier, so neither can be
   // restated by the bundle.
@@ -114,8 +116,7 @@ try {
   const message = error instanceof Error ? error.message : String(error);
   if (error && typeof error === "object" && error.code === "EEXIST") {
     console.error(
-      `FAIL ${TRANSITION_RECEIPT_PATH} already exists (${message}). A transition is ` +
-        "recorded once; remove it deliberately if a previous attempt was abandoned."
+      `FAIL ${TRANSITION_RECEIPT_PATH} already exists. Preserve it for review.`
     );
   } else {
     console.error(`FAIL ${message}`);

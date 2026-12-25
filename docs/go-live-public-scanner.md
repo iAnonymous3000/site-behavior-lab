@@ -393,7 +393,11 @@ unconditionally refuses the canonical production hostname as defense in depth.
 If no safe staging hook exists, the canary fails as a prerequisite and the
 production flag remains off.
 
-### Choose the replay parent BEFORE deploying staging
+### Historical replay parent requirements
+
+**Capture is retired.** Commit `ac24536e` removed durable scan admission.
+The replay preflight now exits unsuccessfully for every commit. Stop here.
+The following constraints explain older receipts for archive reviewers.
 
 The replay receipts are named for the deployed commit, and the binding requires
 the durable-flip commit to be that commit's **direct first child**
@@ -404,19 +408,10 @@ against it are permanently ineligible no matter how sound the canary was.
 
 That is not hypothetical. The receipts archived by PR #98 name `78defca0`, and
 `0cf9e1c` landed as its child before any flip commit existed. They remain valid
-operational proof that durable replay works, and they can never serve the
-release transition.
-
-So run the preflight first, against the exact commit you intend to deploy, and
-freeze that commit:
-
-```bash
-npm run durable:replay-parent-preflight -- <commit-ish>
-```
-
-It refuses a spent parent, and on success prints the flip commit's required
-shape, the resulting config digest, and the two receipt paths. Nothing else may
-merge between that parent and the flip commit.
+evidence about those earlier runs and can never serve a release transition.
+A future preflight would need current upstream history. Local `main` and
+`origin/main` can both be stale. A free slot in a checkout cannot establish
+eligibility on GitHub.
 
 For the lease-expiry canary, arm the staging hook so the first claimed worker is
 abandoned before resolution. Set `DURABLE_REPLAY_NO_POLL_MS` at or above the
@@ -709,9 +704,13 @@ assembles its bundle. The bundle is one JSON object with
 `stagingTeardownRecordedAt`, `secrets` (`checkedAt`, `durableJobsKeyPresent`,
 `durableJobsInternalTokenPresent`), `changeControl.pullRequestResponse` (the
 merged pull request's API response), the exact authenticated Actions run
-responses `ciRun`, `promotionRun` (with the deployed artifact's
-`deploymentDigest`), and `productionHealthRun`, the captured
-`productionHealthPayload`, and `recordedAt`. It recomputes the replay
+responses `ciRun`, `promotionRun` and `productionHealthRun`, the captured
+`productionHealthPayload`, and `recordedAt`. Add the SHA-256 of the
+**production-health evidence artifact ZIP** as
+`promotionRun.deploymentDigest`. The archive verifier checks that digest
+against the health source. The operator attests it, the teardown and recording
+times, and the secret-presence checks and their time. The command verifies
+the first-parent relation and flag-only change from local Git and recomputes the replay
 receipt-set digest from the committed receipts under
 `research/ops-receipts/durable-replay/`, refuses unless the recorded instants
 run in the order replay, staging teardown, secrets check, merge, CI, promotion,

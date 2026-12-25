@@ -1,5 +1,5 @@
-// Build research/ops-receipts/durable-enable-transition.json from evidence,
-// never from claims.
+// Derive a transition receipt from a supplied bundle. Authentication of
+// Actions responses happens outside this offline library.
 //
 // The binding's transition verifier accepts a receipt only if it carries an
 // exact ordered key set, canonical serialization, and a chronology in which
@@ -9,24 +9,12 @@
 //     <= secrets.checkedAt <= changeControl.mergedAt <= ci.completedAt
 //     <= promotion.convergedAt <= productionHealth.observedAt <= recordedAt
 //
-// A receipt is therefore trivially forgeable by hand, and the fields most worth
-// forging are exactly the ones an operator would otherwise type: whether CI
-// succeeded, whether promotion converged, whether production health was clean.
-//
-// So this module derives every one of those from authenticated GitHub Actions
-// API responses and from committed bytes, and has no parameter through which a
-// caller can assert a conclusion. `conclusion: "success"` is read off the run
-// object; `warningCount` is the length of the health payload's own warnings
-// array, and a nonzero count is refused rather than written; the replay digest
-// and evidence window are delegated to the canonical replay-set verifier rather
-// than recomputed here. Where a value cannot be derived, this refuses rather
-// than defaulting.
-//
-// The authentication boundary is deliberate: this module never holds a
-// credential and performs no network call. A workflow step authenticates,
-// captures the exact API responses, and hands them here. That keeps the
-// derivation testable against an immutable transcript and keeps secrets out of
-// the code that shapes the receipt.
+// Run conclusions and health warnings come from the supplied responses.
+// The caller attests secret presence and check time, staging teardown time,
+// the production-health evidence ZIP digest and the receipt recording time.
+// Replay facts come from the canonical receipt-set verifier. The CLI also
+// checks the flag-only first-parent transition against local Git objects.
+// Independent archive checks are still required to establish provenance.
 
 import { createHash } from "node:crypto";
 import { verifyDurableReplayReceiptSet } from "./durable-replay-receipt-lib.mjs";
@@ -347,7 +335,7 @@ export function buildDurableEnableTransitionReceipt({
   const promotionBase = runFacts("promotion", promotionRun, { expectedHeadCommit: to });
   const deploymentDigest = promotionRun?.deploymentDigest;
   if (typeof deploymentDigest !== "string" || !SHA256.test(deploymentDigest)) {
-    throw new Error("promotion evidence must carry the deployed artifact digest as a sha256");
+    throw new Error("promotion evidence must carry the SHA-256 of the production-health evidence artifact ZIP");
   }
   const promotion = {
     workflow: promotionBase.workflow,

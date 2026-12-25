@@ -16,11 +16,11 @@
 //
 // This is exactly how the receipts archived by PR #98 became ineligible. They
 // name 78defca0, and 0cf9e1c landed as its child before any flip commit
-// existed. The evidence is still valid operational proof that durable replay
-// works; it just can no longer serve the transition.
-//
-// Run the preflight BEFORE deploying staging for a replay capture, so the
-// capture is spent on a parent that can actually carry the transition.
+// existed. They describe those past runs. The CLI refuses new captures while
+// the admission route is retired. Local history alone cannot establish that
+// a commit remains eligible on the remote branch.
+
+import { execFileSync } from "node:child_process";
 
 export const DURABLE_CONFIG_PATH = "wrangler.container.jsonc";
 export const DURABLE_ENABLED_MARKER = '"SITE_BEHAVIOR_LAB_DURABLE_JOBS": "1"';
@@ -62,7 +62,7 @@ export function durableReplayParentIssues({
       `${parentSha} already has ${childShas.length === 1 ? "a child" : `${childShas.length} children`} ` +
         `(${childShas.map((sha) => sha.slice(0, 12)).join(", ")}); ` +
         "the transition commit must be its DIRECT first child, and linear history forbids a second one. " +
-        "Choose a newer parent and re-run this preflight before capturing replay evidence."
+        "Historical parent checks cannot authorize a new capture."
     );
   }
 
@@ -103,4 +103,41 @@ export function durableTransitionPlan(parentSha, configAtParent) {
       DURABLE_ENABLED_MARKER
     )
   };
+}
+
+// Check immutable local objects before spending the one receipt path.
+// The candidate binding separately requires this history on its own ancestry.
+export function verifyDurableTransitionInGit(rootDir, from, to) {
+  if (![from, to].every(sha => typeof sha === "string" && FULL_GIT_SHA.test(sha))) {
+    throw new Error("transition commits must be full lowercase Git SHAs");
+  }
+  const git = (...args) => {
+    try {
+      return execFileSync("git", ["--no-replace-objects", "-C", rootDir, ...args], {
+        stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024
+      });
+    } catch {
+      throw new Error("transition commit or configuration is unavailable in local history");
+    }
+  };
+  if (git("rev-parse", "--verify", `${to}^`).toString().trim() !== from) {
+    throw new Error("transition.fromCommit must be the first parent of transition.toCommit");
+  }
+  const delta = git("diff-tree", "--no-renames", "--name-status", "-r", from, to).toString();
+  if (delta !== `M\t${DURABLE_CONFIG_PATH}\n`) {
+    throw new Error(`transition may modify only ${DURABLE_CONFIG_PATH}`);
+  }
+  const config = commit => {
+    if (!git("ls-tree", commit, "--", DURABLE_CONFIG_PATH).toString().startsWith("100644 blob ")) {
+      throw new Error("transition requires a regular non-executable configuration file");
+    }
+    return git("cat-file", "blob", `${commit}:${DURABLE_CONFIG_PATH}`);
+  };
+  const before = config(from);
+  const text = before.toString("utf8");
+  const plan = durableTransitionPlan(from, text);
+  if (!Buffer.from(text).equals(before) || text.split(DURABLE_DISABLED_MARKER).length !== 2 ||
+      text.includes(DURABLE_ENABLED_MARKER) || !config(to).equals(Buffer.from(plan.resultingConfigSha256Input))) {
+    throw new Error("transition must only change the durable flag from 0 to 1");
+  }
 }

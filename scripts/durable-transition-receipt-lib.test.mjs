@@ -437,3 +437,9 @@ test("the receipt path and workflow refs match the binding, not a copy of it", (
     assert.ok(binding.includes(workflowRef), `workflow ref drifted from the binding: ${workflowRef}`);
   }
 });
+
+test("the legacy deployment digest field names the health archive", () => {
+  const bundle = input();
+  delete bundle.promotionRun.deploymentDigest;
+  assert.throws(() => buildDurableEnableTransitionReceipt(bundle), /SHA-256 of the production-health evidence artifact ZIP/);
+});

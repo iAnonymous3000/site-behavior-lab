@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { initFixtureRepo, removeFixtureTree, runFixtureGit } from "../lib/git-fixture.ts";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -7,7 +10,8 @@ import {
   DURABLE_DISABLED_MARKER,
   DURABLE_ENABLED_MARKER,
   durableReplayParentIssues,
-  durableTransitionPlan
+  durableTransitionPlan,
+  verifyDurableTransitionInGit
 } from "./durable-replay-parent-lib.mjs";
 
 const SHA_A = "a".repeat(40);
@@ -36,7 +40,7 @@ test("a commit that already has a child is refused, and the message names the ch
   assert.match(issues[0], new RegExp(SHA_B.slice(0, 12)));
   // The point of the message is that it tells the operator what to do next,
   // BEFORE a staging deployment is spent on the wrong parent.
-  assert.match(issues[0], /re-run this preflight before capturing replay evidence/);
+  assert.match(issues[0], /cannot authorize a new capture/);
 });
 
 test("this is exactly why the archived receipts became ineligible", () => {
@@ -114,4 +118,39 @@ test("the markers match the ones the binding actually enforces", () => {
     "disabled marker drifted from lib/measurement-candidate-binding.ts"
   );
   assert.ok(binding.includes(`MEASUREMENT_DURABLE_CONFIG_PATH = "${DURABLE_CONFIG_PATH}"`));
+});
+
+test("the retired preflight never recommends a capture, even with stale or missing refs", () => {
+  for (const args of [[], ["HEAD"], [SHA_B]]) {
+    const result = spawnSync(process.execPath, ["scripts/durable-replay-parent-preflight.mjs", ...args], { encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /retired in ac24536e/);
+  }
+});
+
+test("transition receipt checks the actual Git objects before writing", t => {
+  const root = mkdtempSync(path.join(tmpdir(), "sbl-transition-"));
+  t.after(() => removeFixtureTree(root));
+  initFixtureRepo(root);
+  function commit(config, otherFile = false) {
+    writeFileSync(path.join(root, DURABLE_CONFIG_PATH), config);
+    if (otherFile) writeFileSync(path.join(root, "unrelated"), "extra");
+    runFixtureGit(root, ["add", "-A"]);
+    runFixtureGit(root, ["commit", "-m", "fixture"]);
+    return runFixtureGit(root, ["rev-parse", "HEAD"]).trim();
+  }
+  const enabled = CONFIG_DISABLED.replace(DURABLE_DISABLED_MARKER, DURABLE_ENABLED_MARKER);
+  const from = commit(CONFIG_DISABLED);
+  const to = commit(enabled);
+  verifyDurableTransitionInGit(root, from, to);
+  assert.throws(() => verifyDurableTransitionInGit(root, from, SHA_B), /unavailable/);
+  const next = commit(CONFIG_DISABLED);
+  assert.throws(() => verifyDurableTransitionInGit(root, from, next), /first parent/);
+  assert.throws(() => verifyDurableTransitionInGit(root, to, next), /only change the durable flag/);
+  const drift = commit(enabled + "\n");
+  assert.throws(() => verifyDurableTransitionInGit(root, next, drift), /only change the durable flag/);
+  const last = commit(CONFIG_DISABLED);
+  const extra = commit(enabled, true);
+  assert.throws(() => verifyDurableTransitionInGit(root, last, extra), /modify only/);
 });
