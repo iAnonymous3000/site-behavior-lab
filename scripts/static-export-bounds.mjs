@@ -77,10 +77,9 @@ export function staticExportBoundViolation({ fileCount, bytes, largestFileBytes 
 }
 
 /**
- * Measure a directory as the bounds read it: every entry that is not a
- * directory is one file of its own size, dotfiles included. `stat` follows a
- * symlink, so a link counts as what it points at and cannot make an export
- * read smaller than what would be published.
+ * Count all files, including dotfiles. A file symlink counts at its target's
+ * size. Reject directory links to avoid undercounting or recursing into a
+ * cycle. The publication manifest separately rejects every symlink.
  *
  * `entries` lists the top level, largest first, so a breach can say what grew.
  */
@@ -104,7 +103,9 @@ export async function measureStaticExport(directory) {
       if (entry.isDirectory()) {
         inner = await walk(child, childRelative);
       } else {
-        const { size } = await stat(child);
+        const info = await stat(child);
+        if (info.isDirectory()) throw new Error(`Cannot measure directory symlink: ${childRelative}`);
+        const { size } = info;
         inner = { fileCount: 1, bytes: size, largestFileBytes: size, largestFile: childRelative };
       }
       add(measure, inner);

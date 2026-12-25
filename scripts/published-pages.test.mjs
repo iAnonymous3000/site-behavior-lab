@@ -138,6 +138,8 @@ test("the export measure counts every file, dotfiles and nested ones, and names 
       { name: "empty", fileCount: 0, bytes: 0 }
     ]
   });
+  await symlink("reports", path.join(directory, "linked-reports"));
+  await assert.rejects(measureStaticExport(directory), /directory symlink: linked-reports/);
 });
 
 test("every report page is sized, largest first, and a missing page is not read as a small one", async (t) => {

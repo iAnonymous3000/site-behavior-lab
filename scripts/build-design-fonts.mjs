@@ -208,4 +208,4 @@ function main() {
   console.log(JSON.stringify({ unicodes: UNICODES, files }, null, 2));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (import.meta.main) main();
