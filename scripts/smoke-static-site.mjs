@@ -322,17 +322,6 @@ async function main() {
     if (!await primary.isVisible() || await primary.getAttribute("href") !== basePath + "/investigate/") {
       fail("homepage is missing its investigation entry point");
     }
-    const archiveExamples = page.locator(".archive-examples");
-    const expandArchive = archiveExamples.locator("summary");
-    const earlier = archiveExamples.locator(".featured-card-site");
-    if (!await expandArchive.isVisible() || !(await earlier.count()) || await earlier.first().isVisible()) {
-      fail("archived examples should be available separately from current investigations");
-    }
-    await expandArchive.press("Enter");
-    if (!await earlier.first().isVisible() || !(await expandArchive.innerText()).includes(String(await earlier.count()))) {
-      fail("archived visit count or keyboard access failed");
-    }
-    await expandArchive.press("Enter");
     if (liveScanApiBase) {
       const examples = page.getByRole("navigation", { name: "Reviewed privacy investigations" });
       const links = await examples.getByRole("link").evaluateAll(a => a.map(el => el.getAttribute("href")));
@@ -494,6 +483,24 @@ async function main() {
     await page.emulateMedia({ colorScheme: "light" });
     await page.getByRole("button", { name: "Switch to dark colour theme" }).waitFor();
     pass("switching back removes the stored override and follows device theme changes");
+
+    // Tab from page entry first. Closing the archive keeps keyboard focus
+    // on its summary, below the theme control in the tab order.
+    const archiveExamples = page.locator(".archive-examples");
+    const expandArchive = archiveExamples.locator("summary");
+    const earlier = archiveExamples.locator(".featured-card-site");
+    if (!await expandArchive.isVisible() || !(await earlier.count()) || await earlier.first().isVisible()) {
+      fail("archived examples should be available separately from current investigations");
+    }
+    await expandArchive.press("Enter");
+    if (!await earlier.first().isVisible() || !(await expandArchive.innerText()).includes(String(await earlier.count()))) {
+      fail("archived visit count or keyboard access failed");
+    }
+    await expandArchive.press("Enter");
+    if (await earlier.first().isVisible() || !await expandArchive.evaluate(s => s.matches(":focus-visible"))) {
+      fail("closing the archive should hide examples and retain visible keyboard focus on its summary");
+    }
+    pass("archived visits open and close by keyboard without losing focus");
 
     // Both immutable ScanReport v2 revisions publish independently; the
     // stable alias serves the current r2 revision (RFC 10.3/14.11).
