@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { redactUrlV2 } from "./redaction-v2";
 import {
   CUSTOM_EVENT_LABEL,
   MAX_DECODED_BODY_CHARS,
@@ -17,6 +18,21 @@ import {
 } from "./redact-scan-report-v1";
 
 const HASH = "a".repeat(64);
+
+test("public v2 request paths cannot serve as reference labels for pixel endpoints", () => {
+  for (const url of [
+    "https://www.facebook.com/tr?ev=PageView",
+    "https://analytics.tiktok.com/api/v2/pixel",
+    "https://analytics.twitter.com/i/adsct",
+    "https://t.co/i/adsct"
+  ]) {
+    assert.ok(inspectPixelRequest({ url }));
+    for (const preserveQueryKeys of [true, false]) {
+      const retained = redactUrlV2(url, { preserveQueryKeys }).value;
+      assert.equal(inspectPixelRequest({ url: retained }), null);
+    }
+  }
+});
 
 test("inherited object keys never become identifier categories", () => {
   const inputs: PixelEventInput[] = [

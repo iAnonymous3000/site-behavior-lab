@@ -1,5 +1,10 @@
 # Operator checklist (draft)
 
+> **December 25, 2026 update.** The August dates lapsed. The
+> [August 23 decision](../measurement-freeze-schedule-decision.md)
+> deferred activation. Commit `2bffb6d1` removed the hosted label
+> workflows. A new schedule and working workflows are needed before use.
+
 Every ceremony step in order, who performs it, and what refuses when it is
 skipped. Steps marked OPERATOR need the repository owner; steps marked CODE
 are engineering that can land as ordinary PRs before the ceremony; LABELERS
@@ -16,8 +21,8 @@ owners and the current gaps attached.
 - [x] CODE: the deterministic `calibration:frame` producer from
       frame-construction.md is implemented (`scripts/calibration-frame.mjs`,
       npm script `calibration:frame`) and emits the canonical case inputs and
-      plan rows. What remains is not this producer: the labeler-endpoint
-      appendix and the sweep caller, both tracked in frame-construction.md.
+      plan rows. The labeler endpoint appendix is outstanding. The sweep
+      caller from `37c90f09` needs a build that still serves `/api/scan`.
 - [ ] OPERATOR: provision the controlled runner (`FEATURED_RUNNER_LABEL`)
       with attested egress. Also unlocks r2 corpus production.
 - [ ] OPERATOR: recruit two to ten labelers plus one tiebreaker, all
@@ -90,5 +95,5 @@ readiness calibration gate and replaces the README's "no published detector
 accuracy" bullet with a conditional rate: complete-case rates with exact
 denominators, scoped to the study's frame population and measurement arm,
 under `sample-estimate` status only when the simple-random design held end
-to end. The keystroke detector publishes specificity only, or a
-synthetic-arm sensitivity, per the memo in the README of this directory.
+to end. The [detector decision](../calibration-censoring-policy-decision.md)
+limits the keystroke study to sensitivity on synthetic-positive lab pages.

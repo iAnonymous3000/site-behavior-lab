@@ -202,11 +202,11 @@ the deep design digests.
   unpadded reviewer batch) -> hosted commitments -> close
   (`calibration:v4-pilot-close`) -> commit the authorization -> reveal ->
   size. The ceremony suite executes that pipeline end to end by spawn, with
-  commitment records the test constructs. The HOSTED commitment step is the
-  one link no pilot can run today: the only hosted workflow builds a v3
-  candidate context that a pilot carrier cannot satisfy, so a real pilot
-  stops after sealing. See docs/calibration-pilot-runbook.md, which stops
-  there too, and does not pretend otherwise. Mutation obligations were re-run for the batch-shape change
+  commitment records the test constructs. Commit `2bffb6d1` removed the
+  pilot commitment workflow. A pilot cannot pass hosted commitment until
+  that step is restored (issue #229). The
+  [runbook](calibration-pilot-runbook.md) preserves the later steps as a
+  record of the procedure. Mutation obligations were re-run for the batch-shape change
 and the new surface: task digest deleted, seal-validation deleted,
 chronology deleted, uniqueness deleted, roster-equality made vacuous, key
 read before custody, content binding weakened to shape, evidence

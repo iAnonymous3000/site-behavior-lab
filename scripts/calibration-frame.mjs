@@ -11,7 +11,7 @@ import { calibrationMeasurementCondition } from "./calibration-study-lib.mjs";
  *   npm run calibration:frame -- \
  *     --preregistration calibration/<studyId>/preregistration.json \
  *     --pool /abs/screened-pool.json \
- *     --count 350 \
+ *     --count <N> \
  *     --output-root /abs/case-input-root
  *
  * Deterministic, create-only, no network. The seed is the SHA-256 of the

@@ -126,6 +126,10 @@ production change reverted, the new test failing with the quoted assertion).
 
 ### 3.2 Confirmed and deliberately left
 
+**Correction, December 25, 2026.** The filesystem companion-write item
+in the combined abuse-bounds row was already fixed on this branch. Section
+3.1 records the write ordering and rollback. The original rows follow.
+
 | Finding | Axis | Severity | Why left | What it would take |
 |---|---|---|---|---|
 | Dash-encoded client IP and per-visit token survive redaction under a PSL private suffix (`akamaihd.net`); two committed v1 reports carry the GitHub runner's egress IP as a "third-party domain" | publication privacy | medium | The fix narrows the admitted public-string set, which the redaction ledger treats as a remediation-class move that must stop for a decision: it changes `redactHostnameV2` output, so it is a `REDACTION_VERSION` bump, a `SUPERSEDED_R2_NORMALIZATIONS` entry, a remediation rewrite of the two committed reports and a `PUBLIC_STRING_POLICY` seam bump. The exposed value is an ephemeral runner address, not a person. | The identity ceremony above; at minimum refuse any private-suffix tenant label containing a dashed IPv4 or a long-token shape. **Resolved 2026-09-25 by SBL-CORR-2026-004**, by another route: `REDACTION_VERSION` stays 4 and `public-string-policy-v4` generalizes such tenant labels, and both reports were replaced for privacy with redacted copies under new IDs (`20260727-4006618d80dc779268592042b119010e`, `20260817-8d7ada3c1897a6c494396ed15db32a53`) instead of being rewritten in place. The ledger's record is https://sitebehavior.org/corrections/privacy-replacement/. |

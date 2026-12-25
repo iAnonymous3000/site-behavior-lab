@@ -80,6 +80,12 @@ node -e "const fs=require('fs');const files=fs.readdirSync('public/reports').fil
 
 ### Pilot review
 
+The [original scan results](../calibration/pixel-events-pilot-2026-07-28/scan-results.json)
+record nine capture failures in 24 visits (37.5%). Eight were in the
+12-case consumer retail stratum (66.7%) and one was in the other 12 cases.
+This corrects the denominator in the frozen pilot report. The subsequent
+review below also considered what the nominally successful visits served.
+
 On 2026-12-23 we reviewed the July pixel pilot. The original files describe
 what the analyzer consumed. This review changes how we interpret the result.
 
@@ -100,6 +106,25 @@ what the analyzer consumed. This review changes how we interpret the result.
   runner targets a retired interface and must not be used to collect or
   republish raw captures. Earlier revisions and release archives still
   contain original material.
+
+### Pixel reference limits
+
+**December 25, 2026.** The approved pixel reference asks reviewers to
+identify endpoints from retained requests. The acquisition step retains
+the public wire report. Its path redaction removes the distinguishing
+segments. Rechecking synthetic Meta, TikTok and both X routes with
+`inspectPixelRequest` after `redactUrlV2` recognized none of the four,
+even with query keys retained. A missing match after redaction cannot
+establish a negative. The scanner's platform summary would give away the
+prediction.
+
+Do not collect under this design. A future preregistration must specify
+a privacy-preserving reference that retains the necessary distinction.
+An independently recorded endpoint class before redaction could support
+a rule check if it is blinded and separated from the detector. It cannot
+by itself validate capture accuracy. Keep raw paths and payloads out of
+the report. A protocol change needs a regenerated policy artifact and
+new approval before collection.
 
 ## F2. The `consent-banner` seam and its drafted label measure different things
 
@@ -182,10 +207,10 @@ consent registration**. Twenty-one returned `choice-unavailable`: the scanner
 clicked and there was no registration to read back, which the operations contract
 retains as an `eligibility-criteria-not-met` censored attempt.
 
-Meanwhile pixels are plentiful. Ignoring the consent gate, 8 of the 23 served
-pages carried a decodable pixel. So F1's refutation of the pilot holds from a
-second direction: the detector has plenty to find, and what stops a study is the
-arm it is required to declare, not the behaviour it measures.
+**December 25, 2026 clarification.** Eight of the 23 served visits listed
+a platform, but all eight had `fired: null`. The screen requested
+`accept-all` with GPC off. It cannot answer the pilot's question about
+`observe` with GPC on. The separate corpus evidence in F1 stands.
 
 Full numbers, the sizing arithmetic, the three things that would make the study
 collectable, and two harness defects that each produced a confident wrong answer
@@ -199,7 +224,12 @@ proposal would cite.
 
 ---
 
-## F4. What blocks a published rate today is not code
+## F4. Requirements for a published rate
+
+**Status, December 25, 2026.** The [policy decision](calibration-censoring-policy-decision.md)
+was approved on August 25. Commit `2bffb6d1` removed the hosted calibration
+workflows on November 25. A confirmatory reveal wrapper is still needed.
+The assessment and checklist below describe the original review.
 
 Everything the repository owns is built and verified: the analyzer and its
 fail-closed layering, a prediction seam for all six detectors, independent

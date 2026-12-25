@@ -42,7 +42,7 @@ honestly rather than legislating it away.
 
 ## Defect 1: the drafted reference protocol cannot detect our own errors
 
-`docs/calibration-prereg-drafts/plan-cname-uncloaking.draft.json` says:
+Before the correction in `657f975d`, the CNAME plan draft contained this wording.
 
 > Each labeler independently reviews the blinded per-case evidence bundle,
 > **including recorded DNS chains**, and asserts present when a first-party
@@ -93,14 +93,15 @@ instrument's own `maxHops` default; a test pins the two equal. From
 source:
 
 - Truncation sets the detector ledger to `partial` / `evidence-cap-reached`
-  (`lib/scanner.ts:2380`), a probe failure sets `failed`, an unavailable budget
+  (the `omittedCandidateCount` branch of `setDetector("cname-uncloaking", …)`
+  in `lib/scanner.ts`). A probe failure sets `failed` and an unavailable budget
   sets `skipped`.
 - A chain still going at the hop bound, or one that loops, with no tracker in
   the names followed, is recorded as a failed lookup (`failed`, or `partial`
   beside a cloak another lookup found); a tracker found within the bound stands
   as a cloak.
 - The producer censors any case whose ledger is not `complete`
-  (`scripts/calibration-study-lib.mjs:1166`), so a truncated lookup becomes an
+  (`detectorPredictionFromRun` in `scripts/calibration-study-lib.mjs`), so a truncated lookup becomes an
   `eligibility-criteria-not-met` censored case rather than a scored negative.
 
 The hop bound was not handled before @6: `dns-cname-chain@5` and earlier
@@ -120,10 +121,13 @@ failed lookup.
 Under zero-censoring these become population boundaries rather than error
 sources: **the declared population must exclude sites whose visit exceeds the
 lookup cap**, and the study must say so.
+The [approved policy C](calibration-censoring-policy-decision.md) supersedes
+this exclusion. Retain visits above the cap as cases with measurement
+loss in the target population. See the scope note below.
 
 ## Defect 2: the drafted frame is sized to fail
 
-The draft specifies 400 cases drawn from a pool that is "half likely-positive
+The draft before `657f975d` specified 400 cases drawn from a pool that is "half likely-positive
 strata and half likely-clean strata". Measured prevalence in the richest strata
 is 39% (13 of 33 commercial hosts across finance, health and news), and near
 zero in the reference/government/open-source half, so that pool's base rate is
@@ -142,8 +146,8 @@ about 0.20.
 (`P(referencePresent < 100)`, binomial.)
 
 The drafted design has roughly a **99% chance of missing the positive floor**,
-before censoring is considered at all. The draft's own target population
-concedes this - "the study accepts the risk that the floor is not reached" -
+before censoring is considered at all. The pre-`657f975d` target population
+conceded this with "the study accepts the risk that the floor is not reached",
 but a one-shot ceremony that cannot be re-run should not be aimed at a 1%
 success rate.
 
@@ -243,18 +247,22 @@ Built and verified:
   fail-closed layering (`lib/detector-calibration.ts`).
 - The prediction seam for every detector, including `cname-uncloaking`, with
   all three recall ceilings censoring correctly from `dns-cname-chain@6`
-  (`scripts/calibration-study-lib.mjs:1154`, `scripts/calibration-study-acquire.mjs:168`).
+  (`detectorPredictionFromRun` in `scripts/calibration-study-lib.mjs`, also
+  called by `scripts/calibration-study-acquire.mjs`).
 - Independent recomputation of every prediction by the binding verifier
-  (`lib/measurement-candidate-binding.ts:5494`).
+  (`calibrationPredictionFromReportRun` in `lib/measurement-candidate-binding.ts`).
 - The independent reference instrument and its guard tests
   (`npm run calibration:cname-reference`).
 - Reader-facing calibration status, derived at render time and refusing to
   quote a rate that would not clear the release policy
   (`lib/detector-calibration-reader.ts`).
 
-Remaining, and none of it is code:
+**Status, December 25, 2026.** The [policy decision](calibration-censoring-policy-decision.md)
+was approved on August 25. Commit `2bffb6d1` removed hosted calibration
+workflows on November 25. The confirmatory reveal wrapper is still missing.
+The remaining requirements for a new study include the following.
 
-1. A human policy approval recorded in `RELEASE_READINESS.json`.
+1. A candidate bound to the approved policy in `RELEASE_READINESS.json`.
 2. A candidate-resident preregistration and frame built from a declared
    high-prevalence population, with the pre-qualification sweep run as a bare
    load check that never evaluates the detector - a full scan before the frame

@@ -4,11 +4,10 @@
 measurement arm from this scanner's egress. No rate is published, and the reason
 is not the one the pilot recorded.**
 
-Two screens, 60 live sites. The binding constraint is the consent arm the study
-is required to declare, not the detector: across both screens only 4 cases
-reached a scoreable state, and none of them fired a pixel. Targeting sites that
-run consent platforms triples the arming rate and still does not reach a
-collectable design.
+The two screens made 60 visits to 58 sites. Only four visits, on three
+sites, reached a verified consent choice. None of those four recorded a
+pixel. Targeting consent platforms increased the fraction of served pages
+with a verified choice, but the study still lacks enough scoreable visits.
 
 This is a feasibility screen, run before any preregistration exists, to decide
 whether a study is worth the collection budget. It is allowed to see detector
@@ -60,15 +59,10 @@ bankrate as a positive control, and 7 US ad-funded media.
 | scoreable | 1 (2.8%) | 3 (12.5%) |
 | fired a pixel | 0 / 1 | 0 / 3 |
 
-The mechanism is real: targeting consent platforms roughly triples the arming
-rate and lifts the serve rate to 83%. It is still not enough. Three armed cases
-in twenty served is far below what a design needing 100 in each of four
-denominators can use, and **no scoreable case in either screen fired a pixel**,
-so the positive rate inside the armed population remains unmeasured at 0/4.
-
-This narrows the claim rather than restating it. The arm is not impossible from
-this egress; it completes on roughly one site in six even when the pool is
-chosen to favour it.
+The two samples overlap. The TCF screen recorded a verified choice on
+three of 20 served visits, compared with one of 23 in the first screen.
+These samples cannot establish why the proportions differ. The four
+scoreable visits are too few to estimate population prevalence.
 
 ## An open question this screen did not settle
 
@@ -82,11 +76,11 @@ theguardian.com and spiegel.de, which do run TCF platforms. Two readings fit:
    (mirror.co.uk, repubblica.it) are consistent with this: a banner was seen and
    the click changed something, but no strong registration was read.
 
-The distinction matters, because under (2) part of the arming rate measured here
-is an artifact and the refusal would need requalifying. It is not settled, and
-nothing in this document should be read as settling it. Dumping the full consent
-block for a known-TCF site — whether a control was activated, whether a banner
-transition was recorded — separates the two, and is the next diagnostic to run.
+**December 25, 2026 clarification.** Two other served sites, corriere.it
+and androidauthority.com, returned `choice-failed`. A TCF or OneTrust
+check errored or timed out. The rows cannot identify which one or explain
+the underlying choice. A controlled diagnostic should record just the
+method, activation and outcome categories, without cookie values.
 
 ## The pilot's diagnosis was wrong, and this matters
 
@@ -97,22 +91,16 @@ The committed pilot concluded:
 > privacy-respecting are the same conditions that suppress the behaviour the
 > detector exists to catch.
 
-That is refuted twice. It was already refuted by the corpus: 17 retained runs
-across 5 hosts and 3 scan dates fire pixels under `observe` with GPC **on**
-(recorded as F1 in [calibration-findings.md](calibration-findings.md)). This
-screen refutes it again from the other side. Ignoring the consent gate entirely,
-**8 of the 23 served pages carried a decodable pixel** — Meta on bumble,
-homedepot and paypal; TikTok on creditkarma, healthline, nike, eventbrite and
-grubhub.
+The [corpus evidence](calibration-findings.md) records 17 runs across
+five hosts and three dates under `observe` with GPC on. That evidence
+answers the pilot's categorical claim.
 
-Pixels are not scarce. Roughly a third of pages that serve this scanner fire one.
-
-**The binding constraint is the consent arm, not the detector.** A case dies
-before the detector is ever consulted, because the arm the study is required to
-declare mostly does not complete: 4 of the 43 served pages across both screens
-reached a verified registration. The pilot attributed its failure to
-privacy-respecting conditions suppressing pixels; the real mechanism is that the
-*non*-passive arm prescribed as the fix is the part that rarely collects.
+**December 25, 2026 correction.** Both screens requested `accept-all`
+with GPC off. They cannot test the pilot's claim. In the first screen,
+8 of 23 served visits listed a pixel platform. All eight lacked a verified
+registration and have `fired: null`. The second screen also had six such
+visits among 20 served. Keep these observations separate from scored
+results and from the passive corpus observations.
 
 ## Why no frame size rescues it
 
@@ -149,8 +137,8 @@ detector.
    read back. An EEA/UK egress is where CMPs render and register. This is an
    operator change; it also moves the declared population, which the study must
    then state.
-2. **Or a different declared arm.** `observe` produces positives — the corpus
-   shows it and this screen shows pixels present on a third of served pages.
+2. **Or a different declared arm.** The corpus recorded pixels under
+   `observe`. These screens did not measure that condition.
    `detectorCalibrationMeasurementCondition("pixel-events")` currently hardcodes
    `accept-all`, and a Layer A check binds every future pixel study to it.
    Changing it is a preregistration decision for the *next* study, not a patch

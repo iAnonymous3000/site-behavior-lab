@@ -135,9 +135,9 @@ verification. The A/A gate itself is recorded in `RELEASE_READINESS.json`
 
 ## Detector calibration
 
-The public detector matrix is an acceptance-fixture inventory: 18 selected
-positive, negative, and adversarial/boundary tests pin known implementation
-behavior. Those handpicked fixtures are not a representative labeled corpus
+The [public detector matrix](https://sitebehavior.org/catalog/#validation-heading)
+lists selected fixtures. Positive, negative and boundary tests check known
+implementation behavior. Those handpicked fixtures are not a representative labeled corpus
 and do not estimate precision, recall, sensitivity, specificity, or accuracy.
 
 `lib/detector-calibration.ts` therefore accepts separate, strict historical

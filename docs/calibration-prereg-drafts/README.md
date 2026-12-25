@@ -19,6 +19,10 @@ The authoritative contract is `docs/calibration-study-operations.md` plus the
 validators in `scripts/calibration-study-lib.mjs`. Where this directory and
 those disagree, those win, and the draft is stale.
 
+**Pixel reference blocked.** The
+[retained rows cannot establish the endpoint class](../calibration-findings.md#pixel-reference-limits).
+A new design and policy approval are required before collection.
+
 ## What stands between these drafts and published accuracy numbers
 
 In dependency order:
@@ -31,10 +35,10 @@ In dependency order:
    deterministic `calibration:frame` producer specified in
    `frame-construction.md` has landed too (`scripts/calibration-frame.mjs`,
    npm script `calibration:frame`) and emits the canonical case inputs and
-   plan rows. What a confirmatory frame still needs before it can freeze is
-   the labeler appendix and the sweep-receipt caller, both tracked in
-   `frame-construction.md`; the prevalence pilot does not use this producer
-   at all (see docs/calibration-pilot-runbook.md).
+   plan rows. The labeler appendix remains outstanding. The sweep caller
+   landed in `37c90f09`. Collection depends on the retired `/api/scan`
+   endpoint. See [frame construction](frame-construction.md) and the
+   [pilot runbook](../calibration-pilot-runbook.md).
 2. **A controlled runner** (operator). The single authorized acquisition
    executes candidate C on the self-hosted runner named by
    `FEATURED_RUNNER_LABEL`, with attested egress.
@@ -80,19 +84,16 @@ cases, and summing all four counts every case twice. `structuralMinimumCasesFor`
 in `scripts/calibration-study-lib.mjs` is the enforced floor, and the arithmetic
 is worked through in
 [calibration-study-operations.md](../calibration-study-operations.md). The pilot
-lost 37.5 percent of attempts to capture failure on consumer retail sites.
+lost nine of 24 attempts overall (37.5%), including eight of 12 on consumer retail sites.
 
 **That floor is not a sample size.** It says only that fewer cases cannot fill
 the four classes; it never says a design of that size is adequate. Real sizing
 is power-derived per study from the detector's prevalence and the recall it must
-tolerate, and is argued in that study's own preregistration. For a rare-positive
-detector the honest number sits far above the floor: the CNAME design sizes
-N ~ 350 so that `referencePresent` is expected near 175, because
-`predictedDetected` is roughly recall times `referencePresent`. An earlier
-version of this page fixed every study at 400 and called that the optimal frame.
-It was neither the structural floor nor a power calculation, and it rejected
-designs this project's own power analysis justifies, including the CNAME study
-described here.
+tolerate. Derive and record the sample size in each study's preregistration.
+The CNAME [sizing rule](../reliability-sweep-cluster-design.md#prevalence-and-sizing)
+uses a separate pilot. The 350-case illustration assumed a prevalence of
+0.50 that was withdrawn. The previous 400-case requirement double counted
+two partitions of the same cases.
 
 One consequence that shapes every draft here:
 
@@ -128,19 +129,13 @@ accuracy flagship.
 | `cname-uncloaking` | **Feasible with care** | 15 positive hosts known (finance and news skew); reaching 100 reference-present cases requires a category-scoped frame (the adopted scope is the pinned news category source) and confirms only at scan time. Rate the risk before committing a frame. |
 | `keystroke-exfiltration` | **Not feasible on the open web** | One positive host in the entire corpus (weather.gov, sentinel to an arcgis.com recipient). One hundred naturally occurring reference-present cases do not exist to be found. See the memo below before spending any ceremony on this detector. |
 
-### The keystroke memo
+### The keystroke decision
 
-Do not preregister a keystroke study against the open web; it will either
-fail the present-class floor or tempt frame construction toward the handful
-of known positives, which destroys the population claim. The honest options
-are: (a) publish specificity only for this detector, with a frame of
-reference-absent sites and the sensitivity denominator stated as
-structurally unreachable; or (b) a synthetic-positive arm: lab sites that
-genuinely exfiltrate typed input, built and labeled by construction, with
-the population claim scoped to synthetic pages and never generalized. Both
-are defensible; (a) publishes less and claims nothing it cannot support,
-(b) publishes sensitivity against a population nobody browses. This is a
-design decision for the operator, recorded here so it is made deliberately.
+The [August 23 decision](../calibration-censoring-policy-decision.md)
+selected option (b), a synthetic-positive lab study only. Only claim
+sensitivity for that controlled population. The earlier specificity-only
+proposal was not adopted. Do not preregister this detector against the
+open web.
 
 ## Files here
 

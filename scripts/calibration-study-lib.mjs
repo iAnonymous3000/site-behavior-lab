@@ -711,10 +711,9 @@ export function validateCalibrationCandidateFiles(rootDir, studyId) {
  *
  * So summing all four counts every case twice and yields 2N. The old preflight
  * did exactly that and then compared the result against N, demanding 400 cases
- * where the structure requires 200 -- a floor twice as high as anything the
- * final gate enforces, blocking designs the project's own power analysis
- * justifies (the CNAME design sizes N ~ 350 from the pool's base rate, which
- * the 400 floor rejected while being no more valid).
+ * where the structure requires 200. A study still has to justify its
+ * own sample size. The earlier 350-case CNAME example relied on a
+ * prevalence assumption that was later withdrawn.
  *
  * This is a FLOOR, not a sample size. It says only that fewer cases cannot
  * possibly fill the four classes; it never says a design this size is adequate.

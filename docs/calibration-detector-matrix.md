@@ -29,7 +29,7 @@ Two ground rules inherited from the record and applied throughout:
 | fingerprint-heuristics | warn: "fingerprint-like API patterns, heuristic review signals, not proof" (5 high-entropy kinds); info: cross-site listener registration (2 coverage kinds) | none drafted that is independent; the CNAME-style repair (reviewer-owned capture plus external digest-pinned definition) is not sketched for this detector | vendor clause: partially-derived; per-kind clause: circular | vendor-presence agreement or rule conformance | prediction pools all non-keystroke kinds into one boolean spanning two differently-hedged reader claims |
 | keystroke-exfiltration | warn: typed sentinel observed leaving in network traffic | synthetic-positive lab pages (ground truth by construction) | independent, lab arm only | accuracy on the lab arm; specificity-only or agreement on the open web | operator has not chosen memo option (a) specificity-only vs (b) synthetic arm; (a) collides with the approved minimum denominators |
 | cname-uncloaking | warn: first-party subdomain is a CNAME alias for a classified third-party tracker | reviewer-named resolver chains + SHA-256-pinned external list + reviewer HAR candidates | independent (guard test enforces no repo classifier imports) | accuracy | 88.5% arm scoreable makes the zero-censoring N~350 design "not a study at all" per its own design doc |
-| pixel-events | info/warn: recognized advertising-pixel request decoded (tier escalates on identifier fields) | none: every drafted reference restates the detector's own endpoint predicates over the same retained request log | circular | rule conformance | the required accept-all arm rarely completes from the current US egress; the observe arm is where positives occur |
+| pixel-events | info/warn: recognized advertising-pixel request decoded (tier escalates on identifier fields) | none: every drafted reference restates the detector's own endpoint predicates over the same retained request log | circular | rule conformance | the required accept-all arm rarely completes from the current US egress; the corpus recorded positives under observe |
 | consent-banner | published card: "a consent management platform was requested" (vendor presence); calibratable seam: first-layer consent control visible | plan-draft blinded human visibility labels | partially-derived (same capture pipeline) | accuracy of the SEAM proposition; the published proposition has no study design at HEAD | detector id spans two propositions; a published rate must name which one it covers |
 | privacy-policy | info: policy discovered and summarized; reader value is the contradiction/disclosure-gap comparisons | preregistered blinded labelers over recorded link evidence | partially-derived | rule conformance | the not-detected class is structurally empty: a complete ledger requires a non-null summary, so every scoreable prediction is "detected" |
 
@@ -194,13 +194,15 @@ label; the committed pilot did the same with LLM labelers and is pilot-only by
 its own ground rules. No reference independent of the scanner's capture exists
 or is drafted.
 
-**Censoring.** Unit: one frame case. The load-bearing operational fact is the
-arm: the observe arm is where positives occur (17 retained corpus runs across
-5 hosts; 8 of 23 served screening pages), while the required accept-all arm
-rarely completes from the current US egress, and 13 served TCF-pool sites
-returned choice-unavailable with the screening explicitly refusing to decide
-why. An EEA/UK egress would move the arming rate and simultaneously change the
-declared population; no such egress exists in the current operator setup.
+**Screening correction, December 25, 2026.** The unit is one frame case.
+The corpus recorded pixels in 17 visits across five hosts under observe
+with GPC on. Both August screens instead requested accept-all with GPC
+off. Eight of the first 23 served pages listed a platform but had no
+verified registration, so none received a pixel score. The TCF pool has
+13 served cases with unavailable choices and two failed readbacks. See
+[screening](calibration-pixel-events-screening.md) and the
+[reference limits](calibration-findings.md#pixel-reference-limits).
+A different egress would change the declared population.
 
 **Estimand under missingness.** Conditional presence-classification rates
 against endpoint-rule labels on the frozen frame; descriptive confusion counts
@@ -356,6 +358,9 @@ consent-banner disjunction its plan draft supersedes. The repository's top
 recorded defect class (one contract restated in two files) is present inside
 the calibration drafts themselves and must be resolved before any frame is
 sealed.
+
+**Resolved August 22, 2026.** Commit `41e522ef` corrected the shared
+labeling protocol and made each plan draft authoritative for its detector.
 
 **Dead and overloaded vocabulary.** reference-label-uncertain is pinned in the
 censor-reason vocabulary but nothing emits it; capture-failed collapses

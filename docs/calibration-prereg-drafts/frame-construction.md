@@ -2,8 +2,8 @@
 
 How each study's N cases get chosen, screened, and frozen. N is
 detector-specific and comes from the study's own prevalence and recall
-arithmetic, never from the preflight floor: the CNAME design sizes N ~ 350 so
-that E[referencePresent] ~ 175. The zero-censoring rule that made one failed
+arithmetic. The CNAME [sizing rule](../reliability-sweep-cluster-design.md#prevalence-and-sizing)
+requires a separate pilot. The zero-censoring rule that made one failed
 case kill a study is superseded for new studies by the step-3 decision
 (../calibration-censoring-policy-decision.md): policy C conserves lossy cases
 in an adversarial envelope, so the frame is sampling first, with reliability
@@ -26,13 +26,11 @@ evidence family does NOT disqualify (see the validity/readiness split below);
 it is reported in the receipt diagnostics for sizing. The sweep runs through
 `npm run calibration:reliability-sweep` and publishes nothing.
 
-Two sweep passes are the floor, not a guarantee. The pilot's 37.5 percent
-failure was on unscreened consumer retail; screened pools should do far
-better. Under policy C an acquisition-day failure censors a case into the
-envelope instead of killing the study, but every censored case still widens
-the published bounds, so the discipline stands for a different reason: frame
-exactly N (substitution remains forbidden and every planned attempt stays
-conserved), draw from reliable screened candidates, and schedule acquisition
+Two passes are the minimum. In the pilot, nine of 24 attempts failed
+(37.5%), including eight of 12 on consumer retail sites. The pilot did
+not measure how much screening would help. Under policy C a failure adds
+a censored case to the uncertainty bounds. Retain every planned attempt,
+allow no substitutions and schedule acquisition close to the second pass.
 close to the second sweep pass.
 
 ## Pool composition per study
@@ -129,12 +127,11 @@ assemble custody wiring is already implemented and tested, so nothing about
 drawing a frame waits on the custody lane and an operator reading this should
 not treat either as pending code.
 
-Still outstanding here: the labeler endpoint appendix frozen from the candidate
-catalog, and a runnable sweep command that owns the scan loop end to end. The
-receipt producer and its blinding enforcement are built (below); what is not yet
-built is the caller that runs the two passes and hands reports straight into the
-projection, so today the blinding boundary is enforced at the library rather
-than at the process that holds the reports.
+The labeler endpoint appendix still needs to be frozen from the candidate
+catalog. The sweep caller landed in `37c90f09` and passes reports to the
+blinded projection. Its collection mode requires the old local `/api/scan`
+endpoint, which the current build no longer serves. The procedure above
+remains a historical reference.
 
 **Sizing note.** This draft originally fixed every study at 400 cases, which predates the arithmetic in
 [../calibration-cname-uncloaking-design.md](../calibration-cname-uncloaking-design.md).
@@ -146,11 +143,8 @@ count.) Size from the pool's base rate.
 
 It also had no structural basis. The preflight derived 400 by summing the four
 class minimums, but those are two partitions of the same N, so the structural
-floor is 200. The 400 was neither the floor nor a power calculation -- it was a
-double count that happened to sit above the real floor while rejecting the
-~350-case design the base-rate arithmetic actually justifies. The preflight now
-derives 200 from the partition structure, and sizing above it belongs to the
-study, not to the gate.
+floor is 200. A floor alone cannot establish a sample size. The earlier
+350-case illustration depended on the withdrawn 0.50 prevalence estimate.
 
 **Sweep hazard.** The reliability sweep as described runs full scans, which
 produce detector output. Preregistration is void if the frame is chosen after

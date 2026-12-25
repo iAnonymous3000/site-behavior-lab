@@ -27,6 +27,13 @@ The protocol recognizes six detector IDs.
 - `consent-banner`
 - `privacy-policy`
 
+The [approved assignments](calibration-censoring-policy-decision.md)
+hold fingerprint heuristics and privacy policy studies. Keystroke
+measurement is limited to synthetic-positive lab pages. Pixel events
+support only rule conformance, with
+[reference limitations](calibration-findings.md#pixel-reference-limits)
+that block collection under the drafted procedure.
+
 Scaffolding, acquisition, and binding recognize all six ids. The
 `consent-banner` result is retained in a module-private process-local `WeakMap`
 keyed by the exact scan envelope. It cannot cross JSON, object-spread, or
@@ -261,10 +268,9 @@ no structural reason.
 The floor says only that fewer cases *cannot* fill the four classes. It never
 says a design of that size is adequate: real sizing comes from the detector's
 prevalence and the recall it must tolerate, and is argued in each study's
-preregistration. For a rare-positive detector the honest number is far above the
-floor -- the CNAME design sizes N ~ 350 so that `referencePresent` is expected
-near 175, because `predictedDetected` is roughly `recall x referencePresent` and
-falls short of 100 whenever recall is below 1.
+preregistration. The CNAME example of 350 cases assumed 0.50 prevalence.
+That assumption was withdrawn. Use the
+[precommitted pilot sizing rule](reliability-sweep-cluster-design.md#prevalence-and-sizing).
 
 Final eligibility is unchanged and stricter than either number: all four class
 denominators must independently reach 100 on the labeled data, and every Wilson
