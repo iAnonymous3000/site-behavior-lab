@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import type { ScanReportV3 } from "./v3/schema";
+import { buildArmSummaryV3 } from "./v3/scanner/summary";
 
 const { captureV3, compareV3 } = require(path.resolve("scripts/toolchain-canary-v3.mjs"));
 const { readCanaryReceipt } = require(path.resolve("scripts/toolchain-canary-lib.mjs"));
@@ -102,6 +103,40 @@ function staging(order: "forward" | "reverse", edits: Edits = {}, panel = curren
     requests: () => ({ urls, healthReads, reads })
   };
 }
+
+test("the v3 canary records each metric from its own evidence", async () => {
+  const receipt = await staging("forward", {
+    visit(report, n) {
+      if (n !== 1) return;
+      const arm = report.leadArm;
+      const [first, tracker] = arm.network;
+      for (let id = 3; id <= 8; id++) {
+        arm.network.push({ ...tracker, id, shields: { ...first.shields } });
+      }
+      arm.network.push({
+        ...first, id: 9, thirdParty: true, domain: "cdn.other.test", registrableDomain: "other.test",
+        url: "https://cdn.other.test/file.js"
+      });
+      for (let i = 1; i <= 5; i++) {
+        arm.cookies.push({
+          ...arm.cookies[0], name: `cookie${i}`, domain: "cdn.other.test", registrableDomain: "other.test", thirdParty: true
+        });
+      }
+      for (let i = 0; i < 4; i++) {
+        arm.storage.push({
+          origin: new URL(report.targetUrl).origin, domain: report.canonicalDomain, area: "localStorage",
+          keyOrStore: `item${i}`, valueBytes: 1, thirdParty: false, phase: "passive-load", entity: null
+        });
+      }
+      arm.fingerprinting.push({ kind: "canvas", count: 3, realms: ["main"], apis: [], scriptDomains: [], evidence: {} });
+      arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
+    }
+  }).capture();
+  assert.deepEqual(receipt.runs[0].counts, {
+    totalRequests: 9, thirdPartyRequests: 8, knownTrackerRequests: 7, thirdPartyDomains: 2,
+    cookies: 6, thirdPartyCookies: 5, storageEntries: 4, fingerprintEvents: 3, shieldsBlockedRequests: 1
+  });
+});
 
 test("v3 staging verifies both builds and each unlisted readback, then compares 45 fixed-panel medians", async () => {
   const forward = staging("forward");

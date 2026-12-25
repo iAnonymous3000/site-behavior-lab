@@ -150,16 +150,6 @@ test("releasing a durable preparation slot is fenced on the reservation it holds
   );
 });
 
-test("the third-party badge names every metric that set the card's level", () => {
-  const findings = source("lib/report-findings.ts");
-  assert.match(findings, /const entityBenchmarkAlsoDrivesLevel/);
-  assert.match(
-    findings,
-    /entityBenchmarkAlsoDrivesLevel\s*\?\s*`\$\{domainsBenchmark\.label\} \$\{benchmarkLabel\("trackerEntities"/,
-    "when entities drive the level the badge must say so alongside the domains percentile"
-  );
-});
-
 test("a browser that cannot open a context leaves the cache and closes after its last lease, and a cancel keeps it", () => {
   // The behaviour is held by the real-Chromium cases in
   // lib/scanner-resource-lifecycle.test.ts. This pins the half of the guard

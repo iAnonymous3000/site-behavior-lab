@@ -358,9 +358,11 @@ test("each active producer supports its honest temporal diff surface and PageGra
   );
   assert.match(runQualitySummary(pageGraphRun), /complete for supported evidence; unsupported:/);
 
-  const datasetMeasurements = buildReportDataset(pageGraphBefore.loaded.view, {
+  const dataset = buildReportDataset(pageGraphBefore.loaded.view, {
     url: "https://sitebehavior.org/reports/pagegraph-matrix/"
-  }).variableMeasured as Array<Record<string, unknown>>;
+  });
+  assert.equal(dataset.measurementTechnique, "Imported Brave PageGraph capture, self-reported");
+  const datasetMeasurements = dataset.variableMeasured as Array<Record<string, unknown>>;
   assert.equal(datasetMeasurements.some((entry) => entry.name === "Third-party requests"), true);
   assert.equal(datasetMeasurements.some((entry) => entry.name === "Third-party cookies"), false);
   assert.equal(datasetMeasurements.some((entry) => entry.name === "Fingerprint-like API calls"), false);

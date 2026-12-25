@@ -741,6 +741,17 @@ test("an unclassified service remains visible without becoming a tracking claim"
   assert.doesNotMatch(`${platforms.title} ${platforms.lead}`, /No requests .* were recorded/);
 });
 
+test("when distinct services set the warning, the badge reports them alongside the domains percentile", () => {
+  const result = makeResult({
+    domains: Array.from({ length: 6 }, (_, i) => makeTrackerDomain(`tracker${i}.example`, 2, `Vendor ${i}`, "advertising")),
+    thirdPartyRequests: 12, thirdPartyDomains: 6
+  });
+  const card = byId(buildFindings(viewFromV1Report(result), makeCorpus(60)), "third-party-services");
+  assert.equal(card.level, "warn");
+  assert.match(card.benchmark ?? "", /third-party domains/i);
+  assert.match(card.benchmark ?? "", /Elevated distinct tracking-service entities count/);
+});
+
 test("uses measured percentile wording when the corpus is usable, fixed thresholds otherwise", () => {
   const result = makeResult({
     domains: Array.from({ length: 20 }, (_, index) => makeTrackerDomain(`tracker${index}.example`, 2, `Vendor ${index}`, "advertising")),

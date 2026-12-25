@@ -9,7 +9,9 @@ import { connect, createServer as createNetServer, type Socket } from "node:net"
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import type { Frame, Page } from "playwright";
+import { chromium, type Frame, type Page, type LaunchOptions } from "playwright";
+import { scanSiteV3 } from "./v3/scanner";
+import { browserForRendering } from "./local-pdf-browser";
 import {
   PAGE_SUBJECT_CAPTURE_LOSS_DETAIL,
   PAGE_SUBJECT_UNVERIFIED_WARNING,
@@ -193,6 +195,39 @@ test("scan browser launch args contain WebRTC egress containment", () => {
     SCAN_CHROMIUM_LAUNCH_ARGS.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"),
     "WebRTC containment flag missing from scan launch args"
   );
+});
+
+test("v3 and PDF launches request the sandbox and omit application secrets", async t => {
+  const secret = "fixture-value-never-passed-to-chromium";
+  const previous = {
+    SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX: process.env.SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX,
+    SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: process.env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX = "1";
+  process.env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN = secret;
+  const seen: LaunchOptions[] = [];
+  t.mock.method(chromium, "launch", async (options: LaunchOptions) => {
+    seen.push(options);
+    throw new Error("fixture stopped before launch");
+  });
+  await assert.rejects(scanSiteV3({ url: "http://127.0.0.1/" }, {
+    allowLoopbackFixture: true, disableBrowserRetry: true
+  }), /fixture stopped before launch/);
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0].args?.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+  await assert.rejects(browserForRendering(), /fixture stopped before launch/);
+  assert.equal(seen.length, 2);
+  for (const options of seen) {
+    assert.equal(options.chromiumSandbox, true);
+    assert.ok(options.env, "omitting env inherits the server environment");
+    assert.ok(!Object.values(options.env).includes(secret));
+  }
 });
 
 test("scan browser child environment preserves runtime essentials but strips application secrets", () => {

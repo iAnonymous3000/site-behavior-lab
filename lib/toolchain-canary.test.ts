@@ -946,6 +946,8 @@ test("a metric whose repetitions within one build differ by more than the tolera
     // A spread on the tolerance in both arms leaves the median difference to
     // decide, as before; one count more in either arm is inconclusive, ahead
     // of the failure.
+    [[10, 10, 20], [20, 20, 20], 10, "pass"],
+    [[10, 10, 20], [21, 21, 21], 10, "fail"],
     [[10, 10, 20], [30, 30, 40], 10, "fail"],
     [[10, 10, 21], [30, 30, 40], 10, "inconclusive"],
     [[10, 10, 20], [30, 30, 41], 10, "inconclusive"]
