@@ -28,11 +28,9 @@ const HEALTH_FILES = [
   "production-public-ingress.json",
   "production-scan-report-schema.json"
 ];
-// Only this previously deployed workflow predates the deployment marker.
-// Its dispatch inputs are available in the authenticated job log until expiry.
-const HISTORICAL_HEALTH_WORKFLOW = "f417ce856db0f9fd17e50f1164a710db035e6b3595bf7a44d723c9203347a406";
 
-class Refusal extends Error {}
+// Only fixed verifier labels and validated revision identifiers may be surfaced.
+export class Refusal extends Error {}
 function check(condition, message) {
   if (!condition) throw new Refusal(message);
 }
@@ -228,23 +226,7 @@ function verifyContainer(io, run, ciRun, image, workerBundleSha256) {
   return observedAt(record.observedAt, job);
 }
 
-function verifyDispatch({ api, git }, job, commit, deployIds) {
-  const workflow = git(["show", `${commit}:.github/workflows/production-health.yml`]);
-  if (sha256(workflow) === HISTORICAL_HEALTH_WORKFLOW) {
-    // Never emit or persist the log. Require the unique adjacent pair of
-    // runner-rendered environment fields, not strings echoed by the script.
-    const lines = text(api(`jobs/${job.id}/logs`)).split(/\r?\n/);
-    const fields = [];
-    for (const [index, raw] of lines.entries()) {
-      const match = /^\d{4}-\d\d-\d\dT[\d:.]+Z +(REQUESTED_(?:SHA|BY_RUN):.*)$/.exec(raw);
-      if (match) fields.push({ line: match[1], index });
-    }
-    check(fields.length === 2 && fields[0].line === `REQUESTED_SHA: ${commit}` &&
-      fields[0].index + 1 === fields[1].index &&
-      deployIds.some((run) => fields[1].line === `REQUESTED_BY_RUN: ${run}`),
-      "Historical health dispatch does not identify this deployment");
-    return;
-  }
+function verifyDispatch(job, commit, deployIds) {
   const prefix = "Confirm production deployment ";
   const marker = one(job.steps.filter((step) => step.name.startsWith(prefix)), "deployment marker");
   check(success(marker) && deployIds.some((run) => marker.name === `${prefix}${run} at ${commit}`),
@@ -272,7 +254,7 @@ function verifyHealth(io, run, artifact, deployIds, deployedAt, workerBundleSha2
     "Prepare public-safe production-health alert",
     "Reconcile the production-health issue"
   ]);
-  verifyDispatch(io, job, run.head_sha, deployIds);
+  verifyDispatch(job, run.head_sha, deployIds);
   const name = `site-behavior-production-health-evidence-${run.id}-${run.run_attempt}`;
   const files = download(api, run, artifacts(api, run), name, HEALTH_FILES);
   for (const [live, path] of [

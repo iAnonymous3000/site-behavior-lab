@@ -238,7 +238,7 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   assert.match(releaseGuide, /Critical-operation claims additionally require/);
   assert.match(
     releaseGuide,
-    /branch governance allows unreviewed[\s\S]*production` needs all five[\s\S]*trusted main-only attestation job/
+    /unreviewed or unchecked changes can reach\s+production[\s\S]*four candidate-code checks and the[\s\S]*trusted main-only attestation job/
   );
   assert.match(releaseGuide, /actual\s+Cloudflare deploy[\s\S]*verified rather than inferred/);
   assert.match(releaseGuide, /External control snapshot \(2026-07-21\)/);
@@ -253,7 +253,7 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   assert.match(releaseGuide, /Preview deployments[\s\S]*remained public by default/);
   assert.match(
     releaseGuide,
-    /attestation subjects are the two receipt JSON files and the[\s\S]*canonical container package inventory[\s\S]*not the[\s\S]*Cloudflare deployment/
+    /three JSON files[\s\S]*exact-sha-provenance-attestations[\s\S]*Worker module[\s\S]*published container receipt[\s\S]*split build record[\s\S]*image test verdicts[\s\S]*eighth subject is the formal report[\s\S]*do not verify[\s\S]*Cloudflare deployment/
   );
   assert.match(
     releaseGuide,
@@ -3171,7 +3171,7 @@ test("a declared release with no archived receipt must say so in the policy", ()
   // REGRESSION. `status: "released"` has been true for 0.5.0 since 2026-08-11
   // with no v0.5.0 tag and no receipt under docs/release-receipts/. That window
   // is legitimate -- RELEASE.md declares the version at step 1 and creates the
-  // tag at step 4 -- but it was unbounded and nothing observed it. The v0.2.0
+  // tag at step 5 -- but it was unbounded and nothing observed it. The v0.2.0
   // reconciliation on 2026-07-29 treated the identical state as a
   // misrepresentation, so the project has already decided this matters.
   //

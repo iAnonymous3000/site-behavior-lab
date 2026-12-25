@@ -431,7 +431,7 @@ export function releaseTagGovernanceReceiptProblems(receipt, expectedChecks = EX
       receipt.secretScope.observedAt !== receipt.capturedAt
     ) {
       problems.push(
-        "receipt.secretScope must be a point-in-time proof that RELEASE_APP_PRIVATE_KEY exists only on release-tag"
+        "receipt.secretScope must record RELEASE_APP_PRIVATE_KEY on release-tag and its absence at repository and applicable organization scope at capture time"
       );
     }
     if (

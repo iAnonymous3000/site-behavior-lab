@@ -169,3 +169,46 @@ test("the schema launcher surfaces a target's own exit status, and exits 1 for a
   assert.equal(inconclusive.status, 2, inconclusive.stderr);
   assert.match(inconclusive.stderr, /^REPLAY INCONCLUSIVE f9d6c46e744c60a3485eba3951f0b168b9170941 -> 34d6847b54d804c449bed160a53129ca2e1f16ef: not a pass\./m);
 });
+
+test("governance capture isolates credentials and refuses invalid inputs before resolving the CLI", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sbl-governance-launch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const folder of [".github", "scripts", "lib", "node_modules/typescript/bin"]) mkdirSync(path.join(dir, folder), { recursive: true });
+  for (const name of [
+    "run-schema-cli", "measurement-freeze-retention-lib", "capture-release-tag-governance",
+    "release-tag-governance-receipt-lib", "operator-evidence-common", "verify-required-ci-jobs", "http-response"
+  ]) {
+    const file = `scripts/${name}.mjs`;
+    copyFileSync(path.join(root, file), path.join(dir, file));
+  }
+  copyFileSync(path.join(root, "lib/strict-json.ts"), path.join(dir, "lib/strict-json.ts"));
+  copyFileSync(path.join(root, ".github/required-ci-jobs.json"), path.join(dir, ".github/required-ci-jobs.json"));
+
+  const sentinels = {
+    GH_TOKEN: "fixture-maintainer", RELEASE_APP_JWT: "fixture-release", PROMOTION_APP_JWT: "fixture-promotion",
+    GITHUB_TOKEN: "fixture-alias", GH_ENTERPRISE_TOKEN: "fixture-enterprise", GITHUB_ENTERPRISE_TOKEN: "fixture-enterprise-alias"
+  };
+  const record = `import { appendFileSync } from "node:fs";
+    const present = ${JSON.stringify(Object.keys(sentinels))}.filter(name => name in process.env);
+    appendFileSync("steps", JSON.stringify(present) + "\\n");`;
+  writeFileSync(path.join(dir, "node_modules/typescript/bin/tsc"), record);
+  const cli = path.join(dir, "fake-gh.mjs");
+  writeFileSync(path.join(dir, "scripts/ensure-gh-attestation-verifier.mjs"), record + `\nconsole.log(${JSON.stringify(cli)});`);
+  // Stop at the first metadata lookup. The synthetic response has no owner.
+  writeFileSync(cli, `#!/usr/bin/env node\n${record}\nif (process.env.GH_TOKEN === "fixture-maintainer") console.log("{}");`, { mode: 0o700 });
+  const args = ["--repository", "iAnonymous3000/site-behavior-lab", "--creation-ruleset-id", "1",
+    ...["release", "promotion"].flatMap(name => [`--${name}-app-client-id`, name, `--${name}-app-integration-id`, "2", `--${name}-app-slug`, name])];
+  function run(argv: string[], reason: RegExp, extra = {}) {
+    writeFileSync(path.join(dir, "steps"), "");
+    const result = spawnSync(process.execPath, ["scripts/run-schema-cli.mjs", "release-tag-governance-capture", ...argv],
+      { cwd: dir, env: { PATH: process.env.PATH, ...sentinels, ...extra }, timeout: 15_000, encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, reason);
+    for (const value of Object.values(sentinels)) assert.ok(!(result.stdout + result.stderr).includes(value));
+    return readFileSync(path.join(dir, "steps"), "utf8").trim().split("\n").map(row => JSON.parse(row));
+  }
+  assert.deepEqual(run(args, /refusing to send/, { NODE_TLS_REJECT_UNAUTHORIZED: "0" }), [[]]);
+  assert.deepEqual(run([], /--repository is required/), [[]]);
+  assert.deepEqual(run(args, /Requires a maintainer/, { RELEASE_APP_JWT: "" }), [[]]);
+  assert.deepEqual(run(args, /repository owner identity is malformed/), [[], [], ["GH_TOKEN"]]);
+});

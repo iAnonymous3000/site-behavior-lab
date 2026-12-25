@@ -131,8 +131,7 @@ function fixture(ciAttempt = 1) {
       git(args) {
         if (args[1] === `${commit}^{tree}`) return Buffer.from(tree);
         if (args[1] === `${commit}:wrangler.container.jsonc`) return config;
-        assert.equal(args[1], `${commit}:.github/workflows/production-health.yml`);
-        return Buffer.from(workflow("production-health"));
+        assert.fail("production proof should need only the commit tree and Worker configuration");
       },
       attest(body, sha, name) {
         assert.equal(sha, commit);
@@ -211,6 +210,9 @@ for (const [scenario, mutate, reason] of [
     proof.step.name = proof.step.name.replace("30 at", "99 at");
   }, /does not identify/],
   ["superseded deploy", ({ proof }) => { proof.step.conclusion = "skipped"; }, /does not identify/],
+  ["missing marker", ({ health, proof }) => {
+    health.jobs[0].steps = health.jobs[0].steps.filter(step => step !== proof.step);
+  }, /one deployment marker/],
   ["duplicate marker", ({ health, proof }) => { health.jobs[0].steps.push(proof.step); }, /one deployment marker/],
   ["CI bytes changed", ({ input }) => { input.staticManifest = Buffer.concat([input.staticManifest, Buffer.from("\n")]); },
     /Different static manifest/],

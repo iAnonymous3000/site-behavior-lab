@@ -122,7 +122,11 @@ function runOrExit(args) {
 // only have come from the target.
 function compileOrExit(args) {
   try {
-    execFileSync(process.execPath, args, { cwd: rootDir, stdio: "inherit" });
+    // The capture process needs the operator credentials. The compiler does not.
+    const env = target === "release-tag-governance-capture"
+      ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TMPDIR: process.env.TMPDIR }
+      : process.env;
+    execFileSync(process.execPath, args, { cwd: rootDir, env, stdio: "inherit" });
   } catch {
     process.exit(1);
   }

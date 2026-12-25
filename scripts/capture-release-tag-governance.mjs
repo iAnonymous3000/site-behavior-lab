@@ -9,6 +9,7 @@ import {
   IMMUTABLE_TAG_RULESET_ID,
   PRODUCTION_EVIDENCE_RULESET_ID,
   PRODUCTION_UPDATER_RULESET_ID,
+  RELEASE_TAG_GOVERNANCE_REPOSITORY,
   RELEASE_TAG_GOVERNANCE_RECEIPT_DIRECTORY,
   releaseTagGovernanceReceiptPath,
   releaseTagGovernanceReceiptSha256,
@@ -70,25 +71,34 @@ const rootDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   ".."
 );
-const githubCli = execFileSync(
-  process.execPath,
-  [path.join(rootDir, "scripts", "ensure-gh-attestation-verifier.mjs")],
-  {
-    cwd: rootDir,
-    encoding: "utf8",
-    maxBuffer: 4096,
-    stdio: ["ignore", "pipe", "inherit"]
+let githubCli;
+
+function resolveGithubCli() {
+  const resolved = execFileSync(
+    process.execPath,
+    [path.join(rootDir, "scripts", "ensure-gh-attestation-verifier.mjs")],
+    {
+      cwd: rootDir,
+      env: githubCliEnvironment(),
+      encoding: "utf8",
+      maxBuffer: 4096,
+      stdio: ["ignore", "pipe", "inherit"]
+    }
+  ).trim();
+  if (!path.isAbsolute(resolved)) {
+    throw new Error("the byte-pinned GitHub CLI resolver did not return an absolute path");
   }
-).trim();
-if (!path.isAbsolute(githubCli)) {
-  throw new Error("the byte-pinned GitHub CLI resolver did not return an absolute path");
+  return resolved;
 }
 
 // gh children get the one credential each call needs, never the App JWTs.
 function githubCliEnvironment(token) {
-  const environment = { ...process.env, GH_TOKEN: token };
-  delete environment.RELEASE_APP_JWT;
-  delete environment.PROMOTION_APP_JWT;
+  const environment = { ...process.env };
+  for (const name of [
+    "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+    "RELEASE_APP_JWT", "PROMOTION_APP_JWT", "RELEASE_APP_PRIVATE_KEY", "PROMOTION_APP_PRIVATE_KEY"
+  ]) delete environment[name];
+  if (token) environment.GH_TOKEN = token;
   return environment;
 }
 
@@ -351,6 +361,13 @@ async function main() {
     ),
     slug: options["--promotion-app-slug"]
   };
+  if (repository !== RELEASE_TAG_GOVERNANCE_REPOSITORY) {
+    throw new Error(`--repository must be ${RELEASE_TAG_GOVERNANCE_REPOSITORY}`);
+  }
+  if (!process.env.GH_TOKEN || !process.env.RELEASE_APP_JWT || !process.env.PROMOTION_APP_JWT) {
+    throw new Error(usage());
+  }
+  githubCli = resolveGithubCli();
   const repositoryMetadata = fetchJson(`repos/${repository}`);
   const owner = {
     login: repositoryMetadata?.owner?.login,

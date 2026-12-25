@@ -2079,7 +2079,7 @@ jobs:
               : secretScope.organizationPresent !== null)
           ) {
             fail(
-              "The maintainer capture does not carry a valid point-in-time name inventory proving RELEASE_APP_PRIVATE_KEY existed only on release-tag and not at repository or applicable organization scope."
+              "The maintainer capture must record RELEASE_APP_PRIVATE_KEY on release-tag and its absence at repository and applicable organization scope at capture time."
             );
           }
           const governanceCapturedAt = Date.parse(receipt.capturedAt);

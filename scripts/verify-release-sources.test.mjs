@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authenticateCi, candidateFromBinding, requestedRelease } from "./verify-release-sources.mjs";
+import { authenticateCi, candidateFromBinding, requestedRelease, sourceRefusalMessage } from "./verify-release-sources.mjs";
 import { v1CiBundleFixture } from "../lib/v1-ci-bundle-fixture.ts";
 import { REPOSITORY } from "./production-ci-lib.mjs";
 import { sha256 } from "./published-container-lib.mjs";
@@ -9,6 +9,15 @@ import { V1_BINDING_PATH, V1_FORMAL_VERIFICATION_BUNDLE_PATH as bundle,
 import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+
+test("only the verifier's refusal labels reach release logs", () => {
+  const privateValue = "private-response-canary";
+  for (const error of [new Error(privateValue), new assert.AssertionError({ actual: privateValue, expected: "ok" })]) {
+    assert.doesNotMatch(sourceRefusalMessage(error), /private-response-canary/);
+  }
+  assert.throws(() => requestedRelease({ REQUESTED_SHA: privateValue }), error =>
+    sourceRefusalMessage(error) === "Invalid requested revision");
+});
 
 test("release source validation normalizes the original dispatch inputs and rejects different revisions", () => {
   const sha = "a".repeat(40);

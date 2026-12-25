@@ -271,12 +271,15 @@ created only after the revision it names is already promoted:
    `RELEASE_APP_PRIVATE_KEY` secret on `release-tag`. The producer records a
    point-in-time secret-name inventory and refuses if that name is missing from
    the environment or exists at repository or applicable organization scope.
+   Other environments are outside this inventory. Check their secret names
+   separately before declaring that the key is exclusive to `release-tag`.
 
    The App JWTs are used only for installation discovery and for minting (then
-   revoking) one installation token each; the capture sends them as
-   `Authorization: Bearer` from inside the process, never through a command
-   argument or a child process environment, and refuses to run with
-   `NODE_TLS_REJECT_UNAUTHORIZED=0`. To mint them, generate a temporary private
+   revoking) one installation token each. Launch the capture directly through
+   the schema launcher below. It passes the credentials to the capture process
+   and excludes them from compilation. The capture sends the JWTs as
+   `Authorization: Bearer`, keeps them out of arguments and child environments
+   and refuses `NODE_TLS_REJECT_UNAUTHORIZED=0`. To mint them, generate a temporary private
    key on each App (record every existing key's fingerprint first), sign an
    RS256 JWT with `iss` set to that App's client ID, `iat` about 60 seconds in
    the past and `exp` at most ten minutes after `iat`, and run the capture
@@ -303,7 +306,7 @@ created only after the revision it names is already promoted:
    IFS= read -r -s PROMOTION_APP_JWT; printf '\n' >&2
    export GH_TOKEN RELEASE_APP_JWT PROMOTION_APP_JWT
 
-   npm run release:governance:capture -- \
+   node scripts/run-schema-cli.mjs release-tag-governance-capture \
      --repository iAnonymous3000/site-behavior-lab \
      --release-app-client-id <client-id> \
      --release-app-integration-id <numeric-id> \
@@ -415,7 +418,7 @@ created only after the revision it names is already promoted:
    explicitly point-in-time secret-name inventory: at capture time
    `RELEASE_APP_PRIVATE_KEY` must exist on `release-tag`, be absent at
    repository scope, and be absent at organization scope when the owner is an
-   organization. That inventory does not claim continuous absence. Capture or
+   organization. Other environments and later changes are outside this check. Capture or
    recapture it only after measurement candidate `C` is selected, on the same
    UTC day immediately before **every** fresh release ceremony, and again after
    any known secret-scope change. Never merge its evidence carrier during the
@@ -442,7 +445,7 @@ created only after the revision it names is already promoted:
    it as an immutable job output. Attestation and tag jobs consume only that
    output and never evaluate an environment-shadowable `vars` value. Changing
    the external selector after `prepare` therefore cannot change the active
-   dispatch. The selected digest is explicit in the schema-v2 attested release
+   dispatch. The selected digest is explicit in the schema-v3 attested release
    receipt and annotated tag message. The restricted release token then reads
    that exact committed
    governance receipt and readiness manifest, resolves its own
@@ -559,8 +562,9 @@ created only after the revision it names is already promoted:
 
 From step 1 until the receipt-archive PR removes `tagPending`, the policy
 truthfully says `released` while the tag and its archived receipt are still to
-come; no tag exists before step 4. That window is expected, and the receipt records it: `release.tagExists`
-and `release.evidencesReleaseCommit` say whether the tag is present and whether
+come. Step 4 rehearses the release. Only step 5 can create the tag, with
+explicit publication approval. The receipt's `release.tagExists` and
+`release.evidencesReleaseCommit` say whether the tag is present and whether
 the evidenced commit is the tagged one, so a receipt built from a later commit
 on the same version never implies it describes the released tree.
 
@@ -746,18 +750,21 @@ preserves them as `exact-sha-static-evidence-<sha>` and
 `exact-sha-container-evidence-<sha>`. The container artifact also carries the
 canonical `site-behavior-lab-container-package-inventory.json` generated from
 the separate Trivy OS-license pass and cross-bound to the receipt's image ID,
-rootfs layers, platform, and commit. A separate least-privilege job attests
-the exact bytes of all three JSON subjects and preserves its Sigstore bundles
-and result references as `exact-sha-provenance-attestations-<sha>`. Promotion
-depends on all three CI test jobs, the independent supply-chain job, and that
-attestation job. A receipt binds source and tested bytes and does **not** claim that a
-separately deployed Cloudflare artifact has the same image ID or static-tree
-digest. The attestation subjects are the two receipt JSON files and the
-canonical container package inventory, not the raw Trivy reports, static tree,
-OCI image, registry image, or Cloudflare deployment they describe. The first
-live `main` CI attestation receipt and independent readback of all three
-subjects for each new candidate remain an external proof gate. A static
-workflow test cannot satisfy that requirement.
+rootfs layers, platform, and commit. A separate least-privilege job signs
+these three JSON files. Their Sigstore bundles and result references are in
+`exact-sha-provenance-attestations-<sha>`.
+
+The same job signs the Worker module (`exact-sha-worker-attestation-<sha>`),
+the published container receipt
+(`exact-sha-published-container-attestation-<sha>`) and the split build record
+and image test verdicts together (`exact-sha-split-build-attestation-<sha>`).
+The eighth subject is the formal report below. The signatures cover the
+named files. They do not verify the raw Trivy reports, static tree, OCI image,
+registry image or the actual Cloudflare deployment. A receipt does **not** claim that a
+separately deployed Cloudflare artifact has the tested image ID or static-tree
+digest. Verify live identity separately. The first live `main` CI attestation receipt and independent readback
+of the signed subjects for each candidate remain an external proof gate.
+A static workflow test cannot satisfy that requirement.
 
 The `formal-verification` job records `exact-sha-formal-verification-report-<sha>`, the
 execution report of the suite files the `formal-verification` gate requires.
@@ -771,7 +778,7 @@ A release candidate is eligible for external rollout only when all of the
 following refer to one reviewed commit:
 
 1. The worktree is clean and local `HEAD`, remote `main`, the CI run SHA, and
-   both CI evidence artifact names agree exactly.
+   all commit-specific CI evidence artifact names agree exactly.
 2. Fresh npm, RustSec, Trivy filesystem, and smoke-tested-image gates;
    dependency installation; app and Cloudflare typechecks; unit tests;
    production build; static build/smoke; Chromium smoke; and Docker public-R2
@@ -822,15 +829,13 @@ container reference and Worker SHA-256 in `production`. Preserve earlier
 receipts exactly as issued. The health response alone cannot establish
 which bytes the provider ran.
 
-The policy must remain `development` while branch governance allows unreviewed
-or unchecked advancement, or while the Cloudflare deployment path is not
-enforceably tied to the eligible exact SHA. Blocking force-pushes/deletion and
-requiring linear history are useful but insufficient alone: `main` needs the
-four candidate-code jobs as required checks plus an explicit review or
-documented solo-maintainer break-glass policy; `production` needs all five
-successful conclusions, including the trusted main-only attestation job, and
-restricted updates. A current readback of the real deployment integration is
-also required.
+The policy must remain `development` while unreviewed or unchecked changes can reach
+production or while the Cloudflare deployment path lacks an enforceable link
+to the eligible exact SHA. See the [branch rules](#working-model-under-branch-protection)
+for the maintainer and contributor paths to `main`. Every production candidate
+requires successful conclusions for the four candidate-code checks and the
+trusted main-only attestation job. Require restricted production updates and
+a current readback of the actual deployment integration.
 
 Critical-operation claims additionally require current, separately retained
 operator receipts for the WAF ceiling, bounded log query and retention,
@@ -944,16 +949,11 @@ fresh verification for the final clean commit.
 
 ### Governance re-check (2026-07-30, read-only)
 
-Re-read from GitHub's ruleset and environment APIs rather than assumed, because
-the snapshot above is dated and governance is the gate a release leans on
-hardest:
+These are historical observations. For current `main` rules see the
+[working model](#working-model-under-branch-protection).
 
-- `Protect main history` (ruleset `19473770`) is active on `refs/heads/main`
-  with no bypass actors. It requires linear history, a pull request (zero
-  approvals, review threads resolved, stale approvals dismissed), the four
-  candidate-code checks from the GitHub Actions app, and a branch current with
-  `main`; only squash and rebase merges are allowed, and deletion plus
-  non-fast-forward updates are blocked;
+- At this check, `Protect main history` (ruleset `19473770`) combined history
+  protection with pull-request requirements and had no bypass actors.
 - `Protect immutable release tags` (ruleset `20050122`) is active on
   `refs/tags/v*` with no bypass actors and blocks both deletion and every update.
   It makes a created release tag immutable, but does not by itself restrict who
@@ -994,14 +994,17 @@ used the required reviewer.
 
 ## Working model under branch protection
 
-Activating the `main` ruleset changes how every writer works, including the
-maintainer. The order matters: the automated publishers were converted to
-pull-request proposals first, because a required-PR rule with direct-push
-corpus writers still active would break every scheduled refresh.
+Read back both active GitHub rulesets for `refs/heads/main` on 2026-12-25.
 
-For routine maintainer changes, follow [the maintainer workflow](AGENTS.md).
-The maintainer can push directly to `main` after local validation. Production
-still requires the exact commit to pass main CI and the promotion gates.
+- `Protect main history` (`19473770`) requires linear history and blocks deletion
+  and non-fast-forward updates for everyone. It has no bypass actors.
+- `Review contributor changes to main` (`22358093`) requires pull requests
+  and checks. Only the maintainer has a standing bypass on this rule.
+  For routine changes, the maintainer can push directly to `main` after
+  [local validation](AGENTS.md). Scheduled publishers submit pull requests.
+
+Every path requires successful main CI, exact-source attestation, promotion
+by the dedicated App and live verification before declaring a rollout complete.
 
 For changes submitted by pull request, including receipt archives:
 
@@ -1010,8 +1013,9 @@ For changes submitted by pull request, including receipt archives:
    dependency bookkeeping).
 2. A pull request targets `main`. The ruleset requires the four candidate-code
    checks (Supply-chain Security; Typecheck, Unit Tests, Build; Chromium Smoke
-   Test; Docker Runtime and Public R2 Smoke), an up-to-date branch, and every
-   review thread resolved.
+   Test and Docker Runtime and Public R2 Smoke) from GitHub Actions, an
+   up-to-date branch and every review thread resolved. Stale approvals are
+   dismissed. Only squash and rebase merges are allowed.
 3. Merge. Attestation is deliberately NOT a pull-request check: it runs only
    against trusted `main` after the merge, and the promotion path then
    advances `production` from a completed successful `main` run.
@@ -1022,18 +1026,9 @@ deadlock every change; the protection value here is the required checks, the
 PR surface itself, and the audit trail, not a self-review no one can perform.
 Raise the approval count the day a second maintainer exists.
 
-Break-glass, for emergencies only (production incident with the PR path
-unavailable or too slow):
-
-- The maintainer may temporarily disable the `main` ruleset through repository
-  admin access, push the minimal fix, and re-enable the ruleset immediately.
-- Every break-glass use is recorded in a GitHub issue before or immediately
-  after the push: what was pushed, why the PR path was insufficient, and when
-  the ruleset was restored.
-- The resulting head still runs the full CI gates; a break-glass push that
-  fails CI is reverted, not patched forward.
-- Break-glass never applies to `v*` tags or to `production`; those move only
-  through their own gated paths.
+For incidents, keep both rulesets active. Use the same validated maintainer
+path for an urgent fix and record the incident and its verification. Follow
+[rollback](#rollback) for a revert. Tags and `production` retain their own gates.
 
 ## Measurement freeze
 
