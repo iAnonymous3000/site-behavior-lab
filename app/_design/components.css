@@ -792,6 +792,52 @@
   }
 }
 
+.da.da.da .investigation-guide {
+  margin: 6px 0;
+  max-width: var(--a-read);
+  color: var(--a-carbon);
+  font: 400 var(--a-t-small) / 1.5 var(--a-sans);
+}
+
+.da.da.da .investigation-guide summary {
+  display: list-item;
+  width: fit-content;
+  padding: 10px 0;
+  min-height: 44px;
+  color: var(--a-link);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.da.da.da .investigation-guide[open] {
+  border-block: 1px solid var(--a-rule);
+  padding-bottom: 12px;
+}
+
+.da.da.da .investigation-guide dl {
+  display: grid;
+  gap: 0 18px;
+  margin: 0 0 6px;
+}
+
+.da.da.da .investigation-guide :is(dt, dd) {
+  margin: 0;
+  padding-block: 6px;
+}
+
+.da.da.da .investigation-guide dt a {
+  display: inline-block;
+  padding: 5px 0;
+  font-weight: 600;
+}
+
+@media (min-width: 720px) {
+  .da.da.da .investigation-guide dl {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    row-gap: 8px;
+  }
+}
+
 /* ---- Visit confirmation (_components/visit-review.tsx) ---- */
 /* Both forms live in the site shell. Match its three-class reset before
    applying these local rules, including when the home form is expanded. */
@@ -823,6 +869,26 @@
 .da.da.da .visit-review-target {
   font: 500 var(--a-t-small) / 1.5 var(--a-mono);
   unicode-bidi: isolate;
+}
+
+.da.da.da .visit-review-path {
+  padding: 10px 14px;
+  background: var(--a-bench);
+  border-inline-start: 3px solid var(--a-carbon);
+}
+
+.da.da.da .visit-review-path button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  background: transparent;
+  color: var(--a-link);
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  font: 600 var(--a-t-body) / 1.4 var(--a-sans);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .da.da.da .visit-review-actions {

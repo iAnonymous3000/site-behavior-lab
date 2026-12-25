@@ -56,6 +56,8 @@ type ScanControlsProps = {
   onPlan: () => void;
   reviewUrl: string | null;
   reviewRemoved: boolean;
+  reviewNotice: string;
+  previousHref?: string | null;
   onConfirm: () => void;
   onBack: () => void;
   loading: boolean;
@@ -101,6 +103,8 @@ export function ScanControls({
   onPlan,
   reviewUrl,
   reviewRemoved,
+  reviewNotice,
+  previousHref,
   onConfirm,
   onBack,
   loading,
@@ -178,9 +182,7 @@ export function ScanControls({
       else onPlan();
     }}>
       <div className="scan-address">
-        <noscript>
-          <p className="scan-share-line">Visits need JavaScript. <a href={staticAssetPath("/directory/#historical-profiles")}>Browse historical profiles</a> without it.</p>
-        </noscript>
+        {!ready && <p className="scan-share-line">Visits need JavaScript. <a href={staticAssetPath("/directory/#historical-profiles")}>Browse historical profiles</a> without it.</p>}
         <label className="url-label" htmlFor="url">
           Public URL
         </label>
@@ -222,6 +224,7 @@ export function ScanControls({
 
         {urlNotice && <p className="scanner-status-note url-privacy-note" id="url-notice">{urlNotice}</p>}
         {urlError && <p className="scanner-status-note scanner-status-note-error" id="url-error" role="alert">{urlError}</p>}
+        <span className={reviewNotice ? "scanner-status-note" : "visually-hidden"} role="status">{reviewNotice}</span>
         <p className="scan-share-line" id="scan-share-line">
           {leadsWithReport
             ? "Read the saved report without visiting the site again."
@@ -369,6 +372,7 @@ export function ScanControls({
             <span>More options{form.activeInputProbe ? " · Typing on" : " · Typing off"}</span>
           </summary>
           <p className="run-mode-hint">{runModeHint(mode)}</p>
+          {reviewNotice && <p className="scanner-status-note" aria-hidden="true">{reviewNotice}</p>}
           {ready && !scannerStatusError && <p className="scanner-status-note">{scannerStatus}</p>}
           <div className="controls-grid">
             <fieldset disabled={!ready} className="control-group">
@@ -474,6 +478,7 @@ export function ScanControls({
         {review && !loading && (
           <VisitReview
             plan={review} maxAgeDays={shareReportMaxAgeDays} removed={reviewRemoved}
+            previousHref={previousHref}
             disabled={scanBlocked || (scannerRequiresAccessKey && !form.accessKey.trim())}
             onConfirm={onConfirm} onBack={onBack}
           >

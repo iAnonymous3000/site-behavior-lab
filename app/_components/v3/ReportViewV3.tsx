@@ -1,11 +1,12 @@
 "use client";
 
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3, typingSummaryV3, typingTransportLabelV3 } from "@/lib/v3/typing-evidence";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
+import { downloadReportFile, formatUtcTimestamp } from "./report-files";
 import { V3_REPORT_ID_RE } from "@/lib/v3/report-id";
 import { ResultStatusV3 } from "./ResultStatusV3";
 import { formatDeltaV3 } from "@/lib/v3/count-format";
@@ -15,6 +16,9 @@ import {
   FINGERPRINT_COUNT_SCOPE_V3, SCRIPT_NAME_LIMIT_V3, policyExcerptsV3
 } from "@/lib/v3/report-evidence";
 import { BEACON_LIMIT, TRACKING_SCOPE, findingsV3, visitSentence, visitFindings, printedFindings } from "@/lib/v3/findings";
+import {
+  evidenceHash, findingDestination, readEvidenceHash, tabForSection, type EvidenceSection, type EvidenceTab
+} from "@/lib/v3/evidence-links";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
 import { redactUrlV3, storedReportV3Digest } from "@/lib/v3/redaction";
 import {
@@ -66,7 +70,6 @@ import {
 } from "@/lib/v3/schema";
 
 
-type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
 type ReportPage = HTMLElement & { takeEvidenceTab?: () => EvidenceTab | undefined };
 
 function storageMeasurement(row: ScanArmV3["storage"][number], legacy: boolean): string {
@@ -101,7 +104,6 @@ export function ReportViewV3({
   approvedUse,
   expiresAt,
   publishedFiles,
-  shareActions,
   embedded = false,
   localOnly = false,
   originalFile = null,
@@ -114,7 +116,6 @@ export function ReportViewV3({
   approvedUse?: string | null;
   expiresAt?: string | null;
   publishedFiles?: { markdown: string; json: string } | null;
-  shareActions?: ReactNode;
   embedded?: boolean;
   localOnly?: boolean;
   originalFile?: File | null;
@@ -172,11 +173,15 @@ export function ReportViewV3({
   }
   const [expandedRuleCells, setExpandedRuleCells] = useState<ReadonlySet<string>>(() => new Set());
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
+  const standalone = !embedded && !localOnly;
+  const [unavailable, setUnavailable] = useState(false);
+  const [arrival, setArrival] = useState<{ id: string } | null>(null);
+  const [returnSection, setReturnSection] = useState<"finding" | "observations">("finding");
+  const earlyTab = useRef<EvidenceTab | undefined>(undefined);
   const connectEvidenceTabs = useCallback((list: HTMLDivElement | null) => {
-    // Only a server-rendered permalink installs this one-shot handoff. Focus
-    // already followed the user's choice and may since have moved elsewhere.
+    // An explicit choice before hydration takes precedence over the link.
     const pending = list?.closest<ReportPage>("[data-v3-report-page]")?.takeEvidenceTab?.();
-    if (pending) setActiveTab(pending);
+    if (pending) earlyTab.current = pending;
   }, []);
 
   // Request table filters
@@ -233,6 +238,7 @@ export function ReportViewV3({
     : activeArm.probes.consent.status === "partial"
       ? "Check did not finish"
       : "Check did not run";
+  const leadCounts = report.leadArm.summary;
   const leadNetwork = armCountDisplayV3(report.leadArm, "network");
   const leadCookies = armCountDisplayV3(report.leadArm, "cookies");
 
@@ -335,15 +341,134 @@ export function ReportViewV3({
     `${Math.min(currentPage * PAGE_SIZE, filteredRequests.length)} of ${filteredRequests.length} matching requests`;
   const filtersApplied = Boolean(reqQuery.trim() || reqOnly3p || reqOnlyShields || reqPhase !== "all" || selectedInitiator);
 
-  function selectVisit(index: number) {
-    if (index !== activeArmIndex) {
-      setReqInitiatorFilter("");
-      setAllInitiators(false);
-      setExpandedRuleCells(new Set());
-    }
+  const changeVisit = useCallback((index: number) => {
     setSelectedArmIndex(index);
+    setReqInitiatorFilter("");
+    setAllInitiators(false);
+    setExpandedRuleCells(new Set());
     setReqPage(1);
+  }, []);
+
+  // A section link never restores text filters. A request finding starts
+  // with the same recorded rows as a fresh open, even after a local search.
+  const openSection = useCallback((section: EvidenceSection) => {
+    const tab = tabForSection(section);
+    if (tab) setActiveTab(tab);
+    if (section === "coverage") setScopeOpen(true);
+    if (section === "requests") {
+      setReqQuery("");
+      setReqOnly3p(null);
+      setReqOnlyShields(false);
+      setReqPhase("all");
+      setReqInitiatorFilter("");
+      setReqPage(1);
+    }
+    setUnavailable(false);
+    setArrival({ id: evidenceHash(section, 0).slice(1) });
+  }, []);
+
+  useEffect(() => {
+    if (!standalone || typeof window === "undefined") return;
+    function followLink(event?: HashChangeEvent) {
+      // A pending router update can restore the previous fragment between
+      // popstate and hashchange. Keep the browser's latest destination.
+      if (event?.newURL && event.oldURL === window.location.href) {
+        const hash = new URL(event.newURL).hash;
+        if (hash.startsWith("#v3-")) window.history.replaceState(window.history.state, "", hash);
+      }
+      const target = readEvidenceHash(window.location.hash, allArms.length);
+      if (target === "unavailable") {
+        setUnavailable(true);
+        setArrival({ id: "v3-link-warning" });
+      } else if (target) {
+        changeVisit(target.index);
+        openSection(target.section);
+      } else if (!window.location.hash) {
+        changeVisit(0);
+        setActiveTab(initialTab);
+        openSection("finding");
+      }
+    }
+    if (earlyTab.current) {
+      const target = readEvidenceHash(window.location.hash, allArms.length);
+      const index = target && target !== "unavailable" ? target.index : 0;
+      changeVisit(index);
+      setActiveTab(earlyTab.current);
+      window.history.replaceState(window.history.state, "", evidenceHash(earlyTab.current, index));
+    } else if (window.location.hash) {
+      followLink();
+    }
+    window.addEventListener("hashchange", followLink);
+    return () => window.removeEventListener("hashchange", followLink);
+  }, [standalone, allArms.length, initialTab, changeVisit, openSection]);
+
+  // Wait for the new panel to exist. Missing subsections in an older visit
+  // must never silently land on an unrelated table.
+  useEffect(() => {
+    if (!arrival || typeof document === "undefined") return;
+    const element = document.getElementById(arrival.id);
+    if (!element) {
+      if (arrival.id !== "v3-link-warning") {
+        setUnavailable(true);
+        setArrival({ id: "v3-link-warning" });
+      }
+      return;
+    }
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: "start" });
+  }, [arrival]);
+
+  function remember(section: EvidenceSection, index: number, replace = false) {
+    if (!standalone || typeof window === "undefined") return;
+    const hash = evidenceHash(section, index);
+    if (hash === window.location.hash) return;
+    if (replace) window.history.replaceState(window.history.state, "", hash);
+    else window.history.pushState(null, "", hash);
   }
+
+  function selectVisit(index: number) {
+    if (index !== activeArmIndex) changeVisit(index);
+    setUnavailable(false);
+    setReturnSection("finding");
+    remember(activeTab, index);
+  }
+
+  function selectTab(tab: EvidenceTab, replace = false) {
+    setActiveTab(tab);
+    setUnavailable(false);
+    remember(tab, activeArmIndex, replace);
+  }
+
+  function jump(section: EvidenceSection, label: string, from?: "finding" | "observations") {
+    function go() {
+      if (from) {
+        setReturnSection(from);
+        remember(from, activeArmIndex, true);
+      }
+      remember(section, activeArmIndex);
+      openSection(section);
+    }
+    if (!standalone) return <button type="button" className={reportStyles.tool} onClick={go}>{label}</button>;
+    return <a className={styles.link} href={evidenceHash(section, activeArmIndex)}
+      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        go();
+      }}>{label}</a>;
+  }
+
+  function proof(id: string | undefined, source: "finding" | "observations") {
+    const [target, label] = findingDestination(id);
+    return <div className={reportStyles.jumps}>
+      {jump(target, label, source)}
+      {target === "policy" && jump("requests", "Check the requests", source)}
+      {id === "minimal-footprint" && jump("cookies", "Check cookies and storage", source)}
+    </div>;
+  }
+
+  const backToFinding = returnSection === "observations" && findings.remaining.length
+    ? jump("observations", "Back to other observations")
+    : jump("finding", "Back to the finding");
 
   const ruleKey = (row: DeveloperShieldsRuleRowV3) => JSON.stringify([
     row.list, row.rule, row.exception, row.shouldBlockStandard, row.shouldBlockAggressive, row.redirect, row.important
@@ -404,6 +529,16 @@ export function ReportViewV3({
 
   const isOriginalDownloadFallback = precomputedDownloadPlan?.kind === "original-fallback";
 
+  const [exportMessage, setExportMessage] = useState("");
+  function tryExport(action: () => void, message: string) {
+    try {
+      action();
+      setExportMessage(message);
+    } catch {
+      setExportMessage("Could not start the export. Keep the original file and try another format.");
+    }
+  }
+
   function downloadLocalJson() {
     if (typeof window === "undefined") return;
     const plan = precomputedDownloadPlan ?? planV3ReportDownload(toPublicScanReportV3(rawReport), { originalFile });
@@ -414,30 +549,22 @@ export function ReportViewV3({
         : new Blob([plan.content], {
             type: "application/json;charset=utf-8"
           });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download =
+    downloadReportFile(blob,
       plan.kind === "original-fallback"
         ? `site-behavior-lab-${safeDomain}-${report.reportId}-original.json`
-        : `site-behavior-lab-${safeDomain}-${report.reportId}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        : `site-behavior-lab-${safeDomain}-${report.reportId}.json`);
   }
 
-  function openLocalPrintView(autoPrint: boolean) {
-    if (typeof window === "undefined") return;
-    if (autoPrint) {
-      window.print();
-      return;
-    }
+  function openLocalPrintView() {
     const html = renderLocalSummaryHtmlV3(rawReport, activeArm, computedHighlights, approvedUse);
     const blob = new Blob([html], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    window.open(url, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    try {
+      // With noopener, a null handle does not tell us whether the tab opened.
+      window.open(url, "_blank", "noopener,noreferrer");
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
   }
 
   return (
@@ -453,7 +580,12 @@ export function ReportViewV3({
             ) : (
               <h1 className={styles.title}>{report.canonicalDomain}</h1>
             )}
-            <div data-visit-finding="true" aria-live="polite" aria-atomic="true">
+            {unavailable && (
+              <p id="v3-link-warning" tabIndex={-1} role="alert" className={styles.highlightItem}>
+                This visit or evidence section is unavailable in this report. Choose a finding below.
+              </p>
+            )}
+            <div id="v3-finding" tabIndex={-1} data-visit-finding="true" aria-live="polite" aria-atomic="true">
               <h2 className={styles.subHeading}>
                 Key Observed Behaviors{allArms.length > 1 ? ` (${activeArm.label})` : ""}
               </h2>
@@ -468,6 +600,9 @@ export function ReportViewV3({
               <p className={styles.subtitle}>{activeVisit.description.replace("GPC ", "Global Privacy Control ")}</p>
               {activeVisit.deliveryUnconfirmed && <p className={styles.subtitle}>{UNCONFIRMED_DELIVERY_NOTE_V3}</p>}
             </div>
+            <nav aria-label="Explore the evidence">
+              {proof(findings.leadId, "finding")}
+            </nav>
             {readerNotices.map(note => <p key={note} className={styles.subtitle}>{note}</p>)}
             {findings.explainContacts && (
               <details className={reportStyles.counts}>
@@ -488,14 +623,11 @@ export function ReportViewV3({
                 Share link expires <time dateTime={expiresAt}>{formatUtcTimestamp(expiresAt)}</time>. Saved copies can outlast this link.
               </p>
             )}
-            <div className={reportStyles.jumps}>
-              {allArms.length > 1 && (
-                <a className={styles.link} href="#v3-visits">
-                  {comparison.available > 0 ? "Compare visits" : "Why comparisons were withheld"}
-                </a>
-              )}
-              <a className={styles.link} href={`#v3-tab-${activeTab}`}>Explore the evidence</a>
-            </div>
+            {allArms.length > 1 && (
+              <div className={reportStyles.jumps}>
+                {jump("visits", comparison.available > 0 ? "Compare visits" : "Why comparisons were withheld", "finding")}
+              </div>
+            )}
             <details className={reportStyles.exports} data-v3-exports="true">
               <summary>{localOnly ? "Export a copy" : "Share or export"}</summary>
               <p className={styles.subtitle}>
@@ -512,19 +644,18 @@ export function ReportViewV3({
                 </p>
               ) : null}
               <div className={styles.actionsRow}>
-                {shareActions}
                 {localOnly ? (
                   <>
-                    <button type="button" className={styles.btn} onClick={downloadLocalJson}>
+                    <button type="button" className={styles.btn} onClick={() => tryExport(downloadLocalJson, "Check that the JSON file downloaded before leaving.")}>
                       {isOriginalDownloadFallback ? "Download original JSON" : "Download JSON"}
                     </button>
-                    <button type="button" className={styles.btn} onClick={() => openLocalPrintView(false)}>
+                    <button type="button" className={styles.btn} onClick={() => tryExport(openLocalPrintView, "If no new tab opened, use Print / Save PDF to print from this tab.")}>
                       Print HTML
                     </button>
                     <button
                       type="button"
                       className={`${styles.btn} ${styles.btnPrimary}`}
-                      onClick={() => openLocalPrintView(true)}
+                      onClick={() => tryExport(() => window.print(), "")}
                     >
                       Print / Save PDF
                     </button>
@@ -561,6 +692,10 @@ export function ReportViewV3({
                   </>
                 )}
               </div>
+              {localOnly
+                ? <p className={styles.subtitle} role="status">{exportMessage}</p>
+                : <p className={styles.subtitle}>If PDF is unavailable, open Print HTML and choose Save as PDF in your browser.
+                    You can also print this tab to keep the selected visit and evidence section.</p>}
               {publishedFiles && (
                 <div className={reportStyles.jumps}>
                   <a className={styles.link} href={publishedFiles.markdown} type="text/markdown">Markdown summary</a>
@@ -583,6 +718,19 @@ export function ReportViewV3({
             >
               {devMode ? "Developer Mode: ON" : "Developer Mode"}
             </button>
+            <details className={reportStyles.counts}>
+              <summary>Question a finding</summary>
+              <p className={styles.highlightDetail}>
+                Note the claim, the evidence you dispute and what the scanner could check on visit {activeArmIndex + 1}.
+                {" "}{publishedFiles
+                  ? "Cite the public snapshot ID, scan date and scanner version."
+                  : "Keep local files, private notes, unlisted links and IDs out of public issues."}
+              </p>
+              <a className={styles.link} href={resolveV3StaticPageUrl("/corrections/", STATIC_BASE_PATH)}
+                target="_blank" rel="noreferrer">
+                See public and private reporting options<span className="visually-hidden"> (opens in a new tab)</span>
+              </a>
+            </details>
             {(!STATIC_EXPORT || LIVE_SCAN_API_BASE) && (
               <a
                 href={resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(report.canonicalDomain)}`, {
@@ -604,7 +752,7 @@ export function ReportViewV3({
         {/* Layer 2: Compact Structured Measurement Chips + Visit Scope Drawer */}
         <div className={styles.chipsRow}>
           <span className={`${styles.chip} ${styles.chipInfo}`}>
-            Region: {report.provenance.egressRegion} · {activeArm.conditions.device}
+            Scan environment: {report.provenance.egressRegion} · {activeArm.conditions.device}
           </span>
           <span className={styles.chip}>
             Phases: {activeArm.phases.filter((p) => p.status === "completed").length}/{activeArm.phases.length} completed
@@ -648,7 +796,8 @@ export function ReportViewV3({
               </div>
             </div>
             <div>
-              <strong>Check Coverage</strong>
+              <strong id="v3-coverage" tabIndex={-1}>Check Coverage · Visit {activeArmIndex + 1}</strong>
+              <p>{formatLoadOutcomeV3(activeArm.loadOutcome)} · {activeArm.label}</p>
               <ul style={{ margin: "6px 0 0", paddingLeft: 16 }}>
                 {probeStats.entries.map(([name, info]) => (
                   <li key={name}>
@@ -665,6 +814,7 @@ export function ReportViewV3({
                 The report omits cookie values, storage values, URL query strings and typing test values.
               </p>
             </div>
+            <div className={reportStyles.jumps}>{backToFinding}</div>
           </div>
         )}
         {approvedUse && <p className={styles.subtitle}>{approvedUse}</p>}
@@ -799,16 +949,16 @@ export function ReportViewV3({
                   <span>Not measured</span>
                 ) : (
                   <>
-                    <span>{leadNetwork.format(report.leadArm.summary.totalRequests)} requests</span>
+                    <span>{leadNetwork.format(leadCounts.totalRequests)} {leadCounts.totalRequests === 1 ? "request" : "requests"}</span>
                     <span>
-                      {leadNetwork.format(report.leadArm.summary.thirdPartyDomains)} third-party domains
+                      {leadNetwork.format(leadCounts.thirdPartyDomains)} third-party {leadCounts.thirdPartyDomains === 1 ? "domain" : "domains"}
                     </span>
                     <span>
                       {report.leadArm.probes.cookies.status === "unavailable"
                         ? "Cookies unavailable"
                         : report.leadArm.probes.cookies.status === "skipped"
                           ? "Cookies not checked"
-                          : `${leadCookies.format(report.leadArm.summary.cookiesTotal)} cookies`}
+                          : `${leadCookies.format(leadCounts.cookiesTotal)} ${leadCounts.cookiesTotal === 1 ? "cookie" : "cookies"}`}
                     </span>
                   </>
                 )}
@@ -847,17 +997,22 @@ export function ReportViewV3({
               </button>
             ))}
           </div>
+          <div className={reportStyles.jumps}>
+            {jump("finding", `Read the finding for visit ${activeArmIndex + 1}`)}
+            {jump(activeTab, `Visit ${activeArmIndex + 1} · ${evidenceTabs.find(([id]) => id === activeTab)?.[1]}`)}
+          </div>
         </section>
       )}
 
       {findings.remaining.length > 0 && (
-        <section className={styles.panel}>
+        <section className={styles.panel} id="v3-observations" tabIndex={-1}>
           <h2 className={styles.sectionTitle}>Other observations</h2>
           <ul className={styles.highlightsList}>
             {findings.remaining.map((h) => (
               <li key={h.id} className={styles.highlightItem}>
                 <div className={styles.highlightTitle}>{h.title}</div>
                 <div className={styles.highlightDetail}>{h.detail}</div>
+                {proof(h.id, "observations")}
               </li>
             ))}
           </ul>
@@ -998,11 +1153,12 @@ export function ReportViewV3({
                   <div>
                     <button
                       type="button"
+                      id={selectedInitiator === root ? "v3-selected-source" : undefined}
                       aria-pressed={selectedInitiator === root}
                       className={`${styles.btn} ${reportStyles.initiatorButton} ${selectedInitiator === root ? styles.btnActive : ""}`}
                       onClick={() => {
                         setReqInitiatorFilter(selectedInitiator === root ? "" : root.rootId);
-                        setActiveTab("requests");
+                        selectTab("requests");
                         setReqPage(1);
                       }}
                     >
@@ -1019,6 +1175,16 @@ export function ReportViewV3({
                           : "3rd-party chain"}
                     </span>
                   </div>
+                  {selectedInitiator === root && (
+                    <button type="button" className={`${styles.btn} ${reportStyles.screenOnly}`}
+                      onClick={() => {
+                        selectTab("requests");
+                        setReqPage(1);
+                        setArrival({ id: "v3-matching-requests" });
+                      }}>
+                      View {filteredRequests.length} matching {filteredRequests.length === 1 ? "request" : "requests"}
+                    </button>
+                  )}
                   <div className={styles.mono} style={{ fontSize: 12 }}>
                     {network.format(root.totalRequests)} {root.totalRequests === 1 ? "request" : "requests"} ·{" "}
                     {trackingLabel(root.trackingRequests)}{" "}
@@ -1118,7 +1284,7 @@ export function ReportViewV3({
               aria-selected={activeTab === id}
               aria-controls={activeTab === id ? `v3-panel-${id}` : undefined}
               className={`${styles.tabBtn} ${activeTab === id ? styles.tabBtnActive : ""}`}
-              onClick={() => setActiveTab(id)}
+              onClick={() => selectTab(id)}
               onKeyDown={(event) => {
                 const count = evidenceTabs.length;
                 const next = event.key === "Home" ? 0
@@ -1129,7 +1295,7 @@ export function ReportViewV3({
                 if (next === null) return;
                 event.preventDefault();
                 const nextTab = evidenceTabs[next][0];
-                setActiveTab(nextTab);
+                selectTab(nextTab, true);
                 event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#v3-tab-${nextTab}`)?.focus();
               }}
             >
@@ -1142,6 +1308,10 @@ export function ReportViewV3({
 
         <div role="tabpanel" id={`v3-panel-${activeTab}`} aria-labelledby={`v3-tab-${activeTab}`}
           tabIndex={0} className={reportStyles.evidencePanel}>
+          <div className={reportStyles.jumps}>
+            <span className={reportStyles.visitLabel}>Visit {activeArmIndex + 1} · {activeArm.label}</span>
+            {backToFinding}
+          </div>
 
         {activeTab === "requests" && (
           <>
@@ -1225,6 +1395,21 @@ export function ReportViewV3({
                 No third-party requests or redirects appear in the recorded rows. First-party requests are shown.
               </p>
             )}
+            {selectedInitiator && (
+              <div className={reportStyles.matchSummary}>
+                <h3 className={styles.subHeading} tabIndex={-1} id="v3-matching-requests">
+                  Requests from {selectedInitiator.label}
+                </h3>
+                <p>{[reqOnly3p && "Third-party only", reqOnlyShields && "Shields-matched only",
+                  reqPhase !== "all" && stageLabel(reqPhase), reqQuery.trim() && "Search applied"].filter(Boolean).join(" · ")}</p>
+                <div className={reportStyles.jumps}>
+                  <button type="button" className={reportStyles.tool} onClick={() => {
+                    if (!shownRoots.includes(selectedInitiator)) setAllInitiators(true);
+                    setArrival({ id: "v3-selected-source" });
+                  }}>Back to selected source</button>
+                </div>
+              </div>
+            )}
             {filtersApplied && activeArm.network.length > 0 && (
               <div className={styles.actionsRow}>
                 <span>{filteredRequests.length} of {activeArm.network.length} recorded rows match the filters.</span>
@@ -1241,29 +1426,35 @@ export function ReportViewV3({
                 </button>
               </div>
             )}
+            {activeArm.network.length > 0 && !filteredRequests.length && (
+              <p className={styles.subtitle}>No recorded rows match these filters. Change the filters or show all requests.</p>
+            )}
             {printing && <p>{requestRange}. {filtersApplied ? "The request list is filtered." : ""}</p>}
             <ResultStatusV3 message={requestRange} />
+            <div tabIndex={-1} id="v3-page-range" className={reportStyles.screenOnly}>
+              {totalPages > 1 && <p className={styles.subtitle}>{requestRange}</p>}
+            </div>
             <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Request log" tabIndex={0}>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>Method / Status</th>
-                    <th>Domain &amp; URL</th>
-                    <th>Party, service and owner</th>
-                    <th>Visit stage</th>
-                    <th>Shields rule match</th>
-                    {devMode && <th>Initiator &amp; Headers</th>}
+              <table className={`${styles.table} ${styles.reflow}`} role="table" aria-label="Requests">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader" scope="col" id="v3-log-0">Method / Status</th>
+                    <th role="columnheader" scope="col" id="v3-log-1">Domain &amp; URL</th>
+                    <th role="columnheader" scope="col" id="v3-log-2">Party, service and owner</th>
+                    <th role="columnheader" scope="col" id="v3-log-3">Visit stage</th>
+                    <th role="columnheader" scope="col" id="v3-log-4">Shields rule match</th>
+                    {devMode && <th role="columnheader" scope="col" id="v3-log-5">Initiator &amp; Headers</th>}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                   {pageRequests.map(({ req, redirects, related }) => (
-                    <tr key={req.id}>
-                      <td className={styles.mono}>
+                    <tr key={req.id} role="row">
+                      <td className={styles.mono} role="cell" data-label="Method / Status" headers="v3-log-0">
                         {req.method} {req.status ?? "-"}{req.preflightAnsweredLocally ? " (local permission check)" : ""}
                         {hasUnconfirmedDeliveryV3(req) && <div>Delivery unconfirmed</div>}
                         <div style={{ color: "var(--a-slate)" }}>{req.resourceType}</div>
                       </td>
-                      <td className={styles.mono}>
+                      <td className={styles.mono} role="cell" data-label="Domain & URL" headers="v3-log-1">
                         <strong>{req.domain}</strong>
                         <div style={{ color: "var(--a-slate)" }}>{req.url}</div>
                         {redirects.length > 0 && (
@@ -1275,7 +1466,7 @@ export function ReportViewV3({
                           </div>
                         )}
                       </td>
-                      <td>
+                      <td role="cell" data-label="Party, service and owner" headers="v3-log-2">
                         {req.entity ? (
                           <>
                             <div>{req.thirdParty ? "Third-party" : "First-party"}</div>
@@ -1294,8 +1485,8 @@ export function ReportViewV3({
                           {service.parentOrg !== service.entity && <> · {service.parentOrg}</>}
                         </div>)}
                       </td>
-                      <td className={styles.mono}>{stageLabel(req.phase)}</td>
-                      <td className={styles.mono}>
+                      <td className={styles.mono} role="cell" data-label="Visit stage" headers="v3-log-3">{stageLabel(req.phase)}</td>
+                      <td className={styles.mono} role="cell" data-label="Shields rule match" headers="v3-log-4">
                         {req.shields.matched ? (
                           <>
                             <span className={`${styles.chip} ${styles.chipLoud}`}>
@@ -1315,7 +1506,7 @@ export function ReportViewV3({
                         )}
                       </td>
                       {devMode && (
-                        <td className={styles.mono}>
+                        <td className={styles.mono} role="cell" data-label="Initiator & Headers" headers="v3-log-5">
                           <div>
                             {req.initiator?.scriptUrl ??
                               (req.initiator?.type === "parser"
@@ -1344,7 +1535,12 @@ export function ReportViewV3({
                   type="button"
                   className={styles.btn}
                   aria-disabled={currentPage <= 1}
-                  onClick={() => { if (currentPage > 1) setReqPage(currentPage - 1); }}
+                  onClick={() => {
+                    if (currentPage > 1) {
+                      setReqPage(currentPage - 1);
+                      setArrival({ id: "v3-page-range" });
+                    }
+                  }}
                 >
                   Prev
                 </button>
@@ -1355,7 +1551,12 @@ export function ReportViewV3({
                   type="button"
                   className={styles.btn}
                   aria-disabled={currentPage >= totalPages}
-                  onClick={() => { if (currentPage < totalPages) setReqPage(currentPage + 1); }}
+                  onClick={() => {
+                    if (currentPage < totalPages) {
+                      setReqPage(currentPage + 1);
+                      setArrival({ id: "v3-page-range" });
+                    }
+                  }}
                 >
                   Next
                 </button>
@@ -1681,7 +1882,7 @@ export function ReportViewV3({
 
             {activeCnameCloaks.length > 0 && (
               <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="First-party CNAME delegations" tabIndex={0}>
-                <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>First-Party CNAME Delegation to Tracking Services</h3>
+                <h3 id="v3-aliases" tabIndex={-1} style={{ margin: "0 0 8px", fontSize: 14 }}>Tracking aliases via CNAME</h3>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -1709,7 +1910,7 @@ export function ReportViewV3({
 
             {activeArm.fingerprinting.length > 0 && (
               <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Fingerprinting and replay signals" tabIndex={0}>
-                <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Fingerprinting &amp; DOM Replay Signals</h3>
+                <h3 id="v3-fingerprinting" tabIndex={-1} style={{ margin: "0 0 8px", fontSize: 14 }}>Fingerprinting &amp; DOM Replay Signals</h3>
                 <p className={reportStyles.evidenceIntro}>{FINGERPRINT_COUNT_SCOPE_V3} {SCRIPT_NAME_LIMIT_V3}</p>
                 <table className={`${styles.table} ${reportStyles.fingerprintTable}`}>
                   <thead>
@@ -1770,7 +1971,7 @@ export function ReportViewV3({
               </div>
             )}
 
-            <div className={styles.causalityCard}>
+            <div className={styles.causalityCard} id="v3-typing" tabIndex={-1}>
               <strong>
                 {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner" ? (
                   "The typing test (withheld)"
@@ -1941,11 +2142,6 @@ function formatMissingPolicyNotice(probe: ProbeCoverageV3): string {
     return "Privacy policy inspection could not complete due to an error during this visit.";
   }
   return "No privacy policy result is available for this visit.";
-}
-
-function formatUtcTimestamp(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : `${d.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 }
 
 function escapeLocalHtml(value: string): string {

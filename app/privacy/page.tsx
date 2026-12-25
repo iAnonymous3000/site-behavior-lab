@@ -144,7 +144,8 @@ export default function PrivacyPage() {
           Checking a digest happens locally too. A file or digest can identify a case.
         </p>
         <p>
-          The live report index sends domain searches and filters to the scanner as you type.
+          The Sites search stays in this tab. In the live report index, choosing Apply filters sends the
+          domain search and selected filters to the scanner. Loading more results or refreshing repeats the applied filters.
           If you paste a full HTTP or HTTPS address into the domain filter, the browser sends
           only the hostname. Use public vendor and organization names. Leave out private details.
         </p>

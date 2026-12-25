@@ -65,6 +65,12 @@ const ENTRIES: GlossaryEntry[] = [
       "One named service in the historical tracking-service request count. Several domains and many requests can belong to one service. A v3 report also groups services by parent organization when the catalog identifies the owner."
   },
   {
+    id: "tracking-alias",
+    term: "Tracking alias (CNAME cloaking)",
+    definition:
+      "A site subdomain that points through a DNS alias to a service classified as a tracker. The address can look like part of the site. Check the CNAME chain and the recorded request separately. An alias alone cannot establish delivery or intent."
+  },
+  {
     id: "fingerprinting",
     term: "Fingerprint-like calls",
     definition:

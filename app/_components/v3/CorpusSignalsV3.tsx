@@ -13,7 +13,7 @@ export function CorpusSignalsV3({ row, marginTop }: { row: IndexedReportRowV3; m
         </span>
       )}
       {signals.cname && (
-        <span className={`${styles.chip} ${styles.chipWarn}`}>{signals.cname} CNAME</span>
+        <span className={`${styles.chip} ${styles.chipWarn}`}>{signals.cname} CNAME tracking {row.cnameCloaksCount === 1 ? "alias" : "aliases"}</span>
       )}
       {signals.analytics && (
         <span className={`${styles.chip} ${styles.chipWarn}`}>
@@ -22,7 +22,7 @@ export function CorpusSignalsV3({ row, marginTop }: { row: IndexedReportRowV3; m
       )}
       {signals.fingerprinting && (
         <span className={`${styles.chip} ${styles.chipInfo}`}>
-          {signals.fingerprinting} elevated FP {signals.fingerprinting === 1 ? "signal" : "signals"} observed
+          {signals.fingerprinting} elevated fingerprinting or replay {signals.fingerprinting === 1 ? "signal" : "signals"} observed
         </span>
       )}
     </div>

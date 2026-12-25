@@ -48,18 +48,20 @@ export function DirectoryControls({
 
   // Keep pasted URLs local. The published index supplies the current report
   // and its count in the same render, including on fallback and filter changes.
-  function renderLookup({ exact, count, loading, more }: DirectoryReportMatches) {
-    const reports = loading ? "Loading current reports" : count === null ? "Current reports unavailable"
+  function renderLookup({ exact, count, loading, more, editing, interactive }: DirectoryReportMatches) {
+    const reports = !interactive ? "Current reports need JavaScript" : editing ? "Current report filters have unapplied changes" : loading ? "Loading current reports" : count === null ? "Current reports unavailable"
       : plural(count, normalizedQuery ? "matching current report" : "current report") + (more ? " loaded" : "");
     return (
       <>
+        {!interactive && <p>The current report list and search need JavaScript. <a href="#historical-profiles">Historical profiles</a> are available below.</p>}
         <div className={styles.searchForm} role="search" data-needs-script="">
           <label htmlFor="directory-search">Find a site</label>
           <div>
             <input
               autoComplete="off"
-              aria-describedby="directory-search-status"
+              aria-describedby="directory-search-local directory-search-status"
               id="directory-search"
+              disabled={!interactive}
               inputMode="url"
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Domain, URL or category"
@@ -73,7 +75,7 @@ export function DirectoryControls({
               </a>
             ) : normalizedQuery.includes(".") && (
               <span className={styles.currentHint}>
-                {loading ? "Checking for an exact match…" : count === null
+                {editing ? "Apply the current report filters to check for a match" : loading ? "Checking for an exact match…" : count === null
                   ? "Current reports unavailable" : "No exact match in loaded reports"}
               </span>
             )}
@@ -81,6 +83,7 @@ export function DirectoryControls({
               <a href={historical.profileHref}>Historical profile for {displayHost(historical.domain)}</a>
             )}
           </div>
+          <span id="directory-search-local" className={styles.currentHint}>This search stays in this tab.</span>
           <SearchStatus summary={reports + " · " + plural(matching, normalizedQuery ? "matching historical profile" : "historical profile") +
             (more ? ". Load more to expand the search." : "")} />
         </div>
@@ -101,7 +104,6 @@ export function DirectoryControls({
 
   return (
     <>
-      <noscript><p>The current report list and search need JavaScript. <a href="#historical-profiles">Historical profiles</a> are available below.</p></noscript>
       <DeepCorpusSection directory={{ query: normalizedQuery, categories: labels, renderLookup }} />
       <section id="historical-profiles" aria-labelledby="sites-title" tabIndex={-1}>
         <div className="page-section-heading">

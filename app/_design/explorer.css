@@ -368,6 +368,11 @@
   background: var(--a-paper);
 }
 
+/* Leave space for the evidence on short landscape screens. */
+@media screen and (max-height: 400px) {
+  .da.da.da .report-grid .evidence-bar { position: static; }
+}
+
 .da.da.da .report-grid .arm-switcher {
   display: flex;
   flex-wrap: wrap;

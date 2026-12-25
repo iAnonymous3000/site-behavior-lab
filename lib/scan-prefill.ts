@@ -33,7 +33,7 @@ export function isScannableHostname(hostname: string): boolean {
 }
 
 /** What a scan form says when normalizeScanUrl will not send the address. */
-export const INVALID_SCAN_URL_MESSAGE = "Enter a valid public URL, for example https://example.com.";
+export const INVALID_SCAN_URL_MESSAGE = "Enter a valid public URL, for example https://example.com. Leave out usernames and passwords.";
 
 export function normalizeScanUrl(value: string): string | null {
   const trimmed = value.trim();

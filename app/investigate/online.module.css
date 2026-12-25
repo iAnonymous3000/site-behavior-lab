@@ -21,6 +21,14 @@
   margin-top: 1.5rem;
   border-top: 2px solid var(--a-carbon);
 }
+.commitment {
+  border-inline-start: 3px solid var(--a-edge);
+  padding: 1px 14px;
+  margin-block: 14px;
+  font-size: var(--a-t-small);
+  background: var(--a-bench);
+}
+
 .scope {
   padding: 1.5rem;
   background: var(--a-bench);

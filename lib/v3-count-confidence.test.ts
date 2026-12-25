@@ -63,7 +63,10 @@ test("list coverage qualifies tracking and Shields counts without reducing an in
     const history = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
       domain: report.canonicalDomain, history: [row]
     });
-    assert.ok(history.includes(`<td class="num">1</td><td class="num">${tracking}</td><td class="num">1</td>`));
+    const counts = [...history.matchAll(/<td class="num"[^>]*data-label="([^"]+)">([^<]+)<\/td>/g)];
+    assert.deepEqual(counts.map(match => match.slice(1)), [
+      ["Third-party domains", "1"], ["Tracking requests", tracking], ["Cookies", "1"]
+    ]);
     assert.deepEqual(report, stored);
   }
 });
@@ -148,26 +151,26 @@ test("corpus badges qualify partial and unknown coverage without inferring finge
   const badges = (changes: Partial<IndexedReportRowV3> = {}) => renderTsxComponent(
     "app/_components/v3/CorpusSignalsV3.tsx", "CorpusSignalsV3", { row: { ...row, ...changes }, marginTop: 0 }
   );
-  assert.match(badges(), />1 CNAME</);
+  assert.match(badges(), />1 CNAME tracking alias</);
   assert.match(badges(), />2 typing test transmissions</);
   for (const changes of [
     {}, { networkProbeStatus: "partial" }, { networkProbeStatus: undefined }, { loadOutcome: "timeout" }
   ] as const) {
-    assert.match(badges(changes), />3 elevated FP signals observed</);
+    assert.match(badges(changes), />3 elevated fingerprinting or replay signals observed</);
     if (Object.keys(changes).length) {
-      assert.match(badges(changes), />at least 1 CNAME</);
+      assert.match(badges(changes), />at least 1 CNAME tracking alias</);
       assert.match(badges(changes), />at least 2 typing test transmissions</);
     }
   }
   for (const status of ["partial", undefined] as const) {
-    assert.match(badges({ cnameProbeStatus: status }), />at least 1 CNAME</);
+    assert.match(badges({ cnameProbeStatus: status }), />at least 1 CNAME tracking alias</);
     assert.match(badges({ keystrokeProbeStatus: status }), />at least 2 typing test transmissions</);
   }
   for (const status of ["unavailable", "skipped"] as const) {
     assert.doesNotMatch(badges({ cnameProbeStatus: status }), /CNAME/);
     assert.doesNotMatch(badges({ keystrokeProbeStatus: status }), /typing test/);
     assert.doesNotMatch(badges({ networkProbeStatus: status }), /typing test|CNAME/);
-    assert.match(badges({ networkProbeStatus: status }), /3 elevated FP signals observed/);
+    assert.match(badges({ networkProbeStatus: status }), /3 elevated fingerprinting or replay signals observed/);
   }
   assert.equal(badges({ derivedCountsVersion: undefined }), "");
   assert.equal(badges({ loadOutcome: "bot-wall" }), "");

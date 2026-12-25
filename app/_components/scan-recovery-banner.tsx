@@ -7,12 +7,14 @@ export function ScanRecoveryBanner({
   error,
   notice,
   address,
+  onReview,
   onDismiss
 }: {
   bannerRef?: Ref<HTMLElement>;
   error: string | null;
   notice: string | null;
   address?: string;
+  onReview?: () => void;
   onDismiss: () => void;
 }) {
   if (!error && !notice) return null;
@@ -35,6 +37,9 @@ export function ScanRecoveryBanner({
         {(settled || failed) && (
           <div className="scan-recovery-controls">
             <div className="scan-recovery-actions">
+              {onReview && (
+                <button className="secondary-button" type="button" onClick={onReview}>Review again</button>
+              )}
               <button className="ghost-button" type="button" onClick={onDismiss}>
                 Dismiss
               </button>

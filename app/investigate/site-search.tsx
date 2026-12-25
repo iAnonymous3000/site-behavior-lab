@@ -129,11 +129,17 @@ export function PublicLookup({ origin, base, rows }: { origin: string; base: str
   return <div className={c.lookup}>
     <div className={c.resultHeader} tabIndex={-1} ref={summary}>
       <p role="status">Results for <strong><bdi>{domain}</bdi></strong> · {review && report ? "Reviewed questions and a public scan" :
-        review ? "Reviewed questions from an earlier study" : report ? "Public scan" : "No matching public scan in this snapshot."}</p>
-      <button type="button" onClick={() => document.getElementById("investigation-name")?.focus()}>Back to search</button>
+        review ? "Reviewed questions from an earlier study" : report ? "Public scan" :
+        archive ? `${archive.count} archived ${archive.count === 1 ? "visit" : "visits"} · Latest ${archive.date.slice(0, 10)} UTC. No current baseline.` :
+        "No matching public scan in this snapshot."}</p>
     </div>
-    {!report && !review && plan}
     {review && <ReviewCards item={review} {...reviewMetadata(review)} base={base} agency={federal?.agency} rows={rows[review.slug]} />}
+    {report && <Baseline item={report} base={base} />}
+    {archive && <div className={c.directory}>
+      <strong>Historical evidence · {archive.domain}</strong>
+      <p><a href={base + archive.path + "/"}>Browse {archive.count} archived {archive.count === 1 ? "visit" : "visits"}</a> · Latest {archive.date.slice(0, 10)} UTC.</p>
+      <p className={s.muted}>{archiveScope} These visits used earlier methods and may cover a different page. Check each address, date and coverage before drawing conclusions about current behavior.</p>
+    </div>}
     {federal && <div className={c.directory}>
       <strong>GSA directory · {federal.agency}</strong>
       <p>GSA lists {federal.root}. This is a lead for finding the agency. It provides no permission to test or evidence about privacy practices.</p>
@@ -141,12 +147,6 @@ export function PublicLookup({ origin, base, rows }: { origin: string; base: str
         <p><a href={federal.source} rel="noreferrer">GSA primary dataset</a> · measured {federal.scanned.slice(0, 10)} · downloaded {federal.retrieved}.</p>
         <p>Source CSV SHA-256 · <code>{federal.sha256}</code></p>
       </details>
-    </div>}
-    {report && <Baseline item={report} base={base} />}
-    {archive && <div className={c.directory}>
-      <strong>Historical evidence · {archive.domain}</strong>
-      <p><a href={base + archive.path + "/"}>Browse {archive.count} archived {archive.count === 1 ? "visit" : "visits"}</a> · Latest {archive.date.slice(0, 10)} UTC.</p>
-      <p className={s.muted}>{archiveScope} The archive uses earlier methods. Check individual visit limits before drawing conclusions about present behavior.</p>
     </div>}
     {!report && <article>
       <h2>What you can still check</h2>
@@ -161,6 +161,9 @@ export function PublicLookup({ origin, base, rows }: { origin: string; base: str
     {!review && <NextStep lead={{ domain, agency: federal?.agency, date: report?.measured.slice(0, 10),
       observation: report?.summary ?? (archive ? "There is a separate historical archive for this domain." : undefined), evidence: report && sourceUrl(report),
       question: "Which optional services load before a choice, and how does a saved refusal change what they receive on the next page?" }} />}
-    {(report || review) && plan}
+    <div className={c.links}>
+      <button type="button" onClick={() => document.getElementById("investigation-name")?.focus()}>Back to search</button>
+    </div>
+    {plan}
   </div>;
 }

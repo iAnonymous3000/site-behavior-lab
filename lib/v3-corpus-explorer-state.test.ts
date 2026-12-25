@@ -177,9 +177,14 @@ test("CorpusExplorerV3 blocks unverified submit when /api/health fails, recovers
   view.unmount();
 });
 
-function changeDomain(view: ReturnType<typeof mountSearch>, domain: string) {
+function changeDomain(view: ReturnType<typeof mountSearch>, domain: string, apply = true) {
   const input = view.findElement((type, props) => type === "input" && props.type !== "url" && props.placeholder === "e.g. example.com");
   (input.onChange as (event: { target: { value: string } }) => void)({ target: { value: domain } });
+  const draft = view.render();
+  assert.match(draft, /Filters changed/);
+  if (!apply) return draft;
+  const form = view.findElement((tag, props) => tag === "form" && props["aria-label"] === "Filter public reports");
+  (form.onSubmit as (event: { preventDefault(): void }) => void)({ preventDefault() {} });
   return view.render();
 }
 
@@ -243,7 +248,12 @@ test("the static explorer without a scanner links to published JSON and omits li
   }, ["./useCorpusSearchV3", "./useLoadMoreV3", "../../investigate/use-leave-warning"]);
   const markup = view.render();
   assert.ok(markup.includes(`href="/lab/v3/reports/${row.reportId}.json"`));
-  assert.doesNotMatch(markup, /<form|Plan visit|\/v3\/sites\//);
+  assert.equal(markup.match(/<form\b/g)?.length, 1);
+  assert.match(markup, /<form aria-label="Filter public reports"/);
+  assert.doesNotMatch(markup, /Website URL|Plan visit|\/v3\/sites\//);
+  changeDomain(view, "local-only.example");
+  t.mock.timers.tick(250);
+  assert.ok(paths.every(path => !path.includes("local-only")));
   assert.equal(paths.some(path => path.includes("/api/health")), false);
   view.unmount();
 });
@@ -452,8 +462,7 @@ test("the explorer can retry a failed viewer chunk without losing the unlisted l
     "./ReportViewV3": {
       get ReportViewV3() {
         if (++loads === 1) throw new Error("Viewer chunk unavailable");
-        return ({ report, expiresAt }: { report: { reportId: string }; expiresAt: string }) =>
-          `Recovered ${report.reportId} with ${expiresAt}`;
+        return ({ report }: { report: { reportId: string } }) => `Recovered ${report.reportId}`;
       }
     }
   }, ["./useCorpusSearchV3", "./useLoadMoreV3", "../../investigate/use-leave-warning"]);
@@ -467,11 +476,15 @@ test("the explorer can retry a failed viewer chunk without losing the unlisted l
   await confirmScan(view);
   const failed = await view.waitFor(m => m.includes("Retry report viewer"), "viewer failure");
   assert.match(failed, /href="[^"]*\/v3\/reports\/20261126-11112222333344445555666677778888"/);
-  assert.match(failed, /Live Scan Complete/);
+  assert.match(failed, /Report ready/);
+  assert.match(failed, /Save evidence \(JSON\)/);
+  assert.match(failed, /Copy unlisted link/);
+  assert.match(failed, /<time dateTime="\d{4}-\d{2}-\d{2}T/i);
   const retry = view.findElement((tag, props) => tag === "button" && props.children === "Retry report viewer");
   await (retry.onClick as () => Promise<void>)();
   const recovered = view.render();
-  assert.match(recovered, /Recovered 20261126-11112222333344445555666677778888 with \d{4}-\d{2}-\d{2}T/);
+  assert.match(recovered, /Recovered 20261126-11112222333344445555666677778888/);
+  assert.match(recovered, /<time dateTime="\d{4}-\d{2}-\d{2}T/i);
   assert.doesNotMatch(recovered, /Retry report viewer/);
   assert.equal(scans, 1);
   assert.equal(loads, 2);
@@ -497,6 +510,14 @@ for (const [name, sort, delay] of [["CorpusExplorerV3", "newest", 200], ["DeepCo
     view.render();
     t.mock.timers.tick(delay);
     await view.waitFor(m => m.includes("site-1.example"), "retried index");
+    changeDomain(view, "draft.example", false);
+    t.mock.timers.tick(delay * 5);
+    assert.equal(calls.length, 2, "a draft must stay in the tab");
+    const clear = view.findElement((tag, props) => tag === "button" && props.children === "Clear filters");
+    (clear.onClick as () => void)();
+    view.render();
+    t.mock.timers.tick(delay * 5);
+    assert.equal(calls.length, 2, "clearing the draft must not submit it");
     for (const privateValue of ["user@shop.example", "shop.example?state=private", "example/private", "https://", "name%40host"]) {
       changeDomain(view, privateValue);
       t.mock.timers.tick(delay);
@@ -505,7 +526,8 @@ for (const [name, sort, delay] of [["CorpusExplorerV3", "newest", 200], ["DeepCo
     assert.equal(calls.length, 2);
     changeDomain(view, "https://user:" + "x".repeat(150) + "@www.store.shop.example/path?private=one#fragment");
     t.mock.timers.tick(delay);
-    await view.waitFor(m => m.includes("site-1.example"), "hostname filter");
+    const filtered = await view.waitFor(m => m.includes("site-1.example"), "hostname filter");
+    assert.doesNotMatch(filtered, /xxx|private=one|#fragment/);
     assert.equal(calls.length, 3);
     assert.equal(calls[2].searchParams.get("q"), "store.shop.example");
     assert.doesNotMatch(calls[2].href, /user|xxx|private|fragment|path/);

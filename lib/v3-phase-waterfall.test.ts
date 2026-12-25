@@ -202,7 +202,7 @@ test("a stage tag does not imply an action ran or that policy traffic was measur
   assert.match(pane, /Policy page traffic is not recorded/);
   assert.doesNotMatch(pane, /completed · 0 rows/);
   assert.match(html, /<div>Third-party<\/div><strong>Google Analytics/);
-  assert.match(html, /<td class="mono">Typing Test<\/td>/);
+  assert.match(html, /<td [^>]*data-label="Visit stage"[^>]*headers="v3-log-3"[^>]*>Typing Test<\/td>/);
   assert.doesNotMatch(html, />active-input</);
   report.leadArm.probes.beacons = { status: "partial", reason: "payload-inspection-incomplete" };
   const partial = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });

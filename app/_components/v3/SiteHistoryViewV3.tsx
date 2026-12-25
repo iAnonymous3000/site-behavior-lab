@@ -1,5 +1,7 @@
 "use client";
 
+import { formatUtcTimestamp } from "./report-files";
+
 import { useEffect, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
@@ -149,7 +151,7 @@ export function SiteHistoryViewV3({
         if (signal.aborted) return;
         if (!resp.ok || data?.ok !== true || !data.diff || !hasDiffDisplayFields(data.diff)) {
           const message = typeof data?.error === "string" && data.error;
-          setResult({ previousId, currentId, error: message || "Could not compute temporal diff." });
+          setResult({ previousId, currentId, error: message || "Could not compare these visits." });
         } else {
           setResult({ previousId, currentId, diff: data.diff });
         }
@@ -160,6 +162,30 @@ export function SiteHistoryViewV3({
     void loadDiff();
     return () => controller.abort();
   }, [previousId, currentId]);
+
+  function visitPicker(label: string, detailId: string, value: string, change: (id: string) => void) {
+    const visit = loadedHistory.find(row => row.reportId === value);
+    return (
+      <div>
+        <label className={styles.fieldLabel}>
+          {label}
+          <select className={styles.select} value={value} aria-describedby={visit ? detailId : undefined}
+            onChange={event => change(event.target.value)}>
+            {loadedHistory.map((h, index) => (
+              <option key={h.reportId} value={h.reportId}>
+                #{index + 1} · {formatUtcTimestamp(h.scannedAt)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {visit && (
+          <p id={detailId} className={styles.subtitle}>
+            {visit.device} · {visit.egressRegion} · ID ending in {visit.reportId.slice(-8)}
+          </p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -179,35 +205,18 @@ export function SiteHistoryViewV3({
         <ResultStatusV3 message={diffLoading ? "Comparing the selected snapshots…" :
           diff ? `Comparison ready. Evidence is ${diff.comparability.status}.` :
           hasPair && !comparing ? "Choose two different scans to compare." : ""} />
+        {hasPair && !comparing && <p className={styles.subtitle}>Choose two different scans to compare.</p>}
         {hasPair && (
-          <div className={styles.formGrid} style={{ marginTop: 14 }}>
-            <label className={styles.fieldLabel}>
-              Baseline (Previous Scan)
-              <select className={styles.select} value={previousId} onChange={(e) => setPreviousId(e.target.value)}>
-                {loadedHistory.map((h) => (
-                  <option key={h.reportId} value={h.reportId}>
-                    {formatUtcTimestamp(h.scannedAt)} ({h.egressRegion}): {h.reportId.slice(0, 17)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={styles.fieldLabel}>
-              Target (Current Scan)
-              <select className={styles.select} value={currentId} onChange={(e) => setCurrentId(e.target.value)}>
-                {loadedHistory.map((h) => (
-                  <option key={h.reportId} value={h.reportId}>
-                    {formatUtcTimestamp(h.scannedAt)} ({h.egressRegion}): {h.reportId.slice(0, 17)}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div className={styles.formGrid} style={{ marginTop: 14, alignItems: "start" }}>
+            {visitPicker("Baseline visit", "baseline-detail", previousId, setPreviousId)}
+            {visitPicker("Compare with", "comparison-detail", currentId, setCurrentId)}
           </div>
         )}
       </section>
 
       {diffLoading && (
         <section className={styles.panel}>
-          <div className={styles.emptyState}>Computing side-by-side privacy regression diff...</div>
+          <div className={styles.emptyState}>Comparing the selected visits…</div>
         </section>
       )}
 
@@ -220,7 +229,7 @@ export function SiteHistoryViewV3({
       {diff && (
         <section className={styles.panel}>
           <div className={styles.heroHeader}>
-            <h2 className={styles.sectionTitle}>Temporal Regression Diff</h2>
+            <h2 className={styles.sectionTitle}>Differences between these visits</h2>
             <span
               className={`${styles.chip} ${
                 diff.comparability.status === "comparable"
@@ -239,6 +248,10 @@ export function SiteHistoryViewV3({
                     : "Insufficient evidence"}
             </span>
           </div>
+
+          <p className={styles.subtitle}>
+            Changes are relative to the baseline you chose. Two visits cannot establish a trend or explain what caused a difference.
+          </p>
 
           {diff.comparability.reasons.length > 0 && (
             <div className={`${styles.highlightItem} ${styles.hlHigh}`} style={{ marginTop: 12 }}>
@@ -315,7 +328,7 @@ export function SiteHistoryViewV3({
 
           {diff.regressions.length > 0 ? (
             <div style={{ marginTop: 16 }}>
-              <h3 style={{ margin: "0 0 8px", fontSize: 15 }}>Regression Alerts ({diff.regressions.length})</h3>
+              <h3 style={{ margin: "0 0 8px", fontSize: 15 }}>Observed additions or increases ({diff.regressions.length})</h3>
               <ul className={styles.highlightsList}>
                 {diff.regressions.map((r, i) => (
                   <li key={`${r.kind}-${i}`} className={styles.highlightItem}>
@@ -327,11 +340,11 @@ export function SiteHistoryViewV3({
             </div>
           ) : diff.comparability.status === "comparable" ? (
             <p className={styles.subtitle} style={{ marginTop: 14 }}>
-              No regression rule fired for this pair of visits.
+              The checks identified no additions or increases for this pair of visits.
             </p>
           ) : diff.comparability.status === "partial" ? (
             <p className={styles.subtitle} style={{ marginTop: 14 }}>
-              No regression rule fired for the comparable measurements. See the gaps above for checks without a result.
+              The comparable checks identified no additions or increases. See the gaps above for checks without a result.
             </p>
           ) : null}
 
@@ -368,28 +381,28 @@ export function SiteHistoryViewV3({
       {totalCount > 0 && <section className={styles.panel}>
         <h2 className={styles.sectionTitle}>All Snapshots</h2>
         <div className={styles.tableWrap}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>Scanned At</th>
-                <th>Region / Device</th>
-                <th className={styles.num}>Third-party domains</th>
-                <th className={styles.num}>Tracking requests</th>
-                <th className={styles.num}>Cookies</th>
-                <th>Actions</th>
+          <table className={`${styles.table} ${styles.reflow} ${styles.indexTable}`} role="table" aria-label="All snapshots">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col" id="v3-history-0">Scanned at</th>
+                <th role="columnheader" scope="col" id="v3-history-1">Environment / device</th>
+                <th className={styles.num} role="columnheader" scope="col" id="v3-history-2">Third-party domains</th>
+                <th className={styles.num} role="columnheader" scope="col" id="v3-history-3">Tracking requests</th>
+                <th className={styles.num} role="columnheader" scope="col" id="v3-history-4">Cookies</th>
+                <th role="columnheader" scope="col" id="v3-history-5">Actions</th>
               </tr>
             </thead>
-            <tbody ref={nextPage.rows}>
+            <tbody role="rowgroup" ref={nextPage.rows}>
               {loadedHistory.map((row, index) => (
-                <tr key={row.reportId}>
-                  <td>{formatUtcTimestamp(row.scannedAt)}</td>
-                  <td className={styles.mono}>
+                <tr role="row" key={row.reportId}>
+                  <td role="cell" headers="v3-history-0">#{index + 1} · {formatUtcTimestamp(row.scannedAt)}</td>
+                  <td className={styles.mono} role="cell" headers="v3-history-1" data-label="Environment / device">
                     {row.egressRegion} / {row.device}
                   </td>
-                  <td className={styles.num}>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
-                  <td className={styles.num}>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
-                  <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
-                  <td>
+                  <td className={styles.num} role="cell" headers="v3-history-2" data-label="Third-party domains">{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
+                  <td className={styles.num} role="cell" headers="v3-history-3" data-label="Tracking requests">{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
+                  <td className={styles.num} role="cell" headers="v3-history-4" data-label="Cookies">{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
+                  <td role="cell" headers="v3-history-5">
                     <a href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)}
                       aria-label={`Open Report ${index + 1} for ${domain}, ${formatUtcTimestamp(row.scannedAt)}, ${row.egressRegion}`}
                       className={styles.btn}>
@@ -422,9 +435,4 @@ export function SiteHistoryViewV3({
       </section>}
     </>
   );
-}
-
-function formatUtcTimestamp(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : `${d.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 }

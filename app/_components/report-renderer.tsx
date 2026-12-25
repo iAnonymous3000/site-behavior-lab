@@ -165,20 +165,6 @@ export function ReportRenderer({
   const primaryRun = reportFacts.display.run;
   const arms = comparisonArmViews(reportView);
   const [selectedArm, setSelectedArm] = useState<"baseline" | "variant" | null>(null);
-  const barRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const bar = barRef.current;
-    const grid = bar?.closest<HTMLElement>(".report-grid");
-    if (!bar || !grid) return;
-    const measure = () => grid.style.setProperty("--evidence-offset", `${bar.offsetHeight + 12}px`);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(bar);
-    return () => {
-      observer.disconnect();
-      grid.style.removeProperty("--evidence-offset");
-    };
-  }, [printComplete, loaded]);
 
   function selectArm(arm: "baseline" | "variant") {
     const target = parseEvidenceHash(window.location.hash);
@@ -465,7 +451,7 @@ export function ReportRenderer({
               It stays under the top of the window while the evidence is read.
               Paper has no bar: its section list leads the document. */}
           {!printComplete && (
-          <div ref={barRef} className="evidence-bar">
+          <div className="evidence-bar">
                 {arms && !printComplete && (
                   <div className="arm-switcher" role="group" aria-label="Which visit's evidence the tables below show">
                     <span>Evidence shown:</span>

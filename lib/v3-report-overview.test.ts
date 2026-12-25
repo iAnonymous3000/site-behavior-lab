@@ -9,6 +9,7 @@ import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
+import { evidenceHash, findingDestination, readEvidenceHash } from "./v3/evidence-links";
 import { renderTsxComponent } from "./v3-test-render";
 
 const component = "app/_components/v3/ReportViewV3.tsx";
@@ -16,6 +17,82 @@ const component = "app/_components/v3/ReportViewV3.tsx";
 function render(report: ScanReportV3, initialTab = "requests") {
   return renderTsxComponent(component, "ReportViewV3", { report, initialTab });
 }
+
+test("evidence links contain only a known section and a recorded visit position", () => {
+  for (const section of ["requests", "policy", "cookies", "beacons", "privacy-signals", "coverage",
+    "aliases", "fingerprinting", "typing", "visits", "finding", "observations"] as const) {
+    for (const index of [0, 1, 2]) {
+      assert.deepEqual(readEvidenceHash(evidenceHash(section, index), 3), { section, index });
+    }
+  }
+  assert.equal(evidenceHash("policy", 0), "#v3-tab-policy");
+  for (const hash of ["#v3-tab-policy-visit-0", "#v3-tab-policy-visit-3", "#v3-tab-unknown",
+    "#v3-tab-policy-visit-1e2", "#v3-tab-requests?query=private", "#v3-tab-requests-visit-99999999999999999"]) {
+    assert.equal(readEvidenceHash(hash, 2), "unavailable");
+  }
+  assert.equal(readEvidenceHash("#v3-visits", 1), "unavailable");
+  assert.equal(readEvidenceHash("#main", 2), null);
+});
+
+test("opening a linked visit changes the panel and a missing section gives a safe explanation", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const location = new URL("https://example.org/report#v3-tab-policy-visit-2");
+  const target = Object.assign(new EventTarget(), {
+    location,
+    history: { replaceState(_state: unknown, _title: string, hash: string) { location.hash = hash; } }
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: target });
+  try {
+    const report = makeLegacyStoredReportV3();
+    const before = JSON.stringify(report);
+    const view = mountWithHooksV3(component, "ReportViewV3", { report });
+    const html = view.render();
+    assert.ok(html.includes(`Key Observed Behaviors (${report.comparisonArms[0].label})`));
+    assert.match(html, /id="v3-panel-policy"/);
+    target.location.hash = "#v3-coverage";
+    target.dispatchEvent(new Event("hashchange"));
+    assert.match(view.render(), /Check Coverage · Visit 1/);
+    target.location.hash = "#v3-tab-private-detail";
+    target.dispatchEvent(new Event("hashchange"));
+    const invalid = view.render();
+    assert.match(invalid, /This visit or evidence section is unavailable/);
+    assert.doesNotMatch(invalid, /private-detail/);
+    target.location.hash = "#v3-tab-beacons";
+    target.dispatchEvent(new Event("hashchange"));
+    assert.match(view.render(), /id="v3-panel-beacons"/);
+    // A router render restored the old hash while a second link was opening.
+    target.dispatchEvent(Object.assign(new Event("hashchange"), {
+      oldURL: location.href, newURL: "https://example.org/report#v3-tab-cookies-visit-2"
+    }));
+    assert.equal(location.hash, "#v3-tab-cookies-visit-2");
+    assert.match(view.render(), /id="v3-panel-cookies"/);
+    view.unmount();
+    for (const props of [{ localOnly: true }, { embedded: true }]) {
+      const local = mountWithHooksV3(component, "ReportViewV3", { report, ...props });
+      assert.match(local.render(), /id="v3-panel-requests"/);
+      local.unmount();
+    }
+    assert.equal(JSON.stringify(report), before);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("each observation offers the matching evidence and unknown claims go to coverage", () => {
+  for (const [id, section] of Object.entries({
+    "policy-unmentioned-entities": "policy", "typing-test-transmission": "typing",
+    "cname-cloaking": "aliases", "fingerprinting-and-replay": "fingerprinting",
+    "beacon-identifiers": "beacons", "server-side-tagging": "beacons",
+    "third-party-footprint": "requests", "minimal-footprint": "requests",
+    "network-unavailable": "coverage", "partial-capture": "coverage", "visit-incomplete": "coverage",
+    "unknown": "coverage"
+  })) assert.equal(findingDestination(id)[0], section);
+  const report = makeSyntheticReportV3();
+  report.leadArm.probes.network = { status: "skipped" };
+  const html = render(report);
+  assert.match(html, /href="#v3-coverage">Check what this visit measured/);
+});
 
 test("the report and SARIF distinguish fingerprint matches from recorded API calls", () => {
   const report = makeSyntheticReportV3();
@@ -409,9 +486,11 @@ test("report tabs have a single tab stop and follow arrow, Home and End keys", (
     const tabs = html.match(/<button[^>]*role="tab"[^>]*>/g) ?? [];
     assert.equal(tabs.length, 5);
     assert.equal(tabs.filter((tab) => /tabindex="0"/i.test(tab)).length, 1);
-    assert.ok(html.includes(`href="#v3-tab-${current}"`));
+    assert.equal(tabs.filter(tab => tab.includes('aria-selected="true"')).length, 1);
     const tab = view.findElement((_, props) => props.id === `v3-tab-${current}`);
     assert.equal(tab.tabIndex, 0);
+    assert.equal(tab["aria-selected"], true);
+    assert.equal(tab["aria-controls"], `v3-panel-${current}`);
     let focused = "";
     let prevented = false;
     const parentElement = { querySelector: (selector: string) => ({ focus() { focused = selector; } }) };
@@ -592,7 +671,7 @@ test("the privacy tab distinguishes unread frames and workers from dropped finge
 
 test("browser print expands provenance for every report and identifies only opened files as local", () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const target = new EventTarget();
+  const target = Object.assign(new EventTarget(), { location: { hash: "" } });
   Object.defineProperty(globalThis, "window", { configurable: true, value: target });
   try {
     for (const localOnly of [true, false]) {

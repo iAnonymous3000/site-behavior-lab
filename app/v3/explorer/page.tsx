@@ -20,7 +20,7 @@ export const metadata: Metadata = publicPageMetadata({
 
 export default function V3ExplorerPage() {
   return (
-    <SiteChrome activeSection="/v3/" shellClassName="da">
+    <SiteChrome activeSection="/directory/" shellClassName="da">
       <div className={styles.page}>
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">
           <ol>
@@ -28,10 +28,10 @@ export default function V3ExplorerPage() {
             <li aria-hidden="true">/</li>
             <li><Link href="/directory/" prefetch={false}>Scanned sites</Link></li>
             <li aria-hidden="true">/</li>
-            <li aria-current="page">Signal index</li>
+            <li aria-current="page">Search reports</li>
           </ol>
         </nav>
-        <CorpusExplorerV3 approvedUse={REPORT_USE_PARAGRAPH} />
+        <CorpusExplorerV3 approvedUse={REPORT_USE_PARAGRAPH} searchOnly />
       </div>
     </SiteChrome>
   );

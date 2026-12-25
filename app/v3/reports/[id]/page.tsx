@@ -118,15 +118,19 @@ export async function generateMetadata(context: {
   const arm = qualifyPageSubjectV3(report.leadArm, report.provenance.scannerVersion);
   const network = armCountDisplayV3(arm, "network");
   const cookies = armCountDisplayV3(arm, "cookies");
+  const { cookiesTotal, thirdPartyDomains } = arm.summary;
   const cookieSummary = cookies.label === "Unavailable" ? ", cookie capture unavailable"
-    : cookies.label ? "" : `, ${cookies.format(arm.summary.cookiesTotal)} cookies`;
-  const description =
-    arm.loadOutcome !== "ok"
-      ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`
-      : network.label
-        ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: network capture was unavailable.`
-        : `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${network.format(arm.summary.thirdPartyDomains)} third-party domains${cookieSummary}.`;
-  const title = `${report.canonicalDomain}: Multi-Arm Behavior Report`;
+    : cookies.label ? ""
+    : cookies.partial && !cookiesTotal ? ", cookie count unknown (partial capture)"
+    : `, ${cookies.format(cookiesTotal)} ${cookiesTotal === 1 ? "cookie" : "cookies"}`;
+  const observation = arm.loadOutcome !== "ok" ? formatLoadOutcomeV3(arm.loadOutcome)
+    : network.label ? "network capture was unavailable"
+    : network.partial && !thirdPartyDomains ? "third-party domain count unknown (partial capture)"
+    : `${network.format(thirdPartyDomains)} third-party ${thirdPartyDomains === 1 ? "domain" : "domains"}${cookieSummary}`;
+  const description = `Site Behavior Lab report for ${report.canonicalDomain}: ${observation}.`;
+  const title = report.comparisonArms.length
+    ? `${report.canonicalDomain} · Website behavior report · ${1 + report.comparisonArms.length} planned visits`
+    : `${report.canonicalDomain} · Single-visit behavior report`;
   // Served only by the scan host and noindex, so no canonical; a social
   // unfurl still needs this report's own address, not the home page's.
   const pageUrl = `${siteBaseUrl()}/v3/reports/${id}`;

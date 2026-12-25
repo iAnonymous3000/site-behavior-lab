@@ -464,8 +464,8 @@ export function useScanRuntime({
     closeReview,
     confirmVisit,
     clearUrlNotice: () => {
+      if (reviewInput) setReviewNotice("Address changed. Plan the visit again to review it.");
       setReviewInput(null);
-      setReviewNotice("");
       setPrefilledUrl(null);
       setHeldMode(null);
       setUrlNotice("");

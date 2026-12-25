@@ -32,6 +32,35 @@
   border-top: 0;
 }
 
+.receipt {
+  margin-block: 20px;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  background: var(--a-bench);
+  border-inline-start: 3px solid var(--a-carbon);
+  font: 400 var(--a-t-small) / 1.5 var(--a-sans);
+}
+
+.receipt p {
+  margin: 0;
+}
+
+.receipt > * + :not(:empty) {
+  margin-top: 10px;
+}
+
+.receipt :is(button, a) {
+  white-space: normal;
+  text-align: center;
+  padding: 6px 12px;
+}
+
+@media print {
+  .receipt {
+    display: none;
+  }
+}
+
 .eyebrow {
   margin: 0;
   font: 600 var(--a-t-fine) / 1.4 var(--a-sans);
@@ -129,12 +158,6 @@
   background: var(--a-bench);
 }
 
-.btn:disabled,
-.btn[aria-disabled="true"] {
-  opacity: 0.52;
-  cursor: not-allowed;
-}
-
 .btn:focus-visible,
 .tabBtn:focus-visible,
 .interventionCard:focus-visible,
@@ -151,13 +174,21 @@
   color: var(--a-on-prussian);
 }
 
-.btnPrimary:hover:not(:disabled) {
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  background: var(--a-bench);
+  border-color: var(--a-rule);
+  color: var(--a-slate);
+  cursor: not-allowed;
+}
+
+.btnPrimary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--a-prussian);
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
 
-.btnActive:hover:not(:disabled) {
+.btnActive:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--a-prussian);
 }
 
@@ -187,8 +218,10 @@
 
 .chipWarn,
 .chipLoud {
-  border-color: var(--a-tracer);
-  color: var(--a-tracer);
+  border-color: var(--a-edge);
+  color: var(--a-carbon);
+  background: var(--a-bench);
+  font-weight: 600;
 }
 
 .chipInfo {
@@ -250,7 +283,8 @@
 
 .hlCritical,
 .hlHigh {
-  border-left-color: var(--a-tracer);
+  border-left-color: var(--a-carbon);
+  background: var(--a-bench);
 }
 
 .hlMedium {
@@ -473,12 +507,77 @@
   font-variant-numeric: tabular-nums;
 }
 
+.indexTable th {
+  white-space: normal;
+  text-wrap: balance;
+}
+
+/* Keep headers available to assistive technology when narrow tables
+   change layout. The generated field labels are visual duplicates. */
+@media screen and (max-width: 940px) {
+  .reflow.reflow,
+  .reflow tbody,
+  .reflow tr,
+  .reflow td {
+    display: block;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .reflow thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .reflow tbody tr {
+    border-top: 2px solid var(--a-carbon);
+    padding: 8px 0;
+  }
+
+  .reflow.reflow td {
+    border: 0;
+    text-align: left;
+    padding: 6px 0;
+  }
+
+  .reflow td[data-label]::before {
+    content: attr(data-label) / "";
+    display: block;
+    color: var(--a-slate);
+    font: 600 var(--a-t-fine) / 1.45 var(--a-sans);
+  }
+
+  .indexTable tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 12px;
+  }
+
+  .indexTable td:not(.num) {
+    grid-column: 1 / -1;
+  }
+
+  .indexTable td:empty {
+    padding: 0;
+  }
+}
+
 .mono {
   font-family: var(--a-mono);
   overflow-wrap: anywhere;
 }
 
 /* Forms & filters: matches homepage / catalog Direction A field boxes */
+.filters {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
 .formGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -535,6 +634,7 @@
 }
 
 .checkboxLabel input[type="checkbox"] {
+  flex-shrink: 0;
   width: 18px;
   height: 18px;
   accent-color: var(--a-prussian);

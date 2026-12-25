@@ -13,11 +13,33 @@
   min-width: 0;
 }
 
+.address > label {
+  margin-bottom: 6px;
+}
+
+.fields:has([aria-invalid=true]) {
+  align-items: start;
+}
+
+.problem,
+.changed:not(:empty) {
+  margin: 8px 0;
+  border-inline-start: 3px solid var(--a-carbon);
+  padding: 8px 12px;
+  background: var(--a-bench);
+  color: var(--a-carbon);
+  font: 500 var(--a-t-small) / 1.45 var(--a-sans);
+}
+
 .hint,
 .notice {
   color: var(--a-slate);
   font: 400 var(--a-t-small) / 1.5 var(--a-sans);
   margin: 8px 0 0;
+}
+
+.recovery .hint {
+  margin-bottom: 12px;
 }
 
 .comparisons {

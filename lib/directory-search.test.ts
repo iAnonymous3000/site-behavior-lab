@@ -65,7 +65,7 @@ test("one local lookup filters loaded v3 pages without sending a pasted site to 
   const first = await view.waitFor((html) => html.includes("Load more reports"), "first v3 page");
   assert.match(first, /matches=0 more=true shortcut=none/);
   assert.match(first, /No matches among the reports loaded so far/);
-  assert.doesNotMatch(first, /Filter domain|shop\.example/);
+  assert.doesNotMatch(first, /Filter domain|Search domain|shop\.example/);
   const more = view.findElement((tag, props) => tag === "button" && String(props.children).startsWith("Load more reports"));
   (more.onClick as () => void)();
   const second = await view.waitFor((html) => html.includes("matches=1 more=false"), "completed directory lookup");

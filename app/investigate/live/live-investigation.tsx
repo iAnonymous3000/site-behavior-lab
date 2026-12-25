@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { ElapsedTime } from "@/app/_components/visit-wait";
 import { TurnstileCheckV3 } from "@/app/_components/v3/TurnstileCheckV3";
 import { LIVE_SCAN_API_BASE, LIVE_SCAN_ENABLED, LIVE_SCAN_TURNSTILE_SITE_KEY, scannerApiUrl } from "@/app/client-runtime";
 import { LatestClientOperation } from "@/lib/client-fetch-policy";
@@ -17,6 +18,7 @@ import type { Progress } from "@/lib/v3/online/record";
 import { VisitReviewBoundary } from "../inspector";
 import { OnlineReport } from "../online-report";
 import { useLeaveWarning } from "../use-leave-warning";
+import { BrowserControls } from "../browser-controls";
 import s from "../investigate.module.css";
 import c from "../online.module.css";
 
@@ -34,14 +36,8 @@ function current(p: Progress) {
 }
 
 function Running({ domain, update, stop }: { domain: string; update: Progress | null; stop: () => void }) {
-  const [elapsed, setElapsed] = useState(0);
-  useEffect(() => {
-    const start = performance.now();
-    const timer = setInterval(() => setElapsed(Math.floor((performance.now() - start) / 1000)), 1000);
-    return () => clearInterval(timer);
-  }, []);
   return <div className={c.running}>
-    <div className={s.kicker}>Investigation in progress · {Math.floor(elapsed / 60)}m {elapsed % 60}s</div>
+    <div className={s.kicker}>Investigation in progress · <ElapsedTime /></div>
     <h2><bdi>{domain}</bdi></h2>
     <div role="status" aria-live="polite" aria-atomic="true">
       {update ? <>
@@ -177,6 +173,7 @@ export function LiveInvestigation({ base }: { base: string }) {
         running ? <Running domain={origin ?? ""} update={update} stop={() => stop.current?.abort()} /> :
           <div className={c.setup}>
             <form autoComplete="off" onSubmit={submit}>
+              <BrowserControls base={base} label="Study plans and live visits">
               {suggested && <div className={s.notice}>
                 <strong>Proposed question · {suggested.question}</strong>
                 <p>{suggested.steps}</p>
@@ -220,6 +217,12 @@ export function LiveInvestigation({ base }: { base: string }) {
                   {" "}{choices && (!origin || eligible) ? (repeat ? "Repeat supported refusals." : "Test supported refusals.") : "Leave choices untouched."}
                   {" "}{markers ? "Include random URL markers." : "No URL markers."}
                   {requireUS && " US start required."}</p>
+                <div className={c.commitment}>
+                  <p><strong>Keep this tab open for up to {RUN_MS / 60000} minutes.</strong> Save the evidence here.
+                    We don’t create a report link or keep a copy in the report store. Operational logs and rate-limit records may remain.</p>
+                  <p>Each study uses {INVESTIGATION_COST} units of shared scan capacity.
+                    Up to {INVESTIGATION_LIMITS.clientDay} starts per client in 24 hours, at least {INVESTIGATION_LIMITS.clientMinutes} minutes apart.</p>
+                </div>
                 <label><input type="checkbox" checked={authorized} disabled={!origin}
                   onChange={e => { setAuthorized(e.currentTarget.checked); setToken(""); setError(""); }} />
                   <span>I have permission to test <strong><bdi>{origin || "this website"}</bdi></strong> and authorize these checks.</span>
@@ -236,18 +239,15 @@ export function LiveInvestigation({ base }: { base: string }) {
                 <button type="submit" aria-describedby={blockedReason ? "start-reason" : undefined}
                   disabled={!ready} className={c.primary}>Start investigation</button>
               </div>
+              </BrowserControls>
             </form>
             <aside aria-label="Scope and privacy" className={c.scope}>
               <h2>Before you start</h2>
-              <p><strong>Keep this tab open.</strong> Allow up to {RUN_MS / 60000} minutes of browser work. A study uses {INVESTIGATION_COST} units of shared scan capacity.</p>
               <p><strong>Use a public domain.</strong> The scanner receives the website and visits from its own network. The site and its providers may record the visits.</p>
               <p><strong>No account or installation.</strong> The browser looks for privacy notices, linked vendor and cookie documents, settings and one other public page. It won’t type into forms or sign in.</p>
               <p><strong>How checks are chosen.</strong> Each main condition runs twice. A stated promise, ad route or field name can prompt an extra comparison. If that pair is unused and primary signal tests disagree or have gaps, the scanner may run two additional observation-only visits within the same limit. The report shows which checks ran.</p>
               <p><strong>Location.</strong> The scanner checks its own network at the start and end. A site may classify the location differently. You cannot select a state.</p>
               <p><strong>Planning a retest?</strong> Use the same settings. If the scanner revision changes, you can keep both studies, but the case will withhold the comparison.</p>
-              <p><strong>Save your evidence.</strong> The report streams to this tab. We don’t create a public link or save the report in our report store.
-                Operational logs and rate-limit records may remain.</p>
-              <p className={s.muted}>Up to {INVESTIGATION_LIMITS.clientDay} starts per client in 24 hours, at least {INVESTIGATION_LIMITS.clientMinutes} minutes apart. Shared capacity is limited.</p>
               <a href={base + "/investigate/mozilla/"}>Read the Mozilla case study</a>
             </aside>
           </div>}

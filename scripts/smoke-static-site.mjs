@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createServer } from "node:http";
-import { openV3Exports } from "./v3-report-acceptance.mjs";
+import { assertV3ActionContrast, openV3Exports } from "./v3-report-acceptance.mjs";
 import { checkOnline, watchWebStorage } from "./smoke-online-investigation.mjs";
 import { checkInvestigation, checkPractice, checkPublishedStudy } from "./smoke-investigate.mjs";
 import { execFileSync } from "node:child_process";
@@ -389,7 +389,7 @@ async function main() {
       pass("the scan form shows permission, sharing, run choices and visit interactions without JavaScript");
       // Until health answers, no comparison is offered or refused
       // (lib/run-mode-copy.ts): the server render is that state.
-      await expectText(homePage.locator(".scan-address noscript"), "Visits need JavaScript");
+      await expectText(homePage.locator(".scan-address"), "Visits need JavaScript");
       const offlineProfiles = homePage.getByRole("link", { name: "Browse historical profiles" });
       if (!await offlineProfiles.isVisible() || !((await offlineProfiles.getAttribute("href")) ?? "").endsWith("/directory/#historical-profiles") ||
           await homePage.locator(".run-mode-checking").isVisible() || await homePage.locator("#url").isEnabled() ||
@@ -402,6 +402,23 @@ async function main() {
       for (const name of ["GPC diff", "Blocker comparison (Brave Shields)"]) {
         if (await homePage.getByRole("button", { name, exact: true }).isEnabled()) {
           fail(`${name} is offered before the scanner's health answered`);
+        }
+      }
+      for (const route of ["directory", "v3", "v3/explorer"]) {
+        await homePage.goto(baseUrl + "/" + route + "/");
+        await expectText(homePage.locator("main"), "JavaScript");
+        const fields = homePage.locator('#directory-search, #compare-url, form[aria-label="Filter public reports"] input');
+        if (!await fields.count() || !await fields.evaluateAll(nodes => nodes.every(node => node.matches(":disabled")))) {
+          fail(route + " needs an explanation and disabled search without scripts");
+        }
+      }
+      for (const route of ["investigate", "investigate/live", "investigate/verify"]) {
+        await homePage.goto(`${baseUrl}/${route}/`);
+        await expectText(homePage.locator("main"), "require JavaScript");
+        const tools = homePage.locator("fieldset[aria-label][disabled]");
+        if (!await tools.count() || await tools.locator(":is(button,input,select,textarea):enabled").count() ||
+            !await homePage.getByRole("link", { name: "browse saved visits" }).isVisible()) {
+          fail(`${route} must prevent dead submissions and offer readable evidence without scripts`);
         }
       }
       await homeContext.close();
@@ -1396,7 +1413,7 @@ async function main() {
       (await page.getByRole("link", { name: "Share", exact: true }).count()) !== 0 ||
       // Loose on purpose. This asserts an ABSENCE, so an exact name that drifts
       // would start passing vacuously instead of catching a retained capability.
-      (await page.getByRole("button", { name: /share link/i }).count()) !== 0
+      (await page.getByRole("button", { name: /share link|unlisted link/i }).count()) !== 0
     ) {
       fail("locally opened report retained an imported share capability");
     }
@@ -3617,7 +3634,30 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     if (sentBodies.length !== 1 || sentBodies[0].url !== "https://example.com/" || sentBodies[0].comparisons.length !== 0) {
       fail(`homepage single v3 scan sent unexpected body: ${JSON.stringify(sentBodies[0])}`);
     }
-    await openV3Exports(page);
+    const report = page.locator('[data-report-v3="true"]');
+    if (await report.locator("details[data-v3-exports]").evaluate(node => node.open)) fail("unexpectedly expanded exports");
+    const actions = page.getByRole("region", { name: "Save this report" });
+    const exitWarning = () => page.evaluate(() =>
+      !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+    const save = actions.getByRole("button", { name: "Save evidence (JSON)" });
+    const copy = actions.getByRole("button", { name: "Copy unlisted link" });
+    await assertV3ActionContrast(save, "Save evidence");
+    await assertV3ActionContrast(copy, "Copy unlisted link");
+    await assertV3ActionContrast(actions.getByRole("link", { name: "Open permalink" }), "Open permalink");
+    const download = page.waitForEvent("download");
+    await save.click();
+    const file = await (await download).path();
+    if (!file || JSON.stringify(JSON.parse(await readFile(file, "utf8"))) !== JSON.stringify(latestReceipt.report)) {
+      fail("the saved report differs from the live receipt");
+    }
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("denied"); }; });
+    await copy.click();
+    const manual = actions.getByRole("textbox", { name: "Unlisted link" });
+    await manual.waitFor();
+    if (!await exitWarning()) fail("a download request or denied copy cleared the exit warning");
+    if (await manual.inputValue() !== `${liveScanApiBase}/v3/reports/${latestReceipt.reportId}`) {
+      fail("clipboard denial did not leave a selectable unlisted link");
+    }
     const permalinkHref = await page.getByRole("link", { name: "Open permalink" }).getAttribute("href");
     if (permalinkHref !== `${liveScanApiBase}/v3/reports/${latestReceipt.reportId}`) {
       fail(`homepage v3 permalink resolved to ${permalinkHref}`);
@@ -3629,11 +3669,14 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
         return Promise.resolve();
       };
     });
-    await page.getByRole("button", { name: /share link/i }).click();
+    await page.getByRole("button", { name: "Copy unlisted link" }).click();
     const copied = await page.evaluate(() => window.__copiedShareLink);
     if (copied !== `${liveScanApiBase}/v3/reports/${latestReceipt.reportId}`) {
       fail(`homepage v3 share copy button wrote ${copied}`);
     }
+    await page.getByText("Unlisted link copied.", { exact: true }).waitFor();
+    if (await exitWarning()) fail("a successful copy left the exit warning enabled");
+    await openV3Exports(page);
     await assertNoSeriousAxeViolations(page, "homepage embedded v3 report");
     await page.getByRole("button", { name: "Investigate this visit" }).click();
     await page.getByRole("region", { name: "Visit investigation" }).waitFor({ timeout: 10_000 });
@@ -3651,7 +3694,14 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
 
     // GPC comparison forces baseline gpcEnabled=false + comparisons=["gpc"]
     await page.getByRole("button", { name: "GPC diff", exact: true }).click();
-    await (await review(2, 1)).click();
+    const nextPlan = await review(2, 1);
+    const previous = page.getByRole("link", { name: "Open the previous report in a new tab" });
+    if (await previous.getAttribute("href") !== permalinkHref ||
+        await previous.getAttribute("target") !== "_blank" ||
+        await previous.getAttribute("rel") !== "noreferrer") {
+      fail("the second plan does not keep the first report available");
+    }
+    await nextPlan.click();
     await page.locator('[data-report-v3="true"]').waitFor({ timeout: 30_000 });
     if (sentBodies.length !== 2 || sentBodies[1].gpcEnabled !== false || sentBodies[1].comparisons[0] !== "gpc") {
       fail(`homepage GPC v3 scan sent unexpected body: ${JSON.stringify(sentBodies[1])}`);
@@ -3675,6 +3725,9 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     await assertScanNotice(page);
     await expectText(page.locator("#scan-loading-title"), "Running GPC comparison visits");
     await expectText(page.locator(".loading-state"), cancelledUrl);
+    await expectText(page.locator(".loading-state"), "2 visits planned");
+    await page.locator('.loading-state [role="timer"][aria-live="off"]')
+      .filter({ hasText: /[1-9]\d* elapsed/ }).waitFor({ timeout: 10_000 });
     if (/typing|typed|synthetic input/i.test(await page.locator(".loading-state").innerText())) fail("disabled typing appeared in progress");
     await page.getByRole("button", { name: "Stop waiting", exact: true }).click();
     const cancelled = page.locator('.error-banner[role="status"]');
@@ -4018,12 +4071,24 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
   try {
     const page = await context.newPage();
     await page.goto(`${baseUrl}/v3/explorer/`, { waitUntil: "networkidle" });
+    await page.getByRole("heading", { name: "Search website privacy reports" }).waitFor();
+    if (await page.getByLabel("Website URL").count()) fail("the search page still opens with a visit form");
+    await page.getByLabel("Search domain").fill("alpha");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page.getByText("alpha-only.example").first().waitFor();
+    const savedResult = page.getByRole("link", { name: /^alpha-only\.example/ }).first();
+    if (await savedResult.getAttribute("target") !== "_blank" || !/new tab/.test(await savedResult.getAttribute("aria-label"))) {
+      fail("opening a report should keep the search available and disclose the new tab");
+    }
+    await page.getByRole("link", { name: "Plan a new comparison" }).click();
+    await page.waitForURL(`${baseUrl}/v3/`);
     await page.getByRole("button", { name: "Plan visit", exact: true }).waitFor({ state: "visible", timeout: 15_000 });
 
     // 1. Load Filter A (`alpha`) and assert 1 matching site (`alpha-only.example`).
     const searchInput = page.getByLabel("Search domain");
     await searchInput.fill("alpha");
-    await page.locator("h2", { hasText: "Searchable Evidence Corpus (1 matching sites)" }).waitFor({
+    await searchInput.press("Enter");
+    await page.locator("h2", { hasText: "Public reports (1 matching site)" }).waitFor({
       state: "visible",
       timeout: 10_000
     });
@@ -4038,7 +4103,8 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
 
     // 3. Switch to Filter B (`beta`) while the scan is in flight and wait for B's 2 rows to load.
     await searchInput.fill("beta");
-    await page.locator("h2", { hasText: "Searchable Evidence Corpus (2 matching sites)" }).waitFor({
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await page.locator("h2", { hasText: "Public reports (2 matching sites)" }).waitFor({
       state: "visible",
       timeout: 10_000
     });
@@ -4048,9 +4114,9 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
     // An unlisted scan does not affect either the public list or its stats.
     recordPostScanQueries = true;
     releaseScanResolve();
-    await page.getByText(/Live Scan Complete:/).first().waitFor({ state: "visible", timeout: 15_000 });
+    await page.getByRole("region", { name: "Save this report" }).getByText(/Report ready/).waitFor({ state: "visible", timeout: 15_000 });
     if (await page.locator("h1").count() !== 1) fail("embedded report introduced another page heading");
-    await expectText(page.locator("h2", { hasText: "Searchable Evidence Corpus" }), "(2 matching sites)");
+    await expectText(page.locator("h2", { hasText: "Public reports" }), "(2 matching sites)");
     if ((await page.getByText("beta-one.example").count()) === 0 || (await page.getByText("beta-two.example").count()) === 0) {
       fail("mounted CorpusExplorerV3 lost Filter B rows after scan completion");
     }

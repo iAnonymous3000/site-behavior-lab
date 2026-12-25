@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH } from "@/app/client-runtime";
+import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import { fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { resolveV3ApiUrl } from "@/lib/v3/client-urls";
 import {
@@ -19,7 +19,7 @@ type Page = {
   snapshot?: { rows: IndexedReportRowV3[]; stats: CorpusOverviewStatsV3 };
 };
 
-type Request = { filters: Filters; previous?: Page };
+type Request = { filters: Filters; previous?: Page; editing?: boolean };
 type Outcome = Page | "index-changed" | "invalid-filter" | null;
 
 function summaryStats(stats: CorpusOverviewStatsV3 | null | undefined) {
@@ -94,7 +94,10 @@ async function loadPage({ filters: input, previous }: Request, signal: AbortSign
   const offset = previous?.items.length ?? 0;
   let snapshot = previous?.snapshot;
   if (!snapshot) {
-    const data = await fetchCorpus<{ items: IndexedReportRowV3[]; total: number }>(queryString(filters, offset), signal);
+    // A static-only copy has no live filter endpoint. Never put an entered
+    // name into a request to a static file server.
+    const local = STATIC_EXPORT && !LIVE_SCAN_API_BASE && (filters.q || filters.entity || filters.parentOrg);
+    const data = local ? null : await fetchCorpus<{ items: IndexedReportRowV3[]; total: number }>(queryString(filters, offset), signal);
     if (signal.aborted) return null;
     if (
       Array.isArray(data?.items) && Number.isSafeInteger(data.total) && data.total >= 0 &&
@@ -128,6 +131,9 @@ export function useCorpusSearchV3(
   initialSort: "newest" | "third-parties",
   debounceMs: number
 ) {
+  // Server-rendered controls must stay disabled if the scripts never load.
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => setInteractive(true), []);
   const [request, setRequest] = useState<Request>({
     filters: {
       q: "", entity: "", parentOrg: "", sort: initialSort,
@@ -154,7 +160,7 @@ export function useCorpusSearchV3(
   }, [revision, initialStats]);
 
   useEffect(() => {
-    if (request === initialRequest) return;
+    if (request === initialRequest || request.editing) return;
     const controller = new AbortController();
     async function load() {
       const page = await loadPage(request, controller.signal);
@@ -179,12 +185,19 @@ export function useCorpusSearchV3(
   const hasMore = !!page && page.items.length < page.total;
   return {
     filters: request.filters,
-    update: (patch: Partial<Filters>) => setRequest((prev) => ({ filters: { ...prev.filters, ...patch } })),
+    interactive,
+    editing: Boolean(request.editing),
+    update: (patch: Partial<Filters>) => setRequest((prev) => ({ editing: true, filters: { ...prev.filters, ...patch } })),
+    apply() {
+      // Reflect the submitted public host in the field. Keep invalid input
+      // editable without sending a query.
+      if (request.editing) setRequest({ filters: publicFilters(request.filters) ?? request.filters });
+    },
     stats: indexChanged ? null : page?.snapshot ? summaryStats(page.snapshot.stats) : stats,
     fromSnapshot: !!page?.snapshot,
     items: page?.items ?? [],
     total: page?.total,
-    loading: !current && !page,
+    loading: !request.editing && !current && !page,
     loadingMore: !current && !!page,
     filterError: outcome === "invalid-filter" ? "Check the domain and filters. Use a site name or a vendor name without private details." : null,
     failed: current?.page === null,

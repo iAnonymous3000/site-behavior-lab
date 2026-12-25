@@ -353,6 +353,25 @@
   padding-right: 0;
 }
 
+/* The date opens a visit and the line below can open its correction. */
+@media screen {
+  .da.da.da .site-history-table tbody th a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding-inline: 3px;
+    overflow-wrap: anywhere;
+  }
+
+  .da.da.da .site-history-table tbody th a + div:has(> a) {
+    margin-top: 4px;
+  }
+}
+
+@media screen and (max-width: 720px), screen and (any-pointer: coarse) {
+  .da.da.da .site-history-table tbody th a { min-height: 44px; }
+}
+
 /* A visit's incomplete evidence, under its date: a limit line. */
 .da.da.da .site-history-table tbody th > div:has(.capped-chip) {
   position: relative;

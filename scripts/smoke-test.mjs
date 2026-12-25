@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 import playwrightPackage from "playwright/package.json" with { type: "json" };
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
 import { LOAD_OUTCOMES_V3, SCAN_REPORT_V3_SCHEMA_VERSION as scanReportSchemaVersion } from "../lib/v3/schema.ts";
-import { assertEarlyEvidenceTabs, assertV3PdfContrast, assertV3ReportAcceptance, openV3Exports, pdfText } from "./v3-report-acceptance.mjs";
+import { assertEarlyEvidenceTabs, assertLinkedVisit, assertV3PdfContrast, assertV3ReportAcceptance, openV3Exports, pdfText } from "./v3-report-acceptance.mjs";
 import {
   readResponseBytesWithinLimit,
   readResponseJsonWithinLimit,
@@ -392,10 +392,7 @@ async function uiChecks(target) {
         return Promise.resolve();
       };
     });
-    // Matched on the "share link" part only: the control's accessible name has to
-    // contain its visible label ("Copy link" / "Copied"), so it changes as the
-    // button changes state and must not be pinned as one exact sentence here.
-    await page.getByRole("button", { name: /share link/i }).click();
+    await page.getByRole("button", { name: "Copy unlisted link" }).click();
     const copiedShareLink = await page.evaluate(() => window.__copiedShareLink);
     if (!copiedShareLink || !/^https?:\/\/.+\/v3\/reports\//.test(copiedShareLink)) {
       fail(`copy share link wrote a non-absolute URL: ${copiedShareLink}`);
@@ -413,6 +410,8 @@ async function uiChecks(target) {
     pass("v3 share permalink renders saved comparison report");
     await assertEarlyEvidenceTabs(browser, `${baseUrl}${shareHref}`);
     pass("v3 permalink keeps the first tap and keyboard selection while application scripts load");
+    await assertLinkedVisit(browser, `${baseUrl}${shareHref}`);
+    pass("v3 links restore the selected visit, evidence and focus after reload and Back");
 
     const reportId = shareHref.replace(/^\/v3\/reports\//, "").replace(/\/.*$/, "");
     const { value: savedV3Json } = await requestJson(

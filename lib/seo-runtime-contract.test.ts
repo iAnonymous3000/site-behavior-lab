@@ -162,6 +162,9 @@ test("under the container build's settings the dynamic v3 pages' social cards na
 
   const reportPage = loadTsxModule<PageMetadataModule<{ id: string }>>("app/v3/reports/[id]/page.tsx");
   const found = await reportPage.generateMetadata({ params: Promise.resolve({ id: report.reportId }) });
+  assert.equal(found.title, report.canonicalDomain + " · Single-visit behavior report");
+  assert.ok(!String(found.description).includes(report.reportId));
+  assert.match(String(found.description), /: 1 third-party domain[.,]/);
   assert.equal(found.alternates?.canonical, null);
   assert.deepEqual(found.robots, { index: false, follow: false, noarchive: true });
   assert.equal(found.openGraph?.url, `https://scan.sitebehavior.org/v3/reports/${report.reportId}`);

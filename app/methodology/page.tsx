@@ -481,7 +481,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             body, it keeps evidence from the URL and marks the result partial.
           </li>
           <li>
-            <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
+            <strong>Tracking aliases (CNAME cloaking).</strong> The scanner checks first-party subdomains, including those
             that redirected the request, for aliases to known trackers. It checks at most 24 hosts
             per visit, starting with the most HTTP requests. Hosts seen only over WebSockets
             come last. The check is partial if any candidates remain unchecked.

@@ -129,7 +129,7 @@ test("directory input filters in place and never navigates on change", () => {
   assert.match(controls, /id="directory-search-status">\{summary\}/);
   assert.match(controls, /const announced = useAnnouncedValue\(summary\)/);
   assert.match(controls, /className="visually-hidden" role="status">\{announced\}/);
-  assert.match(controls, /aria-describedby="directory-search-status"/);
+  assert.match(controls, /aria-describedby="directory-search-local directory-search-status"/);
   // Historical categories remain links, separate from current report filters.
   assert.match(source("app/directory/directory-index.tsx"), /<nav className="category-chips" aria-label="Browse a category">/);
 });
@@ -202,11 +202,16 @@ test("the share-link copy button keeps its visible label inside its accessible n
   assert.match(copyButton, /<span className="visually-hidden">\{` \(\$\{label\}\)`\}<\/span>/);
   assert.match(header, /<CopyButton value=\{shareUrl \?\? sharePath\} label="share link" \/>/);
 
+  // The live v3 reader keeps a stable button label. A separate status
+  // announces a successful copy or offers the address for manual copying.
+  const receipt = source("app/_components/v3/LiveReportActions.tsx");
+  assert.match(receipt, /<button[^>]+onClick=\{copyLink\}[^>]*>\s*Copy unlisted link\s*<\/button>/);
+  assert.match(receipt, /<div role="status">[\s\S]+?Unlisted link copied/);
   for (const script of ["scripts/smoke-test.mjs", "scripts/smoke-static-site.mjs"]) {
     assert.match(
       source(script),
-      /getByRole\("button", \{ name: \/share link\/i \}\)/,
-      `${script} must locate the copy control by its stable qualifier`
+      /getByRole\("button", \{ name: "Copy unlisted link" \}\)/,
+      `${script} must locate the live copy control by its visible text`
     );
     assert.doesNotMatch(source(script), /name: "Copy share link"/, `${script} pins a stale accessible name`);
   }

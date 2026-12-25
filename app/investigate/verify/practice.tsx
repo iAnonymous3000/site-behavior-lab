@@ -7,6 +7,7 @@ import { examples, labels, practicePacket, type Verdict } from "@/lib/v3/cases/p
 import { SourceCheck } from "../source-check";
 import { downloadJson } from "../downloads";
 import c from "../case.module.css";
+import { BrowserControls } from "../browser-controls";
 import s from "../investigate.module.css";
 
 export function Practice({ base, rows, archived }: { base: string; rows: CaseRows; archived: string[] }) {
@@ -25,7 +26,8 @@ export function Practice({ base, rows, archived }: { base: string; rows: CaseRow
   }
   const selected = answers[q.id];
   const seen = Object.keys(answers).length;
-  return <div className={c.review}>
+  return <BrowserControls base={base} label="Answers and file checks">
+    <div className={c.review}>
     <div className={c.columns}>
       <div>
         <label className={c.compact}>Choose an example · Reviewed {seen} of {examples.length}
@@ -88,5 +90,6 @@ export function Practice({ base, rows, archived }: { base: string; rows: CaseRow
       <button type="button" disabled={!seen} onClick={() => { setAnswers({}); showClaim(0); }}>Clear answers</button>
     </div>
     <p className={s.muted}>Your selections stay in this tab. The exercise file contains public excerpts and questions only.</p>
-  </div>;
+    </div>
+  </BrowserControls>;
 }

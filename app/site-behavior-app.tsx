@@ -7,6 +7,9 @@ import {
   type PageGraphUploadSelection
 } from "./_components/file-upload-button";
 import { ScanControls } from "./_components/scan-controls";
+import { InvestigationGuide } from "./_components/investigation-guide";
+import { VisitWait } from "./_components/visit-wait";
+import { LiveReportActions } from "./_components/v3/LiveReportActions";
 import { SiteChrome } from "./_components/site-chrome";
 import { ScanRecoveryBanner } from "./_components/scan-recovery-banner";
 import { useScanRuntime } from "./_hooks/use-scan-runtime";
@@ -394,6 +397,8 @@ export function SiteBehaviorApp({
       onPlan={prepareVisit}
       reviewUrl={reviewUrl}
       reviewRemoved={reviewRemoved}
+      reviewNotice={reviewNotice}
+      previousHref={activeV3Permalink ?? lastLink}
       onBack={closeReview}
       onConfirm={() => {
         reportOpenOperation.cancel();
@@ -455,6 +460,7 @@ export function SiteBehaviorApp({
           <p>
             Find a saved report or plan a visit to see what a page loads, stores and sends.
           </p>
+          {LIVE_SCAN_ENABLED && <InvestigationGuide here="/" />}
           {sample && sampleLink && (
             <div className="sample-report-links">
               <a className="sample-report-link" href={sampleLink.href}>
@@ -476,7 +482,6 @@ export function SiteBehaviorApp({
         )}
       </section>
 
-      <span className={reviewNotice ? "scanner-status-note" : "visually-hidden"} role="status">{reviewNotice}</span>
       {lastLink && (
         <div className="homepage-discovery-actions">
           <a href={lastLink} className="secondary-button">Your last unlisted report</a>
@@ -488,6 +493,10 @@ export function SiteBehaviorApp({
         error={error}
         notice={scanNotice}
         address={submittedUrl}
+        onReview={submittedUrl && submittedUrl === form.url && !reviewUrl && !loading ? () => {
+          setError(null);
+          prepareVisit();
+        } : undefined}
         onDismiss={() => {
           if (submittedUrl) return dismissBanner();
           setError(null);
@@ -497,6 +506,9 @@ export function SiteBehaviorApp({
       />
 
       <section aria-label="Results" id="report" ref={reportRegionRef} tabIndex={-1}>
+        {liveV3Result && activeV3Permalink && !loaded && !loading && (
+          <LiveReportActions key={liveV3Result.reportId} result={liveV3Result} href={activeV3Permalink} />
+        )}
         {(activeV3Report || loaded) && !loading && (
           <div className="homepage-discovery-actions">
             <button type="button" className="secondary-button" onClick={backToLibrary}>Back to library</button>
@@ -509,16 +521,9 @@ export function SiteBehaviorApp({
                 approvedUse={approvedUse}
                 key={activeV3Report.reportId}
                 embedded
-                shareActions={activeV3Permalink ? (
-                  <>
-                    <a className="primary-button" href={activeV3Permalink}>Open permalink</a>
-                    <SharePermalinkCopyButton href={activeV3Permalink} />
-                  </>
-                ) : null}
                 localOnly={!activeV3Permalink}
                 originalFile={activeV3OriginalFile}
                 report={activeV3Report}
-                expiresAt={liveV3Result?.expiresAt}
               />
             </Suspense>
           </ReportBoundary>
@@ -577,38 +582,6 @@ class ReportBoundary extends Component<{ permalink: string | null; children: Rea
         : "Keep the original file and reload this page to try again."}
     </p>;
   }
-}
-
-function SharePermalinkCopyButton({ href }: { href: string }) {
-  const [message, setMessage] = useState("Copy link");
-  useEffect(() => {
-    if (message === "Copy link") return;
-    const reset = window.setTimeout(() => setMessage("Copy link"), 2500);
-    return () => window.clearTimeout(reset);
-  }, [message]);
-
-  async function copyPermalink() {
-    const absolute =
-      typeof window !== "undefined" ? new URL(href, window.location.origin).toString() : href;
-    try {
-      await navigator.clipboard.writeText(absolute);
-      setMessage("Copied");
-    } catch {
-      setMessage("Copy failed");
-    }
-  }
-
-  return (
-    <button
-      className="secondary-button"
-      type="button"
-      aria-live="polite"
-      onClick={() => void copyPermalink()}
-    >
-      {message}
-      <span className="visually-hidden"> (share link)</span>
-    </button>
-  );
 }
 
 /**
@@ -964,7 +937,8 @@ function LoadingState({
       <span className="pulse-dot" />
       <h2 id="scan-loading-title">{copy.title}</h2>
       <p><bdi>{address}</bdi></p>
-      <p>Keep this tab open. Allow about {mode === "single" ? "three" : "five"} minutes for the scanner to respond.</p>
+      <p>Keep this tab open until the report arrives.</p>
+      <VisitWait count={mode === "single" ? 1 : 2} />
       <p>{copy.detail}</p>
       <div className="progress-track" aria-hidden="true">
         <div className="progress-fill" />

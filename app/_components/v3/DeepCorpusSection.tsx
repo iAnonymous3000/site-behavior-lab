@@ -9,11 +9,10 @@ import { displayHost } from "@/lib/text-format";
 import { formatEvidenceDate } from "@/lib/site-evidence-row";
 import { useCorpusSearchV3 } from "./useCorpusSearchV3";
 import { useLoadMoreV3 } from "./useLoadMoreV3";
-import { CorpusVendorInputV3 } from "./CorpusVendorInputV3";
+import { indexFilters } from "./index-filters";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import {
-  SAME_SITE_FORMATS_LABEL_V3,
   formatLoadOutcomeV3,
   type CorpusOverviewStatsV3,
   type IndexedReportRowV3
@@ -29,6 +28,8 @@ export type DirectoryReportMatches = {
   exact: { domain: string; href: string; jsonOnly: boolean } | null;
   count: number | null;
   loading: boolean;
+  editing: boolean;
+  interactive: boolean;
   more: boolean;
 };
 
@@ -42,7 +43,7 @@ export function DeepCorpusSection({
   initialStats?: CorpusOverviewStatsV3 | null;
 } = {}) {
   const {
-    filters, update, items, total, stats, loading, loadingMore, hasMore, loadMore,
+    filters, update, apply, editing, interactive, items, total, stats, loading, loadingMore, hasMore, loadMore,
     filterError, failed, fromSnapshot, indexChanged, refresh
   } = useCorpusSearchV3(initialItems, initialStats, directory ? "newest" : "third-parties", 150);
   const listError = filterError ?? (indexChanged ? "The index changed while you were browsing." : failed
@@ -74,63 +75,7 @@ export function DeepCorpusSection({
         />
       )}
 
-      <p>The scanner receives these filters as you type. Use public names only.</p>
-      <div className={styles.formGrid}>
-        {!directory && (
-          <label className={styles.fieldLabel}>
-            Filter domain
-            <input
-              className={styles.input}
-              type="text"
-              value={filters.q}
-              onChange={(e) => update({ q: e.target.value })}
-              placeholder="e.g. example.com"
-            />
-          </label>
-        )}
-        <label className={styles.fieldLabel}>
-          Vendor / entity
-          <CorpusVendorInputV3 value={filters.entity} onChange={(entity) => update({ entity })} stats={stats} />
-        </label>
-        <label className={styles.fieldLabel}>
-          Parent organization
-          <input
-            className={styles.input}
-            type="text"
-            value={filters.parentOrg}
-            onChange={(e) => update({ parentOrg: e.target.value })}
-            placeholder="e.g. Alphabet, Adobe, Amazon"
-          />
-        </label>
-        <label className={styles.fieldLabel}>
-          Order by
-          <select autoComplete="off" className={styles.select} value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
-            <option value="third-parties">Most third-party domains</option>
-            <option value="newest">Most recent</option>
-            <option value="tracking-requests">Most tracking requests</option>
-            <option value="cookies">Most cookies</option>
-          </select>
-        </label>
-      </div>
-
-      <div className={styles.checkboxRow}>
-        <label className={styles.checkboxLabel}>
-          <input type="checkbox" checked={filters.hasKeystrokes} onChange={(e) => update({ hasKeystrokes: e.target.checked })} />
-          Typing test transmissions
-        </label>
-        <label className={styles.checkboxLabel}>
-          <input type="checkbox" checked={filters.hasCname} onChange={(e) => update({ hasCname: e.target.checked })} />
-          CNAME cloaking
-        </label>
-        <label className={styles.checkboxLabel}>
-          <input type="checkbox" checked={filters.hasSgtm} onChange={(e) => update({ hasSgtm: e.target.checked })} />
-          {SAME_SITE_FORMATS_LABEL_V3}
-        </label>
-        <label className={styles.checkboxLabel}>
-          <input type="checkbox" checked={filters.hasFp} onChange={(e) => update({ hasFp: e.target.checked })} />
-          Fingerprinting / DOM replay
-        </label>
-      </div>
+      {indexFilters({ filters, update, apply, editing, interactive, stats }, !directory)}
     </>
   );
 
@@ -142,7 +87,7 @@ export function DeepCorpusSection({
           ...publishedReportLink(exact.reportId, V3_LOCATION)
         } : null,
         count: total === undefined ? null : visible.length,
-        loading,
+        loading, editing, interactive,
         more: hasMore
       })}
       <section data-needs-script="" id="deep-signals" ref={nextPage.fallback} aria-labelledby="deep-signals-title" tabIndex={-1}>
@@ -156,22 +101,24 @@ export function DeepCorpusSection({
           <p>
             {directory
               ? "The latest published v3 visit for each indexed site. Category matches use historical profile labels. Open a report to check the requests, cookies and privacy signals recorded during that visit."
-              : "Filter visits by corporate parent, vendor, same-site GA4, Meta, TikTok or Zaraz, CNAME cloaking, typing test results or fingerprinting."}
+              : "Filter visits by corporate parent, vendor, same-site GA4, Meta, TikTok or Zaraz, tracking aliases (CNAME cloaking), typing test results or elevated fingerprinting or replay signals."}
           </p>
         </div>
 
         {directory ? (
           <details>
             <summary>
-              Filters, sorting and index statistics{filterCount > 0 && ` (${filterCount} active)`}
+              Filters, sorting and index statistics{editing ? " (unapplied changes)" : filterCount > 0 && ` (${filterCount} active)`}
             </summary>
             {controls}
           </details>
         ) : controls}
 
         {fromSnapshot && <p role="status">Showing the published snapshot. The live index is unavailable.</p>}
-        {loading ? (
-          <div className={styles.emptyState}>Loading indexed multi-arm visits…</div>
+        {editing ? (
+          <p role="status">Filters changed. Apply filters to see matching reports.</p>
+        ) : loading ? (
+          <div className={styles.emptyState}>{interactive && "Loading indexed multi-arm visits…"}</div>
         ) : visible.length === 0 ? (
           !listError && (
             <div className={styles.emptyState}>

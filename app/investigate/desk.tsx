@@ -17,6 +17,8 @@ import type { CaseRows } from "@/lib/v3/cases/library";
 import { PublicLookup, SiteSearch } from "./site-search";
 import { JourneyReview, PlanBuilder } from "./journey";
 import { VisitInspector, VisitReviewBoundary, VisitSwitch, SavedComparison } from "./inspector";
+import { BrowserControls } from "./browser-controls";
+import { InvestigationGuide } from "../_components/investigation-guide";
 import s from "./investigate.module.css";
 
 const maxMiB = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES / 1024 ** 2;
@@ -163,6 +165,7 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
 
   const saved = study || online || book || second || (first && first !== example);
   return <div className={s.desk}>
+    <BrowserControls base={base} label="Website search and file tools">
     <div className={s.start}>
       <header className={s.intro}>
         <div className={s.kicker}>Site Behavior Lab · Investigations</div>
@@ -170,6 +173,7 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
         <p>{saved ? "Files stay in this tab. Save your work before clearing it or leaving the page." : LIVE_SCAN_ENABLED
           ? "See what a site sent, what its privacy notice says and what changed after a refusal. Search existing evidence or review a new test."
           : "Look up a published scan or inspect a saved report in this tab."}</p>
+        {!saved && !searching && LIVE_SCAN_ENABLED && <InvestigationGuide here="/investigate/" />}
         {!study && !online && !book && (!first || first === example) && !second &&
           <SiteSearch key={revision} base={base} onLookup={setLookupOrigin} onSearch={setSearching} />}
         {!study && !online && !book && (!first || first === example) && !busy && !second && !searching && <div className={s.links}>
@@ -208,7 +212,6 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
         {error && <p role="alert">{error}
           {(second || study || first || lookupOrigin) && " The previous evidence is still displayed."}
         </p>}
-        <noscript>Enable JavaScript to inspect a report in this browser.</noscript>
       </section>
     </div>
     {(first || study || book) && <p className="print-only">
@@ -260,5 +263,6 @@ export function InspectionDesk({ example, base = "", rows }: { example: Inspecti
       <VisitSwitch report={first.report} selected={visit} choose={setVisit} />
       <VisitInspector key={visit} report={first.report} visit={visit} activity={first.activity} digest={first.sha256} />
     </VisitReviewBoundary>}
+    </BrowserControls>
   </div>;
 }

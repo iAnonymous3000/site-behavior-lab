@@ -214,6 +214,29 @@ test("all supported v3 modes use the UI request, read stored JSON and check the 
   }
 });
 
+test("preview counts distinguish one domain, a measured zero and an unknown count", async () => {
+  const report = fixture();
+  const lead = report.leadArm;
+  const description = "Site Behavior Lab report for shop.example: ";
+  assert.equal(lead.summary.thirdPartyDomains, 1);
+  for (const incorrect of ["1 third-party domains.", "0 third-party domains.", "1 third-party domainless."]) {
+    assert.match((await evaluate(report, { description: description + incorrect })).evaluation.failures.join(), /rendered/);
+  }
+  lead.network = lead.network.filter(request => !request.thirdParty);
+  lead.summary = buildArmSummaryV3({ ...lead, firstPartyDomain: report.canonicalDomain });
+  assert.equal(lead.summary.thirdPartyDomains, 0);
+  assert.deepEqual((await evaluate(toPublicScanReportV3(report))).evaluation.failures, []);
+  for (const name of ["network", "beacons", "cname", "keystrokes"] as const) {
+    lead.probes[name] = { status: "partial", reason: "request-cap-reached" };
+  }
+  lead.probes.network.omittedCount = 1;
+  const partial = toPublicScanReportV3(report);
+  assert.deepEqual((await evaluate(partial)).evaluation.failures, []);
+  for (const incorrect of ["0 third-party domains.", "at least 0 third-party domains."]) {
+    assert.match((await evaluate(partial, { description: description + incorrect })).evaluation.failures.join(), /rendered/);
+  }
+});
+
 test("a failed visit is an answered report, distinct from a target refusal", async () => {
   const report = fixture();
   report.leadArm.httpStatus = 403;

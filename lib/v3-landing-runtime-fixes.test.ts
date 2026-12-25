@@ -1693,7 +1693,7 @@ test("the /v3 forms send the address by the home form's rule", () => {
   for (const refused of ["https://user:secret@example.com/", "https://user@example.com/?q=1", "ftp://example.com/", "not a url"]) {
     assert.deepEqual(
       prepareV3FormScanUrl(refused),
-      { ok: false, error: "Enter a valid public URL, for example https://example.com." },
+      { ok: false, error: "Enter a valid public URL, for example https://example.com. Leave out usernames and passwords." },
       refused
     );
   }
@@ -1702,7 +1702,8 @@ test("the /v3 forms send the address by the home form's rule", () => {
 test("both v3 entry points mount the explorer and the landing page binds its published counts", async () => {
   for (const page of ["app/v3/page.tsx", "app/v3/explorer/page.tsx"]) {
     const markup = await readFile(page, "utf8");
-    assert.match(markup, /<CorpusExplorerV3 approvedUse=\{REPORT_USE_PARAGRAPH\}(?: published=\{\{[^{}]*\}\})? \/>/, page);
+    assert.match(markup, /<CorpusExplorerV3 approvedUse=\{REPORT_USE_PARAGRAPH\}(?: published=\{\{[^{}]*\}\}| searchOnly) \/>/, page);
+    assert.equal(markup.includes(" searchOnly />"), page === "app/v3/explorer/page.tsx");
     if (page === "app/v3/page.tsx") {
       assert.match(markup, /version: sample.scannerVersion, baselines: sample.baselines, attempted: sample.selection\?.attempted, partial: network.reported.partial/);
     }

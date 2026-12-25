@@ -13,6 +13,10 @@ import { ResultStatusV3 } from "./ResultStatusV3";
 import { useLeaveWarning } from "../../investigate/use-leave-warning";
 import { useLoadMoreV3 } from "./useLoadMoreV3";
 import { BROWSER_PROFILE_LABELS, COMPARISON_DEFAULTS } from "@/lib/v3/browser-plans";
+import { VisitWait } from "../visit-wait";
+import { formatEvidenceDate } from "@/lib/site-evidence-row";
+import { LiveReportActions } from "./LiveReportActions";
+import { InvestigationGuide } from "../investigation-guide";
 import { VisitReview } from "../visit-review";
 import { ClientOperationOwner } from "@/lib/client-operation-ownership";
 import { LIVE_CLOCK_MESSAGE, LIVE_UPDATE_MESSAGE } from "@/lib/v3/live-contract";
@@ -32,11 +36,10 @@ import {
 } from "@/lib/v3/client-urls";
 import { v3MaxComparisons } from "@/lib/v3/comparison-limits";
 import { useCorpusSearchV3 } from "./useCorpusSearchV3";
-import { CorpusVendorInputV3 } from "./CorpusVendorInputV3";
+import { indexFilters } from "./index-filters";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import {
-  SAME_SITE_FORMATS_LABEL_V3,
   type ComparisonAxisV3,
   type CorpusOverviewStatsV3,
   type IndexedReportRowV3,
@@ -62,9 +65,11 @@ export function CorpusExplorerV3({
   approvedUse,
   initialItems,
   initialStats = null,
+  searchOnly = false,
   published
 }: {
   approvedUse?: string | null;
+  searchOnly?: boolean;
   published?: { version: string; baselines: number; attempted?: number; partial: number };
   initialItems?: IndexedReportRowV3[];
   initialStats?: CorpusOverviewStatsV3 | null;
@@ -76,10 +81,13 @@ export function CorpusExplorerV3({
   const [selectedComparisons, setSelectedComparisons] = useState<ComparisonAxisV3[]>([...COMPARISON_DEFAULTS.comparisons]);
   const [activeInputProbe, setActiveInputProbe] = useState<boolean>(COMPARISON_DEFAULTS.activeInputProbe);
   const [review, setReview] = useState<{ plan: ReturnType<typeof buildV3ScanBody>; removed: boolean } | null>(null);
+  const [planChanged, setPlanChanged] = useState(false);
   const [scanning, setScanning] = useState(false);
   useLeaveWarning(scanning);
-  const reportTarget = scanning ? { target: "_blank", rel: "noopener noreferrer" } : {};
-  const newTab = scanning ? " (opens in a new tab)" : "";
+  // Keep a search in this tab without saving private inputs to history or storage.
+  const keepTab = searchOnly || scanning;
+  const reportTarget = keepTab ? { target: "_blank", rel: "noopener noreferrer" } : {};
+  const newTab = keepTab ? " (opens in a new tab)" : "";
   const owner = useRef(new ClientOperationOwner<"submit">());
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -87,6 +95,7 @@ export function CorpusExplorerV3({
     return () => { active.cancelCurrent(); };
   }, []);
   const urlInput = useRef<HTMLInputElement>(null);
+  const recovery = useRef<HTMLDivElement>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
   const resultPanel = useRef<HTMLDivElement>(null);
   const wasScanning = useRef(false);
@@ -123,7 +132,7 @@ export function CorpusExplorerV3({
   const [accessToken, setAccessToken] = useState("");
 
   const {
-    filters, update, items, total, stats, loading, loadingMore, hasMore, loadMore,
+    filters, update, apply, editing, interactive, items, total, stats, loading, loadingMore, hasMore, loadMore,
     filterError, failed, fromSnapshot, indexChanged, refresh
   } = useCorpusSearchV3(initialItems, initialStats, "newest", 200);
   const corpusError = filterError ?? (indexChanged ? "The index changed while you were browsing." : failed
@@ -148,7 +157,10 @@ export function CorpusExplorerV3({
   const invalidAddress = Boolean(scanError && !prepareV3FormScanUrl(scanUrl).ok);
 
   useEffect(() => {
-    if (invalidAddress) urlInput.current?.focus();
+    if (invalidAddress) {
+      urlInput.current?.focus({ preventScroll: true });
+      urlInput.current?.scrollIntoView({ block: "center" });
+    }
   }, [invalidAddress]);
 
   const loadHealth = useCallback(async (signal?: AbortSignal) => {
@@ -184,15 +196,20 @@ export function CorpusExplorerV3({
   }, []);
 
   useEffect(() => {
-    if (snapshotOnly) return;
+    if (snapshotOnly || searchOnly) return;
     const controller = new AbortController();
     void loadHealth(controller.signal);
     return () => controller.abort();
-  }, [loadHealth]);
+  }, [loadHealth, searchOnly]);
+
+  function invalidatePlan() {
+    if (review) setPlanChanged(true);
+    setReview(null);
+  }
 
   function toggleComparison(axis: ComparisonAxisV3) {
     if (!comparisonAvailable(axis)) return;
-    setReview(null);
+    invalidatePlan();
     setSelectedComparisons((prev) => {
       const current = prev.filter(comparisonAvailable);
       if (current.includes(axis)) return current.filter((a) => a !== axis);
@@ -220,12 +237,14 @@ export function CorpusExplorerV3({
     if (scanning || owner.current.current() || healthStatus !== "ready" || !health?.scansAvailable) return;
     // The query string, fragment and credentials never leave the browser: the
     // home form's own rule, which the privacy page promises for every form.
+    setPlanChanged(false);
     const prepared = prepareV3FormScanUrl(scanUrl);
     if (!prepared.ok) {
       setScanError(prepared.error);
       return;
     }
     setScanError(null);
+    setNotice(null);
     setTurnstileError(null);
     setScanUrl(prepared.url);
     setReview({
@@ -270,8 +289,9 @@ export function CorpusExplorerV3({
     if (scanning) stopButton.current?.focus();
     // The Stop button has disappeared. Leave readers who continued browsing alone.
     if (finished && typeof document !== "undefined" && document.activeElement === document.body) {
-      const focus = scanError || notice ? urlInput : resultPanel;
-      focus.current?.focus();
+      const focus = scanError || notice ? recovery : resultPanel;
+      focus.current?.focus({ preventScroll: true });
+      focus.current?.scrollIntoView({ block: "start" });
     }
   }, [scanning, scanError, notice]);
 
@@ -279,23 +299,23 @@ export function CorpusExplorerV3({
     <>
       {/* Live v3 Scanner */}
       <section className={styles.panel}>
-        <h1 className={styles.title}>{snapshotOnly ? "Explore published scans" : "Compare how a website behaves"}</h1>
+        <h1 className={styles.title}>{searchOnly ? "Search website privacy reports" : snapshotOnly ? "Explore published scans" : "Compare how a website behaves"}</h1>
         <p className={styles.subtitle}>
-          {snapshotOnly
+          {searchOnly ? "Look up recorded visits by site, service or signal. Searching does not start a visit." : snapshotOnly
             ? "This copy of the site has no live scanner. Search the published reports below."
             : "See which companies a page contacts, which cookies it sets and what changes when you block trackers or signal a privacy preference."}
         </p>
-        <noscript>
-          <p>Live visits and search require JavaScript. <a href={resolveV3StaticPageUrl("/directory/#historical-profiles", STATIC_BASE_PATH)}>Browse historical profiles</a> without it.</p>
-        </noscript>
+        {!snapshotOnly && !searchOnly && <InvestigationGuide here="/v3/" />}
+        {!interactive && <p>{searchOnly || snapshotOnly ? "Search requires" : "Live visits and search require"} JavaScript.{" "}
+          <a href={resolveV3StaticPageUrl("/directory/#historical-profiles", STATIC_BASE_PATH)}>Browse historical profiles</a> without it.</p>}
 
-        {!snapshotOnly && (
+        {!snapshotOnly && !searchOnly && (
           <form onSubmit={prepareVisit} className={formStyles.form} noValidate data-needs-script="">
             <div className={formStyles.fields}>
-              <label className={styles.fieldLabel}>
-                Website URL
+              <div className={formStyles.address}>
+                <label className={styles.fieldLabel} htmlFor="compare-url">Website URL</label>
                 <input
-                  ref={urlInput}
+                  id="compare-url" ref={urlInput} disabled={!interactive}
                   className={styles.input}
                   type="url"
                   required
@@ -308,20 +328,21 @@ export function CorpusExplorerV3({
                   placeholder="example.com"
                   value={scanUrl}
                   onChange={(e) => {
-                    setReview(null);
+                    invalidatePlan();
                     setScanUrl(e.target.value);
                     setScanError(null);
                   }}
                 />
-              </label>
+                {invalidAddress && <p id="scan-error" role="alert" className={formStyles.problem}>{scanError}</p>}
+              </div>
               <label className={styles.fieldLabel}>
                 Language and time zone
                 <select
                   className={styles.select}
-                  disabled={scanning}
+                  disabled={!interactive || scanning}
                   aria-describedby="scan-profile"
                   value={region}
-                  onChange={e => { setReview(null); setRegion(e.target.value as ScanRegionIdV3); }}
+                  onChange={e => { invalidatePlan(); setRegion(e.target.value as ScanRegionIdV3); }}
                 >
                   <option value="auto">Scanner default</option>
                   <option value="us-east">{BROWSER_PROFILE_LABELS["us-east"]}</option>
@@ -333,21 +354,24 @@ export function CorpusExplorerV3({
                 Device
                 <select
                   className={styles.select}
-                  disabled={scanning}
+                  disabled={!interactive || scanning}
                   value={device}
-                  onChange={e => { setReview(null); setDevice(e.target.value as ScanDeviceV3); }}
+                  onChange={e => { invalidatePlan(); setDevice(e.target.value as ScanDeviceV3); }}
                 >
                   <option value="desktop">Desktop</option>
                   <option value="mobile">Mobile</option>
                 </select>
               </label>
             </div>
+            <div role="status" className={formStyles.changed}>
+              {planChanged && "Settings or address changed. Plan the visit again to review the changes."}
+            </div>
             <p className={formStyles.hint}>
               <span id="scan-url-help">The browser removes the query and fragment before sending the URL. Avoid private paths.</span>{" "}
               <span id="scan-profile">The browser can use a region’s settings even when the scan runs elsewhere.</span>
             </p>
 
-            <fieldset className={formStyles.comparisons} disabled={scanning} aria-describedby="scan-choices">
+            <fieldset className={formStyles.comparisons} disabled={!interactive || scanning} aria-describedby="scan-choices">
               <legend>Compare with the first visit</legend>
               <p id="scan-choices" className={formStyles.hint} aria-live="polite">
                 The baseline has Global Privacy Control (GPC) off. The Scan page starts with one visit and GPC on.{" "}
@@ -377,8 +401,8 @@ export function CorpusExplorerV3({
             </fieldset>
 
             <label className={styles.checkboxLabel}>
-              <input type="checkbox" checked={activeInputProbe} disabled={scanning}
-                onChange={e => { setReview(null); setActiveInputProbe(e.target.checked); }} />
+              <input type="checkbox" checked={activeInputProbe} disabled={!interactive || scanning}
+                onChange={e => { invalidatePlan(); setActiveInputProbe(e.target.checked); }} />
               Type synthetic values in eligible fields
             </label>
             <p className={formStyles.hint}>A page can send text or take action as soon as a value is typed.</p>
@@ -399,6 +423,7 @@ export function CorpusExplorerV3({
                 The required browser check is unavailable here. You can still browse reports below.
               </div>
             )}
+            {scanning && <VisitWait count={comparisons.length + 1} />}
             <div className={formStyles.actions}>
               <p id="scan-notice" className={formStyles.notice}>
                 {scanShareNotice(health?.maxAgeDays ?? null)}
@@ -416,6 +441,7 @@ export function CorpusExplorerV3({
             {review && (
               <VisitReview
                 plan={review.plan} maxAgeDays={health?.maxAgeDays ?? null} removed={review.removed}
+                previousHref={liveResult && resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)}
                 disabled={scanBlocked} onConfirm={handleRunScan}
                 onBack={() => { setReview(null); urlInput.current?.focus(); }}
               >
@@ -465,11 +491,16 @@ export function CorpusExplorerV3({
             )}
             <div role="status" className={formStyles.hint}>
               {healthStatus === "loading" ? "Checking scanner availability…" :
-                scanning ? "Keep this tab open until the visit finishes. Reports and site histories below open in a new tab during the visit." : notice}
+                scanning ? "Keep this tab open until the visit finishes. Reports and site histories below open in a new tab during the visit." : null}
             </div>
-            {scanError && (
-              <div id="scan-error" role="alert" className={`${styles.highlightItem} ${styles.hlCritical}`}>
-                {scanError}
+            {!invalidAddress && (scanError || notice) && (
+              <div ref={recovery} tabIndex={-1} className={`${styles.highlightItem} ${styles.hlCritical} ${formStyles.recovery}`}>
+                <div role={scanError ? "alert" : "status"}>{scanError || notice}</div>
+                <p className={formStyles.hint}>Your address and settings are still here. Reviewing them makes no new visit.</p>
+                <div className={styles.actionsRow}>
+                  <button type="button" className={styles.btn} onClick={() => urlInput.current?.focus()}>Edit address</button>
+                  <button type="submit" className={styles.btn}>Review again</button>
+                </div>
               </div>
             )}
           </form>
@@ -477,18 +508,15 @@ export function CorpusExplorerV3({
       </section>
 
       {liveResult && (
-        <div ref={resultPanel} role="region" aria-label="Scan result" tabIndex={-1} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className={`${styles.panel} ${formStyles.actions}`}>
-            <strong role="status">
-              {scanning || scanError || notice ? "Previous report" : "Live Scan Complete: Report"} {liveResult.report.reportId}
-            </strong>
-            {typeof ReportView !== "function" && (
-              <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={styles.btn}>Open share link</a>
-            )}
-          </div>
+        <div ref={resultPanel} role="region" aria-label="Scan result" tabIndex={-1}>
+          <LiveReportActions
+            key={liveResult.reportId} result={liveResult}
+            href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)}
+            previous={Boolean(scanning || scanError || notice)}
+          />
           {ReportView === "failed" ? (
             <div className={styles.panel}>
-              <p role="alert">The report viewer could not load. You can still open the share link above.</p>
+              <p role="alert">The report viewer could not load. You can still save the evidence or open the permalink above.</p>
               <button type="button" className={styles.btn} onClick={loadViewer}>Retry report viewer</button>
             </div>
           ) : !ReportView || ReportView === "loading" ? (
@@ -496,10 +524,7 @@ export function CorpusExplorerV3({
           ) : (
             <ReportView
               approvedUse={approvedUse}
-              key={liveResult.report.reportId} embedded report={liveResult.report} expiresAt={liveResult.expiresAt}
-              shareActions={
-                <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={styles.btn}>Open share link</a>
-              }
+              key={liveResult.reportId} embedded report={liveResult.report}
             />
           )}
         </div>
@@ -512,7 +537,7 @@ export function CorpusExplorerV3({
           {" "}<a className={styles.link} href={resolveV3StaticPageUrl("/methodology/#validation", STATIC_BASE_PATH)}>Coverage details</a>
         </p>
       )}
-      {stats && (
+      {stats && !searchOnly && (
         <CorpusSummaryCardsV3
           stats={stats}
           labels={CORPUS_EXPLORER_CARD_LABELS_V3}
@@ -523,62 +548,13 @@ export function CorpusExplorerV3({
 
       {/* Faceted Searchable Corpus Explorer */}
       <section data-needs-script="" className={styles.panel}>
-        <h2 className={styles.sectionTitle}>Searchable Evidence Corpus ({total ?? "…"} matching sites)</h2>
-        <p>The scanner receives domain searches and filters as you type. Use public names only.</p>
-        <div className={styles.formGrid}>
-          <label className={styles.fieldLabel}>
-            Search domain
-            <input
-              className={styles.input}
-              value={filters.q}
-              onChange={(e) => update({ q: e.target.value })}
-              placeholder="e.g. example.com"
-            />
-          </label>
-          <label className={styles.fieldLabel}>
-            Filter by Entity
-            <CorpusVendorInputV3 value={filters.entity} onChange={(entity) => update({ entity })} stats={stats} />
-          </label>
-          <label className={styles.fieldLabel}>
-            Parent Org
-            <input
-              className={styles.input}
-              value={filters.parentOrg}
-              onChange={(e) => update({ parentOrg: e.target.value })}
-              placeholder="e.g. Alphabet, Meta, ByteDance"
-            />
-          </label>
-          <label className={styles.fieldLabel}>
-            Sort by
-            <select className={styles.select} value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
-              <option value="newest">Most recent</option>
-              <option value="third-parties">Most third-party domains</option>
-              <option value="tracking-requests">Most tracking requests</option>
-              <option value="cookies">Most cookies</option>
-            </select>
-          </label>
-        </div>
+        <h2 className={styles.sectionTitle}>Public reports{total !== undefined && ` (${total} matching ${total === 1 ? "site" : "sites"})`}</h2>
+        {indexFilters({ filters, update, apply, editing, interactive, stats }, true)}
 
-        <div className={styles.checkboxRow}>
-          <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={filters.hasKeystrokes} onChange={(e) => update({ hasKeystrokes: e.target.checked })} />
-            Typing test transmissions
-          </label>
-          <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={filters.hasCname} onChange={(e) => update({ hasCname: e.target.checked })} />
-            CNAME cloaking
-          </label>
-          <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={filters.hasSgtm} onChange={(e) => update({ hasSgtm: e.target.checked })} />
-            {SAME_SITE_FORMATS_LABEL_V3}
-          </label>
-          <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={filters.hasFp} onChange={(e) => update({ hasFp: e.target.checked })} />
-            Fingerprinting / DOM replay
-          </label>
-        </div>
-
-        <ResultStatusV3 message={corpusError ? "" : loading ? "Searching the public index…"
+        {searchOnly && items.length > 0 && !editing && (
+          <p className={styles.subtitle}>Reports and histories open in a new tab so you can return to these filters.</p>
+        )}
+        <ResultStatusV3 message={!interactive || editing || corpusError ? "" : loading ? "Searching the public index…"
           : loadingMore ? "Loading more sites…" : items.length === 0 ? "No reports match these filters."
           : `Showing ${items.length} of ${total} sites.`} />
         <div className={styles.tableWrap} style={{ marginTop: 14 }}>
@@ -589,52 +565,58 @@ export function CorpusExplorerV3({
               {(indexChanged || (failed && !items.length)) && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
             </div>
           )}
-          {loading ? (
-            <div className={styles.emptyState}>Searching the public index…</div>
+          {editing ? (
+            <p role="status">Filters changed. Apply filters to see matching reports.</p>
+          ) : loading ? (
+            <div className={styles.emptyState}>{interactive && "Searching the public index…"}</div>
           ) : items.length === 0 ? (
             // A list that could not load is not a list with no match.
             !corpusError && (
               <div className={styles.emptyState}>
                 No v3 reports match these filters yet. Try clearing a filter.
-                {!snapshotOnly && " Scans from the form above are unlisted and do not appear here."}
+                {!snapshotOnly && !searchOnly && " Scans from the form above are unlisted and do not appear here."}
               </div>
             )
           ) : (
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Site</th>
-                  <th>Region</th>
-                  <th className={styles.num}>Third-party domains</th>
-                  <th className={styles.num}>Tracking requests</th>
-                  <th className={styles.num}>Cookies</th>
-                  <th>Signals</th>
-                  <th>Actions</th>
+            <table className={`${styles.table} ${styles.reflow} ${styles.indexTable}`} role="table" aria-label="Public reports">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col" id="v3-index-0">Site</th>
+                  <th role="columnheader" scope="col" id="v3-index-1">Scan environment</th>
+                  <th className={styles.num} role="columnheader" scope="col" id="v3-index-2">Third-party domains</th>
+                  <th className={styles.num} role="columnheader" scope="col" id="v3-index-3">Tracking requests</th>
+                  <th className={styles.num} role="columnheader" scope="col" id="v3-index-4">Cookies</th>
+                  <th role="columnheader" scope="col" id="v3-index-5">Signals</th>
+                  <th role="columnheader" scope="col" id="v3-index-6">Actions</th>
                 </tr>
               </thead>
-              <tbody ref={nextPage.rows}>
+              <tbody role="rowgroup" ref={nextPage.rows}>
                 {items.map((row) => {
                   const link = publishedReportLink(row.reportId, V3_LOCATION);
                   return (
-                    <tr key={row.reportId}>
-                      <td>
+                    <tr role="row" key={row.reportId}>
+                      <td role="cell" headers="v3-index-0">
                         <a
                           href={link.href}
                           {...reportTarget}
-                          aria-label={link.jsonOnly || scanning ? `${row.canonicalDomain}${link.jsonOnly ? " report (JSON)" : ""}${newTab}` : undefined}
+                          aria-label={link.jsonOnly || keepTab ? `${row.canonicalDomain}${link.jsonOnly ? " report (JSON)" : ""}${newTab}` : undefined}
                           style={{ fontWeight: 600, color: "var(--a-link)" }}
                         >
                           {row.canonicalDomain}
                         </a>
+                        <br />
+                        {typeof row.scannedAt === "string" && Number.isFinite(Date.parse(row.scannedAt))
+                          ? <time dateTime={row.scannedAt}>{formatEvidenceDate(row.scannedAt)}</time>
+                          : "Date unavailable"}
                       </td>
-                      <td className={styles.mono}>{row.egressRegion}</td>
-                      <td className={styles.num}>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
-                      <td className={styles.num}>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
-                      <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
-                      <td>
+                      <td className={styles.mono} role="cell" headers="v3-index-1" data-label="Scan environment">{row.egressRegion}</td>
+                      <td className={styles.num} role="cell" headers="v3-index-2" data-label="Third-party domains">{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
+                      <td className={styles.num} role="cell" headers="v3-index-3" data-label="Tracking requests">{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
+                      <td className={styles.num} role="cell" headers="v3-index-4" data-label="Cookies">{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
+                      <td role="cell" headers="v3-index-5">
                         <CorpusSignalsV3 row={row} marginTop={0} />
                       </td>
-                      <td>
+                      <td role="cell" headers="v3-index-6">
                         <div className={styles.actionsRow}>
                           <a {...reportTarget} href={link.href} aria-label={`${link.jsonOnly ? "Report (JSON)" : "Report"} for ${row.canonicalDomain}${newTab}`} className={styles.btn}>
                             {link.jsonOnly ? "Report (JSON)" : "Report"}
@@ -672,6 +654,11 @@ export function CorpusExplorerV3({
           )}
         </div>
       </section>
+      {searchOnly && !snapshotOnly && (
+        <p className={styles.subtitle}>
+          Need a fresh visit? <a className={styles.link} href={resolveV3StaticPageUrl("/v3/", STATIC_BASE_PATH)}>Plan a new comparison</a>
+        </p>
+      )}
     </>
   );
 }

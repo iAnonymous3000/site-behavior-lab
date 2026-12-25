@@ -2241,7 +2241,7 @@ test("digest mismatches scope comparability to list-based or entity-based famili
   assertPageMatchV3(listHtml, /Partial comparability \(1 unevaluable\)/);
   assert.equal(kpiValueForLabelV3(listHtml, "Change in third-party domains"), "no change");
   assertPageMatchV3(listHtml, /<strong>CNAME uncloaking:<\/strong>/);
-  assertPageNoMatchV3(listHtml, /Regression Alerts/);
+  assertPageNoMatchV3(listHtml, /Observed additions or increases/);
 
   // 3. Entity-catalog digest mismatch affects ONLY entity-based families (entities, cname, policy);
   //    network/lists/fingerprinting stay comparable, and entity lists/chips are hidden in UI and Markdown.
@@ -2648,7 +2648,7 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     });
     assertPageNoMatchV3(oldCorpusHtml, /3 CNAME/, "old-rule row must not render CNAME chip");
     assertPageNoMatchV3(oldCorpusHtml, />Same-site GA4, Meta, TikTok or Zaraz pattern</, "old-rule row must withhold the first-party analytics chip");
-    assertPageNoMatchV3(oldCorpusHtml, /2 elevated FP/, "old-rule row must not render FP chip");
+    assertPageNoMatchV3(oldCorpusHtml, /2 elevated fingerprinting or replay/, "old-rule row must not render FP chip");
     assertPageMatchV3(oldCorpusHtml, /Unknown<\/div><div class="kpiLabel">Sites with same-site GA4, Meta, TikTok or Zaraz/);
 
     const oldDeepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
@@ -2657,9 +2657,9 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     });
     assertPageNoMatchV3(oldDeepHtml, /3 CNAME/);
     assertPageNoMatchV3(oldDeepHtml, />Same-site GA4, Meta, TikTok or Zaraz pattern</);
-    assertPageNoMatchV3(oldDeepHtml, /2 elevated FP/);
+    assertPageNoMatchV3(oldDeepHtml, /2 elevated fingerprinting or replay/);
 
-    // Now index a current-rule report with real CNAME, sGTM, and elevated FP
+    // Now index a current-rule report with real CNAME, sGTM, and elevated fingerprinting or replay
     const newReport = makeSyntheticReportV3({
       reportId: "20261126-aaaa0000000000000000000000000002",
       canonicalDomain: "newrule.example",
@@ -2788,7 +2788,7 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     });
     assertPageMatchV3(newCorpusHtml, /1 CNAME/);
     assertPageMatchV3(newCorpusHtml, />Same-site GA4, Meta, TikTok or Zaraz pattern</);
-    assertPageMatchV3(newCorpusHtml, /1 elevated FP/);
+    assertPageMatchV3(newCorpusHtml, /1 elevated fingerprinting or replay/);
 
     // Site page must also hide old-rule CNAME/sGTM/FP lines while rendering current-rule rows
     const renderSiteForRow = async (snapshot: typeof oldRow) => {
@@ -2932,8 +2932,8 @@ test("tracking request counts exclude first-party list matches and old-rule Trac
   assertPageNoMatchV3(oldDeep, /<strong>19<\/strong>\s*<span[^>]*>tracking requests<\/span>/, "old-rule row must not print old tracking req in DeepCorpusSection");
   assertPageMatchV3(oldDeep, /<strong>Unknown<\/strong>\s*<span[^>]*>tracking requests<\/span>/);
   assertPageNoMatchV3(oldHistory, />19<\/td>/, "old-rule row must not print old Tracking Req count in SiteHistoryViewV3");
-  assertPageNoMatchV3(oldExplorer, /2 elevated FP/);
-  assertPageNoMatchV3(oldDeep, /2 elevated FP/);
+  assertPageNoMatchV3(oldExplorer, /2 elevated fingerprinting or replay/);
+  assertPageNoMatchV3(oldDeep, /2 elevated fingerprinting or replay/);
 
   // 3. Re-indexed row without probes.adblockLists writes NULL (renders Unknown), while a row with complete probes.adblockLists stores third-party-only tracking count (1) and renders it
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
@@ -6009,13 +6009,13 @@ test("L15: the deep corpus intro names only the filters the section offers", () 
   const intro = textAfterV3(html, "matching sites)</h2></div><p>", "</p>");
   assert.equal(
     intro,
-    "Filter visits by corporate parent, vendor, same-site GA4, Meta, TikTok or Zaraz, CNAME cloaking, typing test results or fingerprinting."
+    "Filter visits by corporate parent, vendor, same-site GA4, Meta, TikTok or Zaraz, tracking aliases (CNAME cloaking), typing test results or elevated fingerprinting or replay signals."
   );
   // Every named signal has a filter on the page, and no consent filter or sort exists.
-  for (const control of ["Parent organization", "Vendor / entity", "Same-site GA4, Meta, TikTok or Zaraz", "CNAME cloaking", "Typing test transmissions", "Fingerprinting / DOM replay"]) {
+  for (const control of ["Parent organization", "Vendor / entity", "Same-site GA4, Meta, TikTok or Zaraz", "CNAME cloaking", "Typing test transmissions", "Elevated fingerprinting or replay signals"]) {
     assert.equal(html.includes(control), true, control);
   }
-  const controls = textAfterV3(html, "Filter domain", "</section>") ?? "";
+  const controls = textAfterV3(html, "Search domain", "</section>") ?? "";
   assert.equal(/consent/i.test(controls.replace(/<[^>]*>/g, " ")), false, "no consent filter or sort is offered");
 });
 
@@ -7194,12 +7194,12 @@ test("corpus chips and site profile line qualify fingerprinting counts as elevat
   const corpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
     initialItems: [row]
   });
-  assertPageMatchV3(corpusHtml, /2 elevated FP/);
+  assertPageMatchV3(corpusHtml, /2 elevated fingerprinting or replay/);
 
   const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
     initialItems: [row]
   });
-  assertPageMatchV3(deepHtml, /2 elevated FP/);
+  assertPageMatchV3(deepHtml, /2 elevated fingerprinting or replay/);
 
   const sitePageMod = loadTsxModule<{
     default: (props: { params: Promise<{ domain: string }> }) => Promise<import("react").ReactElement>;

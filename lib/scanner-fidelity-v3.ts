@@ -260,12 +260,15 @@ export async function scanFidelityV3(options: Options) {
   const { bytes } = await fetchBytesResponseWithPolicy(origin + sharePath, init, { ...policy, label: "Report page" });
   const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const arm = report.leadArm;
-  const description = arm.loadOutcome !== "ok"
-    ? formatLoadOutcomeV3(arm.loadOutcome)
-    : `${arm.probes.network.status === "partial" ? "at least " : ""}${arm.summary.thirdPartyDomains} third-party domains`;
+  const count = arm.summary.thirdPartyDomains;
+  const partial = arm.probes.network.status === "partial";
+  const description = arm.loadOutcome !== "ok" ? formatLoadOutcomeV3(arm.loadOutcome)
+    : partial && count === 0 ? "third-party domain count unknown (partial capture)"
+    : `${partial ? "at least " : ""}${count} third-party ${count === 1 ? "domain" : "domains"}`;
+  const expected = `report for ${report.canonicalDomain}: ${description}`;
   const metadata = html.match(/<meta\b[^>]*\bname="description"[^>]*\bcontent="([^"]*)"/i)?.[1];
   if (!html.includes(reportId) || html.match(/<h1\b[^>]*>([^<]*)<\/h1>/i)?.[1] !== report.canonicalDomain ||
-      !metadata?.includes(`report for ${report.canonicalDomain}: ${description}`)) {
+      !(metadata?.includes(expected + ".") || metadata?.includes(expected + ", "))) {
     evaluation.failures.push("rendered report identity, coverage or load outcome mismatch");
   }
   return { kind: "answered" as const, evaluation };

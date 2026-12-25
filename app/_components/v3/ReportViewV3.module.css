@@ -35,7 +35,8 @@
   min-height: 44px;
 }
 
-.tools .tool {
+.tools .tool,
+.jumps .tool {
   background: none;
   border: 0;
   color: var(--a-link);
@@ -63,11 +64,21 @@
 .jumps {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 24px;
+  gap: 0 20px;
   font: 600 var(--a-t-small) / 1.4 var(--a-sans);
 }
 
-.jumps a {
+.visitLabel {
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+
+.jumps .tool {
+  text-align: start;
+}
+
+.jumps a,
+.jumps .tool {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -76,6 +87,15 @@
 .measurements[aria-label] {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   overflow-wrap: anywhere;
+}
+
+.matchSummary {
+  overflow-wrap: anywhere;
+}
+
+.matchSummary p {
+  margin: 0;
+  font: 400 var(--a-t-small) / 1.45 var(--a-sans);
 }
 
 .evidencePanel {
@@ -160,6 +180,12 @@ button.ruleToggle:focus-visible {
   margin: 0 0 16px;
   font: 400 var(--a-t-small) / 1.5 var(--a-sans);
   max-width: var(--a-read);
+}
+
+@media screen and (max-width: 940px) {
+  .redirects {
+    min-inline-size: 0;
+  }
 }
 
 @media print {

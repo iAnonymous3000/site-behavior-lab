@@ -104,7 +104,11 @@ export async function assertV3PdfContrast(page, view) {
   const action = view === "local"
     ? report.getByRole("button", { name: "Print / Save PDF", exact: true })
     : report.getByRole("link", { name: /^PDF\b/ });
-  assert.ok(await action.isVisible(), `${view} PDF action is hidden or missing`);
+  await assertV3ActionContrast(action, `${view} PDF action`);
+}
+
+export async function assertV3ActionContrast(action, name) {
+  assert.ok(await action.isVisible(), `${name} is hidden or missing`);
   const samples = await action.evaluate((element) => {
     const root = document.documentElement;
     const previous = root.dataset.theme;
@@ -121,7 +125,7 @@ export async function assertV3PdfContrast(page, view) {
   });
   function luminance(rgb) {
     const channels = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(rgb);
-    assert.ok(channels, `${view} PDF action requires a solid opaque color, got ${rgb}`);
+    assert.ok(channels, `${name} requires a solid opaque color, got ${rgb}`);
     const [r, g, b] = channels.slice(1).map((value) => {
       const channel = Number(value) / 255;
       return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
@@ -129,7 +133,7 @@ export async function assertV3PdfContrast(page, view) {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
   for (const { theme, colorScheme, color, backgroundColor, backgroundImage, opacity } of samples) {
-    const label = `${view} PDF action in ${theme} mode`;
+    const label = `${name} in ${theme} mode`;
     assert.equal(colorScheme, theme, `${label} did not switch themes`);
     assert.equal(backgroundImage, "none", `${label} needs a solid background`);
     assert.equal(opacity, "1", `${label} needs opaque text and fill`);
@@ -180,6 +184,35 @@ export async function assertEarlyEvidenceTabs(browser, url) {
       release();
       await page.close();
     }
+  }
+}
+
+// Open an immutable comparison in a fresh tab. A matching address bar
+// alone is insufficient if the selected visit or panel is still the first.
+export async function assertLinkedVisit(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 375, height: 740 }, reducedMotion: "reduce" });
+  const target = url + "#v3-tab-policy-visit-2";
+  async function check() {
+    await page.locator('#v3-tab-policy[aria-selected="true"]:focus').waitFor();
+    assert.equal(page.url(), target);
+    const panel = page.getByRole("tabpanel");
+    assert.equal(await panel.getAttribute("id"), "v3-panel-policy");
+    assert.match(await panel.innerText(), /Visit 2 ·/);
+  }
+  try {
+    await page.goto(target);
+    await check();
+    await page.reload();
+    await check();
+    await page.locator("#v3-tab-cookies").click();
+    await page.locator("#v3-panel-cookies").waitFor();
+    assert.equal(page.url(), url + "#v3-tab-cookies-visit-2");
+    await page.goBack();
+    await check();
+    await page.goto(url + "#v3-tab-policy-visit-9999");
+    await page.locator("#v3-link-warning:focus").waitFor();
+  } finally {
+    await page.close();
   }
 }
 

@@ -30,11 +30,12 @@ export function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlig
       detail: skipped
         ? "This visit cannot tell us which other sites the page contacted."
         : "The request counts are lower bounds. Other connections may have gone unrecorded.",
-      visible, remaining: visible
+      leadId: undefined, visible, remaining: visible
     };
   }
   const lead = failure ?? visible.find(({ id }) => id !== "older-scanner-withheld") ?? visible[0];
   return {
+    leadId: lead?.id,
     title: lead?.title ?? "This visit produced no summary finding.",
     detail: lead?.detail ?? "Check which measurements were available before interpreting the evidence.",
     explainContacts: lead?.id === "third-party-footprint",

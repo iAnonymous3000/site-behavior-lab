@@ -13,8 +13,8 @@ import { loadTsxModule } from "./v3-test-render";
 const ID_NEWEST = "20261126-aaaa0000000000000000000000000001";
 const ID_MIDDLE = "20261125-aaaa0000000000000000000000000002";
 const ID_OLDEST = "20261124-aaaa0000000000000000000000000003";
-const DIFF_HEADING = "Temporal Regression Diff";
-const COMPUTING = "Computing side-by-side privacy regression diff...";
+const DIFF_HEADING = "Differences between these visits";
+const COMPUTING = "Comparing the selected visits…";
 const NOT_FOUND = "One or both reports were not found.";
 
 const realFetch = globalThis.fetch;
@@ -113,7 +113,7 @@ test("history matches the stored domain case-insensitively, as the index does", 
   globalThis.fetch = async () => jsonResponse(200, { ok: true, diff });
   const view = mountHistory();
   const html = await view.waitFor((m) => !m.includes(COMPUTING), "mixed-case comparison");
-  assert.match(html, /Temporal Regression Diff/);
+  assert.match(html, /Differences between these visits/);
   view.unmount();
 });
 
@@ -162,7 +162,7 @@ test("a matching pair with incomplete evidence shows an error instead of a broke
     globalThis.fetch = async () => jsonResponse(200, { ok: true, diff });
     const view = mountHistory();
     const html = await view.waitFor((m) => !m.includes(COMPUTING), "incomplete evidence");
-    assert.match(html, /Could not compute temporal diff/);
+    assert.match(html, /Could not compare these visits/);
     assert.ok(!html.includes(DIFF_HEADING));
     assert.ok(html.includes("All Snapshots"));
     view.unmount();
@@ -199,7 +199,7 @@ for (const failure of [
   {
     name: "an incomplete comparison",
     fail: async () => jsonResponse(200, { ok: true, diff: { previousReportId: ID_OLDEST, currentReportId: ID_NEWEST, canonicalDomain: "shop.example" } }),
-    message: "Could not compute temporal diff."
+    message: "Could not compare these visits."
   },
   {
     name: "an ok: false answer",

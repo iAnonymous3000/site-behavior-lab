@@ -48,30 +48,41 @@ export function ReportSectionNav({ sections }: { sections: ReportSection[] }) {
       .filter((element): element is HTMLElement => element !== null);
     if (targets.length === 0) return;
 
-    // Track every section's intersection state rather than reacting to one
-    // entry at a time: a fast scroll can deliver several entries in one
-    // callback, and the last one in the batch is not necessarily the topmost
-    // section on screen.
-    const onScreen = new Set<string>();
-    const observer = new IntersectionObserver(
-      (entries) => {
+    // Use the same measured inset for anchor jumps and the reading band.
+    // On narrow screens the visit switcher can wrap to several lines.
+    const bar = navRef.current?.closest<HTMLElement>(".evidence-bar");
+    const grid = bar?.closest<HTMLElement>(".report-grid");
+    if (!bar || !grid) return;
+    let observer: IntersectionObserver | undefined;
+    function measure() {
+      if (!bar || !grid) return;
+      const inset = getComputedStyle(bar).position === "sticky" ? bar.offsetHeight + 12 : 12;
+      grid.style.setProperty("--evidence-offset", inset + "px");
+      const top = Math.min(inset, Math.max(0, window.innerHeight - 1));
+      const bottom = Math.floor((window.innerHeight - top) * 2 / 3);
+      observer?.disconnect();
+      const visible = new Set<string>();
+      observer = new IntersectionObserver((entries, source) => {
+        if (source !== observer) return;
         for (const entry of entries) {
-          if (entry.isIntersecting) onScreen.add(entry.target.id);
-          else onScreen.delete(entry.target.id);
+          if (entry.isIntersecting) visible.add(entry.target.id);
+          else visible.delete(entry.target.id);
         }
-        const topmost = targets.find((target) => onScreen.has(target.id));
-        // No section intersecting means the reader is between two of them
-        // (a tall table, say). Keeping the last mark beats clearing it and
-        // leaving the nav with nothing current.
-        if (topmost) setActiveId(topmost.id);
-      },
-      // The band is the top third of the viewport, under the sticky chrome, so
-      // "current" means the section a reader is actually reading rather than
-      // whichever one happens to touch the bottom edge.
-      { rootMargin: "-96px 0px -67% 0px", threshold: 0 }
-    );
-    for (const target of targets) observer.observe(target);
-    return () => observer.disconnect();
+        const current = targets.find(target => visible.has(target.id));
+        if (current) setActiveId(current.id);
+      }, { rootMargin: `-${top}px 0px -${bottom}px 0px` });
+      for (const target of targets) observer.observe(target);
+    }
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(bar);
+    window.addEventListener("resize", measure);
+    return () => {
+      resize.disconnect();
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+      grid.style.removeProperty("--evidence-offset");
+    };
   }, [sections]);
 
   // Keep the marked link in view in the horizontally scrolling nav, so the

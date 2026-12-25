@@ -7,6 +7,12 @@
 }
 
 .desk { padding: clamp(20px, 3vw, 36px) 0; }
+.browserControls {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .start {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

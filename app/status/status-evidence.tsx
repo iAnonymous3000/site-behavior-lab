@@ -101,7 +101,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
               now={v3Coverage.unknown ? null : verifiedNow} />
           </div>
           {v3Corpus ? <>
-            <p className="status-value">{v3Corpus.reportCount.toLocaleString()} reports across {v3Corpus.siteCount.toLocaleString()} distinct sites</p>
+            <p className="status-value">{v3Corpus.reportCount.toLocaleString("en-US")} reports across {v3Corpus.siteCount.toLocaleString("en-US")} distinct sites</p>
             <p>{v3Coverage.current} current, {v3Coverage.stale} stale, {v3Coverage.unknown} unknown.</p>
             <p>Each site contributes its newest scan. These range from {formatUtc(v3Corpus.oldestScannedAt)} to {formatUtc(v3Corpus.latestScannedAt)}.</p>
             <p className="status-note"><a href={manifestPath}>V3 manifest</a>{" "}
@@ -121,7 +121,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
           </div>
           <p className="status-value">{formatUtc(snapshot.filterFetchedAt)}</p>
           <p>
-            {snapshot.filterSourceCount.toLocaleString()} source files · manifest{" "}
+            {snapshot.filterSourceCount.toLocaleString("en-US")} source files · manifest{" "}
             <code title={snapshot.filterManifestDigest}>{snapshot.filterManifestDigest.slice(0, 12)}</code>
           </p>
           <p className="status-note">Current means no more than eight days old. A failed refresh never replaces the last validated snapshot.</p>
@@ -144,9 +144,9 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
         {now !== null && archiveDates === "unknown" ? <p className="status-note">The archive dates could not be verified.</p> : <>
           <p className="status-value">{formatUtc(latestAggregateEvidence)}</p>
           <p>
-            {snapshot.siteCount.toLocaleString()}{" "}distinct sites make up the measurement cohort this
+            {snapshot.siteCount.toLocaleString("en-US")}{" "}distinct sites make up the measurement cohort this
             page&apos;s aggregates describe, and the date above is the newest eligible evidence inside that same
-            cohort. Across all archived cohorts, {snapshot.coverageSiteCount.toLocaleString()} sites have at least one successful load.
+            cohort. Across all archived cohorts, {snapshot.coverageSiteCount.toLocaleString("en-US")} sites have at least one successful load.
           </p>
           <p className="status-note">
             {newerEligibleOutsideAggregate
@@ -171,7 +171,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
         </p>
         <p className="status-note">
           A site whose request evidence was cut short, by the request cap or a censored request family, is counted as covered and never as measured. A site with other censored evidence still counts toward request metrics. Coverage also includes visits in other cohorts.
-          {" "}{snapshot.v1ReportCount.toLocaleString()} committed reports use frozen schema v1 and {snapshot.v2ReportCount.toLocaleString()} use schema v2.
+          {" "}{snapshot.v1ReportCount.toLocaleString("en-US")} committed reports use frozen schema v1 and {snapshot.v2ReportCount.toLocaleString("en-US")} use schema v2.
           The <a href={staticAssetPath("/methodology/#corpus")}>methodology</a> states what v1 evidence can and cannot support.
         </p>
       </article>
@@ -184,7 +184,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
         <div><dt>Playwright</dt><dd><code>{snapshot.playwrightVersion}</code></dd></div>
         <div><dt>Ad-block engine</dt><dd><code>{snapshot.adblockEngineVersion}</code></dd></div>
         <div><dt>Historical v1/v2 catalog</dt><dd><code>{snapshot.catalogVersion}</code></dd></div>
-        <div><dt>Historical catalog entries</dt><dd>{snapshot.catalogEntries.toLocaleString()}</dd></div>
+        <div><dt>Historical catalog entries</dt><dd>{snapshot.catalogEntries.toLocaleString("en-US")}</dd></div>
       </dl>
       <p>
         The historical catalog labels v1/v2 reports. See the <Link href="/catalog/" prefetch={false}>v3 service catalog</Link> for current scans. Upstream projects may have newer releases. <a href="https://github.com/iAnonymous3000/site-behavior-lab/issues/9">Toolchain update status</a>. Exact browser versions and per-report toolchain identities remain attached to each report. See the{" "}
@@ -196,9 +196,6 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
 
 function formatUtc(value: string | null): string {
   if (!value || !Number.isFinite(Date.parse(value))) return "Unknown";
-  return new Date(value).toLocaleString("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC"
-  }) + " UTC";
+  // Locale-dependent punctuation differs between the server and WebKit.
+  return new Date(value).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
