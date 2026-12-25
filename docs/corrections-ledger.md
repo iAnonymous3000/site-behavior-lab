@@ -6,6 +6,10 @@ public/corrections.schema.json.
 
 ## Invariants
 
+This procedure supersedes the proposal to edit published reports in place
+in section 9.6 of the frozen v2 specification. See the
+[current RFC notes](scan-report-v2-notes.md).
+
 - Never edit or delete a published event. Append a new event and set
   supersedesEventId when a prior disposition needs qualification.
 - A disposition that is not active stands once published. A later active event may sit beside it as a clarification and never lifts it.

@@ -17,6 +17,9 @@ The project release and the report format have separate versions. Release
 | Published v3 example | Report ID and snapshot revision. Examples can rotate. | Use the [manifest](../public/v3/manifest.json) from the same revision as the report. |
 | Historical v1/v2 directory | The measurement identity recorded at the time, including missing fields. | Check the [index, provenance and transparency log](verify-a-report.md) and the [corrections ledger](corrections-ledger.md). |
 
+For historical v2 reports, read the [current RFC notes](scan-report-v2-notes.md)
+before using the frozen specification. Section 9.6 is superseded.
+
 A digest can establish that you have the same bytes. To assess a finding,
 check what the visit could observe and what the detector counted. The
 [methodology](https://sitebehavior.org/methodology/) explains those limits.

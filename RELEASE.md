@@ -1350,6 +1350,9 @@ tags or `production` directly.
 
 ## What may change in a committed report
 
+These rules supersede section 9.6 of the frozen v2 specification. See the
+[current RFC notes](docs/scan-report-v2-notes.md).
+
 Preserve the exact bytes of published reports and their provenance
 sidecars, including reports outside the corrections ledger and published
 v3 seeds. Do not rewrite a report in place, even to widen redaction.

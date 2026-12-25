@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -19,10 +20,27 @@ test("emergency closure uses the actual Worker gate and covers both submission r
   assert.match(source("cloudflare/container-worker.ts"), /env\.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN/);
 });
 
-test("the historical redaction proposal cannot be mistaken for active publication instructions", () => {
-  const section = source("docs/scan-report-v2-rfc.md").split("### 9.6 ")[1].split("### 9.7 ")[0];
+test("the checked-in errata match the actual approved release manifest", () => {
+  const manifest = JSON.parse(source("RELEASE_READINESS.json"));
+  const gate = manifest.gates["errata-resolution"];
+  assert.equal(gate.document, "docs/scan-report-v2-rfc.md");
+  const bytes = readFileSync(path.join(root, gate.document));
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), gate.sha256);
+  const decision = manifest.decisions[gate.resolvedBy];
+  assert.equal(decision.status, "approved");
+  assert.equal(decision.selected, gate.requiredSelection);
+  const { requiredErrata, resolution, document, sha256, resolvedBy, requiredSelection } = gate;
+  const disposition = JSON.stringify({ requiredErrata, resolution, document, sha256, resolvedBy, requiredSelection });
+  assert.equal(createHash("sha256").update(disposition).digest("hex"), decision.dispositionSha256);
+});
+
+test("current publication guides supersede the historical RFC migration proposal", () => {
+  const section = source("docs/scan-report-v2-notes.md");
+  for (const name of ["RELEASE.md", "docs/corrections-ledger.md", "docs/README.md"]) {
+    assert.match(source(name), /9\.6[\s\S]*scan-report-v2-notes\.md|scan-report-v2-notes\.md[\s\S]*9\.6/, name);
+  }
   assert.match(section, /Superseded[\s\S]*RELEASE.md#what-may-change-in-a-committed-report[\s\S]*corrections-ledger.md#review-workflow/);
-  assert.match(section, /<details>[\s\S]*re-redact in place[\s\S]*<\/details>/);
+  assert.match(section, /Do not re-redact published\s+reports in place/);
   assert.match(source("RELEASE.md"), /^## What may change in a committed report$/m);
   assert.match(source("docs/corrections-ledger.md"), /^## Review workflow$/m);
 });

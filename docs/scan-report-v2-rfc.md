@@ -648,9 +648,7 @@ no recorded verifier state; v1 therefore never acquires a derived state.
 
 Comparison rows also carry the pair-level `comparison_decision_mode`,
 `compatibility_fingerprint_origin`, and tri-state
-`compatibility_fingerprint_matched` verdict. Missing environment inputs
-make the match unknown even when two stored digests agree. Detector activity
-is evaluated separately from detector version. Pair-level comparability never
+`compatibility_fingerprint_matched` verdict. Pair-level comparability never
 substitutes for the per-family gates in the linked report. The flattened corpus
 deliberately omits the raw baseline/variant digests: the linked full report
 already carries them, and repeating stable digests in the corpus adds
@@ -868,15 +866,6 @@ artifacts, and the report must say which evidence was cut.
 
 ### 9.6 Remediation of already-published identifiers
 
-> **Superseded.** This section records a historical migration proposal.
-> Follow the [current release rules](../RELEASE.md#what-may-change-in-a-committed-report)
-> and [corrections workflow](corrections-ledger.md#review-workflow).
-> Preserve published bytes, IDs, sidecars and Git history. Report suspected
-> exposures privately. Corrections receive new IDs.
-
-<details>
-<summary>Original proposal for historical reference</summary>
-
 Forward-only redaction does not fix what is already public. **Audit first**, then
 re-redact in place across the full inventory:
 
@@ -914,8 +903,6 @@ not representable in the frozen public `PrivacyStats.redaction` vocabulary and
 must not be relabeled as one of its seven legacy counters. Static and R2 dry-run
 counts must match their corresponding apply receipts; the final fixed-point check
 must report zero transition counts.
-
-</details>
 
 ### 9.7 Queue payloads (forward constraint on the later milestone)
 
@@ -1021,12 +1008,12 @@ function toReportView(report: StoredScanReport): ReportView;
   implementation step 1, not an afterthought.
 - **JSON Schema generation**: `ts-json-schema-generator` (devDependency, build-time
   only) emits the revisioned schema files; publishing is part of the Pages build.
-- **Differential tests** check selected examples of required keys, unknown
-  fields, enums, types and annotated numeric bounds in both revisions.
-  They also exercise differences. The immutable schemas accept some negative
-  counts and empty identifiers. A schema pass alone cannot establish a valid
-  report. Use the runtime validator for full field checks and the report
-  reader for consistency between fields, derived results and visit identity.
+- **Differential + invalid-mutation tests**: the fixture corpus contains valid
+  fixtures **and generated invalid mutants** (each required field deleted, each enum
+  off-range, each type flipped, unknown fields where forbidden). A differential
+  harness asserts the runtime validator and ajv-on-generated-schema (devDependency,
+  tests only) agree on accept AND reject for every fixture; any disagreement fails.
+  Happy-path fixtures alone cannot establish validator/schema equivalence.
 
 ### 10.4 Migration order
 
