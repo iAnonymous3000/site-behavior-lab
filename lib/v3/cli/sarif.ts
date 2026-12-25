@@ -79,7 +79,10 @@ export type SarifLogV210 = {
     };
     results: SarifResult[];
     properties?: {
-      policy?: { scope: PolicyGateEvaluationV3["scope"]; decisions: Omit<PolicyGateDecisionV3, "message">[] };
+      reportId?: string;
+      scannedAt?: string;
+      finalUrl?: string;
+      policy?: { notes?: string[]; scope: PolicyGateEvaluationV3["scope"]; decisions: Omit<PolicyGateDecisionV3, "message">[] };
       incompleteChecks?: ReturnType<typeof incompleteChecks>;
     };
   }[];
@@ -133,7 +136,7 @@ const RULES: Record<string, SarifRule> = {
     id: "SBL-FINGERPRINTING",
     name: "FingerprintingOrDomReplay",
     shortDescription: { text: "Browser signals associated with fingerprinting or session replay" },
-    fullDescription: { text: "Warnings use the fingerprinting gate. Notes describe telemetry alone. Neither establishes intent." },
+    fullDescription: { text: "Warnings mark elevated signals. Errors mark policy violations. Notes describe telemetry alone. These signals cannot establish intent." },
     help: { text: "Review the recorded API calls, their context and their purpose before drawing conclusions." },
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "fingerprinting"] }
@@ -225,7 +228,8 @@ function sarifLog(
   results: SarifResult[],
   version: string,
   policy?: PolicyGateEvaluationV3,
-  visits: ScanArmV3[] = []
+  visits: ScanArmV3[] = [],
+  source?: Pick<ScanReportV3, "reportId" | "scannedAt" | "finalUrl">
 ): SarifLogV210 {
   // Keep the first occurrence stable. Repeated sends, including those
   // in a lead-only export, must remain independently addressable.
@@ -245,9 +249,14 @@ function sarifLog(
     run.properties = {
       policy: {
         scope: policy.scope,
+        ...(policy.notes?.length ? { notes: policy.notes } : {}),
         decisions: policy.decisions.map(({ armId, rule, kind }) => ({ armId, rule, kind }))
       }
     };
+  }
+  if (source) {
+    const { reportId, scannedAt, finalUrl } = source;
+    run.properties = { ...run.properties, reportId, scannedAt, finalUrl };
   }
   const gaps = incompleteChecks(visits);
   if (gaps.length) run.properties = { ...run.properties, incompleteChecks: gaps };
@@ -326,6 +335,7 @@ function applyPolicy(
       covered.push(result);
     }
     for (const result of covered) {
+      if (!gap) result.level = "error";
       const rules = result.properties?.policyRules ?? [];
       result.properties = { ...result.properties, policyRules: [...rules, rule] };
     }
@@ -400,7 +410,7 @@ export function reportToSarifV3(
   const baseline = diff ? diffResults(diff, artifactUri) : [];
   applyPolicy(baseline, policy, null, report.canonicalDomain, artifactUri);
   results.push(...baseline);
-  return sarifLog(results, report.provenance.scannerVersion, policy, visits);
+  return sarifLog(results, report.provenance.scannerVersion, policy, visits, report);
 }
 
 // Keep coverage in run metadata, separate from findings and policy decisions.

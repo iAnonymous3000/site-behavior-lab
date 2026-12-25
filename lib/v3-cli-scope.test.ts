@@ -188,7 +188,10 @@ test("baseline rules run once per lead pair and SARIF records the same decisions
     stdout: s => { output += s; }, stderr: () => {}
   });
   assert.equal(code, 3);
-  assert.deepEqual(JSON.parse(output).runs[0].properties.policy, {
+  const [diff] = (JSON.parse(output) as SarifLogV210).runs;
+  assert.ok(diff.results.length);
+  assert.ok(diff.results.every(r => r.locations[0].physicalLocation.artifactLocation.uri === "after.json"));
+  assert.deepEqual(diff.properties?.policy, {
     scope: "lead", decisions: [{ rule: "regressions", armId: null, kind: "insufficient-evidence" }]
   });
   assert.equal(evaluatePolicyGatesV3(report, null, baselineRules, "all").decisions.length, 2);

@@ -100,7 +100,7 @@ test("all-visit SARIF labels actual observations and keeps fingerprints stable a
   report.comparisonArms[0].finalUrl = "https://shop.example/gpc?private-key=secret#private-fragment";
   const [lead] = reportToSarifV3(report).runs;
   assert.equal(lead.results.length, 1);
-  assert.equal(lead.properties, undefined);
+  assert.deepEqual(lead.properties, { reportId: report.reportId, scannedAt: report.scannedAt, finalUrl: "https://shop.example/" });
   const run = () => reportToSarifV3(report, null, "scan.json",
     evaluatePolicyGatesV3(report, null, ["keystrokes"], "all")).runs[0];
   const all = run();
@@ -189,7 +189,7 @@ test("SARIF keeps probe gaps separate from alerts and from the policy exit statu
   arm.probes.beacons = { status: "partial", reason: "beacon-decoding-incomplete" };
   const report = makeSyntheticReportV3({ leadArm: visit("baseline", 0), comparisonArms: [arm] });
   const [lead] = reportToSarifV3(report).runs;
-  assert.equal(lead.properties, undefined);
+  assert.deepEqual(lead.properties, { reportId: report.reportId, scannedAt: report.scannedAt, finalUrl: "https://shop.example/" });
   const [all] = reportToSarifV3(report, null, "scan.json", evaluatePolicyGatesV3(report, null, [], "all")).runs;
   assert.deepEqual(all.results.map(r => r.ruleId), ["SBL-INCOMPLETE-SCAN"]);
   assert.doesNotMatch(JSON.stringify(all), /policy-private-value|private-field/);
@@ -216,4 +216,32 @@ test("Markdown treats off-line report labels as single-line text", () => {
   assert.match(md, /List &lt;img/);
   assert.match(md, /2 omitted/);
   assert.doesNotMatch(md, /<img|\[go\]\(|\n# title/);
+});
+
+test("a fingerprinting policy failure raises only the elevated SARIF result and identifies the redacted visit", () => {
+  const report = makeSyntheticReportV3({ finalUrl: "https://shop.example/?token=private-value#private-fragment" });
+  report.leadArm.fingerprinting = [{
+    kind: "canvas", count: 1, realms: ["main"], apis: ["canvas2d.toDataURL"],
+    scriptDomains: ["fp.example.com"], evidence: {}
+  }];
+  report.leadArm.loadOutcome = "bot-wall";
+  const gates = evaluatePolicyGatesV3(report, null, ["fingerprinting"]);
+  assert.match(gates.decisions[0].message, /blocked by a challenge/);
+  const result = (gate: boolean) => reportToSarifV3(report, null, undefined, gate ? gates : undefined).runs[0];
+  const before = result(false);
+  const after = result(true);
+  const fp = (run: typeof before) => run.results.find(r => r.ruleId === "SBL-FINGERPRINTING");
+  assert.equal(fp(before)?.level, "warning");
+  assert.equal(fp(after)?.level, "error");
+  assert.deepEqual(fp(after)?.partialFingerprints, fp(before)?.partialFingerprints);
+  assert.equal(after.properties?.reportId, report.reportId);
+  assert.doesNotMatch(JSON.stringify(after), /private-value|private-fragment/);
+});
+
+test("lead coverage stays under the lead summary before per-visit questions", () => {
+  const report = makeSyntheticReportV3({ comparisonArms: [visit("gpc-enabled", 0)] });
+  report.leadArm.probes.policy = { status: "partial", reason: "policy-private-value", omittedCount: 1 };
+  const md = formatReportMarkdownV3(report);
+  assert.match(md, /Check coverage notes:[\s\S]*## Visit comparisons[\s\S]*## Visit 2 · Questions to check/);
+  assert.doesNotMatch(md.split("## Visit 2 · Questions to check")[1], /Check coverage notes:|Top Recorded Request Initiators/);
 });

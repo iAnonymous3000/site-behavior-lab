@@ -20,7 +20,7 @@ import {
   redactScanReportV3
 } from "../redaction";
 import { describeConsentEvidenceV3, rejectControlLabelV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
-import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
+import { ENTITY_LIST_LIMITS_V3, getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   formatArmProbeCountV3,
   isCompleteProbeV3
@@ -68,6 +68,7 @@ export type PolicyGateDecisionV3 = {
 export type PolicyGateEvaluationV3 = {
   scope: PolicyGateScopeV3;
   decisions: PolicyGateDecisionV3[];
+  notes?: string[];
 };
 
 export function isRetiredFailOnRuleV3(rawRule: string): boolean {
@@ -151,7 +152,10 @@ export type VerifyReportResultV3 = {
 function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string, scenario?: string): PolicyGateDecisionV3 {
   const decision = (kind: PolicyGateDecisionV3["kind"], message: string): PolicyGateDecisionV3 =>
     ({ armId: arm.armId, rule, kind, message });
-  const violation = (message: string) => decision("policy-violation", message);
+  const violation = (message: string) => {
+    const limitedLoad = arm.loadOutcome !== "ok" && arm.loadOutcome !== "timeout";
+    return decision("policy-violation", limitedLoad ? `${message} Visit outcome: ${formatLoadOutcomeV3(arm.loadOutcome)}.` : message);
+  };
   const gap = (message: string) => decision("insufficient-evidence", message);
 
   if (hasInconsistentLoadV3(arm)) {
@@ -328,7 +332,10 @@ export function evaluatePolicyGatesV3(
       }
     }
   }
-  return { scope, decisions };
+  // The entity gate can still decide the catalogued subset when lists differ.
+  const notes = diff && decisions.some(d => d.rule === "new-entities" && d.kind === "pass")
+    ? Object.values(ENTITY_LIST_LIMITS_V3).filter(note => diff.comparability.notes.includes(note)) : [];
+  return { scope, decisions, ...(notes.length ? { notes } : {}) };
 }
 
 export function policyViolationsV3(evaluation: PolicyGateEvaluationV3): PolicyGateViolationV3[] {
@@ -443,7 +450,6 @@ export function formatReportMarkdownV3(
   if (arm.consent.mode !== "observe") lines.push("", describeConsentEvidenceV3(arm.consent));
   const storageNote = describeUnknownStorageSizesV3(arm, report.provenance.scannerVersion);
   if (storageNote) lines.push("", storageNote);
-  lines.push("", ...findingsMarkdown(report));
 
   const nonCompleteProbes = probeCoverageNotesV3(arm.probes)
     .map(({ probe, status, reason, omittedCount }) =>
@@ -468,29 +474,6 @@ export function formatReportMarkdownV3(
     for (const quote of excerpts) lines.push(`- “${escapeMarkdownExcerpt(quote)}”`);
   }
 
-  if (comparison.rows.length > 0) {
-    lines.push("");
-    lines.push("### Visit comparisons", "", `**${comparison.summary}** ${comparison.limits}`, "");
-    lines.push(`- **Baseline** · ${comparison.baseline.description}`);
-    for (const { arm: variant, heading, visit, note } of comparison.rows) {
-      lines.push(`- **${heading}** · ${visit.description}${note ? `. ${note}` : ""}`);
-      lines.push(`  - ${visit.gpcEvidence}`);
-      if (visit.deliveryUnconfirmed) lines.push("  - Delivery unconfirmed for some requests.");
-      if (variant.consent.mode !== "observe") lines.push(`  - ${describeConsentEvidenceV3(variant.consent)}`);
-    }
-    if (comparison.available) {
-      lines.push("", "Differences from baseline and requests blocked by Shields during each comparison visit", "");
-      lines.push("| Setting | Requests Δ | Third-party domains Δ | Cookies Δ | Shields blocked |");
-      lines.push("| --- | ---: | ---: | ---: | ---: |");
-      for (const { delta: c } of comparison.rows) {
-        if (!c) continue;
-        lines.push(
-          `| ${c.axis} | ${formatDeltaV3(c.requestsDelta)} | ${formatDeltaV3(c.thirdPartyDomainsDelta)} | ${formatDeltaV3(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
-        );
-      }
-    }
-  }
-
   const roots = network.label ? [] : buildInitiatorCausalityTreeV3(arm, reportSiteDomainV3(report, arm), report.provenance.engineVersions.entityCatalogDigest).slice(0, 5);
   if (roots.length > 0) {
     lines.push("");
@@ -512,6 +495,30 @@ export function formatReportMarkdownV3(
       lines.push(`- ${markdownCode(r.rule)} (*${escapeMarkdownExcerpt(r.list)}*, ${lists.format(r.matchedRequests)} hits)`);
     }
   }
+
+  if (comparison.rows.length > 0) {
+    lines.push("");
+    lines.push("## Visit comparisons", "", `**${comparison.summary}** ${comparison.limits}`, "");
+    lines.push(`- **Baseline** · ${comparison.baseline.description}`);
+    for (const { arm: variant, heading, visit, note } of comparison.rows) {
+      lines.push(`- **${heading}** · ${visit.description}${note ? `. ${note}` : ""}`);
+      lines.push(`  - ${visit.gpcEvidence}`);
+      if (visit.deliveryUnconfirmed) lines.push("  - Delivery unconfirmed for some requests.");
+      if (variant.consent.mode !== "observe") lines.push(`  - ${describeConsentEvidenceV3(variant.consent)}`);
+    }
+    if (comparison.available) {
+      lines.push("", "Differences from baseline and requests blocked by Shields during each comparison visit", "");
+      lines.push("| Setting | Requests Δ | Third-party domains Δ | Cookies Δ | Shields blocked |");
+      lines.push("| --- | ---: | ---: | ---: | ---: |");
+      for (const { delta: c } of comparison.rows) {
+        if (!c) continue;
+        lines.push(
+          `| ${c.axis} | ${formatDeltaV3(c.requestsDelta)} | ${formatDeltaV3(c.thirdPartyDomainsDelta)} | ${formatDeltaV3(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
+        );
+      }
+    }
+  }
+  lines.push("", ...findingsMarkdown(report));
 
   if (diff) {
     lines.push("");
@@ -535,7 +542,7 @@ function escapeMarkdownExcerpt(quote: string): string {
 /** Format a `TemporalReportDiffV3` as crisp GitHub-Flavored Markdown. */
 export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   const lines: string[] = [];
-  lines.push(`### Baseline Diff (\`${diff.previousReportId}\` → \`${diff.currentReportId}\`)`);
+  lines.push(`## Baseline Diff (\`${diff.previousReportId}\` → \`${diff.currentReportId}\`)`);
   lines.push("");
   const compLabel =
     diff.comparability.status === "comparable"

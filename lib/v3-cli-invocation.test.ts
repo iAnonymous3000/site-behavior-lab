@@ -149,3 +149,31 @@ test("a late save error or index failure cannot suppress the other requested out
   assert.equal(JSON.parse(r.stdout).schemaVersion, 3);
   assert.deepEqual((await readdir(dir)).sort(), ["blocked", "late.json"]);
 });
+
+test("a failed lead visit is visible on stderr, with confirmed findings counted separately from evidence gaps", async () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.loadOutcome = "bot-wall";
+  const deps = { scanImpl: async () => report };
+  const plain = await run([...scan, "--format", "json"], deps);
+  assert.equal(plain.code, 0);
+  assert.equal(JSON.parse(plain.stdout).reportId, report.reportId);
+  assert.match(plain.stderr, /Lead visit: blocked by a challenge/);
+  const mixed = await run([...scan, "--fail-on", "third-parties>0,cname"], deps);
+  assert.equal(mixed.code, 2);
+  assert.match(mixed.stderr, /1 finding, 1 check unevaluable/);
+  assert.match(mixed.stderr, /third-parties>0.*blocked by a challenge/);
+});
+
+test("a passing new-entities check names its narrower scope without changing the exit status", async t => {
+  const before = path.join(await temp(t), "before.json");
+  const report = makeSyntheticReportV3();
+  await writeFile(before, JSON.stringify(report));
+  report.reportId = "20261216-10101010101010101010101010101010";
+  report.scannedAt = "2026-12-16T17:00:00.000Z";
+  report.provenance.engineVersions.filterListsDigest = "b".repeat(64);
+  const r = await run([...scan, "--diff", before, "--fail-on", "new-entities", "--format", "sarif"], { scanImpl: async () => report });
+  assert.equal(r.code, 0, r.stderr);
+  const [note] = JSON.parse(r.stdout).runs[0].properties.policy.notes;
+  assert.match(note, /filter lists changed/);
+  assert.ok(r.stderr.includes(note));
+});

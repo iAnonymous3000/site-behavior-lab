@@ -6,7 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import React from "react";
-import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
+import { evaluateFailOnRulesV3, evaluatePolicyGatesV3, formatDiffMarkdownV3, formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { formatInvalidFailOnRulesStderrV3, runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, OLDER_SCANNER_RULE_DESCRIPTION_V3, reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -4298,6 +4298,19 @@ test("filter-list digest change or unavailable filter engine excludes list-attri
     "--fail-on new-entities must not fail for a list-attributed entity after a filter-list change"
   );
   assertPageNoMatchV3(formatDiffMarkdownV3(listOnlyDiff), /listonly\.example/);
+
+  const pass = evaluatePolicyGatesV3(currListOnly, listOnlyDiff, ["new-entities"]);
+  assert.match(pass.notes?.[0] ?? "", /filter lists changed/);
+  assert.deepEqual(reportToSarifV3(currListOnly, listOnlyDiff, undefined, pass).runs[0].properties?.policy?.notes, pass.notes);
+  const spike = structuredClone(currListOnly);
+  for (let i = 0; i < 8; i++) {
+    spike.leadArm.network.push(makeCuratedRequest(15 + i, `added${i}.example`, `Company ${i}`, `Parent ${i}`));
+  }
+  spike.leadArm.summary = buildArmSummaryV3(spike.leadArm);
+  const changed = diffScanReportsV3(prev, spike);
+  assert.equal(changed.entitiesAdded.length, 8);
+  assert.match(changed.regressions.find(r => r.kind === "third-party-domain-spike")?.detail ?? "", /and 2 more/);
+  assert.equal(evaluatePolicyGatesV3(spike, changed, ["new-entities"]).notes, undefined);
 
   // 2. Same list-change pair with a curated entity ALSO added -> curated entity IS reported, list-attributed is NOT.
   const currWithCurated = structuredClone(currListOnly);

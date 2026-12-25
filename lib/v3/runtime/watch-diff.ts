@@ -80,6 +80,10 @@ const ALL_DIFF_FAMILIES: readonly DiffFamilyNameV3[] = [
   "entities",
   "policy"
 ];
+export const ENTITY_LIST_LIMITS_V3 = {
+  unavailable: "Brave Shields filter-list matching was unavailable in at least one visit, so third parties identified only by a filter list are left out of the entity comparison; third parties from the entity catalog are still compared.",
+  changed: "The Brave Shields filter lists changed between visits, so third parties identified only by a filter list are left out of the entity comparison; third parties from the entity catalog are still compared."
+} as const;
 
 /**
  * Diff families read by regression rules in `diffScanReportsV3`.
@@ -623,13 +627,9 @@ export function evaluateDiffComparabilityV3(
 
   if (families.entities.status === "comparable") {
     if (prevListsUnavailable || currListsUnavailable) {
-      notes.push(
-        "Brave Shields filter-list matching was unavailable in at least one visit, so third parties identified only by a filter list are left out of the entity comparison; third parties from the entity catalog are still compared."
-      );
+      notes.push(ENTITY_LIST_LIMITS_V3.unavailable);
     } else if (filterListsChanged) {
-      notes.push(
-        "The Brave Shields filter lists changed between visits, so third parties identified only by a filter list are left out of the entity comparison; third parties from the entity catalog are still compared."
-      );
+      notes.push(ENTITY_LIST_LIMITS_V3.changed);
     }
   }
 
@@ -870,7 +870,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
         title: `Third-party domain count jumped by +${tpDelta} (${prevNetCounts.thirdPartyDomains} -> ${currNetCounts.thirdPartyDomains})`,
         detail:
           comparability.families.entities.status === "comparable" && entitiesAdded.length > 0
-            ? `Newly observed entities: ${entitiesAdded.slice(0, 6).join(", ")}.`
+            ? `Newly observed entities: ${entitiesAdded.slice(0, 6).join(", ")}${entitiesAdded.length > 6 ? ` and ${entitiesAdded.length - 6} more` : ""}.`
             : "Review network waterfall for newly added hosts."
       });
     } else if (tpDelta <= -3) {

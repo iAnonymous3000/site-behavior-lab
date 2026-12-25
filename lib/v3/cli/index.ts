@@ -21,6 +21,7 @@ import { evaluateRepeatV3 } from "../runtime/repeat-check";
 import type { ScanRequestV3, ScanSiteV3Deps } from "../scanner";
 import { SCANNER_V3_VERSION } from "../scanner/version";
 import type { ComparisonAxisV3, ScanDeviceV3, ScanRegionIdV3, ScanReportV3 } from "../schema";
+import { formatLoadOutcomeV3 } from "../schema";
 import { validateReportEvidenceV3 } from "../summary-evidence";
 import {
   evaluateBaselineGateV3,
@@ -97,7 +98,7 @@ async function refersToSameFile(pathA: string, pathB: string): Promise<boolean> 
 
 function toSarifArtifactUri(saveReportPath: string): string {
   const rel = path.relative(process.cwd(), path.resolve(saveReportPath));
-  const preferred = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : saveReportPath;
+  const preferred = rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) ? rel : path.basename(saveReportPath);
   return preferred.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
@@ -430,6 +431,9 @@ async function handleScanCommand(
       ...(allowLoopback ? { allowTargetLoopback: true } : {}),
       ...(typingScenario ? { typingScenario } : {})
     });
+    if (report.leadArm.loadOutcome !== "ok") {
+      err(`Lead visit: ${formatLoadOutcomeV3(report.leadArm.loadOutcome)}. Review coverage before interpreting results.\n`);
+    }
 
     const diff = baseline ? compareReportViewsV3(baseline, report, mapping) : null;
     const policy = evaluatePolicyGatesV3(
@@ -444,6 +448,7 @@ async function handleScanCommand(
     if (failOnInsufficientEvidence && diff && !policy.decisions.some(d => d.rule === "regressions")) {
       policy.decisions.push(...evaluateBaselineGateV3(diff, "comparability"));
     }
+    for (const note of policy.notes ?? []) err(`[new-entities] ${note}\n`);
     const violations = policyViolationsV3(policy);
 
     const rendered =
@@ -484,9 +489,11 @@ async function handleScanCommand(
         err(formatInvalidFailOnRulesStderrV3(invalidRules));
         return 1;
       }
-      const hasConfirmedViolation = violations.some((v) => v.kind === "policy-violation");
-      if (hasConfirmedViolation) {
-        err(`\nPolicy gate failed (${violations.length} finding${violations.length === 1 ? "" : "s"}):\n`);
+      const confirmed = violations.filter(v => v.kind === "policy-violation").length;
+      if (confirmed) {
+        const gaps = violations.length - confirmed;
+        const extra = gaps ? `, ${gaps} check${gaps === 1 ? "" : "s"} unevaluable` : "";
+        err(`\nPolicy gate failed (${confirmed} finding${confirmed === 1 ? "" : "s"}${extra}):\n`);
       } else {
         const isBaselineUnevaluable = diff !== null && violations.some(v => v.armId === null);
         err(
@@ -497,7 +504,7 @@ async function handleScanCommand(
         const visit = scope === "all" && v.armId ? ` [${v.armId}]` : "";
         err(`  - [${v.rule}]${visit} ${v.message}\n`);
       }
-      return hasConfirmedViolation ? 2 : 3;
+      return confirmed ? 2 : 3;
     }
     return 0;
   } catch (error) {
@@ -599,7 +606,7 @@ async function handleDiffCommand(
       format === "json"
         ? `${JSON.stringify(publicDiffV3(diff), null, 2)}\n`
         : format === "sarif"
-          ? `${JSON.stringify(diffToSarifV3(diff, undefined, policy), null, 2)}\n`
+          ? `${JSON.stringify(diffToSarifV3(diff, toSarifArtifactUri(afterPath), policy), null, 2)}\n`
           : formatDiffMarkdownV3(diff);
 
     if (outputPath) {
