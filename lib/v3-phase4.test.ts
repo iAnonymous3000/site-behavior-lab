@@ -700,6 +700,9 @@ test("action.yml defines the reusable composite GitHub Action backed by bin/sbl.
   const root = process.cwd();
   const actionYml = await readFile(path.join(root, "action.yml"), "utf8");
   assertPageMatchV3(actionYml, /using:\s*"composite"/);
+  assert.match(actionYml, /SBL_ACTION_REF: \$\{\{ github\.action_ref \}\}/);
+  assert.match(actionYml, /actions\/setup-node@[^\n]+\n\s+with:\n\s+node-version: .+\n\s+package-manager-cache: false/);
+  assert.match(actionYml, /npm ci --ignore-scripts --include=dev/);
   assertPageMatchV3(actionYml, /bin\/sbl\.mjs/);
   assertPageMatchV3(actionYml, /--format sarif/);
   assertPageMatchV3(actionYml, /GITHUB_STEP_SUMMARY/);
@@ -832,7 +835,7 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
   }
 });
 
-test("L12: action.yml names a --fail-on check, not the baseline, when exit 3 comes with no baseline gate", async () => {
+test("L12: action.yml names a --fail-on check only when the cause of exit 3 is known", async () => {
   const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
   // Run the step's own outcome block in bash for each case, so the test reads what the action prints.
   const from = actionYml.indexOf('        OUTCOME="error"\n');
@@ -840,8 +843,8 @@ test("L12: action.yml names a --fail-on check, not the baseline, when exit 3 com
   assert.ok(from >= 0 && to > from, "action.yml must keep its outcome block");
   const block = actionYml.slice(from, to);
   const CHECK =
-    "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked the evidence to decide; the step log names the check and the reason.";
-  const BASELINE = "::error title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is ";
+    "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked evidence. The step log names the check and the reason.";
+  const BASELINE = "::error title=Site Behavior Lab evidence incomplete::A requested check or baseline comparison lacked evidence. See the step log for the reason. Baseline comparability is ";
   const run = (comparability: string, failOnInsufficient: string): string => {
     const out = spawnSyncBounded("bash", ["-c", `set -euo pipefail\n${block}\necho "OUTCOME=$OUTCOME"`], {
       encoding: "utf8",
@@ -2133,7 +2136,7 @@ if (cmd === "scan") {
     process.exit(mode === "crash-137" ? 137 : 4);
   }
   if (sarifOut) fs.writeFileSync(sarifOut, JSON.stringify({ run: mode }) + "\\n");
-  if (reportOut) fs.writeFileSync(reportOut, JSON.stringify({ report: mode, scope: flag("--scope") }) + "\\n");
+  if (reportOut) fs.writeFileSync(reportOut, JSON.stringify({ report: mode, scope: flag("--scope"), build: process.env.SITE_BEHAVIOR_LAB_BUILD_COMMIT }) + "\\n");
   process.exit(mode === "policy" ? 2 : mode === "insufficient" ? 3 : 0);
 }
 if (cmd === "diff" && process.env.FAKE_SBL_MODE === "diff-failed") process.exit(1);
@@ -2159,6 +2162,7 @@ process.exit(0);
     sarifOut?: string;
     allowLoopback?: string;
     insufficient?: string;
+    ref?: string;
   }) => {
     const ghOutput = path.join(dir, `gh-out-${Math.random().toString(16).slice(2)}`);
     const ghSummary = path.join(dir, `gh-sum-${Math.random().toString(16).slice(2)}`);
@@ -2173,6 +2177,8 @@ process.exit(0);
         SBL_TYPING: opts.typing ?? "true",
         SBL_MAPPED_BASELINE_PAGE: opts.mode === "mapped" ? "https://live.example/cart" : "",
         SBL_ACTION_PATH: fakeActionDir,
+        SBL_ACTION_REF: opts.ref ?? "v1",
+        SITE_BEHAVIOR_LAB_BUILD_COMMIT: "c".repeat(40),
         SBL_URL: "https://example.com",
         SBL_DEVICE: "desktop",
         SBL_REGION: "auto",
@@ -2210,15 +2216,18 @@ process.exit(0);
     for (const bad of [
       { reportOut: "--version" }, { baseline: "-v" }, { sarifOut: "-q" },
       { reportOut: "line\nbreak" }, { sarifOut: "name\r.sarif" }, { baseline: "a\nb" },
-      { allowLoopback: "yes" }, { insufficient: "no" }, { reportOut: "" }
+      { allowLoopback: "yes" }, { insufficient: "no" }, { reportOut: "" }, { reportOut: "." }, { sarifOut: "." }
     ]) {
       const rejected = await runActionStep({ mode: "pass", ...bad });
       assert.equal(rejected.status, 1, JSON.stringify(bad));
       assert.deepEqual(rejected.outputs, { outcome: "error", baseline_comparability: "none", report_path: "", sarif_path: "" });
       assert.equal(await readFile(reportFile, "utf8"), "original");
     }
-    const spaced = await runActionStep({ mode: "pass", reportOut: "my report.json", sarifOut: "run = 1.sarif" });
+    const spaced = await runActionStep({ mode: "pass", ref: "b".repeat(40), reportOut: "my report.json", sarifOut: "run = 1.sarif" });
     assert.equal(spaced.status, 0);
+    assert.match(spaced.summary, /Gate outcome.*pass/);
+    assert.doesNotMatch(spaced.summary, /Baseline comparability|affected checks/);
+    assert.equal(JSON.parse(await readFile(path.join(workDir, "my report.json"), "utf8")).build, "b".repeat(40));
     assert.equal(spaced.outputs.report_path, "my report.json");
     assert.equal(spaced.outputs.sarif_path, "run = 1.sarif");
 
@@ -2242,12 +2251,14 @@ process.exit(0);
     assert.equal(r2.outputs.report_path, "sbl-report.v3.json");
     assert.equal(JSON.parse(await readFile(sarifFile, "utf8")).run, "policy");
     assert.equal(JSON.parse(await readFile(reportFile, "utf8")).scope, "all");
-    assert.ok(r2.summary.trim().length > 0, "completed exit 2 should write step summary");
+    assert.equal(JSON.parse(await readFile(reportFile, "utf8")).build, undefined);
+    assert.match(r2.summary, /Gate outcome.*policy-violation[\s\S]*step log and SARIF/);
 
     // 2. Insufficient-evidence exit 3 preserves fresh SARIF and report outputs.
     const r3 = await runActionStep({ mode: "insufficient" });
     assert.equal(r3.status, 3);
     assert.equal(r3.outputs.outcome, "insufficient-evidence");
+    assert.match(r3.summary, /Gate outcome.*insufficient-evidence[\s\S]*step log and SARIF/);
     assert.equal(r3.outputs.sarif_path, "sbl-results.sarif");
     assert.equal(JSON.parse(await readFile(sarifFile, "utf8")).run, "insufficient");
     assert.equal(JSON.parse(await readFile(reportFile, "utf8")).scope, "lead");

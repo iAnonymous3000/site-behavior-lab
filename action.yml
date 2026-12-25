@@ -25,7 +25,7 @@ inputs:
     required: false
     default: "lead"
   baseline:
-    description: "Optional path to a baseline ScanReportV3 JSON file for temporal or staging-vs-prod regression diffing."
+    description: "Optional v3 JSON from this Action or the CLI. Match scanner, browser, device, region and typing settings. Record again after version changes. Website downloads use a different method."
     required: false
     default: ""
   scenario:
@@ -86,12 +86,13 @@ runs:
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: "26.15.1"
+        package-manager-cache: false
 
     - name: Install Site Behavior Lab dependencies and Chromium
       shell: bash
       working-directory: ${{ github.action_path }}
       run: |
-        npm ci --ignore-scripts
+        npm ci --ignore-scripts --include=dev
         npx playwright install --with-deps chromium
 
     - name: Run Site Behavior Lab v3 scan and privacy gates
@@ -99,6 +100,7 @@ runs:
       shell: bash
       env:
         SBL_ACTION_PATH: ${{ github.action_path }}
+        SBL_ACTION_REF: ${{ github.action_ref }}
         SBL_URL: ${{ inputs.url }}
         SBL_DEVICE: ${{ inputs.device }}
         SBL_REGION: ${{ inputs.region }}
@@ -117,6 +119,11 @@ runs:
         SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX: "1"
       run: |
         set -euo pipefail
+        # Only a pin on this action identifies the scanner. The checkout belongs to the caller.
+        unset SITE_BEHAVIOR_LAB_BUILD_COMMIT
+        if [[ "${SBL_ACTION_REF:-}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          export SITE_BEHAVIOR_LAB_BUILD_COMMIT="$SBL_ACTION_REF"
+        fi
         ARGS=(
           scan "$SBL_URL"
           --device "$SBL_DEVICE"
@@ -226,7 +233,12 @@ runs:
           fi
         fi
 
-        rm -f -- "$SBL_REPORT_OUT" "$SBL_SARIF_OUT"
+        for target in "$SBL_REPORT_OUT" "$SBL_SARIF_OUT"; do
+          if [ -e "$target" ] && [ ! -f "$target" ]; then
+            fail_config_error "Both artifact paths must name replaceable files."
+          fi
+        done
+        rm -f -- "$SBL_REPORT_OUT" "$SBL_SARIF_OUT" || fail_config_error "Could not clear previous artifact files."
 
         set +e
         node "$SBL_ACTION_PATH/bin/sbl.mjs" "${ARGS[@]}"
@@ -241,7 +253,7 @@ runs:
         esac
 
         if [ "$COMPLETED_RUN" -ne 1 ]; then
-          rm -f -- "$SBL_REPORT_OUT" "$SBL_SARIF_OUT"
+          rm -f -- "$SBL_REPORT_OUT" "$SBL_SARIF_OUT" || fail_config_error "Could not remove incomplete artifacts."
           if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ]; then
             echo "::notice title=Ubuntu 24.04 Chromium sandbox prerequisite::This runner restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1). On ubuntu-24.04 runners, run 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0' before this Action so sandboxed Chromium can launch."
           fi
@@ -272,14 +284,14 @@ runs:
         elif [ "$SCAN_EXIT" -eq 3 ]; then
           OUTCOME="insufficient-evidence"
           if [ "$SBL_FAIL_ON_INSUFFICIENT" = "false" ] || [ "$COMPARABILITY" = "none" ] || [ "$COMPARABILITY" = "comparable" ]; then
-            echo "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked the evidence to decide; the step log names the check and the reason."
+            echo "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked evidence. The step log names the check and the reason."
           else
-            echo "::error title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is '${COMPARABILITY}'. Visit conditions, load outcome, or probe coverage prevented a comparable regression judgment."
+            echo "::error title=Site Behavior Lab evidence incomplete::A requested check or baseline comparison lacked evidence. See the step log for the reason. Baseline comparability is '${COMPARABILITY}'."
           fi
         fi
 
         if [ "$SCAN_EXIT" -eq 0 ] && [ "$COMPARABILITY" != "none" ] && [ "$COMPARABILITY" != "comparable" ]; then
-          echo "::warning title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is '${COMPARABILITY}'; see step summary and SARIF for insufficient-evidence details."
+          echo "::warning title=Site Behavior Lab comparison limits::Baseline comparability is '${COMPARABILITY}'. See the step summary for the affected checks."
         fi
 
         REPORT_PATH_OUT=""
@@ -301,11 +313,17 @@ runs:
         } >> "$GITHUB_OUTPUT"
 
         if [ "$COMPLETED_RUN" -eq 1 ] && [ -f "$SBL_REPORT_OUT" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            echo "- **Gate outcome:** \`${OUTCOME}\`"
+            if [ -n "$SBL_BASELINE" ]; then
+              echo "- **Baseline comparability:** \`${COMPARABILITY}\`"
+            fi
+            if [ "$SCAN_EXIT" -ne 0 ]; then
+              echo "- See the step log and SARIF for the affected checks and reasons."
+            fi
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$SBL_BASELINE" ]; then
-            {
-              echo "- **Gate outcome:** \`${OUTCOME}\` · **Baseline comparability:** \`${COMPARABILITY}\`"
-              echo ""
-            } >> "$GITHUB_STEP_SUMMARY"
             node "$SBL_ACTION_PATH/bin/sbl.mjs" "${DIFF_ARGS[@]}" --format markdown >> "$GITHUB_STEP_SUMMARY" || true
           else
             node "$SBL_ACTION_PATH/bin/sbl.mjs" summary "$SBL_REPORT_OUT" >> "$GITHUB_STEP_SUMMARY" || true

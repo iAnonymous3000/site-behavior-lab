@@ -83,6 +83,10 @@ To make a new visit, install Chromium and scan from your machine.
 The `scan` command tries synthetic typing by default. Use `--no-typing` to turn
 it off. Hosted scans require an explicit choice to enable typing.
 
+Local CLI visits run without Chromium's process sandbox by default. Set
+`SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX=1` on a host with sandbox support.
+Use a disposable, isolated environment for untrusted pages.
+
 ```sh
 npx playwright install chromium
 node bin/sbl.mjs scan https://example.org --compare gpc --save-report sbl-report.v3.json
@@ -592,7 +596,10 @@ The Action enables the Chromium sandbox. The setup step changes a host-wide
 setting on this disposable runner. On persistent hosts, configure sandbox
 support through the host's policy.
 
-Use `baseline` to compare with a checked-out v3 JSON report. By default,
+For `baseline`, check out a v3 JSON report recorded by this Action or the
+CLI with matching device, region and typing settings. Record a new baseline
+when the scanner or browser version changes. Website downloads use a
+different acquisition method and cannot serve as Action baselines. By default,
 insufficient baseline evidence fails the job. Inspect `outcome` and
 `baseline-comparability` alongside `report-path` and `sarif-path`.
 Generated paths are available on policy exits 2 and 3 and empty on
