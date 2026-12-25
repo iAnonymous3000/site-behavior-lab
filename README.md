@@ -176,9 +176,11 @@ whether a test enforces it against the scanner source or it rests on review.
   in the tested fields and channels. A send can occur after capture ends.
   Historical v1/v2 reports give a typed-field count only if at least one field accepted the value. If no field accepted it, those reports carry
   no typed-field count.
-- Live v3 allows Service Workers. When a Service Worker or shared worker runs,
-  the scanner marks network capture partial. It records WebSocket connections,
-  frame counts and bytes in each direction, without retaining frame contents.
+- Live v3 marks network capture partial for shared workers and for service
+  workers whose traffic it cannot verify. A service worker can pass the
+  [coverage checks](docs/limitations.md) even when it runs. The scanner records
+  WebSocket connections, frame counts and bytes in each direction without
+  retaining frame contents.
 - Policy checks use a separate tab under the same network guard. Those
   requests are excluded from the main counts.
 
@@ -224,7 +226,8 @@ and [admission controls](lib/scan-limits.ts) enforce separate budgets.
 | Scan tokens, per client per minute | 20; one token for the lead visit plus one per distinct comparison, capped at three tokens per scan |
 | Report JSON reads, PDF renders, per client per minute | 120, 10 (one render slot) |
 | Privacy-policy PDF, historical v1/v2 scanner only (a v3 visit reads the policy page's text) | 8 MiB, 64 pages |
-| Public instance, per client (edge quota) | 6 scan tokens per minute, 120 per day; the same cost per requested visit |
+| Public instance, per client (edge quota) | 6 scan tokens per minute, 120 per day; a public scan costs one token per requested visit, up to three |
+| Public online investigation ([limits](docs/online-investigation.md)) | 3 shared tokens per start, 4 starts per client per rolling day at least 10 minutes apart, 32 starts per rolling day overall |
 
 "Per client" in the Node scanner means one bucket shared by every caller
 unless `SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1`. Without that setting, the
@@ -317,7 +320,10 @@ pages open in your browser can use the local scanner. See [Security](SECURITY.md
 
 Local scans use the same v3 scanner and network proxy. By default the app
 stores reports and the index in `.sbl-v3-data/` and serves reports at
-`/v3/reports/:id`.
+`/v3/reports/:id`. Local app shares expire within seven days of the scan.
+Cleanup deletes expired files and retries failed deletions. Download the
+JSON to keep a copy. [Saved report retention](docs/v3-share-retention.md)
+explains the timing and the separate treatment of CLI archives.
 
 Run the type checks, unit tests and production build with a public origin
 set for the build.
@@ -605,15 +611,26 @@ insufficient baseline evidence fails the job. Inspect `outcome` and
 Generated paths are available on policy exits 2 and 3 and empty on
 operational failure. Review reports before uploading artifacts.
 
-The example pins an older release that only checks the lead visit.
+The v1.0.0 example only checks the lead visit. Its `keystrokes` rule can
+pass when the page had no eligible field. Check the typing row in the
+job summary to see whether any field was exercised.
+
 To use the current controls, pin a reviewed commit that contains them.
 Use `scope: all` for all visits, `typing-scenario` for marked inputs,
 `scenario` for a public page label and `mapped-baseline-page` for the
 exact baseline URL of a staging pair. The `url` input supplies its current
 counterpart. These labels must contain no user data. The Action uses the
 same mapping in its gate, output and step summary. Set `typing: "false"`
-to disable typing. If you still request a typing check, the skipped test
-cannot pass.
+to disable typing. The current default `fail-on` is `keystrokes,cname`.
+A skipped typing test cannot pass `keystrokes`, so also select a rule
+that fits the visit, such as `fail-on: "cname"`.
+
+With a baseline, the default comparison requires typing and policy evidence
+in both visits, among other checks. On a page with no eligible field or
+readable policy, or with typing off, decide whether a narrower check answers
+your question. For example, `fail-on-insufficient-evidence: "false"` together
+with `fail-on: "new-entities"` checks for additional identified services.
+That rule still exits 3 when its own evidence is insufficient.
 
 ## Verify a report
 

@@ -28,6 +28,7 @@ import {
 } from "./scan-limits";
 import { NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION } from "./scan-report-v2-r2-producer-contract";
 import { MAX_RECORDED_REQUESTS } from "./scan-runtime";
+import { INVESTIGATION_COST, INVESTIGATION_LIMITS } from "./v3/online/protocol";
 
 const root = process.cwd();
 const readme = readFileSync(path.join(root, "README.md"), "utf8");
@@ -422,6 +423,12 @@ test("the README limits table carries the bounds the Node scanner enforces", () 
     new RegExp(
       `^${DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE} scan(?: token)?s per minute, ${DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_DAY} per day;`
     )
+  );
+
+  const { clientDay, clientMinutes, worldDay } = INVESTIGATION_LIMITS;
+  assert.equal(
+    value(/^Public online investigation/),
+    `${INVESTIGATION_COST} shared tokens per start, ${clientDay} starts per client per rolling day at least ${clientMinutes} minutes apart, ${worldDay} starts per rolling day overall`
   );
 
   // The Node scanner's own scan limit was the one bound with no row.
