@@ -518,8 +518,15 @@ review the proposed `NODE_R2_CURRENT_ADBLOCK_IDENTITY`. Setting
 `SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE=1` pauses refreshes. A separate job
 keeps the toolchain drift issue open while an actionable upgrade exists.
 
-Review the exact proposal revision. The workflow can replace an older
-proposal on the same branch. When rules change, freeze the outgoing
+Validation runs read-only. A separate job proposes only the list bundle,
+its metadata and the inventory. Review the exact proposal revision. The
+next refresh rebuilds the branch from main and can drop changes on a
+closed proposal. Keep your own copy. The workflow stops if it finds
+additional commits or other files on an open proposal. Review and merge
+or close that proposal before refreshing. If GitHub requires approval,
+check the changes before approving the `pull_request` run.
+
+When rules change, freeze the outgoing
 measurement identity even if no committed report uses it. Downloaded
 reports can outlive server retention. Preserve earlier digests and require
 the unit suite on the adoption commit. The proposal's manually dispatched

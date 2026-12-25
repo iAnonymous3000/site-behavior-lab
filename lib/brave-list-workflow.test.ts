@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { gitFixtureEnv, initFixtureRepo, removeFixtureTree, runFixtureGit } from "./git-fixture";
+import { spawnSyncBounded } from "./bounded-spawn";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -24,12 +27,20 @@ test("a measurement freeze quiesces the refresh and says so loudly", () => {
 test("scheduled Brave-list refresh failures stay red and reconcile one isolated issue", () => {
   assert.notEqual(refreshStart, -1);
   assert.notEqual(driftStart, -1);
-  assert.match(
-    refreshJob,
-    /permissions:\n\s+contents: write\n\s+actions: write\n\s+issues: write\n\s+pull-requests: write/
-  );
+  const [validate, publish, alert] = refreshJob.split(/\n  (?:publish-lists|refresh-alert):/);
+  assert.match(validate, /permissions:\n      contents: read\n/);
+  assert.match(validate, /persist-credentials: false/);
+  assert.doesNotMatch(validate, /: write|github\.token/);
+  assert.match(publish, /needs: refresh-lists/);
+  assert.match(publish, /contents: write\n      actions: write\n      pull-requests: write/);
+  assert.match(publish, /needs\.refresh-lists\.outputs\.attempt/);
+  assert.match(publish, /persist-credentials: false/);
+  assert.doesNotMatch(publish, /npm |npx |issues: write/);
+  assert.match(alert, /needs: \[refresh-lists, publish-lists\]/);
+  assert.match(alert, /issues: write/);
+  assert.doesNotMatch(alert, /checkout@|contents: write|npm |npx /);
   assert.match(refreshJob, /id: brave_list_alert\n\s+if: always\(\) && github\.event_name == 'schedule'/);
-  assert.match(refreshJob, /BRAVE_LIST_JOB_STATUS: \$\{\{ job\.status \}\}/);
+  assert.match(refreshJob, /BRAVE_LIST_JOB_STATUS: \$\{\{ needs\.refresh-lists\.result == 'success' && needs\.publish-lists\.result \|\| 'failure' \}\}/);
   assert.match(refreshJob, /site-behavior-lab:brave-list-refresh/);
   assert.match(refreshJob, /This public issue intentionally contains only aggregate status/);
   assert.match(refreshJob, /actions\/runs\/\$\{GITHUB_RUN_ID\}/);
@@ -140,7 +151,7 @@ test("a proposal that never became a pull request keeps the repair issue open", 
   assert.ok(alertStep.length > 0, "the alert step must exist");
   assert.match(
     alertStep,
-    /PR_BLOCKED: \$\{\{ steps\.commit\.outputs\.pr_blocked \}\}/,
+    /PR_BLOCKED: \$\{\{ needs\.publish-lists\.outputs\.pr_blocked \}\}/,
     "the alert decision must read the blocked-PR output, not only job status"
   );
   assert.match(
@@ -180,4 +191,79 @@ test("the scheduled refresh does not queue behind the featured-scan writer group
   // Cancelling a refresh already in progress would abandon a pushed proposal
   // branch, so only the queueing behaviour changes.
   assert.match(concurrency, /cancel-in-progress: false/);
+});
+
+test("refresh publication uses the three data files, ignores forks and preserves edits to open proposals", t => {
+  const script = (header: string) => {
+    const block = workflow.split("- name: " + header)[1].split("\n      - name:")[0];
+    return block.split("run: |\n")[1].replace(/^          /gm, "");
+  };
+  const copy = script("Copy the three data files without executing the handoff");
+  const publish = script("Publish reviewed refresh proposal");
+  const root = mkdtempSync(path.join(tmpdir(), "sbl-lists-"));
+  t.after(() => removeFixtureTree(root));
+  const work = path.join(root, "work"), origin = path.join(root, "origin");
+  const data = path.join(root, "validated-lists"), branch = "automation/brave-list-refresh";
+  for (const dir of [work, data]) mkdirSync(path.join(dir, "lib/adblock-wasm"), { recursive: true });
+  mkdirSync(origin);
+  runFixtureGit(origin, ["init", "-q", "--bare"]);
+  initFixtureRepo(work);
+  const git = (...args: string[]) => runFixtureGit(work, args).trim();
+  const remote = () => runFixtureGit(origin, ["rev-parse", "refs/heads/" + branch]).trim();
+  git("checkout", "-q", "-b", "main");
+  const snapshot = (dir: string, content: string) => {
+    for (const file of ["lib/adblock-wasm/brave-default-filters.txt.gz",
+      "lib/adblock-wasm/brave-default-filters.meta.json", "THIRD_PARTY_INVENTORY.json"]) {
+      writeFileSync(path.join(dir, file), content);
+    }
+  };
+  snapshot(work, "base");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("remote", "add", "origin", origin);
+  git("push", "-q", "origin", "main");
+  writeFileSync(path.join(root, "gh"), `#!/bin/bash
+set -eu
+case "$1 $2" in
+  "api repos/"*) printf '%s' "$PAGES" ;;
+  "pr create") echo create ;;
+  "pr edit") echo "edit $3" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const pr = (owner: string, number: number) => ({
+    number, head: { repo: { full_name: owner + "/lab" }, ref: branch }, base: { ref: "main" }
+  });
+  const run = (value: string, ...numbers: number[]) => {
+    git("checkout", "-q", "main");
+    snapshot(data, value);
+    const env = gitFixtureEnv({
+      PATH: root + path.delimiter + process.env.PATH,
+      BASE_BRANCH: "main", RUNNER_TEMP: root, GITHUB_REPOSITORY_OWNER: "ours", GITHUB_REPOSITORY: "ours/lab",
+      PROPOSAL_BRANCH: branch, GITHUB_OUTPUT: path.join(root, "result"), ADOPTION_REQUIRED: "false",
+      PAGES: JSON.stringify([[pr("fork", 101), pr("another", 99)], numbers.map(n => pr("ours", n))])
+    });
+    return spawnSyncBounded("bash", ["-c", copy + "\n" + publish], { cwd: work, env, encoding: "utf8" });
+  };
+  const initial = run("one");
+  assert.equal(initial.status, 0, initial.stderr);
+  assert.match(initial.stdout, /^create$/m);
+  const first = remote();
+  const retry = run("two", 11);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.match(retry.stdout, /^edit 11$/m);
+  assert.notEqual(remote(), first);
+  writeFileSync(path.join(work, "identity"), "reviewed");
+  git("add", "identity");
+  git("commit", "-qm", "maintainer");
+  git("push", "-q", "origin", "HEAD:refs/heads/" + branch);
+  const reviewed = remote();
+  assert.notEqual(run("three", 11).status, 0);
+  assert.equal(remote(), reviewed);
+  assert.notEqual(run("four", 11, 12).status, 0);
+  assert.equal(remote(), reviewed);
+  const closed = run("five");
+  assert.equal(closed.status, 0, closed.stderr);
+  assert.match(closed.stdout, /^create$/m);
+  assert.equal(runFixtureGit(origin, ["show", "refs/heads/main:THIRD_PARTY_INVENTORY.json"]).trim(), "base");
 });

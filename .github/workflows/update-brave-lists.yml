@@ -50,6 +50,7 @@ jobs:
     name: Measurement freeze notice
     if: vars.SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE == '1'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Explain the withheld refresh
         run: |
@@ -65,19 +66,19 @@ jobs:
       github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
       vars.SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE != '1'
     runs-on: ubuntu-24.04
+    timeout-minutes: 100
     permissions:
-      contents: write
-      actions: write
-      issues: write
-      pull-requests: write
+      contents: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      adoption_required: ${{ steps.adoption.outputs.adoption_required }}
+      adoption_summary: ${{ steps.adoption.outputs.adoption_summary }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        # The unit suite reads commits from history, so this job checks out all
-        # of it. lib/ci-performance-contract.test.ts held every job that runs
-        # the suite to that until it was removed in commit 2bffb6d1.
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -167,22 +168,64 @@ jobs:
             printf '%s\n' "$ADOPTION_SUMMARY"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Remote list bytes are third-party measurement inputs. Validation may
-      # prepare a proposal, but it must never advance main or production without
-      # a human-reviewed PR. The proposal's push-event run is parked for manual
-      # approval; the following separate dispatch starts non-promoting branch
-      # validation, but cannot satisfy the PR's required checks or deploy.
+      - name: Hand off only the validated list snapshot and inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: brave-lists-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            lib/adblock-wasm/brave-default-filters.txt.gz
+            lib/adblock-wasm/brave-default-filters.meta.json
+            THIRD_PARTY_INVENTORY.json
+
+  publish-lists:
+    name: Propose the validated filter lists
+    needs: refresh-lists
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: write
+    outputs:
+      pr_blocked: ${{ steps.commit.outputs.pr_blocked }}
+    steps:
+      - name: Checkout the original revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the successful validation attempt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: brave-lists-${{ github.run_id }}-${{ needs.refresh-lists.outputs.attempt }}
+          path: ${{ runner.temp }}/validated-lists
+      - name: Copy the three data files without executing the handoff
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/validated-lists"
+          [[ -z "$(find "$root" -type l -print -quit)" ]]
+          [[ "$(find "$root" -type f | wc -l)" -eq 3 ]]
+          for file in lib/adblock-wasm/brave-default-filters.txt.gz lib/adblock-wasm/brave-default-filters.meta.json THIRD_PARTY_INVENTORY.json; do
+            [[ -f "$root/$file" && -s "$root/$file" && -f "$file" && ! -L "$file" ]]
+            install -m 0644 "$root/$file" "$file"
+          done
+
+      # The proposal needs human review. A separate dispatch cannot replace
+      # the pull request's required checks or promote the proposal.
       - name: Publish reviewed refresh proposal
         id: commit
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_BRANCH: ${{ github.event.repository.default_branch }}
           PROPOSAL_BRANCH: automation/brave-list-refresh
-          ADOPTION_REQUIRED: ${{ steps.adoption.outputs.adoption_required }}
-          ADOPTION_SUMMARY: ${{ steps.adoption.outputs.adoption_summary }}
+          ADOPTION_REQUIRED: ${{ needs.refresh-lists.outputs.adoption_required }}
+          ADOPTION_SUMMARY: ${{ needs.refresh-lists.outputs.adoption_summary }}
         run: |
           set -euo pipefail
           echo "proposed=false" >> "$GITHUB_OUTPUT"
+          [[ "$ADOPTION_REQUIRED" == true || "$ADOPTION_REQUIRED" == false ]]
           git config user.name "iAnonymous3000"
           git config user.email "32236127+iAnonymous3000@users.noreply.github.com"
           git add lib/adblock-wasm/brave-default-filters.txt.gz lib/adblock-wasm/brave-default-filters.meta.json THIRD_PARTY_INVENTORY.json
@@ -191,20 +234,44 @@ jobs:
             exit 0
           fi
 
+          # Filter by repository before counting. A fork can reuse this branch name.
+          pr_number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$PROPOSAL_BRANCH&per_page=100" \
+            --paginate --slurp | node -e '
+              const { GITHUB_REPOSITORY, PROPOSAL_BRANCH, BASE_BRANCH } = process.env;
+              const pages = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+              const ours = pages.flat().filter(pr =>
+                pr.head?.repo?.full_name === GITHUB_REPOSITORY && pr.head.ref === PROPOSAL_BRANCH);
+              if (ours.length > 1 || (ours.length && ours[0].base?.ref !== BASE_BRANCH)) {
+                throw new Error("Ambiguous Brave-list refresh PR or unexpected base");
+              }
+              console.log(ours.length === 0 ? "none" : ours[0].number);
+            ')
+          [[ "$pr_number" == none || "$pr_number" =~ ^[1-9][0-9]*$ ]]
+          proposal_git() {
+            git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' "$@"
+          }
           remote_oid=""
-          if git fetch origin "$PROPOSAL_BRANCH"; then
+          existing=$(proposal_git ls-remote --refs origin "refs/heads/$PROPOSAL_BRANCH")
+          if [[ -n "$existing" ]]; then
+            proposal_git fetch --quiet --no-tags origin "refs/heads/$PROPOSAL_BRANCH"
             remote_oid=$(git rev-parse FETCH_HEAD)
+            # Protect edits on an open proposal. A branch left behind by
+            # a squash merge has no open PR and can be refreshed normally.
+            if [[ "$pr_number" != none ]] && {
+              ! git merge-base --is-ancestor "$remote_oid^" HEAD ||
+              ! git diff --quiet "$remote_oid^" "$remote_oid" -- . \
+                ':(exclude)lib/adblock-wasm/brave-default-filters.txt.gz' \
+                ':(exclude)lib/adblock-wasm/brave-default-filters.meta.json' \
+                ':(exclude)THIRD_PARTY_INVENTORY.json'
+            }; then
+              echo "::error title=Review pending::Preserve the edits in PR #$pr_number before refreshing."
+              exit 1
+            fi
           fi
           git checkout -B "$PROPOSAL_BRANCH"
           git commit -m "Refresh the vendored Brave Shields default filter lists"
-
-          if [[ -n "$remote_oid" ]]; then
-            git push \
-              --force-with-lease="refs/heads/${PROPOSAL_BRANCH}:${remote_oid}" \
-              origin "HEAD:refs/heads/${PROPOSAL_BRANCH}"
-          else
-            git push origin "HEAD:refs/heads/${PROPOSAL_BRANCH}"
-          fi
+          proposal_git push --force-with-lease="refs/heads/${PROPOSAL_BRANCH}:${remote_oid}" \
+            origin "HEAD:refs/heads/${PROPOSAL_BRANCH}"
 
           proposal_body="$RUNNER_TEMP/brave-list-refresh-pr.md"
           if [[ "$ADOPTION_REQUIRED" == "true" ]]; then
@@ -221,7 +288,8 @@ jobs:
             '- The fetcher forbids redirects and non-approved hosts or paths.' \
             '- Every source and the combined ruleset are byte-capped and SHA-256 recorded.' \
             "$suite_line" \
-            "- Before merge, manually approve this automation proposal's parked push-event CI run; the pull request's required checks remain expected until that run executes." \
+            '- If CI needs approval, verify the proposal and approve its `pull_request` run. Check the final revision before merging.' \
+            '- The next refresh rebuilds this branch from main. Keep a separate copy of your edits. Resolve additions to an open proposal before refreshing.' \
             "- The separate non-promoting \`workflow_dispatch\` CI run validates this proposal branch but does not satisfy the pull request's required checks; trusted \`main\` CI runs only after merge." \
             > "$proposal_body"
 
@@ -238,14 +306,7 @@ jobs:
             } >> "$proposal_body"
           fi
 
-          pr_number=$(gh pr list \
-            --repo "$GITHUB_REPOSITORY" \
-            --state open \
-            --head "$PROPOSAL_BRANCH" \
-            --limit 2 \
-            --json number \
-            --jq 'if length > 1 then error("multiple open Brave-list refresh PRs") elif length == 1 then .[0].number else empty end')
-          if [[ -z "$pr_number" ]]; then
+          if [[ "$pr_number" == none ]]; then
             # The proposal branch is already pushed and every gate above passed,
             # so a refusal to OPEN the pull request must not discard a validated
             # refresh or report a working one as broken. Exactly one refusal is
@@ -283,22 +344,33 @@ jobs:
           echo "proposed=true" >> "$GITHUB_OUTPUT"
 
       - name: Trigger non-promoting CI on the proposal branch
-        # This workflow_dispatch run validates the branch but does not replace
-        # the parked push-event run that must be approved before merge.
+        # Branch validation cannot satisfy the pull request's required checks.
         if: steps.commit.outputs.proposed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PROPOSAL_BRANCH: automation/brave-list-refresh
         run: gh workflow run ci.yml --ref "$PROPOSAL_BRANCH"
 
+  refresh-alert:
+    name: Reconcile scheduled list refresh status
+    needs: [refresh-lists, publish-lists]
+    if: >-
+      always() && github.event_name == 'schedule' &&
+      vars.SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE != '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      contents: read
+    steps:
       - name: Prepare scheduled Brave-list refresh alert
         id: brave_list_alert
         if: always() && github.event_name == 'schedule'
         env:
-          BRAVE_LIST_JOB_STATUS: ${{ job.status }}
+          BRAVE_LIST_JOB_STATUS: ${{ needs.refresh-lists.result == 'success' && needs.publish-lists.result || 'failure' }}
           BRAVE_LIST_REPORT_FILE: ${{ runner.temp }}/brave-list-refresh.md
-          ADOPTION_REQUIRED: ${{ steps.adoption.outputs.adoption_required }}
-          PR_BLOCKED: ${{ steps.commit.outputs.pr_blocked }}
+          ADOPTION_REQUIRED: ${{ needs.refresh-lists.outputs.adoption_required }}
+          PR_BLOCKED: ${{ needs.publish-lists.outputs.pr_blocked }}
         run: |
           set -euo pipefail
 
@@ -450,12 +522,15 @@ jobs:
   toolchain-drift-check:
     name: Check measurement toolchain drift
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
