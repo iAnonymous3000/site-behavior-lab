@@ -666,15 +666,16 @@ Chromium and Playwright versions, the `adblock` engine version, the digest of
 the filter-list snapshot (`filterListsDigest`) and the digest of the v3 entity
 catalog in `lib/v3/entity-catalog.ts` (`entityCatalogDigest`), with the egress
 region, locale and timezone of the visit. This checkout pins Playwright
-1.66.1 with Chromium 161.0.8219.4 and Brave's `adblock` 0.13.7. Use the
-versions in each report when comparing visits across builds.
+1.66.1 with Chromium 161.0.8219.4 and Brave's `adblock` 0.13.11. The scanner groups
+domains with tldts 7.6.10. The filter engine uses its own suffix data.
+Use the versions in each report when comparing visits across builds.
 
 <details>
 <summary>Historical v1/v2 methodology</summary>
 
 Each r2 report records its own instrument. The Node compatibility code in this
 checkout uses the base methodology
-`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2`.
+`shields-request-context-v2-adblock-rust-0.13.11-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2`.
 The r2 producer extends the base with the phase-kernel, boundary-state,
 consent, resource-budget, proxy-traffic, service-worker-block,
 detector-accountability, service-role-taxonomy, GPC worker-application,

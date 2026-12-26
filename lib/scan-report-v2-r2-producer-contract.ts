@@ -554,9 +554,13 @@ const HISTORICAL_NODE_V36_METHODOLOGY = "shields-request-context-v2-adblock-rust
 const HISTORICAL_NODE_V36_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.6.8+node-evidence-policy-v1+r2-http-status-compat-v1";
 const HISTORICAL_NODE_V37_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
 
+const HISTORICAL_NODE_V39_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:cb72b53d117f52d37c8c77654d15465d6d0f4d365b9388d182507c09e69f1862+tldts@7.6.8+node-evidence-policy-v1+r2-http-status-compat-v1";
+const HISTORICAL_NODE_V39_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
+
 export const HISTORICAL_NODE_R2_V4_METHODOLOGIES_BY_NORMALIZATION: Readonly<
   Record<string, readonly string[]>
 > = Object.freeze({
+  [HISTORICAL_NODE_V39_NORMALIZATION]: Object.freeze([HISTORICAL_NODE_V39_METHODOLOGY]),
   [HISTORICAL_NODE_V36_NORMALIZATION]: Object.freeze([
     HISTORICAL_NODE_V36_METHODOLOGY, HISTORICAL_NODE_V37_METHODOLOGY
   ]),
@@ -2237,8 +2241,6 @@ const HISTORICAL_NODE_V29_FIELDS: NodeTupleFields = Object.freeze({
 
 // Retain the exact pre-refresh producer. Future live detector or catalog
 // revisions must not widen what these downloaded files can claim.
-const HISTORICAL_NODE_V39_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:cb72b53d117f52d37c8c77654d15465d6d0f4d365b9388d182507c09e69f1862+tldts@7.6.8+node-evidence-policy-v1+r2-http-status-compat-v1";
-const HISTORICAL_NODE_V39_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
 const HISTORICAL_NODE_V30_FIELDS: NodeTupleFields = Object.freeze({
   ...HISTORICAL_NODE_V29_FIELDS,
   detectorRegistry: Object.freeze({
@@ -2298,30 +2300,16 @@ function nodeTuple(
   });
 }
 
-// The first Chromium 161 producer still used the v28 alias matcher.
-const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
-  String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V37_METHODOLOGY ||
-  String(NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION) !== HISTORICAL_NODE_V36_NORMALIZATION ||
-  canonicalJson(ACTIVE_NODE_FIELDS) !== canonicalJson(HISTORICAL_NODE_V29_FIELDS);
-
-const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT
-  ? Object.freeze([
-      nodeTuple(
-        "node-v39-observation-active-no-adblock",
-        NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
-        NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
-        ACTIVE_NODE_FIELDS,
-        null
-      ),
-      nodeTuple(
-        "node-v39-observation-active-lists-2026-12-21",
-        NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
-        NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
-        ACTIVE_NODE_FIELDS,
-        NODE_R2_CURRENT_ADBLOCK_IDENTITY
-      )
-    ])
-  : Object.freeze([]);
+const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = Object.freeze([
+  nodeTuple("node-v40-active-lists-2026-12-21",
+    NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION, NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
+    ACTIVE_NODE_FIELDS, NODE_R2_CURRENT_ADBLOCK_IDENTITY
+  ),
+  nodeTuple("node-v40-active-no-adblock",
+    NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION, NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
+    ACTIVE_NODE_FIELDS, null
+  )
+]);
 
 /**
  * Exact, immutable wire producer rows. Every entry names one complete accepted
@@ -3041,6 +3029,18 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
     HISTORICAL_NODE_V39_NORMALIZATION, HISTORICAL_NODE_V39_METHODOLOGY,
     HISTORICAL_NODE_V30_FIELDS, HISTORICAL_R2_LISTS_2026_12_17_ADBLOCK_0_13_7_IDENTITY
   ),
+  nodeTuple("node-v39-observation-active-no-adblock",
+    HISTORICAL_NODE_V39_NORMALIZATION, HISTORICAL_NODE_V39_METHODOLOGY,
+    HISTORICAL_NODE_V30_FIELDS, null
+  ),
+  nodeTuple("node-v39-observation-active-lists-2026-12-21",
+    HISTORICAL_NODE_V39_NORMALIZATION, HISTORICAL_NODE_V39_METHODOLOGY,
+    HISTORICAL_NODE_V30_FIELDS, Object.freeze({
+      source: "Brave default ad-block lists", lists: 31, fetchedAt: "2026-12-21T15:39:18.004Z",
+      manifestDigest: "767196b5ff81f02a7c62ee0359a35180bd5da45717aa996818e2c9b461bce0c4",
+      engineVersion: "adblock-rust-0.13.7"
+    })
+  ),
   ...ACTIVE_NODE_TUPLES
 ]);
 
@@ -3185,7 +3185,11 @@ export const PAGEGRAPH_R2_PRODUCER_TUPLES: readonly PageGraphR2ProducerTuple[] =
     "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.6.8+pagegraph-request-evidence-v1+r2-http-status-compat-v1",
     HISTORICAL_R2_2026_08_TRACKER_CATALOG
   ),
-  pageGraphTuple("pagegraph-v4-observation-active", PAGEGRAPH_R2_NORMALIZATION_VERSION, ACTIVE_TRACKER_CATALOG, {
+  pageGraphTuple("pagegraph-v4-observation-active",
+    "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:cb72b53d117f52d37c8c77654d15465d6d0f4d365b9388d182507c09e69f1862+tldts@7.6.8+pagegraph-request-evidence-v2+r2-http-status-compat-v1",
+    HISTORICAL_NODE_V30_FIELDS.trackerCatalog
+  ),
+  pageGraphTuple("pagegraph-v4-tldts7610-active", PAGEGRAPH_R2_NORMALIZATION_VERSION, ACTIVE_TRACKER_CATALOG, {
     methodologyVersion: PAGEGRAPH_R2_METHODOLOGY_VERSION,
     publicLimits: PAGEGRAPH_R2_PUBLIC_LIMITS,
     detectorRegistry: PAGEGRAPH_REGISTRY,

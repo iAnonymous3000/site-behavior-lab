@@ -7,11 +7,11 @@
   "inputs": {
     "packageLock": {
       "path": "package-lock.json",
-      "sha256": "0f5044de35ae17d015adba5c03d2a0f9a26034a946adcc5afbbf09ba3d9e06e5"
+      "sha256": "61f512fbd88a874c223ec08f044a7853fd8dc87b2d2c90f39a302cb9a25ce55e"
     },
     "cargoLock": {
       "path": "tools/adblock-wasm/Cargo.lock",
-      "sha256": "fe2ec1f3308806ee7cc8154147d495abf9578675c34b4850de14eeb3e184b88a"
+      "sha256": "7bdc717465c2d239c2ef56e1ee44b85ca32c8311928fb13511af7ee4567aaa8d"
     },
     "cargoManifest": {
       "path": "tools/adblock-wasm/Cargo.toml",
@@ -2715,25 +2715,25 @@
     },
     {
       "name": "tldts",
-      "version": "7.6.8",
+      "version": "7.6.10",
       "lockPath": "node_modules/tldts",
       "license": "MIT",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/tldts/-/tldts-7.6.8.tgz",
-      "integrity": "sha512-ThrKz/7EJkhuYCHG89H9uWdrC22NGdmCVe741AiKpOTqVak56tpcx5U6GZGVS91tpOeuyNkrmlbuV5PumPgNdg==",
+      "resolved": "https://registry.npmjs.org/tldts/-/tldts-7.6.10.tgz",
+      "integrity": "sha512-wtF8fVtodOhD/V/JmDIE9HrE1y6tTaLWlCQXHiJ3C7dMEMQqd6QPVMnY4zHlYaLwHZ27vrNSMkb2HAGgPobH7Q==",
       "developmentOnly": false,
       "optional": false
     },
     {
       "name": "tldts-core",
-      "version": "7.6.8",
+      "version": "7.6.10",
       "lockPath": "node_modules/tldts-core",
       "license": "MIT",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/tldts-core/-/tldts-core-7.6.8.tgz",
-      "integrity": "sha512-CChhaCa8RBvOIB7nSEntIWHyh9OBUr0ZrrBEDRhBf8BqCeXqzZcDQMEArtwdMRPrgWNXNMburI7RbkPnrcaKQg==",
+      "resolved": "https://registry.npmjs.org/tldts-core/-/tldts-core-7.6.10.tgz",
+      "integrity": "sha512-vzgx1/xfJPXPeq9CsQn1iWvAAlwRiMuy62EXUNo8Sxgb5T2BHKhSt0uFLmx0OCTIECZS5qwaRz1IdolM4UneRA==",
       "developmentOnly": false,
       "optional": false
     },
@@ -2969,10 +2969,10 @@
   "cargo": [
     {
       "name": "adblock",
-      "version": "0.13.7",
+      "version": "0.13.11",
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "6c8c9cc951cbdcb3a8687dc2d604e8faa1cec36adadb119ff90ee005b594c7e3",
+      "checksum": "077325d1b404c72c591c405af2df106a2c293f1d85cf896cfaa87b4f6beb5182",
       "lockfiles": [
         "tools/adblock-wasm/Cargo.lock"
       ],

@@ -1,2 +1,2 @@
-// December 21 filter snapshot. Keep older list measurements separate.
-export const SCANNER_V3_VERSION = "sbl-v3.35.0";
+// adblock-rust 0.13.11 and tldts 7.6.10. Preserve the prior filter snapshot.
+export const SCANNER_V3_VERSION = "sbl-v3.36.0";
