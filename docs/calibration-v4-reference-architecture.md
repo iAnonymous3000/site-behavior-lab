@@ -1,6 +1,9 @@
 # The v4 side-separated reference architecture
 
-> **Removed workflow.** `.github/workflows/calibration-v4-pilot-commitment.yml`, the pilot's commitment producer named below, was deleted in commit `2bffb6d1` and has not been restored.
+> **Hosted validation pending.** The [manual producer](../.github/workflows/calibration-v4-pilot-commitment.yml)
+> requires an approved destination definition, new frame and reviewed first
+> round. The [runbook](calibration-pilot-runbook.md) records why the
+> earlier study remains stopped.
 
 ## Adopted
 
@@ -123,7 +126,7 @@ adopted, with the custody machinery REUSED rather than restated:
   workflow it accepts as an explicit `expectedWorkflowPath` that defaults to
   v3. The pilot's `npm run calibration:v4-fetch-commitments` passes the
   pilot workflow, `.github/workflows/calibration-v4-pilot-commitment.yml`
-  (removed in commit `2bffb6d1`), so
+  as the expected path, so
   a v3 record cannot pass as a pilot record or the reverse;
   `revealAuthenticatedV4LabelBatches` composes the custody rules
   EXTRACTED from the v3 assembly (roster custody record, commitment-set
@@ -202,11 +205,9 @@ the deep design digests.
   unpadded reviewer batch) -> hosted commitments -> close
   (`calibration:v4-pilot-close`) -> commit the authorization -> reveal ->
   size. The ceremony suite executes that pipeline end to end by spawn, with
-  commitment records the test constructs. Commit `2bffb6d1` removed the
-  pilot commitment workflow. A pilot cannot pass hosted commitment until
-  that step is restored (issue #229). The
-  [runbook](calibration-pilot-runbook.md) preserves the later steps as a
-  record of the procedure. Mutation obligations were re-run for the batch-shape change
+  commitment records the test constructs. The first real dispatch and
+  authenticated retrieval remain outstanding (issue #229). Follow the
+  [runbook](calibration-pilot-runbook.md) for the required evidence. Mutation obligations were re-run for the batch-shape change
 and the new surface: task digest deleted, seal-validation deleted,
 chronology deleted, uniqueness deleted, roster-equality made vacuous, key
 read before custody, content binding weakened to shape, evidence

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Mint ONE authenticated ciphertext commitment for the v4 prevalence pilot.
- * The hosted producer was removed in 2bffb6d1. This contract remains
- * executable in controlled fixtures. A local run cannot authenticate a dispatch.
+ * The manual workflow verifies the approved study and carrier before this
+ * producer runs. A local run cannot authenticate a dispatch.
  *
  * WHY A SEPARATE PRODUCER. The v3 builder demands a preregistration.json and
  * frame.json that a pilot carrier cannot have: a pilot has a frame-tasks
@@ -174,7 +174,12 @@ try {
   if (!sourceBlob.equals(Buffer.from(sourceBytes, "utf8"))) {
     fail("the sealed envelope blob must be UTF-8");
   }
-  envelopeValue = JSON.parse(sourceBytes);
+  try {
+    envelopeValue = JSON.parse(sourceBytes);
+  } catch {
+    // Parser errors can include excerpts of a mistakenly supplied private file.
+    fail("the sealed envelope must be valid JSON");
+  }
   if (sourceBytes !== canonicalPrettyJson(envelopeValue)) {
     fail("the sealed envelope must be canonical serialized JSON");
   }

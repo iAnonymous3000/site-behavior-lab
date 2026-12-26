@@ -1,6 +1,10 @@
 # CNAME prevalence-pilot runbook
 
-> **Removed workflow.** `.github/workflows/calibration-v4-pilot-commitment.yml` was deleted in commit `2bffb6d1` and has not been restored. The commitment step below that dispatches it cannot run until it is. Issue #229 tracks this.
+> **Collection remains stopped.** The [manual producer](../.github/workflows/calibration-v4-pilot-commitment.yml)
+> is available for a future approved study. Neither historical pilot qualifies.
+> [Issue 229](https://github.com/iAnonymous3000/site-behavior-lab/issues/229)
+> remains open until the first real commitment and authenticated retrieval
+> have been verified.
 
 ## Reference input under review, December 2026
 
@@ -26,8 +30,43 @@ and the disposition SHA-256 is
 `5a1cfc73456126be3d815c517f15b3aff2fb52e582bc1eaa64ed73b335e869c0`.
 Both await [named human review](calibration-censoring-policy-decision.md).
 A future run needs approved inputs, a new study and frame, and resolution
-of the collection and workflow holds below. The October identifiers and
-commands are retained for historical interpretation only.
+of the collection hold below. The October identifiers and commands
+are retained for historical interpretation only.
+
+### Before inviting reviewers
+
+Approve the exact new policy and disposition through the human decision
+process. Select and record an authorized collection revision, derive a new
+disjoint universe with current development exclusions and retain the
+preregistration and permissions privately where appropriate. Complete the
+first round before seeing any pilot labels. Keep the candidate file and
+round outside the repository.
+
+From that study's checkout, run the following offline with the new pilot ID
+and two private file paths. Save the output in a new file. Never overwrite a
+previous receipt.
+
+```sh
+node scripts/calibration-v4-pilot-preflight.mjs --prepare "$PILOT_ID" "$POOL" "$ROUND_ONE"
+```
+
+Compare the inputs, digest, lost rows, valid-load ceiling and all possible
+present counts against the [design](reliability-sweep-cluster-design.md).
+Record the dated result there and commit the reviewed aggregate as
+`calibration/<pilot-id>/round-one-ceiling.json` on main. An empty band
+stops the study. Keep all sites, observations, reviewer assignments and
+unsealed worksheets out of that aggregate. A second operator can rerun
+the derivation privately and compare bytes. The public check cannot prove
+the completeness or origin of unshared files.
+
+The manual workflow checks the pinned destination policy, named approval,
+published aggregate, collection revision and carrier on the exact main
+commit. It recomputes the band and rebuilds the frame before reading
+the reviewer commit as data. The reviewer branch is never checked out.
+It accepts one sealed submission for either role per run. The close step
+still needs two independent reviewers and a different blind tiebreaker.
+Verify role separation, authorization and key custody before dispatch.
+Workflow success alone establishes none of those facts.
 
 ## Restarted study (2026-10): this identity supersedes the 2026-08 one
 
@@ -215,8 +254,8 @@ which code the derivation claims: the code as it stood at K.
 
 **Run the carrier check manually** with full history and a current
 `origin/main` before requesting review of F and again before dispatch.
-Commit `2bffb6d1` removed the full carrier check from CI. The calibration
-suite checks the checkout for missing frame and carrier files. It cannot
+The manual workflow repeats this check against its exact main revision.
+Routine CI checks the checkout for missing frame and carrier files. It cannot
 establish that K landed or that K reproduces the committed frame. Run
 `npm run calibration:pilot-carrier-gate` to check all frozen pilots and
 their later artifacts. A result of `no committed pilot frames` means that
@@ -372,8 +411,7 @@ HARs and decision files private after reveal as well.
 A sealed envelope on a reviewer's machine is not evidence yet. Each reviewer
 turns theirs into one authenticated commitment by dispatching the hosted
 `Calibration v4 Pilot Commitment` workflow
-(.github/workflows/calibration-v4-pilot-commitment.yml, removed in commit
-`2bffb6d1`) themselves, signed in
+(`.github/workflows/calibration-v4-pilot-commitment.yml`) themselves, signed in
 as the login they sealed under. The workflow reads the frame, its tasks,
 `pilot-carrier.txt`, the sealing public key, and the approval from main as it
 stands at dispatch, never from the reviewer's commit. The reviewer's commit
@@ -389,8 +427,9 @@ repository, so a commit that exists only in a fork cannot be found.
 Dispatching needs write access to the repository, and so does the push. Then
 dispatch from main:
 
-The workflow below was removed in commit `2bffb6d1`, so this dispatch no
-longer runs; the commands are kept as the record of the procedure.
+Only use the new approved pilot ID. Both historical studies are refused.
+The source branch and its filenames are public. Commit only the sealed
+envelope, using the generic filename below.
 
 ```bash
 git switch -c pilot-envelope-<their-github-login>
@@ -399,7 +438,7 @@ git commit -m "Seal one pilot label batch"
 git push origin HEAD
 gh workflow run calibration-v4-pilot-commitment.yml --ref main \
   -f role=labeler \
-  -f study_id=cname-uncloaking-2026-10-prevalence-pilot \
+  -f study_id="$PILOT_ID" \
   -f source_ref="$(git rev-parse HEAD)" \
   -f source_path=sealed-envelope.json
 ```

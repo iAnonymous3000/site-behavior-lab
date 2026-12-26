@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { derivePilotCeiling, checkPilotCeiling } from "./calibration-v4-pilot-preflight.mjs";
+import { canonicalPrettyJson, sha256Hex } from "./calibration-study-lib.mjs";
 import {
   bareLoadOutcome,
   EXPECTED_EVIDENCE_FAMILIES,
@@ -582,4 +584,54 @@ test("the receipt validator reconstructs, so a tampered receipt cannot reach the
   assert.throws(() => canonical(gutted), /do not reconstruct/);
   // A smuggled top-level field is refused.
   assert.throws(() => canonical({ ...receipt, note: "trust me" }), /unexpected field "note"/);
+});
+
+test("the pilot ceiling uses a complete private first round and publishes aggregate bindings only", () => {
+  const base = "cname-uncloaking-closed-test";
+  const studyId = base + "-prevalence-pilot";
+  const sites = (n, group) => Array.from({ length: n }, (_, i) => {
+    const caseId = group + i + ".example";
+    return { caseId, url: "https://" + caseId + "/" };
+  });
+  const candidates = sites(1127, "pool");
+  const candidateBytes = canonicalPrettyJson({ studyId: base, candidates });
+  const pilotBytes = canonicalPrettyJson({ studyId, candidates: sites(100, "pilot") });
+  const universe = {
+    studyId: base, kind: "site-behavior-calibration-candidate-universe", version: 4,
+    poolSize: 1127, pilotSize: 100, pilotDisjointFromPool: true, partition: { frameSize: 1227 },
+    candidateSetSha256: sha256Hex(candidateBytes), pilotSetSha256: sha256Hex(pilotBytes),
+    exclusionListSha256: "d".repeat(64), excludedDomains: []
+  };
+  const observedAt = "2026-12-20T01:00:00.000Z";
+  const round = buildPassArtifact({
+    studyId: base, pass: 1, candidateSetDigest: universe.candidateSetSha256,
+    measurementCondition: CONDITION, identity: IDENTITY,
+    outcomes: candidates.map(({ caseId }, i) => i === 0
+      ? unmeasuredOutcome(caseId, "report-redaction-unstable", { pass: 1, observedAt })
+      : soundOutcome(caseId, 1, observedAt))
+  });
+  const inputs = { studyId, universe, pilotBytes, candidateBytes, roundBytes: canonicalPrettyJson(round) };
+  const result = derivePilotCeiling(inputs);
+  assert.equal(result.ceiling, 1126);
+  assert.equal(result.lost, 1);
+  assert.deepEqual(result.feasiblePresentCounts, Array.from({ length: 65 }, (_, i) => i + 18));
+  const receiptBytes = canonicalPrettyJson(result);
+  assert.doesNotMatch(receiptBytes, /\.example|test-egress|runnerLabel|observedAt/);
+  assert.deepEqual(checkPilotCeiling({ ...inputs, receiptBytes }), result);
+  for (const patch of [
+    { feasiblePresentCounts: [1] }, { lost: 2 }, { roundSha256: "bad" },
+    { ceiling: 0, feasiblePresentCounts: [] }, { candidateSetSha256: "e".repeat(64) }, { more: "unknown" }
+  ]) {
+    assert.throws(() => checkPilotCeiling({ ...inputs, receiptBytes: canonicalPrettyJson({ ...result, ...patch }) }));
+  }
+  const overlap = pilotBytes.replaceAll("pilot0.example", "pool0.example");
+  for (const patch of [
+    { studyId: "cname-uncloaking-2026-10-prevalence-pilot", universe: { ...universe, studyId: "cname-uncloaking-2026-10" } },
+    { roundBytes: canonicalPrettyJson({ ...round, outcomes: round.outcomes.slice(1) }) },
+    { roundBytes: canonicalPrettyJson({ ...round, measurementCondition: { ...CONDITION, gpcEnabled: true } }) },
+    { roundBytes: inputs.roundBytes.replaceAll("pool0.example", "unseen.example") },
+    { candidateBytes: candidateBytes + " " },
+    { pilotBytes: overlap, universe: { ...universe, pilotSetSha256: sha256Hex(overlap) } },
+    { universe: { ...universe, excludedDomains: ["pool0.example"] } }
+  ]) assert.throws(() => derivePilotCeiling({ ...inputs, ...patch }));
 });

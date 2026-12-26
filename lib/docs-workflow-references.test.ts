@@ -30,7 +30,6 @@ const REMOVED_WORKFLOWS: Readonly<Record<string, string>> = {
   "calibration-label-batch.yml": "2bffb6d1",
   "calibration-label-roster.yml": "2bffb6d1",
   "calibration-study.yml": "2bffb6d1",
-  "calibration-v4-pilot-commitment.yml": "2bffb6d1",
   "dependabot-bookkeeping.yml": "2bffb6d1",
   "durable-soak-exercises.yml": "2bffb6d1",
   "durable-soak-monitor.yml": "2bffb6d1",
