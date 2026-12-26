@@ -7,6 +7,7 @@ export { beacon };
 import { CONDITION, response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Purpose } from "./discovery";
+import { directRefusal } from "./record";
 import type { Case, Initiator, Visit } from "./record";
 import { hasPartialFields, hasNetworkAccounting } from "./protocol";
 import { chooseControls, schedule, type VisitStep } from "./schedule";
@@ -28,7 +29,7 @@ export const STOP: Record<Case["stop"], string> = {
 };
 
 export function condition(file: Case, mode: Variant) {
-  if (chooseControls(file.discovery).settings?.visit.control === "reject-all") {
+  if (directRefusal(chooseControls(file.discovery).settings?.visit.control)) {
     if (mode === "analytics-off") return "Reject all";
     if (mode === "gpc-analytics-off") return "GPC then reject all";
     if (mode === "withdraw") return "Reject all after a prior visit";

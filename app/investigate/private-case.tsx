@@ -96,6 +96,7 @@ const NoticeMatch = memo(function NoticeMatch({ study, document, copy }: { study
     const review = snapshotReview(study.bundle, document, copy);
     return <p>Document D{document} · <bdi>{review.path}</bdi>. {review.explanation}
       {review.clauses.length > 0 && " Matching passages · " + review.clauses.join(", ") + "."}
+      {review.context.length > 0 && " Withheld passages and context found · " + review.context.join(", ") + "."}
       {review.stated && " Copy says " + review.stated.label + " " + review.stated.day + "."}</p>;
   } catch {
     return <p>Check the document and pasted text. {hiddenNotice}</p>;

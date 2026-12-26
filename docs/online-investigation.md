@@ -210,6 +210,24 @@ chain, rejects queries and keeps both paths. The redirected visit stays
 out of traffic comparisons. Testing a choice requires a new direct visit
 and a fresh match for the control. A rejected route stays untested.
 
+Version 8 can distinguish a statement about Google Tag Manager from
+one about Google Analytics. A container requires a recognized container
+script route, identifier shape and response. A GA4 event is a separate
+observation. A statement that a site ignores Do Not Track gets a
+descriptive comparison, never a conclusion about server processing.
+
+For identified, complete notices, version 8 also shows selected sentences
+withheld from comparison. Each must match the same narrow grammar when
+read alone. Repeated wording, competing statements about a named product,
+scope or exception language, examples and earlier versions can change its
+meaning. The reader checks the sentence's own normalized block and two
+blocks on each side for selected cues. It can miss distant or differently
+worded exceptions, and unrelated nearby language can trigger review.
+The evidence preserves the matched sentence, a fixed reason and block
+numbers and digests. Surrounding text stays out of the study. Check both
+blocks against a separate dated copy. A match establishes text agreement
+only. It cannot identify the author or prove which policy applied.
+
 Several steps can be absent. A refusal test needs a clear negative choice.
 The current adapters handle selected top-level reject buttons, simple
 paired cookie radios and explicit telemetry buttons. They check control
@@ -217,7 +235,17 @@ text, context and form shape again before acting. They use simulated DOM
 activation. A site can ignore it. Other settings may remain at their
 existing defaults. These checks never deliberately choose acceptance,
 type personal data, sign in, click checkout or try to defeat a challenge.
-Embedded, nested, localized or unusual controls may need a separate study.
+With version 8 the same opt-in can test a visible pair of explicit
+accept and reject buttons in a single direct HTTPS frame on the same
+origin at a recognized consent path, or an open web component. It
+activates only the refusal. The scanner rechecks the surface, form
+boundaries, visibility, competing controls and labels at the point of
+activation. It does not open a settings menu or act across origins.
+The frame path is transient. Discovery and the choice must match.
+A cookie transition and a fresh document are separate checks.
+Cross-origin frames, nested dialogs, closed roots, delayed or unusual
+controls may need a separate study. A possible control left untouched
+does not establish whether a visitor would see a choice.
 The browser blocks a choice that reloads or navigates away from the page.
 It cannot verify that choice or infer that a refusal failed.
 The scroll check moves the top-level window only. Nested panels can stay

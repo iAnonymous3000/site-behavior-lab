@@ -32,10 +32,13 @@ export function snapshotReview(bundle: Bundle, document: number, raw: string) {
   const sha256 = bytesHash(normalized);
   const blocks = new Set(normalized.split("\n").map(bytesHash));
   const clauses = item.visit.detail?.clauses.filter(c => blocks.has(c.sha256) || c.sha256 === sha256) ?? [];
+  // Requiring both digests avoids crediting a copy stripped of the
+  // exception that made the original claim unsafe to compare.
+  const context = notice.withheld?.filter(h => blocks.has(h.passage.sha256) && blocks.has(h.context.sha256)) ?? [];
   const match = !notice.truncated && sha256 === notice.sha256 ? "normalized" :
-    clauses.length ? "passage" : "unmatched";
+    clauses.length || context.length ? "passage" : "unmatched";
   const explanation = match === "normalized" ? "The normalized text matches the recorded document digest." :
     match === "passage" ? "Only specific passage digests match. The rest of this copy is unverified." :
     "No digest match. Preserve this as a separate copy. It cannot establish what the scanner saw.";
-  return { path: item.path, match, explanation, clauses: clauses.map(c => c.kind), stated: statedDate(normalized), sha256 };
+  return { path: item.path, match, explanation, context: context.map(c => c.statement.kind), clauses: clauses.map(c => c.kind), stated: statedDate(normalized), sha256 };
 }

@@ -94,6 +94,24 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
   switch (kind) {
     case "dnt-ads": return adSignalTest(rows, host, "dnt");
     case "gpc-ads": return adSignalTest(rows, host, "gpc");
+    case "tag-manager-use":
+    case "no-tag-manager": {
+      const manager = flowMetric(entry, f => !f.via && f.route === "tag-manager");
+      const ga = qualifying(entry, (_, r) => r.kind === "ga4");
+      return compare("Successful Tag Manager container responses on the homepage · " + ratio(manager) +
+        ". Separately, GA4 responses in any context · " + ratio(ga) + ".",
+        [["Tag Manager container", manager], ["GA4 responses", ga]],
+        "A shared script host or an Analytics tag alone cannot establish a container load. A container response cannot identify which tags executed.",
+        "Review the container version, active triggers and the pages covered by the statement.",
+        kind === "no-tag-manager" && repeated(manager) && every(manager));
+    }
+    case "dnt-unsupported": {
+      const a = collection(entry), b = collection(dnt);
+      return compare("Visits with a recognized collection response by default · " + ratio(a) +
+        ". With Do Not Track · " + ratio(b) + ".", [["Default", a], ["Do Not Track", b]],
+        "Variation between visits cannot establish how a server handles this signal. Global Privacy Control is a separate setting.",
+        "Check the delivered headers and the server rules for each signal.");
+    }
     case "no-google-analytics": {
       const ga = qualifying(entry, (_, r) => r.kind === "ga4" && r.owner !== "frame", true);
       const embedded = qualifying(entry, (_, r) => r.kind === "ga4" && r.owner === "frame");
@@ -197,6 +215,7 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
       "A vendor may act under a service contract.", "Check the data use terms and recipient contracts in force on the study date.");
     case "retention": return records("Server retention is unknown.", "A browser expiration date measures a different lifetime.",
       "Request the retention schedule, deletion settings and audit record for this data category.");
+    case "google-analytics-use":
     case "analytics-use":
     case "ad-use": {
       const adsClaim = kind === "ad-use";

@@ -151,7 +151,8 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
  * available, never by searching page text or a quoted statement. */
 export function alternative(line: BriefLine) {
   if (!line.pointers.length || line.pointers[0] === "/evidence/stop") return "A missing control or an interrupted visit can hide activity.";
-  if (line.id === "statement" || line.id === "check" || line.id.startsWith("statement-") || line.id.startsWith("service-")) {
+  if (line.id.startsWith("unattributed-")) return "A worker could send this request independently of the main page.";
+  if (line.id.startsWith("scope-") || line.id === "statement" || line.id === "check" || line.id.startsWith("statement-") || line.id.startsWith("service-")) {
     return "The clause may apply to another product, location or purpose. A linked document could narrow its scope.";
   }
   if (line.id === "data") return "An apparent personal field may carry a placeholder or synthetic value.";

@@ -3,6 +3,7 @@ import { isTrackingServiceCategoryV3 } from "../schema";
 import { ROUTE } from "./flow-findings";
 import { at, noticeCoverage, type Reference, type Sample } from "./observations";
 import { policyResults } from "./policy-results";
+import { explainScope } from "./notice";
 import { ambiguous } from "./notice-names";
 import { supporting, type Route } from "./review";
 
@@ -83,8 +84,12 @@ export function disclosures(rows: Sample[], host: string) {
         ...(!found.length && !uncertain ? topics.map(d => d.path + "/notice/topics") : [])]
     };
   });
+  const withheld = docs.flatMap(sample => (sample.visit!.notice?.withheld ?? []).map((item, index) => ({
+    ...item, sample, id: sample.id + ".W" + (index + 1), reasonText: explainScope(item.reason),
+    pointer: sample.path + "/notice/withheld/" + index
+  })));
   return {
-    statements: policyResults(rows, host), noticeFound: docs.some(s => !linked(s)), mentioned, services,
+    withheld, statements: policyResults(rows, host), noticeFound: docs.some(s => !linked(s)), mentioned, services,
 
     unmatched: comparable ? services.filter(s => !s.uncertain && !mentioned.includes(s.name)).map(s => s.name) : []
   };

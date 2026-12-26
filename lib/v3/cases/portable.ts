@@ -65,6 +65,23 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
       id: "statement-" + d.id, question: (d.identified ? "Identified notice" : "Other page text") + " · " + d.task + " · “" + d.quote + "”",
       answer: d.answer, limit: d.limit, next: d.next, pointers: [d.pointer, ...cited(d.observations)]
     });
+    for (const d of source.withheld) questions.push({
+      id: "scope-" + d.id, question: "Why was “" + d.statement.quote + "” withheld?",
+      answer: d.reasonText + " Check blocks " + d.passage.block + " and " + d.context.block + " in " + d.sample.id + ".",
+      limit: "No automatic comparison. A sentence can change meaning in context.",
+      next: "Verify the surrounding text against the dated notice.", pointers: [d.pointer]
+    });
+    // The v1 trace enum cannot encode an unknown owner. Keep the
+    // observation, limits and exact pointers in the cited questions.
+    for (const t of paths) if (t.owner === "unattributed") questions.push({
+      id: "unattributed-" + t.visit + "-" + t.position,
+      question: "What did the browser record at " + t.visit + " request " + t.position + "?",
+      answer: t.method + " to " + t.destination + " at " + t.started + " ms · " + t.delivery +
+        (t.status === null ? "" : " · HTTP " + t.status) + " · " + (t.format ?? t.route ?? "unknown format") +
+        (t.events.length ? " · " + t.events.join(", ") : ""),
+      limit: (t.usable ? "" : "Inconclusive visit. ") + "The sender may be a page or a worker. No exact attribution is available.",
+      next: "Check the recorded response and coverage in the original visit.", pointers: t.pointers
+    });
     for (const d of source.services) questions.push({
       id: "service-" + questions.length, question: "Did a notice name " + d.name + "?",
       answer: d.answer, limit: "Aliases, exclusions and linked documents may change the reading.",
@@ -84,7 +101,7 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
     questions: questions.map(q => ({ ...q, alternative: alternative(q), ...pointers(q.pointers.length ? q.pointers : ["/evidence/stop"]) })),
     // Findings v1 has a closed trace schema. Report incomplete fields in
     // checks, with the affected visit IDs, and cite the original beacon row.
-    traces: paths.map(({ partialFields: _, ...trace }) => trace), next: include ? analysis.actions : [],
+    traces: paths.filter(t => t.owner !== "unattributed").map(({ partialFields: _, ...trace }) => trace), next: include ? analysis.actions : [],
     statements: include ? source.statements.map(d => ({
       id: "statement-" + d.id, kind: d.kind, quote: d.quote, task: d.task,
       document: d.sample.id, identified: d.identified, review: d.review,

@@ -8,6 +8,7 @@ import { collectionEvidence } from "./collection";
 import { requestCoverageGap } from "./coverage";
 import { collection as activity, complete, condition, count, every, ratio, type Comparison, type Reference, type Sample } from "./observations";
 import { LEGACY_VERSION } from "./protocol";
+import { directRefusal } from "./record";
 import type { Case, Visit } from "./record";
 import { chooseControls } from "./schedule";
 
@@ -31,7 +32,7 @@ const state = (v: Visit) => v.detail ? v.detail.confirmedMode : v.observed.after
 const code = (r: JourneyRequest) => r.gcs + "/" + Number(r.npa);
 
 function actionLabel(file: Case, mode: Variant) {
-  const reject = chooseControls(file.discovery).settings?.visit.control === "reject-all";
+  const reject = directRefusal(chooseControls(file.discovery).settings?.visit.control);
   const action = reject ? "rejecting all" : "turning off Analytics";
   if (mode === "withdraw") return action + " following an earlier visit";
   if (mode === "preference-off") return "turning off Preference alone";

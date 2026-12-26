@@ -109,7 +109,7 @@ export function coverage(file: Case, all: Sample[]) {
   function control(variant: Variant, supported: boolean, reason: string) {
     if (choices || supported || noDesign) { mode(variant, choices); return; }
     const candidates = discovery.filter(s => variant === "telemetry-off" ? s.step.document === "opt-out" :
-      s.step.document === "settings" || s.visit!.control === "ambiguous" || s.visit!.control === "unsupported");
+      s.step.document === "settings" || ["ambiguous", "unsupported", "embedded-unsupported"].includes(s.visit!.control));
     const failed = candidates.filter(s => !s.usable);
     if (failed.length) {
       add(condition(file, variant), "untested", "Discovery failed at " +

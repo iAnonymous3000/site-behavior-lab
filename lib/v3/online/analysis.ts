@@ -9,7 +9,7 @@ import { lookupEntityV3 } from "../entity-catalog";
 import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Bundle } from "./evidence";
-import { partialBeaconFields, type Case, type Visit } from "./record";
+import { embeddedRefusal, partialBeaconFields, type Case, type Visit } from "./record";
 import { chooseControls } from "./schedule";
 import { disclosures } from "./disclosures";
 import { adScripts, analyticsScripts, flowFindings, flowMetric } from "./flow-findings";
@@ -266,14 +266,18 @@ function dataNotes(file: Case, rows: Sample[]) {
   const ordinary = [...home, ...at(rows, "default", "related")];
   const pageViews = qualifying(home, (_, r) => viewed(r));
   const banners = count(home, v => v.observed.bannerVisible);
+  const embedded = home.filter(s => s.usable && embeddedRefusal(s.visit?.control)).length;
+  const unsupported = home.filter(s => s.usable && s.visit?.control === "embedded-unsupported").length;
   const regions = unique(home.filter(s => s.usable).flatMap(s => s.visit!.observed.region ?? []));
   const consentFlag = count(home, v => v.observed.needsConsent);
-  if (banners.tested || consentFlag.tested || regions.length) result.push({
+  if (banners.tested || consentFlag.tested || regions.length || embedded || unsupported) result.push({
     key: "arrival", question: "What did the homepage show before a choice?",
-    answer: "Recognizable consent banner or dialog · " + ratio(banners) + "." +
+    answer: "Recognizable consent banner or dialog in the main document · " + ratio(banners) + "." +
+      (embedded ? " A supported embedded refusal was visible on " + plural(embedded, "visit") + "." : "") +
+      (unsupported ? " Possible embedded choices were left untouched on " + plural(unsupported, "visit") + "." : "") +
       (regions.length ? " Page-reported region · " + shown(regions) + "." : "") +
       (consentFlag.tested ? " Page marked consent as required · " + ratio(consentFlag) + "." : ""),
-    limit: "The browser checks the main document after six seconds. It can miss embedded or delayed controls. A site’s own region label does not verify location or legal obligations.",
+    limit: "The banner count covers the main document at the observation time. Closed components, other frames and delayed controls can be missed. A site’s own region label does not verify location or legal obligations.",
     refs: refs(home)
   });
   const sensitive = new Map<string, { fields: Set<string>; refs: Reference[] }>();
@@ -570,6 +574,7 @@ export function analyze(bundle: Bundle) {
   if (controls.after.yes || controls.reopened.yes) actions.push("Check which listeners remain active after a refusal and what their requests contain. Retest scrolling on the open page and after reopening.");
   if (notes.some(note => note.key === "categories")) actions.push("Inspect the reported identifier fields with synthetic test data. Check their purpose, whether they contain real values and whether they can be removed.");
   if (source.unmatched.length) actions.push("Check whether the full notice or a separate vendor list identifies " + shown(source.unmatched) + ". Look for aliases and other names.");
+  if (source.withheld.length) actions.push("Check the text around the withheld passages in the dated notice. Resolve any limits on who or what they cover before comparing behavior.");
   if (source.statements.some(s => s.review)) actions.push("Review the quoted statement against the default behavior, including regional settings and any stated exceptions.");
   if (first?.metrics.collection.yes) actions.push("Check each pre-choice destination and whether it needs the fields it receives on first load.");
   if (all.some(s => s.visit?.recipients.some(r => r.fragmentEchoes))) actions.push("Strip fragments from measurement payloads. Review which URL components are actually needed.");
@@ -593,7 +598,8 @@ export function analyze(bundle: Bundle) {
       "Refusals confirmed · " + controls.confirmed.yes + " of " + controls.confirmed.planned +
       " planned. Read back on reopening · " + controls.saved.yes + " of " + controls.saved.planned;
   const coverage = scope + " · " + (source.noticeFound ? "Privacy notice identified" : "No separate notice verified") +
-    " · " + plural(source.statements.length, "matched statement");
+    " · " + plural(source.statements.length, "matched statement") +
+    (source.withheld.length ? " · " + source.withheld.length + " withheld for review" : "");
   const highlights = notes.filter(n => n.summary && n.key !== headline.key &&
     !(n.key === "documents-analytics-off" && notes.some(other => other.key === "documents-withdraw"))).slice(0, 4);
   const method = [

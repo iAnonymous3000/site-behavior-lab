@@ -1528,6 +1528,81 @@ test("compare only chronological studies on the same origin, preserving prior ev
   assert.equal(initial.studies.length, 1);
 });
 
+test("withheld passages keep both block anchors without publishing the exception text", () => {
+  const phrase = "We do not use Google Analytics.";
+  const outer = "For registered users. Code private-synthetic-value.";
+  const value = outer + "\n\nWeb statistics\n\n" + phrase;
+  const file = policyFile(phrase);
+  const visit = file.discovery[1].visit;
+  const inspect = (body: string, truncated = false) => inspectNotice(body, truncated, true,
+    { domain: "example.org", detail: visit.detail!, blocks: [], scope: true });
+  for (const [input, reason] of [
+    [phrase + " Except for some tools.", "exception"],
+    ["California residents\n\n" + phrase, "region"],
+    ["Previous policy\n\n" + phrase, "example"],
+    [phrase + "\n\n" + phrase, "repeated"],
+    ["We use Google Analytics.\n\n" + phrase, "competing"]
+  ]) {
+    const record = inspect(input);
+    assert.deepEqual(record.statements, []);
+    assert.equal(record.withheld?.[0]?.reason, reason, input);
+  }
+  assert.equal(inspect(value, true).withheld, undefined);
+  assert.equal(inspect("Someone says " + phrase).withheld, undefined);
+  visit.notice = inspect(value);
+  const release = () => openBundle(JSON.stringify(seal(file)));
+  const bundle = release(), report = analyze(bundle);
+  assert.equal(report.source.statements.length, 0);
+  const [w] = report.source.withheld;
+  assert.equal(w.reason, "region");
+  assert.equal(w.passage.block, 3);
+  assert.equal(w.context.block, 1);
+  assert.equal(w.passage.sha256, bytesHash(phrase));
+  assert.equal(w.context.sha256, bytesHash(outer));
+  assert.equal(w.pointer, "/evidence/discovery/1/visit/notice/withheld/0");
+  assert.equal(snapshotReview(bundle, 2, phrase).match, "unmatched");
+  assert.deepEqual(snapshotReview(bundle, 2, value).context, ["no-google-analytics"]);
+  assert.match(markdown(bundle, report), /Withheld from comparison/);
+  assert.ok(studyView(bundle, "cited").questions.some(q => q.pointers.includes(w.pointer)));
+  assert.doesNotMatch(JSON.stringify(bundle), /private-synthetic-value/);
+  assert.doesNotMatch(JSON.stringify(studyView(bundle, "reduced")), /Google Analytics|private-synthetic|withheld|no-google/);
+  file.intent.version = "sbl-online/7";
+  assert.throws(release);
+  file.intent.version = ONLINE_VERSION;
+  const row = visit.notice.withheld![0];
+  row.context.block = row.passage.block;
+  assert.throws(release);
+  row.context.block = 1;
+  row.statement.quote = "This is untrusted prose.";
+  assert.throws(release);
+});
+
+test("new policy checks distinguish container responses from analytics tags and separate DNT from GPC", () => {
+  for (const [text, kind] of [
+    ["We do not use Google Tag Manager.", "no-tag-manager"],
+    ["This website uses Google Tag Manager (GTM).", "tag-manager-use"],
+    ["We use Google Analytics 4.", "google-analytics-use"],
+    ["We do not respond to Do Not Track signals.", "dnt-unsupported"]
+  ]) {
+    const file = policyFile(text);
+    const v = file.discovery[1].visit;
+    v.notice = inspectNotice(text, false, true, { domain: "example.org", detail: v.detail!, blocks: [], scope: true });
+    const defaults = file.profiles.filter(p => p.variant === "default");
+    for (const p of defaults) addFlow(p.visits[0], { route: "google-analytics-tag" });
+    const result = () => analyze(openBundle(JSON.stringify(seal(file)))).source.statements[0];
+    assert.equal(result().kind, kind);
+    assert.equal(result().review, false);
+    if (kind === "no-tag-manager") {
+      assert.match(result().answer, /container responses.*0\/2/);
+      for (const p of defaults) addFlow(p.visits[0], { route: "tag-manager" });
+      assert.match(result().answer, /container responses.*2\/2/);
+      assert.equal(result().review, true);
+    }
+    file.intent.version = "sbl-online/7";
+    assert.throws(result);
+  }
+});
+
 test("adjacent qualifications suppress general cookie and DNT conclusions", () => {
   for (const phrase of ["We do not use cookies.", "We honor Global Privacy Control.", adsPromise]) {
     assert.equal(analyze(seal(policyFile(phrase))).source.statements.length, 1);
@@ -2658,6 +2733,15 @@ test("a context-only response supports collection but cannot establish policy sc
   for (const p of trials) gaView(p.visits[0], "example.net").owner = "unattributed";
   const result = get();
   assert.equal(result.matrix[0].metrics.pageView.yes, 2);
+  const studies = [{ bundle: seal(file) }];
+  const cited = portable(studies, "cited");
+  const validate = new Ajv2020({ strict: true }).compile(JSON.parse(readFileSync("public/schemas/investigation-findings.v1.schema.json", "utf8")));
+  assert.ok(validate(cited), JSON.stringify(validate.errors));
+  const uncertain = cited.studies[0].questions.filter(q => q.id.startsWith("unattributed-"));
+  assert.equal(uncertain.length, 2);
+  assert.ok(uncertain.every(q => q.pointers.some(p => p.includes("/observed/requests/"))));
+  assert.equal(cited.studies[0].traces.length, 0);
+  assert.doesNotMatch(JSON.stringify(portable(studies, "reduced")), /example.net|unattributed/);
   assert.equal(result.source.statements[0].review, false);
   assert.match(result.source.statements[0].answer, /Unknown · 2 inconclusive/);
   file.intent.version = "sbl-online/7";

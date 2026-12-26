@@ -79,6 +79,12 @@ Obtain expected values separately from the files under review.
 Validate `sbl-investigation-findings/1` against the
 [2020-12 schema](../public/schemas/investigation-findings.v1.schema.json).
 A valid shape says nothing about truth, authenticity or successful redaction.
+In cited views, `scope-` questions link to qualified passages withheld from
+comparison. `unattributed-` questions point to requests whose sender could be
+the page or a worker. Findings v1 has no unknown-sender value in `traces`.
+Use these questions alongside the traces. The original visit remains the
+source for delivery, limits and timing. Neither kind of question is included
+in a counts-only export.
 Regenerate from a checked original before relying on a copy.
 
 1. Select `studies[n]` and check `stop`, `planned`, `observed`, `checks`

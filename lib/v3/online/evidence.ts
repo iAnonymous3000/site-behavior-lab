@@ -8,9 +8,9 @@ import { check, distinct, object, text } from "../journey/shape";
 import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
-import { fourthKinds, newKinds, subjectMatches } from "./notice";
+import { eighthKinds, fourthKinds, newKinds, subjectMatches } from "./notice";
 import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, hasNetworkAccounting, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
-import { partialBeaconFields, readRaw, readVisit, type Case, type Visit } from "./record";
+import { directRefusal, embeddedRefusal, partialBeaconFields, readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
 
@@ -85,10 +85,13 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   check(times.every((t, i) => !i || times[i - 1] <= t));
   const action = (step.role === "settings" || step.role === "opt-out") && changesChoice(mode);
   check(o.choice === null || action);
+  if (embeddedRefusal(visit.control) || visit.control === "embedded-unsupported") {
+    check(version === ONLINE_VERSION && !!visit.detail?.review);
+  }
   check(!visit.preferenceControl || visit.control === "radio");
   if (o.choice !== null) {
     check(o.before && (mode === "telemetry-off" ? visit.control === "telemetry" :
-      visit.control === "radio" || visit.control === "reject-all"));
+      visit.control === "radio" || directRefusal(visit.control)));
     if (visit.control === "radio") check(o.before.analyticsSelected === true);
     if (mode === "preference-off" || mode === "both-off") {
       check(visit.preferenceControl && o.before.preferenceSelected === true);
@@ -100,7 +103,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   if (o.confirmed !== null) {
     check((visit.readback === "opt-out") === (mode === "telemetry-off"));
     check(!readbackMatches(mode, o.before, visit.beforeChoice));
-    check(visit.readback !== "onetrust" || visit.control === "reject-all");
+    check(visit.readback !== "onetrust" || directRefusal(visit.control));
   }
   if (visit.readback !== null) check(mustReadChoice(mode, step));
   if (visit.successMessage) check(o.choice !== null);
@@ -135,7 +138,21 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
       check(visit.notice.identified && !visit.notice.truncated);
       distinct(visit.notice.mentioned);
     }
-    distinct(visit.notice.statements.map(p => p.kind));
+    if (version !== ONLINE_VERSION) check(!visit.notice.statements.some(s => eighthKinds.includes(s.kind)));
+    const { withheld } = visit.notice;
+    distinct([...visit.notice.statements.map(p => p.kind), ...(withheld ?? []).map(h => h.statement.kind)]);
+    if (withheld) {
+      check(version === ONLINE_VERSION && visit.notice.identified && !visit.notice.truncated && !!withheld.length);
+      const blocks = new Map(visit.detail?.review?.names.map(h => [h.block, h.sha256]));
+      for (const item of withheld) {
+        check(subjectMatches(item.statement.quote, partyKey(site)));
+        check(item.reason === "competing" || Math.abs(item.passage.block - item.context.block) <= 2);
+        for (const { block, sha256 } of [item.passage, item.context]) {
+          check(!blocks.has(block) || blocks.get(block) === sha256);
+          blocks.set(block, sha256);
+        }
+      }
+    }
     check(visit.notice.statements.every(s => subjectMatches(s.quote, partyKey(site))));
     check(!visit.notice.truncated || !visit.notice.statements.length);
   }
@@ -237,6 +254,10 @@ export function verifyCase(file: Case) {
         if (decision) check(v.readback === decision.readback);
       }
       check((v.detail?.review?.contexts !== undefined) === extended);
+      if (v.observed.choice !== null && file.intent.version === ONLINE_VERSION) {
+        const original = file.discovery.find(d => d.path === step.path);
+        check(original && original.visit.control === v.control);
+      }
       verifyVisit(v, host, trial.variant, step, file.intent.version);
     }
   }

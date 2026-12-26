@@ -172,6 +172,71 @@ test("online activation is limited to one clear negative control and cannot cred
   assert.deepEqual(await changed.evaluate("window.activated"), []);
 });
 
+test("embedded refusals require one visible same-origin pair and a fresh match at activation", { timeout: 55_000 }, async t => {
+  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(), ...partitionedStorageProfileV3() });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const page = await context.newPage();
+  const frame = '<iframe title="Cookie choices" src="/consent"></iframe>';
+  const pair = banner.replace('id=no', 'id=no onclick="top.choices.push(0)"')
+    .replace('id=yes', 'id=yes onclick="top.choices.push(1)"');
+  let top = frame, inner = pair;
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html",
+    body: "<!doctype html><body>" + (route.request().url() === url ? "<script>window.choices=[]</script>" + top : inner) }));
+  async function inspect() {
+    await page.goto(url);
+    const result = await inspectControls(page, url);
+    assert.deepEqual(await page.evaluate("window.choices"), []);
+    return result;
+  }
+  const original = await inspect();
+  assert.equal(original.kind, "frame-reject");
+  assert.equal((await inspectControls(page, url, "inspect", null, true, false)).kind, "unsupported");
+  await inspectControls(page, url, "refuse", original);
+  assert.deepEqual(await page.evaluate("window.choices"), [0]);
+  for (const [outer, contents] of [
+    [frame.replace("/consent", "https://example.net/consent"), pair],
+    [frame.replace("/consent", "/consent?a=1"), pair],
+    [frame.replace("<iframe", "<iframe hidden"), pair],
+    [frame.replace("<iframe", "<iframe sandbox"), pair],
+    [frame + frame, pair], [frame + banner, pair], [frame, pair + pair],
+    [frame + '<div style="position:fixed;inset:0;background:black"></div>', pair],
+    [frame, pair.replace("id=no", 'id=no aria-label="Accept all"')],
+    [frame, pair.replace("Accept all", "Purchase")],
+    [frame, pair.replace("Reject all", "Subscribe")],
+    [frame, "<form>" + pair + "</form>"], [frame, pair.replace("id=no", "id=no disabled")],
+    [frame, pair.replace("type=button", "type=submit")],
+    [frame, pair.replace("analytics cookies", "payment cookies")]
+  ]) {
+    top = outer;
+    inner = contents;
+    const observed = await inspect();
+    assert.ok(["unsupported", "embedded-unsupported", "none", "ambiguous"].includes(observed.kind), outer + observed.kind);
+    await assert.rejects(inspectControls(page, url, "refuse", original));
+    assert.deepEqual(await page.evaluate("window.choices"), []);
+  }
+  top = frame.replace("/consent", "/privacy/choices");
+  inner = pair;
+  assert.equal((await inspect()).kind, "frame-reject");
+  await assert.rejects(inspectControls(page, url, "refuse", original));
+  assert.deepEqual(await page.evaluate("window.choices"), []);
+  top = '<div id="surface"></div>';
+  await inspect();
+  await page.evaluate(markup => {
+    document.querySelector("#surface")!.attachShadow({ mode: "open" }).innerHTML = markup;
+  }, pair);
+  const shadow = await inspectControls(page, url);
+  assert.equal(shadow.kind, "shadow-reject");
+  await assert.rejects(inspectControls(page, url, "refuse", original));
+  await inspectControls(page, url, "refuse", shadow);
+  assert.deepEqual(await page.evaluate("window.choices"), [0]);
+  await page.evaluate(() => {
+    document.querySelector("#surface")!.shadowRoot!.querySelector("#no")!.textContent = "Accept all";
+  });
+  await assert.rejects(inspectControls(page, url, "refuse", shadow));
+  assert.deepEqual(await page.evaluate("window.choices"), [0]);
+});
+
 test("online consent is confined to the document's top-level partition", { timeout: 20_000 }, async t => {
   const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(), ...partitionedStorageProfileV3() });
   t.after(() => browser.close());

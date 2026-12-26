@@ -3,7 +3,7 @@ import { check } from "../journey/shape";
 import { supporting } from "./review";
 import { collectionEvidence } from "./collection";
 import { hasLocation, hasReview, FOURTH_VERSION, repeats, visitCeiling, VISIT_LIMIT } from "./protocol";
-import type { Case, Discovery, Visit } from "./record";
+import { directRefusal, type Case, type Discovery, type Visit } from "./record";
 import type { Purpose } from "./discovery";
 
 export type VisitStep = Step & { document: Purpose; path: string };
@@ -23,7 +23,7 @@ export function usable(visit: Visit) {
 export function chooseControls(discovery: Discovery[]) {
   const eligible = discovery.filter(({ visit }) => !supporting(visit.document) && usable(visit));
   const radio = eligible.find(r => r.visit.control === "radio");
-  const reject = eligible.find(r => r.visit.control === "reject-all");
+  const reject = eligible.find(r => directRefusal(r.visit.control));
   const optOut = eligible.find(r => r.visit.control === "telemetry");
   return { settings: radio ?? reject, optOut };
 }

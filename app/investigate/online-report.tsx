@@ -12,6 +12,7 @@ import { describeFlow, writerLabel } from "@/lib/v3/online/flow-findings";
 import { signalRecord } from "@/lib/v3/online/signal-coverage";
 import { incomplete } from "@/lib/v3/online/coverage";
 import { pageConflict, pointName, stableExit } from "@/lib/v3/online/location";
+import { controlName } from "@/lib/v3/online/record";
 import { requiresUS } from "@/lib/v3/online/protocol";
 import { markdown } from "@/lib/v3/online/markdown";
 import { destinationLabel, sourceLabel } from "@/lib/v3/online/attribution";
@@ -166,7 +167,24 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
         observation: "The public page at " + d.sample.step.path + " stated “" + d.quote + "” " + d.answer,
         question: "Which tools and pages does this statement cover? " + d.next, limit: d.limit }} />
     </article>)}
-    {!source.statements.length && <p>No complete statement matched the narrow rules for direct comparison.
+    {!!source.withheld.length && <div>
+      <h4>Passages that need a closer look</h4>
+      <p>These sentences were left out of automatic comparisons. Read the surrounding text before relying on them.</p>
+      {source.withheld.map(d => <article key={d.id} className={c.quote}>
+        <strong>{d.id} · Check the scope</strong>
+        <blockquote>{d.statement.quote}</blockquote>
+        <p>{d.reasonText}</p>
+        <p><bdi>{bundle.evidence.origin}{d.sample.step.path}</bdi> · Text block {d.passage.block}
+          {d.context.block !== d.passage.block && " · Check block " + d.context.block + " as well"}</p>
+        <details><summary>Verify against a saved copy</summary>
+          <p>Passage SHA-256 · <code>{d.passage.sha256}</code></p>
+          {d.context.block !== d.passage.block && <p>Context SHA-256 · <code>{d.context.sha256}</code></p>}
+          <code>{d.pointer}</code>
+        </details>
+        <Pointers items={[ref(d.sample)]} show={show} />
+      </article>)}
+    </div>}
+    {!source.statements.length && !source.withheld.length && <p>No complete statement matched the narrow rules for direct comparison.
       Topic mentions alone cannot establish what a site promises.</p>}
     {!!source.services.length && <>
       <h4>Which services did the documents name?</h4>
@@ -190,7 +208,7 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
       {bundle.evidence.discovery.map(({ path, visit }, i) => <div className={c.evidence} key={visit.document}>
         <strong>{report.page(report.all[i])}</strong> · <bdi>{bundle.evidence.origin}{path}</bdi>
         {visit.detail?.routedFrom && <p>Localized from <bdi>{visit.detail.routedFrom}</bdi>. Discovery traffic is excluded from trial comparisons.</p>}
-        <p>Control · {visit.control} · {visit.incompleteLinks ? "Some links were omitted" : "Top-level links only"}</p>
+        <p>Control · {controlName(visit.control)} · {visit.incompleteLinks ? "Some links were omitted" : "Top-level links only"}</p>
         {visit.notice ? <>
           {visit.detail && <p>Collapsed disclosures read without clicking · {visit.detail.disclosures}</p>}
           {visit.detail?.review?.linkedFrom && <p>Linked from D{visit.detail.review.linkedFrom} on the same origin.</p>}
@@ -247,7 +265,7 @@ function Detail({ record }: { record: Reference }) {
   return <>
     {sample.diagnostic && <p className={s.notice}>Additional test · {sample.diagnostic} Excluded from primary counts.</p>}
     <p>{sample.step.path} · {sample.step.role} · {visitStatus(sample)}</p>
-    <p>Recognized control · {v.control} · Saved state source · {v.readback ?? "unconfirmed"}
+    <p>Recognized control · {controlName(v.control)} · Saved state source · {v.readback ?? "unconfirmed"}
       {v.successMessage && " · Success message observed"}</p>
     {v.detail?.scrollMoved !== undefined && <p>{v.detail.scrollMoved
       ? "The page moved during the scroll check." : "The page did not scroll."}</p>}

@@ -211,7 +211,7 @@ export function LiveInvestigation({ base }: { base: string }) {
                 <p>Compare default behavior, Global Privacy Control (GPC) and Do Not Track (DNT) in fresh browser profiles.</p>
                 <label><input type="checkbox" checked={choices && (!origin || eligible)} disabled={!!origin && !eligible}
                   onChange={e => { setChoices(e.currentTarget.checked); setRepeat(false); requirePermission(); }} />
-                  <span>Test supported refusals and reopen the page. This can save privacy choices in the test browser and leave other settings at their defaults.</span>
+                  <span>Test supported refusals and reopen the page. This can save a choice in the test browser, including through a same-origin frame or web component. Other settings may stay at their defaults.</span>
                 </label>
                 {!!origin && !eligible && <p>Choice tests require HTTPS.</p>}
                 {choices && (!origin || eligible) && <label>

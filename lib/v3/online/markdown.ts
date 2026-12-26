@@ -1,3 +1,4 @@
+import { controlName } from "./record";
 import { channelCounts, requestSummary } from "./activity";
 import { routesIncomplete } from "./collection";
 import type { Analysis } from "./analysis";
@@ -89,7 +90,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
   for (const [i, { path, visit }] of f.discovery.entries()) {
     lines.push("- " + result.all[i].id + " · " + result.page(result.all[i]) + " · `" + f.origin + path + "` · " +
       (visit.notice ? "topics · " + (visit.notice.topics.join(", ") || "none recognized") : "unavailable") +
-      " · control · " + visit.control +
+      " · control · " + controlName(visit.control) +
       (visit.detail?.routedFrom ? " · localized from `" + visit.detail.routedFrom + "`" : ""));
     const review = visit.detail?.review;
     if (review?.linkedFrom) lines.push("  - Linked from D" + review.linkedFrom);
@@ -106,6 +107,12 @@ export function markdown(bundle: Bundle, result: Analysis) {
       ...item.terms.map(t => "  - " + t.id + " · Normalized term “" + t.alias + "”" + (t.weak ? " (ambiguous)" : "") +
         " · Text block " + t.block + " · Block SHA-256 " + t.sha256),
       "  - " + item.pointers.map(p => "`" + p + "`").join(", "));
+  }
+  for (const d of result.source.withheld) {
+    lines.push("", "### " + d.id + " · Withheld from comparison", "", "> " + d.statement.quote, "", d.reasonText,
+      "", d.sample.id + " · `" + f.origin + d.sample.step.path + "` · `" + d.pointer + "`",
+      "Passage block " + d.passage.block + " · SHA-256 `" + d.passage.sha256 + "`",
+      "Context block " + d.context.block + " · SHA-256 `" + d.context.sha256 + "`", "");
   }
   for (const d of result.source.statements) {
     lines.push("", "### " + d.id + " · " + d.task, "", "> " + d.quote, "", d.sample.id + " · `" + f.origin + d.sample.step.path + "`" +

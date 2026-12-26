@@ -19,7 +19,7 @@ import { captureInitiators } from "./initiators";
 import { mark, network, readFingerprint, readPage, snapshot, storage } from "./capture";
 import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
 import { checkedVisit } from "./evidence";
-import { blankVisit, format, partialBeaconFields, type Visit } from "./record";
+import { embeddedRefusal, blankVisit, format, partialBeaconFields, type Visit } from "./record";
 import { hasPartialFields, hasNetworkAccounting, ONLINE_VERSION, type Intent } from "./protocol";
 import type { VisitStep } from "./schedule";
 
@@ -115,7 +115,11 @@ async function measure(page: Page, input: Input, result: Result) {
     try {
       if (!request.isNavigationRequest()) allow = true;
       else if (request.frame().page() === page) {
-        if (request.frame() !== page.mainFrame()) allow = true;
+        if (request.frame() !== page.mainFrame()) {
+          // A refusal cannot authorize an embedded document to submit
+          // a form or navigate to a new page under the visitor's profile.
+          allow = o.choice === null || !embeddedRefusal(visit.control);
+        }
         else {
           const address = new URL(request.url());
           allow = navigating && ++documentRequests <= 6 && request.method() === "GET" &&
@@ -182,10 +186,10 @@ async function measure(page: Page, input: Input, result: Result) {
     }
     if (visit.observed.gaps.includes("wrong-page")) return;
     stage = "state";
-    const links = await readPage(page, visit, discovery);
+    const links = await readPage(page, visit, discovery, input.version === ONLINE_VERSION);
     if (!links) return;
     if (discovery) result.links = links;
-    const controls = await inspectControls(page, current, "inspect", null, !!input.extended);
+    const controls = await inspectControls(page, current, "inspect", null, !!input.extended, input.version === ONLINE_VERSION);
     result.controls = controls;
     visit.control = controls.kind;
     visit.preferenceControl = controls.preference !== null;
@@ -198,11 +202,11 @@ async function measure(page: Page, input: Input, result: Result) {
     if (action) {
       stage = "control";
       const expected = input.controls;
-      if (!expected || expected.analytics !== controls.analytics || expected.preference !== controls.preference ||
+      if (!expected || expected.boundary !== controls.boundary || expected.analytics !== controls.analytics || expected.preference !== controls.preference ||
         !current.startsWith("https://") || page.url() !== current || visit.observed.gaps.includes("wrong-page")) {
         mark(visit, "control"); return;
       }
-      await decline(page, current, visit, expected.kind, controls, variant, trace.now, read, signal);
+      await decline(page, current, visit, expected.kind, controls, variant, trace.now, read, signal, input.version === ONLINE_VERSION);
       if (variant !== "preview" && o.confirmed === null) mark(visit, "confirmation");
       await wait(variant === "preview" ? 2000 : PAUSE_MS + 30, undefined, { signal });
     }

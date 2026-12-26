@@ -1,5 +1,5 @@
 import { sha256BytesHex } from "../../sha256";
-import { check, distinct, list, object, oneOf, optional, text, bool } from "../journey/shape";
+import { check, distinct, list, number, object, oneOf, optional, text, bool } from "../journey/shape";
 import { analyzePolicyTextV3, policyPassages, qualified } from "../probes/policy-probe";
 import { ambiguous, noticeNames, services } from "./notice-names";
 import type { Detail } from "./record";
@@ -27,8 +27,15 @@ const fourth = {
   "no-analytics-sharing": /^we (?:do not|don['’]t) share (?:any )?(?:web |website )?analytics data with third parties[.!]$/i
 };
 export const fourthKinds = Object.keys(fourth);
+const eighth = {
+  "google-analytics-use": /^(?:we use|(?:this|our) (?:website|site) uses) google analytics(?: 4| 360)?(?: on (?:this|our) (?:website|site))?[.!]$/i,
+  "tag-manager-use": /^(?:we use|(?:this|our) (?:website|site) uses) google tag manager(?: \(gtm\))?(?: to manage (?:website |our )?tags)?[.!]$/i,
+  "no-tag-manager": /^(?:we (?:do not|don['’]t) use|(?:this|our) (?:website|site) does not use) google tag manager(?: \(gtm\))?[.!]$/i,
+  "dnt-unsupported": /^(?:we|(?:this|our) (?:site|website)) (?:currently )?(?:do not|don['’]t|does not) (?:currently )?(?:respond to|honou?r|recognize) (?:browser |web browser )?["“]?do not track["”]?(?: \(dnt\))? (?:signals|requests)[.!]$/i
+};
+export const eighthKinds = Object.keys(eighth);
 const extension = {
-  ...fourth,
+  ...eighth, ...fourth,
   "dnt-ads": /^(?:we (?:do not|will not) load (?:third-party )?(?:conversion tracking|retargeting|advertising) (?:tools|pixels|tags) (?:if|when) (?:you enable|your browser sends) (?:a )?do not track(?: signal)?)[.!]$/i,
   "consent-before-tracking": /^we (?:will not|do not|don['’]t) (?:load|use|activate) (?:any )?(?:analytics|advertising|marketing|tracking) (?:cookies|scripts|tags|pixels|tools) (?:until you (?:give (?:your )?consent|agree|opt in)|without (?:your )?(?:prior )?consent)[.!]$/i,
   "choice-stop": /^if you (?:opt out of|disable|decline|reject) (?:analytics|performance) cookies, we (?:will not|won['’]t|no longer) (?:use|load|set) (?:analytics cookies|analytics scripts|google analytics)[.!]$/i,
@@ -59,7 +66,7 @@ export function subjectMatches(quote: string, domain: string) {
   return !actor || actor === "we" || actor === domain.split(".")[0];
 }
 
-function matches(source: string, domain?: string, extended = true, latest = true): Statement[] {
+function matches(source: string, domain?: string, extended = true, latest = true, scoped = true): Statement[] {
   const result: Statement[] = [];
   // Reuse the scanner's limited assertion grammar, including its qualifier
   // and ambiguity rules. Never reproduce arbitrary prose from a web page.
@@ -71,7 +78,7 @@ function matches(source: string, domain?: string, extended = true, latest = true
     }
   }
   for (const [key, re] of Object.entries(extra)) {
-    if ((!extended && newKinds.includes(key)) || (!latest && fourthKinds.includes(key))) continue;
+    if ((!extended && newKinds.includes(key)) || (!latest && fourthKinds.includes(key)) || (!scoped && eighthKinds.includes(key))) continue;
     const candidates = sentences.flatMap((s, i) => s.length <= 220 &&
       (re.test(s) || (key === "dnt-metrics" && scopedDnt.test(s) || key === "dnt-ads" && dntAds.test(s)) &&
         (domain === undefined || subjectMatches(s, domain))) ? [i] : []);
@@ -90,12 +97,86 @@ function readQuote(input: unknown) {
   return statement;
 }
 
-export const readNotice = object({
+// A closed sentence inside an exception, example or scoped section is a
+// reading task. Withhold the comparison, but make the omission auditable.
+// Context can contain private text. Record only fixed reasons, ordinals and
+// digests of the two blocks so an investigator can check a separate copy.
+const scopeReasons = {
+  region: "A nearby passage may limit the statement to a region or group of visitors.",
+  exception: "Nearby language may narrow or change the statement.",
+  example: "The surrounding text may describe a sample or an earlier policy.",
+  repeated: "More than one passage matched this kind of statement.",
+  competing: "Other language in the document may change how this sentence should be read."
+};
+type Reason = keyof typeof scopeReasons;
+const anchor = object({ block: number(1, 120065), sha256: text(/^[a-f0-9]{64}$/) });
+const held = object({ statement: readQuote, passage: anchor, context: anchor,
+  reason: oneOf(...Object.keys(scopeReasons) as Reason[]) });
+export const explainScope = (reason: Reason) => scopeReasons[reason];
+
+function qualifier(line: string): Reason | null {
+  if (/\b(?:for example|(?:sample|example) (?:policy|text)|prior policy|previous policy|formerly|archived (?:notice|version))\b/i.test(line)) return "example";
+  if (/\b(?:residents? of|for (?:registered|signed.in|logged.in) (?:users|visitors|customers)|(?:california|european|eu|eea|uk|us|u\.s\.|[a-z]+ state) (?:residents|visitors|users)|(?:certain|some) (?:states|regions|countries))\b/i.test(line)) return "region";
+  if (/\b(?:except(?:ion|ions)?|unless|exclud(?:es?|ing)|subject to|limited to|only (?:for|in|on|when)|does not apply|provided that|do not apply|may not apply|depending on|no longer applies)\b/i.test(line)) return "exception";
+  return null;
+}
+
+function scopedStatements(source: string, domain: string, eligible: Statement[]) {
+  const lines = source.split("\n");
+  const byKind = new Map<Statement["kind"], { statement: Statement; block: number; repeats: boolean }>();
+  const point = (i: number) => ({ block: i + 1, sha256: hash(lines[i]) });
+  for (const [block, line] of lines.entries()) {
+    for (const sentence of line.split(/(?<=[。！？])\s*|(?<=[.!?])\s+|(?<=[.!?][”"])\s+/)) {
+      if (sentence.length > 220 || !/[.!]$/.test(sentence)) continue;
+      for (const statement of matches(sentence, domain)) {
+        const prev = byKind.get(statement.kind);
+        if (prev) prev.repeats = true;
+        else byKind.set(statement.kind, { statement, block, repeats: false });
+      }
+    }
+  }
+  const withheld: ReturnType<typeof held>[] = [];
+  // These are opposing statements about one named product. An affirmative
+  // description of generic analytics tools does not identify that product.
+  const opposite = (kind: Statement["kind"]) => {
+    if (kind === "no-tag-manager") return byKind.get("tag-manager-use");
+    if (kind === "tag-manager-use") return byKind.get("no-tag-manager");
+    const ga = byKind.get("analytics-use");
+    if (kind === "no-google-analytics") return byKind.get("google-analytics-use") ??
+      (ga && /google analytics/i.test(ga.statement.quote) ? ga : undefined);
+    if (kind === "google-analytics-use" || kind === "analytics-use" && ga && /google analytics/i.test(ga.statement.quote)) {
+      return byKind.get("no-google-analytics");
+    }
+  };
+  for (const { statement, block, repeats } of byKind.values()) {
+    let reason: Reason | null = null;
+    let context = block;
+    for (const i of [block, block - 1, block + 1, block - 2, block + 2]) {
+      if (i < 0 || i >= lines.length) continue;
+      const wording = i === block ? lines[i].replace(statement.quote, "") : lines[i];
+      const flag = qualifier(wording);
+      if (flag) { reason = flag; context = i; break; }
+    }
+    const other = opposite(statement.kind);
+    if (other) { reason = "competing"; context = other.block; }
+    if (repeats) reason ??= "repeated";
+    if (!reason && !eligible.some(s => s.kind === statement.kind)) reason = "competing";
+    if (reason) withheld.push({ statement, reason, passage: point(block), context: point(context) });
+  }
+  return withheld;
+}
+
+const noticeFields = {
   sha256: text(/^[a-f0-9]{64}$/), truncated: bool,
   topics: list(topic, Object.keys(topics).length), statements: list(readQuote, CLAIM_LIMIT),
   mentioned: optional(list(oneOf(...services), services.length)), identified: bool
-});
-export type Notice = ReturnType<typeof readNotice>;
+};
+const priorNotice = object(noticeFields);
+const scopedNotice = object({ ...noticeFields, withheld: list(held, CLAIM_LIMIT) });
+export type Notice = ReturnType<typeof priorNotice> & { withheld?: ReturnType<typeof held>[] };
+export function readNotice(value: unknown): Notice {
+  return value && typeof value === "object" && Object.hasOwn(value, "withheld") ? scopedNotice(value) : priorNotice(value);
+}
 
 // Only unambiguous labeled dates. The clock on a document is not a
 // retrieval timestamp. Conflicting labels stay unknown.
@@ -130,12 +211,14 @@ export const normalizeNotice = (value: string) => value.replace(/\r/g, "").split
   .map(block => block.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
 
 export function inspectNotice(body: string, truncated: boolean, identified = false,
-  extra?: { domain: string; blocks: string[]; detail: Detail }): Notice {
+  extra?: { domain: string; blocks: string[]; detail: Detail; scope?: boolean }): Notice {
   const rendered = normalizeNotice(body);
   const blocks = extra?.blocks.map(normalizeNotice).filter(Boolean) ?? [];
   const source = [rendered, ...blocks].join("\n");
-  const statements = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review,
-    extra?.detail.review?.contexts !== undefined);
+  const candidates = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review,
+    extra?.detail.review?.contexts !== undefined, !!extra?.scope);
+  const withheld = extra?.scope && identified && !truncated ? scopedStatements(source, extra.domain, candidates) : [];
+  const statements = candidates.filter(s => !withheld.some(h => h.statement.kind === s.kind));
   if (extra) {
     if (extra.detail.review) extra.detail.review.date = identified && !truncated ? statedDate(source) : null;
     extra.detail.disclosures = blocks.length;
@@ -154,7 +237,7 @@ export function inspectNotice(body: string, truncated: boolean, identified = fal
     text: source, url: "", observedEntities: services
   })?.mentionedEntities ?? null;
   return {
-    identified, mentioned,
+    identified, mentioned, ...(withheld.length && { withheld }),
     sha256: hash(source), truncated,
     topics: (Object.keys(topics) as (keyof typeof topics)[]).filter(k => topics[k].test(source)), statements
   };

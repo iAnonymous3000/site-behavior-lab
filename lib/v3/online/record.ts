@@ -8,8 +8,19 @@ import { CLAIM_LIMIT, claimKind, readNotice } from "./notice";
 import { readLocation, type LocationProof } from "./location";
 import { readIntent, readOrigin, VISIT_LIMIT } from "./protocol";
 
-export const control = oneOf("none", "unsupported", "ambiguous", "radio", "reject-all", "telemetry");
+export const control = oneOf("none", "unsupported", "ambiguous", "radio", "reject-all", "telemetry",
+  "frame-reject", "shadow-reject", "embedded-unsupported");
 export type Control = ReturnType<typeof control>;
+export const embeddedRefusal = (kind?: Control) => kind === "frame-reject" || kind === "shadow-reject";
+export const directRefusal = (kind?: Control) => kind === "reject-all" || embeddedRefusal(kind);
+export function controlName(kind: Control) {
+  switch (kind) {
+    case "frame-reject": return "Reject all in a same-origin frame";
+    case "shadow-reject": return "Reject all in an open web component";
+    case "embedded-unsupported": return "Possible embedded choice, left untouched";
+    default: return kind;
+  }
+}
 const source = oneOf("json", "cookiebot", "onetrust", "explicit", "opt-out", "cookieyes", "complianz");
 export type Source = ReturnType<typeof source>;
 const count = number(0, 100_000);

@@ -48,7 +48,8 @@ const contexts = process.argv[3] === "--contexts";
 const partialFields = process.argv[3] === "--partial-fields";
 const bannerSource = process.argv[3] === "--cookieyes" ? "cookieyes" :
   process.argv[3] === "--complianz" ? "complianz" : "explicit";
-const banner = unconfirmed || process.argv[3] === "--banner" || bannerSource !== "explicit";
+const embedded = process.argv[3] === "--frame-banner" ? "frame" : process.argv[3] === "--shadow-banner" ? "shadow" : null;
+const banner = embedded || unconfirmed || process.argv[3] === "--banner" || bannerSource !== "explicit";
 const savedChoice = bannerSource === "cookieyes" ? "cookieyes-consent=consentid:fixture-secret,consent:no,action:yes,necessary:yes,analytics:no,performance:no,advertisement:no" :
   bannerSource === "complianz" ? "cmplz_statistics=deny" : "analytics_consent=denied";
 const continued = process.argv[3] === "--continued";
@@ -87,7 +88,7 @@ function html(path) {
     <h1>${path === "/" ? "Public information" : "Website privacy policy"}</h1>
     <p>Test an empty measurement inventory with a qualified statement.</p>
     ${path === "/" ? '<a href="/legal/privacy-policy">Privacy policy</a>' :
-      '<p>For registered users only, we do not use Google Analytics.</p><p>Our services may track some pages.</p>'}
+      '<p>We do not use Google Analytics.</p><p>Exceptions apply for registered accounts. Internal code fixture-secret.</p>'}
     </body>`;
   if (variable) {
     const active = phase.variant === "gpc" && phase.round === 1;
@@ -138,6 +139,31 @@ function html(path) {
         ${eventsOnly ? '<img src="https://googleads.g.doubleclick.net/pagead/viewthroughconversion/555444333/">' : ""}`;
     return '<!doctype html><html lang="en"><title>Example</title><body style="height:2500px">' + content +
       '<p>Public information page for a controlled service. We explain our practices and describe the choices available to visitors.</p></body></html>';
+  }
+  if (embedded) {
+    const dialog = '<section role="dialog"><p>Optional analytics cookies</p>' +
+      '<button type="button" id="decline">Reject all</button><button type="button" id="accept">Accept all</button></section>';
+    const choose = `root.querySelector("#accept").onclick=()=>fetch("/forbidden");
+      root.querySelector("#decline").onclick=()=>{
+        document.cookie="${savedChoice}; Secure; path=/";
+        root.querySelector("section").remove();
+      };`;
+    if (path === "/consent") return '<!doctype html><title>Options</title><body>' + dialog +
+      '<script>const root=document;' + choose + '</script></body>';
+    return `<!doctype html><title>Public information</title><body style="min-height:2500px">
+      <h1>Welcome to the test service</h1><p>Read our public information and manage your optional settings.</p>
+      <div id="surface"></div><script>
+      if (!document.cookie.includes("${savedChoice}")) {
+        const host = document.querySelector("#surface");
+        ${embedded === "frame" ? 'host.innerHTML=\'<iframe title="Cookie choices" src="/consent"></iframe>\';'
+          : 'const root=host.attachShadow({ mode:"open" });root.innerHTML=' + JSON.stringify(dialog) + ';' + choose}
+        if (!navigator.globalPrivacyControl) {
+          const pixel=document.createElement("img");
+          pixel.src="https://www.facebook.com/tr/?id=123&ev=PageView&ud[em]=fixture-secret&location="+encodeURIComponent(location.href);
+          document.body.append(pixel);
+        }
+      }
+      </script></body>`;
   }
   if (banner) return `<!doctype html><html lang="fr"><title>Portail</title>
     <body style="min-height:2500px"><h1>Portail de démonstration</h1>
@@ -234,6 +260,10 @@ try {
         event: url.searchParams.get("en"), gpc: req.headers["sec-gpc"], dnt: req.headers.dnt
       });
       if (denied) return res.writeHead(429, { "content-type": "text/html" }).end("<title>Too many requests</title>");
+      if (embedded === "frame" && url.pathname === "/consent") {
+        res.writeHead(200, { "Content-Type": "text/html;charset=UTF-8" }).end(html(url.pathname));
+        return;
+      }
       if (partialFields && ["/collect", "/cdn-cgi/zaraz/t"].includes(url.pathname)) return res.writeHead(204).end();
       if (contexts && url.pathname !== "/") {
         const code = source => res.writeHead(200, { "content-type": "text/javascript" }).end(source);
@@ -344,6 +374,7 @@ try {
     const report = analyze(result);
     assert.ok(report.source.noticeFound);
     assert.equal(report.source.statements.length, 0);
+    assert.ok(report.source.withheld.some(h => h.reason === "exception" && h.statement.kind === "no-google-analytics"));
     assert.ok(report.all.every(s => s.usable && !s.visit.recipients.some(r => r.site !== "example.org")));
     assert.ok(report.matrix.find(m => m.mode === "default").metrics.collection.tested === 2);
     assert.equal(report.matrix.find(m => m.mode === "default").metrics.collection.yes, 0);
@@ -475,7 +506,12 @@ try {
     }
   } else if (banner) {
     assert.equal(evidence.related, null);
-    assert.equal(evidence.discovery[0].visit.control, "reject-all");
+    assert.equal(evidence.discovery[0].visit.control, embedded ? embedded + "-reject" : "reject-all");
+    if (embedded) {
+      assert.ok(!raw.includes("/consent") && !raw.includes("Optional analytics cookies"));
+      const decisions = evidence.profiles.flatMap(p => p.visits).filter(v => v.observed.choice !== null);
+      assert.ok(decisions.length > 0 && decisions.every(v => v.control === embedded + "-reject" && v.observed.confirmed !== null));
+    }
     const report = analyze(result);
     assert.equal(report.observed, 19);
     assert.match(report.notes.find(n => n.key === "categories").answer, /facebook\.com \(email\)/);
