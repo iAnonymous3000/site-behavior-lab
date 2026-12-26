@@ -4,7 +4,59 @@ These observations describe the reference deployment. A checkout can show
 what the application enforces. It cannot establish the current settings of
 the hosting account. Keep a dated readback when those settings change.
 
-## What was checked
+## December 26, 2026 readback
+
+The [operator observation](provider-readback-2026-12-26.json) covers the
+scanner at [9e212be2](https://github.com/iAnonymous3000/site-behavior-lab/tree/9e212be26079ffa6abe2c42ebe350e01fb74f701)
+from 01:36:02 to 01:36:05 UTC. The API returned the same Worker build
+binding at the beginning and end of the settings checks. This redacted
+record has no provider signature. It cannot establish what happened to an
+individual request.
+
+* Zone rate rule version 4 adds both spellings of the investigation route
+  to the same counter as scan submissions. The enabled rule blocks for ten
+  seconds after ten requests per ten seconds per IP and Cloudflare location.
+  The recorded expression includes the retired routes. We checked the
+  configuration without sending a burst of traffic.
+* The production Worker used the expected custom domain. Its workers.dev and
+  preview URLs were disabled. The bound reports bucket had no custom domains
+  and its r2.dev URL was disabled. The three exact eight-day deletion rules
+  cover `reports/`, `v3/reports/` and `v3/pdfs/`. A fourth covers
+  `v2-shadow/` at one day. No enabled deletion rule overlapped permanent
+  corpus, metadata or retention prefixes. This cannot measure erasure time.
+* Application logs and persistence were on. Invocation logs, traces and
+  Logpush were off. There were no Worker tail consumers. Query-string
+  redaction was off in this observation. The updated scanner configuration
+  requires [query redaction](https://developers.cloudflare.com/workers/wrangler/configuration/#observability)
+  as well. This leaves paths, application messages and separate security
+  records outside the guarantee. The historical observation intentionally
+  fails the stricter check.
+
+### Reproduce the configuration check
+
+Use a short-lived, read-only Cloudflare profile for the site zone and its
+account. Supply `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID` and
+`CLOUDFLARE_API_TOKEN` through the environment. The reader checks the zone,
+rate rules, Worker settings, routes, domains and bucket settings. It never
+queries visitor logs. Use the full expected production SHA from a separate
+[deployment check](../RELEASE.md#live-release-proof).
+
+```sh
+umask 077
+work=$(mktemp -d)
+node scripts/provider-readback.mjs --capture "$EXPECTED_SHA" > "$work/observed.json" &&
+  node scripts/provider-readback.mjs --verify "$EXPECTED_SHA" "$work/observed.json"
+```
+
+The [reader](../scripts/provider-readback.mjs) uses bounded GETs with redirects
+disabled and checks an exact policy before emitting any data. Review an
+unrecognized rule privately, even if it looks equivalent. Offline verification
+checks the contents and expected revision only. It cannot authenticate
+a collector, check freshness, confirm routing, measure retention, inspect
+log content or test a network firewall. No release gate consumes this file.
+For archival R2 evidence use the [separate receipt](v3-share-retention.md#moving-permanent-evidence).
+
+## December 12, 2026 checks
 
 On **December 12, 2026 at 12:02 Pacific**, the [Pages receipt](https://sitebehavior.org/deployment.json)
 and [scanner health](https://scan.sitebehavior.org/api/health) both reported

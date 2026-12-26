@@ -199,6 +199,7 @@ Compare the [dated provider review](provider-review.md) with the
 [release checklist](v1-release-qualification.md#provider-settings-10-does-not-read-back)
 before relying on operational claims.
 
+- Run the [read-only settings check](provider-review.md#reproduce-the-configuration-check) against the full deployed revision.
 - Check the provider rate rule for `POST /api/v3/scan` and
   `POST /api/v3/investigate`, including trailing slashes and normalized
   paths. Record host, path, method, action, threshold,

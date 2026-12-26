@@ -1,0 +1,60 @@
+{
+  "schema": "sbl-provider-readback/1",
+  "startedAt": "2026-12-26T01:36:02.002Z",
+  "completedAt": "2026-12-26T01:36:05.131Z",
+  "revision": "9e212be26079ffa6abe2c42ebe350e01fb74f701",
+  "host": "scan.sitebehavior.org",
+  "worker": "site-behavior-lab-scanner",
+  "bucket": "site-behavior-lab-reports",
+  "aliases": {
+    "workersDev": false,
+    "previewUrls": false,
+    "domainPreviews": false
+  },
+  "storage": {
+    "publicDev": false,
+    "customDomains": 0,
+    "deleteAfterSeconds": [
+      [
+        "reports/",
+        691200
+      ],
+      [
+        "v2-shadow/",
+        86400
+      ],
+      [
+        "v3/pdfs/",
+        691200
+      ],
+      [
+        "v3/reports/",
+        691200
+      ]
+    ]
+  },
+  "diagnostics": {
+    "applicationLogs": true,
+    "persistence": true,
+    "invocationLogs": false,
+    "queryRedaction": false,
+    "traces": false,
+    "logpush": false,
+    "tailConsumers": 0
+  },
+  "ruleVersion": "4",
+  "rate": {
+    "expression": "(http.host eq \"scan.sitebehavior.org\" and ((http.request.method eq \"POST\" and (http.request.uri.path eq \"/api/scan\" or url_decode(http.request.uri.path) in {\"/api/v3/scan\" \"/api/v3/scan/\" \"/api/v3/investigate\" \"/api/v3/investigate/\"})) or (http.request.method eq \"GET\" and http.request.uri.path eq \"/api/scan/admission\")))",
+    "action": "block",
+    "enabled": true,
+    "policy": {
+      "characteristics": [
+        "cf.colo.id",
+        "ip.src"
+      ],
+      "mitigation_timeout": 10,
+      "period": 10,
+      "requests_per_period": 10
+    }
+  }
+}

@@ -270,6 +270,7 @@ test("the production config closes the same second ingress both staging configs 
   assert.equal(config.name, "site-behavior-lab-scanner");
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
+  assert.equal(config.observability.redact_query_string, true);
   assert.equal(config.observability.logs.enabled, true);
   assert.equal(config.observability.logs.invocation_logs, false);
 });
