@@ -20,7 +20,7 @@ import { attributionFindings } from "./attribution";
 import { adChanges, documentCookies, lifetimes, paymentFindings, references as refs, visitorFinding, type Finding } from "./outcomes";
 import {
   CHOICE_SCOPE, shown, afterScroll, at, collection, comparison, complete, condition, count, every, field, oldIdentifier, qualifying,
-  primaryDomainCounts, ratio, repeated, samples, STOP, viewed, type Comparison, type Metric, type Reference, type Sample
+  domainChange, primaryDomains, ratio, repeated, samples, STOP, viewed, type Comparison, type Metric, type Reference, type Sample
 } from "./observations";
 
 const combined = (...items: Metric[]) => items.flatMap(m => m.refs);
@@ -174,24 +174,30 @@ function splitLimit(control: Metric, conditions: Metric[]) {
  * missing visit or borrow a spread from another day, build, page or site. */
 function variationNote(site: string, doc: "entry" | "related", trials: Comparison[]): Finding {
   const primary = trials.filter(r => ["default", "gpc", "dnt"].includes(r.mode));
-  const counts = primary.map(({ mode, group }) => ({ mode, values: primaryDomainCounts(site, group) }));
+  const counts = primary.map(({ mode, group }) => {
+    const [a, b] = primaryDomains(site, group);
+    return { mode, values: [a?.size ?? null, b?.size ?? null],
+      change: a && b ? domainChange(a, b, "Round 1", "Round 2") : null };
+  });
   const [first, second] = counts.find(row => row.mode === "default")?.values ?? [null, null];
-  const describe = ({ mode, values }: typeof counts[number]) => {
+  const describe = ({ mode, values, change }: typeof counts[number]) => {
     const label = CONDITION_NAME[mode as keyof typeof CONDITION_NAME];
     const [a, b] = values;
     const observed = label + " · " + values.map(v => v ?? "unknown").join(" then ");
     if (a === null || b === null) return observed + " (spread unknown)";
     const spread = " (spread " + Math.abs(a - b) + ")";
-    if (mode === "default" || first === null || second === null) return observed + spread;
-    const change = [a - first, b - second].map(d => d > 0 ? "+" + d : String(d));
-    return observed + spread + ", differences from default " + change.join(" and ");
+    const differences = mode === "default" || first === null || second === null ? "" :
+      ", differences from default " + [a - first, b - second].map(d => d > 0 ? "+" + d : String(d)).join(" and ");
+    return observed + spread + differences + (change ? ". " + change : "");
   };
   return {
     key: "variation-" + doc,
     question: "How much did the " + (doc === "entry" ? "homepage" : "second page") + " vary under the same setting?",
     answer: "Distinct third-party domains with a 2xx response, in round order. " + counts.map(describe).join(". ") + ".",
     limit: "Spread is the gap between two observed counts. It cannot establish a normal range or a signal effect. Page order, timing and cache hits can change the result. The same organization may own several domains.",
-    refs: refs(primary.flatMap(r => r.group))
+    // A discovery-triggered third pair can be in the main matrix. It
+    // contributed to neither of these two counts.
+    refs: refs(primary.flatMap(r => r.group.filter(s => s.round <= 2 && !s.diagnostic)))
   };
 }
 

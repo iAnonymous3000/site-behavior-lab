@@ -32,7 +32,11 @@ Seeing the cookie in storage alone cannot answer that question.
   registrable domains with a 2xx response. Each change uses the default
   visit for the same page and round. A missing or incomplete visit leaves
   the full paired comparison unknown. Header-only diagnostics and return
-  visits cannot fill those gaps. Cache reuse can affect counts.
+  visits cannot fill those gaps. The reader compares the actual sets as
+  well as the counts. For example, if two domains responded in each round
+  but only one was common to both, it shows the two different domains.
+  It lists up to four names per side with the number omitted. Cache reuse
+  can affect counts. A domain can belong to the same owner as another.
   If two matches were randomly assigned to four visits, two of the six
   possible placements put both under one setting. The real study has
   ordered trials and many checks. This illustration supplies no probability
@@ -286,7 +290,10 @@ cannot isolate geography from time, routing, personalization or experiments.
 The studies also need matched signed builds, key, browser, origin, options,
 pages, controls, order, usable rounds and compatible page region evidence.
 For two matching studies with a stable, matching scanner region, open
-the four-visit comparison in the private case. Each row shows the
+the four-visit comparison in the private case. Check the two browser
+builds, options, regions and start times even when comparison is withheld.
+For eligible pairs the reader also shows which domains responded only
+in one study, matching the same round in the other. Each row shows the
 number of distinct third-party domains with a 2xx response on one page
 under one setting. Differences subtract the default in the same round
 and study. An incomplete setting cannot supply a spread. Missing baseline

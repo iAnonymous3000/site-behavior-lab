@@ -1,5 +1,5 @@
 import type { Bundle } from "../online/evidence";
-import { at, collection, count, identifiedNotice, primaryDomainCounts, ratio, repeated, samples,
+import { at, collection, count, domainChange, identifiedNotice, primaryDomains, ratio, repeated, samples,
   samplesForBriefV1, STOP, type Metric, type Sample } from "../online/observations";
 import { chooseControls } from "../online/schedule";
 import { routesIncomplete } from "../online/collection";
@@ -126,12 +126,16 @@ function fourVisits(site: string, a: Sample[], b: Sample[], x: ExitPoint, y: Exi
       if (!first.length && !second.length) return [];
       const coverage = (g: Sample[]) => count(g, v => v.incompleteNetwork ? null : true);
       const reason = pairReason(coverage(first), coverage(second), x, y);
-      const ordered = [...primaryDomainCounts(site, first), ...primaryDomainCounts(site, second)];
-      const values = ordered.filter(n => n !== null);
+      const ordered = [...primaryDomains(site, first), ...primaryDomains(site, second)];
+      const complete = !reason && ordered.every(set => set !== null) ? ordered : null;
+      const changes = complete ? [0, 1].flatMap(i => {
+        const change = domainChange(complete[i], complete[i + 2], "Earlier", "Later");
+        return change ? ["Round " + (i + 1) + " · " + change + "."] : [];
+      }) : null;
       return [{
         mode, first: first.map(s => s.id), second: second.map(s => s.id),
-        reason: reason ?? (values.length === 4 ? null : "Two complete rounds per study are required."),
-        values: !reason && values.length === 4 ? values : null
+        reason: reason ?? (complete ? null : "Two complete rounds per study are required."),
+        values: complete?.map(set => set.size) ?? null, changes
       }];
     });
     const baseline = rows.find(r => r.mode === "default")?.values;
@@ -155,6 +159,9 @@ export function describeVariation(row: ReturnType<typeof fourVisits>[number]) {
     title: page + " · " + condition, first: series(0, row.first), second: series(2, row.second),
     differences: row.mode === "default" ? null :
       row.differences?.map(n => n > 0 ? "+" + n : n).join(", ") ?? "withheld",
+    domains: row.changes === null ? [] : row.changes.length ? row.changes :
+      [row.values?.some(n => n > 0) ? "The responding domains matched between studies in each round."
+        : "Neither study recorded a third-party 2xx response in either round."],
     spread: row.spread, reason: row.reason
   };
 }

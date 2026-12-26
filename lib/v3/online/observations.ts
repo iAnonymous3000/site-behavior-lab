@@ -222,14 +222,24 @@ export function at(samples: Sample[], mode: Variant, doc: Purpose) {
 
 // One page under one setting. Exclude result-triggered follow-ups. A missing
 // or incomplete round has no value, even when the other round was quiet.
-export function primaryDomainCounts(site: string, group: Sample[]) {
+export function primaryDomains(site: string, group: Sample[]) {
   const value = (round: number) => {
     const rows = group.filter(s => s.round === round && !s.diagnostic);
     const s = rows[0];
     if (rows.length !== 1 || !s.usable || !s.visit || s.visit.incompleteNetwork) return null;
-    const domains = new Set(s.visit.recipients.filter(r => r.responses > 0 && isThirdParty(site, r.site))
+    return new Set(s.visit.recipients.filter(r => r.responses > 0 && isThirdParty(site, r.site))
       .map(r => partyKey(r.site)));
-    return domains.size;
   };
   return [value(1), value(2)] as const;
+}
+
+// Keep the two sides explicit. Seeing a response on just one visit says
+// nothing about the site's activity outside these observation windows.
+export function domainChange(a: Set<string>, b: Set<string>, first: string, second: string) {
+  const only = (left: Set<string>, right: Set<string>) => [...left].filter(d => !right.has(d)).sort();
+  const earlier = only(a, b), later = only(b, a);
+  if (!earlier.length && !later.length) return null;
+  const side = (label: string, domains: string[]) =>
+    domains.length ? [label + " only · " + shown(domains)] : [];
+  return [a.size - earlier.length + " in both", ...side(first, earlier), ...side(second, later)].join(". ");
 }

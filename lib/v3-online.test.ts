@@ -1910,6 +1910,56 @@ test("only provider metadata and a fixed scanner probe can establish a US start,
   assert.equal(await result.text(), "");
 });
 
+test("equal counts cannot conceal different domains in either the original or a matched retest", async () => {
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const early = policyFile(), late = structuredClone(early);
+  late.startedAt = "2026-01-02T00:00:00.000Z";
+  late.intent.requestId = "2".repeat(32);
+  const home = (f: Case, round: number) => f.profiles.find(p => p.variant === "default" && p.round === round)!.visits[0];
+  pixel(home(early, 1), "example.net");
+  pixel(home(early, 2), "example.com");
+  pixel(home(late, 1), "example.com");
+  pixel(home(late, 2), "example.com");
+  const signed = (file: Case) => openDownload(JSON.stringify(issued(file, key).bundle));
+  const a = await signed(early), b = await signed(late);
+  const shown = analyze(a).notes.find(n => n.key === "variation-entry")!;
+  assert.match(shown.answer, /Default · 1 then 1 \(spread 0\)\. 0 in both\. Round 1 only · example\.net\. Round 2 only · example\.com/);
+  assert.deepEqual(shown.refs.filter(ref => ref.sample.mode === "default").map(ref => ref.sample.round), [1, 2]);
+  const [row, noResponses] = compareStudies(a, b).variation;
+  assert.equal(row.spread, 0);
+  assert.deepEqual(row.changes, ["Round 1 · 0 in both. Earlier only · example.net. Later only · example.com."]);
+  assert.deepEqual(noResponses.changes, []);
+  const studies = [{ bundle: a }, { bundle: b }];
+  const cited = portable(studies, "cited");
+  const text = portableMarkdown(cited);
+  assert.match(text, /Round 1 · 0 in both\. Earlier only · example\.net\. Later only · example\.com/);
+  assert.match(text, /Neither study recorded a third-party 2xx response/);
+  const reduced = portable(studies, "reduced");
+  assert.doesNotMatch(JSON.stringify(reduced) + portableMarkdown(reduced), /example\.(org|net|com)|Earlier only|Round 1 only/);
+  assert.doesNotMatch(reviewerBrief(a), /example\.(org|net|com)/);
+  home(late, 1).incompleteNetwork = true;
+  const gap = await signed(late);
+  assert.equal(compareStudies(a, gap).variation[0].changes, null);
+  assert.doesNotMatch(JSON.stringify(portable([{ bundle: a }, { bundle: gap }], "cited").comparisons), /example\.net|Earlier only/);
+  late.chromium = "152.0.0.0";
+  assert.deepEqual(compareStudies(a, await signed(late)).variation, []);
+});
+
+test("the domain inventory groups subdomains and excludes attempts and first-party responses", () => {
+  const file = measured();
+  const receipt = (site: string, success = true) => ({
+    site, attempts: 1, responses: success ? 1 : 0, scripts: 0, posts: 0, firstResponse: success ? 100 : null,
+    afterDecision: 0, queryEchoes: 0, fragmentEchoes: 0
+  });
+  for (const profile of file.profiles.filter(p => p.variant === "default")) {
+    profile.visits[0].recipients.push(receipt("sub.example.org"), receipt("only-attempted.net", false),
+      receipt("a.example.com"), receipt("b.example.com"), receipt(profile.round === 1 ? "first.net" : "last.net"));
+  }
+  const note = analyze(seal(file)).notes.find(n => n.key === "variation-entry")!;
+  assert.match(note.answer, /Default · 2 then 2 \(spread 0\)\. 1 in both\. Round 1 only · first\.net\. Round 2 only · last\.net/);
+  assert.doesNotMatch(note.answer, /only-attempted|example\.(org|com)/);
+});
+
 test("a saved retest can show four ordered visits per setting without filling gaps or pooling regions", async () => {
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const initial = policyFile(undefined, "/second");

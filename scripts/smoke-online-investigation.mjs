@@ -476,6 +476,11 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
       // Use the same throwaway signer, a new intent and a later study.
       // The context stays offline, including while verifying both originals.
       const later = JSON.parse(data.toString());
+      // One responding domain in each round. Only its identity changes.
+      const home = later.evidence.profiles[0].visits[0];
+      assert.equal(home.recipients[0].site, "example.net");
+      assert.equal(home.observed.requests[1].destination, "example.net");
+      home.recipients[0].site = home.observed.requests[1].destination = "example.com";
       later.evidence.startedAt = "2026-01-02T00:00:00.000Z";
       later.evidence.intent.requestId = later.evidence.intent.requestId === "2".repeat(32) ? "3".repeat(32) : "2".repeat(32);
       const hash = value => createHash("sha256").update(canonicalJsonV3(value)).digest("hex");
@@ -484,9 +489,16 @@ export async function checkOnline(browser, baseUrl, api, accessibility, evidence
         scopeSha256: hash(later.evidence.intent), evidenceSha256: later.sha256 });
       later.receipt.proof = issuer.prove(later.receipt.claim);
       await open(Buffer.from(JSON.stringify(later)), "Add a later study");
+      const settings = page.locator("details").filter({ has: page.locator("summary").filter({ hasText: /Compare the browser/ }) });
+      await settings.locator("summary").click();
+      assert.equal(await settings.getByText(/Desktop Chromium 150\.0\.0\.0/).count(), 2);
+      assert.equal(await settings.getByText(/US-CA at both checks/).count(), 2);
+      assert.equal(await settings.getByText(/Signed revision/).count(), 2);
       const series = page.locator("details").filter({ has: page.locator("summary").filter({ hasText: /setting vary across four visits/ }) });
       await series.locator("summary").click();
       assert.equal(await series.getByText(/Spread · 0$/).count(), 6);
+      await series.getByText(/Round 1 · 0 in both\. Earlier only · example\.net\. Later only · example\.com/).waitFor();
+      assert.equal(await series.getByText(/Neither study recorded a third-party/).count(), 2);
       assert.equal(await series.getByText(/Differences from default/).count(), 4);
       await width();
       await accessibility(page, "four matched visits per setting");

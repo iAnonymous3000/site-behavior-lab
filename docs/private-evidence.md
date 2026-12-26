@@ -122,7 +122,11 @@ Regenerate from a checked original before relying on a copy.
    include per-visit domain counts in `pairs`. Read the earlier study's
    two primary rounds first, then the later study's two. Each slot ID
    refers to its own study. The spread is the largest count minus the
-   smallest. It cannot show whether a signal caused a change.
+   smallest. The cited reader also compares responding domains in round
+   one across studies and then in round two. Check the original visits’
+   `recipients` entries for the full sets. Equal counts can hide changed
+   membership. Neither result can show whether a signal caused a change.
+   Reduced exports omit these names and comparisons.
 
 ### Reproducing an evidence digest
 

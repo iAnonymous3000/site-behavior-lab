@@ -10,7 +10,8 @@ import {
 } from "@/lib/v3/cases/casebook";
 import { documents, snapshotReview, SNAPSHOT_LIMIT, SNAPSHOTS } from "@/lib/v3/cases/snapshot";
 import { compareStudies, describeVariation, measureScope, reviewerBrief } from "@/lib/v3/cases/retest";
-import { FILE_BYTES } from "@/lib/v3/online/protocol";
+import { FILE_BYTES, repeats, requiresUS } from "@/lib/v3/online/protocol";
+import { networkSummary, pageConflict } from "@/lib/v3/online/location";
 import { STOP } from "@/lib/v3/online/observations";
 import { keyFingerprint, SignatureUnavailable } from "@/lib/v3/online/signature";
 import { EvidenceCopy } from "./evidence-copy";
@@ -25,6 +26,22 @@ const labels = {
   timestamp: "External timestamp reference", key: "Key fingerprint checked", reminder: "Next check", brief: "Counts-only copy created"
 } as const;
 
+function StudySettings({ original, label }: { original: Original; label: string }) {
+  const { evidence: file, receipt } = original.bundle;
+  const { intent } = file;
+  const scope = [!intent.choices && !intent.markers && "Observation only", requiresUS(intent) && "US required",
+    intent.choices && (repeats(intent) ? "repeated refusal checks" : "refusal checks"),
+    intent.markers && "URL markers"].filter(Boolean);
+  return <div className={c.pair}>
+    <dt>{label} · <time dateTime={file.startedAt}>{file.startedAt}</time></dt>
+    <dd>{STOP[file.stop]} · {file.elapsed} ms</dd>
+    <dd>{networkSummary(file.location)}{pageConflict(file) && " · conflicting page region"}</dd>
+    <dd>Desktop Chromium {file.chromium} · {intent.version}</dd>
+    <dd>{scope.join(" · ")}</dd>
+    <dd>{receipt ? <>Signed revision · <code>{receipt.claim.deployment}</code></> : "Unsigned study"}</dd>
+  </div>;
+}
+
 const Difference = memo(function Difference({ first, second }: { first: Original; second: Original }) {
   const { axis, locations, blocked, paired, notices, variation } = compareStudies(first.bundle, second.bundle);
   return <section>
@@ -34,6 +51,11 @@ const Difference = memo(function Difference({ first, second }: { first: Original
       A difference cannot be attributed to location alone.</p>}
     <p>{measureScope} Visit IDs belong to each original separately.</p>
     {blocked && <p className={s.notice}>Comparison withheld. {blocked} Read each study on its own.</p>}
+    <details>
+      <summary>Compare the browser, region and timing</summary>
+      <dl><StudySettings original={first} label="Earlier" /><StudySettings original={second} label="Later" /></dl>
+      <p>The region describes the scanner’s network checks. A website may see a different route.</p>
+    </details>
     {variation.length > 0 && <details>
       <summary>How much did the same setting vary across four visits?</summary>
       <p>Distinct third-party domains with a 2xx response, including possible cache hits.
@@ -45,10 +67,11 @@ const Difference = memo(function Difference({ first, second }: { first: Original
           <dd>Earlier · {row.first}</dd>
           <dd>Later · {row.second}</dd>
           <dd>Spread · {row.spread}</dd>
+          {row.domains.map(line => <dd key={line}>{line}</dd>)}
           {row.differences !== null && <dd>Differences from default · {row.differences}</dd>}
         </> : <dd>Withheld. {row.reason}</dd>}
       </div>)}</dl>
-      <p>Counts can stay the same while domains change. These four visits cannot establish a normal range
+      <p>Domain changes compare the same round across studies. Different domains can have the same owner. These four visits cannot establish a normal range
         or show that a privacy signal caused a difference. Follow-up tests are excluded.</p>
     </details>}
     <dl>{paired.map(p => <div className={c.pair} key={p.question}>

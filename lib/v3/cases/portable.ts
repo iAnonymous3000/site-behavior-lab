@@ -143,7 +143,7 @@ export function portable(studies: { bundle: Bundle; sha256?: string }[], disclos
           first: row.first, second: row.second, reason: row.reason,
           result: row.spread === null ? "Comparison withheld" :
             "Spread " + row.spread + (row.differences === null ? "" : ". Differences from default " + row.differences) +
-            ". Possible cache hits included. Four visits cannot establish a normal range or a signal effect."
+            ". " + row.domains.join(" ") + " Possible cache hits included. Four visits cannot establish a normal range or a signal effect."
         });
       }
       return { earlier: i + 1, later: i + 2, blocked: comparison.blocked,
