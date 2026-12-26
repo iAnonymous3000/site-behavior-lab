@@ -14,7 +14,7 @@ function adBeacons(rows: Sample[], outsideOnly: boolean) {
     ? [[visit, new Set(visit.beacons.filter(b => advertisingPixels.has(b.format)).map(b => b.position))] as const]
     : []));
   return qualifying(rows, (v, r) => r.kind === "other-beacon" && r.owner !== "frame" && (!outsideOnly || !r.sameSite) &&
-    !!pixels.get(v)?.has(r.position));
+    !!pixels.get(v)?.has(r.position), true);
 }
 
 type Statement = Notice["statements"][number];
@@ -95,12 +95,12 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
     case "dnt-ads": return adSignalTest(rows, host, "dnt");
     case "gpc-ads": return adSignalTest(rows, host, "gpc");
     case "no-google-analytics": {
-      const ga = qualifying(entry, (_, r) => r.kind === "ga4" && r.owner !== "frame");
+      const ga = qualifying(entry, (_, r) => r.kind === "ga4" && r.owner !== "frame", true);
       const embedded = qualifying(entry, (_, r) => r.kind === "ga4" && r.owner === "frame");
       const tags = flowMetric(entry, f => !f.via && f.route === "google-analytics-tag");
       return compare("Default homepage visits with a GA4 response outside embedded frames · " + ratio(ga) +
         ". Embedded-frame GA4 responses · " + ratio(embedded) + ". Google tag responses with an Analytics ID · " + ratio(tags) + ".", [["GA4 responses outside frames", ga], ["Embedded-frame GA4", embedded], ["Analytics tag responses", tags]],
-        "An embedded frame can belong to another publisher. The service can be proxied. A tag response does not demonstrate use of the service. Tag Manager alone is not an Analytics match.",
+        "An uncertain sender cannot establish which page or worker used the service. An embedded frame can belong to another publisher. The service can be proxied. A tag response does not demonstrate use of the service. Tag Manager alone is not an Analytics match.",
         "Check the request destination, whether events reach a live Analytics property and which site the statement covers.",
         repeated(ga) && every(ga));
     }
@@ -143,7 +143,7 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
       if (!collecting) tests.push([isAd ? "Advertising scripts" : "Measurement scripts",
         flowMetric(entry, f => isAd ? ads(f) : /analytics/i.test(quote) ? analytics(f) : analytics(f) || ads(f))]);
       if (!isAd || /analytics/i.test(quote)) {
-        tests.push(["GA4 responses", qualifying(entry, (_, r) => r.kind === "ga4" && r.owner !== "frame")],
+        tests.push(["GA4 responses", qualifying(entry, (_, r) => r.kind === "ga4" && r.owner !== "frame", true)],
           ["Measurement routes", flowMetric(entry, f => !f.via && measurement(f))]);
       }
       if (isAd || /track/i.test(quote)) {
@@ -160,7 +160,7 @@ function compareStatement({ kind, quote }: Statement, rows: Sample[], host: stri
       const m = cookies ? flowMetric(saved, f => !f.via && f.setsAnalytics) : flowMetric(saved, analytics);
       const old = count(saved, v => v.observed.before?.gaPresent ?? null);
       const ga = /google analytics/i.test(quote) && !cookies
-        ? qualifying(saved, (_, r) => r.kind === "ga4" && r.owner !== "frame") : null;
+        ? qualifying(saved, (_, r) => r.kind === "ga4" && r.owner !== "frame", true) : null;
       const tests: Tests = [[cookies ? "_ga response headers" : "Analytics scripts", m], ["_ga on reopening", old]];
       if (ga) tests.push(["GA4 responses outside frames", ga]);
       return compare((cookies ? "_ga response headers" : "Selected analytics script responses") +

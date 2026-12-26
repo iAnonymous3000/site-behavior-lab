@@ -2527,8 +2527,9 @@ function traceFixture() {
     send: async (key: string) => key === "Performance.getMetrics" ? { metrics: [{ name: "Timestamp", value: 1 }] }
       : key === "Page.getFrameTree" ? { frameTree: { frame: { id: "top" } } } : {}
   });
+  const top = {};
   const page = Object.assign(new EventEmitter(), { context: () => Object.assign(context, { newCDPSession: async () => cdp }),
-    mainFrame: () => ({}), evaluate: async () => [] });
+    mainFrame: () => top, evaluate: async () => [] });
   return { context, cdp, page };
 }
 
@@ -2603,6 +2604,66 @@ test("a stalled redirected frame cannot discard settled frame headers, requests 
   assert.deepEqual(v.beacons.map(b => b.position), [1, 2]);
   assert.match(requestSummary(o.requests[0]), /_ga not seen in the available headers/);
   assert.equal(context.listenerCount("request"), 0);
+});
+
+test("only independent context requests can fill trace gaps without guessing a sender", async () => {
+  for (const scenario of ["positive", "local", "busy", "redirect", "cache", "unset", "ambiguous", "duplicate", "v7"]) {
+    const { context, cdp, page } = traceFixture();
+    const v = blankVisit("entry", step("entry"), true);
+    const o = v.observed, aliases = new ProfileAliases();
+    const review = newReview(true);
+    const recorder = await startTrace(page as unknown as import("playwright").Page, o, "example.org", aliases, null, null,
+      g => { if (!o.gaps.includes(g)) o.gaps.push(g); }, {
+        recoverRequests: scenario !== "v7", incomplete: () => { v.incompleteNetwork = true; },
+        flows: captureFlows(review), refusal: () => null
+      });
+    const url = "https://example.net/g/collect?v=2&tid=G-TEST&en=page_view&cid=1.2&email=private-value";
+    const startTime = Date.now();
+    const req = { serviceWorker: () => null, frame: page.mainFrame,
+      url: () => url, method: () => "GET", resourceType: () => "fetch",
+      postDataBuffer: () => null, headers: () => ({}), timing: () => ({ startTime, requestStart: scenario === "cache" ? -1 : 1 }),
+      isNavigationRequest: () => false, redirectedFrom: () => scenario === "redirect" ? {} : null,
+      redirectedTo: () => null, allHeaders: async () => ({ DNT: "1", Cookie: "token=private-value" }) };
+    context.emit("request", req);
+    if (scenario === "ambiguous") {
+      context.emit("request", { ...req });
+      cdp.emit("Network.requestWillBeSent", {
+        requestId: "page", frameId: "top", timestamp: 1, type: "Fetch", initiator: { type: "other" },
+        request: { url: url + "#different", method: "GET" }
+      });
+    }
+    const reply = { request: () => scenario === "unset" ? { ...req } : req, status: () => 204,
+      fromServiceWorker: () => scenario === "local" };
+    if (scenario !== "busy") context.emit("response", reply);
+    if (scenario === "duplicate") context.emit("response", reply);
+    await recorder.finish();
+    aliases.dispose();
+    assert.equal(v.incompleteNetwork, !["positive", "local"].includes(scenario), scenario);
+    assert.equal(o.requests.some(r => r.delivery === "response"), scenario === "positive", scenario);
+    assert.equal(review.flows.length, scenario === "positive" ? 1 : 0, scenario);
+    if (scenario === "positive") {
+      assert.equal(o.requests[0].wire?.dnt, true);
+      assert.equal(o.requests[0].owner, "unattributed");
+      assert.deepEqual(review.flows[0].via, { owner: "unattributed", site: null });
+      assert.deepEqual(review.flows[0].fields, ["contact"]);
+    } else if (scenario === "local") assert.equal(o.requests[0].delivery, "local");
+    assert.doesNotMatch(JSON.stringify([review, o]), /private-value|token=|G-TEST/);
+  }
+});
+
+test("a context-only response supports collection but cannot establish policy scope or be backdated", () => {
+  const file = policyFile("We do not use Google Analytics.");
+  const trials = file.profiles.filter(p => p.variant === "default");
+  const get = () => analyze(openBundle(JSON.stringify(seal(file))));
+  for (const p of trials) gaView(p.visits[0], "example.net").owner = "unattributed";
+  const result = get();
+  assert.equal(result.matrix[0].metrics.pageView.yes, 2);
+  assert.equal(result.source.statements[0].review, false);
+  assert.match(result.source.statements[0].answer, /Unknown · 2 inconclusive/);
+  file.intent.version = "sbl-online/7";
+  assert.throws(get);
+  for (const p of trials) p.visits[0].observed.requests[1].owner = "page";
+  assert.equal(get().source.statements[0].review, true);
 });
 
 test("blocked CSP attempts are cited, never counted as responses or retrofitted into earlier studies", () => {

@@ -78,7 +78,7 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-Hosted studies from `sbl-online/2` through `sbl-online/7` include a signed receipt when the scanner
+Hosted studies from `sbl-online/2` through `sbl-online/8` include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
@@ -183,6 +183,15 @@ marks network capture incomplete. Confirmed observations remain usable.
 A resolver failure can also prevent the page from loading. An authoritative
 answer that the name has no address is different from a resolver failure.
 The overall resource budget still covers the run.
+
+From `sbl-online/8`, a request observed by the browser context but missing
+from the page trace can supply its own evidence. Its response must identify
+the original browser request object. An overlap by method and URL with any
+page request bars recovery. The reader labels these rows **unattributed**.
+They may originate in a worker. A matching event with a response can establish
+collection without identifying the script that sent it. Redirects, ambiguous
+overlaps, missing send timing, limits and unresolved requests leave gaps.
+Earlier files keep their original scope. Recovery makes no extra request.
 
 Version 4 introduced discovery of disclosure links in the footer, selected document
 metadata and public service paths within the same link and origin rules.

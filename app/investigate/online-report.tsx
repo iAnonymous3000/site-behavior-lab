@@ -282,7 +282,7 @@ function Detail({ record }: { record: Reference }) {
       open={record.flows?.length ? true : undefined}>
       <summary>Request paths and field categories · {plural(v.detail.review.flows.length, "match", "matches")}</summary>
       <p>{writerLabel(v)}</p>
-      <p>Selected successful page, frame and service worker requests where supported. Caller labels come from the browser. A name match alone cannot identify the value or purpose. HTTP headers can set, overwrite or delete cookies.</p>
+      <p>Selected successful requests from pages, frames and workers where supported. An unattributed request may come from a page or worker. Caller labels come from the browser. A name match alone cannot identify the value or purpose. HTTP headers can set, overwrite or delete cookies.</p>
       {(v.detail.review.limited || v.detail.review.incompleteRoutes || v.detail.review.incompleteFields) &&
         <p className={s.notice}>Some {v.detail.review.limited ? "routes" : "request bodies"} could not be assessed.</p>}
       {v.detail.review.flows.map((item, index) => <div key={item.position} className={c.finding}>

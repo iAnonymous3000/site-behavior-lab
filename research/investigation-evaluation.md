@@ -150,11 +150,13 @@ comparisons of collection counts agreed. A different observed event can
 still establish collection even when a page view is missing.
 
 The `contexts` page deliberately sends a page view from a dedicated
-worker on each full DNT visit. The receiver must record both. The current
-trace misses both, marks coverage incomplete and leaves the page-view
-metric unknown. The exercise checks these conditions separately and counts
-each miss as a gap. Removing a received request, reporting a negative
-result, or missing a different request fails the check. Compare the new
+worker on each full DNT visit. The receiver must record both. Version 7
+missed both and left the page-view metric unknown. Version 8 must show
+both responses using each browser request's own evidence. The fixture
+knows the sender, but the report cannot attribute it to a specific worker.
+The test fails if either request disappears, its sender is overstated,
+its delivered headers are wrong or the comparison drops either visit.
+Compare the new
 `rehearsal/receiver-totals.json` with the recorded totals. Keep the rest
 of the rehearsal private.
 

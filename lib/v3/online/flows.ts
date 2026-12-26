@@ -138,7 +138,7 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
   const headers = new Set<string>();
   let examined = 0;
   function request(position: number, id: string | Request, url: string, method: string, script: boolean, started: number,
-    postData?: string, hasPostData?: boolean) {
+    postData?: string, hasPostData?: boolean, unattributed = false) {
     if (method === "OPTIONS") return;
     try {
       if (position > MAX_REQUESTS || url.length > 32768 || pending.has(id)) { review.limited = true; return; }
@@ -158,7 +158,8 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
       if (route === "matomo-record" && postData && /^\s*\{/.test(postData) ||
           route === "plausible-event" && postData && /"u"\s*:/.test(postData)) review.incompleteFields = true;
       let via: Flow["via"];
-      if (typeof id !== "string") {
+      if (unattributed) via = { owner: "unattributed", site: null };
+      else if (typeof id !== "string") {
         const sw = id.serviceWorker();
         via = { owner: sw ? "service-worker" : "frame", site: contextSite(sw ? sw.url() : id.frame().url()) };
       }

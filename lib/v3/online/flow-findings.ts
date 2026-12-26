@@ -1,4 +1,4 @@
-import { ONLINE_VERSION } from "./protocol";
+import { hasNetworkAccounting } from "./protocol";
 import { isThirdParty } from "../../domain-utils";
 import { response } from "../journey/findings";
 import { at, count, ratio, type Reference, type Sample } from "./observations";
@@ -47,6 +47,9 @@ export function flowMetric(samples: Sample[], select: Select, needsFields = fals
     const data = v.detail?.review;
     if (!data) return null;
     if (get(v).length) return true;
+    // A main-page-only question stays unresolved if its only matching
+    // route has an uncertain sender. Never promote that row to a page hit.
+    if (data.flows.some(f => f.via?.owner === "unattributed" && select({ ...f, via: undefined }))) return null;
     return data.limited || data.incompleteRoutes || v.incompleteNetwork || (needsFields && data.incompleteFields) ? null : false;
   });
   return { ...metric, refs: samples.map(s => flowRef(s, get(s.visit))) };
@@ -94,7 +97,7 @@ export function flowFindings(file: Case, all: Sample[]): Finding[] {
   if (flagged.length) {
     const rows = flagged.flatMap(r => r.flows!);
     const groups = [...new Set(rows.flatMap(r => r.fields.filter(k => sensitive.has(k))))]
-      .map(k => k === "benefits" && file.intent.version !== ONLINE_VERSION ? "benefits or a generic application ID" : k);
+      .map(k => k === "benefits" && !hasNetworkAccounting(file.intent.version) ? "benefits or a generic application ID" : k);
     const sites = [...new Set(rows.map(r => r.site))];
     result.push({
       key: "field-names", question: "Did any request deserve closer review?",
@@ -144,9 +147,10 @@ export function flowFindings(file: Case, all: Sample[]): Finding[] {
   if (backgrounds.length) {
     const rows = backgrounds.flatMap(s => s.flows!);
     result.push({
-      key: "background", question: "Which selected requests came from outside the main page?",
+      key: "background", question: "Which requests came from frames, workers or an uncertain source?",
       answer: "Recorded 2xx responses on usable experimental visits · " + rows.filter(f => f.via!.owner === "frame").length +
-        " from frame requests and " + rows.filter(f => f.via!.owner === "service-worker").length +
+        " from frame requests, " + rows.filter(f => f.via!.owner === "unattributed").length +
+        " from an uncertain page or worker source and " + rows.filter(f => f.via!.owner === "service-worker").length +
         " from service worker requests. Destinations included " + [...new Set(rows.map(f => f.site))].slice(0, 4).join(", ") + ".",
       limit: "Only selected fields and route patterns. Worker activity can outlive a page. A frame label does not identify a particular script or organization.",
       refs: backgrounds

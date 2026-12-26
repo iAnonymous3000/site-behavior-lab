@@ -389,7 +389,16 @@ try {
       assert.equal(rows.filter(r => r.event === "csp").length, 0);
       assert.equal(sample.visit.observed.requests.filter(r => r.delivery === "blocked-csp").length, 1);
       assert.equal(rows.filter(r => r.event === "page_view").length, Number(sample.mode === "dnt"));
-      assert.equal(sample.visit.incompleteNetwork, sample.mode === "dnt", sample.id);
+      assert.equal(sample.visit.incompleteNetwork, false, sample.id);
+      const dedicated = sample.visit.observed.requests.filter(r => r.owner === "unattributed");
+      assert.equal(dedicated.length, Number(sample.mode === "dnt"), sample.id);
+      for (const request of dedicated) {
+        assert.deepEqual(request.events, ["page_view"]);
+        assert.equal(request.delivery, "response");
+        assert.equal(request.status, 204);
+        assert.equal(request.wire?.dnt, true);
+        assert.equal(request.wire?.gpc, false);
+      }
       const review = sample.visit.detail.review;
       const gpc = sample.mode === "gpc" || sample.mode === "gpc-header";
       const dnt = sample.mode === "dnt" || sample.mode === "dnt-header";
@@ -418,7 +427,7 @@ try {
         { kind: "service-worker", site: "example.org", gpc: "off" }
       ], sample.id);
     }
-    console.log("Matched three distinct request owners per visit.", report.all.length * 3, "observations.");
+    console.log("Matched 27 attributed responses and two worker responses with uncertain attribution.");
   } else if (notice) {
     const report = analyze(result);
     assert.deepEqual(evidence.discovery.map(d => d.visit.document), ["entry", "notice", "vendors", "cookie-notice"]);

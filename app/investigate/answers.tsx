@@ -67,7 +67,7 @@ function Requests({ records, ...props }: Props & { records: Trace[] }) {
           <option value="fields">With field categories</option><option value="callers">With a caller</option>
           <option value="after">After confirmation on the same page</option>
           <option value="saved">Visits opened with a saved refusal or preference</option>
-          <option value="background">From a frame or worker</option>
+          <option value="background">Frame, worker or uncertain source</option>
         </select>
       </label>
     </div>

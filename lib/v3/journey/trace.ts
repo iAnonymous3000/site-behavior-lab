@@ -1,4 +1,5 @@
 import type { CDPSession, Page, Request, Response } from "playwright";
+import { RequestCoverage } from "../online/request-coverage";
 import { raceTimeout } from "../scanner/cdp-read";
 import { parseStrictJson } from "../../strict-json";
 import { independentRedirect, MAX_REQUESTS, MAX_ROWS, type Gap, type JourneyRequest, type Observation, type Wire } from "./evidence";
@@ -76,7 +77,7 @@ async function checkPaymentLinks(page: Page, cdp: CDPSession, flow: string | nul
 
 export async function startTrace(page: Page, o: Observation, first: string, aliases: ProfileAliases,
   settings: Settings, markers: Markers | null, gap: (g: Gap) => void,
-  additional?: { flows?: ReturnType<typeof import("../online/flows").captureFlows>; refusal?: (pairs: string[]) => boolean | null; beacon?: BeaconDetails; localJourney?: boolean;
+  additional?: { recoverRequests?: boolean; flows?: ReturnType<typeof import("../online/flows").captureFlows>; refusal?: (pairs: string[]) => boolean | null; beacon?: BeaconDetails; localJourney?: boolean;
     incomplete?: () => void; partialFields?: (row: JourneyRequest) => boolean; initiators?: {
     request: (position: number, id: string, url: string, method: string, resource: string | undefined,
       frame: { scriptId: string; url: string; lineNumber: number; columnNumber: number } | undefined) => void;
@@ -114,24 +115,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
   const elapsed = () => Math.max(0,Math.floor(performance.now() - monotonic));
   const pending = new Map<Request, { row: JourneyRequest; headers: Promise<Wire | null> }>();
   const context = page.context();
-  // Playwright can assign a dedicated worker's requests to the top frame,
-  // while that frame's CDP session sees only page traffic. Check multiplicity
-  // across the two streams. Never transfer timing, fields or responses by URL.
-  // Keep the bounded keys in memory for this visit only.
-  const balance = new Map<string, number>();
-  let contextCount = 0, keyBytes = 0;
-  function account(method: string, url: string, delta: 1 | -1) {
-    if (!additional?.incomplete || !/^https?:\/\//.test(url)) return;
-    keyBytes += 2 * (url.length + method.length);
-    if (keyBytes > 16 * 1024 * 1024 || delta === 1 && ++contextCount > MAX_REQUESTS) {
-      additional.incomplete();
-      return;
-    }
-    const key = method + " " + url.split("#", 1)[0];
-    const n = (balance.get(key) ?? 0) + delta;
-    if (n) balance.set(key, n);
-    else balance.delete(key);
-  }
+  const coverage = additional?.incomplete && new RequestCoverage(!!additional.recoverRequests, additional.incomplete);
   function secondary(req: Request) {
     if (!active) return;
     try {
@@ -139,45 +123,52 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
       if (!worker) {
         const owner = req.frame();
         if (owner === page.mainFrame()) {
-          account(req.method(), req.url(), 1);
+          coverage?.request(req, elapsed());
           return;
         }
         if (owner.page() !== page) { gap("wrong-page"); return; }
       }
-      if (!/^https?:\/\//.test(req.url())) return;
-      if (o.requestsSeen >= MAX_REQUESTS || pending.size + rows.length >= MAX_ROWS) { gap("limit"); return; }
-      const n = ++o.requestsSeen;
-      const postData = req.postDataBuffer();
-      inspected += req.url().length + (postData?.length ?? 0);
-      if (inspected > 8 * 1024 * 1024) { gap("limit"); return; }
-      const payload = postData && postData.length <= 64000 ? postData.toString("utf8") : undefined;
-      const started = elapsed();
-      if (additional?.flows?.secondary) {
-        additional.flows.request(n, req, req.url(), req.method(), req.resourceType() === "script", started, payload, !!postData);
-      }
-      const row = reduceRequest({url:req.url(), method:req.method(), postData:payload, headers:req.headers(), hasPostData:!!postData},
-        n,started,false,first,aliases,settings,markers,additional?.beacon,() => gap("decoding"));
-      if (!row) return;
-      row.owner = worker ? "service-worker" : "frame";
-      const headers = req.allHeaders().then(h => reduceHeaders(h,settings,aliases,additional?.refusal)).catch(() => null);
-      pending.set(req,{row,headers});
+      recordSecondary(req, worker ? "service-worker" : "frame", elapsed());
     } catch { gap("requests"); }
+  }
+  function recordSecondary(req: Request, owner: Exclude<JourneyRequest["owner"], "page">, started: number) {
+    if (!/^https?:\/\//.test(req.url())) return;
+    if (o.requestsSeen >= MAX_REQUESTS || pending.size + rows.length >= MAX_ROWS) { gap("limit"); return; }
+    const n = ++o.requestsSeen;
+    const postData = req.postDataBuffer();
+    inspected += req.url().length + (postData?.length ?? 0);
+    if (inspected > 8 * 1024 * 1024) { gap("limit"); return; }
+    const payload = postData && postData.length <= 64000 ? postData.toString("utf8") : undefined;
+    if (additional?.flows?.secondary) {
+      additional.flows.request(n, req, req.url(), req.method(), req.resourceType() === "script", started, payload, !!postData, owner === "unattributed");
+    }
+    const row = reduceRequest({url:req.url(), method:req.method(), postData:payload, headers:req.headers(), hasPostData:!!postData},
+      n,started,false,first,aliases,settings,markers,additional?.beacon,() => gap("decoding"));
+    if (!row) return;
+    row.owner = owner;
+    const headers = req.allHeaders().then(h => reduceHeaders(h,settings,aliases,additional?.refusal)).catch(() => null);
+    pending.set(req,{row,headers});
   }
   function secondaryReply(response: Response) {
     if (!active) return;
+    const at = elapsed();
+    coverage?.response(response, at);
+    recordReply(response, at);
+  }
+  function recordReply(response: Response, at: number) {
     const req = response.request();
     const item = pending.get(req);
     if (!item) { additional?.flows?.secondary?.(response); return; }
     const { row } = item;
     const start = Math.floor(req.timing().startTime - epoch);
-    if (Math.abs(row.started-start) > 500 || start < 0 || start > elapsed()) {
+    if (Math.abs(row.started-start) > 500 || start < 0 || start > at) {
       gap("timing");
     } else {
       row.started = start;
     }
     additional?.flows?.secondary?.(response, row.started);
     if (response.status() < 100 || response.status() > (additional?.incomplete ? 999 : 599)) { gap("requests"); return; }
-    row.responded = elapsed(); // conservative upper bound, before any awaited header read
+    row.responded = at; // conservative upper bound, before any awaited header read
     row.status = response.status();
     row.delivery = response.fromServiceWorker() ? "local" : "response";
   }
@@ -197,7 +188,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     if (o.requestsSeen >= MAX_REQUESTS) { gap("limit"); return; }
     const position = ++o.requestsSeen;
     const { requestId: id, request } = e;
-    account(request.method, request.url, -1);
+    coverage?.page(request.method, request.url);
     header.request(id, Boolean(e.redirectResponse));
     if (rows.length + pending.size >= MAX_ROWS) { gap("limit"); return; }
     try {
@@ -249,8 +240,25 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     try { o.duration = await now(); } finally { detach(); }
     o.duration = Math.max(o.duration,elapsed());
     if (Math.abs((Date.now()-epoch) - o.duration) > 500) gap("timing");
-    if ([...balance.values()].some(n => n > 0)) additional?.incomplete?.();
-    balance.clear();
+    coverage?.finish((request, { started, reply }) => {
+      // This object came from the main-frame context but could also be a
+      // worker. Keep its own timestamps, headers and response together.
+      try {
+        if (request.isNavigationRequest() || request.redirectedFrom() || request.redirectedTo()) {
+          additional?.incomplete?.();
+          return;
+        }
+        recordSecondary(request, "unattributed", started);
+        if (!reply) { additional?.incomplete?.(); return; }
+        // An absent send time can mean a cached resource. Withhold the
+        // response rather than presenting a possible cache hit as contact.
+        if (!reply.response.fromServiceWorker() && !(request.timing().requestStart >= 0)) {
+          additional?.incomplete?.();
+          return;
+        }
+        recordReply(reply.response, reply.at);
+      } catch { gap("requests"); }
+    });
     // One deadline, but a stalled read cannot discard another request or
     // leave an orphan beacon. Copy only settled headers into the evidence.
     const settled = new Map<Request, Wire | null>();

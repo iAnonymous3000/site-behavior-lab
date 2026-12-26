@@ -21,7 +21,7 @@ const flowFields = {
   started: number(0, 180000), status: number(200,299), script: bool, route: oneOf(...routes),
   fields: list(oneOf(...fields), fields.length), pageMatch: bool, setsAnalytics: bool
 };
-const provenance = object({ owner: oneOf("service-worker", "frame"), site: optional(reducedHost) });
+const provenance = object({ owner: oneOf("service-worker", "frame", "unattributed"), site: optional(reducedHost) });
 const mainFlow = object(flowFields);
 const otherFlow = object({ ...flowFields, via: provenance });
 export type Flow = ReturnType<typeof mainFlow> & { via?: ReturnType<typeof provenance> };
@@ -100,7 +100,7 @@ export function validateReview(visit: Visit) {
       check("contexts" in review && !f.script && (f.method === "POST" || f.route === "matomo-record" && f.method === "GET"));
     }
     if (f.via) {
-      check("contexts" in review && !f.setsAnalytics && !initiators.has(f.position));
+      check("contexts" in review && !f.setsAnalytics && (f.via.owner !== "unattributed" || f.via.site === null) && !initiators.has(f.position));
       check(!f.via.site || partyRegistrableDomain(f.via.site) === f.via.site);
       check(!visit.detail!.initiators.some(a => a.source === f.position));
     }

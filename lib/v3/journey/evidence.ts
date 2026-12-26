@@ -33,7 +33,7 @@ const wire = object({
 export type Wire = ReturnType<typeof wire>;
 
 const request = object({
-  owner: oneOf("page","frame","service-worker"),
+  owner: oneOf("page","frame","service-worker","unattributed"),
   position: number(1, MAX_REQUESTS), started: milliseconds, responded: optional(milliseconds),
   kind: channel, destination: reducedHost, sameSite: bool, method: oneOf("GET","POST","other"),
   status: optional(number(100,999)), delivery: oneOf("response","local","unknown","redirected","blocked-csp"),
@@ -137,11 +137,12 @@ function validateVisit(p: Profile, o: Observation, site: string, current: boolea
 
 // Validate shared wire evidence independently of the local recipe's schedule.
 export function validateRequestEvidence(o: Observation, site: string, mode: Variant,
-  partialFields?: (row: JourneyRequest) => boolean, format: "journey" | "online" | "legacy" = "legacy") {
+  partialFields?: (row: JourneyRequest) => boolean, format: "journey" | "online" | "online-context" | "legacy" = "legacy") {
   check(format !== "legacy" || (o.status ?? 0) <= 599);
   distinct(o.requests.map(r => r.position));
   check(o.requests.every((r,i) => !i || r.position > o.requests[i-1].position));
   for (const r of o.requests) {
+    if (r.owner === "unattributed") check(format === "online-context");
     check(r.kind !== "document" || (r.owner === "page" && (r.sameSite || o.gaps.length > 0)));
     check(r.sameSite === !isThirdParty(site,r.destination));
     if (r.kind === "account-flow") check(r.destination === "accounts.firefox.com" && r.method === "GET");

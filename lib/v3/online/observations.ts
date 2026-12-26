@@ -8,7 +8,7 @@ import { CONDITION, response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Purpose } from "./discovery";
 import type { Case, Initiator, Visit } from "./record";
-import { hasPartialFields, ONLINE_VERSION } from "./protocol";
+import { hasPartialFields, hasNetworkAccounting } from "./protocol";
 import { chooseControls, schedule, type VisitStep } from "./schedule";
 
 export const DOCUMENT: Record<Purpose, string> = {
@@ -61,7 +61,7 @@ export function identifiedNotice(file: Case, visit: Visit) {
 }
 
 function interpretedVisit(file: Case, visit: Visit): Visit {
-  if (file.intent.version === ONLINE_VERSION) return visit;
+  if (hasNetworkAccounting(file.intent.version)) return visit;
   // Earlier traces could see a worker's destination without its event.
   // Qualify the interpretation only. Replay the originally planned trials.
   if (visit.detail?.review?.contexts?.rows.some(c => c.kind === "dedicated-worker")) {
@@ -157,11 +157,11 @@ export function oldIdentifier(v: Visit) {
   return [...original.filter(row => returned.has(row.destination)), ...later];
 }
 
-export function qualifying(rows: Sample[], test: (v: Visit, r: Row) => boolean) {
+export function qualifying(rows: Sample[], test: (v: Visit, r: Row) => boolean, requireOwner = false) {
   const select = (v: Visit) => v.observed.requests.filter(r => test(v, r));
   return count(rows, v => {
     const candidates = select(v);
-    if (candidates.some(response)) return true;
+    if (candidates.some(r => (!requireOwner || r.owner !== "unattributed") && response(r))) return true;
     return v.incompleteNetwork || candidates.some(r => r.delivery !== "blocked-csp") ? null : false;
   }, select);
 }

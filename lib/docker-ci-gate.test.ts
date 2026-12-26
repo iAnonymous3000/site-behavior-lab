@@ -170,7 +170,7 @@ test("the bundled launcher must return a verified capture, then release the resp
       assert.equal(new Headers(options?.headers).get("x-site-behavior-lab-access-token"), "test-only");
       const { requestId, ...intent } = JSON.parse(String(options?.body));
       assert.match(requestId, /^[a-f0-9]{32}$/);
-      assert.deepEqual(intent, { version: "sbl-online/7", origin: "https://sitebehavior.org",
+      assert.deepEqual(intent, { version: "sbl-online/8", origin: "https://sitebehavior.org",
         authorized: true, choices: false, markers: false, repeat: false });
       const frames = responseFixture({ ...intent, requestId: scenario === "different run" ? "b".repeat(32) : requestId }).split("\n");
       if (scenario === "broken chain") frames[2] = frames[2].replace('"status":403', '"status":404');

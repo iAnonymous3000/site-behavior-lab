@@ -48,9 +48,9 @@ test("online studies distinguish delivered GPC and DNT headers from page, frame 
   const samples = report.all.filter(s => s.visit);
   const check = (variant = "contexts") => compareReceiver(variant, rows, samples, report.matrix);
   const result = check();
-  assert.equal(result.matchingRouteChecks, 70);
-  assert.deepEqual(result.gaps, [4, 5].map(visit =>
-    ({ visit, route: "pageViews", received: 1, observed: 0, result: "unknown" })));
+  assert.equal(result.matchingRouteChecks, 72);
+  assert.deepEqual(result.gaps, []);
+  assert.equal(result.matchedRequests.pageViews, 2);
   assert.throws(() => check("standard"), /Receiver disagreement/);
   rows[3].pageViews = 0;
   assert.throws(() => check());
@@ -58,10 +58,14 @@ test("online studies distinguish delivered GPC and DNT headers from page, frame 
   rows[3].scrolls++;
   assert.throws(() => check(), /Receiver disagreement/);
   rows[3].scrolls--;
-  samples[3].visit!.incompleteNetwork = false;
+  const worker = samples[3].visit!.observed.requests.find(r => r.owner === "unattributed")!;
+  worker.owner = "page";
   assert.throws(() => check(), /Receiver disagreement/);
+  worker.owner = "unattributed";
   samples[3].visit!.incompleteNetwork = true;
-  report.matrix.find(g => g.mode === "dnt")!.metrics.pageView.tested = 2;
+  assert.throws(() => check(), /Receiver disagreement/);
+  samples[3].visit!.incompleteNetwork = false;
+  report.matrix.find(g => g.mode === "dnt")!.metrics.pageView.tested = 0;
   assert.throws(() => check(), /Receiver disagreement/);
 });
 

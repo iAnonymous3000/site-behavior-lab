@@ -65,25 +65,27 @@ export function compareReceiver(variant, rows, samples, matrix) {
         x.delivery === "response" && x.status >= 200 && x.status < 300)).length,
       pageViews: event("page_view"), scrolls: event("scroll"), frame: route("matomo-record", "frame"),
       page: route("plausible-event"), worker: route("umami-event", "service-worker") };
-    // In the contexts fixture only, a dedicated worker sends one page
-    // view on each full DNT visit. The main-page trace cannot observe it.
-    // Check that the receiver got it AND the reader abstained. Never score
-    // that pair as agreement, or let a generic partial flag excuse a miss.
+    // Only the two full DNT workers in the contexts fixture send this
+    // event. The report can observe the response but cannot prove its sender.
     const workerControl = variant === "contexts" && s.mode === "dnt";
-    if (variant === "contexts") assert.equal(r.pageViews, Number(workerControl));
+    const workerViews = observed.requests.filter(x => x.owner === "unattributed" && x.events.includes("page_view"));
+    const ownerMismatch = "Receiver disagreement at visit " + r.visit + " for worker page views";
+    assert.equal(workerViews.length, Number(workerControl), ownerMismatch);
+    if (variant === "contexts") assert.equal(r.pageViews, Number(workerControl), ownerMismatch);
+    if (workerControl) {
+      const group = matrix.find(g => g.group.some(slot => slot.id === s.id));
+      const row = workerViews[0];
+      assert.ok(s.usable && !s.visit.incompleteNetwork &&
+        row.delivery === "response" && row.status === 204 && row.wire?.dnt && !row.wire.gpc &&
+        detail.review.contexts?.rows.some(c => c.kind === "dedicated-worker") &&
+        group?.metrics.pageView.planned === 2 && group.metrics.pageView.tested === 2 &&
+        group.metrics.pageView.yes === 2, ownerMismatch);
+    }
     for (const key of types) {
       const mismatch = "Receiver disagreement at visit " + r.visit + " for " + key;
       received[key] += r[key];
-      if (key === "pageViews" && workerControl) {
-        const group = matrix.find(g => g.group.some(slot => slot.id === s.id));
-        assert.ok(s.usable && s.visit.incompleteNetwork && seen[key] === 0 &&
-          detail.review.contexts?.rows.some(c => c.kind === "dedicated-worker") &&
-          group?.metrics.pageView.planned === 2 && group.metrics.pageView.tested === 0, mismatch);
-        gaps.push({ visit: r.visit, route: key, received: r[key], observed: seen[key], result: "unknown" });
-      } else {
-        assert.equal(seen[key], r[key], mismatch);
-        if (!r[key]) matchingZeroChecks++;
-      }
+      assert.equal(seen[key], r[key], mismatch);
+      if (!r[key]) matchingZeroChecks++;
       positive[key] += seen[key];
     }
     if (r.home === 1 && s.usable) {
@@ -107,7 +109,6 @@ export function compareReceiver(variant, rows, samples, matrix) {
     assert.equal(metrics.collection.yes, matched.length, "Displayed collection count differs from receiver");
     comparisons++;
   }
-  assert.equal(gaps.length, variant === "contexts" ? 2 : 0);
   const visitRouteChecks = types.length * samples.length;
   return { matchedRequests: positive, received, headerChecks, comparisons, visitRouteChecks,
     matchingZeroChecks, matchingRouteChecks: visitRouteChecks - gaps.length, gaps };
@@ -251,7 +252,7 @@ function exercise(root, cases) {
     "For training, pair each reference labeler’s own blank template with the claims and materials only.",
     "Only the adjudicator should receive the masked packet and materials after reference labels have been locked.",
     "The zero seconds and token counts are placeholders. The checks compare selected route and header counts by visit and the displayed collection counts by condition.",
-    "See rehearsal.json for worker page views received but missing from the browser trace. Those checks count as gaps.",
+    "The contexts control requires both dedicated-worker page views, an unresolved sender and a matching response.",
     "Use fresh withheld cases for a real study. See research/investigation-evaluation.md.", ""
   ].join("\n"), { flag: "wx", mode: 0o600 });
   console.log(disclaimer);
