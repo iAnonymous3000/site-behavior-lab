@@ -166,6 +166,13 @@ function typingCases(): Observation[] {
   // from unscored cases where the fixture does not supply the payload.
   send("late-body", "present", { url: receiver, body: "x".repeat(130_000) + typed }, "limited");
   send("beyond-large-text", "present", { url: receiver, contentType: "text/plain", body: "x".repeat(262_144) + typed }, "limited");
+  // Fixed wire sizes, independent of the scanner's current limit. Keep the
+  // earlier 256 KiB challenge above so future panels can still compare it.
+  for (const bytes of [524_288, 524_289]) {
+    pair(`plain-${bytes}`, value => ({
+      url: receiver, contentType: "text/plain", body: "x".repeat(bytes - Buffer.byteLength(value)) + value
+    }), "limited");
+  }
   send("missing-body", "unknown", { url: receiver, body: null, incompleteBody: true }, "limited");
   return results;
 }

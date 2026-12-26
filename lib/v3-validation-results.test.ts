@@ -215,7 +215,8 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.ok(html.includes("verify-receiver-samples.py"));
   for (const day of [25, 26]) assert.ok(html.includes("/verification/receiver-2026-12-" + day + ".json.gz"));
   assert.ok(html.includes("found a literal value after 130,000 characters"));
-  assert.ok(html.includes("missed a value beyond its inspection limit"));
+  assert.ok(html.includes("found the test value at the end of a 512 KiB plain text upload"));
+  assert.ok(html.includes("missed the value in a 524,289-byte upload, one byte over the limit"));
   assert.equal(html.split("<dt>").length - 1, sample.coverage.length);
   for (const row of sample.coverage) assert.ok(html.includes(`${row.coveredBaselines} of ${sample.baselines}</dd>`));
   assert.equal(html.includes("No site in this sample"), sample.candidateTriplets === 0);
@@ -250,6 +251,8 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   // retrieval alone cannot support a comparison with the network log.
   const event = controls.find(row => row.expectedLabel)!;
   event.labels = ["wrong-event"];
+  panel.cases.find(row => row.id === "plain-524288-sent")!.observed = "absent";
+  panel.cases.find(row => row.id === "plain-524289-sent")!.observed = "present";
   const network = sample.coverage.find(row => row.family === "network")!;
   network.reported.complete = 7;
   network.coveredBaselines = 5;
@@ -257,6 +260,8 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   policy.reported.complete = 3;
   policy.coveredBaselines = 2;
   const changed = render();
+  assert.ok(!changed.includes("found the test value at the end"));
+  assert.ok(!changed.includes("missed the value in a 524,289-byte upload"));
   assert.ok(changed.includes(`${controls.length - 1} of ${controls.length} examples`));
   assert.ok(changed.includes("recorded 7 complete network logs. Only 5 visits"));
   assert.ok(changed.includes("read 3 policies. Only 2 visits"));

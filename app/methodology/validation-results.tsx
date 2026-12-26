@@ -48,9 +48,9 @@ function DetectorChecks() {
     row.expected !== "unknown" && row.expected === row.observed &&
     (!row.expectedLabel || (row.labels.length === 1 && row.labels[0] === row.expectedLabel))
   ).length;
-  const missedTyping = limits.some(row =>
-    row.detector === "typing" && row.expected === "present" && row.observed === "absent" && row.incompleteInspection
-  );
+  const found = (id: string) => limits.some(row => row.id === id && row.expected === "present" && row.observed === "present");
+  const missed = limits.some(row => row.id === "plain-524289-sent" && row.expected === "present" &&
+    row.observed === "absent" && row.incompleteInspection);
   const unscored = limits.filter(row => row.expected === "unknown" || row.observed === "unknown").length;
   return (
     <>
@@ -67,9 +67,9 @@ function DetectorChecks() {
       </p>
       <p>
         We separately tested {limits.length} large or incomplete messages.{" "}
-        {limits.some(row => row.id === "late-body" && row.observed === "present") &&
-          <>The detector found a literal value after 130,000 characters. </>}
-        {missedTyping && <>The typing detector missed a value beyond its inspection limit. </>}
+        {found("late-body") && <>The detector found a literal value after 130,000 characters. </>}
+        {found("plain-524288-sent") && <>The typing detector found the test value at the end of a 512 KiB plain text upload. </>}
+        {missed && <>The detector missed the value in a 524,289-byte upload, one byte over the limit. </>}
         {unscored > 0 && <>We could not score {unscored} cases because we lacked a known answer or a usable prediction. </>}
         An incomplete read cannot establish that a site sent nothing.
       </p>

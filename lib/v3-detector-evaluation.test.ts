@@ -18,8 +18,8 @@ test("the complete reference and prediction table counts each observation exactl
 
 test("the current detectors recognize the labeled requests and reject their near misses", () => {
   const report = evaluateV3Detectors();
-  assert.equal(new Set(report.cases.map((row) => row.id)).size, 150);
-  assert.equal(report.cases.length, 150);
+  assert.equal(new Set(report.cases.map((row) => row.id)).size, 154);
+  assert.equal(report.cases.length, 154);
   assert.deepEqual(report.cases.find(row => row.id === "websocket-binary-gzip-sent")?.labels, ["websocket:plain-email"]);
   assert.deepEqual(report.cases.find(row => row.id === "google-viewthrough")?.labels, ["google-ads"]);
   assert.equal(report.cases.find(row => row.id === "websocket-binary-gzip-other")?.incompleteInspection, false);
@@ -58,7 +58,9 @@ test("digest formats, Meta events and populated contact categories have distinct
 test("missing captures, incomplete decoding and bounded inspection remain distinct from observed negatives", () => {
   const rows = evaluateV3Detectors().cases.filter((row) => row.group === "limited");
   assert.deepEqual(rows.map((row) => [row.id, row.expected]), [
-    ["late-body", "present"], ["beyond-large-text", "present"], ["missing-body", "unknown"],
+    ["late-body", "present"], ["beyond-large-text", "present"],
+    ["plain-524288-sent", "present"], ["plain-524288-other", "absent"],
+    ["plain-524289-sent", "present"], ["plain-524289-other", "absent"], ["missing-body", "unknown"],
     ["over-limit", "present"], ["truncated-json", "unknown"]
   ]);
   assert.equal(rows.find((row) => row.id === "over-limit")?.observed, "unknown");
@@ -72,8 +74,12 @@ test("missing captures, incomplete decoding and bounded inspection remain distin
   assert.deepEqual(beyond?.labels, ["http-body:plain"]);
   assert.equal(beyond?.incompleteInspection, true);
   assert.equal(countDetectorCases(rows).unknownReference, 2);
-  // Keep the earlier 256 KiB challenge fixed when the capture limit changes.
-  assert.equal(countDetectorCases(rows).trueNegative, 0);
+  const edge = rows.filter(row => row.id.startsWith("plain-"));
+  assert.deepEqual(edge.map(row => row.observed), ["present", "absent", "absent", "absent"]);
+  assert.deepEqual(edge[0].labels, ["http-body:plain"]);
+  assert.ok(edge.every(row => row.incompleteInspection));
+  assert.equal(countDetectorCases(rows).trueNegative, 2);
+  assert.equal(countDetectorCases(rows).falseNegative, 1);
 });
 
 test("disabling both production probes loses every in-scope positive without changing the reference", (t) => {
