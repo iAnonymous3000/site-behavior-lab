@@ -35,7 +35,7 @@
     },
     "filterMetadata": {
       "path": "lib/adblock-wasm/brave-default-filters.meta.json",
-      "sha256": "0c0387f565ab639ae1edc9269da8e2c9169aba983b3656ddfc85ce0c97bf93f0"
+      "sha256": "3391ffa529053ef09e43bed305737516a681dcbf68c0c73d34a0b5fbc3cfa849"
     },
     "githubCliBuildTool": {
       "path": "scripts/github-cli-build-tool-manifest.json",
@@ -4043,10 +4043,10 @@
     },
     "bundle": {
       "sourceCount": 31,
-      "sourceManifestSha256": "4e4618b4ee17ffb11d128f704541da5e3274a23dadb0e9a8c54b39295736efef",
-      "rulesSha256": "c05f8d99ddc3fa2b77ab462c8d9bb7c4ff37cc5748953a3e307ca0b172e43816",
-      "rawBytes": 9248833,
-      "gzipBytes": 2782912
+      "sourceManifestSha256": "767196b5ff81f02a7c62ee0359a35180bd5da45717aa996818e2c9b461bce0c4",
+      "rulesSha256": "54c4e19e92126a32606cdc70953de2c7096eb9745d5e6fd6a5d6550074796187",
+      "rawBytes": 9299871,
+      "gzipBytes": 2800294
     },
     "sources": [
       {
@@ -4070,8 +4070,8 @@
       {
         "sourceIndex": 2,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2021.txt",
-        "bytes": 159561,
-        "sha256": "71f283b179b35e95ae305f836e43151ea643a66c814803619874d54a05c32e23",
+        "bytes": 159569,
+        "sha256": "e5cb2ae2ea21b6f6883bf34e2595ddd9a5146424cb71d519fb9e0a0a9b32ae95",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4079,8 +4079,8 @@
       {
         "sourceIndex": 3,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2022.txt",
-        "bytes": 156646,
-        "sha256": "b95dabfe1c9add4700378a3381f06c5b4f0a6806e4c2be0843330e6fdace9606",
+        "bytes": 156715,
+        "sha256": "99ca33a1058e16531ebed4a1b9a77dba23740aaa0740a8b72e744c735d272a15",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4106,8 +4106,8 @@
       {
         "sourceIndex": 6,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2025.txt",
-        "bytes": 170980,
-        "sha256": "b8424413dec943b9400ec6a27e20d6e2231afb5ff082e769e189dd0c69eb9a6f",
+        "bytes": 170782,
+        "sha256": "f4b1ace915632547eaae4a4ba50fb4e17d5234d2259ac1b89b88547e2a11f824",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4115,8 +4115,8 @@
       {
         "sourceIndex": 7,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2026.txt",
-        "bytes": 124304,
-        "sha256": "1b2a258ad3d6b2e420e26d6c659536bd03586df1c330585b5cf0e4b793effa16",
+        "bytes": 125868,
+        "sha256": "ced451c03567a949b49f24a0c24fa66176e34dce35476f906b4c0038111cbf47",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4124,8 +4124,8 @@
       {
         "sourceIndex": 8,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-general.txt",
-        "bytes": 708156,
-        "sha256": "fbdbc0ea1e1689945147c123b599e56bf67e2545d540c6db341988371d9bd856",
+        "bytes": 710885,
+        "sha256": "2cfc4b44a33ef26a57bf942c1d18ab879391b5903feda092798d81993f67c71c",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4133,8 +4133,8 @@
       {
         "sourceIndex": 9,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
-        "bytes": 267521,
-        "sha256": "bf7a304504f497840938aae8fbc9708687a15ff23cfd986a7ac30eb6d5b28fae",
+        "bytes": 267935,
+        "sha256": "687698482efc514d8fbf166b04ca19f0c33cb5cdde8fb9925dd4452cac8100ad",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4160,8 +4160,8 @@
       {
         "sourceIndex": 12,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
-        "bytes": 97997,
-        "sha256": "5e9e57456d3a0bcfa54006644f04acbce57469a67934248b64cfdf711b845cfd",
+        "bytes": 105926,
+        "sha256": "06c1b82c01a725bbb9d8c2b8f7e568f2622fc3e10073f6fcf6f796bcf71fdcaa",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4169,8 +4169,8 @@
       {
         "sourceIndex": 13,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/ubo-link-shorteners.txt",
-        "bytes": 125142,
-        "sha256": "576a64264767e0e882f54d5c365db7ac7fbec7605e07f6a737190bdb383050bf",
+        "bytes": 125609,
+        "sha256": "61263636aafd0031bb0f3e9618672f2bffaeaabc947addf0dcb0110c97dc4a52",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4178,8 +4178,8 @@
       {
         "sourceIndex": 14,
         "url": "https://easylist.to/easylist/easylist.txt",
-        "bytes": 2168977,
-        "sha256": "abe5e3f9c5cb4eb8f053105462eaea445ec9c3b8c4e159225465d467f43a7c1f",
+        "bytes": 2199861,
+        "sha256": "b33b7206b865f677b90e4cb9469ed5dc0f5a4fc0b9b3a240c76a5e514d285a5b",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4187,8 +4187,8 @@
       {
         "sourceIndex": 15,
         "url": "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh-online.txt",
-        "bytes": 41281,
-        "sha256": "e3b13b310841e9b23b681a8a65ff22bd0e599cc2aa94ce806de5a346ba883119",
+        "bytes": 47367,
+        "sha256": "2707affe6da1b9f908e6e79efcbb7e64a01a55522bc4b9d4fa161c51c23900cd",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4250,8 +4250,8 @@
       {
         "sourceIndex": 22,
         "url": "https://easylist.to/easylist/easyprivacy.txt",
-        "bytes": 1532367,
-        "sha256": "02c1f283bdc788df7209c4e7ab8a1bd14145724a7d036a3aa864cad1489df080",
+        "bytes": 1533014,
+        "sha256": "285e09d1b54a40fdd6ffacec96dfb7ce8379b684c68a6c5197db0c9632a0759d",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4259,8 +4259,8 @@
       {
         "sourceIndex": 23,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
-        "bytes": 186133,
-        "sha256": "ffbbd1ef9d8bd2a4e03709066743071648dcf4a6c5b2e9b575509ef2bf9966ae",
+        "bytes": 186343,
+        "sha256": "dbdff9a66a360015fe2d40d624dda2bd568a123f6c6766a7dd79f38ef3b569de",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4295,8 +4295,8 @@
       {
         "sourceIndex": 27,
         "url": "https://secure.fanboy.co.nz/fanboy-cookiemonster_ubo.txt",
-        "bytes": 1221968,
-        "sha256": "7e4f1205fbb199454cefbbd0473de1d69e5cb7f04f4fa9a061f99f5c8a77cfbb",
+        "bytes": 1222274,
+        "sha256": "4371b633cea43ec2cd6170a930fb7ff5768ad50dc58fcb9164faf0979ecde112",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4304,8 +4304,8 @@
       {
         "sourceIndex": 28,
         "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt",
-        "bytes": 379708,
-        "sha256": "e97528338106b28ebd302333f9a32f9e437bd4dff984dde3b2a3870e8e764342",
+        "bytes": 379589,
+        "sha256": "54b7dff3dc2125c415ef8612d5e74683faddb6b364518776c5e976b3e7112958",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null
@@ -4322,8 +4322,8 @@
       {
         "sourceIndex": 30,
         "url": "https://secure.fanboy.co.nz/fanboy-mobile-notifications.txt",
-        "bytes": 51522,
-        "sha256": "e0657691610d7f6f99e1e58d9d27718e84ad9b090310640b18113f41784133a7",
+        "bytes": 51564,
+        "sha256": "c8f74f89a82571a53513c4c14a1e4694b68895cc3baeb01376d7cb3a5488367e",
         "license": "UNKNOWN",
         "licenseStatus": "unknown-not-recorded-in-filter-metadata",
         "licenseEvidence": null

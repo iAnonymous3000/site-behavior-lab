@@ -707,8 +707,8 @@ export const HISTORICAL_NODE_R2_V4_ADBLOCK_IDENTITY = Object.freeze({
 export const NODE_R2_CURRENT_ADBLOCK_IDENTITY = Object.freeze({
   source: "Brave default ad-block lists",
   lists: 31,
-  fetchedAt: "2026-12-17T18:23:56.931Z",
-  manifestDigest: "4e4618b4ee17ffb11d128f704541da5e3274a23dadb0e9a8c54b39295736efef",
+  fetchedAt: "2026-12-21T15:39:18.004Z",
+  manifestDigest: "767196b5ff81f02a7c62ee0359a35180bd5da45717aa996818e2c9b461bce0c4",
   engineVersion: NODE_ADBLOCK_ENGINE_VERSION
 } satisfies NonNullable<Toolchain["adblock"]>);
 
@@ -2235,6 +2235,32 @@ const HISTORICAL_NODE_V29_FIELDS: NodeTupleFields = Object.freeze({
   })
 });
 
+// Retain the exact pre-refresh producer. Future live detector or catalog
+// revisions must not widen what these downloaded files can claim.
+const HISTORICAL_NODE_V39_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:cb72b53d117f52d37c8c77654d15465d6d0f4d365b9388d182507c09e69f1862+tldts@7.6.8+node-evidence-policy-v1+r2-http-status-compat-v1";
+const HISTORICAL_NODE_V39_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.66.1+subject-validity-v5+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
+const HISTORICAL_NODE_V30_FIELDS: NodeTupleFields = Object.freeze({
+  ...HISTORICAL_NODE_V29_FIELDS,
+  detectorRegistry: Object.freeze({
+    version: "node-detectors-v30",
+    digest: "7b8f68e79601f52cb80dccb301ea54e262c9754c14d305e9f250ebd234622bd3"
+  }),
+  detectorVersions: Object.freeze({
+    ...HISTORICAL_NODE_V29_FIELDS.detectorVersions,
+    "fingerprint-heuristics": "fingerprint-observer@16",
+    "keystroke-exfiltration": "synthetic-sentinel@7",
+    "pixel-events": "pixel-request-decoder@7",
+    "consent-banner": "consent-control-and-state@6",
+    "privacy-policy": "policy-text-cross-check@17"
+  }),
+  trackerCatalog: Object.freeze({
+    source: "Hand-curated service catalog",
+    version: "hand-curated-2026.12",
+    entries: 145,
+    digest: "2e0cca30e5b700ff21262eb71b913ac66da74a8415e93f4357eca133a434308e"
+  })
+});
+
 const ACTIVE_DETECTOR_STATUS_CONTRACT_VERSION: DetectorStatusContractVersion =
   isDetectorReasonCode("evidence-cap-reached") ? "detector-status-v2" : "detector-status-v1";
 const ACTIVE_NODE_FIELDS: NodeTupleFields = Object.freeze({
@@ -2281,18 +2307,18 @@ const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
 const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT
   ? Object.freeze([
       nodeTuple(
-        "node-v39-observation-active-lists-2026-12-17",
-        NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
-        NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
-        ACTIVE_NODE_FIELDS,
-        NODE_R2_CURRENT_ADBLOCK_IDENTITY
-      ),
-      nodeTuple(
         "node-v39-observation-active-no-adblock",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
         null
+      ),
+      nodeTuple(
+        "node-v39-observation-active-lists-2026-12-21",
+        NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
+        NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
+        ACTIVE_NODE_FIELDS,
+        NODE_R2_CURRENT_ADBLOCK_IDENTITY
       )
     ])
   : Object.freeze([]);
@@ -3010,6 +3036,10 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
   nodeTuple("node-v38-policy-spacing-active-no-adblock",
     HISTORICAL_NODE_V36_NORMALIZATION, HISTORICAL_NODE_V37_METHODOLOGY,
     HISTORICAL_NODE_V29_FIELDS, null
+  ),
+  nodeTuple("node-v39-observation-active-lists-2026-12-17",
+    HISTORICAL_NODE_V39_NORMALIZATION, HISTORICAL_NODE_V39_METHODOLOGY,
+    HISTORICAL_NODE_V30_FIELDS, HISTORICAL_R2_LISTS_2026_12_17_ADBLOCK_0_13_7_IDENTITY
   ),
   ...ACTIVE_NODE_TUPLES
 ]);
