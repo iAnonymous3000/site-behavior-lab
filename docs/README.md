@@ -35,7 +35,7 @@ Use [private reporting](../SECURITY.md) for exposed data or vulnerabilities.
 | Task | Where to start |
 |---|---|
 | Reproduce a bug or propose a change | [Contributing](../CONTRIBUTING.md), [configuration](configuration.md), [runtime boundaries](runtime-boundaries.md) |
-| Compare browser or detector versions | [Toolchain changes](toolchain-epoch.md), [native Shields comparison](native-shields-differential.md) |
+| Compare browser or detector versions | [Toolchain changes](toolchain-epoch.md), [December 26 pin review](toolchain-review-2026-12-26.md), [native Shields comparison](native-shields-differential.md) |
 | Assess a verification claim | [Formal claims and assumptions](formal-verification.md), [model checks](../specs/README.md), [build provenance](supply-chain-assurance.md) |
 | Review historical performance | [Validation and deployment timings from September 2026](validation-performance.md#measured-bottlenecks) |
 | Evaluate a proposed study | [v3 coverage and repeated visits](../research/v3-fieldwork/README.md), [blind review and reproduction](../research/investigation-evaluation.md), [research evidence](research-evidence-model.md), [calibration findings](calibration-findings.md) |

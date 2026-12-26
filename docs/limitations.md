@@ -202,6 +202,13 @@ the Facebook and Twitter embed exception tags off and passes list lines
 through without evaluating `!#if` branches. These choices describe the
 simulation only. The historical first-party comparison below predates v3.
 
+The December 21 filter snapshot applies from `sbl-v3.35.0`. From
+`sbl-v3.36.0`, the wrapper uses adblock-rust 0.13.11 and the site
+classifier uses tldts 7.6.10. [The controlled comparison](toolchain-review-2026-12-26.md)
+covers the same inputs before and after that upgrade. Compare results
+within one version. List and suffix changes can change party and block counts
+even if a site is unchanged.
+
 In older Shields simulations, Playwright could approve a cross-origin
 permission check locally. A recorded 204 on that check does not establish
 contact. A later upload may have reached the server even if the server

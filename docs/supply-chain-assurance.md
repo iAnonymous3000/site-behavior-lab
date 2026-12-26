@@ -164,7 +164,7 @@ covering npm, third-party Cargo packages, filter lists and downloaded tools,
 and a 1.0 release gate that required every runtime row to be reviewed. No row was ever
 reviewed. The gate and the ledger were removed together, because a gate whose
 only evidence is one maintainer's sign-off adds no independent assurance.
-75 of the 240 npm entries are not marked development-only in `package-lock.json`.
+75 of the 239 npm entries are not marked development-only in `package-lock.json`.
 The development dependencies include pdf.js, its optional canvas packages
 and undici. Host checks and private calibration still depend
 on the reviewed versions. The S5 fixture has its own undici dependency.
@@ -355,6 +355,11 @@ decoded rules and the source order, excludes the iOS- and Android-specific
 bodies, and retains their headers to preserve source numbering. Both APIs
 reuse the same detailed engine. The snapshot digest identifies the inputs.
 The scanner version identifies how the simulation applies them.
+
+The [December 26 pin review](toolchain-review-2026-12-26.md) records two
+clean builds of adblock-rust 0.13.11. Both matched the four vendored files.
+The Rust suffix dataset stays at `psl` 2.1.277. These builds do not establish
+reproducibility on every host.
 
 Earlier wasm-pack builds could resolve a different walrus when installing
 wasm-bindgen, and could skip wasm-opt when its cache was empty. The pinned

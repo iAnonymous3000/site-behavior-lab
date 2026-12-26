@@ -65,7 +65,10 @@ test("package.json exposes the gated encrypted-watch smoke command", async () =>
 });
 
 test("a non-JSON watch response reports the HTTP status without any body or credential", () => {
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+  const result = spawnSync(process.execPath, [
+    // Node prints the checkout path in this loader warning. On macOS a
+    // temporary checkout lives under /private, also our body leak sentinel.
+    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=module", "-e", `
     globalThis.fetch = async () => new Response("private fixture body", { status: 503 });
     await import("./scripts/smoke-encrypted-watches.mjs");
   `], {
