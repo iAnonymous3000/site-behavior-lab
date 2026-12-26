@@ -6,6 +6,7 @@ import { readbackMatches } from "./consent";
 import { channelCounts, channels, timeline } from "./activity";
 import { isThirdParty, partyKey } from "../../domain-utils";
 import { domainSource } from "../domain-sources";
+import { federalRegistration } from "../federal-registry";
 import { lookupEntityV3 } from "../entity-catalog";
 import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
@@ -387,8 +388,7 @@ function dataNotes(file: Case, rows: Sample[]) {
   return result;
 }
 
-export function inventory(file: Case, all: Sample[]) {
-  const site = new URL(file.origin).hostname;
+function inventory(site: string, all: Sample[], registration: ReturnType<typeof federalRegistration>) {
   const priority = (s: Sample) => Number(s.usable) * 2 + Number(s.profile >= 0);
   const entries = new Map<string, {
     site: string; thirdParty: boolean; service: string | null; attempts: number; responses: number;
@@ -410,7 +410,7 @@ export function inventory(file: Case, all: Sample[]) {
       const example = { sample, pointer: sample.path + "/recipients/" + index };
       const entry = entries.get(r.site) ?? {
         site: r.site, thirdParty: isThirdParty(site, r.site), service: r.site === "googletagmanager.com" ? "Shared Google script host" : lookupEntityV3(r.site)?.entity ?? null,
-        attempts: 0, responses: 0, scripts: 0, posts: 0, after: 0, formats: new Set<string>(), example, documentation: domainSource(r.site)
+        attempts: 0, responses: 0, scripts: 0, posts: 0, after: 0, formats: new Set<string>(), example, documentation: domainSource(r.site, registration)
       };
       // Prefer a 2xx row, then a usable visit and then an experimental visit.
       const sameOutcome = Boolean(r.responses) === Boolean(entry.responses);
@@ -540,12 +540,14 @@ export function analyze(bundle: Bundle) {
   const matrix = comparison(file, all);
   const first = matrix.find(m => m.mode === "default" && m.document === "entry");
   const controls = controlSummary(file, all);
-  const source = disclosures(all, new URL(file.origin).hostname);
-  const recipients = inventory(file, all);
-  const government = publicService(new URL(file.origin).hostname);
+  const hostname = new URL(file.origin).hostname;
+  const source = disclosures(all, hostname);
+  const registration = federalRegistration(hostname.replace(/^www\./, ""));
+  const recipients = inventory(hostname, all, registration);
+  const government = publicService(hostname);
   const patterns = channels(file, all);
   const notes = [...controls.notes, ...flowFindings(file, all), ...paymentFindings(file, matrix), ...patternNotes(file, matrix, patterns),
-    ...signalNotes(matrix, new URL(file.origin).hostname), ...signalCoverage(all), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(all)];
+    ...signalNotes(matrix, hostname), ...signalCoverage(all), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(all)];
   if (government) notes.push(...publicServiceFindings(all));
   const flagged = source.statements.find(d => d.identified && d.signalLead);
   const priority = flagged?.signalLead ? {
@@ -630,7 +632,7 @@ export function analyze(bundle: Bundle) {
     "The site can change its behavior for automated visitors. Zero applies to these pages, windows and detectors only. Server retention, forwarding, identity matching and legal compliance remain unknown."
   ];
   return {
-    all: full, matrix, recipients, source, government, notes, headline, flagged, actions, method, region, coverage, study, visitor, highlights, observed: completed.length,
+    all: full, matrix, recipients, source, government, registration, notes, headline, flagged, actions, method, region, coverage, study, visitor, highlights, observed: completed.length,
     sequence: timeline(all), patterns,
     name: (mode: Variant) => condition(file, mode), page: pageName
   };

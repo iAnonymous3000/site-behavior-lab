@@ -1,0 +1,749 @@
+{
+  "source": "https://github.com/cisagov/dotgov-data/blob/c1b2b5b523dca70e7eaee09b1d89a76bb024803a/current-federal.csv",
+  "asOf": "2026-12-25",
+  "sha256": "e6e4961fa1b8cf290e5362f99bfdb73132a4d3849e548465b671de8c380fe25c",
+  "directorySha256": "74c290f3c0262878cce19a0017edfa1d9110e6636108712d6d7bdc6934cd1e25",
+  "domains": 1318,
+  "organizations": 146,
+  "additional": {
+    ".gov Administration": [
+      "ata.gov",
+      "dns.gov",
+      "dnsops.gov",
+      "domainops.gov",
+      "ecfc.gov",
+      "erpo.gov",
+      "example.gov",
+      "fraho.gov",
+      "igorville.gov",
+      "jpo.gov",
+      "lfs.gov",
+      "nic.gov",
+      "nrpo.gov",
+      "ns.gov",
+      "osdls.gov",
+      "owc.gov",
+      "psd.gov",
+      "psup.gov",
+      "pubservices.gov",
+      "rpo.gov"
+    ],
+    "Access Board": [
+      "access-board.gov"
+    ],
+    "Administrative Office of the United States Courts": [
+      "bankruptcy.gov",
+      "case.gov",
+      "cavc.gov",
+      "fd.gov",
+      "federalcourts.gov",
+      "federalprobation.gov",
+      "federalrules.gov",
+      "judicialconference.gov",
+      "pacer.gov",
+      "usbankruptcy.gov",
+      "usc.gov",
+      "uscavc.gov",
+      "usprobation.gov"
+    ],
+    "Advisory Council on Historic Preservation": [
+      "achp.gov",
+      "preserveamerica.gov"
+    ],
+    "American Battle Monuments Commission": [
+      "abmc.gov"
+    ],
+    "Architect of the Capitol": [
+      "capitalgiftshop.gov",
+      "capitolgiftshop.gov",
+      "usbg.gov",
+      "uscapital.gov",
+      "uscapitalgiftshop.gov",
+      "uscapitol.gov",
+      "uscapitolgiftshop.gov",
+      "uscapitolgiftstore.gov",
+      "visitthecapital.gov",
+      "visitthecapitol.gov"
+    ],
+    "Armed Forces Retirement Home": [
+      "afrh.gov"
+    ],
+    "Board of Governors of the Federal Reserve": [
+      "fbiic.gov",
+      "fedezfile.gov",
+      "fedres.gov",
+      "ffiec.gov",
+      "frb.gov",
+      "frs.gov",
+      "oasis.gov",
+      "supervisioncentral.gov"
+    ],
+    "Capitol Police": [
+      "uscapitolpolice.gov",
+      "uscp.gov"
+    ],
+    "Central Intelligence Agency": [
+      "cia.gov",
+      "ic.gov",
+      "istac.gov",
+      "odci.gov",
+      "opensource.gov",
+      "osde.gov",
+      "ptf.gov",
+      "ucia.gov"
+    ],
+    "Chemical Safety and Hazard Investigation Board": [
+      "safetyvideos.gov"
+    ],
+    "Commodity Futures Trading Commission": [
+      "devcftc.gov"
+    ],
+    "Congressional Budget Office": [
+      "cbo.gov",
+      "cbonews.gov"
+    ],
+    "Corporation for National and Community Service": [
+      "americorps.gov",
+      "cncs.gov",
+      "cns.gov",
+      "joinamericorps.gov",
+      "mentor.gov",
+      "mlkday.gov",
+      "nationalservice.gov",
+      "presidentialserviceawards.gov",
+      "serve.gov",
+      "vistacampus.gov",
+      "volunteeringinamerica.gov"
+    ],
+    "Council of the Inspectors General on Integrity and Efficiency": [
+      "cigie.gov",
+      "pandemicoversight.gov"
+    ],
+    "Defense Nuclear Facilities Safety Board": [
+      "dnfsb.gov"
+    ],
+    "Department of Agriculture": [
+      "ag.gov",
+      "ama.gov",
+      "ars-grin.gov",
+      "arsusda.gov",
+      "biopreferred.gov",
+      "choosemyplate.gov",
+      "empowhr.gov",
+      "execsec.gov",
+      "farmerfairness.gov",
+      "fedsfeedfamilies.gov",
+      "productofusa.gov",
+      "recreation.gov",
+      "rural.gov",
+      "screwworm.gov",
+      "seafood.gov",
+      "symbols.gov",
+      "usda.gov"
+    ],
+    "Department of Commerce": [
+      "bldrdoc.gov",
+      "climate.gov",
+      "cwc.gov",
+      "eda.gov",
+      "export.gov",
+      "firstnet.gov",
+      "fishwatch.gov",
+      "heat.gov",
+      "hurricanes.gov",
+      "icts.gov",
+      "luca-appeals.gov",
+      "mbda.gov",
+      "nwirp.gov",
+      "privacyshield.gov",
+      "selectusa.gov",
+      "stopfakes.gov",
+      "techhubs.gov",
+      "tracss.gov",
+      "trumpgoldcard.gov"
+    ],
+    "Department of Defense": [
+      "adlnet.gov",
+      "aftac.gov",
+      "altusandc.gov",
+      "blueroof.gov",
+      "businessdefense.gov",
+      "cmts.gov",
+      "cttso.gov",
+      "dc3on.gov",
+      "defense.gov",
+      "doddns.gov",
+      "ecs.gov",
+      "ehr.gov",
+      "hive.gov",
+      "intelligencecareers.gov",
+      "ioss.gov",
+      "iwtsd.gov",
+      "jccs.gov",
+      "lps.gov",
+      "mds.gov",
+      "mtmc.gov",
+      "nro.gov",
+      "nsep.gov",
+      "oea.gov",
+      "oneaftac.gov",
+      "tswg.gov",
+      "ukraineoversight.gov",
+      "usandc.gov",
+      "usgovdod.gov",
+      "war.gov"
+    ],
+    "Department of Education": [
+      "budgetlob.gov",
+      "ed.gov",
+      "fafsa.gov",
+      "foreignfundinghighered.gov",
+      "studentaid.gov",
+      "studentloans.gov"
+    ],
+    "Department of Energy": [
+      "ameslab.gov",
+      "anl.gov",
+      "cebaf.gov",
+      "energycodes.gov",
+      "energysaver.gov",
+      "energysavers.gov",
+      "fnal.gov",
+      "fueleconomy.gov",
+      "inel.gov",
+      "inl.gov",
+      "isotope.gov",
+      "lbl.gov",
+      "nccs.gov",
+      "ncrc.gov",
+      "neup.gov",
+      "nlr.gov",
+      "nrelhub.gov",
+      "ntrc.gov",
+      "pnl.gov",
+      "pnnl.gov",
+      "pppl.gov",
+      "pppo.gov",
+      "rl.gov",
+      "sandia.gov",
+      "unnpp.gov",
+      "unrpnet.gov",
+      "ymp.gov"
+    ],
+    "Department of Health and Human Services": [
+      "988.gov",
+      "acf.gov",
+      "aging.gov",
+      "aha.gov",
+      "ahcpr.gov",
+      "ahrq.gov",
+      "aids.gov",
+      "alzheimers.gov",
+      "arpah.gov",
+      "aspr.gov",
+      "bam.gov",
+      "brain.gov",
+      "cdcpartners.gov",
+      "childcare.gov",
+      "clinicaltrial.gov",
+      "dhhs.gov",
+      "diabetescommittee.gov",
+      "donaciondeorganos.gov",
+      "encuentraapoyo.gov",
+      "fatherhood.gov",
+      "fda.gov",
+      "findsupport.gov",
+      "foodsafety.gov",
+      "fruitsandveggiesmatter.gov",
+      "getactive.gov",
+      "globalhealth.gov",
+      "guideline.gov",
+      "guidelines.gov",
+      "hc.gov",
+      "headstart.gov",
+      "healthindicators.gov",
+      "hhs.gov",
+      "hhsoig.gov",
+      "hhsops.gov",
+      "hrsa.gov",
+      "menopause.gov",
+      "mentalhealth.gov",
+      "mesh.gov",
+      "moms.gov",
+      "ncifcrf.gov",
+      "nextlegends.gov",
+      "nih.gov",
+      "niosh.gov",
+      "opioids.gov",
+      "organdonor.gov",
+      "phe.gov",
+      "psc.gov",
+      "pubmed.gov",
+      "recoverymonth.gov",
+      "samhsa.gov",
+      "stopalcoholabuse.gov",
+      "stopbullying.gov",
+      "surgeongeneral.gov",
+      "usbm.gov",
+      "vaccine.gov",
+      "vacine.gov",
+      "vacines.gov",
+      "vacuna.gov",
+      "vacunas.gov",
+      "whaging.gov"
+    ],
+    "Department of Homeland Security": [
+      "biometrics.gov",
+      "bluecampaign.gov",
+      "cpnireporting.gov",
+      "dhs.gov",
+      "homelandsecurity.gov",
+      "know2protect.gov",
+      "power2prevent.gov",
+      "preventionresourcefinder.gov",
+      "uscg.gov",
+      "wh28olympics.gov"
+    ],
+    "Department of Housing and Urban Development": [
+      "hudoig.gov"
+    ],
+    "Department of Justice": [
+      "amberalert.gov",
+      "atf.gov",
+      "biometriccoe.gov",
+      "bop.gov",
+      "campusdrugprevention.gov",
+      "dea.gov",
+      "doj.gov",
+      "epic.gov",
+      "fbi.gov",
+      "fbijobs.gov",
+      "fbilab.gov",
+      "forfeiture.gov",
+      "getsmartaboutdrugs.gov",
+      "iprcenter.gov",
+      "jcode.gov",
+      "justauth.gov",
+      "justice.gov",
+      "justthinktwice.gov",
+      "leo.gov",
+      "nij.gov",
+      "nvtc.gov",
+      "ojjdp.gov",
+      "ovc.gov",
+      "reentry.gov",
+      "seized.gov",
+      "tsc.gov",
+      "unicor.gov",
+      "usmarshals.gov"
+    ],
+    "Department of Labor": [
+      "apprenticeship.gov",
+      "apprenticeships.gov",
+      "bls.gov",
+      "goodjobs.gov",
+      "labor.gov",
+      "osha.gov",
+      "persuader-reports.gov",
+      "trabajadormigrante.gov",
+      "trumpjobs.gov",
+      "whatcanyoudocampaign.gov",
+      "whistleblowers.gov",
+      "youthrules.gov"
+    ],
+    "Department of State": [
+      "america.gov",
+      "childreninadversity.gov",
+      "devtestfan1.gov",
+      "dfafacts.gov",
+      "feedthefuture.gov",
+      "foreignassistance.gov",
+      "fsgb.gov",
+      "fso.gov",
+      "neglecteddiseases.gov",
+      "osac.gov",
+      "passport.gov",
+      "passports.gov",
+      "pmi.gov",
+      "preprodfan.gov",
+      "prosperafrica.gov",
+      "securitytestfan.gov",
+      "state.gov",
+      "stateoig.gov",
+      "supportfan.gov",
+      "usaid.gov",
+      "usdoscloud.gov",
+      "visas.gov"
+    ],
+    "Department of Transportation": [
+      "911.gov",
+      "bts.gov",
+      "dot.gov",
+      "dotideahub.gov",
+      "ems.gov",
+      "esc.gov",
+      "faa.gov",
+      "faasafety.gov",
+      "flightrights.gov",
+      "jccbi.gov",
+      "nhtsa.gov",
+      "protectyourmove.gov",
+      "safercar.gov",
+      "safertruck.gov",
+      "sharetheroadsafely.gov",
+      "trafficsafetymarketing.gov",
+      "transportation.gov"
+    ],
+    "Department of the Interior": [
+      "boemre.gov",
+      "bor.gov",
+      "bsee.gov",
+      "cupcao.gov",
+      "earthquake.gov",
+      "firecode.gov",
+      "fireleadership.gov",
+      "firescience.gov",
+      "gcmrc.gov",
+      "geoplatform.gov",
+      "iat.gov",
+      "landfire.gov",
+      "landimaging.gov",
+      "lcrmscp.gov",
+      "lmvsci.gov",
+      "mitigationcommission.gov",
+      "mma.gov",
+      "mms.gov",
+      "mtbs.gov",
+      "nationalmap.gov",
+      "nbc.gov",
+      "nfpors.gov",
+      "piedrasblancas.gov",
+      "safecom.gov",
+      "salmonrecovery.gov",
+      "usbr.gov",
+      "usgs.gov",
+      "volcano.gov"
+    ],
+    "Department of the Treasury": [
+      "complaintreferralexpress.gov",
+      "eaglecash.gov",
+      "eta-find.gov",
+      "irsnet.gov",
+      "irsvideos.gov",
+      "moneyfactorystore.gov",
+      "msb.gov",
+      "myira.gov",
+      "mytreasury.gov",
+      "nationalbank.gov",
+      "nationalbanknet.gov",
+      "occnet.gov",
+      "qatesttwai.gov",
+      "tax.gov",
+      "tcis.gov",
+      "tigtanet.gov",
+      "treasuryauction.gov",
+      "treasuryecm.gov",
+      "twai.gov",
+      "usmint.gov",
+      "usvisabond.gov",
+      "workplace.gov"
+    ],
+    "Election Assistance Commission": [
+      "vote.gov"
+    ],
+    "Environmental Protection Agency": [
+      "airnow.gov",
+      "cbi-epa.gov",
+      "glnpo.gov",
+      "glri.gov",
+      "relocatefeds.gov"
+    ],
+    "Executive Office of the President": [
+      "250.gov",
+      "abd.gov",
+      "covidtest.gov",
+      "creators.gov",
+      "dei.gov",
+      "deregulation.gov",
+      "design.gov",
+      "doge.gov",
+      "explore.gov",
+      "fosteringthefuturetogether.gov",
+      "freedom.gov",
+      "launch.gov",
+      "max.gov",
+      "merrychristmas.gov",
+      "nco.gov",
+      "nds.gov",
+      "pci.gov",
+      "pitc.gov",
+      "pitctestdomain.gov",
+      "transparency.gov",
+      "us.gov",
+      "waste.gov",
+      "wh.gov",
+      "whcs.gov",
+      "whes.gov",
+      "whms.gov"
+    ],
+    "Federal Communications Commission": [
+      "accedeainternet.gov",
+      "getinternet.gov"
+    ],
+    "Federal Deposit Insurance Corporation": [
+      "fdicconnect.gov"
+    ],
+    "Federal Energy Regulatory Commission": [
+      "ferc.gov"
+    ],
+    "Federal Housing Finance Agency": [
+      "mortgagetranslations.gov"
+    ],
+    "Federal Mediation and Conciliation Service": [
+      "adr.gov"
+    ],
+    "Federal Permitting Improvement Council": [
+      "fpisc.gov",
+      "permitting.gov"
+    ],
+    "Federal Retirement Thrift Investment Board": [
+      "exploretsp.gov",
+      "frtibtest.gov",
+      "tsp.gov",
+      "tsptest.gov"
+    ],
+    "Federal Trade Commission": [
+      "alertaenlinea.gov",
+      "consumer.gov",
+      "consumersentinel.gov",
+      "consumidor.gov",
+      "dontserveteens.gov",
+      "ftc.gov",
+      "hsr.gov",
+      "militaryconsumer.gov",
+      "onguardonline.gov",
+      "robodeidentidad.gov",
+      "sentinel.gov"
+    ],
+    "General Services Administration": [
+      "18f.gov",
+      "acquisitiongateway.gov",
+      "cao.gov",
+      "code.gov",
+      "digitalgov.gov",
+      "fbo.gov",
+      "fdms.gov",
+      "fedinfo.gov",
+      "fleet.gov",
+      "forms.gov",
+      "fpdf.gov",
+      "fpki-lab.gov",
+      "fpki.gov",
+      "fsrs.gov",
+      "gsaadvantage.gov",
+      "gsaauctions.gov",
+      "identitysandbox.gov",
+      "innovation.gov",
+      "ncmms.gov",
+      "notify.gov",
+      "pki-lab.gov",
+      "pki.gov",
+      "ptt.gov",
+      "realpropertyprofile.gov",
+      "regulations.gov",
+      "reporting.gov",
+      "rpa.gov"
+    ],
+    "Government Accountability Office": [
+      "gao-oig.gov",
+      "gaoinnovation.gov",
+      "gaoinnovationlab.gov",
+      "gaoinnovations.gov",
+      "gaonet.gov"
+    ],
+    "Government Publishing Office": [
+      "ecfr.gov",
+      "federalregister.gov",
+      "fedreg.gov",
+      "gpodev.gov"
+    ],
+    "Institute of Museum and Library Services": [
+      "informationliteracy.gov",
+      "pcah.gov"
+    ],
+    "Inter-American Foundation": [
+      "iaf.gov"
+    ],
+    "International Trade Commission": [
+      "usitcoig.gov"
+    ],
+    "John F. Kennedy Center for the Performing Arts": [
+      "kennedy-center.gov"
+    ],
+    "Library of Congress": [
+      "americanmemory.gov",
+      "americaslibrary.gov",
+      "copyrightclaimsboard.gov",
+      "crs.gov",
+      "currencyreader.gov",
+      "currencyreaderapplication.gov",
+      "law.gov",
+      "lctl.gov",
+      "lis.gov",
+      "literacy.gov",
+      "loctest.gov",
+      "loctps.gov",
+      "thomas.gov",
+      "tps.gov",
+      "unitedstatescongress.gov",
+      "uscongress.gov"
+    ],
+    "Medicare Payment Advisory Commission": [
+      "medpac.gov"
+    ],
+    "Millennium Challenge Corporation": [
+      "mcctest.gov"
+    ],
+    "National Archives and Records Administration": [
+      "fdrlibrary.gov",
+      "trumpwhitehouse.gov"
+    ],
+    "National Endowment for the Arts": [
+      "nea.gov"
+    ],
+    "National Gallery of Art": [
+      "nga.gov"
+    ],
+    "Nuclear Regulatory Commission": [
+      "nrc-gateway.gov"
+    ],
+    "Office of Congressional Workplace Rights": [
+      "compliance.gov"
+    ],
+    "Office of Personnel Management": [
+      "applicationmanager.gov",
+      "benefeds.gov",
+      "cybercareers.gov",
+      "e-qip.gov",
+      "feb.gov",
+      "federaljobs.gov",
+      "fsafeds.gov",
+      "givecfc.gov",
+      "golearn.gov",
+      "ltcfeds.gov",
+      "pac.gov",
+      "scout.gov",
+      "usalearning.gov",
+      "usastaffing.gov",
+      "whitehousefellows.gov"
+    ],
+    "Office of Special Counsel": [
+      "oscnet.gov"
+    ],
+    "Office of the Director of National Intelligence": [
+      "ce-ncsc.gov",
+      "dni.gov",
+      "iarpa.gov",
+      "icjointduty.gov",
+      "intel.gov",
+      "intelink.gov",
+      "intelligence.gov",
+      "ise.gov",
+      "ncix.gov",
+      "ncsc.gov",
+      "nctc.gov",
+      "odni.gov",
+      "osis.gov",
+      "ugov.gov"
+    ],
+    "Open World Leadership Center": [
+      "coil.gov"
+    ],
+    "Peace Corps": [
+      "peacecorps.gov",
+      "techprosperitycorps.gov"
+    ],
+    "Presidio Trust": [
+      "presidiocommercial.gov"
+    ],
+    "Privacy and Civil Liberties Oversight Board": [
+      "pclob.gov"
+    ],
+    "Securities and Exchange Commission": [
+      "investor.gov",
+      "sec.gov"
+    ],
+    "Selective Service System": [
+      "sss.gov"
+    ],
+    "Smithsonian Institution": [
+      "smithsonian.gov"
+    ],
+    "Supreme Court of the United States": [
+      "sc-us.gov",
+      "scinet-test.gov",
+      "scinet.gov",
+      "scus.gov",
+      "supreme-court.gov",
+      "supremecourtus.gov"
+    ],
+    "Tennessee Valley Authority": [
+      "tva.gov",
+      "tvaoig.gov"
+    ],
+    "U.S. Interagency Council on Homelessness": [
+      "ich.gov"
+    ],
+    "U.S. Semiquincentennial Commission": [
+      "america250.gov",
+      "usa250.gov",
+      "ussemiquincentennial.gov"
+    ],
+    "United States African Development Foundation": [
+      "adf.gov"
+    ],
+    "United States Agency for Global Media": [
+      "ocb.gov"
+    ],
+    "United States Holocaust Memorial Museum": [
+      "ushmm.gov"
+    ],
+    "United States House of Representatives": [
+      "assistantdemocraticleader.gov",
+      "csce.gov",
+      "democrats.gov",
+      "housed.gov",
+      "housedemocrats.gov",
+      "housedems.gov",
+      "houselive.gov",
+      "housenewsletters.gov",
+      "jct.gov",
+      "majorityleader.gov",
+      "ppdcecc.gov",
+      "republicans.gov",
+      "taxreform.gov",
+      "ushouse.gov",
+      "ushr.gov"
+    ],
+    "United States Institute of Peace": [
+      "usip.gov"
+    ],
+    "United States International Development Finance Corporation": [
+      "opic.gov"
+    ],
+    "United States Postal Service": [
+      "changeofaddress.gov",
+      "mail.gov",
+      "myusps.gov",
+      "postoffice.gov",
+      "purchasing.gov",
+      "uspis.gov",
+      "usps.gov",
+      "uspsinformeddelivery.gov",
+      "uspsinnovates.gov"
+    ],
+    "United States Sentencing Commission": [
+      "ussc.gov"
+    ]
+  }
+}

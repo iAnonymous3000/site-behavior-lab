@@ -208,6 +208,15 @@ finding the responsible office. A filename alone cannot attribute a GA4
 request to a program. The report looks for a direct script caller and a
 unique earlier matching load in the same visit.
 
+The [federal registry](public-evidence.md#federal-registration) gives a
+second, dated lead. The target must match a listed domain or its `www.`
+spelling. Destination rows use the exact registrable domain. A shared
+organization label can help identify a common office to ask, even for
+two domains counted separately. It changes no request, response or party
+count. A registry entry cannot establish the current operator, the service
+behind a request or what it did with data. The local lookup makes no
+request to the registry. Only cited exports include the references.
+
 During discovery, a language or country prefix can change on a short
 public path on the same HTTPS origin. The scanner checks the redirect
 chain, rejects queries and keeps both paths. The redirected visit stays

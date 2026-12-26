@@ -12,6 +12,35 @@ import { studyAssets } from "./v3/mozilla-study";
 import { inquiry } from "./v3/cases/inquiry";
 import snapshot from "./v3/cases/publications.json";
 import directory from "./v3/cases/federal.json";
+import { createHash } from "node:crypto";
+import { federalRegistration, registrySource } from "./v3/federal-registry";
+import registry from "./v3/cases/federal-registry.json";
+
+test("federal registration matches the pinned federal CSV and stays distinct from GSA coverage", () => {
+  const names = [...Object.keys(directory.roots), ...Object.values(registry.additional).flat()];
+  assert.equal(registrySource.directorySha256, directory.sha256);
+  assert.equal(registrySource.domains, 1318);
+  assert.equal(names.length, registrySource.domains);
+  assert.equal(new Set(names).size, names.length);
+  const labels = names.map(name => {
+    const data = federalRegistration(name)!;
+    assert.match(data.domain, /^[a-z0-9-]+\.gov$/);
+    assert.equal(data.domain, name);
+    assert.match(data.organization, /^[a-zA-Z0-9 .,&'()\/-]{2,125}$/);
+    return [name, data.organization];
+  });
+  assert.equal(new Set(labels.map(([, org]) => org)).size, registrySource.organizations);
+  // Independent full two-column projection, including the 735 shared labels.
+  assert.equal(createHash("sha256").update(JSON.stringify(labels.sort())).digest("hex"),
+    "c1f040d28071bb8cb277e3780054a4fa2f0af964139437f2cdb65d8c9799e419");
+  const r = lookup("www.digitalgov.gov");
+  assert.equal(r.registration?.organization, "General Services Administration");
+  assert.equal(r.federal, undefined);
+  assert.equal(lookup("www.cdc.gov").registration?.organization, lookup("cdc.gov").federal?.agency);
+  for (const domain of ["__proto__", "constructor", "digitalgov.gov.test", "x.cdc.gov", "www.www.cdc.gov", "nyc.gov"]) {
+    assert.equal(lookup(domain).registration, null);
+  }
+});
 
 test("the request log and the planned visit can have independent limits", () => {
   const report = makeSyntheticReportV3();

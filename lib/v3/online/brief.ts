@@ -73,20 +73,30 @@ export type BriefLine = {
 /** Attach external documentation separately from the browser pointer.
  * Only a cited export may include the site or the external source URLs. */
 export function destinationNotes(result: Analysis): BriefLine[] {
-  return result.recipients.flatMap((r, i) => {
+  const limit = "These sources cannot establish ownership, delivery or downstream use for an individual request.";
+  const notes: BriefLine[] = result.recipients.flatMap((r, i) => {
     const doc = r.documentation;
     if (!doc) return [];
     const example = r.example.sample;
     return [{
-      id: "destination-" + i, question: "Who documents use of " + r.site + "?",
+      id: "destination-" + i, question: "Which sources describe " + r.site + "?",
       answer: example.id + (r.responses ? " · 2xx response recorded, possibly cached. " : " · Attempt only, no 2xx response. ") +
         (example.usable ? "" : "Inconclusive visit. ") + doc.organization + " · " + doc.basis,
-      limit: "This reference cannot establish ownership, delivery or downstream use for an individual request.",
+      limit,
       next: "Check the host and route against the source reviewed " + domainGuide.reviewed + " · " +
-        doc.url + (doc.program ? " · Program operator · " + doc.program : ""),
+        doc.url + (doc.program ? " · Program operator · " + doc.program : "") +
+        (doc.registry ? " · Registry · " + doc.registry : ""),
       pointers: [r.example.pointer]
     }];
   });
+  const row = result.registration;
+  if (row) notes.unshift({
+    id: "registration", question: "Which organization was listed for " + row.domain + "?",
+    answer: "The U.S. .gov registry listed " + row.organization + " on " + row.asOf + ". Registration gives no permission to test.",
+    limit, next: "Confirm the current operator. Registry CSV · " + row.source + " · SHA-256 · " + row.sha256,
+    pointers: ["/evidence/origin"]
+  });
+  return notes;
 }
 
 export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trace[]): BriefLine[] {

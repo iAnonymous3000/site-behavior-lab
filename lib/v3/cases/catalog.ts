@@ -112,7 +112,7 @@ export const tools = [
   tool("fetch", "Read a published item by its exact search or lookup ID, including source pointers and limits. No URL retrieval.", {
     id: field("An item ID from search or lookup.", 64)
   }),
-  tool("lookup", "Check a public domain for dated evidence, historical links or a U.S. agency directory entry. Directory entries do not demonstrate website behavior.", {
+  tool("lookup", "Check a public domain for dated evidence, historical links or U.S. federal directory and registry entries. Listings do not demonstrate website behavior.", {
     domain: domainField
   }),
   tool("compare", "Check a published same-site analytics comparison or whether the two dated snapshots support comparison. Never infer a change from incompatible sources.", {
@@ -157,7 +157,7 @@ export function readPublicTool(name: string, args: Record<string, unknown>): Too
   const value = String(args.domain);
   const domain = !/[\/:]/.test(value) && isDomain(value);
   if (!domain) return invalid;
-  const { report, archive, federal } = lookup(domain);
+  const { report, archive, federal, registration } = lookup(domain);
   if (name === "compare") return { data: report ? compare(report, String(args.condition)) : { supported: false, reason: gap, plan } };
   return { data: {
     coverage: report ? "published" : "no-baseline",
@@ -165,6 +165,7 @@ export function readPublicTool(name: string, args: Record<string, unknown>): Too
     results: list.filter(x => matchesDomain(domain, x.domain)).map(asRef),
     archive: archive ? { date: archive.date, count: archive.count, url: base + archive.path + "/",
       limit: "Earlier methods. Consult each report separately. " + archiveScope } : null,
+    registration: registration && { ...registration, limit: "Dated registration only. It establishes no operator, permission or website activity." },
     agency: federal ? { ...federal, limit: "Directory only. No permission or measurement is implied." } : null,
     ...(!report && { reason: gap, plan })
   } };

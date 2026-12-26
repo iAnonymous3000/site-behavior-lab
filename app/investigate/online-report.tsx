@@ -15,7 +15,7 @@ import { pageConflict, pointName, stableExit } from "@/lib/v3/online/location";
 import { controlName } from "@/lib/v3/online/record";
 import { requiresUS } from "@/lib/v3/online/protocol";
 import { markdown } from "@/lib/v3/online/markdown";
-import { DomainSource } from "@/app/_components/v3/DomainSource";
+import { DomainSource, FederalRegistration } from "@/app/_components/v3/DomainSource";
 import { destinationLabel, sourceLabel } from "@/lib/v3/online/attribution";
 import { Answers } from "./answers";
 import { EvidenceCopy } from "./evidence-copy";
@@ -234,7 +234,7 @@ function Recipients({ report, show }: { report: Analysis; show: Show }) {
     <p>Grouped by registrable domain, including discovery and partial visits. The additional signal pair is excluded.
       Attempts include requests without a confirmed response.
       A site may use its own domain for an outside service. Service names are catalog matches.
-      Expand a source to see who documents a use of that domain. An organization can use several domains.</p>
+      Expand a source to see a documented use or registration. An organization can use several domains.</p>
     <div className={s.controlGrid} role="region" tabIndex={0} aria-label="Destinations and responses">
       <table>
         <caption>{plural(report.recipients.length, "recorded domain")}{report.recipients.length > limit && " · Showing the first " + limit} · Responses may include cache hits</caption>
@@ -247,7 +247,7 @@ function Recipients({ report, show }: { report: Analysis; show: Show }) {
             <button type="button" onClick={event => show(ref(r.example.sample), event.currentTarget)}>
               {r.responses ? "2xx response" : "Attempt"} · {r.example.sample.id}
             </button>
-            <DomainSource site={r.site} />
+            <DomainSource site={r.site} source={r.documentation} />
           </th><td>{r.attempts}</td><td>{r.responses}</td><td>{r.scripts}</td><td>{r.posts}</td><td>{r.after}</td>
         </tr>)}</tbody>
       </table>
@@ -472,6 +472,7 @@ export function OnlineReport({ bundle, original, imported = false, onSaveConfirm
           {" "}on {office.scanned.slice(0, 10)}. <a href={office.source} target="_blank" rel="noreferrer">Directory source (new tab)</a>.</p> :
           <p>The domain suggests a public service. No exact match was found in the local federal directory.</p>}
         <p>{government.limit}</p>
+        {report.registration && <FederalRegistration record={report.registration} />}
         {office && <p>Directory SHA-256 · <code>{office.sha256}</code></p>}
       </div>}
       <NextStep lead={{ domain: new URL(file.origin).hostname, agency: office?.agency, date: file.startedAt.slice(0, 10),

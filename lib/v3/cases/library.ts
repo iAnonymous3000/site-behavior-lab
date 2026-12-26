@@ -1,5 +1,6 @@
 import { sameWebsiteName } from "../website-name";
 import directory from "./federal.json";
+import { directoryAgency, federalRegistration } from "../federal-registry";
 import index from "./publications.json";
 import { reviewedCase, sourceAt, type PublicCase } from "./questions";
 import type { Example } from "./examples";
@@ -38,12 +39,11 @@ export const matchesDomain = sameWebsiteName;
 export function lookup(domain: string) {
   const report = publications.find(row => matchesDomain(domain, row.domain));
   const root = domain.replace(/^www\./, "");
-  const agency = Object.hasOwn(directory.roots, root) ?
-    directory.agencies[directory.roots[root as keyof typeof directory.roots]] : undefined;
+  const agency = directoryAgency(root);
   const federal = agency ? {
     root, agency, scanned: directory.scanned, retrieved: directory.retrieved,
     source: directory.source, sha256: directory.sha256
   } : undefined;
   const archive = history.find(site => matchesDomain(domain, site.domain));
-  return { domain, report, review: reviewedCase(domain), federal, archive };
+  return { domain, report, review: reviewedCase(domain), federal, registration: federalRegistration(root), archive };
 }

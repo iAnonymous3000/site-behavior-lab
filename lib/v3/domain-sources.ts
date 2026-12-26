@@ -1,3 +1,5 @@
+import { federalRegistration, registrySource, type Registration } from "./federal-registry";
+
 /** Dated reading aids. No site-provided URL or inferred parent company is a
  * source. A row explains the domain group only, never every host below it. */
 const tags = "https://developers.google.com/tag-platform/security/guides/csp?hl=en";
@@ -7,7 +9,7 @@ const advertising = {
   basis: "Google lists this domain among those that can set advertising cookies. Check the actual route and response.",
   url: ads
 };
-type Source = { organization: string; basis: string; url: string; program?: string };
+type Source = { organization: string; basis: string; url: string; program?: string; registry?: string };
 const sources: Readonly<Record<string, Source>> = {
   "googletagmanager.com": {
     organization: "Google", url: tags,
@@ -75,10 +77,19 @@ const sources: Readonly<Record<string, Source>> = {
 
 export const domainGuide = {
   reviewed: "2026-12-26",
-  scope: "Match the exact final registrable domain. The sources document uses of a domain. They cannot establish delivery, ownership, who processed a request or why. Counts and party boundaries stay unchanged.",
+  scope: "Match the exact final registrable domain. The sources document a use or a registration. They cannot establish delivery, ownership, who processed a request or why. Counts and party boundaries stay unchanged.",
+  registry: registrySource,
   sources
 } as const;
 
-export function domainSource(site: string) {
-  return Object.hasOwn(sources, site) ? sources[site] : null;
+export function domainSource(site: string, target?: Registration | null): Source | null {
+  const doc = Object.hasOwn(sources, site) ? sources[site] : null;
+  const row = federalRegistration(site);
+  if (!row) return doc;
+  const same = target && target.domain !== site && target.organization === row.organization;
+  const basis = "The U.S. .gov registry listed " + row.organization + " for " + site + " on " + row.asOf + "." +
+    (same ? " The target has the same organization listed. These domains are still counted separately." : "") +
+    " Check who actually operates the host.";
+  return doc ? { ...doc, basis: doc.basis + " " + basis, registry: row.source } :
+    { organization: row.organization, basis, url: row.source };
 }

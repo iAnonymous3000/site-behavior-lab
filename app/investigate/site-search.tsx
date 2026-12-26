@@ -5,6 +5,7 @@ import { cases, ledger } from "@/lib/v3/cases/questions";
 import { archiveScope, federalCount, history, lookup, publications, reviewMetadata, sourceUrl, type CaseRows, type Published } from "@/lib/v3/cases/library";
 import { publishedReportLink, publishedSummaryUrl } from "@/lib/v3/client-urls";
 import { LIVE_SCAN_API_BASE, STATIC_EXPORT, LIVE_SCAN_ENABLED } from "../client-runtime";
+import { FederalRegistration } from "@/app/_components/v3/DomainSource";
 import { ReviewCards } from "./review-card";
 import { NextStep } from "./next-step";
 import s from "./investigate.module.css";
@@ -112,7 +113,7 @@ function Baseline({ item, base }: { item: Published; base: string }) {
 
 export function PublicLookup({ origin, base, rows }: { origin: string; base: string; rows: CaseRows }) {
   const domain = new URL(origin).hostname;
-  const { report, review, federal, archive } = lookup(domain);
+  const { report, review, federal, registration, archive } = lookup(domain);
   const summary = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const result = summary.current;
@@ -148,6 +149,7 @@ export function PublicLookup({ origin, base, rows }: { origin: string; base: str
         <p>Source CSV SHA-256 · <code>{federal.sha256}</code></p>
       </details>
     </div>}
+    {registration && <div className={c.directory}><FederalRegistration record={registration} /></div>}
     {!report && <article>
       <h2>What you can still check</h2>
       <p>We have {publications.length} current baselines, an older archive covering {history.length} sites and a directory of {federalCount} federal homepages.

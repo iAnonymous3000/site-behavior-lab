@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import type { ScanReportV3 } from "./v3/schema";
 import { agentIndex, readPublicTool, tools } from "./v3/cases/catalog";
 import { publicMcp } from "./v3/cases/mcp";
 import { cases } from "./v3/cases/questions";
@@ -70,6 +72,12 @@ test("tools are read-only and refer to exactly the same dated evidence as the pu
   }
   assert.equal((await invoke("search", { query: "Does cdc.gov name Google Analytics?" })).results[0].id, "cdc-disclosure");
   assert.equal((await invoke("lookup", { domain: "www.cdc.gov" })).agency.root, "cdc.gov");
+  const record = await invoke("lookup", { domain: "digitalgov.gov" });
+  assert.equal(record.agency, null);
+  assert.equal(record.baseline, null);
+  assert.equal(record.registration.organization, "General Services Administration");
+  assert.match(record.registration.source, /cisagov\/dotgov-data\/blob\/[a-f0-9]{40}\/current-federal\.csv$/);
+  assert.match(record.registration.limit, /permission/);
   const { archive } = await invoke("lookup", { domain: "webmd.com" });
   assert.equal(archive.count, 11);
   assert.match(archive.limit, /count and latest date exclude corrected, superseded or withdrawn reports/);
@@ -198,17 +206,32 @@ test("only bounded JSON-RPC is accepted and browser origins are checked before t
 
 test("provider search reaches late responses, reports truncation and keeps punctuation inside the domain scope", async () => {
   const matches = await invoke("search", { query: "DoubleVerify" });
-  assert.equal(matches.total, 3);
+  // Independently derive the expected rows from this edition's evidence.
+  // A refresh can rotate sites and change the order of requests.
+  const expected = new Map<string, string>();
+  for (const item of publications) {
+    const report: ScanReportV3 = JSON.parse(readFileSync("public/v3/reports/" + item.id + ".json", "utf8"));
+    const index = report.leadArm.network.findIndex(r => /(^|\.)doubleverify\.com$/.test(r.domain) &&
+      r.thirdParty && r.method !== "OPTIONS" && !r.shields.blocked && !r.fromServiceWorker &&
+      r.status !== null && r.status >= 200 && r.status < 300);
+    if (index >= 0) expected.set(item.domain, "/leadArm/network/" + index);
+  }
+  assert.ok(expected.size > 0 && expected.size <= 10, "choose a provider that fits one search page");
+  assert.equal(matches.total, expected.size);
   assert.match(matches.scope, /outside 2xx/);
   const found = [];
+  let beyondExamples = false;
   for (const entry of matches.results) {
     const doc = await invoke("fetch", { id: entry.id });
     found.push(doc.metadata.domain);
     const row = doc.metadata.destinations.find((d: { label: string }) => d.label.includes("DoubleVerify"));
     assert.ok(row && doc.text.includes(row.pointer));
     assert.match(row.pointer, /^\/leadArm\/network\/\d+$/);
+    assert.equal(row.pointer, expected.get(doc.metadata.domain));
+    if (!doc.metadata.examples.some((e: { fact: string }) => e.fact.includes("DoubleVerify"))) beyondExamples = true;
   }
-  assert.deepEqual(found.sort(), ["bbc.com", "target.com", "webmd.com"]);
+  assert.ok(beyondExamples, "search must find a provider outside the short example list");
+  assert.deepEqual(found.sort(), [...expected.keys()].sort());
   const broad = await invoke("search", { query: "cookies" });
   assert.equal(broad.results.length, 10);
   assert.ok(broad.total > broad.results.length);

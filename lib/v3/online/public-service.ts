@@ -1,4 +1,5 @@
 import directory from "../cases/federal.json";
+import { directoryAgency } from "../federal-registry";
 import { response } from "../journey/findings";
 import type { Finding } from "./outcomes";
 import type { Reference, Sample } from "./observations";
@@ -7,10 +8,10 @@ import type { Reference, Sample } from "./observations";
  * us which department authorized a request or identify a data controller. */
 export function publicService(domain: string) {
   const key = domain.replace(/^www\./, "");
-  const exact = Object.hasOwn(directory.roots, key);
-  if (!exact && !domain.endsWith(".gov") && !domain.endsWith(".mil")) return null;
-  const match = exact ? {
-    domain: key, agency: directory.agencies[directory.roots[key as keyof typeof directory.roots]],
+  const agency = directoryAgency(key);
+  if (!agency && !domain.endsWith(".gov") && !domain.endsWith(".mil")) return null;
+  const match = agency ? {
+    domain: key, agency,
     scanned: directory.scanned, source: directory.source, sha256: directory.sha256
   } : null;
   return {

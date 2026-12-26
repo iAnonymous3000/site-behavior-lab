@@ -2269,6 +2269,28 @@ test("a public directory entry is a lead and a federal analytics filename alone 
   assert.match(evidence().answer, /1 of those/);
   assert.doesNotMatch(JSON.stringify(portable([{ bundle: seal(f) }], "reduced")), /medicare|Human Services|digital\.gov/i);
   assert.equal(publicService("medicare.gov.example.org"), null);
+  const cms = pixel(v, "cms.gov");
+  cms.wire = { ...v.observed.requests[0].wire! };
+  const bundle = seal(f);
+  const report = analyze(bundle);
+  const contact = report.recipients.find(r => r.site === "cms.gov")!;
+  assert.ok(contact.thirdParty);
+  assert.equal(contact.responses, 1);
+  assert.match(contact.documentation!.basis, /same organization listed/);
+  assert.doesNotMatch(domainSource("digitalgov.gov", report.registration)!.basis, /same organization listed/);
+  assert.equal(domainSource("other.cms.gov", report.registration), null);
+  assert.equal(report.registration?.domain, "medicare.gov");
+  assert.match(markdown(bundle, report), /current-federal\.csv/);
+  const html = renderTsxComponent("app/investigate/online-report.tsx", "OnlineReport", { bundle });
+  assert.match(html, /Federal registration · Department of Health and Human Services/);
+  assert.match(html, /same organization listed/);
+  const cited = portable([{ bundle }], "cited");
+  const valid = new Ajv2020({ strict: true }).compile(JSON.parse(readFileSync("public/schemas/investigation-findings.v1.schema.json", "utf8")));
+  assert.ok(valid(cited), JSON.stringify(valid.errors));
+  const note = cited.studies[0].questions.find(q => q.id === "registration")!;
+  assert.deepEqual(note.pointers, ["/evidence/origin"]);
+  assert.ok(note.next.includes(report.registration!.sha256));
+  assert.doesNotMatch(JSON.stringify(portable([{ bundle }], "reduced")), /medicare|cms\.gov|Human Services|cisagov|current-federal/i);
 });
 
 test("preserve a notice, a qualified copy and a verified handover without reissuing old checkpoints or exporting private text", async t => {

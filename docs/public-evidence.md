@@ -59,7 +59,7 @@ listing in a client directory is implied.
 | Tool | Example arguments | What to check |
 | --- | --- | --- |
 | `propose` | `{"topic":"policy"}` | Suggest a human review. No domain, credentials, authorization or automatic measurement. Other topics are `signals`, `refusal` and `markers`. |
-| `lookup` | `{"domain":"cdc.gov"}` | Baseline, reviews, historical links and federal directory coverage are separate. |
+| `lookup` | `{"domain":"cdc.gov"}` | Baseline, reviews, historical links and the website directory and federal registration are separate. |
 | `search` | `{"query":"cdc.gov Google Analytics"}` | Up to ten ranked public references. A domain restricts the results to that site. |
 | `fetch` | `{"id":"cdc-disclosure"}` | Exact published ID, dated answer, scope, source pointers, counterevidence and follow-up. |
 | `compare` | `{"domain":"cdc.gov","condition":"gpc"}` | One paired contrast for same-site analytics patterns. Check `supported` before interpreting it. |
@@ -148,3 +148,26 @@ provides a lead for [finding a records office](https://www.foia.gov/faq.html).
 It establishes neither a privacy practice nor permission to run a study.
 For a new export, use the actual retrieval date and review additions, removals,
 changed labels, source digest and expected count before replacing the file.
+
+## Federal registration
+
+The [December 25, 2026 .gov registry](https://github.com/cisagov/dotgov-data/blob/c1b2b5b523dca70e7eaee09b1d89a76bb024803a/current-federal.csv)
+lists 1,318 federal domains under 146 distinct organization names. The Lab
+keeps only domain and organization labels. Registration can outlast a
+website, and a listed organization can delegate operation of a host.
+Use a match to identify whom to ask about a service. It cannot establish
+website activity or permission to test.
+
+The [local index](../lib/v3/cases/federal-registry.json) includes the
+source digest and 583 entries outside the GSA directory. The builder checks
+that every shared domain and organization name agrees before reusing the
+other 735 labels. If that check fails on a future edition, review the two
+dated sources separately. Keep conflicts visible.
+
+To reproduce the index, stream the pinned CSV directly to the builder.
+It checks the digest before projecting the two fields.
+
+```sh
+curl --fail --silent --show-error https://raw.githubusercontent.com/cisagov/dotgov-data/c1b2b5b523dca70e7eaee09b1d89a76bb024803a/current-federal.csv |
+  python3 -I -S scripts/federal-registry.py | cmp - lib/v3/cases/federal-registry.json
+```
