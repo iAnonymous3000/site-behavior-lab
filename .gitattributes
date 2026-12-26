@@ -2,6 +2,7 @@
 # Do not normalize historical files or rewrite their stored Git blobs.
 /public/reports/** -text
 /public/v3/** -text
+/public/verification/** -text
 /public/transparency-log.json -text
 /public/corrections.json -text
 

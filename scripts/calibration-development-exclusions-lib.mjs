@@ -350,6 +350,8 @@ export const DEVELOPMENT_EXCLUSION_SCOPE = Object.freeze([
 export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "public/.well-known/": "this site's own security.txt",
   "public/_headers": "this site's own response headers",
+  "public/verification/receiver-2026-12-25.json.gz": "scripted loopback exercises on reserved example origins only",
+  "public/verification/receiver-2026-12-26.json.gz": "scripted loopback exercises on reserved example origins only",
   "public/schemas/": "JSON schemas; example hosts only",
   "public/corpus-stats.json": "aggregates over public/reports, which is read",
   "public/corrections.json": "names report ids, never a domain",
