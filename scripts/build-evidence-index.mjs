@@ -37,6 +37,33 @@ const load = (commit, item) => {
   assert.equal(report.scannedAt, item.scannedAt);
   return report;
 };
+// Historical checks must keep running after a weekly rotation. Read the
+// original tree rather than copying archived redirect addresses into tests.
+if (verify) {
+  const { auditV3Coverage } = require("../.unit-test-dist/lib/v3/measurement-coverage.js");
+  const { redactScanReportV3 } = require("../.unit-test-dist/lib/v3/redaction.js");
+  const archived = "04d075d234bad63edd2bece705d873b06003cc34";
+  const manifest = read(archived, "manifest.json");
+  assert.equal(sha(manifest), "d4484f2d12d7d10506c1451ef1b931eb5d05f818b56c47bb0c33eee70930ca02");
+  const sample = auditV3Coverage(manifest, file => read(archived, file));
+  assert.equal(sample.baselines, 26);
+  assert.equal(sample.interpretation.comparisonVisits, 52);
+  assert.equal(sample.interpretation.supportedComparisons, 34);
+  assert.equal(sample.interpretation.sameSiteAnalyticsComparisons, 26);
+  const copy = JSON.parse(read(archived, "reports/20261219-38fc07de7ca03baa582b4dadd787c31e.json"));
+  const chain = copy.leadArm.network[114].redirectChain;
+  const original = chain[0], version = copy.provenance.scannerVersion;
+  const hop = () => redactScanReportV3(copy).leadArm.network[114].redirectChain[0];
+  assert.ok(hop() === original);
+  chain[0] = original.slice(0, -1) + "x";
+  assert.ok(hop().includes("[redacted-token]"));
+  chain[0] = original;
+  copy.provenance.scannerVersion = "sbl-v3.33.0";
+  assert.ok(hop().includes("[redacted-token]"));
+  copy.provenance.scannerVersion = version;
+  copy.reportId = "20261219-" + "a".repeat(32);
+  assert.ok(hop().includes("[redacted-token]"));
+}
 const exhibits = caseRows();
 if (!proposed) {
   for (const item of cases) {

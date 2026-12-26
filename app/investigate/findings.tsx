@@ -14,10 +14,10 @@ function amount(n: number | null, complete: boolean) {
   return n === null ? "Unknown" : (complete ? "" : "≥ ") + n;
 }
 
-export function AnalyticsComparison({ visits, index, answer }: {
-  visits: VisitFinding[]; index: number; answer: string | null
+export function AnalyticsComparison({ visits, index, answer, gap }: {
+  visits: VisitFinding[]; index: number; answer: string | null; gap: string | null
 }) {
-  if (!answer) return <p>Analytics comparison withheld. Check the visit, network and beacon evidence.</p>;
+  if (!answer) return <p>{gap ?? "Analytics comparison withheld."}</p>;
   const [a,b] = [visits[0], visits[index]];
   return <p><strong>{answer}</strong> Same-site matches {a.analytics.sameSiteRequests} → {b.analytics.sameSiteRequests}.
     {" "}Requests matched by message decoders {a.analytics.allRequests} → {b.analytics.allRequests}.</p>;
@@ -45,14 +45,13 @@ export function Findings({ report, visit, openHost, openRequest, show, digest, r
       <a href={staticAssetPath(file.review.path)}>Read the document review</a>.</p>}
     {timing && <p className={s.muted}>Visit {v.visit}{timing}</p>}
     <RequestBreakdown arm={arm} counts={v.requestBreakdown} openRequest={openRequest} />
-    {other && (other.reason ? <p>Comparison withheld because {other.reason}.</p> :
-      <AnalyticsComparison visits={file.visits} index={visit} answer={other.answer} />)}
-    {!visit && file.comparisons.some(c => c.answer) && <div className={s.related}>
-      {file.comparisons.filter(c => c.answer).map(c => {
+    {other && <AnalyticsComparison visits={file.visits} index={visit} answer={other.answer} gap={other.analyticsGap} />}
+    {!visit && file.comparisons.length > 0 && <div className={s.related}>
+      {file.comparisons.map(c => {
         const row = file.visits[c.visit-1];
         const setting = row.gpcRequested ? "GPC requested" : row.shields !== "off" ? "Simulated Shields " + row.shields : "Comparison";
-        return <p key={c.visit}><strong>Visit {c.visit} · {setting}</strong> · {c.answer}
-          {" "}({row.analytics.sameSiteRequests} same-site matches)</p>;
+        return <p key={c.visit}><strong>Visit {c.visit} · {setting}</strong> · {c.answer ?? c.analyticsGap}
+          {c.answer && <> ({row.analytics.sameSiteRequests} same-site matches)</>}</p>;
       })}
       <p className={s.muted}>One visit per condition. Differences in timing or content can also change results.</p>
     </div>}

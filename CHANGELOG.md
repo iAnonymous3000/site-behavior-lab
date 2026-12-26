@@ -7,6 +7,20 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- Scanner `sbl-v3.37.0` uses a three-second wait after scrolling. It also
+  checks omitted plain text uploads up to 256 KiB for literal test values
+  during typing. Coverage stays partial. Use matching versions for comparisons.
+  Versions 3.35 and 3.36 updated the [filters and parser pins](docs/toolchain-review-2026-12-26.md).
+- Online studies distinguish context-only requests from known page and
+  worker senders. They preserve short qualified policy passages and can
+  verify a refusal in an eligible same-origin frame or open shadow root.
+- The [December 21 sample](research/v3-fieldwork/README.md#december-21-publication-review)
+  retains 22 of 28 attempted homepages. Visit interpretation 3 explains
+  why a general comparison can lack a same-site analytics answer.
+- Both live submission routes share the outer rate limit. The scanner
+  configuration requests query-string redaction. See the
+  [dated settings review](docs/provider-review.md) for scope and limits.
+
 - Investigations start with saved evidence or an observation-only plan.
   Active checks require an explicit choice. Repeated studies show
   variation across rounds and leave incomplete comparisons unknown.

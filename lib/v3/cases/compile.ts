@@ -107,7 +107,7 @@ export async function compilePublications(prior: Record<string, Earlier>, commit
         const condition = v.gpcRequested ? "GPC" : v.shields === "standard" ? "Simulated blocking" : "Other";
         const signal = v.questions.find(q => q.topic === "signals")?.answer;
         return { condition, supported: item.comparable && item.answer !== null,
-          answer: item.answer ?? "Insufficient comparable evidence for a same-site analytics contrast.",
+          answer: item.answer ?? item.analyticsGap ?? "Analytics comparison withheld.",
           evidence: item.evidence, signal: signal ? "In the " + condition + " visit · " + signal : null };
       })
     };

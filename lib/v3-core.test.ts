@@ -1112,21 +1112,6 @@ test("redaction handles long adversarial URL paths in linear time, preserves all
   assert.ok(seedFiles.length >= 17, `expected at least 17 seed reports, found ${seedFiles.length}`);
   for (const file of seedFiles) {
     const parsed = JSON.parse(readFileSync(path.join(reportsDir, file), "utf8")) as ScanReportV3;
-    if (file.startsWith("20261219-38fc07de7ca03baa582b4dadd787c31e.")) {
-      const copy = structuredClone(parsed);
-      const chain = copy.leadArm.network[114].redirectChain;
-      const original = chain[0];
-      const read = () => redactScanReportV3(copy).leadArm.network[114].redirectChain[0];
-      assert.equal(read(), original);
-      chain[0] = original.slice(0, -1) + "x";
-      assert.match(read(), /\[redacted-token\]/);
-      chain[0] = original;
-      copy.provenance.scannerVersion = "sbl-v3.33.0";
-      assert.match(read(), /\[redacted-token\]/);
-      copy.provenance.scannerVersion = parsed.provenance.scannerVersion;
-      copy.reportId = "20261219-" + "a".repeat(32);
-      assert.match(read(), /\[redacted-token\]/);
-    }
     const reRedacted = redactScanReportV3(parsed);
     assert.equal(
       canonicalJsonV3(reRedacted),

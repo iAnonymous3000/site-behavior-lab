@@ -114,6 +114,9 @@ test("the archived Mozilla comparison separates same-site beacons from third-par
   assert.equal(sha(input),"4f84c033931a6e558386f1e1f1a851f5c8d91686473e319bb36baf3b04e0c3f9");
   const report = example();
   const result = findingsV3(report);
+  assert.equal(result.interpretationVersion, 3);
+  assert.ok(agentMethodologyV3().interpretation.version.includes("interpretationVersion " + result.interpretationVersion));
+  assert.ok(result.comparisons.every(c => c.analyticsGap === null));
   assert.deepEqual(result.visits.map(v=>v.analytics.sameSiteRequests),[8,8,0]);
   assert.deepEqual(result.visits.map(v=>v.tracked),[1,0,0]);
   assert.deepEqual(result.visits.map(v=>v.cookies),[2,2,0]);
@@ -136,6 +139,10 @@ test("missing observations cannot support absence or a clean comparison",()=>{
       const answers=findingsV3(report);
       assert.equal(answers.visits[2].analytics.sameSiteRequests,null);
       assert.equal(answers.comparisons[1].answer,null);
+      const gap = answers.comparisons[1].analyticsGap;
+      assert.ok(gap && findingsMarkdown(report).join("\n").includes(gap));
+      assert.ok(answers.comparisons[1].evidence.includes("/comparisonArms/1/probes"));
+      if (probe === "beacons") assert.match(gap, /visit 3, the analytics check was incomplete/);
       assert.match(visitSentence(answers.visits[2]),/unknown/);
     }
   }
@@ -250,6 +257,11 @@ test("answers project a closed vocabulary and point into the exact published evi
       if(c.answer)assert.ok(c.comparable && findings.visits[0].analytics.complete && findings.visits[c.visit-1].analytics.complete);
       assert.equal(c.delta===null,!c.comparable);
       assert.equal(Boolean(c.reason),!c.comparable);
+      assert.equal(Boolean(c.analyticsGap), c.answer === null);
+      for (const path of c.evidence) {
+        assert.notEqual(path.split("/").slice(1).reduce<unknown>((o, k) =>
+          (o as Record<string, unknown>)[k], report), undefined);
+      }
       if(c.delta)assert.equal(c.delta.requests,arms[c.visit-1].summary.totalRequests-arms[0].summary.totalRequests);
     }
   }

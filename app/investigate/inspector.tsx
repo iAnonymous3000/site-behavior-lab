@@ -89,7 +89,7 @@ function Comparisons({ report }: { report: ScanReportV3 }) {
       {delta && <Differences requests={delta.requestsDelta} thirdParty={delta.thirdPartyRequestsDelta}
         cookies={delta.cookiesDelta} added={delta.entitiesWithheld ? null : delta.entitiesAdded}
         removed={delta.entitiesWithheld ? null : delta.entitiesRemoved} />}
-      <AnalyticsComparison visits={f.visits} index={i + 1} answer={f.comparisons[i].answer} />
+      <AnalyticsComparison visits={f.visits} index={i + 1} answer={f.comparisons[i].answer} gap={f.comparisons[i].analyticsGap} />
       {note && <p>{label(note, 700)}</p>}
     </article>)}
   </div>;

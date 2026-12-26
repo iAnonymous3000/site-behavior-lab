@@ -213,25 +213,44 @@ function comparisonAnswer(a: VisitFinding, b: VisitFinding) {
   return "Neither visit showed a same-site analytics pattern.";
 }
 
+// A visit pair can support a general delta while its analytics evidence
+// remains partial. Only use fixed labels here, including on imported files.
+function analyticsGap(a: VisitFinding, b: VisitFinding, reason: string | null | undefined) {
+  if (reason) return "Comparison withheld because " + reason + ".";
+  const gaps: string[] = [];
+  for (const v of [a, b]) {
+    if (v.analytics.complete && v.analytics.sameSiteRequests !== null) continue;
+    const why = !v.eligible ? "the page visit was incomplete" :
+      !v.networkComplete ? "network capture was incomplete" :
+      v.analytics.unsupported ? "the recorded hosts could not support the analytics count" :
+      "the analytics check was incomplete";
+    gaps.push("In visit " + v.visit + ", " + why + ".");
+  }
+  return "Analytics comparison withheld. " + (gaps.join(" ") || "The recorded difference lacks comparable analytics counts.");
+}
+
 export function findingsV3(report: ScanReportV3) {
   const visits = [report.leadArm, ...report.comparisonArms].map((a, i) => describeArm(report, a, i));
   const comparisons = resolveArmComparisonsV3(report).map(({delta, reason}, i) => {
     const first = visits[0], next = visits[i + 1];
     const supported = delta && delta.beaconsDelta !== null && first.analytics.complete && next.analytics.complete;
+    const answer = supported ? comparisonAnswer(first, next) : null;
     return {
-      visit: i + 2, comparable: Boolean(delta), answer: supported ? comparisonAnswer(first, next) : null,
+      visit: i + 2, comparable: Boolean(delta), answer,
+      analyticsGap: answer === null ? analyticsGap(first, next, reason) : null,
       reason, variationMeasured: false,
       delta: delta && {
         axis: delta.axis, requests: delta.requestsDelta, thirdPartyRequests: delta.thirdPartyRequestsDelta,
         thirdPartyDomains: delta.thirdPartyDomainsDelta, cookies: delta.cookiesDelta,
         beaconPlatforms: delta.beaconsDelta, entitiesWithheld: Boolean(delta.entitiesWithheld)
       },
-      evidence: [first.path + "/beacons", next.path + "/beacons", "/comparisons"]
+      evidence: [first.path + "/beacons", next.path + "/beacons", "/comparisons",
+        ...(answer === null ? [first, next].flatMap(v => [v.path + "/probes", v.path + "/phases", v.path + "/network"]) : [])]
     };
   });
   return {
     schema: "sbl-visit-findings/1" as const, visits, comparisons,
-    interpretationVersion: 2, review: relatedReview(report), notices: readerNoticesV3(report, true),
+    interpretationVersion: 3, review: relatedReview(report), notices: readerNoticesV3(report, true),
     limits: [PARTY_SCOPE, TRACKING_SCOPE, BEACON_LIMIT,
       "Counts describe recorded observations. Null means withheld. A partial positive is a lower bound.",
       "A recorded request does not confirm delivery. Network snapshots exclude later activity and the policy visit.",
@@ -263,7 +282,7 @@ export function findingsMarkdown(report: ScanReportV3, options: {
     ...f.visits.map(v => "- Visit " + v.visit + " · " + visitSentence(v) +
       " See `" + v.path + "/beacons` and `" + v.path + "/network`."),
     ...f.comparisons.map(c => "- Visit 1 and visit " + c.visit + " · " +
-      (c.answer ?? (c.reason ? "Comparison withheld because " + c.reason + "." : "Analytics comparison withheld."))),
+      (c.answer ?? c.analyticsGap) + (c.analyticsGap ? " See " + c.evidence.map(p => "`" + p + "`").join(", ") + "." : "")),
     "", ...f.limits, ...(options.includeNotices === false ? [] : f.notices),
     ...(f.review ? ["", f.review.finding + " " + f.review.limit + " [Read the document review](https://sitebehavior.org" + f.review.path + ")"] : []),
     "",

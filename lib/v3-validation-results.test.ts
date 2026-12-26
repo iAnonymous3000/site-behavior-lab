@@ -71,13 +71,25 @@ test("agent validation separates field accuracy from constructed cases and repla
   assert.equal(response.publication.manifestSha256, createHash("sha256").update(file).digest("hex"));
   assert.equal(response.constructedMessages.scannerVersion, SCANNER_V3_VERSION);
   assert.deepEqual(response.constructedMessages.summaries, evaluateV3Detectors().summaries);
+  const index = JSON.parse(readFileSync("lib/v3/cases/publications.json", "utf8"));
+  assert.equal(index.manifest, response.publication.manifestSha256);
+  assert.equal(index.items.flatMap((site: { comparisons: { supported: boolean }[] }) => site.comparisons)
+    .filter((c: { supported: boolean }) => c.supported).length, response.publication.interpretation.sameSiteAnalyticsComparisons);
+  if (response.publication.manifestSha256 === "3c61be0c607ce62363d76324d9a4c9e80c32c6b3839fbdfe1310e24a895cf751") {
+    const { interpretation: run, selection } = response.publication;
+    assert.equal(selection.attempted, 28);
+    assert.equal(selection.omitted.length, 6);
+    assert.equal(selection.omitted.filter((o: { reason: string }) => o.reason === "withheld after redaction review").length, 3);
+    assert.deepEqual([run.visits, run.comparisonVisits, run.recordedComparisons,
+      run.supportedComparisons, run.sameSiteAnalyticsComparisons], [66, 44, 34, 31, 24]);
+  }
   // These counts describe a specific publication. A replacement sample
   // must never inherit its numbers.
   if (response.publication.manifestSha256 === "d4484f2d12d7d10506c1451ef1b931eb5d05f818b56c47bb0c33eee70930ca02") {
     assert.deepEqual(response.publication.interpretation, {
       visits: 78, withCutoff: 0, offsetsAboveMarker: 62, visitsAboveMarker: 6, reportsAboveMarker: 5,
       completeRequalified: 28, reportsRequalified: 10, recordedComparisons: 38,
-      supportedComparisons: 34, comparisonVisits: 52,
+      supportedComparisons: 34, comparisonVisits: 52, sameSiteAnalyticsComparisons: 26,
       byRecordedThirdPartyDomains: {
         belowFive: { baselines: 16, visitOrNetworkGaps: 1, visits: 32, supported: 29, noneSupported: 1 },
         fiveOrMore: { baselines: 10, visitOrNetworkGaps: 4, visits: 20, supported: 5, noneSupported: 6 },
@@ -109,6 +121,9 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   assert.equal(groups.reduce((n, g) => n + g.supported, 0), comparison.supportedComparisons);
   assert.equal(comparison.visits, sample.baselines + sample.comparisonArmsIgnored);
   assert.ok(html.includes(`${comparison.supportedComparisons} comparisons`));
+  if (comparison.comparisonVisits) {
+    assert.ok(html.includes(`<strong>${comparison.sameSiteAnalyticsComparisons} of ${comparison.comparisonVisits}</strong>`));
+  }
   for (const { counts: c } of panel.summaries) {
     assert.ok(html.includes(`<td>${c.falseNegative} / ${c.truePositive + c.falseNegative}</td>`));
     assert.ok(html.includes(`<td>${c.falsePositive} / ${c.trueNegative + c.falsePositive}</td>`));

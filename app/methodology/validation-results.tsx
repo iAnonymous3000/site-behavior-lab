@@ -150,7 +150,7 @@ function PublishedCoverage() {
         <p>
           We published {sample.baselines} of {sample.selection.attempted} attempted homepage visits.
           {sample.selection.omitted.length > 0 && <> The excluded visits were{" "}
-            {sample.selection.omitted.map(row => row.host + " (" + row.reason + ")").join(" and ")}.</>}
+            {new Intl.ListFormat("en").format(sample.selection.omitted.map(row => row.host + " (" + row.reason + ")"))}.</>}
           {sample.selection.source && <> See the <a href={sample.selection.source}>publication record</a>.</>}
         </p>
       ) : <p>The publication did not record how many homepages were attempted.</p>}
@@ -188,8 +188,11 @@ function PublishedCoverage() {
       </p>
       <h3>What changes when we read older evidence?</h3>
       <p>Of {audit.comparisonVisits} comparison visits, {audit.recordedComparisons} had a recorded difference.
-        The current reader supports <strong>{audit.supportedComparisons} comparisons</strong>. It also
-        qualifies {audit.completeRequalified} checks originally marked complete across {audit.reportsRequalified} reports.
+        The current reader supports <strong>{audit.supportedComparisons} comparisons</strong>.
+        {audit.comparisonVisits > 0 && <> For the specific question of whether same-site analytics patterns
+          appeared, <strong>{audit.sameSiteAnalyticsComparisons} of {audit.comparisonVisits}</strong> pairs
+          have enough evidence. That question requires a complete analytics check on both visits.</>}
+        {" "}The reader also flags gaps in {audit.completeRequalified} checks originally marked complete across {audit.reportsRequalified} reports.
         The original files remain unchanged.</p>
       {audit.comparisonVisits > 0 && <>
         <h3>Where were comparisons missing?</h3>

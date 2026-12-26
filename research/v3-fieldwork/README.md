@@ -73,6 +73,42 @@ the [production comparison reader](../../lib/v3/runtime/watch-diff.ts)
 about all three pairs. Even three comparable pairs share visits. They
 cannot establish independent observations or a repeatability rate.
 
+## December 21 publication review
+
+The [scheduled acquisition](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/50793152557)
+used [fb8164fa](https://github.com/iAnonymous3000/site-behavior-lab/tree/fb8164fade7375722615aab55b410220032347b6)
+and scanner `sbl-v3.28.0`. Both jobs completed. GitHub's artifact
+`17433584189` had ZIP SHA-256
+`2eb10f7321cb4c5b66884505854a8fb6bb3917d956d9e540731f57af68ecdb6d`.
+All 25 files matched the proposed reports. Of 28 attempted homepages,
+the archive contained no report for The New York Times, USA Today or CNN.
+The absence of a file cannot establish the reason.
+
+On December 26, the current public projection changed nested redirect
+addresses in the NPR, WebMD and Healthline files. We withheld those three
+reports. We did not modify their IDs, reuse the older redaction exception
+or substitute new scans. All 22 included files matched their original SHA-256,
+byte count, canonical digest, site, visit time and source revision. The
+reader verified the schema, derived evidence, page outcomes, observation
+settings, public projection and child row counts. The rebuilt snapshot
+retains the acquisition timestamp. The manifest SHA-256 is
+`3c61be0c607ce62363d76324d9a4c9e80c32c6b3839fbdfe1310e24a895cf751`.
+The prior [26-report edition](https://github.com/iAnonymous3000/site-behavior-lab/tree/04d075d234bad63edd2bece705d873b06003cc34/public/v3)
+stays in Git. Full-history verification replays its original files.
+
+These 66 visits observed consent without interacting and did not type.
+The reader supported 31 of 44 condition comparisons, including 24 with
+a same-site analytics answer. In the remaining 13 pairs, the reader withheld
+six for locally answered permission checks, four for incomplete capture,
+two for incomplete scrolling, and one for both incomplete scrolling and
+uncertain document identity. Seven more supported a general comparison
+without a usable analytics answer. Five of seven baselines with at least
+five recorded third-party domains had a visit or network gap. Only two
+of the 14 comparisons in that group qualified. Among the 15 baselines
+with fewer domains, 29 of 30 qualified. Missing observations can change
+the group assignment. Site selection, the six omissions and the older
+instrument preclude extrapolation to the current scanner or to other sites.
+
 ## Reproduce four local GPC pairs
 
 Run `npm run --silent test:v3:fieldwork -- --controlled-pairs` from

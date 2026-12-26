@@ -102,10 +102,15 @@ function publicationSelection(data: unknown, digest: string, count: number): Sel
   const omitted = s.omitted ?? [];
   if (!Array.isArray(omitted) || (s.omitted !== undefined && omitted.length !== s.attempted - count) ||
       omitted.some(row => !row || typeof row.host !== "string" || !/^[a-z0-9.-]{1,253}$/.test(row.host) ||
-        row.reason !== "no-publishable-report") || new Set(omitted.map(row => row.host)).size !== omitted.length) {
+        !["no-publishable-report", "redaction-review"].includes(row.reason)) || new Set(omitted.map(row => row.host)).size !== omitted.length) {
     throw new Error("Invalid omitted seed targets");
   }
-  return { attempted: s.attempted, omitted: omitted.map(row => ({ host: row.host, reason: "no publishable report" })) };
+  return {
+    attempted: s.attempted,
+    omitted: omitted.map(row => ({
+      host: row.host, reason: row.reason === "redaction-review" ? "withheld after redaction review" : "no publishable report"
+    }))
+  };
 }
 
 export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer) {
@@ -122,7 +127,7 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
   const interpretation = {
     visits: 0, withCutoff: 0, offsetsAboveMarker: 0, visitsAboveMarker: 0, reportsAboveMarker: 0,
     completeRequalified: 0, reportsRequalified: 0, recordedComparisons: 0, supportedComparisons: 0,
-    comparisonVisits: 0,
+    comparisonVisits: 0, sameSiteAnalyticsComparisons: 0,
     byRecordedThirdPartyDomains: { belowFive: groupCounts(), fiveOrMore: groupCounts(), unknown: groupCounts() }
   };
   let candidateTriplets = 0;
@@ -164,6 +169,7 @@ export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer
     interpretation.recordedComparisons += report.comparisons.length;
     const supported = f.comparisons.filter(c => c.comparable).length;
     interpretation.supportedComparisons += supported;
+    interpretation.sameSiteAnalyticsComparisons += f.comparisons.filter(c => c.comparable && c.answer !== null).length;
     // Descriptive split on retained rows. An incomplete visit can fall on
     // either side of the threshold. Never classify withheld totals as zero.
     if (report.comparisonArms.length) {
