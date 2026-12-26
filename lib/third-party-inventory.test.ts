@@ -11,6 +11,17 @@ const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
 const SHA_C = "c".repeat(64);
 
+test("the ws override follows the direct dependency and the lockfile resolves one copy", () => {
+  const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+  // A second literal pin breaks npm install when an updater changes the direct dependency.
+  assert.equal(manifest.overrides.ws, "$ws");
+  const { packages } = JSON.parse(readFileSync("package-lock.json", "utf8"));
+  assert.equal(packages[""].devDependencies.ws, manifest.devDependencies.ws);
+  const providers = Object.keys(packages).filter(name => /(?:^|\/)node_modules\/ws$/.test(name));
+  assert.deepEqual(providers, ["node_modules/ws"]);
+  assert.equal(packages["node_modules/ws"].dev, true);
+});
+
 function fixtureRoot(): string {
   const root = mkdtempSync(path.join(tmpdir(), "sbl-third-party-inventory-"));
   mkdirSync(path.join(root, "tools", "adblock-wasm"), { recursive: true });

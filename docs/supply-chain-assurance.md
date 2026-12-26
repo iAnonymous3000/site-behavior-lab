@@ -164,10 +164,17 @@ covering npm, third-party Cargo packages, filter lists and downloaded tools,
 and a 1.0 release gate that required every runtime row to be reviewed. No row was ever
 reviewed. The gate and the ledger were removed together, because a gate whose
 only evidence is one maintainer's sign-off adds no independent assurance.
-75 of the 239 npm entries are not marked development-only in `package-lock.json`.
+75 of the 203 npm entries are not marked development-only in `package-lock.json`.
 The development dependencies include pdf.js, its optional canvas packages
 and undici. Host checks and private calibration still depend
 on the reviewed versions. The S5 fixture has its own undici dependency.
+
+The WebSocket test server and Miniflare share one patched `ws` version.
+The root [npm override](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#overrides)
+uses `$ws` so a direct update also moves Miniflare's copy. Two literal
+versions can drift during an automated update and stop npm with
+`EOVERRIDE`. Verify the resolution with `npm ls ws` and run the WebSocket
+and worker tests when updating it. Historical recorder locks remain separate.
 
 ## Exact container OS-package inventory
 
