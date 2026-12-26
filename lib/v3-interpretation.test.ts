@@ -8,6 +8,9 @@ import { studyView } from "./v3/cases/portable";
 import { analyze } from "./v3/online/analysis";
 import { openBundle, seal } from "./v3/online/evidence";
 import { inspectNotice } from "./v3/online/notice";
+import { supportingTitle } from "./v3/online/discovery";
+import { blankVisit } from "./v3/online/record";
+import { schedule } from "./v3/online/schedule";
 import { EIGHTH_VERSION } from "./v3/online/protocol";
 import { analyzePolicyTextV3 } from "./v3/probes/policy-probe";
 import { markdown } from "./v3/online/markdown";
@@ -115,6 +118,48 @@ test("scope exclusions win on either side of a statement and retain only safe ci
   assert.equal(probe?.passagesForReview?.[0].kind, "no-cookies");
 });
 
+test("an audience restriction leaves a recorded notice and a traceable, unverified statement", () => {
+  for (const [restriction, reason] of [
+    ["Exceptions apply for registered accounts.", "exception"],
+    ["Only for signed-in customers.", "exception"],
+    ["This paragraph covers authenticated members after login.", "region"]
+  ]) {
+    const file = policyStudy(denial + "\n\n" + restriction);
+    const bytes = JSON.stringify(seal(file));
+    const bundle = openBundle(bytes);
+    const report = analyze(bundle);
+    assert.equal(report.source.noticeFound, true);
+    assert.match(report.coverage, /Notice page recorded · scope unverified/);
+    assert.doesNotMatch(report.coverage, /Privacy notice identified/);
+    assert.deepEqual(report.source.statements, []);
+    assert.deepEqual(report.source.unmatched, []);
+    const [held] = report.source.withheld;
+    assert.equal(held.reason, reason);
+    assert.equal(held.context.block, 2);
+    assert.equal(held.statement.quote, denial);
+    const check = report.study.checks.find(c => c.title === "Privacy notice")!;
+    assert.equal(check.status, "incomplete");
+    assert.match(check.reason, /D2.*block 2.*group of visitors/);
+    assert.ok(studyView(bundle, "cited", report).questions.some(q => q.pointers.includes(held.pointer)));
+    assert.match(markdown(bundle, report), /Withheld from comparison/);
+    assert.equal(JSON.stringify(bundle), bytes);
+  }
+});
+
+test("an audience restriction cannot mask a separate disclaimer about whose policy this is", () => {
+  const group = "For signed-in members.";
+  const example = "This is a fictional privacy notice.";
+  for (const copy of [group + "\n\n" + example, example + "\n\n" + group]) {
+    const bundle = seal(policyStudy(copy + "\n\n" + denial));
+    const report = analyze(bundle);
+    assert.equal(report.source.noticeFound, false);
+    assert.equal(bundle.evidence.discovery[1].visit.notice?.scope?.reason, "example");
+    assert.deepEqual(report.source.statements, []);
+    assert.equal(report.source.withheld[0].statement.quote, denial);
+    assert.match(report.coverage, /No separate notice verified/);
+  }
+});
+
 test("a name in an example document cannot verify the site notice, even without a supported claim", () => {
   const warning = "This is a sample statement for other organizations.";
   for (const copy of [denial, "The training index includes Google Analytics.", "Other services."]) {
@@ -144,6 +189,83 @@ test("a name in an example document cannot verify the site notice, even without 
     assert.ok(studyView(bundle, "cited").questions.some(q => q.pointers.includes("/evidence/discovery/1/visit/notice/scope")));
     file.intent.version = EIGHTH_VERSION;
     assert.throws(() => seal(file));
+  }
+});
+
+test("a stored cookie can prompt review of an identified cookie statement, not an unlabeled settings excerpt", () => {
+  const quote = "We only use analytics cookies with your consent.";
+  for (const heading of ["Field notes", "Cookie policy"]) {
+    const file = policyFile(quote);
+    const doc = file.discovery[1];
+    doc.path = "/cookie-settings";
+    doc.visit.document = "settings";
+    const identified = supportingTitle("settings", "Preferences", [heading]);
+    doc.visit.notice = inspectNotice(heading, false, identified, {
+      domain: "example.org", blocks: [quote], detail: doc.visit.detail!, scope: true
+    });
+    file.profiles[0].visits[0].observed.before!.gaPresent = true;
+    const bundle = openBundle(JSON.stringify(seal(file)));
+    const { source } = analyze(bundle);
+    assert.equal(source.noticeFound, false);
+    assert.equal(doc.visit.detail!.clauses[0].location, "disclosure");
+    if (heading === "Field notes") {
+      assert.deepEqual(source.statements, []);
+      assert.equal(source.withheld[0].statement.quote, quote);
+      assert.match(source.withheld[0].reasonText, /not verified as a notice/);
+    } else {
+      assert.equal(source.statements[0].kind, "analytics-consent");
+      assert.equal(source.statements[0].review, true);
+      assert.match(source.statements[0].answer, /_ga present.*1\/2/);
+      assert.deepEqual(source.withheld, []);
+    }
+  }
+});
+
+test("direct trials confirm a localized path, never the speaker or applicability of its text", () => {
+  for (const identified of [true, false]) {
+    const file = policyStudy(denial, identified);
+    const destination = file.discovery[1];
+    destination.path = "/fr/cookie-settings";
+    const settings = destination.visit;
+    settings.document = "settings";
+    settings.control = "reject-all";
+    settings.detail!.routedFrom = "/cookie-settings";
+    settings.observed.gaps.push("redirect", "navigation");
+    file.intent.choices = true;
+    file.stop = "interrupted";
+    delete file.location;
+    file.profiles = [];
+    const read = () => {
+      const bundle = openBundle(JSON.stringify(seal(file)));
+      const report = analyze(bundle);
+      const text = markdown(bundle, report);
+      const cited = studyView(bundle, "cited", report);
+      return { ...report.source, text, cited };
+    };
+    const interrupted = read();
+    assert.equal(interrupted.statements.length, 0);
+    assert.doesNotMatch(interrupted.text, /reached this path directly/);
+    for (const trial of schedule(file)) {
+      if (trial.variant === "analytics-off") break;
+      file.profiles.push({ variant: trial.variant, round: trial.round, visits: trial.visits.map(s => {
+        const v = clean(s, trial.variant);
+        v.detail = blankVisit(s.document, v.observed, true).detail;
+        return v;
+      }) });
+    }
+    const result = read();
+    assert.match(result.text, /locale redirect.*reached this path directly/);
+    assert.equal(result.statements.length, Number(identified));
+    assert.equal(result.withheld.length, Number(!identified));
+    const pointer = "/evidence/discovery/1/visit/notice/statements/0";
+    const row = result.cited.questions.find(q => q.id.startsWith(identified ? "statement-" : "scope-") &&
+      q.pointers.includes(pointer))!;
+    assert.match(row.answer, /locale redirect/);
+    if (!identified) assert.match(row.answer, /not verified as a notice/);
+    settings.observed.gaps.push("decoding");
+    const incomplete = read();
+    assert.equal(incomplete.statements.length, 0);
+    assert.doesNotMatch(incomplete.text, /reached this path directly/);
   }
 });
 

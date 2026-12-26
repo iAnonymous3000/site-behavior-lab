@@ -119,10 +119,18 @@ export const explainScope = (reason: Reason) => scopeReasons[reason];
 
 function scopedStatements(source: string, domain: string, eligible: Statement[], current: boolean) {
   const lines = source.split("\n");
-  const limit = current ? lines.findIndex(line => documentQualifier(line) !== null) : -1;
   const byKind = new Map<Statement["kind"], { statement: Statement; block: number; repeats: boolean }>();
   const point = (i: number) => ({ block: i + 1, sha256: hash(lines[i]) });
+  // A visitor restriction can qualify a real notice. It must not hide
+  // a stronger disclaimer elsewhere in the document.
+  let scope: NonNullable<Notice["scope"]> | null = null;
   for (const [block, line] of lines.entries()) {
+    if (current && scope?.reason !== "example") {
+      const reason = documentQualifier(line);
+      if (reason && (!scope || reason === "example" || (reason === "exception" && scope.reason === "region"))) {
+        scope = { ...point(block), reason };
+      }
+    }
     for (const sentence of line.split(/(?<=[。！？])\s*|(?<=[.!?])\s+|(?<=[.!?][”"])\s+/)) {
       if (sentence.length > 220 || !/[.!]$/.test(sentence)) continue;
       for (const statement of matches(sentence, domain, true, true, true, current)) {
@@ -154,7 +162,7 @@ function scopedStatements(source: string, domain: string, eligible: Statement[],
       const flag = nearbyQualifier(wording);
       if (flag) { reason = flag; context = i; break; }
     }
-    if (!reason && limit >= 0) { reason = documentQualifier(lines[limit]); context = limit; }
+    if (scope && (!reason || scope.reason === "example")) { reason = scope.reason; context = scope.block - 1; }
     const other = opposite(statement.kind);
     if (other) { reason = "competing"; context = other.block; }
     if (repeats) reason ??= "repeated";
@@ -163,7 +171,6 @@ function scopedStatements(source: string, domain: string, eligible: Statement[],
   }
   // Keep a document-wide warning even if the page only lists names.
   // A title and a name match cannot establish whose policy it is.
-  const scope = limit < 0 ? null : { ...point(limit), reason: documentQualifier(lines[limit])! } as const;
   return { withheld, scope };
 }
 

@@ -150,7 +150,7 @@ function Conditions({ report, show }: { report: Analysis; show: Show }) {
 function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle; show: Show }) {
   const { source, study: { notice } } = report;
   return <section>
-    <h3 id="site-statements" tabIndex={-1}>What the site said</h3>
+    <h3 id="site-statements" tabIndex={-1}>Statements and discovery</h3>
     {notice.status !== "single" && <div className={s.notice}>
       <p>{notice.reason}</p>
       <Pointers items={notice.samples.map(ref)} show={show} />
@@ -162,7 +162,7 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
       <p className={s.muted}>{d.limit}</p>
       <p><strong>Follow up</strong> · {d.next}</p>
       <p className={s.muted}><bdi>{bundle.evidence.origin}{d.sample.step.path}</bdi>
-        {" · "}{d.identified ? report.page(d.sample) : "page text outside an identified notice"}
+        {" · "}{report.page(d.sample)}
         {d.date && " · marked " + d.date.label + " " + d.date.day}
         {" · retrieved during the study starting " + bundle.evidence.startedAt}
         {d.context && <> · Inferred topic · {d.context.section} · {d.context.location === "disclosure" ? "collapsed disclosure" : "rendered text"}</>}</p>

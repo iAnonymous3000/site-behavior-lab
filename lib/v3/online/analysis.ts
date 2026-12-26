@@ -582,7 +582,7 @@ export function analyze(bundle: Bundle) {
   const notes = [...controls.notes, ...flowFindings(file, all), ...paymentFindings(file, matrix), ...patternNotes(file, matrix, patterns),
     ...signalNotes(matrix, hostname), ...signalCoverage(all), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(file, all)];
   if (government) notes.push(...publicServiceFindings(all));
-  const flagged = source.statements.find(d => d.identified && d.signalLead);
+  const flagged = source.statements.find(d => d.signalLead);
   const priority = flagged?.signalLead ? {
     key: flagged.kind, question: "Did an ad script request get a response with " +
       (flagged.kind === "gpc-ads" ? "Global Privacy Control?" : "Do Not Track?"),
@@ -624,7 +624,7 @@ export function analyze(bundle: Bundle) {
   if (notes.some(note => note.key === "categories")) actions.push("Inspect the reported identifier fields with synthetic test data. Check their purpose, whether they contain real values and whether they can be removed.");
   if (source.gaps.length) actions.push(...unique(source.gaps.map(g => g.reason)));
   if (source.unmatched.length) actions.push("Check whether the full notice or a separate vendor list identifies " + shown(source.unmatched) + ". Look for aliases and other names.");
-  if (source.withheld.length) actions.push("Check the text around the withheld passages in the dated notice. Resolve any limits on who or what they cover before comparing behavior.");
+  if (source.withheld.length) actions.push("Check who wrote each withheld passage, when it applied and what it covered before comparing behavior.");
   if (source.statements.some(s => s.review)) actions.push("Review the quoted statement against the default behavior, including regional settings and any stated exceptions.");
   if (first?.metrics.collection.yes) actions.push("Check each pre-choice destination and whether it needs the fields it receives on first load.");
   if (all.some(s => s.visit?.recipients.some(r => r.fragmentEchoes))) actions.push("Strip fragments from measurement payloads. Review which URL components are actually needed.");
@@ -646,9 +646,7 @@ export function analyze(bundle: Bundle) {
     (conflict ? ". Conflicting locations. The visitor region is unknown" : "") : pageRegion;
   const scope = !file.intent.choices ? "Refusal checks off" :
     !controls.confirmed.planned ? "No refusal tested" : controls.readings.summary;
-  const noticeLabel = !source.noticeFound ? "No separate notice verified" :
-    file.intent.version === ONLINE_VERSION ? "Privacy notice identified" : "Notice page recorded · scope unverified";
-  const coverage = scope + " · " + noticeLabel +
+  const coverage = scope + " · " + source.noticeLabel +
     " · " + plural(source.statements.length, "matched statement") +
     (source.withheld.length ? " · " + source.withheld.length + " withheld for review" : "");
   const highlights = notes.filter(n => n.summary && n.key !== headline.key &&

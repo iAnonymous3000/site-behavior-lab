@@ -550,7 +550,14 @@ try {
     assert.equal(evidence.discovery[3].visit.detail.clauses[0].location, "disclosure");
     assert.ok(report.source.statements.some(s => s.kind === "dnt-metrics" && s.context.location === "disclosure" &&
       s.context.section === "metrics" && /specific section/.test(s.answer)));
-    assert.ok(report.source.statements.some(s => s.kind === "telemetry-opt-out" && /locale redirect/.test(s.answer)));
+    // D5 has a working control, but only a "Field notes" heading. A
+    // direct trial confirms the localized path, not a policy attribution.
+    assert.equal(evidence.discovery[4].visit.notice.identified, false);
+    assert.ok(!report.source.statements.some(s => s.kind === "telemetry-opt-out"));
+    const localized = report.source.withheld.find(s => s.statement.kind === "telemetry-opt-out");
+    assert.equal(localized.pointer, "/evidence/discovery/4/visit/notice/statements/0");
+    assert.match(localized.reasonText, /locale redirect.*reached this path directly.*not verified as a notice/);
+    assert.equal(localized.passage.sha256, evidence.discovery[4].visit.detail.clauses[0].sha256);
     const permissions = report.notes.find(n => n.key === "permissions-preference-off");
     assert.match(permissions.answer, repeat ? /at confirmation · 2\/2/ : /at confirmation · 1\/1/);
     assert.match(permissions.answer, /G101\/1 → G111\/0/);
@@ -560,7 +567,16 @@ try {
     assert.equal(later.length, repeat ? 4 : 2);
     assert.ok(later.every(e => e.cookie.includes("demo-1st-party-data-opt-out=true")));
     assert.deepEqual(report.all.filter(s => !s.usable).map(s => s.id), ["D5"]);
-    assert.ok(report.source.statements.some(s => s.review));
+    // D4 also says "Field notes". Its collapsed text remains traceable,
+    // but the observed cookie alone cannot make that text a policy.
+    assert.equal(evidence.discovery[3].visit.notice.identified, false);
+    assert.ok(!report.source.statements.some(s => s.kind === "analytics-consent"));
+    const settingsText = report.source.withheld.find(s => s.statement.kind === "analytics-consent");
+    assert.equal(settingsText.pointer, "/evidence/discovery/3/visit/notice/statements/0");
+    assert.equal(settingsText.passage.sha256, evidence.discovery[3].visit.detail.clauses[0].sha256);
+    assert.match(settingsText.reasonText, /not verified as a notice/);
+    assert.ok(report.all.some(s => s.mode === "default" && s.profile >= 0 && s.firstInProfile &&
+      s.step.document === "entry" && s.usable && s.visit.observed.before.gaPresent));
     assert.ok(log.every(r => [...paths, "/en-US" + paths[5], "/measure.js", "/static.gif", "/g/collect", "/favicon.ico"].includes(r.path)));
     const trials = v => evidence.profiles.filter(p => p.variant === v);
     assert.equal(trials("analytics-off").length, 2);

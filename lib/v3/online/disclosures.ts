@@ -2,7 +2,7 @@ import { lookupEntityV3 } from "../entity-catalog";
 import { isTrackingServiceCategoryV3 } from "../schema";
 import { ROUTE } from "./flow-findings";
 import { at, supplementGaps, noticeCandidate, noticeCoverage, type Reference, type Sample } from "./observations";
-import { policyResults } from "./policy-results";
+import { localeContext, policyResults } from "./policy-results";
 import { explainScope } from "./notice";
 import { ambiguous } from "./notice-names";
 import type { Route } from "./review";
@@ -106,7 +106,7 @@ export function disclosures(rows: Sample[], host: string, current: boolean, day:
     }));
     const date = sample.visit!.detail?.review?.date;
     const reasonText = !current ? "This earlier study did not preserve enough context to verify whose statement this is or where it applies." :
-      !notice.identified ? "The page was not verified as a notice. Check the source and who is speaking." :
+      !notice.identified ? localeContext(sample, rows) + "The page was not verified as a notice. Check the source and who is speaking." :
       date && date.day > day ? "The document is dated after the study began. Check which version applied." :
       "The visit could not verify this passage for comparison. Check the visit gaps.";
     const unverified = notice.statements.flatMap((statement, index) => {
@@ -120,8 +120,13 @@ export function disclosures(rows: Sample[], host: string, current: boolean, day:
     });
     return [...held, ...unverified];
   });
+  // An audience limit does not erase the recorded notice. It still
+  // prevents us from applying that notice to this visitor.
+  const noticeFound = identified.length > 0 || limited.some(d => noticeCandidate(d) && d.visit?.notice?.scope?.reason === "region");
+  const noticeLabel = !noticeFound ? "No separate notice verified" :
+    current && identified.length ? "Privacy notice identified" : "Notice page recorded · scope unverified";
   return {
-    gaps, withheld, statements, noticeFound: identified.length > 0, mentioned, services,
+    gaps, withheld, statements, noticeFound, noticeLabel, mentioned, services,
     unmatched: comparable ? services.filter(s => !s.uncertain && !mentioned.includes(s.name)).map(s => s.name) : []
   };
 }

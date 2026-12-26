@@ -113,7 +113,7 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
     experiments.find(p => p.afterConfirmation && p.format) ??
     experiments.find(p => p.format && p.fields.length) ??
     experiments.find(p => p.fields.length) ?? experiments.find(p => p.format) ?? experiments[0] ?? direct;
-  const notice = source.statements.find(s => s.identified && s.review) ?? source.statements.find(s => s.identified);
+  const notice = source.statements.find(s => s.review) ?? source.statements[0];
   const noticeCheck = study.notice;
   const held = source.withheld[0];
   const contacts = all.flatMap(s => s.profile < 0 || !s.usable || !s.visit ? [] :
@@ -156,7 +156,7 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
       next: "Trace the caller and check with the receiving service about access and forwarding.",
       pointers: unique([...(example?.pointers ?? []), ...contacts.map(r => r.path), ...responses.flatMap(t => t.pointers),
         ...(!contacts.length ? effective.map(s => s.path + "/recipients") : [])]) },
-    { id: "statement", question: "What did the site say?",
+    { id: "statement", question: "What did the page say?",
       answer: notice ? (noticeCandidate(notice.sample) ? "" : result.page(notice.sample) + " · " + notice.sample.id + " · ") +
         "“" + notice.quote + "”" : held ? "A passage needs review. " + held.reasonText : noticeCheck.status === "single" ?
         "A privacy notice was identified. No supported statement from it could be compared." : noticeCheck.reason,

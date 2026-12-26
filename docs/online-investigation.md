@@ -352,6 +352,19 @@ A document-wide warning also leaves the notice unverified when there
 is no supported sentence to quote. The report keeps the name match
 as a text observation and gives the block number and digest behind
 the warning. It does not retain the surrounding private text.
+
+A notice can be genuine and still describe a different audience. For
+example, an exception for registered accounts leaves the page recorded
+with its scope unverified. The reader keeps the statement for review and
+withholds the comparison. A separate disclaimer about a fictional or
+earlier policy takes precedence over an audience label.
+
+A direct trial can confirm the destination of a locale redirect. It cannot
+turn a settings page into a verified notice. The report keeps a quote
+from an unverified page with its source, digest when available and reason
+for review. It reports the observed control and any saved preference
+separately.
+
 The reader withholds a comparison if a recorded document date falls
 after the study start day in UTC. A date label alone cannot establish
 when the rule took effect. Check a separate copy for the author, version,
@@ -511,7 +524,7 @@ Compare the proposed promise with the right observation.
   The same applies to a cookie document reached through settings. It
   can name a service, but by itself cannot support a missing-name result.
   When the reader cannot confirm a notice, check the discovery visits
-  under **What the site said**. A page can respond and yield text even
+  under **Statements and discovery**. A page can respond and yield text even
   when the scanner cannot identify that text as the site's notice.
   Version 6 also requires the browser to report a complete document at
   the time of reading. A script can still change its text later. When

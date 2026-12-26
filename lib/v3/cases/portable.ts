@@ -62,7 +62,7 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
         limit: q.limit, next: "Check the cited trial and any missing controls.", pointers: cited(q.refs) });
     }
     for (const d of source.statements) questions.push({
-      id: "statement-" + d.id, question: (d.identified ? analysis.page(d.sample) : "Other page text") + " · " + d.task + " · “" + d.quote + "”",
+      id: "statement-" + d.id, question: analysis.page(d.sample) + " · " + d.task + " · “" + d.quote + "”",
       answer: d.answer, limit: d.limit, next: d.next, pointers: [d.pointer, ...cited(d.observations)]
     });
     for (const { id, visit, path } of all) {
@@ -91,7 +91,7 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
         " Check " + (d.context.block === d.passage.block ? "block " + d.passage.block :
           "blocks " + d.passage.block + " and " + d.context.block) + " in " + d.sample.id + "."),
       limit: "No automatic comparison. A sentence can change meaning in context.",
-      next: "Verify the surrounding text against the dated notice.", pointers: [d.pointer]
+      next: "Check the source, date and surrounding text.", pointers: [d.pointer]
     });
     // The v1 trace enum cannot encode an unknown owner. Keep the
     // observation, limits and exact pointers in the cited questions.

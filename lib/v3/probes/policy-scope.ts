@@ -11,9 +11,9 @@ export function documentQualifier(text: string) {
 
 export function nearbyQualifier(text: string) {
   const scope = documentQualifier(text);
-  if (scope) return scope;
+  if (scope && scope !== "region") return scope;
   if (/\b(?:for example|formerly|for illustration|as an example|hypothetical|fictional|not our (?:policy|practice)|used to (?:read|say))\b/i.test(text)) return "example";
   if (/\b(?:residents? of|for (?:users|visitors|residents) (?:in|of|from)|(?:california|european|eu|eea|uk|us|u\.s\.|[a-z]+ state) (?:residents|visitors|users)|(?:certain|some) (?:states|regions|countries))\b/i.test(text)) return "region";
   if (/\b(?:except(?:ion|ions)?|unless|exclud(?:es?|ing)|subject to|limited to|(?:only|solely) (?:for|in|on|when)|appl(?:y|ies) (?:only |just )?to|does not apply|provided that|do not apply|may not apply|depending on|in certain (?:cases|regions|states)|effective (?:from|until|date)|until (?:19|20)\d\d)\b/i.test(text)) return "exception";
-  return null;
+  return scope;
 }
