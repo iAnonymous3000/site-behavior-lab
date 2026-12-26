@@ -570,7 +570,7 @@
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 2, the analytics check was incomplete.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 2, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 2 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -587,7 +587,7 @@
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
@@ -922,7 +922,7 @@
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally.",
+          "answer": "Comparison withheld because cross-origin permission checks were answered locally. Visit 1 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -939,7 +939,7 @@
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. Visit 1 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
@@ -2348,7 +2348,7 @@
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally.",
+          "answer": "Comparison withheld because cross-origin permission checks were answered locally. Visit 1 recorded a same-site analytics pattern without a linked 2xx response. This cannot establish complete totals or equality.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -2365,7 +2365,7 @@
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Comparison withheld because incomplete capture.",
+          "answer": "Comparison withheld because incomplete capture. Visit 1 recorded a same-site analytics pattern without a linked 2xx response. Visit 3 recorded a same-site analytics pattern without a linked 2xx response. This cannot establish complete totals or equality.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
@@ -2862,7 +2862,7 @@
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Comparison withheld because cross-origin permission checks were answered locally.",
+          "answer": "Comparison withheld because cross-origin permission checks were answered locally. Visit 1 had incomplete request body inspection. Visit 2 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -2879,7 +2879,7 @@
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Comparison withheld because incomplete scroll check, visit could not be tied to one document.",
+          "answer": "Comparison withheld because incomplete scroll check, visit could not be tied to one document. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
@@ -3716,7 +3716,7 @@
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. Visit 1 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -3733,7 +3733,7 @@
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",
@@ -4009,7 +4009,7 @@
         {
           "condition": "Simulated blocking",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 2, the analytics check was incomplete.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 2, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 2 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/0/beacons",
@@ -4026,7 +4026,7 @@
         {
           "condition": "GPC",
           "supported": false,
-          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete.",
+          "answer": "Analytics comparison withheld. In visit 1, the analytics check was incomplete. In visit 3, the analytics check was incomplete. Visit 1 had incomplete request body inspection. Visit 3 had incomplete request body inspection.",
           "evidence": [
             "/leadArm/beacons",
             "/comparisonArms/1/beacons",

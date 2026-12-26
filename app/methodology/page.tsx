@@ -348,8 +348,11 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             and the phase in which the request was made. Paths can contain sensitive text. From sbl-v3.33.0,
             the scanner also masks recognized encoded addresses containing credentials, a query or a fragment
             inside a path, cookie name or storage key. Check older files before sharing.
-            A redirected request is one row with its chain of earlier
-            addresses. HTTP totals exclude WebSocket traffic. Starting with scanner sbl-v3.4.0,
+            A redirected request is one row with its chain of earlier addresses. From
+            <code> sbl-v3.38.0</code>, earlier steps can show their own method, redirect status
+            and cache indication. Older records leave those methods, statuses and bodies unknown.
+            The final response belongs only to the final address. HTTP totals exclude WebSocket traffic.
+            Starting with scanner sbl-v3.4.0,
             third-party totals include earlier third-party
             contacts in that chain, even when the final address is first-party. The request counts once.
             A request can count even if Chromium recorded no response from the final server.
@@ -460,6 +463,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             The report keeps standard event names, generalizes custom ones,
             and records whether an identifier field such as email or phone carried a value. It never stores the
             value. A label such as Purchase does not verify a purchase or a successful delivery.
+            From <code>sbl-v3.38.0</code>, a group can point to one request with a recorded 2xx response.
+            Other events in the group may have arrived in different requests. A missing body can leave
+            field coverage incomplete even when a response is visible. A unique outgoing zero length with
+            a matching response can establish an empty POST.
             From <code>sbl-v3.33.0</code>, a bare pixel request no longer supplies a default
             page view, conversion tracking or remarketing event. The display withholds
             ambiguous older labels. The recorded JSON keeps the original names.
@@ -682,6 +689,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
         <p>
           The report separates the selected field, the save, confirmation, a later scroll and a return visit.
+          A refusal can be visible on the return even if an earlier gap prevents a comparison.
+          The report counts these observations and eligible comparisons separately.
           The timeline distinguishes stored identifiers from those present in request headers. Coverage is
           limited to supported channels and selected frames. A script call location can help explain a
           request. Signals in the same frame alone cannot identify the script that caused them.
@@ -704,7 +713,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
         <p>
           The browser can read text already present inside supported collapsed disclosures without opening
-          them. A matched sentence may have exceptions elsewhere. For an eligible language redirect, it
+          them. A matched sentence may have exceptions elsewhere. Version 9 checks for selected examples,
+          audience limits and earlier wording across the document. Earlier quotes remain available for
+          manual review. A second vendor list can leave a name search incomplete.
+          For an eligible language redirect, it
           records the original and final paths and requires a fresh direct visit before testing a choice.
           No action trial can rely on a redirected page.
         </p>

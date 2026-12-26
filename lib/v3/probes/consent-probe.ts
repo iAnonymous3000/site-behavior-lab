@@ -215,6 +215,7 @@ export function prepareConsentControlsInPage(input: {
     }
     return hit && el.contains(hit) ? { x, y } : null;
   };
+  let incomplete = false;
   const openRoots = () => {
     const roots: (Document | ShadowRoot)[] = [document];
     const ucRoot = document.querySelector("#usercentrics-root")?.shadowRoot;
@@ -224,10 +225,24 @@ export function prepareConsentControlsInPage(input: {
       const shadow = hosts[i].shadowRoot;
       if (shadow && shadow !== ucRoot) roots.push(shadow);
     }
+    // Observe unlabelled open components too, within a fixed passive
+    // search budget. Action modes keep their original set of named roots.
+    if (input.mode === "observe") {
+      let remaining = 4096;
+      for (const root of roots) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+        while (walker.nextNode()) {
+          if (--remaining < 0) { incomplete = true; return roots; }
+          const shadow = (walker.currentNode as Element).shadowRoot;
+          if (!shadow || roots.includes(shadow)) continue;
+          if (roots.length >= 24) { incomplete = true; return roots; }
+          roots.push(shadow);
+        }
+      }
+    }
     return roots;
   };
   let roots = openRoots();
-  let incomplete = false;
   const query = (selector: string, limit = 200, scopes: (Document | ShadowRoot | HTMLElement)[] = roots): HTMLElement[] => {
     const found = new Set<HTMLElement>();
     let inspected = 0;
@@ -293,6 +308,7 @@ export function prepareConsentControlsInPage(input: {
   // A footer link or another button's label cannot authorize an unrelated
   // Accept all or Reject all. Read the visible surrounding copy once.
   const contexts = new Map<HTMLElement, boolean>();
+  const questions = new Set<HTMLElement>();
   const consentContext = (container: HTMLElement) => {
     const cached = contexts.get(container);
     if (cached !== undefined) return cached;
@@ -321,6 +337,12 @@ export function prepareConsentControlsInPage(input: {
       /\bcookies? (?:are used|for (?:analytics|advertising|marketing|personalization)|on (?:this|our) (?:site|website))\b/i.test(copy) ||
       /\b(?:store|access) (?:and\/or access )?information on (?:a|your) device\b/i.test(copy) ||
       /\b(?:verwenden|nutzen|utilisons des|utilizamos|usamos|utilizziamo i|gebruiken) cookies\b|\bcookie-einstellungen\b|cookie(?:の使用|を使用|の設定)/i.test(copy);
+    // Only one explicit question about optional browser storage. A
+    // newsletter prompt next to cookie boilerplate is not that question.
+    if (input.mode === "observe" && found && !clipped && copy.indexOf("?") === copy.lastIndexOf("?") &&
+        /(?:^|[.!]\s+)(?:do you (?:want|wish) to |would you like to )?(?:allow|accept|enable|(?:may|can) we (?:use|set|store)) (?:our )?(?:analytics|advertising|marketing|optional|tracking|performance|non-essential) cookies\?$/i.test(copy.trim())) {
+      questions.add(container);
+    }
     if (clipped && !found) incomplete = true;
     contexts.set(container, found);
     return found;
@@ -331,10 +353,12 @@ export function prepareConsentControlsInPage(input: {
     const container = primary && bannerOf(primary.element);
     if (container) settings = find([".cookie-setting-link"], settingsLabel, container);
   }
+  let possible: Match | null = null;
   if (!matched) {
     // A site-wide settings link can coexist with a different banner. Keep
     // each dialog's controls together and attribute no provider by that link.
     const groups = new Map<HTMLElement, { accept?: Match; reject?: Match; settings?: Match }>();
+    const prompted = new Map<HTMLElement, Match[]>();
     // Only frames can use their body as the consent container. Filter before
     // counting candidates so ordinary page navigation cannot exhaust the cap.
     const banner = `:is(${bannerSelector})`;
@@ -342,10 +366,20 @@ export function prepareConsentControlsInPage(input: {
     for (const element of query(candidatesSelector)) {
       const label = labelOf(element);
       const accepts = acceptLabel.test(label) || translatedAccept.test(label);
-      const rejects = rejectLabel.test(label) || translatedReject.test(label);
+      let rejects = rejectLabel.test(label) || translatedReject.test(label);
       const configures = settingsLabel.test(label) || translatedSettings.test(label);
-      if (!accepts && !rejects && !configures) continue;
       const container = bannerOf(element) ?? (window.top !== window ? document.body : null);
+      if (input.mode === "observe" && container && element.matches("button, input[type='button']") &&
+          consentContext(container) && pointOf(element)) {
+        // These alternatives never enter either activation grammar.
+        if (/^(?:decline optional cookies|(?:use |allow )?(?:strictly )?(?:necessary|essential) cookies only|only (?:strictly )?(?:necessary|essential) cookies)$/i.test(label)) rejects = true;
+        if (questions.has(container)) {
+          const options = prompted.get(container) ?? [];
+          options.push({ element, label });
+          prompted.set(container, options);
+        }
+      }
+      if (!accepts && !rejects && !configures) continue;
       if (configures && element.closest("a[href]") && (!container || !consentContext(container))) continue;
       if (!container || (!/\bcookies?\b/i.test(label) && !consentContext(container)) || !pointOf(element)) continue;
       const group = groups.get(container) ?? {};
@@ -353,6 +387,13 @@ export function prepareConsentControlsInPage(input: {
       const previous = group[key];
       if (!previous || (!canActivate(previous.element) && canActivate(element))) group[key] = { element, label };
       groups.set(container, group);
+    }
+    for (const [container, options] of prompted) {
+      possible ??= options[0];
+      if (options.length !== 2 || groups.has(container) || incomplete) continue;
+      const yes = options.find(o => /^yes,? please[.!]?$/i.test(o.label));
+      const no = options.find(o => /^no,? thanks[.!]?$/i.test(o.label));
+      if (yes && no) groups.set(container, { accept: yes, reject: no });
     }
     const candidates = [...groups.values()];
     const direct = candidates.find(group => input.mode === "accept-all" ? group.accept
@@ -374,7 +415,7 @@ export function prepareConsentControlsInPage(input: {
     }
   }
   const metrics: BannerInspectionMetricsV3 = {
-    detected: Boolean(matched || accept || reject || settings),
+    detected: Boolean(matched || accept || reject || settings || possible),
     cmp: matched?.cmp ?? null,
     hasFirstLayerAccept: Boolean(accept),
     hasFirstLayerReject: Boolean(reject),
@@ -454,7 +495,10 @@ export function prepareConsentControlsInPage(input: {
     if (witnessed && opensSettings) opened = true;
     return witnessed;
   };
-  const controlPoints = () => [accept, reject, settings].map((m) => m && pointOf(m.element));
+  // An unclassified prompt still needs a visible point in every parent
+  // frame. The fourth point supplies no accept, reject or settings label.
+  const controlPoints = () => [accept, reject, settings, accept || reject || settings ? null : possible]
+    .map((m) => m && pointOf(m.element));
   return { metrics, controlPoints, select, activate, searchIncomplete: () => incomplete };
 }
 

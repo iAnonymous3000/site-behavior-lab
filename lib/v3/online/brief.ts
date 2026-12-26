@@ -106,12 +106,16 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
   const primary = new Set(all.map(s => s.id));
   const evidence = cited(headline.refs);
   const experiments = paths.filter(p => primary.has(p.visit) && p.usable && p.answered && p.visit.startsWith("P"));
+  const partial = result.notes.find(n => n.key === "partial-requests");
+  const direct = paths.find(p => p.answered && partial?.refs.some(r => r.sample.id === p.visit &&
+    [...r.matches, ...(r.flows ?? [])].some(row => row.position === p.position)));
   const example = experiments.find(p => p.pageMatch && p.thirdParty) ??
     experiments.find(p => p.afterConfirmation && p.format) ??
     experiments.find(p => p.format && p.fields.length) ??
-    experiments.find(p => p.fields.length) ?? experiments.find(p => p.format) ?? experiments[0];
+    experiments.find(p => p.fields.length) ?? experiments.find(p => p.format) ?? experiments[0] ?? direct;
   const notice = source.statements.find(s => s.identified && s.review) ?? source.statements.find(s => s.identified);
   const noticeCheck = study.notice;
+  const held = source.withheld[0];
   const contacts = all.flatMap(s => s.profile < 0 || !s.usable || !s.visit ? [] :
     s.visit.recipients.flatMap((r, i) => r.responses && isThirdParty(host, r.site) ?
       [{ site: r.site, path: s.path + "/recipients/" + i }] : []));
@@ -130,7 +134,7 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
   const stop = bundle.evidence.stop === "challenge";
   const sample = example && all.find(s => s.id === example.visit);
   const next = result.actions[0];
-  const selected = example && sample ? result.name(sample.mode) + " · " + result.page(sample) + " · " +
+  const selected = example && sample ? (sample.usable ? "" : "Incomplete visit, excluded from comparisons · ") + result.name(sample.mode) + " · " + result.page(sample) + " · " +
     example.visit + " · request " + example.position + " · " +
     (example.format ?? (example.route && ROUTE[example.route]) ?? "selected request") + ". " : "";
   const lines: BriefLine[] = [
@@ -154,19 +158,19 @@ export function investigationBrief(bundle: Bundle, result: Analysis, paths: Trac
         ...(!contacts.length ? effective.map(s => s.path + "/recipients") : [])]) },
     { id: "statement", question: "What did the site say?",
       answer: notice ? (noticeCandidate(notice.sample) ? "" : result.page(notice.sample) + " · " + notice.sample.id + " · ") +
-        "“" + notice.quote + "”" : noticeCheck.status === "single" ?
+        "“" + notice.quote + "”" : held ? "A passage needs review. " + held.reasonText : noticeCheck.status === "single" ?
         "A privacy notice was identified. No supported statement from it could be compared." : noticeCheck.reason,
       limit: "The wording may depend on definitions, linked documents, dates and location.",
       next: source.noticeFound ? "Read the surrounding section and any linked provider list. Preserve the relevant wording." :
         "Check the original page and confirm which notice covers this site and region.",
-      pointers: notice ? [notice.pointer] : noticeCheck.samples.map(s =>
+      pointers: notice ? [notice.pointer] : held ? [held.pointer] : noticeCheck.samples.map(s =>
         s.usable && s.visit?.notice && noticeCandidate(s) ? s.path + "/notice" : s.path) },
     { id: "check", question: "Does the evidence support it?",
-      answer: notice?.answer ?? source.services[0]?.answer ??
+      answer: notice?.answer ?? (held ? "Comparison withheld until the wording and scope can be verified." : source.services[0]?.answer) ??
         "Unresolved. A browser record alone cannot establish what the website promised.",
       limit: notice?.limit ?? "A provider name or a missing match alone cannot establish a disclosure failure.",
       next: notice?.next ?? "Identify the exact promise and test its stated conditions against an unchanged control.",
-      pointers: notice ? [notice.pointer, ...cited(notice.observations)] : source.services[0]?.pointers ?? [] },
+      pointers: notice ? [notice.pointer, ...cited(notice.observations)] : held ? [held.pointer] : source.services[0]?.pointers ?? [] },
     { id: "follow-up", question: "What should I check next?",
       answer: next, limit: study.omissions || "The result only covers the tested pages, formats and observation windows.",
       next: stop ? "Keep the access denial as evidence of the limit. Do not work around it." :

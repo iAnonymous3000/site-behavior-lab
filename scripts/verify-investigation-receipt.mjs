@@ -60,7 +60,7 @@ export function verifyStudy(file, trusted) {
   assert.equal(proof.publicKey, trusted.publicKey);
   assert.match(proof.signature, /^[a-f0-9]{128}$/);
   assert.equal(sha(canonical(evidence)), sha256);
-  assert.ok(["sbl-online/2", "sbl-online/3", "sbl-online/4", "sbl-online/5", "sbl-online/6", "sbl-online/7", "sbl-online/8"].includes(evidence.intent.version));
+  assert.ok(["sbl-online/2", "sbl-online/3", "sbl-online/4", "sbl-online/5", "sbl-online/6", "sbl-online/7", "sbl-online/8", "sbl-online/9"].includes(evidence.intent.version));
   assert.notEqual(evidence.stop, "interrupted");
   assert.equal(evidence.intent.authorized, true);
   assert.match(evidence.startedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);

@@ -31,6 +31,35 @@ the entire scan within its deadline. The site can see both attempts,
 while the report contains evidence from the final attempt only.
 Resubmitting after an interrupted response starts a new scan.
 
+### Reading a v3.38 visit
+
+Match the scanner version, visit plan and coverage before comparing counts.
+The v3 schema still reads older files. A new scan needs its own report ID.
+Opening an older report leaves its evidence and digest intact.
+
+- One network row can group several requests. In `sbl-v3.38.0`,
+  `redirectHops[i]` describes `redirectChain[i]`. It records a bounded
+  method, a redirect status when attributable and any observed cache
+  indication. A null status means unknown. A negative cache flag cannot
+  establish that the origin received the request. Browser upgrades and
+  service worker redirects can lack a network step. Older rows preserve
+  the earlier addresses only. Earlier methods, statuses and bodies are
+  unknown. Apply the final response only to the final address.
+- A browser message can omit both empty and large request bodies.
+  `postBodyKnownEmpty` records a resolved empty POST only when a single
+  outgoing header record establishes zero bytes and a corresponding
+  response exists. Missing content can still block complete counts.
+- A beacon group may point to one final response via `responseRequestId`
+  in that arm. Visit interpretation 4 can cite that request while
+  withholding the comparison. It cannot assign every event or identifier
+  in the group to the successful request. A host match in an earlier file
+  cannot supply this link. See [the three pixel questions](v3-pixel-reference.md).
+- Observation can recognize additional negative labels and short paired
+  replies in a visible cookie question, including in open shadow roots.
+  A possible prompt may lack a classified choice. A match does not expand
+  the controls any active experiment can use. Hidden, late or closed
+  controls can still be missed. Check the page and the recorded gaps.
+
 ### Reading a v3.34 visit
 
 From `sbl-v3.34.0` the home form starts with Global Privacy Control (GPC)

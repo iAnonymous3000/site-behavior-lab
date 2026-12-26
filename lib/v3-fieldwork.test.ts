@@ -9,7 +9,7 @@ import { auditAttemptLedger, exampleSnapshot, matchesLocalReceiver, readPlan, ty
 import { confirmBrowserExit } from "../research/v3-fieldwork/acquire";
 import { runFieldwork, runPlannedSlots } from "../research/v3-fieldwork/run";
 import { auditV3Coverage, families, visitIdentity } from "./v3/measurement-coverage";
-import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeSyntheticArmV3, makeSyntheticReportV3, syntheticRedirectsV3 } from "./v3-test-fixtures";
 import { storedReportV3Digest } from "./v3/redaction";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import type { ScanReportV3 } from "./v3/schema";
@@ -323,7 +323,7 @@ test("A/A measures every pair in slot order, even when equal counts conceal vend
 test("A/A counts prior redirect contacts, ignoring blocked final hops and service worker responses", () => {
   const redirected = contacts(2, "blocked.example", "cached.example");
   const arm = redirected.leadArm;
-  arm.network[1].redirectChain = ["https://one.vendor.example/", "https://two.vendor.example/"];
+  Object.assign(arm.network[1], syntheticRedirectsV3("https://one.vendor.example/", "https://two.vendor.example/"));
   arm.network[1].shields = { ...arm.network[1].shields, blocked: true };
   arm.network[2].fromServiceWorker = true;
   arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: redirected.canonicalDomain });
@@ -471,7 +471,7 @@ test("a pilot records document gaps at the affected slot even with GPC off", () 
 function redirectToShop(report: ScanReportV3, target: string) {
   report.targetUrl = target;
   const arm = report.leadArm;
-  arm.network[0].redirectChain = [target];
+  Object.assign(arm.network[0], syntheticRedirectsV3(target));
   arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
 }
 

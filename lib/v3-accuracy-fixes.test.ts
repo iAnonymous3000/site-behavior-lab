@@ -1110,6 +1110,7 @@ test("a redirected request takes its method and body from the hop it names, and 
   assert.equal(found.row.method, "GET");
   assert.equal(found.row.domain, "cdn.other.example");
   assert.deepEqual(found.row.redirectChain, ["https://shop.example/search"]);
+  assert.deepEqual(found.row.redirectHops, [{ method: "POST", status: 302, cached: false }]);
   assert.deepEqual(found.leaks, [], "a body sent only to the site itself is not a transmission to the redirect target");
 
   // 307: the browser sends the method and the body again, so the other site
@@ -1120,6 +1121,7 @@ test("a redirected request takes its method and body from the hop it names, and 
     307
   );
   assert.equal(resent.row.method, "POST");
+  assert.deepEqual(resent.row.redirectHops, [{ method: "POST", status: 307, cached: false }]);
   assert.deepEqual(
     resent.leaks.map((leak) => [leak.domain, leak.transport]),
     [["cdn.other.example", "http-body"]]
@@ -5734,4 +5736,55 @@ test("F01: locally answered Service Worker request to a CNAME-aliased first-part
   assert.deepEqual(res.arm.cnameCloaks, []);
   assert.equal(res.arm.summary.cnameCloaksCount, 0);
   assert.equal(res.arm.summary.distinctParentOrgs, 0);
+});
+
+test("passive consent recognizes scoped alternatives without authorizing short or qualified buttons", async t => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const [copy, no, yes, detected, reject] of [
+    ["Allow analytics cookies?", "No thanks", "Yes please", true, true],
+    ["May we use optional cookies?", "No, thanks", "Yes, please", true, true],
+    ["We use cookies to measure visits.", "Use necessary cookies only", "Accept all cookies", true, true],
+    ["We use cookies for analytics.", "Only essential cookies", "Accept all cookies", true, true],
+    ["Manage privacy choices. We use optional cookies.", "Decline optional cookies", "Accept all cookies", true, true],
+    ["Allow tracking cookies?", "Later", "Continue", true, false],
+    ["Allow analytics cookies?", "No thanks", "Continue", true, false],
+    ["Allow analytics cookies? Register for our newsletter?", "No thanks", "Yes please", false, false],
+    ["May we add two chocolate chip cookies to your lunch order?", "No thanks", "Yes please", false, false],
+    ["Cookie recipes. Sign up for our newsletter?", "No thanks", "Yes please", false, false],
+    ["Join the museum event?", "No thanks", "Yes please", false, false],
+    ["We use cookies for analytics. Subscribe?", "No thanks", "Yes please", false, false],
+    ["Join a tasting.", "Use necessary cookies only", "Learn more", false, false]
+  ] as const) {
+    for (const shadow of [false, true]) {
+      await page.setContent("<div></div>");
+      await page.evaluate(({ copy, no, yes, shadow }) => {
+        const host = document.querySelector("div")!;
+        const root = shadow ? host.attachShadow({ mode: "open" }) : host;
+        const box = document.createElement("aside");
+        box.setAttribute("role", "dialog");
+        box.textContent = copy;
+        for (const label of [no, yes]) {
+          const button = document.createElement("button");
+          button.textContent = label;
+          button.onclick = () => { document.body.dataset.clicked = "yes"; };
+          box.append(button);
+        }
+        root.append(box);
+      }, { copy, no, yes, shadow });
+      for (const mode of ["observe", "reject-all", "accept-all"] as const) {
+        const probe = await page.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode });
+        const result = await probe.evaluate(p => ({ ...p.metrics, target: p.select(false)?.label ?? null }));
+        await probe.dispose();
+        const detail = JSON.stringify({ copy, no, yes, shadow, mode });
+        if (mode === "observe") {
+          assert.equal(result.detected, detected, detail);
+          assert.equal(result.hasFirstLayerReject, reject, detail);
+        }
+        assert.equal(result.target, !shadow && mode === "accept-all" && yes === "Accept all cookies" ? yes : null, detail);
+        assert.equal(await page.evaluate(() => document.body.dataset.clicked), undefined);
+      }
+    }
+  }
 });

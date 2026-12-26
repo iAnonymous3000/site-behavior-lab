@@ -5,7 +5,7 @@ import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../..
 import { partyKey } from "../../domain-utils";
 import { unansweredPlainHttpV3 } from "../typing-evidence";
 import { minimalDocumentIssueV3 } from "../page-subject";
-import { MAX_ACTIVE_TEXT_BYTES, MAX_CAPTURE_URL_CHARS, MAX_TRANSIENT_BODY_CHARS, publicRequestMethodV3 } from "../capture-limits";
+import { MAX_ACTIVE_TEXT_BYTES, MAX_CAPTURE_URL_CHARS, MAX_TRANSIENT_BODY_CHARS, publicRequestMethodV3, zeroContentLengthV3 } from "../capture-limits";
 import { attributeDomainV3 } from "../entity-catalog";
 import type { BeaconInputV3 } from "../probes/beacons";
 import { largeTextMatchesV3, plainTextUploadV3, type KeystrokePayloadCandidateV3 } from "../probes/keystroke-probe";
@@ -20,6 +20,7 @@ import type {
   ShieldsModeV3,
   WebSocketRecordV3
 } from "../schema";
+import { redirectStatusV3, type RedirectHopV3 } from "../schema";
 import { safeHostname } from "./cdp-read";
 import type { CdpWorkersV3 } from "./cdp-workers";
 
@@ -146,7 +147,8 @@ type MutableRequest = {
   cdpTimestamp: number;
   durationMs: number | null;
   redirectChain: string[];
-  redirectMethods: string[];
+  redirectHops: RedirectHopV3[];
+  reusedForRedirect?: boolean;
   responseHeaders: AllowlistedResponseHeadersV3;
   requestHeaders: AllowlistedRequestHeadersV3;
   initiator: RequestInitiatorV3 | null;
@@ -156,6 +158,7 @@ type MutableRequest = {
   rawContentEncoding: string | null;
   blockedByRoute: boolean;
   fromServiceWorker: boolean;
+  cacheIndicated?: boolean;
   clientOrigin: string | null;
   requestExtraInfoCount: number;
   responseExtraInfoCount: number;
@@ -191,6 +194,16 @@ function statusAtSnapshot(entry: MutableRequest): number | null {
   if (entry.redirectChain.length || entry.priorExtraInfoPairs || entry.lastRedirectedHop ||
       entry.responseExtraInfoCount !== 1 || entry.preconnectionFailed || entry.fromServiceWorker) return null;
   return entry.extraResponseStatus ?? null;
+}
+
+// Do not clear an incomplete flag as ExtraInfo arrives. A reused request
+// id or another header event can still disqualify this evidence.
+function confirmedEmptyPost(entry: MutableRequest): boolean {
+  const status = statusAtSnapshot(entry);
+  return entry.method === "POST" && entry.incompleteBody && entry.rawPostData === null &&
+    entry.bodyBytes === 0 && entry.requestExtraInfoCount === 1 && !entry.reusedForRedirect &&
+    !entry.cacheIndicated && !entry.fromServiceWorker && !entry.blockedByRoute && !entry.preconnectionFailed &&
+    status !== null && status >= 100 && status <= 599;
 }
 
 function hasDispatchEvidence(entry: MutableRequest): boolean {
@@ -425,7 +438,7 @@ export class CdpNetworkV3 {
 
   hasIncompleteBeaconPayload(unresolved = this.unresolvedInterceptions()): boolean {
     return this.incompleteRedirectBeacon || this.orderedRequests.some((entry) =>
-      entry.incompleteBody && !entry.rolledBackBeaconHop && this.canInspectPayload(entry, unresolved)
+      entry.incompleteBody && !confirmedEmptyPost(entry) && !entry.rolledBackBeaconHop && this.canInspectPayload(entry, unresolved)
     );
   }
 
@@ -453,6 +466,8 @@ export class CdpNetworkV3 {
       this.onRequestWillBeSent(scopedParams, workerType);
     } else if (method === "Network.requestWillBeSentExtraInfo") {
       this.onRequestExtraInfo(scopedParams);
+    } else if (method === "Network.requestServedFromCache") {
+      this.onCached(scopedParams.requestId);
     } else if (method === "Network.responseReceived") {
       this.onResponseReceived(scopedParams);
     } else if (method === "Network.responseReceivedExtraInfo") {
@@ -521,6 +536,9 @@ export class CdpNetworkV3 {
       if (!isCurrent()) return;
       this.onRequestExtraInfo(params as Record<string, unknown>);
       this.readMissingBody(params.requestId, () => cdp.send("Network.getRequestPostData", { requestId: params.requestId }));
+    });
+    cdp.on("Network.requestServedFromCache", ({ requestId }) => {
+      if (isCurrent()) this.onCached(requestId);
     });
     cdp.on("Network.responseReceived", (params) => {
       if (!isCurrent()) return;
@@ -678,7 +696,11 @@ export class CdpNetworkV3 {
     }
     if (existing && redirectResponse) {
       this.cookieResponses.delete(existing.id);
+      existing.reusedForRedirect = true;
       const redirectStatus = existing.status;
+      const cached = existing.cacheIndicated === true || redirectResponse.fromDiskCache === true ||
+        redirectResponse.fromPrefetchCache === true;
+      existing.cacheIndicated = false;
       existing.status = null;
       existing.completed = false;
       delete existing.extraResponseStatus;
@@ -703,14 +725,22 @@ export class CdpNetworkV3 {
           existing.registrableDomain = partyKey(host).toLowerCase();
           existing.thirdParty = existing.registrableDomain !== this.firstPartyReg;
         }
-        if (typeof req?.method === "string") existing.method = publicRequestMethodV3(req.method);
+        existing.method = typeof req?.method === "string" ? publicRequestMethodV3(req.method) : "OTHER";
         const hopHeaders = normalizeHeaderMap(req?.headers);
         existing.requestHeaders = extractAllowlistedRequestHeaders(hopHeaders);
         this.replaceRedirectBody(existing, req, hopHeaders);
         return;
       }
       existing.redirectChain.push(existing.rawUrl);
-      existing.redirectMethods.push(existing.method);
+      // The triggering redirectResponse belongs to the prior request.
+      // ExtraInfo reuses the chain's id and cannot supply a missing status.
+      const sameAddress = typeof redirectResponse.url === "string" &&
+        redirectResponse.url.split("#", 1)[0] === existing.rawUrl.split("#", 1)[0];
+      existing.redirectHops.push({
+        method: publicRequestMethodV3(existing.method),
+        status: sameAddress ? redirectStatusV3(redirectResponse.status) : null,
+        cached: sameAddress && cached
+      });
       // Every unblocked redirect hop (both GET query URLs and POST bodies)
       // reached the hop that answered with the redirect, not only the final
       // destination this record is about to name. Keep it with that hop for
@@ -779,7 +809,7 @@ export class CdpNetworkV3 {
       // browser sends a POST on as a GET with no body; after a 307 or 308 it
       // sends the method and the body again. Chromium reports which in the
       // redirected request, so the record takes its method and body from there.
-      if (typeof req?.method === "string") existing.method = publicRequestMethodV3(req.method);
+      existing.method = typeof req?.method === "string" ? publicRequestMethodV3(req.method) : "OTHER";
       const hopHeaders = normalizeHeaderMap(req?.headers);
       existing.requestHeaders = extractAllowlistedRequestHeaders(hopHeaders);
       this.replaceRedirectBody(existing, req, hopHeaders);
@@ -829,7 +859,7 @@ export class CdpNetworkV3 {
       rawUrl,
       domain: host,
       registrableDomain: reg,
-      method: typeof req?.method === "string" ? publicRequestMethodV3(req.method) : "GET",
+      method: typeof req?.method === "string" ? publicRequestMethodV3(req.method) : "OTHER",
       resourceType,
       status: null,
       completed: false,
@@ -844,7 +874,7 @@ export class CdpNetworkV3 {
       cdpTimestamp,
       durationMs: null,
       redirectChain: [],
-      redirectMethods: [],
+      redirectHops: [],
       responseHeaders: early?.responseExtraInfoCount === 1 ? early.responseHeaders : {},
       requestHeaders: {
         ...extractAllowlistedRequestHeaders(headers),
@@ -900,7 +930,8 @@ export class CdpNetworkV3 {
     if (!entry) return;
     const headers = normalizeHeaderMap(params.headers);
     entry.wirePlainText = plainTextUploadV3(headers["content-type"], headers["content-encoding"]);
-    if (/^[1-9]\d{0,5}$/.test(headers["content-length"])) entry.bodyBytes = Number(headers["content-length"]);
+    if (zeroContentLengthV3(params.headers)) entry.bodyBytes = 0;
+    else if (/^[1-9]\d{0,5}$/.test(headers["content-length"])) entry.bodyBytes = Number(headers["content-length"]);
     if (!("id" in entry)) {
       entry.requestHeaders = extractAllowlistedRequestHeaders(headers);
       return;
@@ -917,11 +948,17 @@ export class CdpNetworkV3 {
     if (headers["content-encoding"] && !entry.rawContentEncoding) entry.rawContentEncoding = headers["content-encoding"];
   }
 
+  private onCached(id: unknown): void {
+    const entry = this.requestsByCdpId.get(String(id ?? ""));
+    if (entry) entry.cacheIndicated = true;
+  }
+
   private onResponseReceived(params: Record<string, unknown>): void {
     const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
     if (!entry) return;
     const resp = params.response as Record<string, unknown> | undefined;
     if (!resp) return;
+    if (resp.fromDiskCache === true || resp.fromPrefetchCache === true) entry.cacheIndicated = true;
     const headers = normalizeHeaderMap(resp.headers);
     const marker = headers["x-sbl-local-response"];
     const local = this.localResponses.get(marker);
@@ -1063,7 +1100,7 @@ export class CdpNetworkV3 {
         const prev = entry.lastRedirectedHop;
         if (entry.redirectChain[entry.redirectChain.length - 1] === prev.rawUrl) {
           entry.redirectChain.pop();
-          entry.redirectMethods.pop();
+          entry.redirectHops.pop();
         }
         entry.rawUrl = prev.rawUrl;
         entry.domain = prev.domain;
@@ -1215,7 +1252,8 @@ export class CdpNetworkV3 {
     const chain = entry.redirectChain;
     return [{
       ...entry, ...prior, thirdParty: prior.registrableDomain !== this.firstPartyReg,
-      redirectChain: chain.at(-1) === prior.rawUrl ? chain.slice(0, -1) : chain
+      redirectChain: chain.at(-1) === prior.rawUrl ? chain.slice(0, -1) : chain,
+      redirectHops: chain.at(-1) === prior.rawUrl ? entry.redirectHops.slice(0, -1) : entry.redirectHops
     }];
   }
 
@@ -1242,7 +1280,7 @@ export class CdpNetworkV3 {
       const type = mapRequestType(entry.resourceType, { subFrame });
       for (const [i, url] of entry.redirectChain.entries()) {
         const host = safeHostname(url);
-        if (host) add(host, { url, source, type, method: entry.redirectMethods[i] });
+        if (host) add(host, { url, source, type, method: entry.redirectHops[i].method });
       }
       if (!entry.thirdParty && !entry.blockedByRoute) {
         add(entry.domain, { url: entry.rawUrl, source, type, method: entry.method });
@@ -1307,7 +1345,9 @@ export class CdpNetworkV3 {
         encodedBytes: blocked ? 0 : entry.encodedBytes,
         startedAtMs: entry.startedAtMs,
         durationMs: entry.durationMs,
+        ...(confirmedEmptyPost(entry) && { postBodyKnownEmpty: true as const }),
         redirectChain: [...entry.redirectChain],
+        ...(entry.redirectHops.length && { redirectHops: entry.redirectHops.map(hop => ({ ...hop })) }),
         responseHeaders: blocked ? {} : { ...entry.responseHeaders },
         requestHeaders: { ...entry.requestHeaders },
         entity,
@@ -1341,16 +1381,18 @@ export class CdpNetworkV3 {
   buildBeaconInputs(unresolved = this.unresolvedInterceptions()): BeaconInputV3[] {
     const finalInputs: BeaconInputV3[] = this.orderedRequests
       .filter((entry) => this.canInspectPayload(entry, unresolved) && !entry.rolledBackBeaconHop)
-      .map((entry) => ({
-        url: entry.rawUrl,
-        method: entry.method,
-        postData: entry.rawPostData,
-        incompleteBody: entry.incompleteBody,
-        contentType: entry.rawContentType,
-        thirdParty: entry.thirdParty,
-        phase: entry.phase,
-        startedAtMs: entry.startedAtMs
-      }));
+      .map((entry) => {
+        // Only this terminal request has an id in the published row.
+        // Never join earlier hops or an independent event by host or time.
+        const status = statusAtSnapshot(entry);
+        return {
+          url: entry.rawUrl, method: entry.method, postData: entry.rawPostData,
+          incompleteBody: entry.incompleteBody && !confirmedEmptyPost(entry), contentType: entry.rawContentType,
+          thirdParty: entry.thirdParty, phase: entry.phase, startedAtMs: entry.startedAtMs,
+          ...(!entry.cacheIndicated && status !== null && status >= 200 && status < 300 && entry.method !== "OPTIONS" &&
+            { responseRequestId: entry.id })
+        };
+      });
     return [...finalInputs, ...this.redirectHopBeaconInputs.map(hop => ({ ...hop }))];
   }
 
@@ -1366,7 +1408,7 @@ export class CdpNetworkV3 {
         ...(entry.largeTextMatches && entry.requestExtraInfoCount === 1 && !entry.redirectChain.length &&
           !entry.fromServiceWorker ? { largeTextMatches: entry.largeTextMatches } : {}),
         dispatchUnconfirmed: !hasDispatchEvidence(entry) || unansweredPlainHttpV3(entry.rawUrl, statusAtSnapshot(entry)),
-        incompleteBody: entry.incompleteBody,
+        incompleteBody: entry.incompleteBody && !confirmedEmptyPost(entry),
         contentType: entry.rawContentType,
         contentEncoding: entry.rawContentEncoding,
         resourceType: entry.resourceType,

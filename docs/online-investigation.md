@@ -82,7 +82,7 @@ never adds observations or a signature.
 
 ## Verify the scanner receipt
 
-Hosted studies from `sbl-online/2` through `sbl-online/8` include a signed receipt when the scanner
+Hosted studies from `sbl-online/2` through `sbl-online/9` include a signed receipt when the scanner
 finishes the stream, including when it reports a blocked or incomplete
 study. Start with **Check evidence integrity**. The viewer verifies the
 signature with the key in the JSON. An attacker could sign a replacement
@@ -314,6 +314,53 @@ only. Saving or opening a case does not schedule another study.
 A conflicting page label, changing exit or incomplete location evidence
 withholds the comparison. Earlier studies without these checks retain
 their page-label comparison and cannot establish a verified scanner region.
+
+## Reading a version 9 study
+
+The investigation protocol and the single-page v3 scanner have separate
+versions. Use the same protocol and plan to compare new measurements.
+Reopening a stored study uses its original plan, evidence and digest.
+
+**Saved choices.** Count planned returns, eligible comparisons and
+directly observed refusals separately. For example, the browser can
+confirm a refusal and read it again on both returns while an earlier
+gap leaves zero eligible comparisons. A missing or changed state stays
+unverified. A click, a quiet page or a stored identifier cannot establish
+that the choice was saved. Inspect the original choice, confirmation,
+source and readings before and after the return.
+
+**Requests.** The page trace and recipient inventory have different
+boundaries. For example, the inventory excludes preflights. Version 9
+counts distinct context requests in excess of page observations with
+the same method and address. It marks ambiguous overlaps incomplete
+without guessing the sender or assigning a response to an individual
+overlapping request. The count can still be a lower bound.
+
+The browser can omit the content of a POST whether it was empty or too
+large to read. For an omitted body the reader can show the request
+positions where the outgoing headers established zero length with a
+matching network response. A reused request ID, ambiguous headers, a
+cache indication or absent response prevents that inference. A recognized
+event and response can survive a field inspection gap. Complete counts,
+absence and effects of a signal or choice require separate evidence.
+
+**Policy wording.** Version 9 checks for selected document-wide disclaimers
+as well as nearby exceptions, including example statements and restricted
+audiences. It can recognize “We use Google Analytics to measure visits to
+this website.” A name elsewhere in the text cannot establish that claim.
+The reader withholds a comparison if a recorded document date falls
+after the study start day in UTC. A date label alone cannot establish
+when the rule took effect. Check a separate copy for the author, version,
+audience and any exceptions the reader missed.
+
+For versions 1 through 8 the reader preserves matching quotations,
+available block digests and pointers for manual review. Those studies
+cannot establish that the newer scope checks passed. Changing the
+reading leaves the original bytes and recorded schedule intact.
+For a linked list the study can follow only one selected path per role.
+Additional candidates, an unverified destination or unknown coverage in
+an earlier study can leave the missing-name check open. Positive name
+matches remain available. Follow remaining links separately where authorized.
 
 ## Coverage and interpretation
 

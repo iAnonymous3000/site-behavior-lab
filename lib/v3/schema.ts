@@ -176,6 +176,31 @@ export type AllowlistedRequestHeadersV3 = {
   secFetchMode?: string;
 };
 
+const methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"] as const;
+
+/** A custom method can be an arbitrary visitor identifier. */
+export function publicRequestMethodV3(value: string) {
+  const method = value.length <= 7 ? value.toUpperCase() : "";
+  return methods.find(m => m === method) ?? "OTHER";
+}
+
+export type RedirectHopV3 = {
+  method: typeof methods[number] | "OTHER";
+  status: 301 | 302 | 303 | 307 | 308 | null;
+  cached: boolean;
+};
+
+export function redirectStatusV3(value: unknown): RedirectHopV3["status"] {
+  return value === 301 || value === 302 || value === 303 || value === 307 || value === 308 ? value : null;
+}
+
+export function redirectLabelV3(hop?: RedirectHopV3) {
+  if (!hop) return "Method, status and body unknown";
+  return (hop.method === "OTHER" ? "Other or unknown method" : hop.method) +
+    (hop.status === null ? " · status unknown" : " · HTTP " + hop.status) +
+    (hop.cached ? " · cache indicated" : "");
+}
+
 export type NetworkRequestV3 = {
   id: number;
   phase: ScanPhaseName;
@@ -192,6 +217,10 @@ export type NetworkRequestV3 = {
   startedAtMs: number;
   durationMs: number | null;
   redirectChain: string[];
+  /** From scanner 3.38. One entry per earlier address, in order. The final response stays on the row. */
+  redirectHops?: RedirectHopV3[];
+  /** An otherwise missing POST body resolved from the unique outgoing Content-Length of zero. */
+  postBodyKnownEmpty?: true;
   responseHeaders: AllowlistedResponseHeadersV3;
   requestHeaders: AllowlistedRequestHeadersV3;
   entity: EntityAttributionV3 | null;
@@ -738,7 +767,16 @@ export type BeaconEventSummaryV3 = {
   identifierCategories: IdentifierCategoryV3[];
   requests: number;
   complete: boolean;
+  /** One final request in this group with a recorded 2xx response. Does not attribute all group events to that request. */
+  responseRequestId?: number;
 };
+
+export function isBeaconResponseV3(beacon: BeaconEventSummaryV3, row: NetworkRequestV3) {
+  return row.id === beacon.responseRequestId && row.domain === beacon.endpointHost &&
+    row.thirdParty === !beacon.firstPartyEndpoint && Array.isArray(beacon.phases) && beacon.phases.includes(row.phase) &&
+    row.shields?.blocked === false && !row.fromServiceWorker && !row.preflightAnsweredLocally &&
+    row.method !== "OPTIONS" && row.status !== null && row.status >= 200 && row.status < 300;
+}
 
 /** Each group starts with one decoded request. Redirects can contribute
  * additional requests even when the stored network row is a single chain. */
@@ -1634,6 +1672,12 @@ function validateArm(
       ) {
         issues.push(`${prefix}.network[${i}] must include url, domain, registrableDomain, method, resourceType, phase, and thirdParty`);
       }
+      if (req.postBodyKnownEmpty !== undefined && (req.postBodyKnownEmpty !== true ||
+          isScannerVersionBeforeV3(scannerVersion, 38) || req.method !== "POST" || req.fromServiceWorker ||
+          req.shields?.blocked !== false || !Array.isArray(req.redirectChain) || req.redirectChain.length ||
+          req.status === null || req.status > 599)) {
+        issues.push(`${prefix}.network[${i}].postBodyKnownEmpty requires an unblocked direct POST response`);
+      }
       if (req.preflightAnsweredLocally !== undefined && (req.preflightAnsweredLocally !== true ||
           !isPreV333ScannerVersionV3(scannerVersion) || arm.conditions?.shieldsMode === "off" ||
           req.method !== "OPTIONS" || !isPlainObjectV3(req.initiator) || req.initiator.type !== "preflight")) {
@@ -1648,6 +1692,16 @@ function validateArm(
       }
       if (!Array.isArray(req.redirectChain) || req.redirectChain.some(hop => typeof hop !== "string")) {
         issues.push(`${prefix}.network[${i}].redirectChain must be an array of strings`);
+      } else if (req.redirectHops !== undefined) {
+        if (isScannerVersionBeforeV3(scannerVersion, 38) || !Array.isArray(req.redirectHops) ||
+            req.redirectHops.length === 0 || req.redirectHops.length > 20 || req.redirectHops.length !== req.redirectChain.length ||
+            req.redirectHops.some(h => !isPlainObjectV3(h) || Object.keys(h).length !== 3 ||
+              typeof h.method !== "string" || h.method !== publicRequestMethodV3(h.method) ||
+              h.status !== redirectStatusV3(h.status) || typeof h.cached !== "boolean")) {
+          issues.push(`${prefix}.network[${i}].redirectHops must match the earlier addresses in order`);
+        }
+      } else if (req.redirectChain.length && !isScannerVersionBeforeV3(scannerVersion, 38)) {
+        issues.push(`${prefix}.network[${i}] is missing redirect hop evidence`);
       }
       if (!Number.isSafeInteger(req.id) || Number(req.id) < 1 ||
           !Number.isSafeInteger(req.encodedBytes) || Number(req.encodedBytes) < 0) {
@@ -1778,6 +1832,11 @@ function validateArm(
   if (!Array.isArray(arm.beacons)) {
     issues.push(`${prefix}.beacons must be an array`);
   } else {
+    const responses = new Map<number, NetworkRequestV3 | null>();
+    if (Array.isArray(arm.network)) for (const row of arm.network) {
+      if (row) responses.set(row.id, responses.has(row.id) ? null : row);
+    }
+    const cited = new Set<number>();
     for (const [i, beacon] of arm.beacons.entries()) {
       if (
         !isPlainObjectV3(beacon) ||
@@ -1793,6 +1852,15 @@ function validateArm(
       if (!Array.isArray(beacon.events) || beacon.events.some(event => typeof event !== "string")) {
         issues.push(`${prefix}.beacons[${i}].events must be an array of strings`);
         continue;
+      }
+      const id = beacon.responseRequestId;
+      if (id !== undefined) {
+        const r = responses.get(id);
+        if (isScannerVersionBeforeV3(scannerVersion, 38) || !Number.isSafeInteger(id) || id < 1 || cited.has(id) ||
+            !r || !isBeaconResponseV3(beacon, r)) {
+          issues.push(`${prefix}.beacons[${i}].responseRequestId must identify a distinct matching response in this visit`);
+        }
+        cited.add(id);
       }
       const issue = beaconEvidenceIssueV3(beacon);
       if (issue) issues.push(`${prefix}.beacons[${i}].${issue}`);

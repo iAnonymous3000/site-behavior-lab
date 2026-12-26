@@ -17,6 +17,19 @@ export const DOCUMENT: Record<Purpose, string> = {
   "opt-out": "Other privacy controls", vendors: "Vendor list", "cookie-notice": "Cookie notice", related: "Second page"
 };
 
+export function requestInventory(v: Visit) {
+  const review = v.detail?.review;
+  const trace = v.observed.requestsSeen;
+  const recipients = v.recipients.reduce((n, site) => n + site.attempts, 0);
+  const excess = review?.contextExcess;
+  const empty = review?.emptyPosts;
+  return "Request trace · " + (v.incompleteNetwork || recipients > trace ? "at least " : "") + trace +
+    " · recipient attempts excluding OPTIONS · " + recipients +
+    (excess ? " · " + excess + " additional attempts counted without assigning a sender or response to an overlapping request" :
+      recipients > trace ? " · the trace could not account for every recipient attempt" : "") +
+    (empty?.length ? " · empty POST confirmed by outgoing Content-Length at " + shown(empty.map(n => "#" + n)) : "");
+}
+
 export const CHOICE_SCOPE = "For saved choices, these counts exclude the visit where the choice was made and any earlier visit in that profile. See the refusal timeline.";
 export const shown = (values: string[]) => values.slice(0, 4).join(", ") +
   (values.length > 4 ? " and " + (values.length - 4) + " more" : "");
@@ -56,6 +69,29 @@ export function noticeCoverage(rows: Sample[]) {
   const incomplete = candidates.some(s => !s.usable || !s.visit?.notice || s.visit.notice.truncated ||
     (s.step.document === "web-notice" && !s.visit.notice.identified));
   return { candidates, identified, incomplete };
+}
+
+// A matching role alone cannot prove which page supplied the link.
+// Earlier protocols did not distinguish a single path from several.
+export function supplementGaps(rows: Sample[], current: boolean) {
+  return rows.filter(s => s.profile < 0 && s.usable && s.visit?.notice?.identified).flatMap(sample => {
+    const review = sample.visit!.detail?.review;
+    if (!review) return [];
+    return review.links.flatMap<{ sample: Sample; role: typeof review.links[number]; pointer: string; reason: string }>((role, index) => {
+      const pointer = sample.path + "/detail/review/links/" + index;
+      if (role === "outside") return [{ sample, role, pointer, reason: "A linked document was outside the approved origin." }];
+      const additional = review.additionalLinks?.indexOf(role) ?? -1;
+      const name = DOCUMENT[role].toLowerCase();
+      if (additional >= 0) return [{ sample, role, pointer: sample.path + "/detail/review/additionalLinks/" + additional,
+        reason: sample.id + " linked to more than one " + name + ". Only one could be selected. Check the other links manually." }];
+      const read = rows.some(d => d.profile < 0 && d.step.document === role && d.usable &&
+        d.visit?.notice?.identified && !d.visit.notice.truncated && "D" + d.visit.detail?.review?.linkedFrom === sample.id);
+      if (current && read) return [];
+      return [{ sample, role, pointer, reason: sample.id + " · " + (read ?
+        "This earlier study cannot rule out additional " + name + " links." :
+        "A linked " + name + " could not be verified separately.") }];
+    });
+  });
 }
 
 // Earlier primary documents could qualify from their URL alone. Keep their

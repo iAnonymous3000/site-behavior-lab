@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { makeRecordedVisitV3 } from "./v3-test-fixtures";
+import { makeRecordedVisitV3, syntheticRedirectsV3 } from "./v3-test-fixtures";
 import { fixtureReportIndex } from "./v3-sqlite-fixtures";
 import { formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
@@ -4140,7 +4140,7 @@ test("two independent local SQLite indexes sharing a blob store never delete ano
   }
 });
 
-test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and saveReportV3 refuses reports above 32 MiB", async () => {
+test("S3 R2 blob store round-trips valid reports up to 32 MiB and saveReportV3 refuses reports above 32 MiB", async () => {
   const objects = new Map<string, Uint8Array>();
   const s3Store = createS3R2BlobStoreV3({
     endpoint: "https://r2.invalid",
@@ -4167,7 +4167,7 @@ test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and save
     }
   });
 
-  // Build a realistic multi-arm valid report > 24 MiB and < 32 MiB (~27.8 MB)
+  // Build a realistic multi-arm valid report > 24 MiB and < 32 MiB
   // whose benign URLs and initiator call stacks survive redaction unchanged.
   const largeReport = makeReport({
     reportId: "20261210-b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
@@ -4175,7 +4175,7 @@ test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and save
     scannedAt: "2026-12-10T10:00:00.000Z"
   });
   const longBenignUrl = `https://cdn.large-report.example/${"section/item/".repeat(25)}bundle.js`;
-  const redirectHops = Array.from({ length: 14 }, (_, h) => `https://hop${h}.large-report.example/${"path/seg/".repeat(22)}r.js`);
+  const redirectHops = Array.from({ length: 14 }, (_, h) => `https://hop${h}.large-report.example/${"path/seg/".repeat(16)}r.js`);
   const makeLargeArm = (armId: string, reqCount: number): ScanReportV3["leadArm"] => ({
     ...structuredClone(largeReport.leadArm),
     armId,
@@ -4194,7 +4194,7 @@ test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and save
       encodedBytes: 1200,
       startedAtMs: 10,
       durationMs: 25,
-      redirectChain: redirectHops,
+      ...syntheticRedirectsV3(...redirectHops),
       responseHeaders: {},
       requestHeaders: {},
       entity: null,

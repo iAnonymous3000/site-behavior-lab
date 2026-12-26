@@ -7,6 +7,21 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+- A refusal read on return is now reported separately from the number
+  of eligible comparisons. Earlier studies reopen with their recorded
+  visits and missing slots. Quotes without verifiable scope remain
+  available for review with their source evidence.
+- [Online investigation version 9](docs/online-investigation.md#reading-a-version-9-study)
+  screens for additional policy qualifications and unvisited linked lists.
+  It distinguishes confirmed empty uploads from missing content and
+  accounts for overlapping page and browser-context requests.
+- [Scanner `sbl-v3.38.0`](docs/limitations.md#reading-a-v338-visit) records
+  redirect methods and statuses where available, checks empty upload
+  evidence and recognizes additional consent wording during observation.
+  [Pixel route rules](docs/v3-pixel-reference.md) distinguish a request,
+  a recognized event and a response. Visit interpretation 4 can cite an
+  analytics response even when the comparison remains incomplete. Use
+  matching measurement versions for comparisons.
 - Scanner `sbl-v3.37.0` uses a three-second wait after scrolling. It also
   checks omitted plain text uploads up to 256 KiB for literal test values
   during typing. Coverage stays partial. Use matching versions for comparisons.

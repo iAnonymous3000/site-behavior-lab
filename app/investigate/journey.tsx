@@ -97,10 +97,10 @@ function Request({ row, o, highlight }: { row:JourneyRequest; o:Observation; hig
   </article>;
 }
 
-export function WindowDetails({ visit:o, matches, path }: { visit:Observation; matches:string[]; path:string }) {
+export function WindowDetails({ visit:o, matches, path, inventory }: { visit:Observation; matches:string[]; path:string; inventory?: string }) {
   return <>
     <p><code>{path}</code> · HTTP {o.status ?? "unknown"} · region reported by page {o.region ?? "unknown"}
-      {" · "}{plural(o.requestsSeen, "request")} seen · {plural(o.requests.length, "retained row")}</p>
+      {" · "}{inventory ?? plural(o.requestsSeen, "request") + " seen"} · {plural(o.requests.length, "retained row")}</p>
     {o.gaps.length > 0 && <p className={s.notice}>Incomplete evidence · {o.gaps.join(", ")}</p>}
     <p>Page GPC · {yes(o.gpc)} · Page DNT · {yes(o.dnt)} · Reported consent required · {yes(o.needsConsent)}
       {" · "}Recognized banner visible · {yes(o.bannerVisible)}</p>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeSyntheticArmV3, makeSyntheticReportV3, syntheticRedirectsV3 } from "./v3-test-fixtures";
 import { formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { attributeDomainV3, GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -102,7 +102,7 @@ test("redirect and CNAME contacts share one request, with bounded replay for the
   const host = "collect.shop.example";
   const target = "www.google-analytics.com";
   const req = arm.network[0];
-  arm.network = [{ ...req, domain: host, url: `https://${host}/`, redirectChain: [`https://${target}/`] }];
+  arm.network = [{ ...req, domain: host, url: `https://${host}/`, ...syntheticRedirectsV3(`https://${target}/`) }];
   arm.cnameCloaks = [{
     host, cnameChain: [target], targetDomain: target, shieldsMatched: true, requestCount: 1,
     entity: { ...attributeDomainV3(target)!, confidence: "cname-uncloaked" }
@@ -120,6 +120,7 @@ test("redirect and CNAME contacts share one request, with bounded replay for the
   arm.summary.topEntities[0].requests = 2;
   assert.match(validateReportEvidenceV3(report)[0], /topEntities/);
   report.provenance.scannerVersion = "sbl-v3.6.0";
+  delete arm.network[0].redirectHops;
   assert.deepEqual(validateReportEvidenceV3(report), []);
   assert.equal(toPublicScanReportV3(report).leadArm.summary.topEntities[0].requests, 2);
   arm.cnameCloaks[0].requestCount = 99;
@@ -130,7 +131,7 @@ test("redirect and CNAME contacts share one request, with bounded replay for the
 test("a different catalog cannot manufacture extra services or credit a redirect twice", () => {
   const report = makeSyntheticReportV3();
   const arm = report.leadArm;
-  arm.network[1].redirectChain = ["https://criteo.com/"];
+  Object.assign(arm.network[1], syntheticRedirectsV3("https://criteo.com/"));
   arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: "shop.example" });
   const redirected = arm.summary.topEntities.find(row => row.entity === "Criteo")!;
   Object.assign(redirected, { entity: "Historical service", parentOrg: "Historical owner" });

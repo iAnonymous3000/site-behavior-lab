@@ -1,7 +1,7 @@
 import { lookupEntityV3 } from "../entity-catalog";
 import { isTrackingServiceCategoryV3 } from "../schema";
 import { ROUTE } from "./flow-findings";
-import { at, noticeCandidate, noticeCoverage, type Reference, type Sample } from "./observations";
+import { at, supplementGaps, noticeCandidate, noticeCoverage, type Reference, type Sample } from "./observations";
 import { policyResults } from "./policy-results";
 import { explainScope } from "./notice";
 import { ambiguous } from "./notice-names";
@@ -39,17 +39,16 @@ function observations(sample: Sample): Observation[] {
 const unique = (s: string[]) => [...new Set(s)];
 const ids = (docs: Sample[]) => docs.map(d => d.id).join(", ");
 
-export function disclosures(rows: Sample[], host: string) {
+export function disclosures(rows: Sample[], host: string, current: boolean, day: string) {
   const docs = rows.filter(s => s.profile < 0 && s.usable && s.visit?.notice?.identified);
   const full = docs.filter(s => s.visit!.notice!.mentioned !== null);
   // Settings can identify a cookie document. Like a vendor list it can
   // supply a positive match, but cannot stand in for the site's notice.
   const { identified, incomplete } = noticeCoverage(rows);
   const linked = (d: Sample) => !noticeCandidate(d);
-  const required = docs.flatMap(d => d.visit!.detail?.review?.links ?? []);
-  const openLinks = required.some(role => !full.some(d => d.step.document === role));
+  const gaps = supplementGaps(rows, current);
   const primary = full.some(noticeCandidate);
-  const comparable = primary && !incomplete && full.length === docs.length && !openLinks &&
+  const comparable = primary && !incomplete && full.length === docs.length && !gaps.length &&
     !docs.some(d => d.visit!.incompleteLinks);
   const mentioned = unique(full.flatMap(d => d.visit!.notice!.mentioned ?? []));
   const observationsByName = new Map<string, Observation[]>();
@@ -79,21 +78,45 @@ export function disclosures(rows: Sample[], host: string) {
       ". No matching product name was found in the checked text.");
     if (!parts.length) parts.push(comparable ? "No matching name in the checked text." : "Name comparison withheld.");
     if (!found.length && !comparable) parts.push("Coverage is incomplete. Check the remaining material manually.");
+    if (gaps.length) parts.push(gaps.map(g => g.reason).join(" "));
     const checked = found.length && !uncertain ? found : full;
     return {
       name, evidence, terms, uncertain, answer: parts.join(" "), visits: unique(observations.map(o => o.ref.sample.id)),
       references: [evidence.ref, ...checked.map(sample => ({ sample, matches: [] }))] as Reference[],
-      pointers: [evidence.pointer, ...terms.map(t => t.pointer), ...checked.map(d => d.path + "/notice/mentioned"),
+      pointers: [evidence.pointer, ...terms.map(t => t.pointer), ...checked.map(d => d.path + "/notice/mentioned"), ...gaps.map(g => g.pointer),
         ...(!found.length && !uncertain ? topics.map(d => d.path + "/notice/topics") : [])]
     };
   });
-  const withheld = docs.flatMap(sample => (sample.visit!.notice?.withheld ?? []).map((item, index) => ({
-    ...item, sample, id: sample.id + ".W" + (index + 1), reasonText: explainScope(item.reason),
-    pointer: sample.path + "/notice/withheld/" + index
-  })));
+  // Use the saved plan and point into the original. An earlier excerpt
+  // cannot recover the context needed by the new scope check.
+  // Resolve the comparison once. Every other excerpt still gets a reading
+  // task even when the visit was incomplete or the document postdates it.
+  const statements = current ? policyResults(rows, host).filter(s => !s.date || s.date.day <= day) : [];
+  const compared = new Set(statements.map(s => s.pointer));
+  const withheld = rows.filter(s => s.profile < 0 && s.visit?.notice).flatMap(sample => {
+    const notice = sample.visit!.notice!;
+    const held = (notice.withheld ?? []).map((item, index) => ({
+      ...item, sample, id: sample.id + ".W" + (index + 1), reasonText: explainScope(item.reason),
+      pointer: sample.path + "/notice/withheld/" + index
+    }));
+    const date = sample.visit!.detail?.review?.date;
+    const reasonText = !current ? "This earlier study did not preserve enough context to verify whose statement this is or where it applies." :
+      !notice.identified ? "The page was not verified as a notice. Check the source and who is speaking." :
+      date && date.day > day ? "The document is dated after the study began. Check which version applied." :
+      "The visit could not verify this passage for comparison. Check the visit gaps.";
+    const unverified = notice.statements.flatMap((statement, index) => {
+      const pointer = sample.path + "/notice/statements/" + index;
+      if (compared.has(pointer)) return [];
+      const clause = sample.visit!.detail?.clauses.find(c => c.kind === statement.kind);
+      return [{
+        statement, sample, pointer, id: sample.id + ".U" + (index + 1), reason: "scope" as const, reasonText,
+        passage: { block: null, sha256: clause?.sha256 }, context: { block: null, sha256: undefined }
+      }];
+    });
+    return [...held, ...unverified];
+  });
   return {
-    withheld, statements: policyResults(rows, host), noticeFound: identified.length > 0, mentioned, services,
-
+    gaps, withheld, statements, noticeFound: identified.length > 0, mentioned, services,
     unmatched: comparable ? services.filter(s => !s.uncertain && !mentioned.includes(s.name)).map(s => s.name) : []
   };
 }

@@ -64,6 +64,7 @@ import {
   isPreV36ScannerVersionV3,
   isPreV331ScannerVersionV3,
   isPreV332ScannerVersionV3,
+  redirectLabelV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   policyNamesMayBeCappedV3,
@@ -309,7 +310,7 @@ export function ReportViewV3({
     return activeArm.network.map((req, index) => ({
       req, index,
       related: services.get(req.id)?.filter(service => service.entity !== req.entity?.entity) ?? [],
-      redirects: (req.redirectChain ?? []).map((url) => redactUrlV3(url)).filter(Boolean),
+      redirects: (req.redirectChain ?? []).map((url) => redactUrlV3(url) || "Address unavailable"),
       hasThirdPartyRedirect: extractThirdPartyRedirectHopsV3(req, site).length > 0
     }));
   }, [activeArm, siteDomain, catalogDigest]);
@@ -1522,11 +1523,12 @@ export function ReportViewV3({
                       <td className={styles.mono} role="cell" data-label="Domain & URL" headers="v3-log-1">
                         <strong>{req.domain}</strong>
                         <div style={{ color: "var(--a-slate)" }}>{req.url}</div>
+                        {req.postBodyKnownEmpty && <div>Outgoing Content-Length confirmed an empty POST.</div>}
                         {redirects.length > 0 && (
                           <div className={reportStyles.redirects}>
                             Redirected from
                             <ol>
-                              {redirects.map((url, index) => <li key={index}>{url}</li>)}
+                              {redirects.map((url, index) => <li key={index}>{redirectLabelV3(req.redirectHops?.[index])} · {url}</li>)}
                             </ol>
                           </div>
                         )}

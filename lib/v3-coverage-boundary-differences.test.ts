@@ -600,9 +600,11 @@ const METHODOLOGY_FACTS: {
     ...[
       '(pathLower === "/cdn-cgi/zaraz/t" || pathLower === "/cdn-cgi/zaraz/t/") &&',
       'if (pathLower.endsWith("/g/collect") && params.get("v") === "2") {',
-      'if (matchesEndpoint(pathLower, "/tr")) {',
+      'const pixelMethod = input.method === undefined || /^(?:GET|POST)$/i.test(input.method);',
+      'if (pixelMethod && matchesEndpoint(pathLower, "/tr")) {',
       'if (!isMetaHost && !(query.get("ev")?.trim() && query.get("id")?.trim())) {',
       'const pixelPath = matchesEndpoint(pathLower, "/api/v2/pixel") ||',
+      'if (pixelPath && (input.method === undefined || input.method.toUpperCase() === "POST")) {',
       'if (isTikTokHost || (rawName && (label !== CUSTOM_EVENT_LABEL || populatedString(rec.pixel_code)))) {',
       'if (/^\\/b\\/ss\\/[^/]+\\/\\d+(?:\\/|$)/.test(pathLower)) {',
       '(hostMatches(host, "segment.io") || hostMatches(host, "segment.com") || looksLikeJson(input.postData)) &&',

@@ -7,7 +7,7 @@ import { plural } from "@/lib/text-format";
 import { channelCounts, requestSummary } from "@/lib/v3/online/activity";
 import { analyze, type Analysis } from "@/lib/v3/online/analysis";
 import type { Bundle } from "@/lib/v3/online/evidence";
-import { CHOICE_SCOPE, DOCUMENT, METRICS, ratio, STOP, type Reference, type Sample } from "@/lib/v3/online/observations";
+import { CHOICE_SCOPE, DOCUMENT, METRICS, ratio, requestInventory, STOP, type Reference, type Sample } from "@/lib/v3/online/observations";
 import { describeFlow, writerLabel } from "@/lib/v3/online/flow-findings";
 import { signalRecord } from "@/lib/v3/online/signal-coverage";
 import { incomplete } from "@/lib/v3/online/coverage";
@@ -178,10 +178,10 @@ function Documents({ report, bundle, show }: { report: Analysis; bundle: Bundle;
         <strong>{d.id} · Check the scope</strong>
         <blockquote>{d.statement.quote}</blockquote>
         <p>{d.reasonText}</p>
-        <p><bdi>{bundle.evidence.origin}{d.sample.step.path}</bdi> · Text block {d.passage.block}
+        <p><bdi>{bundle.evidence.origin}{d.sample.step.path}</bdi>{d.passage.block && " · Text block " + d.passage.block}
           {d.context.block !== d.passage.block && " · Check block " + d.context.block + " as well"}</p>
         <details><summary>Verify against a saved copy</summary>
-          <p>Passage SHA-256 · <code>{d.passage.sha256}</code></p>
+          {d.passage.sha256 && <p>Passage SHA-256 · <code>{d.passage.sha256}</code></p>}
           {d.context.block !== d.passage.block && <p>Context SHA-256 · <code>{d.context.sha256}</code></p>}
           <code>{d.pointer}</code>
         </details>
@@ -325,7 +325,7 @@ function Detail({ record }: { record: Reference }) {
         {r.queryEchoes > 0 && " · Query marker matches " + r.queryEchoes}
         {r.fragmentEchoes > 0 && " · Fragment marker matches " + r.fragmentEchoes}</p>)}
     </details>
-    <WindowDetails visit={o} path={sample.path + "/observed"}
+    <WindowDetails visit={o} inventory={requestInventory(v)} path={sample.path + "/observed"}
       matches={matches.map(r => sample.path + "/observed/requests/" + o.requests.indexOf(r))} />
   </>;
 }

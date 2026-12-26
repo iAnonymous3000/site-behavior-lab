@@ -239,7 +239,7 @@ export function policyResults(rows: Sample[], host: string) {
     const routed = visit.detail?.routedFrom && usable(visit) &&
       sample.reasons.every(r => ["redirect", "navigation", "missing-headers", "signal"].includes(r)) &&
       rows.some(r => r.profile >= 0 && r.usable && r.step.path === sample.step.path);
-    if (!text || (!sample.usable && !routed) || text.truncated) return [];
+    if (!text?.identified || (!sample.usable && !routed) || text.truncated) return [];
     return text.statements.map((statement, i) => {
       const outcome = compareStatement(statement, rows, host);
       return {

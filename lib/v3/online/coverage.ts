@@ -1,7 +1,7 @@
 import type { Variant } from "../journey/plan";
-import { condition, DOCUMENT, noticeCandidate, noticeCoverage, type Sample } from "./observations";
+import { condition, DOCUMENT, supplementGaps, noticeCandidate, noticeCoverage, type Sample } from "./observations";
 import { routesIncomplete } from "./collection";
-import { hasReview, repeats } from "./protocol";
+import { hasReview, ONLINE_VERSION, repeats } from "./protocol";
 import type { Case } from "./record";
 import { chooseControls, followUp } from "./schedule";
 
@@ -79,13 +79,16 @@ export function coverage(file: Case, all: Sample[]) {
     notice = add("Privacy notice", "incomplete", gaps.map(s => noticeGap(file, s)).join(" "), candidates);
   } else notice = add("Privacy notice", "single", notices.length + " identified. Only supported statements can be compared.", notices);
   if (hasReview(file.intent.version)) {
+    const unread = supplementGaps(discovery, file.intent.version === ONLINE_VERSION);
     for (const kind of ["vendors", "cookie-notice"] as const) {
       const pages = discovery.filter(s => s.step.document === kind);
       const links = discovery.filter(s => s.visit?.detail?.review?.links.includes(kind));
       if (pages.length) {
+        const gap = unread.filter(g => g.role === kind);
         const valid = pages.every(s => s.usable && s.visit?.notice?.identified && !s.visit.notice.truncated);
-        add("Linked " + DOCUMENT[kind].toLowerCase(), valid ? "single" : "incomplete",
-          valid ? "Read separately from the main notice." : "This supplement could not be fully verified.", pages);
+        add("Linked " + DOCUMENT[kind].toLowerCase(), valid && !gap.length ? "single" : "incomplete",
+          [valid ? "Read separately from the main notice." : "This supplement could not be fully verified.",
+            ...gap.map(g => g.reason)].join(" "), [...pages, ...gap.map(g => g.sample)]);
       } else if (links.length) add("Linked " + DOCUMENT[kind].toLowerCase(), "untested",
         "A candidate link was already visited or outside the remaining scope.", links);
     }

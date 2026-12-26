@@ -10,6 +10,9 @@ and [privacy notice](https://sitebehavior.org/privacy/) before submitting a URL.
 Try the [CDC example with Python alone](../research/investigation-evaluation.md#reproduce-a-public-timing-finding-from-the-original-file).
 Check the [validation data](https://sitebehavior.org/agents/validation.json)
 for sample sizes, missing evidence and controlled results.
+For recent measurements, see [reading a v3.38 visit](limitations.md#reading-a-v338-visit),
+[the pixel reference](v3-pixel-reference.md) and
+[reading an online version 9 study](online-investigation.md#reading-a-version-9-study).
 
 The project release and the report format have separate versions. Release
 1.0.0 writes **ScanReport v3**. Choose instructions by the report you have.

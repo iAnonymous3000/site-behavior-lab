@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeSyntheticArmV3, makeSyntheticReportV3, syntheticRedirectsV3 } from "./v3-test-fixtures";
 import { evaluatePolicyGatesV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { toPublicScanReportV3 } from "./v3/public-report";
@@ -96,7 +96,7 @@ test("party labels are checked within each modern visit, independently of the ta
   const arm = makeSyntheticArmV3({ armId: "other" });
   arm.conditions.shieldsMode = "standard";
   const report = makeSyntheticReportV3({ targetUrl: "https://start.example/", comparisonArms: [arm] });
-  arm.network[0].redirectChain = [report.targetUrl];
+  Object.assign(arm.network[0], syntheticRedirectsV3(report.targetUrl));
   const refresh = () => {
     arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
     report.comparisons = [buildComparisonDeltaV3(report.leadArm, arm, "shields-standard")];
@@ -111,6 +111,7 @@ test("party labels are checked within each modern visit, independently of the ta
   const gates = evaluatePolicyGatesV3(report, null, ["third-parties>5"], "all");
   assert.deepEqual(gates.decisions.map(d => d.kind), ["pass", "insufficient-evidence"]);
   report.provenance.scannerVersion = "sbl-v3.3.0";
+  delete arm.network[0].redirectHops;
   assert.deepEqual(validateReportEvidenceV3(report), []);
   report.provenance.scannerVersion = "sbl-v3.5.0";
   arm.network[1].thirdParty = true;

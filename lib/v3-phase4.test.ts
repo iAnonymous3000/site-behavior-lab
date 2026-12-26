@@ -6,7 +6,7 @@ import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fixtureReceiptV3, makeRecordedVisitV3 } from "./v3-test-fixtures";
+import { fixtureReceiptV3, makeRecordedVisitV3, syntheticRedirectsV3 } from "./v3-test-fixtures";
 import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
@@ -1557,7 +1557,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     return { kind: "other", payload };
   };
 
-  // Build an actual ~11.6 MiB multi-arm v3 report AND a near-limit ~23 MiB compact report
+  // Build an actual ~11.6 MiB multi-arm v3 report AND a near-limit compact report
   // whose pretty-printed JSON exceeds 32 MiB.
   const base = makeFixtureReport({
     reportId: "20261210-f2200000000000000000000000000001",
@@ -1569,7 +1569,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   base.leadArm.beacons = [];
   const benignUrl = `https://cdn.large-import.example/${"segment/item/".repeat(20)}app.js`;
   const makeArmReqs = (count: number, redirectHops: number): ScanReportV3["leadArm"]["network"] => {
-    const hops = Array.from({ length: redirectHops }, (_, h) => `https://hop${h}.large-import.example/${"r/seg/".repeat(18)}h.js`);
+    const hops = Array.from({ length: redirectHops }, (_, h) => `https://hop${h}.large-import.example/${"r/seg/".repeat(16)}h.js`);
     const rows: ScanReportV3["leadArm"]["network"] = Array.from({ length: count }, (_, i) => ({
       id: i + 1,
       phase: "passive-load" as const,
@@ -1584,7 +1584,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
       encodedBytes: 512,
       startedAtMs: 10,
       durationMs: 15,
-      redirectChain: hops,
+      ...(i === 0 ? { redirectChain: [] } : syntheticRedirectsV3(...hops)),
       responseHeaders: {},
       requestHeaders: {},
       entity: null,
@@ -1617,7 +1617,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     // subresource evidence and the padding used for the byte-limit cases.
     rows[0] = {
       ...rows[0], url: base.finalUrl, domain: base.canonicalDomain, resourceType: "document",
-      redirectChain: [], initiator: { type: "other" }, startedAtMs: 0
+      initiator: { type: "other" }, startedAtMs: 0
     };
     return rows;
   };
@@ -1630,7 +1630,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     return variant;
   };
 
-  // 1. ~11.6 MiB report: pretty-printed download stays under 32 MiB and reopens cleanly
+  // 1. mid-size report: pretty-printed download stays under 32 MiB and reopens cleanly
   //    even when schemaVersion is placed at the VERY END of the JSON object.
   const midReport = structuredClone(base);
   midReport.leadArm.network = makeArmReqs(1_000, 8);
@@ -1651,7 +1651,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   assert.equal(openedLate.kind, "v3");
   assert.equal(openedLate.report.reportId, midReport.reportId);
 
-  // 2. Near-limit report (~22-28 MiB compact, >32 MiB pretty-printed):
+  // 2. Near-limit report (30-32 MiB compact, >32 MiB pretty-printed):
   //    serializeV3ReportForDownload falls back to compact JSON <= 32 MiB so download -> reopen succeeds!
   const nearLimit = structuredClone(base);
   nearLimit.leadArm.network = makeArmReqs(1_300, 12);
@@ -1664,6 +1664,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   ];
   const compactSize = Buffer.byteLength(`${JSON.stringify(nearLimit)}\n`, "utf8");
   const prettySize = Buffer.byteLength(`${JSON.stringify(nearLimit, null, 2)}\n`, "utf8");
+  assert.ok(compactSize > 30 * 1024 * 1024, "keep the compact download close to the ceiling");
   assert.ok(compactSize < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, `compact size ${compactSize} should be <32 MiB`);
   assert.ok(prettySize > BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, `pretty size ${prettySize} should exceed 32 MiB`);
   const nearLimitDownload = serializeV3ReportForDownload(nearLimit);
@@ -1952,6 +1953,9 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     assert.ok(validateReportEvidenceV3(exactWithDeltaExpansion).some(issue => issue.includes("keystrokeLeaksDelta")),
       "current reports must not claim zero change without a typing measurement");
     exactWithDeltaExpansion.provenance.scannerVersion = "sbl-v3.1.0";
+    for (const arm of [exactWithDeltaExpansion.leadArm, ...exactWithDeltaExpansion.comparisonArms]) {
+      for (const row of arm.network) delete row.redirectHops;
+    }
     // Hold all other historical projections constant so the byte difference
     // measures just the two retired deltas.
     const historical = toPublicScanReportV3(exactWithDeltaExpansion);

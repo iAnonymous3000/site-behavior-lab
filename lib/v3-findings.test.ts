@@ -14,12 +14,50 @@ import { timingDescription, visitTiming } from "./v3/visit-timing";
 import { requestBreakdown } from "./v3/request-breakdown";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { SCANNER_V3_VERSION } from "./v3/scanner/version";
 
 const id = "20261219-165fce3fb1e07ca3bed5fc3312339e8f";
 // Raw v3 bytes from the December 19 manifest, independent of weekly refreshes.
 const path = `test-fixtures/v3/${id}.json`;
 const sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 const example = () => prepareInspection(JSON.parse(readFileSync(path,"utf8")));
+
+test("partial analytics keeps only linked responses, separately for each arm", () => {
+  const report = example();
+  const arms = [report.leadArm, report.comparisonArms[0]];
+  for (const arm of arms) arm.probes.beacons = {status:"partial", reason:"payload-inspection-incomplete"};
+  const comparison = () => findingsV3(report).comparisons[0];
+  // An older aggregate has several successful responses at the same host, including ordinary scripts.
+  assert.doesNotMatch(comparison().analyticsGap!, /its 2xx response/);
+  const links = arms.map(arm => arm.network.findIndex(row =>
+    row.domain === arm.beacons[0].endpointHost && new URL(row.url).pathname === "/g/collect" && row.status === 200));
+  report.provenance.scannerVersion = SCANNER_V3_VERSION;
+  for (const [i,arm] of arms.entries()) arm.beacons[0].responseRequestId = arm.network[links[i]].id;
+  const both = comparison();
+  assert.equal(both.answer, null);
+  assert.match(both.analyticsGap!, /its 2xx response were recorded in both visits/);
+  assert.match(both.analyticsGap!, /Visit 1 had incomplete request body inspection.*Visit 2 had incomplete request body inspection/);
+  assert.ok(both.evidence.includes("/leadArm/network/" + links[0]));
+  assert.ok(both.evidence.includes("/comparisonArms/0/network/" + links[1]));
+  assert.ok(findingsMarkdown(report).join("\n").includes(both.analyticsGap!));
+  const row = arms[1].network[links[1]];
+  const original = structuredClone(row);
+  for (const change of [{status:null}, {status:503}, {fromServiceWorker:true}, {method:"OPTIONS"},
+    {shields:{...original.shields,blocked:true}}]) {
+    Object.assign(row, original, change);
+    const one = comparison();
+    assert.equal(one.answer, null);
+    assert.match(one.analyticsGap!, /its 2xx response were recorded in visit 1\./);
+    assert.ok(!one.evidence.includes("/comparisonArms/0/network/" + links[1]));
+    assert.ok(validateScanReportV3(report).some(issue => issue.includes("responseRequestId")));
+  }
+  arms[1].network[links[1]] = original;
+  assert.ok(!validateScanReportV3(report).some(issue => issue.includes("responseRequestId")));
+  arms[1].beacons[0].responseRequestId = arms[1].network[0].id;
+  assert.ok(validateScanReportV3(report).some(issue => issue.includes("responseRequestId")));
+  delete arms[0].beacons[0].responseRequestId;
+  assert.doesNotMatch(comparison().analyticsGap!, /its 2xx response/);
+});
 
 test("the domain breakdown partitions counted rows, without assigning a redirect to a blocked host", () => {
   const arm = makeSyntheticReportV3().leadArm;
@@ -114,7 +152,7 @@ test("the archived Mozilla comparison separates same-site beacons from third-par
   assert.equal(sha(input),"4f84c033931a6e558386f1e1f1a851f5c8d91686473e319bb36baf3b04e0c3f9");
   const report = example();
   const result = findingsV3(report);
-  assert.equal(result.interpretationVersion, 3);
+  assert.equal(result.interpretationVersion, 4);
   assert.ok(agentMethodologyV3().interpretation.version.includes("interpretationVersion " + result.interpretationVersion));
   assert.ok(result.comparisons.every(c => c.analyticsGap === null));
   assert.deepEqual(result.visits.map(v=>v.analytics.sameSiteRequests),[8,8,0]);

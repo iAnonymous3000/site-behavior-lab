@@ -15,6 +15,11 @@ import {
 } from "./v3/schema";
 
 /** Build the wire contract separately from the production issuer and reader. */
+/** A synthetic 302 at each earlier address. Historical fixtures omit hop evidence. */
+export function syntheticRedirectsV3(...redirectChain: string[]) {
+  return { redirectChain, redirectHops: redirectChain.map(() => ({ method: "GET", status: 302, cached: false } as const)) };
+}
+
 export function fixtureReceiptV3(report: ScanReportV3, requestId: string, now = Date.now()) {
   const reportId = report.reportId;
   const apiPath = "/api/v3/reports/" + reportId;

@@ -27,7 +27,7 @@ const readSurface = object({
   links: list(object({ href: string(512), label: string(120) }), 1000)
 });
 
-export async function readPage(page: Page, visit: Visit, discover: boolean, scope = false) {
+export async function readPage(page: Page, visit: Visit, discover: boolean, scope = false, current = false) {
   const surface = readSurface(await page.evaluate(({ includeDisclosures, expanded }) => {
     const root = document.documentElement;
     const body = document.body?.innerText ?? "";
@@ -153,7 +153,14 @@ export async function readPage(page: Page, visit: Visit, discover: boolean, scop
     if (identified && visit.detail?.review) {
       const origin = new URL(page.url()).origin;
       for (const kind of linkedKinds) {
-        if (chooseDocument(origin, surface.links, kind, new Set())) visit.detail.review.links.push(kind);
+        const selected = chooseDocument(origin, surface.links, kind, new Set());
+        if (!selected) continue;
+        visit.detail.review.links.push(kind);
+        // At most one supplement per role can be opened. Preserve only
+        // its role if a second distinct eligible path survives selection.
+        if (current && chooseDocument(origin, surface.links, kind, new Set([selected.path]))) {
+          (visit.detail.review.additionalLinks ??= []).push(kind);
+        }
       }
       if (surface.links.some(link => {
         try {
@@ -164,7 +171,7 @@ export async function readPage(page: Page, visit: Visit, discover: boolean, scop
       })) visit.detail.review.links.push("outside");
     }
     visit.notice = inspectNotice(surface.text, surface.truncated, identified, visit.detail ?
-      { domain: partyKey(host), blocks: surface.blocks, detail: visit.detail, scope } : undefined);
+      { domain: partyKey(host), blocks: surface.blocks, detail: visit.detail, scope, current } : undefined);
   }
   visit.incompleteLinks = surface.clipped;
   visit.attributionLinks = 0;

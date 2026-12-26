@@ -38,8 +38,13 @@ const reviewFields = {
 const third = object(reviewFields);
 const fourth = object({ ...reviewFields, contexts: optional(contexts) });
 const seventh = object({ ...reviewFields, contexts: optional(contexts), incompleteRoutes: bool });
-export type Review = ReturnType<typeof third> & { contexts?: Contexts | null; incompleteRoutes?: boolean };
+const ninth = object({ ...reviewFields, contexts: optional(contexts), incompleteRoutes: bool,
+  additionalLinks: list(oneOf("cookie-notice", "vendors"), 2),
+  emptyPosts: list(number(1, MAX_REQUESTS), MAX_REQUESTS), contextExcess: number(0, MAX_REQUESTS) });
+export type Review = ReturnType<typeof third> & { contexts?: Contexts | null; incompleteRoutes?: boolean;
+  additionalLinks?: ReturnType<typeof ninth>["additionalLinks"]; emptyPosts?: number[]; contextExcess?: number };
 export function reviewShape(value: unknown): Review {
+  if (value && typeof value === "object" && Object.hasOwn(value, "additionalLinks")) return ninth(value);
   if (value && typeof value === "object" && Object.hasOwn(value, "incompleteRoutes")) return seventh(value);
   return value && typeof value === "object" && Object.hasOwn(value, "contexts") ? fourth(value) : third(value);
 }
@@ -58,6 +63,21 @@ export function validateReview(visit: Visit) {
     }
   }
   distinct(review.links);
+  if (review.additionalLinks) {
+    distinct(review.additionalLinks);
+    check(!review.additionalLinks.length || visit.notice?.identified && review.additionalLinks.every(k => review.links.includes(k)));
+    const { contextExcess, emptyPosts } = review;
+    const o = visit.observed;
+    check(contextExcess !== undefined && emptyPosts && (!contextExcess || visit.incompleteNetwork));
+    const last = o.requestsSeen - contextExcess;
+    check(last >= 0 && o.requests.every(r => r.position <= last) && review.flows.every(f => f.position <= last));
+    const retained = new Map(o.requests.map(r => [r.position, r]));
+    for (const position of distinct(emptyPosts)) {
+      const row = retained.get(position);
+      check(position <= last && (!row || row.owner === "page" && row.method === "POST" &&
+        row.delivery === "response" && row.wire !== null));
+    }
+  }
   distinct(review.names.map(hit => hit.name));
   const blocks = new Map<number, string>();
   for (const hit of review.names) {

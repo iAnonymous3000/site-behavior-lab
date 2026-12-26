@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeSyntheticArmV3, makeSyntheticReportV3, syntheticRedirectsV3 } from "./v3-test-fixtures";
 import { evaluateFailOnRulesV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
@@ -165,7 +165,7 @@ test("a comparison landing on another site uses that visit's first party for red
   const document = arm.network[0];
   document.domain = document.registrableDomain = "other.example";
   document.url = arm.finalUrl;
-  document.redirectChain = ["https://www.other.example/about"];
+  Object.assign(document, syntheticRedirectsV3("https://www.other.example/about"));
   assert.deepEqual(validateReportEvidenceV3(makeSyntheticReportV3({ comparisonArms: [arm] })), []);
   document.redirectChain = ["https://shop.example/about"];
   const errors = validateReportEvidenceV3(makeSyntheticReportV3({ comparisonArms: [arm] }));
@@ -176,7 +176,7 @@ test("only a different historical catalog can leave tracking attribution for a r
   const report = makeSyntheticReportV3();
   const arm = report.leadArm;
   arm.probes.adblockLists = { status: "complete" };
-  arm.network[0].redirectChain = ["https://www.google-analytics.com/", "https://criteo.com/"];
+  Object.assign(arm.network[0], syntheticRedirectsV3("https://www.google-analytics.com/", "https://criteo.com/"));
   arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
   assert.equal(arm.summary.trackingRequests, 2);
   const trackingIssues = () => validateReportEvidenceV3(report).filter(issue => issue.includes("trackingRequests"));

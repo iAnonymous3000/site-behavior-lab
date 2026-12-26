@@ -5,10 +5,40 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "./report-resource-limits";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { validateScanReportV3 } from "./v3/schema";
+import { redactScanReportV3 } from "./v3/redaction";
 import {
   compareInspections, filterRequests, groupDestinations, inspectRequests, inspectionNotes, label,
   openInspectionFile, prepareInspection
 } from "./v3/inspect";
+
+test("old redirect addresses stay readable without borrowing the last response, new steps are bounded and ordered", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  const row = arm.network[0];
+  row.redirectChain = ["https://shop.example/start"];
+  const notes = () => inspectionNotes(arm, 0, inspectRequests(report, arm)).selected.find(d => d.position === 1);
+  const version = report.provenance.scannerVersion;
+  const issues = () => validateScanReportV3(report).join(" ");
+  assert.match(issues(), /missing redirect hop/);
+  report.provenance.scannerVersion = "sbl-v3.37.0";
+  assert.equal(issues(), "");
+  assert.deepEqual(notes()?.redirects, ["Method, status and body unknown"]);
+  const hop = { method: "POST", status: 303, cached: false } as const;
+  row.redirectHops = [hop];
+  assert.match(issues(), /redirectHops/);
+  report.provenance.scannerVersion = version;
+  assert.equal(issues(), "");
+  assert.deepEqual(notes()?.redirects, ["POST · HTTP 303"]);
+  row.redirectHops.push(hop);
+  assert.match(issues(), /redirectHops/);
+  for (const invalid of [{ status: 200 }, { status: "302" }, { method: "private-test-value" },
+    { cached: 1 }, { body: "private-test-value" }]) {
+    row.redirectHops = [Object.assign({ ...hop }, invalid)];
+    assert.match(issues(), /redirectHops/);
+    assert.doesNotMatch(JSON.stringify(redactScanReportV3(report)), /private-test-value/);
+  }
+});
 
 test("historical comparison recovery is bounded to a fixed set of original file digests", () => {
   const bytes = readFileSync("lib/v3/archived-v30-files.json");

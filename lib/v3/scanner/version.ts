@@ -1,2 +1,2 @@
-// Longer equal scroll windows and bounded literal checks for large text uploads.
-export const SCANNER_V3_VERSION = "sbl-v3.37.0";
+// Per-hop redirect evidence, linked analytics replies, empty POST checks and passive consent coverage.
+export const SCANNER_V3_VERSION = "sbl-v3.38.0";

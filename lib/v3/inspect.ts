@@ -19,7 +19,7 @@ import { LOCAL_RECORDING, recordedVisit, type ScriptActivity } from "./local-rec
 import { reportSiteDomainV3, toPublicScanReportV3 } from "./public-report";
 import { redactScanReportV3, redactUrlV3 } from "./redaction";
 import { hasUnconfirmedDeliveryV3, validateReportEvidenceV3 } from "./summary-evidence";
-import { AFTER_CHECKS_V3, isConsentClickTimeUnavailableV3, type NetworkRequestV3, type ScanArmV3, type ScanReportV3 } from "./schema";
+import { AFTER_CHECKS_V3, isConsentClickTimeUnavailableV3, redirectLabelV3, type NetworkRequestV3, type ScanArmV3, type ScanReportV3 } from "./schema";
 import { publicDiffV3 } from "./runtime/public-diff";
 import { diffScanReportsV3 } from "./runtime/watch-diff";
 import { extractThirdPartyRedirectHopsV3 } from "./entity-evidence";
@@ -175,7 +175,7 @@ export function inspectRequests(report: ScanReportV3, arm: ScanArmV3) {
     const text = [
       request.domain, url, request.method, request.resourceType, request.entity?.entity, request.entity?.parentOrg,
       request.entity && serviceLabelV3(request.entity.entity, request),
-      request.initiator?.scriptDomain, script, ...request.redirectChain.map(address),
+      request.initiator?.scriptDomain, script, ...request.redirectChain.map(address), ...(request.redirectHops ?? []).map(redirectLabelV3),
       ...request.initiator?.callStack?.map(f => address(f.url)) ?? []
     ].map(v => label(v, 512)).join(" ").toLowerCase();
     const timing = click === undefined ? null : request.startedAtMs < click ? "Before click sample" :
@@ -242,7 +242,9 @@ export function inspectionNotes(arm: ScanArmV3, visit: number, rows: readonly In
     selected: rows.map(({ request, index, result, timing, viaThirdParty }) => ({
       position: index + 1, phase: phaseLabel(request.phase, arm), outcome: result,
       thirdPartyDestination: request.thirdParty, thirdPartyRedirect: viaThirdParty,
-      redirectCount: request.redirectChain.length, clickTiming: timing, stackFrames: request.initiator?.callStack?.length ?? 0
+      redirectCount: request.redirectChain.length,
+      ...(request.redirectChain.length ? { redirects: request.redirectChain.map((_, i) => redirectLabelV3(request.redirectHops?.[i])) } : {}),
+      clickTiming: timing, stackFrames: request.initiator?.callStack?.length ?? 0
     }))
   };
 }

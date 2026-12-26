@@ -12,7 +12,8 @@ import { response } from "../journey/findings";
 import type { Variant } from "../journey/plan";
 import type { Bundle } from "./evidence";
 import { embeddedRefusal, partialBeaconFields, type Case, type Visit } from "./record";
-import { chooseControls } from "./schedule";
+import { chooseControls, usable } from "./schedule";
+import { ONLINE_VERSION } from "./protocol";
 import { disclosures } from "./disclosures";
 import { adScripts, analyticsScripts, flowFindings, flowMetric } from "./flow-findings";
 import { collectionEvidence } from "./collection";
@@ -37,22 +38,47 @@ function inTrials(m: Metric, noun = "trials") {
     : ratio(m) + " " + label;
 }
 
+// A request decoding gap can disqualify the pair without erasing the
+// preference snapshots. Never feed these direct observations into a test
+// for traffic suppression. Keep incomplete or conflicting states unknown.
+function refusalReadings(fresh: Sample[], returns: Sample[]) {
+  const readable = (v: Visit) => usable(v) && !v.observed.gaps.some(g =>
+    g === "control" || g === "confirmation" || g === "redirect");
+  const negative = (v: Visit) => v.readback === v.afterChoice &&
+    readbackMatches("analytics-off", v.observed.after, v.afterChoice);
+  const confirmed = (v: Visit) => v.observed.confirmed !== null && negative(v);
+  const saved = (v: Visit) => v.beforeChoice === v.afterChoice &&
+    readbackMatches("analytics-off", v.observed.before, v.beforeChoice) && negative(v);
+  const confirmations = fresh.filter(s => s.visit && readable(s.visit) && confirmed(s.visit));
+  const observed = returns.filter(s => s.visit && readable(s.visit) && saved(s.visit) &&
+    confirmations.some(a => a.profile === s.profile && a.visit!.afterChoice === s.visit!.beforeChoice));
+  const reversed = returns.filter(s => {
+    const v = s.visit;
+    const decision = confirmations.find(a => a.profile === s.profile)?.visit;
+    return v && readable(v) && decision?.afterChoice && v.observed.gaps.includes("persistence") &&
+      (v.observed.before?.analytics === true && decision.afterChoice === v.beforeChoice ||
+       v.observed.after?.analytics === true && decision.afterChoice === v.afterChoice);
+  });
+  const eligible = count(returns, saved);
+  const direct = observed.length
+    ? "Refusal observed on " + observed.length + " of " + returns.length + " planned returns"
+    : "No saved refusal verified";
+  const comparison = !eligible.tested ? "Comparison inconclusive · 0 eligible of " + returns.length + " planned returns"
+    : eligible.tested + " of " + returns.length + " returns eligible" +
+      (eligible.tested < returns.length ? " · " + (returns.length - eligible.tested) + " inconclusive" : "");
+  const summary = (confirmations.length ? "Refusal confirmed in " + confirmations.length + " of " + fresh.length + " planned trials"
+    : "No refusal confirmed") + ". " + direct + ". " + comparison;
+  return { summary, confirmations, reversed, confirmed: count(fresh, confirmed), saved: eligible };
+}
+
 function controlSummary(file: Case, rows: Sample[]) {
   const { settings, optOut } = chooseControls(file.discovery);
   const form = settings?.visit.control === "radio";
   const label = form ? "Analytics off" : "Reject all";
   const fresh = rows.filter(s => s.mode === "analytics-off" && s.step.role === "settings");
   const reopen = rows.filter(s => s.mode === "analytics-off" && s.step.role === "reopened");
-  const expected = (v: Visit) => readbackMatches("analytics-off", v.observed.after, v.afterChoice);
-  const confirmed = count(fresh, v => v.observed.confirmed !== null && expected(v));
-  const saved = count(reopen, v => readbackMatches("analytics-off", v.observed.before, v.beforeChoice) && expected(v));
-  const reversed = reopen.filter(s => {
-    const v = s.visit;
-    const first = fresh.find(a => a.profile === s.profile);
-    return v?.observed.before?.analytics === true && !!v.beforeChoice && v.observed.gaps.includes("persistence") &&
-      !!first?.usable && !!first.visit && first.visit.observed.confirmed !== null && expected(first.visit) &&
-      first.visit.afterChoice === v.beforeChoice;
-  });
+  const readings = refusalReadings(fresh, reopen);
+  const { confirmed, saved, reversed } = readings;
   const old = count(fresh, v => {
     if (oldIdentifier(v).length) return true;
     const later = v.observed.requests.filter(r => afterScroll(v, r) && r.events.includes("scroll"));
@@ -76,8 +102,9 @@ function controlSummary(file: Case, rows: Sample[]) {
         : !fresh.length ? "The choice trials were not reached."
           : observed.length + " of " + fresh.length + " fresh trials attempted “" + label + "”.";
   const groupResult = fresh.some(s => s.visit?.readback === "onetrust");
-  const summary = !fresh.length ? explanation : explanation + " Confirmation and a negative cookie state · " +
-    ratio(confirmed) + ". Negative state on reopening · " + ratio(saved) + "." +
+  const missing = [...fresh, ...reopen].filter(s => !s.usable).map(s => s.id + " (" + s.reasons.join(", ") + ")");
+  const summary = !fresh.length ? explanation : explanation + " " + readings.summary + "." +
+    (missing.length ? " Excluded from comparison · " + missing.join(", ") + "." : "") +
     (reversed.length ? " On " + reversed.length + " reopening" + (reversed.length === 1 ? "" : "s") +
       ", the same choice source showed Analytics on after a confirmed refusal. These visits are excluded from traffic comparisons." : "") +
     (groupResult ? " The choice cookie showed all reported groups except C0001 off. The group numbers alone do not identify Analytics." : "");
@@ -155,7 +182,7 @@ function controlSummary(file: Case, rows: Sample[]) {
       refs: [...refs(others), ...continued.refs]
     });
   }
-  return { notes, confirmed, pre, after, open, reopened, subsequent, saved, old, exposed, form, settings };
+  return { notes, readings, confirmed, pre, after, open, reopened, subsequent, saved, old, exposed, form, settings };
 }
 
 // A complete split can occur without a signal effect. This illustration
@@ -428,10 +455,10 @@ function inventory(site: string, all: Sample[], registration: ReturnType<typeof 
 
 // Preserve direct positive observations when an unrelated gap closes the
 // comparison. Never put them in a denominator or equate an attempt to a reply.
-function partialResponses(all: Sample[]): Finding[] {
+function partialResponses(file: Case, all: Sample[]): Finding[] {
   const refs: Reference[] = [];
   for (const sample of all) {
-    if (sample.usable || sample.profile < 0 || sample.mode !== "default" || !sample.visit) continue;
+    if (sample.usable || sample.profile < 0 || !sample.visit) continue;
     const o = sample.visit.observed;
     const docs = o.requests.filter(r => r.kind === "document");
     if (o.status !== 200 || docs.length !== 1 || !response(docs[0]) || !docs[0].sameSite ||
@@ -441,11 +468,17 @@ function partialResponses(all: Sample[]): Finding[] {
     if (matches.length || evidence.flows.length) refs.push({ sample, matches, flows: evidence.flows });
   }
   if (!refs.length) return [];
+  const views = refs.filter(ref => ref.matches.some(viewed));
+  const visits = (items: Reference[]) => shown(items.map(r => r.sample.id + " (" + condition(file, r.sample.mode) + ")"));
+  const fields = refs.some(r => r.sample.visit!.observed.gaps.includes("decoding") || r.matches.some(row => !row.complete));
   return [{
     key: "partial-requests", question: "What could we see on visits left out of the comparison?",
     answer: "We recorded successful responses to analytics or ad requests from " +
-      shown(unique(refs.flatMap(ref => [...ref.matches.map(r => r.destination), ...(ref.flows ?? []).map(f => f.site)]))) + " on incomplete default visits.",
-    limit: "Other evidence was missing or unreliable. These observations cannot establish totals or show what changed with a privacy setting.",
+      shown(unique(refs.flatMap(ref => [...ref.matches.map(r => r.destination), ...(ref.flows ?? []).map(f => f.site)]))) +
+      " on incomplete visits · " + visits(refs) + "." +
+      (views.length ? " A GA4 page-view pattern received a 2xx response on " + visits(views) + "." : "") +
+      (fields ? " Some request fields could not be decoded." : ""),
+    limit: "These observations cannot establish complete totals, equality between visits or what changed with a privacy setting.",
     refs
   }];
 }
@@ -541,13 +574,13 @@ export function analyze(bundle: Bundle) {
   const first = matrix.find(m => m.mode === "default" && m.document === "entry");
   const controls = controlSummary(file, all);
   const hostname = new URL(file.origin).hostname;
-  const source = disclosures(all, hostname);
+  const source = disclosures(all, hostname, file.intent.version === ONLINE_VERSION, file.startedAt.slice(0, 10));
   const registration = federalRegistration(hostname.replace(/^www\./, ""));
   const recipients = inventory(hostname, all, registration);
   const government = publicService(hostname);
   const patterns = channels(file, all);
   const notes = [...controls.notes, ...flowFindings(file, all), ...paymentFindings(file, matrix), ...patternNotes(file, matrix, patterns),
-    ...signalNotes(matrix, hostname), ...signalCoverage(all), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(all)];
+    ...signalNotes(matrix, hostname), ...signalCoverage(all), ...dataNotes(file, all), ...lifetimes(all), ...attributionFindings(all), ...partialResponses(file, all)];
   if (government) notes.push(...publicServiceFindings(all));
   const flagged = source.statements.find(d => d.identified && d.signalLead);
   const priority = flagged?.signalLead ? {
@@ -589,12 +622,14 @@ export function analyze(bundle: Bundle) {
   if (notes.some(n => n.key.startsWith("payments-"))) actions.push("Explain when account attribution or fraud screening starts and whether it can wait for checkout.");
   if (controls.after.yes || controls.reopened.yes) actions.push("Check which listeners remain active after a refusal and what their requests contain. Retest scrolling on the open page and after reopening.");
   if (notes.some(note => note.key === "categories")) actions.push("Inspect the reported identifier fields with synthetic test data. Check their purpose, whether they contain real values and whether they can be removed.");
+  if (source.gaps.length) actions.push(...unique(source.gaps.map(g => g.reason)));
   if (source.unmatched.length) actions.push("Check whether the full notice or a separate vendor list identifies " + shown(source.unmatched) + ". Look for aliases and other names.");
   if (source.withheld.length) actions.push("Check the text around the withheld passages in the dated notice. Resolve any limits on who or what they cover before comparing behavior.");
   if (source.statements.some(s => s.review)) actions.push("Review the quoted statement against the default behavior, including regional settings and any stated exceptions.");
   if (first?.metrics.collection.yes) actions.push("Check each pre-choice destination and whether it needs the fields it receives on first load.");
   if (all.some(s => s.visit?.recipients.some(r => r.fragmentEchoes))) actions.push("Strip fragments from measurement payloads. Review which URL components are actually needed.");
-  if (file.stop === "complete" && file.intent.choices && !controls.confirmed.yes) actions.push("Check the privacy controls manually in a fresh, signed-out profile. A refusal could not be verified here.");
+  if (file.stop === "complete" && file.intent.choices && !controls.readings.confirmations.length) actions.push("Check the privacy controls manually in a fresh, signed-out profile. A refusal could not be verified here.");
+  if (controls.readings.reversed.length) actions.push("Check why the same preference source showed Analytics on when the page reopened. Check the timing and scope of the choice.");
   if (!source.noticeFound) actions.push("Locate the website-specific privacy notice manually and confirm that it applies to this page and region.");
   if (!actions.length && source.statements.length) actions.push(source.statements[0].next);
   if (study.untested.length) actions.push("Resolve the untested questions in the coverage list before making a broader claim.");
@@ -610,9 +645,7 @@ export function analyze(bundle: Bundle) {
     (locations.length ? ". " + pageRegion : ". No page-reported region") +
     (conflict ? ". Conflicting locations. The visitor region is unknown" : "") : pageRegion;
   const scope = !file.intent.choices ? "Refusal checks off" :
-    !controls.confirmed.planned ? "No refusal tested" :
-      "Refusals confirmed · " + controls.confirmed.yes + " of " + controls.confirmed.planned +
-      " planned. Read back on reopening · " + controls.saved.yes + " of " + controls.saved.planned;
+    !controls.confirmed.planned ? "No refusal tested" : controls.readings.summary;
   const coverage = scope + " · " + (source.noticeFound ? "Privacy notice identified" : "No separate notice verified") +
     " · " + plural(source.statements.length, "matched statement") +
     (source.withheld.length ? " · " + source.withheld.length + " withheld for review" : "");
@@ -621,6 +654,7 @@ export function analyze(bundle: Bundle) {
   const method = [
     completed.length + " of " + full.length + " planned visits observed across " + (file.profiles.length + file.discovery.length) +
     " fresh profiles. " + clean.length + " of " + ordinary.length + " experimental visits passed the visit checks.",
+    "The trace counts HTTP requests including preflights. Recipient attempts count browser requests by destination, excluding OPTIONS. Their coverage can differ. Selected rows are a subset. Never add these counts.",
     "Signed-out desktop Chromium " + file.chromium + " · English (US) · " + region + ".",
     ...(file.location ? ["Network checks compare scanner placement with requests to our edge before and after the study. The target can see a different route or assign another region."] :
       ["No scanner location was verified."]),

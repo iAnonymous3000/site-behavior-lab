@@ -32,6 +32,12 @@ export function readerGuidanceV3(report: ScanReportV3, omitHosts = false) {
   let repeated = 0;
   const sharedTag: number[] = [];
   for (const [i, arm] of [report.leadArm, ...report.comparisonArms].entries()) {
+    if (arm.network.some(row => row.redirectChain.length)) {
+      explain("redirects", "HTTP counts group each redirect chain into one row. The row’s method and status apply to its final address. " +
+        (arm.network.some(row => row.redirectChain.length && !row.redirectHops)
+          ? "The earlier methods, statuses and bodies are unknown."
+          : "Earlier methods and redirect statuses appear beside their addresses. Raw request bodies are not retained."));
+    }
     if (arm.policy?.uncertainEntities?.includes(TAG_MANAGER) ||
         (arm.network.some(r => r.entity?.entity === TAG_MANAGER) && !arm.network.some(tagManagerResponse))) {
       sharedTag.push(i + 1);

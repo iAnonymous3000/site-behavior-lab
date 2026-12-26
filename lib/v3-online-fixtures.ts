@@ -78,7 +78,7 @@ export function policyFile(text = adsPromise, related: string | null = null) {
     return v;
   };
   const visit = reviewVisit(step("notice"));
-  visit.notice = inspectNotice(text, false, true, { domain: "example.org", blocks: [], detail: visit.detail! });
+  visit.notice = inspectNotice(text, false, true, { domain: "example.org", blocks: [], detail: visit.detail!, scope: true });
   f.discovery.push({ visit, path: "/privacy" });
   f.related = related;
   f.profiles = schedule(f).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => reviewVisit(s, t.variant)) }));

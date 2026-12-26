@@ -67,6 +67,7 @@ export type BeaconInputV3 = {
   thirdParty: boolean;
   phase: ScanPhaseName;
   startedAtMs?: number;
+  responseRequestId?: number;
 };
 
 type DecodedBeacon = {
@@ -342,8 +343,10 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
     };
   }
 
-  // 4. Meta Pixel request format
-  if (matchesEndpoint(pathLower, "/tr")) {
+  // 4. Meta Pixel request format. Production callers supply a method.
+  // Keep method-less historical decoder fixtures readable.
+  const pixelMethod = input.method === undefined || /^(?:GET|POST)$/i.test(input.method);
+  if (pixelMethod && matchesEndpoint(pathLower, "/tr")) {
     return decodeMeta(host, params, input);
   }
 
@@ -357,7 +360,7 @@ function decodeRequest(input: BeaconInputV3, onUnread?: () => void): DecodedBeac
   }
 
   // 6. X (Twitter) Pixel
-  if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && /^\/(?:1\/)?i\/adsct\/?$/.test(pathLower)) {
+  if (pixelMethod && (hostMatches(host, "analytics.twitter.com") || host === "t.co") && /^\/(?:1\/)?i\/adsct\/?$/.test(pathLower)) {
     const { params: fields, complete } = pixelFields(params, input);
     const purchase = positiveDecimal(fields.get("tw_sale_amount")) || positiveDecimal(fields.get("tw_order_quantity"));
     return {
@@ -564,6 +567,7 @@ export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[], onUnre
       for (const sd of decoded.scrollDepths) addUnique(existing.scrollDepths, sd);
       for (const id of decoded.identifierCategories) addUnique(existing.identifierCategories, id);
     }
+    if (input.responseRequestId !== undefined) group.row.responseRequestId ??= input.responseRequestId;
     for (const signal of decoded.consentModeSignals) {
       group.signals.add({
         ...signal, phase: input.phase,

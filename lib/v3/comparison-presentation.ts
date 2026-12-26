@@ -1,3 +1,5 @@
+import { analyticsEvidenceV3, partialAnalyticsV3 } from "./analytics-evidence";
+import { qualifyRecordedVisitV3 } from "./page-subject";
 import { armCountDisplayV3, formatDeltaV3 } from "./count-format";
 import { resolveArmComparisonsV3 } from "./scanner/summary";
 import { describeConsentEvidenceV3 } from "./report-evidence";
@@ -77,9 +79,15 @@ function cookieGap(baseline: ScanArmV3, visit: ScanArmV3): string {
 /** Pass the public view so historical withholding rules apply to every format. */
 export function describeVisitComparisonsV3(report: ScanReportV3) {
   const baseline = describeVisit(report.leadArm);
+  const analytics = (arm: ScanArmV3) => analyticsEvidenceV3(qualifyRecordedVisitV3(arm,
+    report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest), report.canonicalDomain, "");
+  let first: ReturnType<typeof analytics> | undefined;
   const rows = resolveArmComparisonsV3(report).map(({ arm, delta, reason }, index) => {
     const visit = describeVisit(arm, report.leadArm);
+    const partial = delta?.beaconsDelta === null ?
+      partialAnalyticsV3(first ??= analytics(report.leadArm), analytics(arm), index + 2).note : "";
     const note = !delta ? `Not compared (${reason})` : [
+      partial ? "Analytics comparison withheld. " + partial : "",
       delta.cookiesDelta === null ? cookieGap(report.leadArm, arm) : "",
       delta.entitiesWithheld ? "Service changes withheld because an alias check was incomplete." : ""
     ].filter(Boolean).join(" ");

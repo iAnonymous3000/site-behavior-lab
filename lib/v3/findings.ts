@@ -2,20 +2,20 @@
  * No URLs, arbitrary event names, policies or page text in the machine export.
  * A beacon group can include redirect hops. Its count is NOT a count of
  * responses, and cannot be joined to individual redacted requests by time. */
-import { isThirdParty } from "../domain-utils";
-import { armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "./count-format";
+import { analyticsEvidenceV3, partialAnalyticsV3 } from "./analytics-evidence";
+import { armCountDisplayV3, countProbeStatusV3 } from "./count-format";
 import { findingDestination } from "./evidence-links";
 import { relatedReview } from "./cases/related";
 import { canCheckPolicyNames, coverageGaps, families, hasPolicyText } from "./coverage";
 import { readerNoticesV3 } from "./reader-notices";
 import { timingDescription, visitTiming } from "./visit-timing";
-import { reportSiteDomainV3, visitFirstPartyV3 } from "./entity-evidence";
+import { reportSiteDomainV3 } from "./entity-evidence";
 import { requestBreakdown } from "./request-breakdown";
 import { qualifyRecordedVisitV3 } from "./page-subject";
 import { buildReportHighlightsV3, resolveArmComparisonsV3 } from "./scanner/summary";
 import {
-  REQUIRED_PROBES, beaconEvidenceIssueV3, completedPhaseV3, formatProbeNameV3, formatProbeReasonV3,
-  getContactIdentifierCategoriesV3, visitEvidenceGapsV3, type ReportHighlightV3, type ScanArmV3, type ScanReportV3
+  REQUIRED_PROBES, completedPhaseV3, formatProbeNameV3, formatProbeReasonV3,
+  visitEvidenceGapsV3, type ReportHighlightV3, type ScanArmV3, type ScanReportV3
 } from "./schema";
 import { investigationQuestions } from "./investigation-questions";
 import { typingEvidenceV3 } from "./typing-evidence";
@@ -62,8 +62,6 @@ export const TRACKING_SCOPE = "The tracking count covers classified third-party 
 export const PARTY_SCOPE = "Third-party means a different registrable domain from the page reached. The same organization may own both domains.";
 export const SINGLE_PAIR_LIMIT = "Normal variation was not measured. One visit per condition cannot establish why the counts differ.";
 export const BEACON_LIMIT = "A request pattern cannot establish who processed, stored or forwarded the data.";
-const EVENTS = ["page_view", "scroll", "scroll_depth", "form_start", "form_submit", "click", "user_engagement"] as const;
-
 function measure(value: number, usable: boolean, complete: boolean) {
   return usable && (value > 0 || complete) ? value : null;
 }
@@ -71,60 +69,11 @@ function measure(value: number, usable: boolean, complete: boolean) {
 function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
   const arm = qualifyRecordedVisitV3(recorded, report.provenance.scannerVersion, report.provenance.engineVersions.entityCatalogDigest);
   const path = i === 0 ? "/leadArm" : "/comparisonArms/" + (i - 1);
-  const site = visitFirstPartyV3(arm, report.canonicalDomain);
   const eligible = !visitEvidenceGapsV3(arm).length;
   const network = armCountDisplayV3(arm, "network");
   const lists = armCountDisplayV3(arm, "adblockLists");
-  const allowed = !armCountDisplayV3(arm, "beacons").label;
-  const coverage = resolveBeaconCoverageV3(arm.probes.beacons, arm.beacons);
-  let consistent = Boolean(site);
-  let total = 0;
-  let sameSite = 0;
-  // Check that the retained requests could have supplied each group.
-  // A host match can corroborate a count but cannot identify its event.
-  const capacity = new Map<string, number>();
-  const add = (name: string) => capacity.set(name, (capacity.get(name) ?? 0) + 1);
-  if (arm.beacons.length) for (const row of arm.network) {
-    if (!row.shields.blocked && !row.fromServiceWorker && row.method !== "OPTIONS") add(row.domain);
-    for (const hop of row.redirectChain) if (URL.canParse(hop)) add(new URL(hop).hostname);
-  }
-  const groups = [];
-  const hopEvidence = new Map<string, number[]>();
-  arm.network.forEach((r,j) => {
-    if (!r.status || r.fromServiceWorker || r.shields.blocked || r.method === "OPTIONS") return;
-    if (!hopEvidence.has(r.domain)) hopEvidence.set(r.domain,[]);
-    hopEvidence.get(r.domain)!.push(j);
-  });
-  for (const [index, b] of arm.beacons.entries()) {
-    if (!allowed || coverage.reason === "beacon-evidence-invalid" || beaconEvidenceIssueV3(b) ||
-        typeof b.endpointHost !== "string" || !/^[a-z0-9.-]{1,253}$/i.test(b.endpointHost) ||
-        b.firstPartyEndpoint === isThirdParty(site, b.endpointHost) ||
-        (capacity.get(b.endpointHost) ?? 0) < b.requests || !Number.isSafeInteger(total + b.requests)) {
-      consistent = false;
-      continue;
-    }
-    capacity.set(b.endpointHost, capacity.get(b.endpointHost)! - b.requests);
-    total += b.requests;
-    if (b.firstPartyEndpoint) sameSite += b.requests;
-    const labels = Array.isArray(b.events) ? new Set(b.events) : new Set<string>();
-    const storage = new Set((Array.isArray(b.consentModeSignals) ? b.consentModeSignals : [])
-      .map(s => s?.analyticsStorage));
-    groups.push({
-      index, path: path + "/beacons/" + index, sameSite: b.firstPartyEndpoint, requests: b.requests,
-      ga4: b.format === "ga4", complete: b.complete, events: EVENTS.filter(name => labels.has(name)),
-      onLoad: Array.isArray(b.phases) && b.phases.includes("passive-load"),
-      duringScroll: Array.isArray(b.phases) && b.phases.includes("scroll-interaction"),
-      contactFields: [...new Set(getContactIdentifierCategoriesV3(b.identifierCategories))],
-      // Pointers are to responses from the same host, NOT to confirmed payloads.
-      exampleResponsesAtHost: (hopEvidence.get(b.endpointHost) ?? []).slice(0,3).map(j => path + "/network/" + j),
-      scrollDepths: Array.isArray(b.scrollDepths) ? [...new Set(b.scrollDepths.filter(d =>
-        Number.isSafeInteger(d) && d >= 0 && d <= 100))].sort((a, b) => a - b) : [],
-      analyticsStorage: (["granted","denied"] as const).filter(key => storage.has(key))
-    });
-  }
-  const enough = allowed && eligible && !network.partial && consistent && countProbeStatusV3(coverage) === "complete";
-  const sameSiteRequests = measure(sameSite, allowed && consistent, enough);
-  const allRequests = measure(total, allowed && consistent, enough);
+  const analytics = analyticsEvidenceV3(arm, report.canonicalDomain, path);
+  const { complete: enough, sameSiteRequests, allRequests } = analytics;
   const tracked = measure(arm.summary.trackingRequests, !lists.label, eligible && !lists.partial);
   const thirdParty = measure(arm.summary.thirdPartyRequests, !network.label, eligible && !network.partial);
   const blocked = arm.network.filter(r => r.shields.blocked).length;
@@ -157,7 +106,7 @@ function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
     topic: (["no-cookies","no-third-party-cookies","honors-gpc","no-selling-or-sharing"] as const)
       .find(c => c === kind) ?? "other", offset: offset ?? null, path: path + "/policy/" + field + "/" + index
   }));
-  const answer = !consistent && allowed ? "The report lacks sufficient host evidence for its analytics counts." : sameSiteRequests
+  const answer = analytics.unsupported && !armCountDisplayV3(arm, "beacons").label ? "The report lacks sufficient host evidence for its analytics counts." : sameSiteRequests
     ? (blocked && !network.label ? "The browser blocked traffic and still recorded same-site analytics patterns."
       : tracked === 0 ? "Same-site analytics appeared alongside a zero third-party tracking count."
       : "This visit included same-site analytics patterns.")
@@ -180,7 +129,7 @@ function describeArm(report: ScanReportV3, recorded: ScanArmV3, i: number) {
     trackingComplete: eligible && !lists.label && !lists.partial,
     cookies: measure(arm.cookies.length, !cookie.label, eligible && !cookie.partial),
     cookiesComplete: eligible && !cookie.label && !cookie.partial,
-    analytics: { complete: enough, sameSiteRequests, allRequests, groups, unsupported: !consistent },
+    analytics,
     clicked: arm.consent.interaction.clicked === true ? true : countProbeStatusV3(arm.probes.consent) === "complete" &&
       completedPhaseV3(arm, "consent-choice") ? false : null,
     typed: typed.exercised, inputMatches: typed.observed || (typed.covered && eligible ? 0 : null), inputComplete: typed.covered && eligible,
@@ -235,22 +184,23 @@ export function findingsV3(report: ScanReportV3) {
     const first = visits[0], next = visits[i + 1];
     const supported = delta && delta.beaconsDelta !== null && first.analytics.complete && next.analytics.complete;
     const answer = supported ? comparisonAnswer(first, next) : null;
+    const direct = answer === null ? partialAnalyticsV3(first.analytics, next.analytics, next.visit) : null;
     return {
       visit: i + 2, comparable: Boolean(delta), answer,
-      analyticsGap: answer === null ? analyticsGap(first, next, reason) : null,
+      analyticsGap: answer === null ? [analyticsGap(first, next, reason), direct?.note].filter(Boolean).join(" ") : null,
       reason, variationMeasured: false,
       delta: delta && {
         axis: delta.axis, requests: delta.requestsDelta, thirdPartyRequests: delta.thirdPartyRequestsDelta,
         thirdPartyDomains: delta.thirdPartyDomainsDelta, cookies: delta.cookiesDelta,
         beaconPlatforms: delta.beaconsDelta, entitiesWithheld: Boolean(delta.entitiesWithheld)
       },
-      evidence: [first.path + "/beacons", next.path + "/beacons", "/comparisons",
+      evidence: [first.path + "/beacons", next.path + "/beacons", "/comparisons", ...(direct?.paths ?? []),
         ...(answer === null ? [first, next].flatMap(v => [v.path + "/probes", v.path + "/phases", v.path + "/network"]) : [])]
     };
   });
   return {
     schema: "sbl-visit-findings/1" as const, visits, comparisons,
-    interpretationVersion: 3, review: relatedReview(report), notices: readerNoticesV3(report, true),
+    interpretationVersion: 4, review: relatedReview(report), notices: readerNoticesV3(report, true),
     limits: [PARTY_SCOPE, TRACKING_SCOPE, BEACON_LIMIT,
       "Counts describe recorded observations. Null means withheld. A partial positive is a lower bound.",
       "A recorded request does not confirm delivery. Network snapshots exclude later activity and the policy visit.",

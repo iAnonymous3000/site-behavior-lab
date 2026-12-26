@@ -13,7 +13,7 @@ export { canonicalJsonV3 } from "./canonical-json";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
 import { toPublicScanReportV3 } from "./public-report";
 import {
-  isPreV333ScannerVersionV3,
+  isPreV333ScannerVersionV3, redirectStatusV3,
   validateScanReportV3,
   type CallStackFrameV3,
   type NetworkRequestV3,
@@ -454,6 +454,9 @@ function redactRequest(req: NetworkRequestV3, sentinels: readonly string[], hist
         sha256Hex(hop) === "ac85507189e4d7d99012135f9f742041da0e17fddd85c42b6fde4407fde6c036"
         ? hop : redactUrlV3(hop, sentinels)
     ),
+    ...(req.redirectHops && { redirectHops: req.redirectHops.map(hop => ({
+      method: publicRequestMethodV3(hop.method), status: redirectStatusV3(hop.status), cached: hop.cached === true
+    })) }),
     requestHeaders: cleanReqHeaders,
     responseHeaders: cleanRespHeaders,
     entity: scrubEntitySentinels(req.entity, sentinels),

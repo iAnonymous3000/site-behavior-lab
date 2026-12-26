@@ -1,4 +1,5 @@
 import type { CDPSession, Page, Request, Response } from "playwright";
+import { zeroContentLengthV3 } from "../capture-limits";
 import { RequestCoverage } from "../online/request-coverage";
 import { raceTimeout } from "../scanner/cdp-read";
 import { parseStrictJson } from "../../strict-json";
@@ -11,6 +12,7 @@ import type { Settings } from "./plan";
  * request with a network response and its actual outgoing extra headers. */
 export class HeaderMatches {
   private readonly redirected = new Set<string>();
+  private readonly empty = new Set<string>();
   private readonly extra = new Map<string, Wire | null>();
   private readonly counts = new Map<string, number>();
 
@@ -18,8 +20,14 @@ export class HeaderMatches {
     if (redirected) this.redirected.add(id);
     this.counts.set(id, (this.counts.get(id) ?? 0) + 1);
   }
-  headers(id: string, data: Wire | null) {
+  headers(id: string, data: Wire | null, headers?: Record<string, string>) {
+    // Keep a single fact from the outgoing headers, never the raw values.
+    // Duplicates, a reused id, transfer coding or absent evidence rule it out.
+    if (zeroContentLengthV3(headers)) this.empty.add(id);
     this.extra.set(id, this.extra.has(id) ? null : data);
+  }
+  zeroLength(id: string, delivered: boolean) {
+    return this.empty.has(id) && this.read(id, delivered) !== null;
   }
   ambiguous(id: string) {
     return this.redirected.has(id) || this.counts.get(id) !== 1;
@@ -78,6 +86,7 @@ async function checkPaymentLinks(page: Page, cdp: CDPSession, flow: string | nul
 export async function startTrace(page: Page, o: Observation, first: string, aliases: ProfileAliases,
   settings: Settings, markers: Markers | null, gap: (g: Gap) => void,
   additional?: { recoverRequests?: boolean; flows?: ReturnType<typeof import("../online/flows").captureFlows>; refusal?: (pairs: string[]) => boolean | null; beacon?: BeaconDetails; localJourney?: boolean;
+    accounting?: { emptyPosts: number[]; contextExcess: number };
     incomplete?: () => void; partialFields?: (row: JourneyRequest) => boolean; initiators?: {
     request: (position: number, id: string, url: string, method: string, resource: string | undefined,
       frame: { scriptId: string; url: string; lineNumber: number; columnNumber: number } | undefined) => void;
@@ -92,6 +101,9 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
   const frame = (await cdp.send("Page.getFrameTree")).frameTree.frame.id;
   const header = new HeaderMatches();
   const rows: {id: string; row: JourneyRequest}[] = [];
+  type Reduction = { row: JourneyRequest | null; beacon?: Parameters<BeaconDetails>; unread: boolean };
+  const deferred: { id: string; position: number; started: number; unknown: Reduction; empty: Reduction }[] = [];
+  let reserved = 0;
   const responses = new Map<string, { status: number; at: number; local: boolean; extra: boolean }>();
   const cache = new Set<string>();
   const blocked = new Set<string>();
@@ -133,7 +145,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
   }
   function recordSecondary(req: Request, owner: Exclude<JourneyRequest["owner"], "page">, started: number) {
     if (!/^https?:\/\//.test(req.url())) return;
-    if (o.requestsSeen >= MAX_REQUESTS || pending.size + rows.length >= MAX_ROWS) { gap("limit"); return; }
+    if (o.requestsSeen >= MAX_REQUESTS || pending.size + rows.length + reserved >= MAX_ROWS) { gap("limit"); return; }
     const n = ++o.requestsSeen;
     const postData = req.postDataBuffer();
     inspected += req.url().length + (postData?.length ?? 0);
@@ -190,7 +202,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     const { requestId: id, request } = e;
     coverage?.page(request.method, request.url);
     header.request(id, Boolean(e.redirectResponse));
-    if (rows.length + pending.size >= MAX_ROWS) { gap("limit"); return; }
+    if (rows.length + pending.size + reserved >= MAX_ROWS) { gap("limit"); return; }
     try {
       if (new URL(request.url).hostname === "payments.firefox.com" && e.type === "Document") o.paymentOpened = true;
       inspected += request.url.length + (request.postData?.length ?? 0);
@@ -204,14 +216,29 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
         additional?.initiators?.request(position, id, request.url, request.method, e.type,
           e.initiator.type === "script" ? e.initiator.stack?.callFrames[0] : undefined);
       }
-      const row = reduceRequest(request,position,time(e.timestamp),top,first,aliases,settings,markers,additional?.beacon,() => gap("decoding"));
-      if (row) rows.push({ id, row });
+      const started = time(e.timestamp);
+      if (additional?.accounting && request.method === "POST" && request.hasPostData && request.postData === undefined) {
+        // Missing text alone also describes large or opaque uploads. Reduce
+        // both interpretations now and retain no body, headers or raw URL.
+        const reduce = (hasPostData: boolean): Reduction => {
+          const result: Reduction = { row: null, unread: false };
+          result.row = reduceRequest({ ...request, hasPostData }, position, started, top, first, aliases, settings, markers,
+            (...args) => { result.beacon = args; }, () => { result.unread = true; });
+          return result;
+        };
+        const unknown = reduce(true), empty = reduce(false);
+        if (unknown.row || empty.row) reserved++;
+        deferred.push({ id, position, started, unknown, empty });
+      } else {
+        const row = reduceRequest(request,position,started,top,first,aliases,settings,markers,additional?.beacon,() => gap("decoding"));
+        if (row) rows.push({ id, row });
+      }
     } catch { gap("decoding"); }
   });
   cdp.on("Network.requestWillBeSentExtraInfo", e => {
     if (!active) return;
     if (++extraCount > MAX_REQUESTS) { gap("limit"); return; }
-    try { header.headers(e.requestId, reduceHeaders(e.headers,settings,aliases,additional?.refusal)); }
+    try { header.headers(e.requestId, reduceHeaders(e.headers,settings,aliases,additional?.refusal), additional?.accounting ? e.headers : undefined); }
     catch { header.headers(e.requestId,null); gap("missing-headers"); }
   });
   if (additional?.flows) cdp.on("Network.responseReceivedExtraInfo", e => {
@@ -240,7 +267,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
     try { o.duration = await now(); } finally { detach(); }
     o.duration = Math.max(o.duration,elapsed());
     if (Math.abs((Date.now()-epoch) - o.duration) > 500) gap("timing");
-    coverage?.finish((request, { started, reply }) => {
+    const excess = coverage?.finish((request, { started, reply }) => {
       // This object came from the main-frame context but could also be a
       // worker. Keep its own timestamps, headers and response together.
       try {
@@ -259,6 +286,28 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
         recordReply(reply.response, reply.at);
       } catch { gap("requests"); }
     });
+    const emptyIds = new Set<string>();
+    if (additional?.accounting) {
+      if (excess) {
+        const count = Math.min(excess, MAX_REQUESTS - o.requestsSeen);
+        if (count < excess) gap("limit");
+        o.requestsSeen += count;
+        additional.accounting.contextExcess = count;
+      }
+      for (const { id, position, started, unknown, empty } of deferred) {
+        const reply = responses.get(id);
+        const verified = reply && !reply.local && !cache.has(id) && reply.status >= 100 && reply.status <= 599 &&
+          reply.at >= started && reply.at <= o.duration && header.zeroLength(id, reply.extra);
+        if (verified) {
+          emptyIds.add(id);
+          additional.accounting.emptyPosts.push(position);
+        }
+        const result = verified ? empty : unknown;
+        if (result.unread) gap("decoding");
+        if (result.beacon) additional.beacon?.(...result.beacon);
+        if (result.row) rows.push({ id, row: result.row });
+      }
+    }
     // One deadline, but a stalled read cannot discard another request or
     // leave an orphan beacon. Copy only settled headers into the evidence.
     const settled = new Map<Request, Wire | null>();
@@ -303,7 +352,7 @@ export async function startTrace(page: Page, o: Observation, first: string, alia
         reply.at >= started && reply.at <= o.duration ? reply.status : null;
     };
     additional?.initiators?.finish(o, success);
-    additional?.flows?.finish(success, id => blocked.has(id) && !header.ambiguous(id) && !responses.has(id));
+    additional?.flows?.finish(success, id => blocked.has(id) && !header.ambiguous(id) && !responses.has(id), id => emptyIds.has(id));
     for (const row of o.requests) {
       if (row.delivery === "unknown") gap("requests");
       if (!row.complete && !additional?.partialFields?.(row)) gap("decoding");

@@ -4,7 +4,7 @@ import { plural } from "@/lib/text-format";
 import {
   FILTERS, address, filterRequests, inspectionNotes, label, phaseLabel, type InspectionFilter, type InspectionRow
 } from "@/lib/v3/inspect";
-import { incompleteStackV3, formatProbeReasonV3, type ScanArmV3 } from "@/lib/v3/schema";
+import { redirectLabelV3, incompleteStackV3, formatProbeReasonV3, type ScanArmV3 } from "@/lib/v3/schema";
 import { downloadJson } from "./downloads";
 import s from "./investigate.module.css";
 
@@ -44,13 +44,14 @@ function Details({ row, search, arm }: { arm: ScanArmV3; row: InspectionRow; sea
         </details> : <div className={s.muted}>No stack recorded</div>}
         {script && <button className={s.find} type="button" onClick={() => search(script)}>Find this script address</button>}
       </li>
-      {redirectChain.map((hop, i) => <li key={i}><b>Redirect {i + 1}</b>
+      {redirectChain.map((hop, i) => <li key={i}><b>Redirect {i + 1}</b> · {redirectLabelV3(request.redirectHops?.[i])}
         <div className={s.address} dir="ltr">{address(hop)}</div></li>)}
       <li><b>Destination</b> · {request.thirdParty ? "Third party" : "Same site"}
         <div className={s.address} dir="ltr">{url}</div>
       </li>
     </ol>
     <dl className={s.facts}>
+      {request.postBodyKnownEmpty && <><dt>Request body</dt><dd>Empty POST confirmed by the outgoing Content-Length.</dd></>}
       <dt>Service</dt><dd>{entity ? label(serviceLabelV3(entity.entity, request)) : "No label"}
         {entity && <div className={s.muted}>{label(entity.parentOrg)} · {label(entity.category)} · {label(entity.confidence)}</div>}</dd>
       <dt>Filter list</dt><dd>{shields.matched ? label(shields.list) || "Match recorded" : "No match recorded"}

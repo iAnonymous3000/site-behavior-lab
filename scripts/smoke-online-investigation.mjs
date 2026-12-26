@@ -7,7 +7,7 @@ import { challengeRequired } from "./static-smoke-checks.mjs";
 // The static browser test exercises both a refused entry and a synthetic
 // two-page study. The separate loopback rehearsal also measures real visits.
 function stopped(intent) {
-  assert.equal(intent.version, "sbl-online/8");
+  assert.equal(intent.version, "sbl-online/9");
   const visit = {
     detail: { routedFrom: null, disclosures: 0, clauses: [], confirmedMode: null,
       choiceSecure: null, optOutSecure: null, frames: [], initiators: [], limitedInitiators: false,

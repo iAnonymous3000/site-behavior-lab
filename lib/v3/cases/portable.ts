@@ -4,7 +4,7 @@
 import { analyze, type Analysis } from "../online/analysis";
 import { alternative, destinationNotes, investigationBrief, traces, type BriefLine } from "../online/brief";
 import type { Bundle } from "../online/evidence";
-import { METRICS, ratio, type Metric } from "../online/observations";
+import { METRICS, ratio, requestInventory, type Metric } from "../online/observations";
 import { cited } from "../online/references";
 import { signalRecord } from "../online/signal-coverage";
 import { requiresUS } from "../online/protocol";
@@ -65,9 +65,31 @@ export function studyView(bundle: Bundle, disclosure: Disclosure, analysis: Anal
       id: "statement-" + d.id, question: (d.identified ? analysis.page(d.sample) : "Other page text") + " · " + d.task + " · “" + d.quote + "”",
       answer: d.answer, limit: d.limit, next: d.next, pointers: [d.pointer, ...cited(d.observations)]
     });
+    for (const { id, visit, path } of all) {
+      if (!visit) continue;
+      const review = visit.detail?.review;
+      if (!review?.contextExcess && !review?.emptyPosts?.length &&
+          visit.recipients.reduce((n, site) => n + site.attempts, 0) <= visit.observed.requestsSeen) continue;
+      questions.push({
+        id: "inventory-" + id, question: "How were requests counted on " + id + "?",
+        answer: requestInventory(visit),
+        limit: "The trace includes preflights. Recipient attempts are separate. Never add the counts or infer delivery from an attempt.",
+        next: "Check the individual responses and any missing coverage.",
+        pointers: [path + "/observed/requestsSeen", path + "/recipients",
+          ...(review?.contextExcess ? [path + "/detail/review/contextExcess"] : []),
+          ...(review?.emptyPosts?.length ? [path + "/detail/review/emptyPosts"] : [])]
+      });
+    }
+    for (const [i, gap] of source.gaps.entries()) questions.push({
+      id: "document-gap-" + (i + 1), question: "Which linked documents still need review?",
+      answer: gap.reason, limit: "An unread document can contain a matching name.",
+      next: "Check the remaining links from the cited page.", pointers: [gap.pointer]
+    });
     for (const d of source.withheld) questions.push({
       id: "scope-" + d.id, question: "Why was “" + d.statement.quote + "” withheld?",
-      answer: d.reasonText + " Check blocks " + d.passage.block + " and " + d.context.block + " in " + d.sample.id + ".",
+      answer: d.reasonText + (d.passage.block === null ? " Check the original document for " + d.sample.id + "." :
+        " Check " + (d.context.block === d.passage.block ? "block " + d.passage.block :
+          "blocks " + d.passage.block + " and " + d.context.block) + " in " + d.sample.id + "."),
       limit: "No automatic comparison. A sentence can change meaning in context.",
       next: "Verify the surrounding text against the dated notice.", pointers: [d.pointer]
     });

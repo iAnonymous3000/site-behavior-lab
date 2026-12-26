@@ -1,6 +1,7 @@
 import { sha256BytesHex } from "../../sha256";
 import { check, distinct, list, number, object, oneOf, optional, text, bool } from "../journey/shape";
 import { analyzePolicyTextV3, policyPassages, qualified } from "../probes/policy-probe";
+import { documentQualifier, nearbyQualifier } from "../probes/policy-scope";
 import { ambiguous, noticeNames, services } from "./notice-names";
 import type { Detail } from "./record";
 
@@ -27,6 +28,7 @@ const fourth = {
   "no-analytics-sharing": /^we (?:do not|don['’]t) share (?:any )?(?:web |website )?analytics data with third parties[.!]$/i
 };
 export const fourthKinds = Object.keys(fourth);
+export const analyticsPurpose = /^(?:we use|(?:this|our) (?:website|site) uses) google analytics(?: 4| 360)? to measure visits to (?:this|our) (?:website|site)[.!]$/i;
 const eighth = {
   "google-analytics-use": /^(?:we use|(?:this|our) (?:website|site) uses) google analytics(?: 4| 360)?(?: on (?:this|our) (?:website|site))?[.!]$/i,
   "tag-manager-use": /^(?:we use|(?:this|our) (?:website|site) uses) google tag manager(?: \(gtm\))?(?: to manage (?:website |our )?tags)?[.!]$/i,
@@ -66,7 +68,7 @@ export function subjectMatches(quote: string, domain: string) {
   return !actor || actor === "we" || actor === domain.split(".")[0];
 }
 
-function matches(source: string, domain?: string, extended = true, latest = true, scoped = true): Statement[] {
+function matches(source: string, domain?: string, extended = true, latest = true, scoped = true, current = true): Statement[] {
   const result: Statement[] = [];
   // Reuse the scanner's limited assertion grammar, including its qualifier
   // and ambiguity rules. Never reproduce arbitrary prose from a web page.
@@ -80,7 +82,7 @@ function matches(source: string, domain?: string, extended = true, latest = true
   for (const [key, re] of Object.entries(extra)) {
     if ((!extended && newKinds.includes(key)) || (!latest && fourthKinds.includes(key)) || (!scoped && eighthKinds.includes(key))) continue;
     const candidates = sentences.flatMap((s, i) => s.length <= 220 &&
-      (re.test(s) || (key === "dnt-metrics" && scopedDnt.test(s) || key === "dnt-ads" && dntAds.test(s)) &&
+      (re.test(s) || current && key === "google-analytics-use" && analyticsPurpose.test(s) || (key === "dnt-metrics" && scopedDnt.test(s) || key === "dnt-ads" && dntAds.test(s)) &&
         (domain === undefined || subjectMatches(s, domain))) ? [i] : []);
     if (candidates.length === 1) {
       const i = candidates[0];
@@ -102,9 +104,9 @@ function readQuote(input: unknown) {
 // Context can contain private text. Record only fixed reasons, ordinals and
 // digests of the two blocks so an investigator can check a separate copy.
 const scopeReasons = {
-  region: "A nearby passage may limit the statement to a region or group of visitors.",
-  exception: "Nearby language may narrow or change the statement.",
-  example: "The surrounding text may describe a sample or an earlier policy.",
+  region: "A passage may limit the statement to a region or group of visitors.",
+  exception: "The document may limit where or when this sentence applies.",
+  example: "This may be an example, another organization’s wording or an earlier policy.",
   repeated: "More than one passage matched this kind of statement.",
   competing: "Other language in the document may change how this sentence should be read."
 };
@@ -114,21 +116,15 @@ const held = object({ statement: readQuote, passage: anchor, context: anchor,
   reason: oneOf(...Object.keys(scopeReasons) as Reason[]) });
 export const explainScope = (reason: Reason) => scopeReasons[reason];
 
-function qualifier(line: string): Reason | null {
-  if (/\b(?:for example|(?:sample|example) (?:policy|text)|prior policy|previous policy|formerly|archived (?:notice|version))\b/i.test(line)) return "example";
-  if (/\b(?:residents? of|for (?:registered|signed.in|logged.in) (?:users|visitors|customers)|(?:california|european|eu|eea|uk|us|u\.s\.|[a-z]+ state) (?:residents|visitors|users)|(?:certain|some) (?:states|regions|countries))\b/i.test(line)) return "region";
-  if (/\b(?:except(?:ion|ions)?|unless|exclud(?:es?|ing)|subject to|limited to|only (?:for|in|on|when)|does not apply|provided that|do not apply|may not apply|depending on|no longer applies)\b/i.test(line)) return "exception";
-  return null;
-}
-
-function scopedStatements(source: string, domain: string, eligible: Statement[]) {
+function scopedStatements(source: string, domain: string, eligible: Statement[], current: boolean) {
   const lines = source.split("\n");
+  const limit = current ? lines.findIndex(line => documentQualifier(line) !== null) : -1;
   const byKind = new Map<Statement["kind"], { statement: Statement; block: number; repeats: boolean }>();
   const point = (i: number) => ({ block: i + 1, sha256: hash(lines[i]) });
   for (const [block, line] of lines.entries()) {
     for (const sentence of line.split(/(?<=[。！？])\s*|(?<=[.!?])\s+|(?<=[.!?][”"])\s+/)) {
       if (sentence.length > 220 || !/[.!]$/.test(sentence)) continue;
-      for (const statement of matches(sentence, domain)) {
+      for (const statement of matches(sentence, domain, true, true, true, current)) {
         const prev = byKind.get(statement.kind);
         if (prev) prev.repeats = true;
         else byKind.set(statement.kind, { statement, block, repeats: false });
@@ -154,9 +150,10 @@ function scopedStatements(source: string, domain: string, eligible: Statement[])
     for (const i of [block, block - 1, block + 1, block - 2, block + 2]) {
       if (i < 0 || i >= lines.length) continue;
       const wording = i === block ? lines[i].replace(statement.quote, "") : lines[i];
-      const flag = qualifier(wording);
+      const flag = nearbyQualifier(wording);
       if (flag) { reason = flag; context = i; break; }
     }
+    if (!reason && limit >= 0) { reason = documentQualifier(lines[limit]); context = limit; }
     const other = opposite(statement.kind);
     if (other) { reason = "competing"; context = other.block; }
     if (repeats) reason ??= "repeated";
@@ -211,13 +208,14 @@ export const normalizeNotice = (value: string) => value.replace(/\r/g, "").split
   .map(block => block.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
 
 export function inspectNotice(body: string, truncated: boolean, identified = false,
-  extra?: { domain: string; blocks: string[]; detail: Detail; scope?: boolean }): Notice {
+  extra?: { domain: string; blocks: string[]; detail: Detail; scope?: boolean; current?: boolean }): Notice {
   const rendered = normalizeNotice(body);
   const blocks = extra?.blocks.map(normalizeNotice).filter(Boolean) ?? [];
   const source = [rendered, ...blocks].join("\n");
+  const current = extra?.current ?? !!extra?.scope;
   const candidates = truncated ? [] : matches(source, extra?.domain ?? "", !!extra?.detail.review,
-    extra?.detail.review?.contexts !== undefined, !!extra?.scope);
-  const withheld = extra?.scope && identified && !truncated ? scopedStatements(source, extra.domain, candidates) : [];
+    extra?.detail.review?.contexts !== undefined, !!extra?.scope, current);
+  const withheld = extra?.scope && identified && !truncated ? scopedStatements(source, extra.domain, candidates, current) : [];
   const statements = candidates.filter(s => !withheld.some(h => h.statement.kind === s.kind));
   if (extra) {
     if (extra.detail.review) extra.detail.review.date = identified && !truncated ? statedDate(source) : null;

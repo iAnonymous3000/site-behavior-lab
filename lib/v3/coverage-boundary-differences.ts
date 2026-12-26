@@ -107,7 +107,7 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "navigation-hop-attribution",
     note:
-      "A v3 report records a redirected request as one row ending at the last recorded address. It includes the earlier addresses in order, up to 20 from scanner 3.29 and 16 in earlier scans. The row can carry the frame identifier. When the request or redirect budget runs out, the visit can be missing hops.",
+      "A v3 report records a redirected request as one row ending at the last recorded address. It includes the earlier addresses in order, up to 20 from scanner 3.29 and 16 in earlier scans. From scanner 3.38 each earlier address also has a method category and a redirect status when available. Earlier files do not establish intermediate methods, statuses or bodies. The row can carry the frame identifier. When the request or redirect budget runs out, the visit can be missing hops.",
     evidence: [
       { file: CDP_NETWORK, text: "existing.redirectChain.length >= 20" },
       { file: CDP_NETWORK, text: "existing.redirectChain.push(existing.rawUrl);" },

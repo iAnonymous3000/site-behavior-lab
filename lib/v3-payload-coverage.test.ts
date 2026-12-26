@@ -1035,3 +1035,59 @@ test("missing body reads need a bounded browser length and never follow a reused
     send("Network.loadingFailed", { requestId: "post", errorText: "net::ERR_FAILED" });
   }
 });
+
+test("a unique outgoing zero length separates an empty POST from an unavailable payload at snapshot time", () => {
+  for (const scenario of ["early", "late", "missing", "duplicate", "large", "redirect", "no-response", "worker", "cache", "disk", "prefetch"]) {
+    const f = capture();
+    const headers = () => f.send("Network.requestWillBeSentExtraInfo", {
+      requestId: "post", headers: { "Content-Length": scenario === "large" ? "70015" : "0" }
+    });
+    if (scenario === "early") headers();
+    f.post();
+    if (scenario === "redirect") f.post(undefined, target, "post", true);
+    if (scenario !== "missing" && scenario !== "early") headers();
+    if (scenario === "duplicate") headers();
+    if (scenario === "cache") f.send("Network.requestServedFromCache", { requestId:"post" });
+    if (scenario !== "no-response") f.send("Network.responseReceived", {
+      requestId: "post", response: { status: 204, fromServiceWorker: scenario === "worker",
+        fromDiskCache: scenario === "disk", fromPrefetchCache: scenario === "prefetch" }
+    });
+    const [row] = f.collector.buildNetworkRequests(firstParty);
+    const resolved = scenario === "early" || scenario === "late";
+    assert.equal(!!row?.postBodyKnownEmpty, resolved, scenario);
+    const groups = summarizeBeaconEventsV3(f.collector.buildBeaconInputs());
+    if (scenario === "worker") {
+      assert.deepEqual(groups, []);
+      continue;
+    }
+    assert.equal(groups[0]?.complete, resolved, scenario);
+    assert.deepEqual(groups[0].events, ["page_view"]);
+    if (scenario !== "redirect") assert.equal(groups[0].responseRequestId,
+      ["no-response","cache","disk","prefetch"].includes(scenario) ? undefined : row.id);
+    assert.doesNotMatch(JSON.stringify(groups), /Content-Length|70015/);
+  }
+});
+
+test("redirect methods and responses stay ordered across a 307, a 303 and a final failure", () => {
+  const { collector, post, send } = capture();
+  const a = "https://shop.example/first", b = "https://shop.example/next", c = "https://shop.example/last";
+  post("synthetic", a);
+  const next = (from: string, url: string, status: number, method: string) => send("Network.requestWillBeSent", {
+    requestId: "post", redirectResponse: { url: from, status }, redirectHasExtraInfo: true,
+    request: { url, method }, type: "Fetch", timestamp: 2
+  });
+  next(a, b, 307, "POST");
+  next(b, c, 303, "GET");
+  const [before] = collector.buildNetworkRequests(firstParty);
+  assert.deepEqual(before.redirectChain, [a, b]);
+  assert.deepEqual(before.redirectHops, [
+    { method: "POST", status: 307, cached: false }, { method: "POST", status: 303, cached: false }
+  ]);
+  send("Network.loadingFailed", { requestId: "post", errorText: "net::ERR_NAME_NOT_RESOLVED" });
+  const [after] = collector.buildNetworkRequests(firstParty);
+  assert.deepEqual(after.redirectChain, [a]);
+  assert.deepEqual(after.redirectHops, [{ method: "POST", status: 307, cached: false }]);
+  assert.equal(after.method, "POST");
+  assert.equal(after.status, 303);
+  assert.equal(before.redirectHops!.length, 2);
+});

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,53 @@ import { snapshot } from "./v3/online/capture";
 import { runVisit } from "./v3/online/visit";
 import { ONLINE_VERSION } from "./v3/online/protocol";
 import { ProfileAliases } from "./v3/journey/reduce";
+import { startTrace } from "./v3/journey/trace";
+
+test("Chromium and a loopback receiver distinguish an empty Blob from an unavailable large upload", {timeout: 30_000}, async t => {
+  const received: number[] = [];
+  const server = createServer((request, response) => {
+    if (request.method !== "POST") {
+      response.writeHead(200, { "content-type": "text/html" }).end("<title>Local test</title>");
+      return;
+    }
+    let bytes = 0;
+    request.on("data", chunk => { bytes += chunk.length; });
+    request.on("end", () => {
+      received.push(bytes);
+      response.writeHead(204).end();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject).listen(0, "127.0.0.1", resolve);
+  });
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = "http://127.0.0.1:" + address.port;
+  const browser = await chromium.launch({ headless: true, env: browserProcessEnvironment(), ...partitionedStorageProfileV3() });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const aliases = new ProfileAliases();
+  t.after(() => aliases.dispose());
+  const o = blankVisit("entry", { role: "page", page: 1 }).observed;
+  const accounting = { emptyPosts: [] as number[], contextExcess: 0 };
+  const trace = await startTrace(page, o, "127.0.0.1", aliases, null, null, g => o.gaps.push(g), { accounting });
+  await page.goto(origin);
+  await page.evaluate(async () => {
+    for (const body of [new Blob([]), new Blob(["private-example" + "k".repeat(70000)])]) {
+      const response = await fetch("/g/collect?tid=G-FI12345678&en=page_view&v=2&cid=112233445.776655443", {method:"POST", body});
+      if (response.status !== 204) throw new Error("Missing fixture response");
+    }
+  });
+  await trace.finish();
+  assert.deepEqual(received, [0, 70015]);
+  const hits = o.requests.filter(r => r.kind === "ga4");
+  assert.deepEqual(hits.map(r => [r.status, r.events, r.complete]), [[204, ["page_view"], true], [204, ["page_view"], false]]);
+  assert.deepEqual(accounting.emptyPosts, [hits[0].position]);
+  assert.ok(o.gaps.includes("decoding"));
+  assert.doesNotMatch(JSON.stringify(o), /private-example|112233445|G-FI12345678/);
+});
 
 test("a rehearsal refuses an existing packet or counter file before opening Chromium", async t => {
   const directory = await mkdtemp(join(tmpdir(), "sbl-reserved-"));

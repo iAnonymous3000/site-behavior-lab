@@ -8,8 +8,8 @@ import { check, distinct, object, text } from "../journey/shape";
 import { readbackMatches } from "./consent";
 import { allowedLanding, localeLanding, PURPOSES } from "./discovery";
 import { supporting, validateReview } from "./review";
-import { eighthKinds, fourthKinds, newKinds, subjectMatches } from "./notice";
-import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, hasNetworkAccounting, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
+import { analyticsPurpose, eighthKinds, fourthKinds, newKinds, subjectMatches } from "./notice";
+import { FILE_BYTES, hasReview, LEGACY_VERSION, ONLINE_VERSION, hasContextRequests, hasNetworkAccounting, hasPartialFields, hasLocation, repeats, requiresUS, visitCeiling, VISIT_LIMIT, type Intent } from "./protocol";
 import { directRefusal, embeddedRefusal, partialBeaconFields, readRaw, readVisit, type Case, type Visit } from "./record";
 import { schedule, usable } from "./schedule";
 import { checkClaim, readReceipt, verifySignature, type SignedReceipt } from "./signature";
@@ -67,10 +67,11 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   const o = visit.observed;
   check(o.role === step.role && o.page === step.page && !o.promises.length);
   distinct(o.gaps);
+  if (visit.detail?.review?.additionalLinks) check(version === ONLINE_VERSION);
   if (visit.detail?.review?.incompleteRoutes !== undefined) check(hasNetworkAccounting(version));
   if (visit.detail?.scrollMoved !== undefined) check(hasNetworkAccounting(version) && o.scroll !== null);
-  const format = version === ONLINE_VERSION ? "online-context" : hasNetworkAccounting(version) ? "online" : "legacy";
-  if (version !== ONLINE_VERSION) check(!visit.detail?.review?.flows.some(f => f.via?.owner === "unattributed"));
+  const format = hasContextRequests(version) ? "online-context" : hasNetworkAccounting(version) ? "online" : "legacy";
+  if (!hasContextRequests(version)) check(!visit.detail?.review?.flows.some(f => f.via?.owner === "unattributed"));
   validateRequestEvidence(o, site, mode, hasPartialFields(version) ? row => partialBeaconFields(visit, row) : undefined, format);
   verifyDetail(visit);
   validateReview(visit);
@@ -86,7 +87,7 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
   const action = (step.role === "settings" || step.role === "opt-out") && changesChoice(mode);
   check(o.choice === null || action);
   if (embeddedRefusal(visit.control) || visit.control === "embedded-unsupported") {
-    check(version === ONLINE_VERSION && !!visit.detail?.review);
+    check(hasContextRequests(version) && !!visit.detail?.review);
   }
   check(!visit.preferenceControl || visit.control === "radio");
   if (o.choice !== null) {
@@ -138,15 +139,19 @@ export function verifyVisit(visit: Visit, site: string, mode: Variant, step: Ste
       check(visit.notice.identified && !visit.notice.truncated);
       distinct(visit.notice.mentioned);
     }
-    if (version !== ONLINE_VERSION) check(!visit.notice.statements.some(s => eighthKinds.includes(s.kind)));
+    if (!hasContextRequests(version)) check(!visit.notice.statements.some(s => eighthKinds.includes(s.kind)));
     const { withheld } = visit.notice;
+    if (version !== ONLINE_VERSION) {
+      check(!visit.notice.statements.some(s => analyticsPurpose.test(s.quote)) &&
+        !withheld?.some(w => analyticsPurpose.test(w.statement.quote)));
+    }
     distinct([...visit.notice.statements.map(p => p.kind), ...(withheld ?? []).map(h => h.statement.kind)]);
     if (withheld) {
-      check(version === ONLINE_VERSION && visit.notice.identified && !visit.notice.truncated && !!withheld.length);
+      check(hasContextRequests(version) && visit.notice.identified && !visit.notice.truncated && !!withheld.length);
       const blocks = new Map(visit.detail?.review?.names.map(h => [h.block, h.sha256]));
       for (const item of withheld) {
         check(subjectMatches(item.statement.quote, partyKey(site)));
-        check(item.reason === "competing" || Math.abs(item.passage.block - item.context.block) <= 2);
+        check(version === ONLINE_VERSION || item.reason === "competing" || Math.abs(item.passage.block - item.context.block) <= 2);
         for (const { block, sha256 } of [item.passage, item.context]) {
           check(!blocks.has(block) || blocks.get(block) === sha256);
           blocks.set(block, sha256);
@@ -254,7 +259,7 @@ export function verifyCase(file: Case) {
         if (decision) check(v.readback === decision.readback);
       }
       check((v.detail?.review?.contexts !== undefined) === extended);
-      if (v.observed.choice !== null && file.intent.version === ONLINE_VERSION) {
+      if (v.observed.choice !== null && hasContextRequests(file.intent.version)) {
         const original = file.discovery.find(d => d.path === step.path);
         check(original && original.visit.control === v.control);
       }

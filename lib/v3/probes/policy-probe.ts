@@ -6,6 +6,7 @@
  * Entity names are checked separately against the text using catalog aliases.
  */
 
+import { documentQualifier, nearbyQualifier } from "./policy-scope";
 import { ambiguous } from "../policy-names";
 import { sha256Hex } from "../../sha256";
 import { entityPolicyAliasesV3 } from "../entity-catalog";
@@ -138,11 +139,10 @@ const restriction = /^(?:however|unless|except|this applies|but|only|if |this do
 // A jurisdiction, an example or a local exception can reverse the reading
 // even when the sentence itself fits a supported form. Leave open questions
 // for a reader. Never infer geographic scope from a page's chosen language.
-const adjacent = /\b(?:unless|exceptions?|except|excluding|appl(?:y|ies) (?:only |just )?to|(?:only|solely) (?:for|in|on|when)|does not apply|do not apply|may not apply|residents? of|provided that|subject to|limited to|depending on|in certain (?:cases|regions|states)|for example|example (?:text|policy)|sample (?:text|policy)|prior policy|previous policy|formerly|no longer applies)\b/i;
 export function qualified(sentences: string[], i: number) {
   const previous = (sentences[i - 1] ?? "").replace(/([.!?])["”]$/, "$1");
   const next = sentences[i + 1] ?? "";
-  return restriction.test(next) || adjacent.test(previous) || adjacent.test(next) ||
+  return restriction.test(next) || !!nearbyQualifier(previous) || !!nearbyQualifier(next) ||
     /(?:[:“"]$|^(?:for (?:users|visitors|residents)|(?:california|european|eu|us|u\.s\.) (?:residents|visitors|users))\b)/i.test(previous);
 }
 
@@ -178,6 +178,7 @@ function extractPassages(normalized: string, separateParagraphs: boolean, start 
       }
     }
   }
+  if (matches.size && documentQualifier(normalized)) for (const kind of matches.keys()) ambiguous.add(kind);
   const passages = Array.from(matches, ([kind, match]) => ({ kind, ...match }));
   return {
     claims: passages.filter(p => !ambiguous.has(p.kind)),

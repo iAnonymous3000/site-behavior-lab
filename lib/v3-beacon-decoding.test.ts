@@ -11,6 +11,39 @@ import { resolveNetworkCoverageV3 } from "./v3/scanner/probe-coverage";
 import type { BeaconEventSummaryV3, ProbeCoverageV3 } from "./v3/schema";
 import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 
+test("pixel route boundaries are separate from event evidence and delivery", () => {
+  const decode = (url: string, method: string, postData?: string) =>
+    summarizeBeaconEventsV3([{url, method, postData, phase:"passive-load", thirdParty:true}]);
+  for (const [format, hosts, paths, methods] of [
+    ["meta-pixel", ["facebook.com","www.facebook.com"], ["/tr"], ["GET","POST"]],
+    ["x-adsct", ["analytics.twitter.com","us.analytics.twitter.com","t.co"], ["/i/adsct","/1/i/adsct"], ["GET","POST"]],
+    ["tiktok-pixel", ["analytics.tiktok.com","business-api.tiktok.com","a.analytics.tiktok.com"],
+      ["/api/v2/pixel","/api/v2/pixel/batch","/api/v2/pixel/track"], ["POST"]]
+  ] as const) {
+    for (const host of hosts) for (const route of paths) {
+      const url = "https://" + host + route;
+      for (const method of ["GET","POST","HEAD","OPTIONS","PUT"]) {
+        for (const path of [url, url + "/", url.toUpperCase() + "?test=1"]) {
+          const result = decode(path, method);
+          if (!(methods as readonly string[]).includes(method)) assert.deepEqual(result, []);
+          else {
+            assert.equal(result[0].format, format);
+            assert.deepEqual(result[0].events, []);
+            assert.equal(result[0].responseRequestId, undefined);
+          }
+        }
+      }
+      for (const path of [url + "//", url + "-settings", url + "/config", "https://" + host + ".invalid" + route]) {
+        assert.deepEqual(decode(path, "POST"), []);
+      }
+    }
+  }
+  assert.deepEqual(decode("https://sub.t.co/i/adsct", "GET"), []);
+  assert.deepEqual(decode("https://facebook.com/tr/?ev=Purchase", "GET")[0].events, ["Purchase"]);
+  assert.deepEqual(decode("https://t.co/i/adsct?tw_order_quantity=1", "GET")[0].events, ["Purchase"]);
+  assert.deepEqual(decode("https://analytics.tiktok.com/api/v2/pixel/track", "POST", '{"event":"Purchase"}')[0].events, ["Purchase"]);
+});
+
 test("an opaque Meta or Adobe POST preserves query evidence but cannot rule out fields in the body", () => {
   for (const url of ["https://www.facebook.com/tr/?id=123&ev=Purchase&ud[em]=fixture",
     "https://shop.example/b/ss/rsid/1/JS-2.22.0/s1?email=fixture"]) {

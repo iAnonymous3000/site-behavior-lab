@@ -3,7 +3,7 @@ import { channelCounts, requestSummary } from "./activity";
 import { routesIncomplete } from "./collection";
 import type { Analysis } from "./analysis";
 import type { Bundle } from "./evidence";
-import { CHOICE_SCOPE, DOCUMENT, METRICS, ratio, STOP } from "./observations";
+import { CHOICE_SCOPE, DOCUMENT, METRICS, ratio, requestInventory, STOP } from "./observations";
 import { describeFlow, writerLabel } from "./flow-findings";
 import { destinationNotes, investigationBrief, traces } from "./brief";
 import { evidenceRows } from "./references";
@@ -111,8 +111,9 @@ export function markdown(bundle: Bundle, result: Analysis) {
   for (const d of result.source.withheld) {
     lines.push("", "### " + d.id + " · Withheld from comparison", "", "> " + d.statement.quote, "", d.reasonText,
       "", d.sample.id + " · `" + f.origin + d.sample.step.path + "` · `" + d.pointer + "`",
-      "Passage block " + d.passage.block + " · SHA-256 `" + d.passage.sha256 + "`",
-      "Context block " + d.context.block + " · SHA-256 `" + d.context.sha256 + "`", "");
+      ...(d.passage.sha256 ? ["Passage" + (d.passage.block ? " block " + d.passage.block : "") +
+        " · SHA-256 `" + d.passage.sha256 + "`"] : []),
+      ...(d.context.block !== d.passage.block ? ["Context block " + d.context.block + " · SHA-256 `" + d.context.sha256 + "`"] : []), "");
   }
   for (const d of result.source.statements) {
     lines.push("", "### " + d.id + " · " + d.task, "", "> " + d.quote, "", d.sample.id + " · `" + f.origin + d.sample.step.path + "`" +
@@ -157,6 +158,7 @@ export function markdown(bundle: Bundle, result: Analysis) {
     lines.push("- " + s.id + " · " + (s.profile < 0 ? "Discovery" : result.name(s.mode) + " · round " + s.round) +
       " · " + s.step.role + " · `" + s.step.path + "` · " + (s.reasons.join(", ") || "visit recorded") +
       (s.visit?.beacons.some(b => !b.complete) ? " · incomplete beacon fields" : "") +
+      (s.visit ? " · " + requestInventory(s.visit) : "") +
       (s.visit?.incompleteNetwork ? " · incomplete network inventory" : "") +
       (s.visit && routesIncomplete(s.visit) ? " · incomplete route or request field coverage" : "") +
       (s.visit?.detail?.limitedInitiators ? " · partial initiator coverage" : ""));

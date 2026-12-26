@@ -642,6 +642,18 @@
             "type": "string"
           }
         },
+        "redirectHops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RedirectHopV3"
+          },
+          "description": "From scanner 3.38. One entry per earlier address, in order. The final response stays on the row."
+        },
+        "postBodyKnownEmpty": {
+          "type": "boolean",
+          "const": true,
+          "description": "An otherwise missing POST body resolved from the unique outgoing Content-Length of zero."
+        },
         "responseHeaders": {
           "$ref": "#/definitions/AllowlistedResponseHeadersV3"
         },
@@ -701,6 +713,49 @@
         "entity",
         "shields",
         "initiator"
+      ],
+      "additionalProperties": false
+    },
+    "RedirectHopV3": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "OPTIONS",
+            "TRACE",
+            "CONNECT",
+            "OTHER"
+          ]
+        },
+        "status": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "enum": [
+            301,
+            302,
+            303,
+            307,
+            308,
+            null
+          ]
+        },
+        "cached": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "method",
+        "status",
+        "cached"
       ],
       "additionalProperties": false
     },
@@ -1299,6 +1354,10 @@
         },
         "complete": {
           "type": "boolean"
+        },
+        "responseRequestId": {
+          "type": "number",
+          "description": "One final request in this group with a recorded 2xx response. Does not attribute all group events to that request."
         }
       },
       "required": [

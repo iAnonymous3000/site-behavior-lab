@@ -75,7 +75,7 @@ test("online admission is a closed domain-only protocol, separate from ordinary 
     { origin: "http://example.org" }, { repeat: undefined }, { scheduled: ["custom"] }]) {
     assert.equal(parseInvestigation(JSON.stringify({ ...live, ...change })).ok, false);
   }
-  for (const extra of [{ authorized: false }, { markers: 0 }, { choices: null }, { requestId: "abc" }, { version: "sbl-online/9" },
+  for (const extra of [{ authorized: false }, { markers: 0 }, { choices: null }, { requestId: "abc" }, { version: "sbl-online/10" },
   { origin: "https://example.org/" }, { visibility: "public" }, { settings: {} }, { url: "https://example.org" }, { script: "open" },
   { turnstileToken: "t".repeat(2049) }, { selector: "body" }, { steps: [] }, { headers: {} }]) {
     assert.equal(parseInvestigation(JSON.stringify({ ...intent, ...extra })).ok, false);
@@ -765,12 +765,8 @@ test("a second vendor cannot hide a repeated change, and a failed response is no
 });
 
 test("a cookie pledge is compared with first-document storage, never an inherited jar or a GA4 ping", () => {
-  const f = base();
-  f.related = "/products";
-  const homepage = f.discovery[0].visit;
-  homepage.notice = inspectNotice("We only use analytics cookies with your consent.", false);
-  assert.equal(homepage.notice.statements.length, 1);
-  f.profiles = schedule(f).map(t => ({ variant: t.variant, round: t.round, visits: t.visits.map(s => clean(s, t.variant)) }));
+  const f = policyFile("We only use analytics cookies with your consent.", "/products");
+  assert.equal(f.discovery[1].visit.notice!.statements.length, 1);
   const defaults = f.profiles.filter(p => p.variant === "default");
   const first = defaults[0].visits[0];
   const inherited = defaults[1].visits[1];
@@ -778,6 +774,11 @@ test("a cookie pledge is compared with first-document storage, never an inherite
   first.observed.requests.push({ ...first.observed.requests[0], kind: "ga4", events: ["page_view"], position: 2 });
   first.observed.requestsSeen = 2;
   first.beacons = [{ position: 2, format: "ga4", complete: true, categories: [] }];
+  for (const p of schedule(f).slice(f.profiles.length)) {
+    const v = clean(p.visits[0], p.variant);
+    v.detail = blankVisit("entry", v.observed, true).detail;
+    f.profiles.push({ variant: p.variant, round: p.round, visits: [v] });
+  }
   const q = () => analyze(seal(f)).source.statements[0];
   assert.equal(q().review, false);
   assert.equal(q().observations.length, 1);
@@ -1310,6 +1311,7 @@ test("a hosted stream cannot drop its proof, change it or silently fall back to 
 
 test("a complete claim keeps its own subject, conditions, section and stated date distinct from retrieval", () => {
   const f = policyFile("Last updated December 19, 2026\n\nOur settings affect “retargeting.” " + adsPromise);
+  f.startedAt = "2026-12-20T09:00:00.000Z";
   const report = analyze(seal(f));
   const [s] = report.source.statements;
   assert.equal(s.kind, "dnt-ads");
@@ -2921,6 +2923,8 @@ test("a context-only response supports collection but cannot establish policy sc
   file.intent.version = "sbl-online/7";
   assert.throws(get);
   for (const p of trials) p.visits[0].observed.requests[1].owner = "page";
+  assert.equal(get().source.statements.length, 0); // The earlier file has no new scope check.
+  file.intent.version = ONLINE_VERSION;
   assert.equal(get().source.statements[0].review, true);
 });
 

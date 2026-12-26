@@ -60,7 +60,12 @@ export class RequestCoverage {
   finish(accept: (request: Request, item: Candidate) => void) {
     // When any page request shares this key, the excess cannot safely be
     // attributed. If a limit was hit, even the exclusion set is incomplete.
+    // Separate the minimum number of extra attempts from the ability
+    // to name their senders. With three distinct browser requests and
+    // two page events, at least one attempt is missing from the trace.
+    let excess = 0;
     for (const { page, context } of this.groups.values()) {
+      if (page && context > page) excess += context - page;
       if (context > page && (page || !this.recover)) this.incomplete();
     }
     if (!this.limited) {
@@ -70,5 +75,6 @@ export class RequestCoverage {
     }
     this.candidates.clear();
     this.groups.clear();
+    return this.limited ? 0 : excess;
   }
 }

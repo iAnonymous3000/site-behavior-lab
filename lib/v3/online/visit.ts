@@ -20,7 +20,7 @@ import { mark, network, readFingerprint, readPage, snapshot, storage } from "./c
 import { allowedLanding, localeLanding, publicPath, type Link } from "./discovery";
 import { checkedVisit } from "./evidence";
 import { embeddedRefusal, blankVisit, format, partialBeaconFields, type Visit } from "./record";
-import { hasPartialFields, hasNetworkAccounting, ONLINE_VERSION, type Intent } from "./protocol";
+import { hasPartialFields, hasNetworkAccounting, hasContextRequests, ONLINE_VERSION, type Intent } from "./protocol";
 import type { VisitStep } from "./schedule";
 
 export const close = (resource: { close(): Promise<void> }) =>
@@ -87,9 +87,11 @@ async function measure(page: Page, input: Input, result: Result) {
   const action = (step.role === "settings" || step.role === "opt-out") && changesChoice(variant);
   const telemetry = variant === "telemetry-off";
   const requireSaved = (savesSettings(variant) || telemetry) && step.role !== "prior";
+  const accounting = input.version === ONLINE_VERSION && visit.detail?.review ?
+    Object.assign(visit.detail.review, { additionalLinks: [], emptyPosts: [] as number[], contextExcess: 0 }) : undefined;
   const trace = await startTrace(page, o, url.hostname, aliases, input.controls ? fieldMap(input.controls) : null,
     markers, g => mark(visit, g), {
-    recoverRequests: input.version === ONLINE_VERSION,
+    accounting, recoverRequests: hasContextRequests(input.version),
     incomplete: hasNetworkAccounting(input.version) ? () => { visit.incompleteNetwork = true; } : undefined,
     refusal: pairs => carriedRefusal(pairs, !!input.extended),
     partialFields: hasPartialFields(input.version) ? row => partialBeaconFields(visit, row) : undefined,
@@ -186,10 +188,10 @@ async function measure(page: Page, input: Input, result: Result) {
     }
     if (visit.observed.gaps.includes("wrong-page")) return;
     stage = "state";
-    const links = await readPage(page, visit, discovery, input.version === ONLINE_VERSION);
+    const links = await readPage(page, visit, discovery, hasContextRequests(input.version), input.version === ONLINE_VERSION);
     if (!links) return;
     if (discovery) result.links = links;
-    const controls = await inspectControls(page, current, "inspect", null, !!input.extended, input.version === ONLINE_VERSION);
+    const controls = await inspectControls(page, current, "inspect", null, !!input.extended, hasContextRequests(input.version));
     result.controls = controls;
     visit.control = controls.kind;
     visit.preferenceControl = controls.preference !== null;
@@ -206,7 +208,7 @@ async function measure(page: Page, input: Input, result: Result) {
         !current.startsWith("https://") || page.url() !== current || visit.observed.gaps.includes("wrong-page")) {
         mark(visit, "control"); return;
       }
-      await decline(page, current, visit, expected.kind, controls, variant, trace.now, read, signal, input.version === ONLINE_VERSION);
+      await decline(page, current, visit, expected.kind, controls, variant, trace.now, read, signal, hasContextRequests(input.version));
       if (variant !== "preview" && o.confirmed === null) mark(visit, "confirmation");
       await wait(variant === "preview" ? 2000 : PAUSE_MS + 30, undefined, { signal });
     }

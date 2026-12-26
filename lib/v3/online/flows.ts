@@ -134,6 +134,7 @@ type Candidate = Omit<Flow, "status" | "setsAnalytics">;
 export function captureFlows(review: Review, page?: string, separateRoutes = false) {
   if (separateRoutes) review.incompleteRoutes = false;
   const pending = new Map<string | Request, Candidate>();
+  const missing = new Set<string>();
   const replies = new Map<Request, number>();
   const headers = new Set<string>();
   let examined = 0;
@@ -148,7 +149,11 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
       const route = ("contexts" in review && !script ? measurementRoute(u, method, postData) : null) ??
         routeOf(u.hostname, u.pathname, script, u.searchParams.getAll("id"), method);
       const fields = classifyFields(u.searchParams, postData, page);
-      if (fields.limited || (hasPostData && !postData)) review.incompleteFields = true;
+      if (fields.limited) review.incompleteFields = true;
+      if (hasPostData && !postData) {
+        if (review.emptyPosts && typeof id === "string" && method === "POST" && postData === undefined) missing.add(id);
+        else if (postData !== "" || !review.emptyPosts) review.incompleteFields = true;
+      }
       if (separateRoutes && !script && routePath.test(u.pathname) && route === "other" &&
           (method === "POST" || method === "GET" && u.pathname.endsWith(".php"))) {
         review.incompleteRoutes = true;
@@ -183,7 +188,10 @@ export function captureFlows(review: Review, page?: string, separateRoutes = fal
       if (/(?:^|\n)[ \t]*_ga=/.test(value)) headers.add(id);
     }
   }
-  function finish(success: (id: string, started?: number) => number | null, blocked?: (id: string) => boolean) {
+  function finish(success: (id: string, started?: number) => number | null, blocked?: (id: string) => boolean,
+    empty?: (id: string) => boolean) {
+    if ([...missing].some(id => !empty?.(id))) review.incompleteFields = true;
+    missing.clear();
     for (const [id, row] of pending) {
       if (typeof id === "string" && blocked?.(id)) continue;
       const setsAnalytics = typeof id === "string" && headers.has(id);

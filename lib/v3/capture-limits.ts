@@ -7,10 +7,13 @@ export const MAX_ACTIVE_TEXT_BYTES = 256 * 1024;
 export const MAX_CAPTURE_URL_CHARS = 262_144;
 export const MAX_STORAGE_KEY_CHARS = 4_096;
 
-const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"]);
+export { publicRequestMethodV3 } from "./schema";
 
-/** A custom method can be an arbitrary visitor identifier. */
-export function publicRequestMethodV3(value: string): string {
-  const method = value.length <= 7 ? value.toUpperCase() : "";
-  return METHODS.has(method) ? method : "OTHER";
+/** Examine the original names before case folding can merge duplicates.
+ * This one fact is useful only with an unambiguous, answered request. */
+export function zeroContentLengthV3(headers: unknown) {
+  if (!headers || typeof headers !== "object" || Array.isArray(headers)) return false;
+  const lengths = Object.entries(headers).filter(([k]) => k.toLowerCase() === "content-length");
+  return lengths.length === 1 && lengths[0][1] === "0" &&
+    !Object.keys(headers).some(k => /^(?:transfer-encoding|content-encoding|content-range)$/i.test(k));
 }
