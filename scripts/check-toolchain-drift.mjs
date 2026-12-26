@@ -345,7 +345,7 @@ export function driftRows(pinned, upstream) {
       upstream: upstream.tldts,
       drift: pinned.tldts !== upstream.tldts,
       actionable: pinned.tldts !== upstream.tldts,
-      action: "Update the exact npm pin, lockfile, and public-suffix provenance disclosure together."
+      action: "Update the exact npm pin, lockfile, offline S5 manifest and lockfile, and public-suffix provenance disclosure together."
     },
     {
       component: "pdfjs-dist",

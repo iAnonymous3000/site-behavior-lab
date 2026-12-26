@@ -50,7 +50,11 @@ npm run test:smoke:static
 
 The offline investigation fixture uses the same browser base, shell, Node,
 npm and six source-locked scanner packages. Update the S5 Dockerfile, both
-entry paths and the versioned fixture manifests on a browser change. Keep
+entry paths and the versioned fixture manifests on a browser change. When
+only a runtime package changes, also copy its matching manifest pin and
+resolved package entries into the [S5 image inputs](../investigation/runner/s5/steps/).
+Include transitive pins such as `tldts-core`. This check applies even if
+the Playwright version in the filenames stays the same. Keep
 the S4 recorder and its independent runtime pins separate. The investigation
 suite exercises the private build checks and case-machine conformance.
 The serial checks in `npm run check` also run the [online contexts

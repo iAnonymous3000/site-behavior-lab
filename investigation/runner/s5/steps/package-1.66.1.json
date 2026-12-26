@@ -5,7 +5,7 @@
   "description": "The scanner's run-time packages for the S5c fixture runner image, at the repository lockfile's versions, plus the TypeScript that transpiles lib/ at build time.",
   "dependencies": {
     "playwright": "1.66.1",
-    "tldts": "7.6.8",
+    "tldts": "7.6.10",
     "undici": "8.14.1"
   },
   "devDependencies": {
