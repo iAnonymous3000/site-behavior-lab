@@ -56,6 +56,36 @@ a collector, check freshness, confirm routing, measure retention, inspect
 log content or test a network firewall. No release gate consumes this file.
 For archival R2 evidence use the [separate receipt](v3-share-retention.md#moving-permanent-evidence).
 
+### Observe storage cleanup without reading reports
+
+In a complete Git checkout, choose a fixed public catalog revision and a
+UTC cutoff in canonical millisecond format. Keep the same values for both
+observations. Give the reader list access to the reports bucket. It
+performs at most eight list requests per prefix and reads no object bodies.
+
+```sh
+umask 077
+node scripts/provider-readback.mjs --inventory "$CATALOG_COMMIT" "$CUTOFF_UTC"
+```
+
+Use a time approaching seven days ago. Repeat after that window and a
+cleanup opportunity. For each prefix, `throughCutoff` counts objects whose
+last modification time is at or before the chosen instant. The two age
+counts use the observation start. Report and lease names are paired in
+memory. A PDF without a corresponding share or lease is classified as
+published only if both its ID and digest occur together in a public
+manifest in the revision's history. Earlier manifests without digests
+cannot qualify a PDF. Review unmatched counts privately. Keep even the
+aggregate private when it could reveal activity at a particular time.
+
+The lists are sequential. Writes during collection can temporarily break
+a match. Recheck before drawing conclusions. A falling count shows fewer
+objects with those timestamps. It cannot distinguish a deletion from a
+rewrite, establish an exact deadline from modification time, or prove
+erasure in logs or backups. A separate controlled test must show what an
+expired link serves. Temporary PDFs are currently rendered on demand.
+See [expiry and cleanup](v3-share-retention.md#storage-and-cleanup).
+
 ## December 12, 2026 checks
 
 On **December 12, 2026 at 12:02 Pacific**, the [Pages receipt](https://sitebehavior.org/deployment.json)

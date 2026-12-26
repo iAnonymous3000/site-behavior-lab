@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A small, redacted operator observation. It never claims a provider
 // signature, an actual block, physical erasure or a particular log lifetime.
+import { execFileSync } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 import { parseStrictJson } from "../lib/strict-json.ts";
 import { readResponseJsonWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
@@ -120,17 +121,122 @@ export async function readScannerSettings(get, account, zone) {
   };
 }
 
+// Run next to the provider response. Only counts cross this boundary. An
+// object outside the historical digest catalogue stays unclassified, even
+// if its name looks like that of a public report.
+export async function readExpiryInventory(list, publishedPairs, catalogCommit, cutoff) {
+  const startedAt = new Date().toISOString();
+  const start = Date.parse(startedAt), limit = Date.parse(cutoff);
+  if (!Number.isFinite(limit) || new Date(limit).toISOString() !== cutoff || limit > start ||
+      typeof catalogCommit !== "string" || !/^[a-f0-9]{40}$/.test(catalogCommit)) throw new Error("Invalid inventory scope");
+  const published = new Set(publishedPairs);
+  const reportIds = new Set(), leaseIds = new Set();
+  const inventory = async (prefix, classify) => {
+    const keys = new Set(), cursors = new Set();
+    let cursor, throughCutoff = 0, olderThanSevenDays = 0, olderThanEightDays = 0;
+    for (let page = 0; page < 8; page++) {
+      const response = await list(prefix, cursor);
+      const info = response.result_info, rows = response.result;
+      if (response.success !== true || !Array.isArray(rows) || rows.length > 500 ||
+          (info && ((info.delimited?.length ?? 0) || typeof info.is_truncated !== "boolean"))) {
+        throw new Error("Incomplete inventory");
+      }
+      for (const row of rows) {
+        const key = row.key, time = Date.parse(row.last_modified);
+        if (typeof key !== "string" || !key.startsWith(prefix) || key.length > 1024 || keys.has(key) ||
+            typeof row.last_modified !== "string" || !Number.isFinite(time) ||
+            new Date(time).toISOString() !== row.last_modified || time > Date.now() + 60_000) {
+          throw new Error("Unexpected inventory row");
+        }
+        keys.add(key);
+        classify(key.slice(prefix.length));
+        if (time <= limit) throughCutoff++;
+        if (start - time > 7 * 86_400_000) olderThanSevenDays++;
+        if (start - time > 8 * 86_400_000) olderThanEightDays++;
+      }
+      cursor = info?.cursor;
+      if (!info?.is_truncated) {
+        // R2 omits result_info on a short final page.
+        if (cursor || (!info && rows.length === 500)) throw new Error("Unconfirmed final page");
+        return { listed: keys.size, throughCutoff, olderThanSevenDays, olderThanEightDays };
+      }
+      if (typeof cursor !== "string" || !cursor || cursor.length > 4096 || cursors.has(cursor) || !rows.length) {
+        throw new Error("Invalid inventory continuation");
+      }
+      cursors.add(cursor);
+    }
+    throw new Error("Inventory exceeds the read budget");
+  };
+  const plainId = (key, ids) => {
+    const match = /^(\d{8}-[a-f0-9]{16,64})\.json$/.exec(key);
+    if (match) ids.add(match[1]);
+  };
+  const reports = await inventory("v3/reports/", key => plainId(key, reportIds));
+  const leases = await inventory("v3/retention/expiring/", key => plainId(key, leaseIds));
+  let publishedPdfs = 0, linkedPdfs = 0;
+  const pdfs = await inventory("v3/pdfs/", key => {
+    const match = /^(?:[a-z0-9_.-]+\/)?(\d{8}-[a-f0-9]{16,64})(?:-([a-f0-9]{64}))?\.pdf$/i.exec(key);
+    if (!match) return;
+    if (leaseIds.has(match[1]) || reportIds.has(match[1])) linkedPdfs++;
+    else if (match[2] && published.has(match[1] + "." + match[2])) publishedPdfs++;
+  });
+  const completedAt = new Date().toISOString();
+  if (Date.parse(completedAt) - start > 60_000) throw new Error("Inventory timed out");
+  return {
+    schema: "sbl-expiry-inventory/1", catalogCommit, startedAt, completedAt, cutoff,
+    reports, leases, pdfs,
+    unclassifiedReports: reports.listed - reportIds.size, unclassifiedLeases: leases.listed - leaseIds.size,
+    missingLease: [...reportIds].filter(id => !leaseIds.has(id)).length,
+    missingReport: [...leaseIds].filter(id => !reportIds.has(id)).length,
+    publishedPdfs, linkedPdfs, unclassifiedPdfs: pdfs.listed - linkedPdfs - publishedPdfs
+  };
+}
+
+function publishedPairs(commit) {
+  if (!FULL_GIT_SHA_PATTERN.test(commit)) throw new Error("Invalid catalog commit");
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  if (git("rev-parse", "--is-shallow-repository") !== "false") throw new Error("Full history required");
+  const manifest = "public/v3/manifest.json";
+  const pairs = new Set();
+  for (const sha of git("log", "--format=%H", commit, "--", manifest).split("\n")) {
+    for (const report of JSON.parse(git("show", sha + ":" + manifest)).reports) {
+      if (/^\d{8}-[a-f0-9]{16,64}$/.test(report.reportId) && /^[a-f0-9]{64}$/.test(report.reportDigest)) {
+        pairs.add(report.reportId + "." + report.reportDigest);
+      }
+    }
+  }
+  if (!pairs.size) throw new Error("No published digest pairs");
+  return pairs;
+}
+
+async function providerGet(request, token, signal, path) {
+  const response = await request("https://api.cloudflare.com/client/v4" + path, {
+    method: "GET", redirect: "error", cache: "no-store", signal, headers: { Authorization: "Bearer " + token }
+  });
+  const decoded = await readResponseJsonWithinLimit(response, { maxBytes: 1024 * 1024, label: "provider response" });
+  if (!response.ok || decoded.success !== true || !decoded.result) throw new Error("Provider response unavailable");
+  return decoded;
+}
+
+async function captureInventory(commit, cutoff) {
+  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
+  if (!token || !/^[a-f0-9]{32}$/.test(account)) throw new Error("Missing provider access");
+  const pairs = publishedPairs(commit);
+  return withHttpOperationDeadline({ label: "expiry inventory", timeoutMs: 60_000 }, async signal => {
+    const base = "/accounts/" + account + "/r2/buckets/" + expected.bucket + "/objects?per_page=500&prefix=";
+    return readExpiryInventory((prefix, cursor) => providerGet(fetch, token, signal,
+      base + encodeURIComponent(prefix) + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "")
+    ), pairs, commit, cutoff);
+  });
+}
+
 export async function captureScannerSettings(commit, env = process.env, request = fetch) {
   const token = env.CLOUDFLARE_API_TOKEN;
   if (!token || !FULL_GIT_SHA_PATTERN.test(commit)) throw new Error("Missing credentials or invalid commit");
   const observed = await withHttpOperationDeadline({ label: "provider readback", timeoutMs: 60_000 }, async signal => {
     return readScannerSettings(async path => {
-      const response = await request("https://api.cloudflare.com/client/v4" + path, {
-        method: "GET", redirect: "error", cache: "no-store", signal, headers: { Authorization: "Bearer " + token }
-      });
-      const decoded = await readResponseJsonWithinLimit(response, { maxBytes: 1024 * 1024, label: "provider response" });
-      if (!response.ok || decoded.success !== true || !decoded.result ||
-          (decoded.result_info?.total_pages ?? 1) > 1 ||
+      const decoded = await providerGet(request, token, signal, path);
+      if ((decoded.result_info?.total_pages ?? 1) > 1 ||
           (Array.isArray(decoded.result) && decoded.result_info?.total_count > decoded.result.length)) {
         throw new Error("Incomplete provider response");
       }
@@ -143,7 +249,9 @@ export async function captureScannerSettings(commit, env = process.env, request 
 
 async function main(args) {
   const [action, revision, file] = args;
-  if (action === "--capture" && args.length === 2) {
+  if (action === "--inventory" && args.length === 3) {
+    process.stdout.write(JSON.stringify(await captureInventory(revision, file), null, 2) + "\n");
+  } else if (action === "--capture" && args.length === 2) {
     const verified = await captureScannerSettings(revision);
     process.stdout.write(JSON.stringify(verified, null, 2) + "\n");
   } else if (action === "--verify" && args.length === 3) {
@@ -151,7 +259,7 @@ async function main(args) {
     checkScannerSettings(parseStrictJson(text, 8192), revision);
     console.log("The recorded settings match the policy for this revision. No live check or provider signature.");
   } else {
-    console.error("Use --capture EXPECTED_COMMIT or --verify EXPECTED_COMMIT FILE.");
+    console.error("Use --capture EXPECTED_COMMIT, --verify EXPECTED_COMMIT FILE or --inventory CATALOG_COMMIT CUTOFF_UTC.");
     process.exitCode = 1;
   }
 }

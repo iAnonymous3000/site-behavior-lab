@@ -5,11 +5,19 @@ import path from "node:path";
 import { test } from "node:test";
 
 const history = JSON.parse(readFileSync("docs/provider-readback-2026-12-26.json", "utf8"));
-const { captureScannerSettings, checkScannerSettings } = createRequire(path.resolve("package.json"))(
+type InventoryPage = {
+  success: boolean;
+  result: { key: string; last_modified: string; custom_metadata?: Record<string, string> }[];
+  result_info?: { cursor?: string; is_truncated?: boolean; delimited?: string[] };
+};
+const { captureScannerSettings, checkScannerSettings, readExpiryInventory } = createRequire(path.resolve("package.json"))(
   "./scripts/provider-readback.mjs"
 ) as {
   captureScannerSettings(revision: string, env: Record<string, string>, get: typeof fetch): Promise<typeof history>;
   checkScannerSettings(value: unknown, revision: string): void;
+  readExpiryInventory(
+    list: (prefix: string, cursor?: string) => Promise<InventoryPage>, pairs: string[], commit: string, cutoff: string
+  ): Promise<Record<string, unknown>>;
 };
 const commit = "b".repeat(40);
 const env = { CLOUDFLARE_ACCOUNT_ID: "1".repeat(32), CLOUDFLARE_ZONE_ID: "2".repeat(32), CLOUDFLARE_API_TOKEN: "synthetic-only" };
@@ -103,4 +111,65 @@ test("a missing route, ambiguous response, different retention rule or changed d
     return new Response();
   }));
   assert.equal(called, false);
+});
+
+const cutoff = "2026-01-01T00:00:00.000Z";
+const id1 = "20260101-" + "e".repeat(32), id2 = "20260102-" + "f".repeat(32);
+const digest = "5".repeat(64);
+const object = (key: string, last_modified = cutoff) => ({
+  key, last_modified, custom_metadata: { private: "do-not-export" }
+});
+
+test("expiry inventory pairs names only in memory and matches a published PDF by both ID and digest", async () => {
+  const visited: string[] = [];
+  const observed = await readExpiryInventory(async (prefix, cursor) => {
+    visited.push(prefix);
+    if (prefix === "v3/pdfs/") return { success: true, result: [
+      object(prefix + "render/" + id2 + "-" + digest + ".pdf"),
+      object(prefix + "render/" + id2 + "-" + "6".repeat(64) + ".pdf"),
+      object(prefix + id1 + ".pdf")
+    ] };
+    if (cursor) {
+      assert.equal(cursor, "private-cursor");
+      return { success: true, result: [object(prefix + "unclassified", "2026-01-02T00:00:00.000Z")] };
+    }
+    return { success: true, result: [object(prefix + id1 + ".json")],
+      ...(prefix === "v3/reports/" ? { result_info: { is_truncated: true, cursor: "private-cursor" } } : {}) };
+  }, [id2 + "." + digest], commit, cutoff);
+  assert.deepEqual(visited, ["v3/reports/", "v3/reports/", "v3/retention/expiring/", "v3/pdfs/"]);
+  assert.equal(observed.unclassifiedReports, 1);
+  assert.equal(observed.missingReport, 0);
+  assert.equal(observed.missingLease, 0);
+  assert.equal(observed.publishedPdfs, 1);
+  assert.equal(observed.linkedPdfs, 1);
+  assert.equal(observed.unclassifiedPdfs, 1);
+  assert.equal((observed.reports as { throughCutoff: number }).throughCutoff, 1);
+  const wire = JSON.stringify(observed);
+  for (const secret of [id1, id2, digest, "do-not-export", "private-cursor", "v3/"]) assert.ok(!wire.includes(secret));
+});
+
+test("inventory keeps unmatched rows visible and refuses incomplete or ambiguous pages", async () => {
+  const observed = await readExpiryInventory(async prefix => ({
+    success: true,
+    result: prefix === "v3/pdfs/" ? [] : [object(prefix + (prefix === "v3/reports/" ? id1 : id2) + ".json")]
+  }), [], commit, cutoff);
+  assert.equal(observed.missingReport, 1);
+  assert.equal(observed.missingLease, 1);
+  const row = object("v3/reports/" + id1 + ".json");
+  const pages: InventoryPage[] = [
+    { success: false, result: [] },
+    { success: true, result: [object("v3/corpus/" + id1 + ".json")] },
+    { success: true, result: [row, row] },
+    { success: true, result: [{ ...row, last_modified: "unknown" }] },
+    { success: true, result: [row], result_info: { is_truncated: true } },
+    { success: true, result: [row], result_info: { is_truncated: false, cursor: "unexpected" } },
+    { success: true, result: [row], result_info: { is_truncated: false, delimited: ["hidden"] } },
+    { success: true, result: Array.from({ length: 500 }, (_, n) => object("v3/reports/" + n)) }
+  ];
+  for (const page of pages) await assert.rejects(() => readExpiryInventory(async () => page, [], commit, cutoff));
+  let pagesRead = 0;
+  await assert.rejects(() => readExpiryInventory(async prefix => ({
+    success: true, result: [object(prefix + ++pagesRead)], result_info: { is_truncated: true, cursor: "same" }
+  }), [], commit, cutoff));
+  assert.equal(pagesRead, 2);
 });
